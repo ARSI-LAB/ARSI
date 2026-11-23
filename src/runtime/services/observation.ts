@@ -51,7 +51,7 @@ function restrictedFile(path: string): boolean {
 }
 
 const secretField =
-  /api[-_]?key|token|secret|password|authorization|credential/i;
+  /(?:^|[-_.])(api[-_]?key|authorization|credential|password|secret|token)(?:[-_.]|$)|api[-_]?key(?=$|[-_.]|[A-Z])/i;
 /** Traverse recorded JSON without interpreting Policy-specific keys or exposing secret fields. */
 function recordedStrings(
   value: JsonValue,

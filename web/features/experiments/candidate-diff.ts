@@ -80,7 +80,6 @@ function comparisonNotice(path: string, redacted: boolean): string | undefined {
   ];
   return notices.length ? notices.join(' ') : undefined;
 }
-
 /** Compare immutable public text previews only. Unknown/binary/restricted files never count as unchanged. */
 async function readCandidateDiff(
   id: string,

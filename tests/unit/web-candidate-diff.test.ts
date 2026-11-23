@@ -293,3 +293,75 @@ test('snapshot comparison uses GET only, detects equal-size edits, and never tre
     { name: 'AbortError' },
   );
 });
+
+test('JSON candidate diffs normalize formatting and key order', async (t) => {
+  const files: Record<string, Record<string, string>> = {
+    parent: {
+      'tuning.json': '{"b":2,"a":{"nested":1}}',
+    },
+    current: {
+      'tuning.json': '{\n  "a": {"nested": 1},\n  "b": 3\n}',
+    },
+  };
+  t.mock.method(globalThis, 'fetch', async (input: string | URL) => {
+    const url = new URL(String(input), 'http://localhost');
+    const ref = decodeURIComponent(url.pathname.split('/').at(-1)!);
+    const entries = Object.entries(files[ref]!).map(([path, text]) => ({
+      path,
+      bytes: text.length,
+      digest: text,
+    }));
+    const path = url.searchParams.get('path');
+    return new Response(
+      JSON.stringify({
+        ref,
+        kind: 'file-tree',
+        files: { items: entries, total: entries.length, nextOffset: null },
+        content: path ? { text: files[ref]![path], truncated: false } : null,
+        unavailable: null,
+      }),
+    );
+  });
+  const result = await loadCandidateDiff(
+    'experiment-json',
+    'parent',
+    'current',
+    new AbortController().signal,
+  );
+  assert.deepEqual(
+    result.changes.map((change) => change.path),
+    ['tuning.json'],
+  );
+  const lines = changedLines(
+    result.changes[0]!.before,
+    result.changes[0]!.after,
+  );
+  assert.deepEqual(
+    lines.map((line) => [line.kind, line.text]),
+    [
+      ['context', '  "a": {'],
+      ['context', '    "nested": 1'],
+      ['context', '  },'],
+      ['removed', '  "b": 2'],
+      ['added', '  "b": 3'],
+      ['context', '}'],
+    ],
+  );
+});
+
+test('JSON diffs do not shift unchanged keys after an inserted key', async () => {
+  const before = '{\n  "a": 1,\n  "b": 2\n}';
+  const after = '{\n  "a0": 0,\n  "a": 1,\n  "b": 3\n}';
+  const lines = changedLines(before, after);
+  assert.deepEqual(
+    lines.map((line) => [line.kind, line.text]),
+    [
+      ['context', '{'],
+      ['added', '  "a0": 0,'],
+      ['context', '  "a": 1,'],
+      ['removed', '  "b": 2'],
+      ['added', '  "b": 3'],
+      ['context', '}'],
+    ],
+  );
+});

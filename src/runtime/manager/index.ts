@@ -747,6 +747,7 @@ export class Manager {
       });
       activeCalls = calls;
       const manager = this;
+      const withInstanceCounts = new Map<string, number>();
       services = (options.context ?? this.context).extend({
         experimentId: id,
         event: events.event,
@@ -890,12 +891,21 @@ export class Manager {
           use,
         ) {
           const ctx = this;
+          const instanceKey = digest({
+            callId: ctx.idempotencyKey,
+            candidateRef,
+            capability,
+          }).slice(0, 32);
+          const instanceOrdinal =
+            (withInstanceCounts.get(instanceKey) ?? 0) + 1;
+          withInstanceCounts.set(instanceKey, instanceOrdinal);
           const instanceId =
             'instance-' +
             digest({
               callId: ctx.idempotencyKey,
               candidateRef,
               capability,
+              instanceOrdinal,
             }).slice(0, 32);
           let error: unknown;
           try {

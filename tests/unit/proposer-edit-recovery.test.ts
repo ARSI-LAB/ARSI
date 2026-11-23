@@ -18,11 +18,14 @@ import { createFileApplication } from '../../src/plugins/shared/file-application
 import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
 import { resourceFiles } from '../../src/plugins/shared/agent-editing/index.js';
 
-async function fixture(responses: Array<JsonObject | (() => never)>) {
+async function fixture(
+  responses: Array<JsonObject | (() => never)>,
+  files?: Record<string, string>,
+) {
   const root = await mkdtemp(join(tmpdir(), 'rsi-proposer-recovery-'));
   const artifacts = new FileArtifacts(join(root, 'artifacts'));
   const workspaces = new FileWorkspaces(join(root, 'workspaces'), artifacts);
-  const initial = {
+  const initial = files ?? {
     'skill.md': 'one\nmiddle\nthree\n',
     'other.md': 'original',
     'notes.md': 'original notes',
@@ -143,8 +146,8 @@ async function fixture(responses: Array<JsonObject | (() => never)>) {
           parent: 'base',
           goal: 'Improve instructions',
           evidenceRefs: [],
-          ...(editConstraints ? { editConstraints } : {}),
           ...(maxCandidates === undefined ? {} : { maxCandidates }),
+          ...(editConstraints ? { editConstraints } : {}),
         },
         execution,
       ),
@@ -381,6 +384,74 @@ test('edit operations enforce parent file existence and reject mixed edits to th
     await assert.rejects(f.execute(), /Cannot create skill\.md/);
     await assert.rejects(f.execute(), /Duplicate edit path: skill\.md/);
     assert.equal(f.commits(), 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an invalid tuning replacement is isolated inside a batch', async () => {
+  const f = await fixture(
+    [
+      {
+        proposals: [
+          {
+            edits: [{ op: 'replace', path: 'tuning.json', content: '{}' }],
+            reason: 'Reset engine parameters',
+          },
+          {
+            edits: [
+              { op: 'replace', path: 'skill.md', content: 'valid change' },
+            ],
+            reason: 'Improve instructions',
+          },
+        ],
+      },
+    ],
+    {
+      'tuning.json': '{"model":"base"}',
+      'skill.md': 'one\nmiddle\nthree\n',
+    },
+  );
+  try {
+    const result = object(await f.execute(undefined, 2));
+    assert.equal(result.status, 'batch');
+    const candidates = result.candidates as JsonObject[];
+    assert.equal(candidates.length, 1);
+    assert.match(String(candidates[0].rationale), /Improve instructions/);
+    assert.equal(f.commits(), 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a batch without valid proposals reports rejection feedback', async () => {
+  const f = await fixture(
+    [
+      {
+        proposals: [
+          {
+            edits: [{ op: 'replace', path: 'tuning.json', content: '{}' }],
+            reason: 'Reset engine parameters',
+          },
+        ],
+      },
+    ],
+    {
+      'tuning.json': '{"model":"base"}',
+      'skill.md': 'one\nmiddle\nthree\n',
+    },
+  );
+  try {
+    const result = object(await f.execute(undefined, 1));
+    assert.equal(result.status, 'no-change');
+    assert.equal(result.diffRef, null);
+    assert.match(String(result.rationale), /non-empty configuration object/);
+    assert.equal(f.commits(), 0);
+    const parent = await f.execution.readCandidate('base');
+    assert.deepEqual(await resourceFiles(parent.artifactRef, f.execution), {
+      'tuning.json': '{"model":"base"}',
+      'skill.md': 'one\nmiddle\nthree\n',
+    });
   } finally {
     await f.close();
   }

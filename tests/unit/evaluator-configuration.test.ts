@@ -409,7 +409,16 @@ test('inferencebench resolves the bundled AISBench SSH profile with the owned en
     services: { workload: {} },
     benchmark: {
       name: 'aisbench',
-      config: { workload: { inputLength: 512, concurrency: 4 } },
+      config: {
+        workload: {
+          dataset: 'gsm8k',
+          inputLength: 512,
+          concurrency: 4,
+          generationParams: {
+            chat_template_kwargs: { enable_thinking: false },
+          },
+        },
+      },
       solver: { service: 'workload', config: solverConfig },
     },
   };
@@ -425,12 +434,21 @@ test('inferencebench resolves the bundled AISBench SSH profile with the owned en
   );
   assert.deepEqual(object(native.benchmark).workload, {
     type: 'synthetic-text',
+    dataset: 'gsm8k',
+    generationParams: {
+      chat_template_kwargs: { enable_thinking: false },
+    },
     inputTokens: 512,
   });
+  assert.equal(object(native.benchmark).config, undefined);
   assert.deepEqual(object(native.benchmark).concurrency, [8]);
   assert.deepEqual(object(object(config.benchmark).config).workload, {
+    dataset: 'gsm8k',
     inputLength: 512,
     concurrency: 4,
+    generationParams: {
+      chat_template_kwargs: { enable_thinking: false },
+    },
   });
   assert.equal(object(native.benchmark).solver, undefined);
   assert.deepEqual(object(object(native.target).service), {
@@ -464,6 +482,12 @@ test('inferencebench resolves the bundled AISBench SSH profile with the owned en
   assert.equal(resolved.experiment.services.default.api, 'openai-completions');
   assert.equal(resolved.experiment.scheduler.name, 'local');
   assert.equal(resolved.experiment.scheduler.config.concurrency, 1);
+  assert.equal(
+    object(
+      object(object(resolved.experiment.benchmark).config).syntheticWorkload,
+    ).dataset,
+    'gsm8k',
+  );
 });
 
 test('agentbench forwards only explicitly configured service output limits', async (t) => {

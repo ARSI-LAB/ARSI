@@ -99,43 +99,68 @@ function aisbenchWorkload(config: JsonObject): {
   const dataset = legacy.dataset ?? legacy.datasets;
   const inputTokens = legacy.inputLength ?? legacy.inputTokens;
   const outputTokens = legacy.outputLength ?? legacy.outputTokens;
-  const type =
-    dataset !== undefined
-      ? 'dataset'
-      : inputTokens !== undefined || outputTokens !== undefined
-        ? 'synthetic-text'
-        : 'dataset';
-  const workload: JsonObject = {
-    type,
-    ...select(legacy, [
-      'backend',
-      'stream',
-      'prefixCache',
-      'testType',
-      'requestRate',
-      'warmups',
-      'images',
-      'textTokens',
-      'sampleOutputTokens',
-      'manifest',
-      'action',
-      'args',
-      'file',
-      'files',
-      'remoteFile',
-    ]),
-    ...(dataset === undefined ? {} : { dataset }),
-    ...(legacy.dataCount === undefined && legacy.requests === undefined
-      ? {}
-      : { requests: legacy.dataCount ?? legacy.requests }),
-    ...(legacy.maxOutputTokens === undefined && outputTokens === undefined
-      ? {}
-      : { outputTokens: legacy.maxOutputTokens ?? outputTokens }),
-    ...(inputTokens === undefined ? {} : { inputTokens }),
-  };
+  const synthetic = inputTokens !== undefined || outputTokens !== undefined;
+  const workload: JsonObject = synthetic
+    ? {
+        type: 'synthetic-text',
+        ...select(legacy, [
+          'dataset',
+          'generationParams',
+          'prefixCache',
+          'testType',
+          'requestRate',
+          'warmups',
+        ]),
+        ...(legacy.dataCount === undefined && legacy.requests === undefined
+          ? {}
+          : { requests: legacy.dataCount ?? legacy.requests }),
+        ...(legacy.maxOutputTokens === undefined && outputTokens === undefined
+          ? {}
+          : { outputTokens: legacy.maxOutputTokens ?? outputTokens }),
+        ...(inputTokens === undefined ? {} : { inputTokens }),
+      }
+    : {
+        type: 'dataset',
+        ...select(legacy, [
+          'backend',
+          'stream',
+          'images',
+          'textTokens',
+          'sampleOutputTokens',
+          'manifest',
+          'action',
+          'args',
+          'file',
+          'files',
+          'remoteFile',
+        ]),
+        ...(dataset === undefined ? {} : { dataset }),
+        ...(legacy.dataCount === undefined && legacy.requests === undefined
+          ? {}
+          : { requests: legacy.dataCount ?? legacy.requests }),
+        ...(legacy.maxOutputTokens === undefined && outputTokens === undefined
+          ? {}
+          : { outputTokens: legacy.maxOutputTokens ?? outputTokens }),
+      };
+  const settings = omit(config, [
+    'collect',
+    'concurrency',
+    'profiling',
+    'workload',
+  ]);
+  if (!synthetic)
+    Object.assign(
+      settings,
+      select(legacy, [
+        'options',
+        'pressureSeconds',
+        'speculativeDecoding',
+        'summarizer',
+      ]),
+    );
   return {
     workload,
-    settings: omit(config, ['collect', 'concurrency', 'profiling', 'workload']),
+    settings,
   };
 }
 

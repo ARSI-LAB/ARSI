@@ -86,7 +86,7 @@ export function validateResult(result, schema, anchors, threads) {
 async function invoke(
   snapshot,
   prompt,
-  signal,
+  { signal, model, reasoningEffort },
   verification = false,
   onReviewStarted,
 ) {
@@ -104,6 +104,10 @@ async function invoke(
       '--ask-for-approval',
       'never',
       'exec',
+      ...(model ? ['-m', model] : []),
+      ...(reasoningEffort
+        ? ['-c', 'model_reasoning_effort="' + reasoningEffort + '"']
+        : []),
       ...(onReviewStarted ? ['--json'] : []),
       '--ignore-user-config',
       '--ignore-rules',
@@ -142,7 +146,7 @@ async function invoke(
 export async function review(
   snapshot,
   input,
-  signal,
+  config = {},
   call = invoke,
   onReviewStarted,
 ) {
@@ -172,7 +176,7 @@ export async function review(
     await call(
       snapshot,
       snapshot.prompt + '\n\n' + context,
-      signal,
+      config,
       false,
       onReviewStarted,
     ),
@@ -188,7 +192,7 @@ export async function review(
     context,
     data(candidates),
   ].join('\n\n');
-  const response = await call(snapshot, verifier, signal, true);
+  const response = await call(snapshot, verifier, config, true);
   if (!validVerification(response)) throw new Error('Invalid verifier schema');
   const remaining = new Map(candidates.map((f) => [f.finding_id, f]));
   const verified = [];

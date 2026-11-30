@@ -1,8 +1,25 @@
+import { text } from 'node:stream/consumers';
 import { command } from './process.mjs';
 
 export const summaryMarker = '<!-- arsi-ai-review:summary -->';
 const member = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);
 const reviewLabel = 'ai-review';
+const hasReviewLabel = (labels) =>
+  labels.some((label) => label.name.toLowerCase() === reviewLabel);
+
+export function isResolvePermissionError(error) {
+  const message = error?.message ?? '';
+  if (/rate[\s_-]*limit|HTTP (?:429|5\d\d)\b/i.test(message)) return false;
+  const code = error?.type ?? error?.extensions?.code ?? error?.code;
+  if (code) return code === 'FORBIDDEN';
+  if (/[\r\n]/.test(message)) return false;
+  const reason = message
+    .replace(/^(?:gh exited 1: )?(?:gh: )?(?:GraphQL: )?/i, '')
+    .replace(/^(?:you|(?:the )?(?:viewer|user|account)) /i, '');
+  return /^(?:forbidden|permission denied|resource not accessible by (?:integration|personal access token)|lacks? (?:the )?permission|(?:does|do) not have (?:the )?(?:required )?permission)\b/i.test(
+    reason,
+  );
+}
 
 export function confirmedRules(rules, files) {
   // A green job label cannot attest that a PR editing the gate kept its rules.
@@ -42,10 +59,11 @@ export function github(repo, signal, execute = command) {
     throw new Error('Invalid GitHub owner/repository');
   const [owner, name] = repo.split('/');
   const base = 'repos/' + repo;
-  const gh = (args, input) =>
+  const gh = (args, input, consumeStdout) =>
     execute('gh', ['api', '--hostname', 'github.com', ...args], {
       signal,
       input,
+      consumeStdout,
       env: { ...process.env, GH_PROMPT_DISABLED: '1' },
     });
   const api = async (path, method, data) =>
@@ -70,41 +88,50 @@ export function github(repo, signal, execute = command) {
     return all.flatMap((page) => (field ? page[field] : page));
   };
   const graphql = async (query, variables) => {
-    const result = await api('graphql', 'POST', { query, variables });
-    if (result.errors?.length) throw new Error('GitHub GraphQL request failed');
+    // gh prints the structured GraphQL response on stdout even when it exits 1.
+    let body, cliError;
+    try {
+      const output = await gh(
+        ['graphql', '--include', '-X', 'POST', '--input', '-'],
+        JSON.stringify({ query, variables }),
+        async (stdout) => {
+          body = await text(stdout);
+        },
+      );
+      body ??= output;
+    } catch (error) {
+      if (!body || !error.message.startsWith('gh exited 1:')) throw error;
+      cliError = error;
+    }
+    const headers = body.match(/^HTTP\/\S+ (\d{3})\b[\s\S]*?\r?\n\r?\n/);
+    if (headers) {
+      const status = Number(headers[1]);
+      if (status >= 400 && status !== 403)
+        throw new Error('GitHub GraphQL HTTP ' + status);
+      body = body.slice(headers[0].length);
+    }
+    let result;
+    try {
+      result = JSON.parse(body);
+    } catch {
+      throw cliError ?? new Error('Invalid GitHub GraphQL response');
+    }
+    if (result.errors?.length) {
+      if (result.errors.every(isResolvePermissionError))
+        throw Object.assign(new Error('GitHub GraphQL permission denied'), {
+          code: 'FORBIDDEN',
+        });
+      throw new Error('GitHub GraphQL request failed');
+    }
+    if (cliError) throw cliError;
     return result.data;
   };
-  const permission = async (login) => {
-    if (!login || !/^[A-Za-z0-9-]+$/.test(login)) return false;
-    const result = await api(base + '/collaborators/' + login + '/permission');
-    return ['admin', 'maintain', 'write'].includes(result.permission);
-  };
-  async function authorization(pr, comments) {
+  function authorization(pr) {
     if (member.has(pr.author_association)) return 'auto';
-    if (pr.labels.some((label) => label.name === reviewLabel)) {
-      const events = await pages(base + '/issues/' + pr.number + '/events');
-      const last = events
-        .filter(
-          (e) =>
-            ['labeled', 'unlabeled'].includes(e.event) &&
-            e.label?.name === reviewLabel,
-        )
-        .at(-1);
-      if (last?.event === 'labeled' && (await permission(last.actor?.login)))
-        return 'maintainer';
-    }
-    for (const c of comments.filter(
-      (c) =>
-        c.body?.trim() === '/ai-review' && member.has(c.author_association),
-    )) {
-      if (await permission(c.user.login)) return 'maintainer';
-    }
-    return null;
+    return hasReviewLabel(pr.labels) ? 'maintainer' : null;
   }
   async function markReviewStarted(pr) {
-    const hasMarker = (labels) =>
-      labels.some((label) => label.name.toLowerCase() === reviewLabel);
-    if (!member.has(pr.author_association) || hasMarker(pr.labels)) return;
+    if (!member.has(pr.author_association) || hasReviewLabel(pr.labels)) return;
     const labels = await api(
       base + '/issues/' + pr.number + '/labels',
       'POST',
@@ -112,7 +139,8 @@ export function github(repo, signal, execute = command) {
         labels: [reviewLabel],
       },
     );
-    if (!hasMarker(labels)) throw new Error('Automatic review label missing');
+    if (!hasReviewLabel(labels))
+      throw new Error('Automatic review label missing');
   }
   async function l1(pr) {
     // Only the named workflow's latest run for this PR snapshot may enable L2.

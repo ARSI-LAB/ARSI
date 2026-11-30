@@ -199,12 +199,14 @@ try {
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {proposerContract,applicationContract} from 'arsi/contracts';
+export const doctorHooks = {};
 export const customDefinition={
  id:'proposer.consumer-doctor',contract:proposerContract,
  configSchema:{type:'object',properties:{inputFile:{type:'string','x-rsi-path':'file'}},required:['inputFile']},
  async create(config, ctx){
   ctx.event.on('rsi/doctor', (context) => {
    async function isInputReady(signal) {
+    doctorHooks.check?.();
     if(context.binding.pluginId!=='proposer.consumer-doctor')throw Error('Missing binding metadata');
     const value=await readFile(context.binding.config.inputFile,{encoding:'utf8',signal});
     return value==='doctor-ready';
@@ -217,7 +219,7 @@ export const customDefinition={
   ctx.event.on('rsi/cleanup', ({experimentId,bindingId,dryRun}) => [
    {key:experimentId + '/' + bindingId,status:dryRun ? 'preview':'complete'},
   ]);
-  return {async execute(){throw Error('unexpected proposer execution');},async dispose(){}};
+  return {async execute(){throw Error('unexpected proposer execution');},async dispose(){doctorHooks.dispose?.();}};
  }
 };
 export function register(registry){
@@ -249,6 +251,36 @@ export function register(registry){
   const doctorReport = JSON.parse(
     execFileSync(process.execPath, doctorJsonArgs, doctorOptions),
   );
+  const sdkReport = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `
+import assert from 'node:assert/strict';
+import {doctor} from 'arsi';
+import {doctorHooks} from './doctor-extension/index.mjs';
+const options = {pluginDirectories:[process.argv[2]], homeDirectory:false};
+console.log(JSON.stringify(await doctor(process.argv[1], options)));
+for (const phase of ['check', 'dispose']) {
+  const controller = new AbortController();
+  const stopped = new Error('Caller stopped the diagnostic');
+  const cleanup = new Error('Plugin cleanup failed');
+  doctorHooks.check = () => { if (phase === 'check') controller.abort(stopped); };
+  doctorHooks.dispose = () => { controller.abort(stopped); throw cleanup; };
+  await assert.rejects(doctor(process.argv[1], {...options, signal:controller.signal}), error => {
+    assert.equal(error.interruption, stopped);
+    assert.equal(error.cause, cleanup);
+    return true;
+  });
+}
+`,
+      doctorRecipePath,
+      doctorExtension,
+    ],
+    { ...doctorOptions, cwd: consumer },
+  );
+  assert.deepEqual(JSON.parse(sdkReport), doctorReport);
   assert.deepEqual(Object.keys(doctorReport).sort(), ['checks', 'recipeId']);
   assert.ok(doctorReport.checks.every(({ status }) => status !== 'failed'));
   assert.equal(

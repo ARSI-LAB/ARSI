@@ -6,6 +6,7 @@ import type {
   EventPipeline,
   OperationEventMap,
 } from '../../contracts/index.js';
+import { RuntimeCleanupInterruptedError } from '../../shared/errors.js';
 import type { Registry } from '../registry/index.js';
 import { type EventScope, ManagedEvents } from '../services/events.js';
 
@@ -277,7 +278,15 @@ export async function withBindingInstance<
       }
     },
   );
-  lifetime.defer(operation.dispose);
+  lifetime.defer(async () => {
+    try {
+      await operation.dispose();
+    } catch (error) {
+      if (context.signal.aborted)
+        throw new RuntimeCleanupInterruptedError(context.signal.reason, error);
+      throw error;
+    }
+  });
   context.signal.throwIfAborted();
   const handlers = [...scope.subscriptions].filter(
     (entry) => entry.name === name,

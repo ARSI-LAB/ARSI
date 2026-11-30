@@ -13,6 +13,20 @@ arsi doctor my-experiment/recipe.yaml
 - From a source checkout, run `pnpm build` first. Set the environment variables required by the selected components before running `pnpm arsi doctor my-experiment/recipe.yaml`.
 - `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible bindings, proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
 
+Node.js hosts can import `doctor` from `arsi`. It loads the same extensions and runs the same checks as the CLI, then disposes its Runtime. Check the report before starting a run. Aborting the signal rejects the call after cleanup. If plugin disposal also fails, the rejection carries the abort reason in `interruption` and the cleanup error in `cause`.
+
+```js
+import { doctor } from 'arsi';
+
+const report = await doctor('my-experiment/recipe.yaml', {
+  pluginDirectories: ['./plugins'],
+  signal: AbortSignal.timeout(60_000),
+});
+if (report.checks.some((check) => check.status === 'failed')) {
+  throw new Error(JSON.stringify(report.checks));
+}
+```
+
 ## 2. How it works
 
 ### Loading and dispatch

@@ -12,7 +12,11 @@ import {
   redactConfiguration,
   RuntimeCleanupInterruptedError,
 } from '../../shared/errors.js';
-import type { Runtime } from '../context.js';
+import {
+  createRuntime,
+  type Runtime,
+  type RuntimeOptions,
+} from '../context.js';
 import {
   pathContains,
   selectedResourceFields,
@@ -33,7 +37,28 @@ import {
   redactDoctorReport,
 } from './report.js';
 
-/** The caller owns the Runtime if diagnosis throws before releasing it. */
+export interface DoctorOptions
+  extends Pick<
+    RuntimeOptions,
+    'pluginDirectories' | 'homeDirectory' | 'rootDirectory' | 'directory'
+  > {
+  signal?: AbortSignal;
+}
+
+/** Diagnose a Recipe using an owned Runtime. Failed checks are returned in the
+ * report. Cancellation rejects after the Runtime releases its resources. */
+export async function doctor(
+  recipePath: string,
+  { signal = new AbortController().signal, ...options }: DoctorOptions = {},
+): Promise<DoctorReport> {
+  let runtime: Runtime;
+  return runDoctor(recipePath, {
+    signal,
+    openRuntime: async () => (runtime = await createRuntime(options)),
+    releaseRuntime: () => runtime.dispose(),
+  });
+}
+
 export async function runDoctor(
   recipePath: string,
   {
@@ -46,6 +71,7 @@ export async function runDoctor(
     releaseRuntime(): Promise<void>;
   },
 ): Promise<DoctorReport> {
+  signal.throwIfAborted();
   let runtime: Runtime;
   try {
     runtime = await openRuntime();
@@ -54,20 +80,28 @@ export async function runDoctor(
     return createFailureReport('runtime.registration', error);
   }
 
+  const cleanupErrors: unknown[] = [];
   const report = await doctorRecipe(runtime, recipePath, { signal }).catch(
     (error: unknown) => {
-      signal.throwIfAborted();
+      if (error instanceof RuntimeCleanupInterruptedError)
+        cleanupErrors.push(error.cause);
       return createFailureReport('doctor.runtime', error);
     },
   );
   try {
     await releaseRuntime();
   } catch (error) {
-    if (signal.aborted)
-      throw new RuntimeCleanupInterruptedError(signal.reason, error);
+    cleanupErrors.push(error);
     const cleanupReport = createFailureReport('runtime.cleanup', error);
     report.checks.push(...cleanupReport.checks);
   }
+  if (signal.aborted && cleanupErrors.length)
+    throw new RuntimeCleanupInterruptedError(
+      signal.reason,
+      cleanupErrors.length === 1
+        ? cleanupErrors[0]
+        : new AggregateError(cleanupErrors),
+    );
   signal.throwIfAborted();
   return report;
 }
@@ -238,6 +272,7 @@ async function checkBinding(
     signal.throwIfAborted();
     appendBindingResult(report, binding, bindingResult);
   } catch (error) {
+    if (error instanceof RuntimeCleanupInterruptedError) throw error;
     signal.throwIfAborted();
     appendBindingResult(report, binding, {
       checks: [
@@ -283,6 +318,9 @@ export async function diagnoseBinding(
       }
     );
   } catch (error) {
+    // A failed asynchronous disposer suppresses an error from the diagnostic body.
+    const disposal = error instanceof SuppressedError ? error.error : error;
+    if (disposal instanceof RuntimeCleanupInterruptedError) throw disposal;
     signal.throwIfAborted();
     return {
       checks: [{ id: 'script', status: 'failed', reason: errorText(error) }],

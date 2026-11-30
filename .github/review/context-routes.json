@@ -302,5 +302,34 @@
     "documents": [],
     "topics": ["architecture-overview"],
     "ccMemory": true
+  },
+  {
+    "paths": ["src/", "web/", "examples/", "scripts/", "package.json"],
+    "documents": [],
+    "topics": ["documentation"],
+    "ccMemory": true
+  },
+  {
+    "paths": [
+      "src/entries/",
+      "src/policies/",
+      "src/runtime/",
+      "src/shared/",
+      "src/index.ts"
+    ],
+    "documents": [],
+    "topics": ["contracts"],
+    "ccMemory": true
+  },
+  {
+    "paths": [
+      "src/runtime/loaders/",
+      "src/runtime/registry/",
+      "src/policies/",
+      "examples/"
+    ],
+    "documents": [],
+    "topics": ["plugins"],
+    "ccMemory": true
   }
 ]

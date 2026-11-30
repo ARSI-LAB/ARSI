@@ -96,6 +96,44 @@ test('agent records preserve content without redaction and enforce call ownershi
   );
 });
 
+test('a call without agent records keeps the trace page contract', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'rsi-trace-missing-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { facts, artifacts } = await seedObservation(directory);
+  await facts.write('calls', 'missing-trace', {
+    experimentId: 'run-alpha',
+    callId: 'missing-trace',
+    pluginId: 'custom.chat',
+    contractId: 'contract.agent',
+    bindingId: 'agent',
+    status: 'succeeded',
+    finishedAt: '2026-11-30T00:00:00.000Z',
+  });
+  const query = new ObservationQueries(facts, artifacts, directory);
+  const trace = parseCallTrace(
+    await query.callTrace('run-alpha', 'missing-trace', 0, 300),
+  );
+  assert.equal(trace.recording, 'unavailable');
+  assert.equal(
+    trace.unavailable,
+    'No agent record has been saved for this call',
+  );
+  assert.deepEqual(trace.items, []);
+
+  const { default: Fastify } = await import('fastify');
+  const { registerObservationRoutes } = await import(
+    '../../src/entries/web/observation.js'
+  );
+  const app = Fastify();
+  t.after(() => app.close());
+  registerObservationRoutes(app, query);
+  const response = await app.inject(
+    '/api/observation/experiments/run-alpha/calls/missing-trace/trace?limit=300',
+  );
+  assert.equal(response.statusCode, 200);
+  assert.equal(parseCallTrace(response.json()).recording, 'unavailable');
+});
+
 test('candidate creation paths follow recorded parent calls rather than later evaluations', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'rsi-origins-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

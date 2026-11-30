@@ -206,6 +206,11 @@ test('editor retries one schema-invalid result and surfaces a second failure', a
         name: 'result envelope',
         detail: 'Agent output: data must NOT have additional properties',
       },
+      {
+        name: 'foreign error identity',
+        detail: "Agent output: data must have required property 'proposals'",
+        foreign: true,
+      },
     ];
     for (const item of cases) {
       let calls = 0;
@@ -216,6 +221,10 @@ test('editor retries one schema-invalid result and surfaces a second failure', a
         readEvidence: async () => ({}),
         invokeAgent: async (_binding, request) => {
           calls += 1;
+          if (calls === 1 && 'foreign' in item && item.foreign)
+            throw Object.assign(new Error(item.detail), {
+              name: 'AgentOutputError',
+            });
           if (calls === 1)
             throw new AgentOutputError(item.detail, {
               cause: new Error(item.name),
@@ -227,6 +236,10 @@ test('editor retries one schema-invalid result and surfaces a second failure', a
           assert.match(
             request.message,
             /top-level structure required by that schema/u,
+          );
+          assert.match(
+            request.message,
+            /Return \{"edits":\[\.\.\.\],"reason":"\.\.\."\}/u,
           );
           return { edits: [], reason: `Recovered from ${item.name}` };
         },

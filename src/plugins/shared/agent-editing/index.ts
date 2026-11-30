@@ -2,6 +2,7 @@ import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, matchesGlob } from 'node:path';
 import {
   AgentOutputError,
+  isAgentOutputError,
   type AgentInput,
   type RuntimeContext,
   type JsonObject,
@@ -199,18 +200,34 @@ Read context/input.json for the target, edit constraints, observations and sourc
       return result;
     } catch (error) {
       context.signal?.throwIfAborted();
-      if (
-        !retryInvalidOutput ||
-        retried ||
-        !(error instanceof AgentOutputError)
-      )
+      if (!retryInvalidOutput || retried || !isAgentOutputError(error))
         throw error;
       retried = true;
       const detail =
         error instanceof Error ? error.message.slice(0, 1000) : String(error);
-      currentMessage = `${request.message}\n\nYour previous final response failed output validation: ${detail}\nReturn exactly one JSON object matching outputSchema. Use the top-level structure required by that schema; do not add a status, result, or other envelope unless the schema requires it. For edits, use unique normalized relative paths and satisfy every edit constraint.`;
+      currentMessage = `${request.message}\n\nYour previous final response failed output validation: ${detail}\nReturn exactly one JSON object matching outputSchema. Use the top-level structure required by that schema. Required top-level keys: ${requiredKeys(outputSchema)}. Do not add a status, result, or other envelope unless the schema requires it. ${editContractHint(outputSchema)} For edits, use unique normalized relative paths and satisfy every edit constraint.`;
     }
   }
+}
+
+function requiredKeys(schema: JsonSchema): string {
+  if (
+    schema === false ||
+    schema === null ||
+    typeof schema !== 'object' ||
+    !Array.isArray(schema.required)
+  )
+    return '(as defined by outputSchema)';
+  return schema.required.map(String).join(', ') || '(none)';
+}
+
+function editContractHint(schema: JsonSchema): string {
+  const keys = requiredKeys(schema);
+  if (/\bproposals\b/u.test(keys))
+    return 'Return {"proposals":[...]}; put reason and edits inside each proposal, never at the top level.';
+  if (/\bedits\b/u.test(keys))
+    return 'Return {"edits":[...],"reason":"..."}; each edit contains path and content, and reason must not be placed inside an edit.';
+  return '';
 }
 /** Validate the complete plan before any file is changed. */
 export async function validateEdits(

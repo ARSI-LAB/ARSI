@@ -14,6 +14,7 @@ import { agentbenchDefinition } from '../../src/plugins/evaluator-agentbench/ind
 import { inferencebenchDefinition } from '../../src/plugins/evaluator-inferencebench/index.js';
 import { createAgentbench } from '../../src/plugins/evaluator-agentbench/service.js';
 import { createInferencebench } from '../../src/plugins/evaluator-inferencebench/service.js';
+import { parseEvaluatorConfig } from '../../src/plugins/shared/evaluator-adapter/configuration.js';
 import { captureEvaluatorConfiguration } from '../fixtures/evaluator-configuration.js';
 
 async function temporaryDirectory(t: TestContext): Promise<string> {
@@ -52,6 +53,12 @@ async function inferencebenchConfiguration(
     directory,
   );
 }
+
+test('Evaluator configuration accepts operator configs without services', () => {
+  const config = parseEvaluatorConfig({ mode: 'operator', benchmark: 'gsm8k' });
+  assert.equal(config.mode, 'operator');
+  assert.equal(config.services, undefined);
+});
 
 test('Evaluator plugins persist SDK-normalized settings without mutating the input or injecting defaults', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'rsi-evaluator-passthrough-'));

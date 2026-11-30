@@ -26,7 +26,7 @@ export const configSchema: JsonObject = { type: 'object' };
 export function parseEvaluatorConfig(value: unknown): SdkEvaluatorConfig {
   const config = parseSdkConfig(value);
   // RSI persists the input before SDK execution; reject literal secrets before writing.
-  for (const service of Object.values(config.services)) {
+  for (const service of Object.values(config.services ?? {})) {
     if (
       service.api_key !== undefined &&
       !/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(service.api_key)

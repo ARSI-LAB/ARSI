@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentContract } from '../../src/contracts/index.js';
-import { nativeOptionsSchema } from '../../src/plugins/shared/native-agent/options.js';
+import {
+  nativeOptionsSchema,
+  resolveNativeOptions,
+} from '../../src/plugins/shared/native-agent/options.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { Binding } from '../../src/runtime/loaders/binding.js';
 import { Registry } from '../../src/runtime/registry/index.js';
@@ -15,6 +18,24 @@ const sharedProtocolTokens = ['-', '--', '-h', '--help', '-V', '--version'];
 
 test('native option schemas reserve only tokens supplied by the caller', () => {
   validate(nativeOptionsSchema([]), [...sharedProtocolTokens, '', '=']);
+});
+
+test('native options pass escaped environment references as literal text', (t) => {
+  mockAgentEnvironment(t, {
+    RSI_TEST_SET_ARG: 'expanded value',
+    RSI_TEST_UNSET_ARG: undefined,
+  });
+  assert.deepEqual(
+    resolveNativeOptions(
+      [
+        '${RSI_TEST_SET_ARG} $${RSI_TEST_UNSET_ARG} $${RSI_TEST_SET_ARG}',
+        '$5 $$',
+      ],
+      nativeOptionsSchema([]),
+      'agent.config.options',
+    ),
+    ['expanded value ${RSI_TEST_UNSET_ARG} ${RSI_TEST_SET_ARG}', '$5 $$'],
+  );
 });
 
 test('native Agent bindings accept argv and reject reserved options and removed fields', async (t) => {

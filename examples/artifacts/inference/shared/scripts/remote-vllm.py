@@ -12,7 +12,9 @@ Application reads the candidate's tuning.json into LifecycleRequest.parameters.
 Echo instanceId and the opaque parametersDigest in the response. A stopped
 response needs only status and instanceId. A ready response includes resources
 with queried identities. Application polls status until ready, then checks the
-configured health URL.
+configured health URL. If status cannot attribute the persisted remote owner,
+return invalid-owner with instanceId and parametersDigest so Application can
+confirm cleanup through recover before starting a new instance.
 """
 
 import json
@@ -68,7 +70,16 @@ class ResponseDetails(TypedDict, total=False):
 
 
 class LifecycleResponse(ResponseDetails):
-    status: Literal["stopped", "starting", "ready", "capacity-rejected", "startup-failed", "failed"]
+    status: Literal[
+        "stopped",
+        "starting",
+        "ready",
+        "invalid-owner",
+        "capacity-rejected",
+        "startup-failed",
+        "failed",
+        "unknown",
+    ]
     instanceId: str
 
 
@@ -166,6 +177,9 @@ def status(request: LifecycleRequest) -> LifecycleResponse:
     Verify persisted ownership and actual process identity. When ready, include
     queried Resources. Before start, report stopped only when
     absence is confirmed; do not mistake an unrelated service for this instance.
+    If persisted ownership is present but corrupt or incomplete, return
+    invalid-owner with instanceId and parametersDigest. The Application records
+    recovery intent before calling recover.
     After starting, return startup-failed for confirmed launch rejections and
     keep the matching instance available for stop confirmation.
     """
@@ -178,7 +192,7 @@ def recover(request: LifecycleRequest) -> LifecycleResponse:
     Recovery confirms remote ownership before stopping this instance and its
     descendants. Return stopped only after confirming absence. Never replace a
     live instance or another owner. Preserve remote ownership evidence and
-    report an unknown outcome when cleanup cannot be confirmed.
+    return unknown when cleanup cannot be confirmed.
     """
     raise NotImplementedError("Implement recover(): confirm and clean up owned resources")
 

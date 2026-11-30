@@ -9,6 +9,20 @@ export class OperationRejectedError extends Error {
 /** A model result failed the caller's requested output contract. */
 export class AgentOutputError extends OperationRejectedError {
   override readonly name = 'AgentOutputError';
+  readonly sourceKeys: string[];
+  readonly sourceDigest: string | null;
+
+  constructor(
+    message: string,
+    options: ErrorOptions & {
+      sourceKeys?: string[];
+      sourceDigest?: string | null;
+    } = {},
+  ) {
+    super(message, options);
+    this.sourceKeys = [...(options.sourceKeys ?? [])];
+    this.sourceDigest = options.sourceDigest ?? null;
+  }
 }
 
 /**

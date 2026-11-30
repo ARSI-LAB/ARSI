@@ -12,7 +12,7 @@ application:
     remote:
       # Interpreter on the RSI control machine, not the remote host.
       executable: python3
-      # Implement start/status/stop in this template (SSH, etc.).
+      # Implement start/status/recover/stop in this template (SSH, etc.).
       # Keep host/model/device settings in your script or local environment.
       script: ../shared/scripts/remote-vllm.py
       # Candidate JSON read by Application and sent as request.parameters on stdin.

@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import {
+  AgentOutputError,
+  OperationRejectedError,
+  type JsonObject,
+} from '../../src/contracts/index.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { normalizeAgentOutput } from '../../src/runtime/services/agent-execution/output-normalization.js';
 import { agentFixture } from '../fixtures/agent-execution.js';
@@ -62,6 +67,30 @@ test('does not guess a proposal shape when edits are incomplete', () => {
   assert.equal(normalized.normalization, undefined);
 });
 
+test('requires the exact plan shape and never fills required defaults', () => {
+  for (const value of [
+    { edits: [] },
+    { reason: 'Extra field', edits: [], status: 'ok' },
+  ]) {
+    const normalized = normalizeAgentOutput(value, proposalSchema);
+    assert.deepEqual(normalized.output, value);
+    assert.equal(normalized.normalization, undefined);
+  }
+
+  const withDefault = structuredClone(proposalSchema);
+  const item = withDefault.properties.proposals.items as JsonObject;
+  const properties = item.properties as JsonObject;
+  properties.source = {
+    type: 'string',
+    default: 'agent',
+  };
+  (item.required as string[]).push('source');
+  const plan = { reason: 'Missing defaulted source', edits: [] };
+  const normalized = normalizeAgentOutput(plan, withDefault);
+  assert.deepEqual(normalized.output, plan);
+  assert.equal(normalized.normalization, undefined);
+});
+
 test('managed Agent records normalization and returns the validated proposal batch', async (t) => {
   const f = await agentFixture();
   t.after(() => f.close());
@@ -120,4 +149,39 @@ test('managed Agent records the rejected response keys and digest', async (t) =>
   assert.equal(rejected.event.type, 'output.rejected');
   assert.deepEqual(rejected.event.sourceKeys, ['edits', 'reason']);
   assert.match(rejected.event.sourceDigest ?? '', /^[a-f0-9]{64}$/u);
+});
+
+test('managed Agent records and normalizes output errors raised by adapters', async (t) => {
+  const f = await agentFixture();
+  t.after(() => f.close());
+
+  await assert.rejects(
+    f.execute({
+      async execute() {
+        throw Object.assign(
+          new Error('Agent final response must be a JSON object'),
+          {
+            name: 'AgentOutputError',
+            sourceKeys: [],
+            sourceDigest: 'adapter-digest',
+          },
+        );
+      },
+      async dispose() {},
+    }),
+    (error: unknown) => {
+      assert.ok(error instanceof AgentOutputError);
+      assert.ok(error instanceof OperationRejectedError);
+      return true;
+    },
+  );
+
+  const records = await readAgentRecords(f.context.directory, 0, 100, true);
+  const rejected = records.items.find(
+    (record) => record.type === 'output.rejected',
+  );
+  assert.ok(rejected);
+  if (rejected.event.type !== 'output.rejected') assert.fail('wrong event');
+  assert.deepEqual(rejected.event.sourceKeys, []);
+  assert.equal(rejected.event.sourceDigest, 'adapter-digest');
 });

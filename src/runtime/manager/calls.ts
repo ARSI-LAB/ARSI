@@ -1,5 +1,8 @@
 import { persistFact } from '../storage/persistence-error.js';
-import { OperationRejectedError } from '../../contracts/runtime/errors.js';
+import {
+  isAgentOutputError,
+  OperationRejectedError,
+} from '../../contracts/runtime/errors.js';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { getLogger } from '@logtape/logtape';
@@ -579,7 +582,11 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     const supervised = job.catch((error) => {
       if (
         !optionalCalls.has(callId) &&
-        !(error instanceof OperationRejectedError && active.has(caller.callId))
+        !(
+          (error instanceof OperationRejectedError ||
+            isAgentOutputError(error)) &&
+          active.has(caller.callId)
+        )
       )
         options.onFailure(error, caller);
       throw error;

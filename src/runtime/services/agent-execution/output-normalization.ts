@@ -1,6 +1,6 @@
 import type { JsonObject, JsonSchema } from '../../../contracts/index.js';
 import { digest, object } from '../../../shared/json.js';
-import { validate } from '../../../shared/schema.js';
+import { validateShape } from '../../../shared/schema.js';
 
 export type AgentOutputNormalization = {
   rule: 'wrap-single-proposal';
@@ -29,15 +29,17 @@ export function normalizeAgentOutput(
   if (
     proposalItems === null ||
     Object.hasOwn(value, 'proposals') ||
-    !Array.isArray(value.edits)
+    !Array.isArray(value.edits) ||
+    typeof value.reason !== 'string' ||
+    Object.keys(value).sort().join('\0') !== 'edits\0reason'
   )
     return { output: value };
 
   try {
     const plan = object(structuredClone(value));
-    validate(proposalItems, plan, 'Agent proposal');
+    validateShape(proposalItems, plan, 'Agent proposal');
     const normalized = { proposals: [plan] };
-    validate(schema, normalized, 'Agent output');
+    validateShape(schema, normalized, 'Agent output');
     return {
       output: normalized,
       normalization: {

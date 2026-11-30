@@ -140,6 +140,69 @@ test('Agent invocation listeners cannot change the caller or the forwarded reque
   await fixture.run();
 });
 
+test('a foreign Agent output rejection does not abort the owning caller before retry', async () => {
+  let calls = 0;
+  const agent: OperationDefinition = {
+    id: 'test.foreign-output-agent',
+    contract: agentContract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute() {
+          calls += 1;
+          if (calls === 1)
+            throw Object.assign(
+              new Error(
+                "Agent output: data must have required property 'answer'",
+              ),
+              { name: 'AgentOutputError' },
+            );
+          return { answer: 'recovered' };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    async (context) => {
+      const request = {
+        message: 'retry output',
+        cwd: await prepareAgentProject(context, 'test', {}, [], []),
+        outputSchema: {
+          type: 'object',
+          required: ['answer'],
+          properties: { answer: { type: 'string' } },
+          additionalProperties: false,
+        },
+      };
+      await assert.rejects(
+        context.invokeAgent('agent', request),
+        /required property 'answer'/u,
+      );
+      context.signal.throwIfAborted();
+      assert.deepEqual(
+        await context.invokeAgent('agent', {
+          ...request,
+          message: 'retry output corrected',
+        }),
+        { answer: 'recovered' },
+      );
+      return { calls };
+    },
+    {
+      plugins: [agent],
+      bindings: { agent: { plugin: agent.id, config: {} } },
+    },
+  );
+  try {
+    const result = await fixture.run();
+    assert.equal(result.status, 'succeeded');
+    assert.deepEqual(result.output, { calls: 2 });
+  } finally {
+    await fixture.dispose();
+  }
+});
+
 test('Manager invokes exact Agent bindings and never falls back to an implementation ID', async () => {
   let executions = 0;
   const agent: OperationDefinition = {

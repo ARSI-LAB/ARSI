@@ -3,7 +3,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { AgentOutputError, RuntimeContext } from '../../src/contracts/index.js';
+import {
+  AgentOutputError,
+  RuntimeContext,
+  type JsonObject,
+} from '../../src/contracts/index.js';
 import {
   agentConfigSchema,
   editResource,
@@ -13,6 +17,7 @@ import {
 } from '../../src/plugins/shared/agent-editing/index.js';
 import { prepareAgentProject } from '../../src/index.js';
 import { createArtifactSelector } from '../../src/plugins/selector-artifacts/service.js';
+import { proposerEditOutputSchema } from '../../src/plugins/proposer-agent/edits.js';
 import {
   FileArtifacts,
   FileWorkspaces,
@@ -348,6 +353,152 @@ test('editor retries one invalid edit plan before changing the resource', async 
       'note.md': 'recovered',
     });
     assert.match(updated.reason, /one edit per path/u);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('Proposer correction prompts describe the tagged edit variants', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-editor-tagged-retry-'));
+  try {
+    const prompt = join(root, 'prompt.md');
+    await writeFile(prompt, 'Return the proposer edit contract.\n');
+    const batchSchema = {
+      type: 'object',
+      additionalProperties: false,
+      required: ['proposals'],
+      properties: {
+        proposals: {
+          type: 'array',
+          maxItems: 1,
+          items: proposerEditOutputSchema,
+        },
+      },
+    };
+    const response = {
+      reason: 'Apply tagged operations',
+      edits: [
+        { op: 'create', path: 'new.md', content: 'new' },
+        { op: 'replace', path: 'existing.md', content: 'replacement' },
+        {
+          op: 'patch',
+          path: 'patched.md',
+          changes: [{ oldText: 'old', newText: 'new' }],
+        },
+        { op: 'delete', path: 'deleted.md' },
+      ],
+    };
+    for (const [schema, result] of [
+      [proposerEditOutputSchema, response],
+      [batchSchema, { proposals: [response] }],
+    ] as const) {
+      let calls = 0;
+      const context = new RuntimeContext().extend({
+        directory: root,
+        signal: new AbortController().signal,
+        artifacts: new FileArtifacts(join(root, 'artifacts')),
+        readEvidence: async () => ({}),
+        invokeAgent: async (_binding, request) => {
+          calls += 1;
+          if (calls === 1)
+            throw new AgentOutputError(
+              "Agent output: data must have required property 'op'",
+            );
+          assert.match(
+            request.message,
+            /\{"op":"create","path":"\.\.\.","content":"\.\.\."\}/u,
+          );
+          assert.match(
+            request.message,
+            /\{"op":"patch","path":"\.\.\.","changes"/u,
+          );
+          assert.match(request.message, /Delete must omit content/u);
+          return result as unknown as JsonObject;
+        },
+      });
+      const actual = await requestEdit(
+        { prompt },
+        { goal: 'Improve guidance' },
+        null,
+        context,
+        'Improve the supplied files.',
+        undefined,
+        schema,
+        [],
+        true,
+      );
+      validate(schema, actual, 'corrected output');
+      assert.equal(calls, 2);
+    }
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test('editor retries file-versus-directory conflicts before applying edits', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-editor-tree-retry-'));
+  try {
+    const prompt = join(root, 'prompt.md');
+    await writeFile(prompt, 'Return the edit contract.\n');
+    const artifacts = new FileArtifacts(join(root, 'artifacts'));
+    const snapshot = await artifacts.putJson({
+      kind: 'file-tree',
+      files: [
+        {
+          path: 'notes',
+          mode: 0o644,
+          base64: Buffer.from('existing file').toString('base64'),
+        },
+        {
+          path: 'folder/input.md',
+          mode: 0o644,
+          base64: Buffer.from('existing input').toString('base64'),
+        },
+      ],
+    });
+    for (const [invalidPath, correctedPath] of [
+      ['notes/summary.md', 'summary.md'],
+      ['folder', 'folder/summary.md'],
+    ] as const) {
+      let calls = 0;
+      const context = new RuntimeContext().extend({
+        directory: root,
+        signal: new AbortController().signal,
+        artifacts,
+        workspaces: new FileWorkspaces(join(root, 'workspaces'), artifacts),
+        readEvidence: async () => ({}),
+        invokeAgent: async (_binding, request) => {
+          calls += 1;
+          if (calls === 1)
+            return {
+              edits: [{ path: invalidPath, content: 'invalid' }],
+              reason: `Initial ${invalidPath}`,
+            };
+          assert.match(
+            request.message,
+            /conflicts with a file|cannot overwrite a directory/u,
+          );
+          return {
+            edits: [{ path: correctedPath, content: 'recovered' }],
+            reason: `Corrected ${correctedPath}`,
+          };
+        },
+      });
+      const updated = await editResource(
+        { prompt },
+        { goal: 'Improve guidance' },
+        snapshot,
+        context,
+        'Improve the supplied files.',
+        undefined,
+        undefined,
+        true,
+      );
+      assert.equal(calls, 2);
+      const files = await resourceFiles(updated.resourceRef, context);
+      assert.equal(files[correctedPath], 'recovered');
+      assert.equal(files.notes, 'existing file');
+    }
   } finally {
     await rm(root, { recursive: true, force: true });
   }

@@ -34,7 +34,8 @@ Use the arsi skill to start a vLLM inference parameter optimization experiment.
      metric to outputThroughput and set the ttftP90 and tpotP90 limits. Update
      the copied tuning prompt and skill to match the experiment settings.
    - Deployment. Use examples/artifacts/inference/shared/scripts/remote-vllm.py
-     as a template. Implement start, status, stop, and describe_parameters.
+     as a template. Implement start, status, recover, stop, and
+     describe_parameters.
      Launch the baseline, verify readiness, run a short AISBench test, and
      confirm cleanup. Set the serving endpoint in the Recipe and point
      application.config.remote.script to the verified deployment script.

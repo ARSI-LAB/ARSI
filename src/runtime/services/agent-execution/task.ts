@@ -4,7 +4,10 @@ import type {
   JsonObject,
   Operation,
 } from '../../../contracts/index.js';
-import { AgentOutputError } from '../../../contracts/runtime/errors.js';
+import {
+  AgentOutputError,
+  isAgentOutputError,
+} from '../../../contracts/runtime/errors.js';
 import {
   agentContract,
   type AgentInput,
@@ -97,7 +100,28 @@ export function managedAgentOperation(operation: Operation): Operation {
           event: { ...context.event, emit },
         });
         try {
-          const output = await operation.execute(input, scope);
+          let output: unknown;
+          try {
+            output = await operation.execute(input, scope);
+          } catch (error) {
+            if (!isAgentOutputError(error)) throw error;
+            const source = outputErrorSource(error);
+            const detail =
+              error instanceof Error ? error.message : String(error);
+            record({
+              runId: 'main',
+              event: {
+                type: 'output.rejected',
+                error: detail.slice(0, 2000),
+                ...source,
+              },
+            });
+            if (error instanceof AgentOutputError) throw error;
+            throw new AgentOutputError(detail, {
+              cause: error,
+              ...source,
+            });
+          }
           signal.throwIfAborted();
           let result: JsonObject;
           try {
@@ -156,6 +180,27 @@ export function managedAgentOperation(operation: Operation): Operation {
       await Promise.allSettled(active.values());
       await operation.dispose();
     },
+  };
+}
+
+function outputErrorSource(error: Error): {
+  sourceKeys: string[];
+  sourceDigest: string | null;
+} {
+  const candidate = error as Error & {
+    sourceKeys?: unknown;
+    sourceDigest?: unknown;
+  };
+  return {
+    sourceKeys: Array.isArray(candidate.sourceKeys)
+      ? candidate.sourceKeys.filter(
+          (value): value is string => typeof value === 'string',
+        )
+      : [],
+    sourceDigest:
+      typeof candidate.sourceDigest === 'string'
+        ? candidate.sourceDigest
+        : null,
   };
 }
 

@@ -223,11 +223,99 @@ function requiredKeys(schema: JsonSchema): string {
 
 function editContractHint(schema: JsonSchema): string {
   const keys = requiredKeys(schema);
-  if (/\bproposals\b/u.test(keys))
-    return 'Return {"proposals":[...]}; put reason and edits inside each proposal, never at the top level.';
+  if (/\bproposals\b/u.test(keys)) {
+    const plan = proposalItems(schema);
+    return `Return {"proposals":[...]}; put reason and edits inside each proposal, never at the top level. ${editItemsHint(plan ? editItems(plan) : null)}`;
+  }
   if (/\bedits\b/u.test(keys))
-    return 'Return {"edits":[...],"reason":"..."}; each edit contains path and content, and reason must not be placed inside an edit.';
+    return `Return {"edits":[...],"reason":"..."}; reason must not be placed inside an edit. ${editItemsHint(editItems(schema))}`;
   return '';
+}
+
+function proposalItems(schema: JsonSchema): JsonSchema | null {
+  if (
+    schema === false ||
+    schema === null ||
+    typeof schema !== 'object' ||
+    schema.properties === null ||
+    typeof schema.properties !== 'object' ||
+    Array.isArray(schema.properties)
+  )
+    return null;
+  const proposals = schema.properties.proposals;
+  if (
+    proposals === null ||
+    typeof proposals !== 'object' ||
+    Array.isArray(proposals) ||
+    proposals.items === undefined
+  )
+    return null;
+  return schemaNode(proposals.items);
+}
+
+function editItems(schema: JsonSchema): JsonSchema | null {
+  if (
+    schema === false ||
+    schema === null ||
+    typeof schema !== 'object' ||
+    schema.properties === null ||
+    typeof schema.properties !== 'object' ||
+    Array.isArray(schema.properties)
+  )
+    return null;
+  const edits = schema.properties.edits;
+  if (
+    edits === null ||
+    typeof edits !== 'object' ||
+    Array.isArray(edits) ||
+    edits.items === undefined
+  )
+    return null;
+  return schemaNode(edits.items);
+}
+
+function schemaNode(value: JsonValue | undefined): JsonSchema | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'object' && !Array.isArray(value)) return value;
+  return null;
+}
+
+function editItemsHint(items: JsonSchema | null): string {
+  if (
+    items !== null &&
+    typeof items === 'object' &&
+    Array.isArray(items.anyOf) &&
+    items.anyOf.some((variant) => {
+      const node = schemaNode(variant);
+      return node !== null && taggedOperation(node) !== null;
+    })
+  )
+    return 'Each edit must be one of: {"op":"create","path":"...","content":"..."}; {"op":"replace","path":"...","content":"..."}; {"op":"patch","path":"...","changes":[{"oldText":"...","newText":"..."}]}; or {"op":"delete","path":"..."}. Delete must omit content. Patch requires nonempty changes with nonempty oldText.';
+  return 'Each edit contains path and content; use content null only when the schema permits deletion.';
+}
+
+function taggedOperation(
+  schema: JsonSchema,
+): 'create' | 'replace' | 'patch' | 'delete' | null {
+  if (
+    schema === false ||
+    schema === null ||
+    typeof schema !== 'object' ||
+    schema.properties === null ||
+    typeof schema.properties !== 'object' ||
+    Array.isArray(schema.properties)
+  )
+    return null;
+  const op = schema.properties.op;
+  if (
+    op === null ||
+    typeof op !== 'object' ||
+    Array.isArray(op) ||
+    !['create', 'replace', 'patch', 'delete'].includes(String(op.const))
+  )
+    return null;
+  return op.const as 'create' | 'replace' | 'patch' | 'delete';
 }
 /** Validate the complete plan before any file is changed. */
 export async function validateEdits(
@@ -248,8 +336,46 @@ export async function validateEdits(
     ? undefined
     : constraints.maxChangedBytes;
   const seen = new Set<string>();
-  const removed = new Set<string>();
   const edits: { path: string; content: string | null }[] = [];
+  const planned = new Map<string, 'file' | 'directory' | 'absent'>();
+  const typeAt = async (
+    absolute: string,
+    label: string,
+  ): Promise<'file' | 'directory' | 'absent'> => {
+    const known = planned.get(absolute);
+    if (known !== undefined) return known;
+    try {
+      const stat = await lstat(absolute);
+      if (stat.isSymbolicLink())
+        throw new AgentOutputError(
+          `Resource edit cannot follow a symbolic link: ${label}`,
+        );
+      const type = stat.isDirectory() ? 'directory' : 'file';
+      planned.set(absolute, type);
+      return type;
+    } catch (error) {
+      if (error instanceof AgentOutputError) throw error;
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ENOENT'
+      ) {
+        planned.set(absolute, 'absent');
+        return 'absent';
+      }
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ENOTDIR'
+      )
+        throw new AgentOutputError(
+          `Resource edit path conflicts with a file: ${label}`,
+        );
+      throw error;
+    }
+  };
   let total = 0;
   for (const raw of result.edits) {
     context.signal.throwIfAborted();
@@ -270,50 +396,49 @@ export async function validateEdits(
       throw new AgentOutputError('Resource edit maxChangedFiles exceeded');
     const absolute = inside(directory, path);
     let node = directory;
-    for (const part of path.split('/')) {
+    const parts = path.split('/');
+    for (let partIndex = 0; partIndex < parts.length - 1; partIndex += 1) {
+      const part = parts[partIndex]!;
       node = join(node, part);
-      // Earlier deletions make this path absent when the plan is applied.
-      // In particular, POSIX lstat would otherwise reject a/b with ENOTDIR
-      // while a is still the file scheduled for deletion.
-      if (removed.has(node)) break;
-      try {
-        const stat = await lstat(node);
-        if (stat.isSymbolicLink())
-          throw new Error('Resource edit cannot follow a symbolic link');
-      } catch (error) {
-        if (
-          !(
-            error &&
-            typeof error === 'object' &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-        )
-          throw error;
-      }
+      const relative = parts.slice(0, partIndex + 1).join('/');
+      const type = await typeAt(node, relative);
+      if (type === 'file')
+        throw new AgentOutputError(
+          `Resource edit path conflicts with a file: ${relative}`,
+        );
+      if (type === 'absent') planned.set(node, 'directory');
     }
+    const targetType = await typeAt(absolute, path);
     if (edit.content !== null) {
       if (typeof edit.content !== 'string')
         throw new AgentOutputError('Invalid edit content');
+      if (targetType === 'directory')
+        throw new AgentOutputError(
+          `Resource edit cannot overwrite a directory: ${path}`,
+        );
       const length = Buffer.byteLength(edit.content);
       total += length;
       if (typeof maxBytes === 'number' && total > maxBytes)
         throw new AgentOutputError('Resource edit exceeds byte limit');
+      planned.set(absolute, 'file');
+    } else {
+      if (targetType === 'directory')
+        throw new AgentOutputError(
+          `Resource edit cannot delete a directory: ${path}`,
+        );
+      planned.set(absolute, 'absent');
     }
-    if (edit.content === null) removed.add(absolute);
-    else removed.delete(absolute);
     edits.push({ path, content: edit.content });
   }
   return edits;
 }
-export async function applyEdits(
+
+async function applyValidatedEdits(
   directory: string,
-  result: JsonObject,
+  edits: readonly { path: string; content: string | null }[],
   context: RuntimeContext,
-  constraints: JsonObject = {},
-  createOnly: ReadonlySet<string> = new Set(),
+  createOnly: ReadonlySet<string>,
 ): Promise<void> {
-  const edits = await validateEdits(directory, result, context, constraints);
   for (const edit of edits) {
     context.signal.throwIfAborted();
     const absolute = inside(directory, edit.path);
@@ -326,6 +451,17 @@ export async function applyEdits(
       });
     }
   }
+}
+
+export async function applyEdits(
+  directory: string,
+  result: JsonObject,
+  context: RuntimeContext,
+  constraints: JsonObject = {},
+  createOnly: ReadonlySet<string> = new Set(),
+): Promise<void> {
+  const edits = await validateEdits(directory, result, context, constraints);
+  await applyValidatedEdits(directory, edits, context, createOnly);
 }
 export async function editResource(
   config: AgentEditingConfig,
@@ -345,6 +481,7 @@ export async function editResource(
   try {
     const constraints =
       input.editConstraints === undefined ? {} : object(input.editConstraints);
+    let validated: { path: string; content: string | null }[] | null = null;
     const result = await requestEdit(
       config,
       input,
@@ -356,7 +493,7 @@ export async function editResource(
       roles,
       retryInvalidOutput,
       async (candidate) => {
-        await validateEdits(
+        validated = await validateEdits(
           workspace.directory,
           candidate,
           context,
@@ -364,7 +501,13 @@ export async function editResource(
         );
       },
     );
-    await applyEdits(workspace.directory, result, context, constraints);
+    if (!validated) throw new Error('Agent edit plan was not validated');
+    await applyValidatedEdits(
+      workspace.directory,
+      validated,
+      context,
+      new Set(),
+    );
     const updated = await context.artifacts.capture(workspace.directory);
     const old =
       ref ??

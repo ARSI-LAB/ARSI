@@ -59,6 +59,16 @@ test('prefers the final fenced edit over an earlier inline proposal example', ()
   );
 });
 
+test('prefers the final inline edit over an earlier proposal batch', () => {
+  assert.deepEqual(
+    parseAgentResult(
+      'Earlier example: {"proposals":[{"reason":"old","edits":[]}]}\n' +
+        'Final result: {"edits":[],"reason":"final"}',
+    ),
+    { edits: [], reason: 'final' },
+  );
+});
+
 test('rejects EOF-truncated output instead of persisting partial content', () => {
   assert.throws(
     () =>
@@ -73,6 +83,17 @@ test('rejects EOF-truncated output instead of persisting partial content', () =>
   );
 });
 
+test('rejects a complete draft followed by a truncated final answer', () => {
+  assert.throws(
+    () =>
+      parseAgentResult(
+        'Draft:\n```json\n{"edits":[],"reason":"draft"}\n```\n' +
+          'Final answer: {"edits":[{"path":"a.md","content":"unfinished',
+      ),
+    AgentOutputError,
+  );
+});
+
 test('does not repair malformed JSON that is not a simple EOF truncation', () => {
   assert.throws(() => parseAgentResult('{"a":1 "b":2}'), AgentOutputError);
 });
@@ -80,6 +101,32 @@ test('does not repair malformed JSON that is not a simple EOF truncation', () =>
 test('does not extract a nested object from malformed complete JSON', () => {
   assert.throws(
     () => parseAgentResult('{"broken":1 "nested":{"value":2}}'),
+    AgentOutputError,
+  );
+});
+
+test('does not extract a nested object from a truncated outer object', () => {
+  assert.throws(
+    () =>
+      parseAgentResult(
+        '{"outer":{"edits":[],"reason":"nested"},"tail":"unfinished',
+      ),
+    AgentOutputError,
+  );
+});
+
+test('does not promote objects inside bare or fenced arrays to the root', () => {
+  for (const text of [
+    '[{"edits":[],"reason":"array"}]',
+    '```json\n[{"edits":[],"reason":"array"}]\n```',
+  ])
+    assert.throws(() => parseAgentResult(text), AgentOutputError);
+});
+
+test('ignores braces inside quoted prose', () => {
+  assert.throws(
+    () =>
+      parseAgentResult('The example is "{not json}" but no answer follows.'),
     AgentOutputError,
   );
 });

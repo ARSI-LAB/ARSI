@@ -98,6 +98,18 @@ ctx.event.emit('rsi/agent-observation', {
 
 框架自动将观察数据保存到本次调用的 `ctx.directory` 下的 `agent/events.jsonl`，供 Dashboard 查询。
 
+Agent 结果经过输出边界时，Runtime 还会在同一记录流中写入两类输出诊断：
+
+| 事件                | 含义                                                            | 字段                                  |
+| ------------------- | --------------------------------------------------------------- | ------------------------------------- |
+| `output.normalized` | 无歧义的顶层计划已包装为请求的 proposal 批。                    | `rule`、`sourceKeys`、`sourceDigest`  |
+| `output.rejected`   | 适配器抛出带类型的 Agent 输出错误，或返回值未通过最终输出校验。 | `error`、`sourceKeys`、`sourceDigest` |
+
+这些记录由 Runtime 发布，不是 Agent 后端的原生观察。`sourceKeys` 是顶层对象
+的键名。适配器无法解析原始响应时，`sourceDigest` 是该文本的 SHA-256 摘要；
+归一化或拒绝已解析值时，它可用时为顶层对象规范化 JSON 的 SHA-256 摘要。记录
+不包含完整模型输出。
+
 ### Policy 执行
 
 **通用参数：**

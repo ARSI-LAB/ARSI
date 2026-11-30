@@ -98,6 +98,21 @@ ctx.event.emit('rsi/agent-observation', {
 
 The framework automatically saves the observation to `agent/events.jsonl` under this call's `ctx.directory` for Dashboard queries.
 
+The managed Runtime also records two output diagnostics in this stream when an
+Agent result crosses the output boundary:
+
+| Event               | Meaning                                                                                              | Fields                                |
+| ------------------- | ---------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `output.normalized` | An unambiguous top-level plan was wrapped into the requested proposal batch.                         | `rule`, `sourceKeys`, `sourceDigest`  |
+| `output.rejected`   | The adapter raised a typed Agent output error, or the returned value failed final output validation. | `error`, `sourceKeys`, `sourceDigest` |
+
+These records are published by the Runtime, not by the Agent backend.
+`sourceKeys` lists the top-level object's keys. When the adapter cannot parse
+the raw response, `sourceDigest` is the SHA-256 digest of that text; for
+normalized or rejected parsed values, it is the SHA-256 digest of the top-level
+object's canonical JSON when available. The records do not contain the complete
+model output.
+
 ### Policy execution
 
 **Common parameters:**

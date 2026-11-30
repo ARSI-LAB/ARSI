@@ -17,6 +17,8 @@ const { positionals, values } = parseArgs({
     manual: { type: 'boolean' },
     repo: { type: 'string' },
     pr: { type: 'string' },
+    model: { type: 'string' },
+    'reasoning-effort': { type: 'string' },
     help: { type: 'boolean' },
   },
 });
@@ -37,7 +39,8 @@ const git = async (...args) =>
 async function main() {
   if (values.help) {
     console.log(
-      'review:local | review:worker [--once] [--repo OWNER/REPO] [--pr NUMBER] [--manual]',
+      'review:local [--model <NAME>] [--reasoning-effort <LEVEL>]\n' +
+        'review:worker [--once] [--repo OWNER/REPO] [--pr NUMBER] [--manual] [--model <NAME>] [--reasoning-effort <LEVEL>]',
     );
     return;
   }
@@ -46,9 +49,23 @@ async function main() {
     !['local', 'worker'].includes(mode) ||
     (values.pr && !/^[1-9]\d*$/.test(values.pr)) ||
     (values.manual && !values.pr) ||
-    (mode === 'local' && Object.keys(values).length)
+    (mode === 'local' &&
+      Object.keys(values).some(
+        (key) => !['model', 'reasoning-effort'].includes(key),
+      ))
   )
     throw new Error('Invalid review options. See --help.');
+  if (
+    values.model !== undefined &&
+    !/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/.test(values.model)
+  )
+    throw new Error('Invalid --model. See --help.');
+  const reasoningEffort = values['reasoning-effort'];
+  if (
+    reasoningEffort !== undefined &&
+    !/^[a-z0-9-]{1,32}$/.test(reasoningEffort)
+  )
+    throw new Error('Invalid --reasoning-effort. See --help.');
   const root = (await git('rev-parse', '--show-toplevel')).trim();
   const origin = (await git('remote', 'get-url', 'origin')).trim();
   const match = origin.match(
@@ -98,6 +115,8 @@ async function main() {
         repo,
         pr: values.pr && Number(values.pr),
         manual: values.manual,
+        model: values.model,
+        reasoningEffort,
         signal,
       });
     } catch (error) {

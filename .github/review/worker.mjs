@@ -1,7 +1,7 @@
 import { confirmedRules, github } from './github.mjs';
 import { withSnapshot } from './prepare.mjs';
 import { review, skipReason } from './review.mjs';
-import { eligible, escalated, publish, skipped, sticky } from './publish.mjs';
+import { eligible, publish, settled, skipped, sticky } from './publish.mjs';
 
 class DraftPullRequest extends Error {}
 
@@ -19,12 +19,11 @@ export async function reviewPullRequest(api, number, login, config, call) {
 
 async function reviewReadyPullRequest(api, pr, login, config, call) {
   const { number } = pr;
-  const comments = await api.comments(number);
-  const state = sticky(comments, login);
+  const authorization = await api.authorization(pr);
+  if (!authorization) return 'awaiting maintainer opt-in';
+  const state = sticky(await api.comments(number), login);
   if (!eligible(state, pr.head.sha, config.manual))
     return 'already reviewed, deferred or round limit reached';
-  const authorization = await api.authorization(pr, comments);
-  if (!authorization) return 'awaiting maintainer opt-in';
   const rules = await api.l1(pr);
   if (!rules)
     return 'awaiting successful CI / Check (Linux) on the current head';
@@ -38,7 +37,7 @@ async function reviewReadyPullRequest(api, pr, login, config, call) {
       current.base.ref !== pr.base.ref
     )
       throw new Error('PR changed during review');
-    if (!(await api.authorization(current, await api.comments(number))))
+    if (!(await api.authorization(current)))
       throw new Error('Maintainer opt-in was withdrawn');
     return current;
   }
@@ -55,7 +54,7 @@ async function reviewReadyPullRequest(api, pr, login, config, call) {
   }
   const { threads, issues } = await api.discussions(number, login);
   const open = threads.filter(
-    (t) => !t.resolved && t.head !== pr.head.sha && !escalated(t, login),
+    (t) => !t.resolved && t.head !== pr.head.sha && !settled(t, login),
   );
   let snapshotInfo, result;
   try {
@@ -76,7 +75,7 @@ async function reviewReadyPullRequest(api, pr, login, config, call) {
             threads: open,
             rules: confirmedRules(rules, snapshot.fullPaths),
           },
-          config.signal,
+          config,
           call,
           authorization === 'auto' ? markReviewStarted : undefined,
         );
@@ -124,7 +123,7 @@ export async function run(config) {
           threads: [],
           rules: [],
         },
-        config.signal,
+        config,
       );
       console.log(JSON.stringify(result, null, 2));
     });

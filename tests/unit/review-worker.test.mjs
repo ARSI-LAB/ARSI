@@ -3,6 +3,7 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { Readable } from 'node:stream';
 import test from 'node:test';
 import { setTimeout as delay } from 'node:timers/promises';
 import {
@@ -15,6 +16,7 @@ import {
   confirmedRules,
   github,
   greenRules,
+  isResolvePermissionError,
 } from '../../.github/review/github.mjs';
 import {
   eligible,
@@ -66,7 +68,7 @@ const ok = async () => {};
 const state = { round: 0, nits: [] };
 const pr = { number: 12, head: { sha: head } };
 
-test('fork opt-in requires a maintainer, and L1 belongs to this PR, head and latest attempt', async () => {
+test('L1 belongs to this PR, head and latest attempt', async () => {
   const fork = {
     ...pr,
     author_association: 'CONTRIBUTOR',
@@ -85,20 +87,8 @@ test('fork opt-in requires a maintainer, and L1 belongs to this PR, head and lat
     run_attempt: 2,
   };
   let runs = [run];
-  let permission = 'read';
   const api = github('owner/repo', undefined, async (_file, args) => {
     const path = args.find((arg) => arg.startsWith('repos/'));
-    if (path.endsWith('/permission')) return JSON.stringify({ permission });
-    if (path.includes('/events'))
-      return JSON.stringify([
-        [
-          {
-            event: 'labeled',
-            label: { name: 'ai-review' },
-            actor: { login: 'maintainer' },
-          },
-        ],
-      ]);
     if (path.includes('/workflows/ci.yml/'))
       return JSON.stringify([{ workflow_runs: runs }]);
     if (path.includes('/runs/17/attempts/2/jobs'))
@@ -115,26 +105,6 @@ test('fork opt-in requires a maintainer, and L1 belongs to this PR, head and lat
       ]);
     throw new Error('Unexpected GitHub path ' + path);
   });
-  const opt = {
-    body: '/ai-review',
-    user: { login: 'maintainer' },
-    author_association: 'MEMBER',
-  };
-  assert.equal(
-    await api.authorization(fork, [{ ...opt, author_association: 'NONE' }]),
-    null,
-  );
-  assert.equal(await api.authorization(fork, [opt]), null);
-  assert.equal(
-    await api.authorization({ ...fork, labels: [{ name: 'ai-review' }] }, []),
-    null,
-  );
-  permission = 'write';
-  assert.equal(await api.authorization(fork, [opt]), 'maintainer');
-  assert.equal(
-    await api.authorization({ ...fork, labels: [{ name: 'ai-review' }] }, []),
-    'maintainer',
-  );
   assert.ok((await api.l1(fork)).includes('TypeScript typechecking'));
   runs = [
     { ...run, display_title: 'L1 PR #11 ' + head },
@@ -220,27 +190,27 @@ test('returning to draft suppresses publication even when snapshot preparation f
   assert.equal(await reviewPullRequest(api, 12, 'worker', config), 'draft');
 });
 
-test('the worker requires a trusted opt-in event for an external PR label', async () => {
+test('an external PR requires only the current review label, ignoring comment commands', async () => {
   const current = {
     ...pr,
     state: 'open',
     head: { sha: head, repo: { id: 14 } },
     author_association: 'CONTRIBUTOR',
-    labels: [{ name: 'ai-review' }],
+    labels: [],
   };
-  const events = [];
   const calls = [];
   const api = {
-    ...github('owner/repo', undefined, async (_file, args) => {
-      if (args.includes('repos/owner/repo/issues/12/events?per_page=100'))
-        return JSON.stringify([events]);
-      assert.ok(
-        args.includes('repos/owner/repo/collaborators/maintainer/permission'),
-      );
-      return JSON.stringify({ permission: 'write' });
-    }),
+    ...github('owner/repo', undefined, async () =>
+      assert.fail('Authorization made an unexpected GitHub request'),
+    ),
     pr: async () => current,
-    comments: async () => [],
+    comments: async () => [
+      {
+        body: '/ai-review',
+        author_association: 'MEMBER',
+        user: { login: 'maintainer' },
+      },
+    ],
     markReviewStarted: async () => calls.push('label'),
     l1: async () => {
       calls.push('linux');
@@ -253,13 +223,66 @@ test('the worker requires a trusted opt-in event for an external PR label', asyn
     });
   assert.match(await poll(), /awaiting maintainer opt-in/);
   assert.deepEqual(calls, []);
-  events.push({
-    event: 'labeled',
-    label: { name: 'ai-review' },
-    actor: { login: 'maintainer' },
-  });
+  current.labels.push({ name: 'AI-Review' });
+  assert.equal(api.authorization(current), 'maintainer');
   assert.match(await poll(), /Linux/);
   assert.deepEqual(calls, ['linux']);
+});
+
+test('resolve distinguishes permission refusals from mixed GraphQL and transport failures', async () => {
+  const forbidden = { type: 'FORBIDDEN', message: 'private API diagnostic' };
+  const failed = { type: 'INTERNAL', message: 'Internal server error' };
+  for (const [status, errors, denied] of [
+    [200, [forbidden], true],
+    [
+      200,
+      [{ message: 'You do not have permission to resolve this conversation.' }],
+      true,
+    ],
+    [200, [forbidden, failed], false],
+    [
+      403,
+      [{ type: 'FORBIDDEN', message: 'Secondary rate limit exceeded' }],
+      false,
+    ],
+    [503, [forbidden], false],
+    [429, [forbidden], false],
+  ]) {
+    const api = github(
+      'owner/repo',
+      undefined,
+      async (_file, _args, options) => {
+        await options.consumeStdout(
+          Readable.from([
+            'HTTP/2.0 ' +
+              status +
+              '\nServer: GitHub.com\r\n\r\n' +
+              JSON.stringify({ errors }),
+          ]),
+        );
+        throw new Error('gh exited 1: gh: private API diagnostic');
+      },
+    );
+    await assert.rejects(api.resolve('thread'), (error) => {
+      assert.equal(isResolvePermissionError(error), denied);
+      assert.doesNotMatch(error.message, /private API diagnostic/);
+      return true;
+    });
+  }
+  for (const message of [
+    'ETIMEDOUT',
+    'gh exited 1: gh: dial tcp: socket: permission denied',
+    'gh exited 1: gh: Internal Server Error (HTTP 503)',
+  ]) {
+    const transport = new Error(message);
+    const api = github('owner/repo', undefined, async () => {
+      throw transport;
+    });
+    await assert.rejects(
+      api.resolve('thread'),
+      (error) => error === transport && !isResolvePermissionError(error),
+    );
+  }
 });
 
 test('cancellation stops a launcher and its child before snapshot cleanup', async () => {
@@ -824,4 +847,147 @@ test('only verified owned threads receive replies; a dispute escalates once and 
   await up({ ...t, replies: [{ author: 'worker', body: fixed }] }, 'fixed');
   assert.equal(calls.filter(([op]) => op === 'reply').length, 2);
   assert.equal(calls.filter(([op]) => op === 'resolve').length, 2);
+});
+
+test('Triage can finish a review and leave verified threads for manual resolution', async () => {
+  await withReviewRepository(async (opts) => {
+    const worker = 'triage-worker';
+    const threads = ['fixed', 'accepted'].map((kind) => ({
+      id: 'verified-' + kind,
+      root: { fullDatabaseId: kind },
+      head,
+      bug: finding.bug_class,
+      resolved: false,
+      replies: [
+        {
+          author: 'contributor',
+          body: '<!-- arsi-ai-review:action ' + head + ' fixed -->\n',
+        },
+      ],
+    }));
+    const actions = threads.map((t) => ({
+      thread_id: t.id,
+      disposition: t.root.fullDatabaseId,
+      evidence: 'Checked the change.',
+    }));
+    const attempts = [];
+    const comments = [];
+    const api = {
+      ...github('owner/repo', undefined, async (_exe, _args, { input }) => {
+        const { query, variables } = JSON.parse(input);
+        assert.match(query, /resolveReviewThread/);
+        attempts.push(variables.id);
+        return JSON.stringify({
+          errors: [
+            {
+              type: 'FORBIDDEN',
+              message: 'Resource not accessible by integration',
+            },
+          ],
+        });
+      }),
+      pr: async () => ({
+        ...opts.pr,
+        state: 'open',
+        head: { ...opts.pr.head, repo: { id: 14 } },
+        labels: [{ name: 'ai-review' }],
+      }),
+      comments: async () => comments,
+      discussions: async () => ({ threads, issues: [] }),
+      l1: async () => ['unit tests and build'],
+      reply: async (_number, id, body) => {
+        threads
+          .find((t) => t.root.fullDatabaseId === id)
+          .replies.push({ author: worker, body });
+      },
+      summary: async (_number, _id, body) => {
+        comments[0] = { id: 1, user: { login: worker }, body };
+      },
+    };
+    const second = { ...pr, head: { sha: opts.pr.base.sha } };
+    await publish(
+      api,
+      second,
+      { ...state, round: 1 },
+      worker,
+      threads,
+      snapshot,
+      { ...result([finding], actions), dropped: 0 },
+      ok,
+    );
+    const saved = sticky(comments, worker);
+    assert.equal(saved.round, 2);
+    assert.equal(eligible(saved, second.head.sha), false);
+    for (const thread of threads) {
+      assert.equal(thread.replies.length, 2);
+      const body = thread.replies[1].body;
+      assert.ok(
+        body.startsWith(
+          '<!-- arsi-ai-review:action ' +
+            second.head.sha +
+            ' ' +
+            thread.root.fullDatabaseId +
+            ' -->\n',
+        ),
+      );
+      assert.match(body, /Resolve conversation/);
+    }
+    const respond = async (_snapshot, prompt) => {
+      for (const thread of threads) assert.ok(!prompt.includes(thread.id));
+      return result([]);
+    };
+    const config = { ...opts, signal: new AbortController().signal };
+    assert.equal(
+      await reviewPullRequest(api, pr.number, worker, config, respond),
+      'reviewed ' + opts.pr.head.sha,
+    );
+    assert.equal(sticky(comments, worker).round, 3);
+    assert.deepEqual(
+      attempts,
+      threads.map((t) => t.id),
+    );
+    assert.ok(threads.every((t) => t.replies.length === 2));
+  });
+});
+
+test('a transient resolve failure propagates and the same head retries only the missing write', async () => {
+  const t = {
+    id: 'thread',
+    head: 'b'.repeat(40),
+    resolved: false,
+    replies: [],
+    root: { fullDatabaseId: 123 },
+  };
+  const writes = [];
+  const failure = new Error('502 Bad Gateway');
+  const api = {
+    reply: async (_number, _id, body) => {
+      t.replies.push({ author: 'worker', body });
+      writes.push('reply');
+    },
+    resolve: async () => {
+      writes.push('resolve');
+      throw failure;
+    },
+    summary: async () => writes.push('summary'),
+  };
+  const up = (actions) =>
+    publish(
+      api,
+      pr,
+      state,
+      'worker',
+      [t],
+      snapshot,
+      { ...result([], actions), dropped: 0 },
+      ok,
+    );
+  await assert.rejects(
+    up([{ thread_id: t.id, disposition: 'fixed', evidence: 'Confirmed.' }]),
+    failure,
+  );
+  assert.deepEqual(writes, ['reply', 'resolve']);
+  api.resolve = async () => writes.push('resolve');
+  await up([]);
+  assert.deepEqual(writes, ['reply', 'resolve', 'resolve', 'summary']);
 });

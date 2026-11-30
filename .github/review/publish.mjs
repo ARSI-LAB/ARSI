@@ -1,4 +1,4 @@
-import { summaryMarker } from './github.mjs';
+import { isResolvePermissionError, summaryMarker } from './github.mjs';
 
 const lastReviewHeading = '\n\n## Last completed review\n\n';
 
@@ -103,12 +103,16 @@ function threadBody(head, f, related) {
 
 const actionMarker = (head, kind) =>
   '<!-- arsi-ai-review:action ' + head + ' ' + kind + ' -->';
-export const escalated = (thread, login) =>
-  thread.replies.some(
-    (r) =>
-      r.author === login &&
-      /^<!-- arsi-ai-review:action [a-f0-9]{40} disagree -->\n/.test(r.body),
-  );
+export function settled(thread, login) {
+  for (const reply of thread.replies) {
+    if (reply.author !== login) continue;
+    const match =
+      /^<!-- arsi-ai-review:action ([a-f0-9]{40}) (disagree|fixed|accepted) -->\n/.exec(
+        reply.body,
+      );
+    if (match) return { head: match[1], disposition: match[2] };
+  }
+}
 
 export async function skipped(api, pr, state, reason, fresh) {
   const previous = state.head
@@ -173,32 +177,26 @@ export async function publish(
     await fresh();
     await api.review(pr.number, head, pending.slice(0, slots));
   }
-  for (const action of result.threads) {
-    const t = threads.find((t) => t.id === action.thread_id);
-    if (
-      !t ||
-      t.resolved ||
-      t.head === head ||
-      escalated(t, login) ||
-      action.disposition === 'open'
-    )
-      continue;
-    const disagree = action.disposition === 'disagree';
-    if (
-      disagree &&
-      !t.replies.some(
-        (r) =>
-          r.author !== login ||
-          !r.body.startsWith('<!-- arsi-ai-review:action '),
+  for (const t of threads) {
+    if (t.resolved || t.head === head) continue;
+    const previous = settled(t, login);
+    if (previous) {
+      // Resume an interrupted resolve on this head using the published decision.
+      if (previous.head !== head || previous.disposition === 'disagree')
+        continue;
+    } else {
+      const action = result.threads.find((a) => a.thread_id === t.id);
+      if (!action || action.disposition === 'open') continue;
+      const disagree = action.disposition === 'disagree';
+      if (
+        disagree &&
+        !t.replies.some(
+          (r) =>
+            r.author !== login ||
+            !r.body.startsWith('<!-- arsi-ai-review:action '),
+        )
       )
-    )
-      continue;
-    const marker = actionMarker(head, action.disposition);
-    if (
-      !t.replies.some(
-        (r) => r.author === login && r.body.startsWith(marker + '\n'),
-      )
-    ) {
+        continue;
       await fresh();
       const message = disagree
         ? '[needs-human] ' +
@@ -209,16 +207,27 @@ export async function publish(
           ' at ' +
           head +
           '. ' +
-          plain(action.evidence);
+          plain(action.evidence) +
+          '\n\nIf the thread remains open, the PR author or a maintainer can select **Resolve conversation** after confirming.';
       await api.reply(
         pr.number,
         t.root.fullDatabaseId,
-        marker + '\n' + message,
+        actionMarker(head, action.disposition) + '\n' + message,
       );
+      if (disagree) continue;
     }
-    if (!disagree) {
-      await fresh();
+    await fresh();
+    try {
       await api.resolve(t.id);
+    } catch (error) {
+      if (!isResolvePermissionError(error)) throw error;
+      console.warn(
+        '#' +
+          pr.number +
+          ': permission denied resolving review thread ' +
+          t.id +
+          '.',
+      );
     }
   }
   const round = state.round + 1;

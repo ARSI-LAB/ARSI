@@ -149,11 +149,7 @@ bindings:
     config: {}
 ```
 
-`config: {}` uses the native default model. All four backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one string argument, including when the value contains spaces. The CLI interprets relative argument paths from the Agent workspace.
-
-Each item can include an environment reference such as `options: ["--model", "${MODEL_NAME}"]` or `options: ["-c", 'model="${MODEL_NAME}"']`. Export the variables before starting RSI. At the start of each Agent call, RSI expands the references, validates the resulting arguments, and passes them to the CLI in array order without invoking a shell. An undefined variable stops the call before the CLI starts. The saved Recipe and locked definition retain the references.
-
-Use `$${NAME}` to pass the literal text `${NAME}`. For example, `$${MODEL_NAME}` reaches the CLI as `${MODEL_NAME}` even when `MODEL_NAME` is undefined. Other dollar signs pass through unchanged.
+`config: {}` uses the native default model. All four backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. RSI expands `${NAME}` environment references, converts `$${NAME}` to literal `${NAME}`, and passes the arguments to the CLI in array order without a shell. The CLI interprets relative argument paths from the Agent workspace.
 
 Codex receives options supported by `codex app-server --help`. Claude Code receives them in print mode, DSH receives them before the stdin task marker `-`, and OpenCode receives them as options to `run` in standalone mode.
 

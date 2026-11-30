@@ -420,6 +420,10 @@ else throw new Error('No model inference or session may start');
     ],
   });
   assert.equal(
+    result.checks.find((check) => check.id === 'options')?.status,
+    'passed',
+  );
+  assert.equal(
     result.checks.find((check) => check.id === 'doctor')?.status,
     'passed',
   );
@@ -475,7 +479,12 @@ else throw new Error('No model inference or session may start');
   assert.match(absent.checks[0].reason ?? '', /missing-codex/);
 });
 
-test('doctor never sends an unsupported Codex subcommand that could become a prompt', async (t) => {
+test('doctor validates Codex options without sending an unsupported native diagnostic subcommand', async (t) => {
+  mockAgentEnvironment(t, {
+    RSI_TEST_CODEX_LEGACY_MODEL: 'legacy-model',
+    RSI_TEST_CODEX_LEGACY_MISSING: undefined,
+    RSI_TEST_CODEX_LEGACY_RESERVED: '--listen=off',
+  });
   const { root, run } = await fixture(t);
   const executable = join(root, 'legacy-codex.mjs');
   const calls = join(root, 'legacy-calls.jsonl');
@@ -488,16 +497,43 @@ if (args.length !== 1 || args[0] !== '--help') throw new Error('Must not send a 
 process.stdout.write('Commands:\\n  exec  Run Codex\\n');
 `,
   );
-  const result = await run('agent.codex', { executable });
+  const cases = [
+    {
+      option: '--config=model="${RSI_TEST_CODEX_LEGACY_MODEL}"',
+      expectedFailure: undefined,
+    },
+    {
+      option: '${RSI_TEST_CODEX_LEGACY_MISSING}',
+      expectedFailure: /options\[0\].*RSI_TEST_CODEX_LEGACY_MISSING/,
+    },
+    {
+      option: '${RSI_TEST_CODEX_LEGACY_RESERVED}',
+      expectedFailure: /options.*\/0.*must match pattern/,
+    },
+  ];
+  for (const { option, expectedFailure } of cases) {
+    await t.test(option, async () => {
+      const result = await run('agent.codex', {
+        executable,
+        options: [option],
+      });
+      const check = result.checks.find(({ id }) => id === 'options');
+      assert.equal(check?.status, expectedFailure ? 'failed' : 'passed');
+      if (expectedFailure) assert.match(check?.reason ?? '', expectedFailure);
+      assert.equal(
+        result.checks.find(({ id }) => id === 'doctor')?.status,
+        'unchecked',
+      );
+      assert.equal(
+        result.checks.find(({ id }) => id === 'model-access')?.status,
+        'unchecked',
+      );
+    });
+  }
   assert.equal(
-    result.checks.find((check) => check.id === 'doctor')?.status,
-    'unchecked',
+    await readFile(calls, 'utf8'),
+    '["--help"]\n'.repeat(cases.length),
   );
-  assert.equal(
-    result.checks.find((check) => check.id === 'model-access')?.status,
-    'unchecked',
-  );
-  assert.equal(await readFile(calls, 'utf8'), '["--help"]\n');
 });
 
 test('doctor reports Codex native failures and invalid output without exposing credential-store diagnostics', async (t) => {

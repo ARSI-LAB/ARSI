@@ -20,6 +20,7 @@ export function checkCodexAgent(
   context: DoctorContext<AgentCodexConfig>,
 ): DoctorRule[] {
   let command: CodexDiagnostics | undefined;
+  let options: string[] | undefined;
   let diagnosis: Awaited<ReturnType<typeof runCodexDiagnostics>> | undefined;
   const isExecutableAvailable = async (
     signal: AbortSignal,
@@ -28,8 +29,8 @@ export function checkCodexAgent(
     return true;
   };
   const isDoctorHealthy = async (signal: AbortSignal): Promise<boolean> => {
-    if (!command) return false;
-    diagnosis = await runCodexDiagnostics(context, command, signal);
+    if (!command || options === undefined) return false;
+    diagnosis = await runCodexDiagnostics(context, command, options, signal);
     return true;
   };
 
@@ -39,6 +40,19 @@ export function checkCodexAgent(
       check: isExecutableAvailable,
       reason:
         'The proposal-side Codex executable could not provide CLI help; check agent.codex.executable and the Codex installation.',
+    },
+    {
+      id: 'options',
+      check(signal) {
+        signal.throwIfAborted();
+        options = resolveNativeOptions(
+          context.binding.config.options,
+          configSchema.properties.options,
+          `${context.binding.name}.config.options`,
+        ).args;
+        return true;
+      },
+      reason: 'Correct the Codex CLI options and their environment references.',
     },
     {
       id: 'doctor',
@@ -116,6 +130,7 @@ async function inspectCodexExecutable(
 async function runCodexDiagnostics(
   context: DoctorContext<AgentCodexConfig>,
   command: CodexDiagnostics,
+  options: readonly string[],
   signal: AbortSignal,
 ): Promise<{
   reason: string;
@@ -126,11 +141,6 @@ async function runCodexDiagnostics(
     `project_root_markers=[${JSON.stringify(projectMarker)}]`,
   ];
   // Runtime-only options may be invalid for the diagnostic subcommand.
-  const { args: options } = resolveNativeOptions(
-    context.binding.config.options,
-    configSchema.properties.options,
-    `${context.binding.name}.config.options`,
-  );
   for (let index = 0; index < options.length; index++) {
     const arg = options[index]!;
     if (arg === '-c' || arg === '--config') {

@@ -35,5 +35,36 @@
     "topics": ["documentation"]
   },
   { "paths": ["web/"], "documents": [], "topics": ["web"] },
-  { "paths": [".github/", "scripts/"], "documents": [], "topics": ["ci"] }
+  { "paths": [".github/", "scripts/"], "documents": [], "topics": ["ci"] },
+  {
+    "paths": [
+      "src/plugins/proposer-operator/",
+      "tests/unit/proposer-operator-retrieval.test.ts"
+    ],
+    "documents": [],
+    "topics": ["retrieval-worker"],
+    "ccMemory": true
+  },
+  {
+    "paths": ["tests/"],
+    "documents": [],
+    "topics": ["native-windows-tests"],
+    "ccMemory": true
+  },
+  {
+    "paths": [
+      "src/contracts/runtime/services.ts",
+      "src/plugins/evaluator-gym/evaluate/client.ts",
+      "src/policies/gym-rsi/policy.yaml"
+    ],
+    "documents": [],
+    "topics": ["gym-evaluation"],
+    "ccMemory": true
+  },
+  {
+    "paths": ["docs/users/guides/runtime-events_zh.md"],
+    "documents": [],
+    "topics": ["runtime-events-guide"],
+    "ccMemory": true
+  }
 ]

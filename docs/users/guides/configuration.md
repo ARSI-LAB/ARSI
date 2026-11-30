@@ -149,7 +149,7 @@ bindings:
     config: {}
 ```
 
-`config: {}` uses the native default model. All four backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. RSI expands `${NAME}` environment references, converts `$${NAME}` to literal `${NAME}`, and passes the arguments to the CLI in array order without a shell. The CLI interprets relative argument paths from the Agent workspace.
+`config: {}` uses the native default model. All four backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. At the start of each Agent call, RSI expands `${NAME}` environment references and converts `$${NAME}` to literal `${NAME}`. An undefined variable during expansion stops the call before the CLI starts. RSI passes the arguments to the CLI in array order without a shell. The CLI interprets relative argument paths from the Agent workspace.
 
 Codex receives options supported by `codex app-server --help`. Claude Code receives them in print mode, DSH receives them before the stdin task marker `-`, and OpenCode receives them as options to `run` in standalone mode.
 
@@ -160,7 +160,7 @@ Codex receives options supported by `codex app-server --help`. Claude Code recei
 | DSH | Set the model in the native headless profile. For example, `options: ["--session-id", "existing-session-id"]` selects a saved session in that profile. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
 
-RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects them in both separate-token and `--flag=value` forms. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
+RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
 
 | Backend | Reserved protocol options |
 | --- | --- |

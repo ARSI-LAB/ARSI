@@ -46,7 +46,9 @@ export interface DoctorOptions
 }
 
 /** Diagnose a Recipe using an owned Runtime. Failed checks are returned in the
- * report. Cancellation rejects after the Runtime releases its resources. */
+ * report. Cancellation awaits Runtime disposal, then rejects with the signal reason
+ * or an error carrying the interruption and cleanup cause. A bounded probe may
+ * still be running after its 15-second cancellation grace period. */
 export async function doctor(
   recipePath: string,
   {

@@ -13,6 +13,19 @@ arsi doctor my-experiment/recipe.yaml
 - 在源码仓库中，完成 `pnpm build` 后使用 `pnpm arsi doctor my-experiment/recipe.yaml`，运行前设置所选组件需要的环境变量。
 - `doctor` 将 Recipe 校验与组件专用检查结合起来，可以发现提示词或基线缺失、绑定不兼容、提案侧模型连接失败，以及 SDK 报告的评测配置、运行前提或下载路线问题。
 
+### Node.js SDK
+
+```js
+import { doctor } from 'arsi';
+
+const { checks } = await doctor('my-experiment/recipe.yaml');
+const failures = checks.filter((check) => check.status === 'failed');
+```
+
+可选的第二个参数用于指定扩展目录（`pluginDirectories`）、扩展主目录（`homeDirectory`）、项目根目录（`rootDirectory`）、运行数据目录（`directory`），或传入取消信号（`signal`）。
+
+取消时，`doctor()` 会等待 Runtime 释放，随后抛出原始的 `signal.reason`。如果清理也失败，异常的 `interruption` 保存取消原因，`cause` 保存清理错误（多个错误用 `AggregateError` 汇总）。对于有时限的探测，取消后最多再等 15 秒。如果探测忽略取消，即使调用已返回异常，探测仍可能在运行。
+
 ## 2. doctor 的机制简介
 
 ### 加载与分发

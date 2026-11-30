@@ -144,7 +144,7 @@
 
 ### 架构总览
 
-![架构动画：Recipe 选择 Application，Application 管理候选版本和评测实例](docs/users/assets/rsi-architecture-handdrawn.gif)
+![绿色的 Custom Plugin Loop 嵌在红色的 Self-Evolution 外层中。内循环提出、评估并选择候选。外循环将执行证据送入 Memory 和 Reflection，再把经验与指导带回内循环，供后续插件调用使用。](docs/users/assets/rsi-architecture-handdrawn.gif)
 
 1. **定义优化目标。** 在 Recipe 中选择 Application，指定基线和允许修改的范围。Application 还决定如何把候选版本实例化，供 Evaluator 评测。
 2. **运行优化循环。** Runtime 按 Policy 执行。Application 初始化基线，校验并提交 Proposer 提出的改动，并为 Evaluator 提供和释放实例。Selector 根据评测结果或交付物选择下一轮的起点。

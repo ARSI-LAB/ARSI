@@ -144,7 +144,7 @@ When you want AI to help continuously improve agents, models, or AI infrastructu
 
 ### Architecture overview
 
-![Architecture animation showing Recipe selecting an Application that manages candidates and evaluation instances](docs/users/assets/rsi-architecture-handdrawn.gif)
+![The green Custom Plugin Loop sits inside the red Self-Evolution layer. The inner loop proposes, evaluates, and selects candidates. The outer loop feeds execution evidence to Memory and Reflection, which guide later plugin calls.](docs/users/assets/rsi-architecture-handdrawn.gif)
 
 1. **Define the optimization target.** Select an Application in the Recipe and configure the baseline and allowed edits. The Application also defines how to turn a candidate into an instance for the Evaluator.
 2. **Run the optimization loop.** The Runtime follows the Policy. The Application initializes the baseline, validates and commits edits from the Proposer, and provides and releases instances for the Evaluator. The Selector uses evaluation results or deliverables to choose the next starting point.

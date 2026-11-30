@@ -92,34 +92,42 @@ export async function runDoctor(
     return createFailureReport('runtime.registration', error);
   }
 
-  const cleanupErrors: unknown[] = [];
-  let report: DoctorReport | undefined;
-  let diagnosticError: unknown;
-  let releaseFailure: { error: unknown } | undefined;
+  const cleanupFailures: Error[] = [];
+  let result: DoctorReport | Error;
+  let releaseFailure: Error | undefined;
   try {
-    report = await doctorRecipe(runtime, recipePath, { signal, cleanupErrors });
-  } catch (error) {
-    diagnosticError = error;
+    result = await doctorRecipe(runtime, recipePath, {
+      signal,
+      cleanupFailures,
+    });
+  } catch (cause) {
+    result = new Error('Doctor diagnostics failed', { cause });
   } finally {
     try {
       await releaseRuntime();
-    } catch (error) {
-      releaseFailure = { error };
-      cleanupErrors.push(error);
+    } catch (cause) {
+      releaseFailure = new Error('Doctor runtime disposal failed', { cause });
+      cleanupFailures.push(releaseFailure);
     }
   }
-  if (signal.aborted && cleanupErrors.length)
+  if (signal.aborted && cleanupFailures.length)
     throw new RuntimeCleanupInterruptedError(
       signal.reason,
-      cleanupErrors.length === 1
-        ? cleanupErrors[0]
-        : new AggregateError(cleanupErrors, 'Doctor cleanup failures'),
+      cleanupFailures.length === 1
+        ? cleanupFailures[0].cause
+        : new AggregateError(
+            cleanupFailures.map((failure) => failure.cause),
+            'Doctor cleanup failures',
+          ),
     );
   signal.throwIfAborted();
-  report ??= createFailureReport('doctor.runtime', diagnosticError);
+  const report =
+    result instanceof Error
+      ? createFailureReport('doctor.runtime', result.cause)
+      : result;
   if (releaseFailure)
     report.checks.push(
-      ...createFailureReport('runtime.cleanup', releaseFailure.error).checks,
+      ...createFailureReport('runtime.cleanup', releaseFailure.cause).checks,
     );
   return report;
 }
@@ -130,8 +138,8 @@ export async function doctorRecipe(
   recipePath: string,
   {
     signal = new AbortController().signal,
-    cleanupErrors = [],
-  }: { signal?: AbortSignal; cleanupErrors?: unknown[] } = {},
+    cleanupFailures = [],
+  }: { signal?: AbortSignal; cleanupFailures?: Error[] } = {},
 ): Promise<DoctorReport> {
   signal.throwIfAborted();
   let recipe: Recipe;
@@ -188,7 +196,7 @@ export async function doctorRecipe(
         : {}),
     });
   }
-  await checkBindings(sourceRuntime, recipe, report, signal, cleanupErrors);
+  await checkBindings(sourceRuntime, recipe, report, signal, cleanupFailures);
   signal.throwIfAborted();
   return redactDoctorReport(report, redact);
 }
@@ -198,7 +206,7 @@ async function checkBindings(
   recipe: Recipe,
   report: DoctorReport,
   signal: AbortSignal,
-  cleanupErrors: unknown[],
+  cleanupFailures: Error[],
 ): Promise<void> {
   const bindings = getDoctorBindings(recipe, sourceRuntime.registry);
   const probeRuntime = await openProbeRuntime(sourceRuntime, signal);
@@ -219,12 +227,12 @@ async function checkBindings(
           signal,
         },
         report,
-        cleanupErrors,
+        cleanupFailures,
       );
     }
   } finally {
     for (const { id, error } of await probeRuntime.dispose()) {
-      cleanupErrors.push(error);
+      cleanupFailures.push(new Error(id, { cause: error }));
       if (!signal.aborted)
         report.checks.push({
           id,
@@ -259,7 +267,7 @@ function getDoctorBindings(
 async function checkBinding(
   context: DoctorContext & { registry: Registry; recipe: Recipe },
   report: DoctorReport,
-  cleanupErrors: unknown[],
+  cleanupFailures: Error[],
 ): Promise<void> {
   const { binding, signal } = context;
   const rules = [
@@ -298,7 +306,7 @@ async function checkBinding(
     const bindingResult = await diagnoseBinding(
       context.registry,
       context,
-      (error) => cleanupErrors.push(error),
+      (failure) => cleanupFailures.push(failure),
     );
     signal.throwIfAborted();
     appendBindingResult(report, binding, bindingResult);
@@ -320,7 +328,7 @@ async function checkBinding(
 export async function diagnoseBinding(
   registry: Registry,
   context: DoctorContext,
-  onDisposeError?: (error: unknown) => void,
+  onDisposeError?: (failure: Error) => void,
 ): Promise<DoctorResult> {
   const { binding, signal, directory } = context;
   try {

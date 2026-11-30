@@ -989,9 +989,17 @@ for (const [abortAt, failedBindings] of disposalCases) {
   test(`doctor ${abortAt ? 'cancels at ' + abortAt : 'completes'} with cleanup failures: ${failedBindings.join(', ') || 'none'}`, async () => {
     const f = await fixture();
     const controller = new AbortController();
-    const reason: unknown = Object.create(null);
+    const reason = { __proto__: null };
     const failures = new Map(
-      failedBindings.map((id) => [id, new Error(id + ' cleanup failed')]),
+      failedBindings.map(
+        (id) =>
+          [
+            id,
+            id === 'left'
+              ? 'selector cleanup failed'
+              : new Error(id + ' cleanup failed'),
+          ] as const,
+      ),
     );
     const ready: OperationDoctor = ({ binding }) => [
       {
@@ -1026,7 +1034,7 @@ for (const [abortAt, failedBindings] of disposalCases) {
         'passed',
       );
     } else {
-      await assert.rejects(result, (error: unknown) => {
+      await assert.rejects(result, (error) => {
         if (!failures.size) return error === reason;
         assert.ok(error instanceof Error && 'interruption' in error);
         assert.equal(error.interruption, reason);

@@ -257,7 +257,7 @@ export async function withBindingInstance<
     event: Name,
     runtime: RuntimeContext,
   ) => Promise<Result>,
-  onDisposeError?: (error: unknown) => void,
+  onDisposeError?: (failure: Error) => void,
 ): Promise<Result | undefined> {
   context.signal.throwIfAborted();
   await using lifetime = new AsyncDisposableStack();
@@ -283,7 +283,11 @@ export async function withBindingInstance<
     try {
       await operation.dispose();
     } catch (error) {
-      onDisposeError?.(error);
+      onDisposeError?.(
+        new Error(`Failed to dispose binding ${context.bindingId}`, {
+          cause: error,
+        }),
+      );
       if (context.signal.aborted)
         throw new RuntimeCleanupInterruptedError(context.signal.reason, error);
       throw error;

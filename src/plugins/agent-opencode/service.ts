@@ -15,7 +15,7 @@ import {
   taskInstructionsVariable,
 } from './project.js';
 
-import { configSchema, type AgentOpenCodeConfig } from './schema.js';
+import { argvOptionsSchema, type AgentOpenCodeConfig } from './schema.js';
 import {
   addInlineInstructions,
   launchEnvironment,
@@ -36,7 +36,7 @@ export const createAgentOpenCode: OperationDefinition<
         );
       const options = resolveNativeOptions(
         config.options,
-        configSchema.properties.options,
+        argvOptionsSchema,
         'agent.opencode config.options',
       );
       const run = (directory: string, env: NodeJS.ProcessEnv) => {

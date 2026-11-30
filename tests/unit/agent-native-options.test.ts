@@ -88,6 +88,7 @@ test('native Agent bindings accept argv and reject reserved options and removed 
       ['--model', 'provider/model#high'],
       [
         ['--format=json'],
+        ['--format=${RSI_TEST_OPENCODE_FORMAT}'],
         ['--server', 'http://localhost:8080'],
         ['--standalone'],
         ['--no-standalone'],
@@ -123,6 +124,7 @@ test('native Agents reject unresolved and reserved arguments before launch', asy
   mockAgentEnvironment(t, {
     RSI_TEST_RESERVED_ARG: '--help',
     RSI_TEST_UNSET_ARG: undefined,
+    RSI_TEST_OPENCODE_COMBINATION_VALUE: 'v${RSI_TEST_LITERAL_ARG}',
   });
   const registry = new Registry();
   t.after(() => registry.dispose());
@@ -133,10 +135,16 @@ test('native Agents reject unresolved and reserved arguments before launch', asy
   t.after(() => fixture.close());
 
   for (const backend of ['codex', 'claudecode', 'dsh', 'opencode']) {
-    for (const [option, expected] of [
+    for (const [option, expected, target] of [
       ['${RSI_TEST_UNSET_ARG}', /options\[0\].*RSI_TEST_UNSET_ARG/],
       ['${RSI_TEST_RESERVED_ARG}', /options.*\/0.*must match pattern/],
+      [
+        '-c${RSI_TEST_OPENCODE_COMBINATION_VALUE}',
+        /options.*\/0.*must match pattern/,
+        'opencode',
+      ],
     ] as const) {
+      if (target && backend !== target) continue;
       await t.test(`${backend} rejects ${option}`, async () => {
         const binding = Binding.resolve({
           registry,

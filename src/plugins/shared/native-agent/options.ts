@@ -1,6 +1,9 @@
 import type { JsonObject } from '../../../contracts/index.js';
 import { validate } from '../../../shared/schema.js';
 
+export const nativeOptionEnvironmentReference =
+  /(\$)?\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
+
 export function nativeOptionsSchema(
   reservedFlags: readonly string[],
   reservedPatterns: readonly string[] = [],
@@ -30,7 +33,7 @@ export function resolveNativeOptions(
 ): string[] {
   const args = (options ?? []).map((option, index) =>
     option.replace(
-      /(\$)?\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g,
+      nativeOptionEnvironmentReference,
       (match, escape: string | undefined, name: string) => {
         if (escape) return match.slice(1);
         const value = process.env[name];

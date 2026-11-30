@@ -1036,7 +1036,7 @@ test('AgentX preserves point distributions and official comparability, without a
       context(directory).extend(services),
     );
     assert.equal(
-      ((native.services as JsonObject).default as JsonObject).base_url,
+      (object(native.target).service as JsonObject).base_url,
       'http://127.0.0.1:12345/v1',
     );
     assert.deepEqual(measurements[0].metrics, {});

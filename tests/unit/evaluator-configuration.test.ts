@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootstrap, loadConfig } from 'arsi-evaluator';
+import { loadConfig } from 'arsi-evaluator';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import type { AgentbenchConfig } from '../../src/plugins/evaluator-agentbench/schema.js';
 import type { EvaluatorConfig } from '../../src/plugins/evaluator-inferencebench/schema.js';
@@ -72,7 +72,7 @@ test('Evaluator plugins persist SDK-normalized settings without mutating the inp
       'duration',
       { name: 'usage', config: { custom: { enabled: true } } },
     ],
-    run: { timeoutSeconds: 12000, includeTaskAnswer: true },
+    run: { timeoutSeconds: 12000 },
   } satisfies Omit<EvaluatorConfig, 'services' | 'benchmark'>;
   const options = { contextWindow: 8192, retry: { maxAttempts: 2 } };
   for (const { kind, config } of [
@@ -81,6 +81,7 @@ test('Evaluator plugins persist SDK-normalized settings without mutating the inp
       config: {
         ...common,
         benchmark: 'gsm8k',
+        run: { ...common.run, includeTaskAnswer: true },
         services: {
           default: {
             ...options,
@@ -121,7 +122,10 @@ test('Evaluator plugins persist SDK-normalized settings without mutating the inp
           );
     assert.equal(native.hardware, 'gpu');
     assert.equal(object(native.benchmark).name, config.benchmark);
-    assert.deepEqual(native.scheduler, { config: { concurrency: 1 } });
+    assert.deepEqual(
+      native.scheduler,
+      kind === 'agentbench' ? { config: { concurrency: 1 } } : undefined,
+    );
     assert.deepEqual(native.store, { name: 'local', config: {} });
     assert.deepEqual(native.reporter, { name: 'markdown', config: {} });
     assert.deepEqual(native.metrics, [
@@ -130,8 +134,15 @@ test('Evaluator plugins persist SDK-normalized settings without mutating the inp
     ]);
     assert.equal(native.environment, undefined);
     assert.equal(object(native.run).timeoutSeconds, 12000);
-    assert.equal(object(native.run).includeTaskAnswer, true);
-    const service = object(object(native.services).default);
+    assert.equal(
+      object(native.run).includeTaskAnswer,
+      kind === 'agentbench' ? true : undefined,
+    );
+    const service = object(
+      kind === 'agentbench'
+        ? object(native.services).default
+        : object(native.target).service,
+    );
     assert.equal(service.contextWindow, 8192);
     assert.deepEqual(service.retry, { maxAttempts: 2 });
     assert.deepEqual(config, before);
@@ -270,7 +281,7 @@ test('Evaluator plugins check native configuration before charging or invoking t
         } finally {
           await invalidOperation.dispose();
         }
-      }, /supplied by the Application|configuration|services.default.maxTokens|duplicates|api_key|owned by RSI|must be agentbundle|requires benchmark.name=agentx or aisbench|requires local execution/);
+      }, /supplied by the Application|configuration|services.default.maxTokens|duplicates|api_key|owned by RSI|must be agentbundle|requires benchmark.name=agentx or aisbench|requires local execution|AgentX output limits|scheduler concurrency/);
     }
   }
   assert.equal(sdkCalls, 0);
@@ -281,11 +292,9 @@ test('Evaluator plugins check native configuration before charging or invoking t
   });
 });
 
-test('inferencebench passes AgentX limits through and the SDK enforces them', async (t) => {
+test('inferencebench validates AgentX-owned controls before invoking the SDK', async (t) => {
   const directory = await temporaryDirectory(t);
-  const networkConfigPath = join(directory, 'network.yaml');
-  await writeFile(networkConfigPath, '{}\n');
-  for (const [index, config] of [
+  for (const config of [
     {
       services: { default: { maxTokens: 32 } },
       benchmark: 'agentx',
@@ -294,31 +303,46 @@ test('inferencebench passes AgentX limits through and the SDK enforces them', as
       benchmark: 'agentx',
       scheduler: { concurrency: 2 },
     },
-  ].entries()) {
-    const callDirectory = join(directory, String(index));
-    await inferencebenchConfiguration(
-      { ...config, hardware: 'gpu' },
-      {
-        model: 'candidate',
-        baseUrl: 'http://127.0.0.1:8000/v1',
-        credentialRef: 'TEST_KEY',
-      },
-      callDirectory,
+  ]) {
+    await assert.rejects(
+      inferencebenchConfiguration(
+        { ...config, hardware: 'gpu' },
+        {
+          model: 'candidate',
+          baseUrl: 'http://127.0.0.1:8000/v1',
+          credentialRef: 'TEST_KEY',
+        },
+        directory,
+      ),
+      /benchmark traces|evaluation input/,
     );
-    const loaded = await loadConfig(
-      join(callDirectory, 'evaluator.json'),
-      {},
-      {
-        TEST_KEY: 'fixture-key',
-        EVALUATOR_CACHE_DIR: join(directory, 'cache'),
-      },
-      { networkConfigPath },
-    );
-    await assert.rejects(async () => {
-      const components = await bootstrap(loaded, callDirectory);
-      await components.dispose();
-    }, /maxTokens|concurrency=1/);
   }
+  const native = await inferencebenchConfiguration(
+    {
+      benchmark: {
+        name: 'agentx',
+        config: { mode: 'replay', traceCount: 2, variant: 'full' },
+        solver: {
+          name: 'agentx-replay',
+          config: { tokenizer: '/tokenizer', trustRemoteCode: false },
+        },
+      },
+      scheduler: { concurrency: 1 },
+    },
+    { baseUrl: 'http://localhost', model: 'test' },
+    join(directory, 'valid'),
+  );
+  assert.deepEqual(object(native.benchmark).workload, {
+    type: 'replay',
+    traces: 2,
+  });
+  assert.deepEqual(object(object(native.benchmark).config), {
+    variant: 'full',
+  });
+  assert.deepEqual(object(object(native.target).load), {
+    tokenizer: '/tokenizer',
+    agentx: { trustRemoteCode: false },
+  });
 });
 
 test('agentbench binds the exact task set while preserving SDK configuration and caller input', async (t) => {
@@ -399,23 +423,32 @@ test('inferencebench resolves the bundled AISBench SSH profile with the owned en
     directory,
     8,
   );
-  assert.deepEqual(object(object(native.benchmark).config).workload, {
-    inputLength: 512,
-    concurrency: 8,
+  assert.deepEqual(object(native.benchmark).workload, {
+    type: 'synthetic-text',
+    inputTokens: 512,
   });
+  assert.deepEqual(object(native.benchmark).concurrency, [8]);
   assert.deepEqual(object(object(config.benchmark).config).workload, {
     inputLength: 512,
     concurrency: 4,
   });
-  assert.deepEqual(object(native.benchmark).solver, {
-    service: 'workload',
-    config: solverConfig,
-  });
-  assert.deepEqual(object(native.services).workload, {
+  assert.equal(object(native.benchmark).solver, undefined);
+  assert.deepEqual(object(object(native.target).service), {
     model: 'served-model',
     base_url: 'http://ascend.internal:8000/v1',
     api_key: '${VLLM_API_KEY}',
   });
+  assert.deepEqual(object(object(native.target).load), {
+    tokenizer: '/model',
+    ssh: { host: 'benchmark.internal', user: 'benchmark' },
+    aisbench: {
+      aisbenchWorkPath: '/opt/aisbench',
+      pythonExecutable: '/opt/aisbench/bin/python',
+      workRoot: '/tmp/aisbench',
+      version: '1.0.0',
+    },
+  });
+  assert.equal(native.services, undefined);
   assert.equal(native.scheduler, undefined);
   const networkConfigPath = join(directory, 'network.yaml');
   await writeFile(networkConfigPath, '{}\n');
@@ -425,10 +458,10 @@ test('inferencebench resolves the bundled AISBench SSH profile with the owned en
     { VLLM_API_KEY: 'EMPTY', EVALUATOR_CACHE_DIR: join(directory, 'cache') },
     { networkConfigPath },
   );
-  assert.equal(resolved.experiment.benchmark.name, 'aisbench');
+  assert.equal(resolved.experiment.benchmark.name, 'aisbench-native');
   assert.equal(resolved.experiment.solver.name, 'aisbench-ssh');
-  assert.equal(resolved.experiment.solver.service, 'workload');
-  assert.equal(resolved.experiment.services.workload.api, 'openai-completions');
+  assert.equal(resolved.experiment.solver.service, 'default');
+  assert.equal(resolved.experiment.services.default.api, 'openai-completions');
   assert.equal(resolved.experiment.scheduler.name, 'local');
   assert.equal(resolved.experiment.scheduler.config.concurrency, 1);
 });
@@ -464,7 +497,7 @@ test('inferencebench leaves benchmark-controlled output limits unset', async (t)
     { baseUrl: 'http://localhost', model: 'test' },
     directory,
   );
-  assert.equal(object(object(native.services).default).maxTokens, undefined);
+  assert.equal(object(object(native.target).service).maxTokens, undefined);
 });
 
 test('inferencebench binds only the routed Application service and preserves the template', async (t) => {
@@ -500,26 +533,14 @@ test('inferencebench binds only the routed Application service and preserves the
     },
     directory,
   );
-  assert.deepEqual(object(native.services).target, {
+  assert.deepEqual(object(object(native.target).service), {
     retry: { maxAttempts: 2 },
     model: 'candidate',
     base_url: 'http://127.0.0.1:8000/v1',
     api_key: '${CANDIDATE_KEY}',
   });
-  assert.deepEqual(object(native.services).judge, config.services.judge);
+  assert.equal(native.services, undefined);
   assert.deepEqual(config, before);
-  await assert.rejects(
-    () =>
-      inferencebenchConfiguration(
-        { ...config, services: { target: {}, judge: {} } },
-        {
-          baseUrl: 'http://127.0.0.1:8000/v1',
-          model: 'candidate',
-        },
-        directory,
-      ),
-    /services.judge.model/,
-  );
 });
 
 test('inferencebench rejects explicit candidate bindings and missing service routes', async (t) => {

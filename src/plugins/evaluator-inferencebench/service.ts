@@ -22,6 +22,173 @@ import {
 import { normalizeEvaluation } from './measurement.js';
 import type { EvaluatorConfig } from './schema.js';
 import { inferencebenchDoctor } from './doctor.js';
+
+function select(row: JsonObject, fields: readonly string[]): JsonObject {
+  return Object.fromEntries(
+    fields.flatMap((field) =>
+      row[field] === undefined ? [] : [[field, row[field]]],
+    ),
+  );
+}
+
+function omit(row: JsonObject, fields: readonly string[]): JsonObject {
+  const excluded = new Set(fields);
+  return Object.fromEntries(
+    Object.entries(row).filter(([field]) => !excluded.has(field)),
+  );
+}
+
+function concurrencyList(value: unknown): JsonObject | undefined {
+  if (value === undefined) return undefined;
+  return { concurrency: Array.isArray(value) ? value : [value] };
+}
+
+function agentxWorkload(config: JsonObject): {
+  workload: JsonObject;
+  settings: JsonObject;
+} {
+  const legacy = object(config.workload ?? {}, 'benchmark.config.workload');
+  const mode = config.mode ?? legacy.mode;
+  const traceCount = config.traceCount ?? legacy.traces ?? legacy.traceCount;
+  const type =
+    mode === 'replay' || traceCount !== undefined
+      ? 'replay'
+      : config.nativeArgs !== undefined || legacy.args !== undefined
+        ? 'native'
+        : 'time-window';
+  const durationSeconds = config.durationSeconds ?? legacy.durationSeconds;
+  const args = config.nativeArgs ?? legacy.args;
+  return {
+    workload: {
+      type,
+      ...(durationSeconds === undefined ? {} : { durationSeconds }),
+      ...(type !== 'replay' || traceCount === undefined
+        ? {}
+        : { traces: traceCount }),
+      ...(type !== 'native' || args === undefined ? {} : { args }),
+    },
+    settings: omit(config, [
+      'collect',
+      'concurrency',
+      'durationSeconds',
+      'mode',
+      'nativeArgs',
+      'profiling',
+      'traceCount',
+      'workload',
+    ]),
+  };
+}
+
+function aisbenchWorkload(config: JsonObject): {
+  workload: JsonObject;
+  settings: JsonObject;
+} {
+  const legacy = object(config.workload ?? {}, 'benchmark.config.workload');
+  if (typeof legacy.type === 'string') {
+    return {
+      workload: legacy,
+      settings: omit(config, [
+        'collect',
+        'concurrency',
+        'profiling',
+        'workload',
+      ]),
+    };
+  }
+  const dataset = legacy.dataset ?? legacy.datasets;
+  const inputTokens = legacy.inputLength ?? legacy.inputTokens;
+  const outputTokens = legacy.outputLength ?? legacy.outputTokens;
+  const type =
+    dataset !== undefined
+      ? 'dataset'
+      : inputTokens !== undefined || outputTokens !== undefined
+        ? 'synthetic-text'
+        : 'dataset';
+  const workload: JsonObject = {
+    type,
+    ...select(legacy, [
+      'backend',
+      'stream',
+      'prefixCache',
+      'testType',
+      'requestRate',
+      'warmups',
+      'images',
+      'textTokens',
+      'sampleOutputTokens',
+      'manifest',
+      'action',
+      'args',
+      'file',
+      'files',
+      'remoteFile',
+    ]),
+    ...(dataset === undefined ? {} : { dataset }),
+    ...(legacy.dataCount === undefined && legacy.requests === undefined
+      ? {}
+      : { requests: legacy.dataCount ?? legacy.requests }),
+    ...(legacy.maxOutputTokens === undefined && outputTokens === undefined
+      ? {}
+      : { outputTokens: legacy.maxOutputTokens ?? outputTokens }),
+    ...(inputTokens === undefined ? {} : { inputTokens }),
+  };
+  return {
+    workload,
+    settings: omit(config, ['collect', 'concurrency', 'profiling', 'workload']),
+  };
+}
+
+function agentxTarget(service: JsonObject, solver: JsonObject): JsonObject {
+  const load = select(solver, ['tokenizer']);
+  const agentx = select(solver, [
+    'cacheDir',
+    'networkLatency',
+    'pythonExecutable',
+    'requestTimeoutSeconds',
+    'tokenizerRevision',
+    'trustRemoteCode',
+  ]);
+  if (Object.keys(agentx).length) load.agentx = agentx;
+  const telemetry = plain(solver.telemetry);
+  if (Object.keys(telemetry).length) {
+    const msprof = plain(telemetry.msprof);
+    delete telemetry.msprof;
+    if (Object.keys(msprof).length) {
+      const devices = Array.isArray(msprof.deviceIds)
+        ? msprof.deviceIds.map((deviceId) => ({ deviceId }))
+        : undefined;
+      telemetry.ascend = {
+        ...(msprof.endpoint === undefined ? {} : { endpoint: msprof.endpoint }),
+        ...(devices === undefined ? {} : { mode: 'local', devices }),
+      };
+    }
+    if (Object.keys(telemetry).length) service.telemetry = telemetry;
+  }
+  const devices = solver.devices;
+  if (devices !== undefined) service.devices = devices;
+  return { service, load };
+}
+
+function aisbenchTarget(service: JsonObject, solver: JsonObject): JsonObject {
+  const remote = object(solver.remote ?? {}, 'benchmark.solver.config.remote');
+  const load: JsonObject = {};
+  if (solver.tokenizerPath !== undefined) load.tokenizer = solver.tokenizerPath;
+  if (remote.ssh !== undefined) load.ssh = remote.ssh;
+  const aisbench = select(remote, [
+    'aisbenchWorkPath',
+    'podInfo',
+    'pollIntervalSeconds',
+    'pythonExecutable',
+    'workRoot',
+    'workingDirectory',
+  ]);
+  if (remote.aisbenchVersion !== undefined)
+    aisbench.version = remote.aisbenchVersion;
+  if (Object.keys(aisbench).length) load.aisbench = aisbench;
+  return { service, load };
+}
+
 export async function createInferencebench(
   config: EvaluatorConfig,
   ctx: RuntimeContext,
@@ -158,6 +325,7 @@ export function prepareEvaluationConfig(
     typeof benchmark.solver === 'string'
       ? { name: benchmark.solver }
       : plain(benchmark.solver);
+  const solverConfig = plain(solver.config);
   const serviceName = string(
     solver.service ?? 'default',
     'benchmark.solver.service',
@@ -183,26 +351,76 @@ export function prepareEvaluationConfig(
     service.api_key = execution.credentialRef.startsWith('${')
       ? execution.credentialRef
       : `\${${execution.credentialRef}}`;
-  prepared.services = services;
   prepared.output = {
     ...plain(prepared.output),
     directory: join(directory, 'sdk'),
   };
-  const parsed = parseEvaluatorConfig(prepared);
+  if (plain(config.output).directory !== undefined)
+    throw new Error('output.directory is owned by RSI');
+  const environment = prepared.environment;
+  const environmentName =
+    typeof environment === 'string'
+      ? environment
+      : object(environment ?? {}, 'environment').name;
+  if (
+    prepared.deployment !== undefined ||
+    (environmentName !== undefined && environmentName !== 'local')
+  )
+    throw new Error('Owned inference service requires local execution');
   if (benchmark.name !== 'agentx' && benchmark.name !== 'aisbench')
     throw new Error(
       'inferencebench requires benchmark.name=agentx or aisbench',
     );
-  const environment =
-    typeof parsed.environment === 'string'
-      ? parsed.environment
-      : parsed.environment?.name;
-  if (
-    parsed.deployment !== undefined ||
-    (environment !== undefined && environment !== 'local')
-  )
-    throw new Error('Owned inference service requires local execution');
-  if (plain(config.output).directory !== undefined)
-    throw new Error('output.directory is owned by RSI');
+  if (benchmark.name === 'agentx' && service.maxTokens !== undefined)
+    throw new Error(
+      'AgentX output limits are controlled by benchmark traces, not services.maxTokens',
+    );
+  const scheduler = plain(prepared.scheduler);
+  const schedulerConcurrency = [
+    scheduler.concurrency,
+    plain(scheduler.config).concurrency,
+  ].filter((value) => value !== undefined);
+  if (schedulerConcurrency.some((value) => value !== 1))
+    throw new Error(
+      'inferencebench scheduler concurrency is owned by the evaluation input',
+    );
+
+  const configSettings = object(benchmark.config ?? {}, 'benchmark.config');
+  const legacyWorkload = object(
+    configSettings.workload ?? {},
+    'benchmark.config.workload',
+  );
+  const selectedConcurrency =
+    concurrency === undefined
+      ? (configSettings.concurrency ?? legacyWorkload.concurrency)
+      : concurrency;
+  const translated =
+    benchmark.name === 'agentx'
+      ? agentxWorkload(configSettings)
+      : aisbenchWorkload(configSettings);
+  const target =
+    benchmark.name === 'agentx'
+      ? agentxTarget(service, solverConfig)
+      : aisbenchTarget(service, solverConfig);
+  prepared.mode = 'infer-engine';
+  prepared.target = target;
+  prepared.benchmark = {
+    name: benchmark.name,
+    workload: translated.workload,
+    ...concurrencyList(selectedConcurrency),
+    ...(Object.keys(translated.settings).length
+      ? { config: translated.settings }
+      : {}),
+    ...(configSettings.profiling === undefined
+      ? {}
+      : { profiling: configSettings.profiling, collect: 'all' }),
+    ...(configSettings.collect === undefined
+      ? {}
+      : { collect: configSettings.collect }),
+  };
+  delete prepared.services;
+  delete prepared.environment;
+  delete prepared.scheduler;
+  const parsed = parseEvaluatorConfig(prepared);
   return parsed;
 }

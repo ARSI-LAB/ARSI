@@ -149,7 +149,9 @@ bindings:
     config: {}
 ```
 
-`config: {}` 使用原生默认模型。四个后端都支持 `executable` 指定 CLI 路径、`timeoutMs` 设置单次 Agent 任务的毫秒期限，以及 `options` 传入额外的原生 CLI 参数。`options` 的每一项都是一个字符串参数，包含空格的参数值也写在同一项里。RSI 按原顺序直接传给 CLI，shell 不参与展开。CLI 以 Agent 工作目录为基准解析参数中的相对路径。
+`config: {}` 使用原生默认模型。四个后端都支持 `executable` 指定 CLI 路径、`timeoutMs` 设置单次 Agent 任务的毫秒期限，以及 `options` 传入额外的原生 CLI 参数。`options` 的每一项都是一个字符串参数，包含空格的参数值也写在同一项里。CLI 以 Agent 工作目录为基准解析参数中的相对路径。
+
+每一项都可以包含环境变量引用，例如 `options: ["--model", "${MODEL_NAME}"]` 或 `options: ["-c", 'model="${MODEL_NAME}"']`。请在启动 RSI 前导出变量。每次 Agent 调用开始时，RSI 展开引用、校验展开后的参数，再按数组顺序直接传给 CLI，整个过程无需 shell。如果变量未定义，调用会在 CLI 启动前报错。保存的 Recipe 和锁定的定义仍保留变量引用。
 
 Codex 接收 `codex app-server --help` 列出的参数。RSI 将 Claude Code 参数用于打印模式，将 DSH 参数放在读取标准输入的任务标记 `-` 前，并将 OpenCode 参数传给独立实例的 `run` 命令。
 

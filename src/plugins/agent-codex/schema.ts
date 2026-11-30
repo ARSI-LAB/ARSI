@@ -20,7 +20,7 @@ const reservedOverrides = [
   'agents.[a-z0-9-]+.config_file',
 ].map((path) => path.split('.').map(overrideKeyPart).join('\\s*\\.\\s*'));
 
-export const configSchema: JsonSchema = {
+export const configSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
@@ -50,4 +50,4 @@ export const configSchema: JsonSchema = {
       maximum: 2147483647,
     },
   },
-};
+} satisfies JsonSchema;

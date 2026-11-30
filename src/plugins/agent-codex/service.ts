@@ -5,9 +5,10 @@ import type {
   OperationDefinition,
   Operation,
 } from '../../contracts/index.js';
+import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { checkCodexAgent } from './doctor.js';
 
-import type { AgentCodexConfig } from './schema.js';
+import { configSchema, type AgentCodexConfig } from './schema.js';
 import { runSession } from './session.js';
 
 export const createAgentCodex: OperationDefinition<
@@ -22,7 +23,11 @@ export const createAgentCodex: OperationDefinition<
         throw new Error('For Codex role delegation, use native spawn_agent');
       return runSession({
         executable: config.executable ?? 'codex',
-        options: config.options ?? [],
+        options: resolveNativeOptions(
+          config.options,
+          configSchema.properties.options,
+          'agent.codex config.options',
+        ),
         directory: request.cwd,
         request,
         signal: context.signal,

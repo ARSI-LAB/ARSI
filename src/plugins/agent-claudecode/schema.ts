@@ -7,7 +7,7 @@ export type AgentClaudeCodeConfig = {
   timeoutMs?: number;
 };
 
-export const configSchema: JsonSchema = {
+export const configSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
@@ -41,4 +41,4 @@ export const configSchema: JsonSchema = {
       maximum: 2147483647,
     },
   },
-};
+} satisfies JsonSchema;

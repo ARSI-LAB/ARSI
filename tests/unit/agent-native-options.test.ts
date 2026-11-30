@@ -6,6 +6,10 @@ import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { Binding } from '../../src/runtime/loaders/binding.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { validate } from '../../src/shared/schema.js';
+import {
+  agentFixture,
+  mockAgentEnvironment,
+} from '../fixtures/agent-execution.js';
 
 const sharedProtocolTokens = ['-', '--', '-h', '--help', '-V', '--version'];
 
@@ -91,5 +95,55 @@ test('native Agent bindings accept argv and reject reserved options and removed 
       () => resolve(plugin, { model: 'obsolete' }),
       /config.*additional properties/,
     );
+  }
+});
+
+test('native Agents reject unresolved and reserved arguments before launch', async (t) => {
+  mockAgentEnvironment(t, {
+    RSI_TEST_RESERVED_ARG: '--help',
+    RSI_TEST_UNSET_ARG: undefined,
+  });
+  const registry = new Registry();
+  t.after(() => registry.dispose());
+  await registerBuiltins(registry);
+  const fixture = await agentFixture(async () => {
+    assert.fail('must not launch a CLI for invalid options');
+  });
+  t.after(() => fixture.close());
+
+  for (const backend of ['codex', 'claudecode', 'dsh', 'opencode']) {
+    for (const [option, expected] of [
+      ['${RSI_TEST_UNSET_ARG}', /options\[0\].*RSI_TEST_UNSET_ARG/],
+      ['${RSI_TEST_RESERVED_ARG}', /options.*\/0.*must match pattern/],
+    ] as const) {
+      await t.test(`${backend} rejects ${option}`, async () => {
+        const binding = Binding.resolve({
+          registry,
+          name: 'agent',
+          required: agentContract,
+          override: {
+            declaration: {
+              plugin: `agent.${backend}`,
+              config: { executable: process.execPath, options: [option] },
+            },
+            directory: '.',
+          },
+        });
+        const agent = await registry.createManagedOperation(
+          binding.pluginId,
+          binding.config,
+          fixture.context,
+        );
+        try {
+          await assert.rejects(
+            agent.execute(fixture.request, fixture.context),
+            expected,
+          );
+        } finally {
+          await agent.dispose();
+        }
+        assert.deepEqual(binding.toJSON().config.options, [option]);
+      });
+    }
   }
 });

@@ -1,24 +1,16 @@
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import { access, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import assert from 'node:assert/strict';
 import { createAgentOpenCode } from '../../src/plugins/agent-opencode/service.js';
-import { agentFixture, answerSchema } from '../fixtures/agent-execution.js';
+import {
+  agentFixture,
+  answerSchema,
+  mockAgentEnvironment,
+} from '../fixtures/agent-execution.js';
 import { object, strings } from '../../src/shared/json.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
-
-function mockHostConfig(t: TestContext, variables: NodeJS.ProcessEnv): void {
-  for (const [name, value] of Object.entries(variables)) {
-    const previous = process.env[name];
-    if (value === undefined) delete process.env[name];
-    else process.env[name] = value;
-    t.after(() => {
-      if (previous === undefined) delete process.env[name];
-      else process.env[name] = previous;
-    });
-  }
-}
 
 test('OpenCode records its V2 parts and returns only the stopped final message', async (t) => {
   const nativeConfig = String.raw`{
@@ -31,7 +23,7 @@ test('OpenCode records its V2 parts and returns only the stopped final message',
   }`;
   const nativeRules = '["./review-instructions.md"]';
   const localConfig = '{"instructions":["./local-instructions.md"]}';
-  mockHostConfig(t, {
+  mockAgentEnvironment(t, {
     OPENCODE_CONFIG_CONTENT: nativeConfig,
     ARSI_REVIEW_RULES: nativeRules,
     OPENCODE_DISABLE_PROJECT_CONFIG: undefined,
@@ -251,10 +243,11 @@ test('OpenCode supplies its schema through native global config when needed', as
         const externalPath = hasNativeConfig
           ? '/path/to/custom-opencode.json'
           : undefined;
-        mockHostConfig(t, {
+        mockAgentEnvironment(t, {
           OPENCODE_CONFIG: externalPath,
           OPENCODE_CONFIG_CONTENT: nativeConfig,
           OPENCODE_DISABLE_PROJECT_CONFIG: session ? undefined : 'TRUE',
+          RSI_TEST_OPENCODE_SESSION_ARG: '--session',
         });
 
         let instructionPath = '';
@@ -301,7 +294,7 @@ test('OpenCode supplies its schema through native global config when needed', as
         const agent = await createAgentOpenCode(
           {
             executable: process.execPath,
-            options: session ? ['--session', 's1'] : [],
+            options: session ? ['${RSI_TEST_OPENCODE_SESSION_ARG}', 's1'] : [],
           },
           f.context,
         );

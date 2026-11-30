@@ -1,6 +1,7 @@
 import { prepareNativeOutputProject } from '../shared/native-agent/output-project.js';
 import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
 import { observeNative } from '../shared/native-agent/observe.js';
+import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { parseAgentResult } from '../shared/native-agent/result.js';
 import { writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -13,7 +14,7 @@ import type {
 import { object, string } from '../../shared/json.js';
 import { checkDshAgent } from './doctor.js';
 
-import type { AgentDshConfig } from './schema.js';
+import { configSchema, type AgentDshConfig } from './schema.js';
 import { runDshProcess } from './process.js';
 import { dshObservations } from './observations.js';
 
@@ -27,6 +28,11 @@ export const createAgentDsh: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For DSH role delegation, use native subagents');
+      const options = resolveNativeOptions(
+        config.options,
+        configSchema.properties.options,
+        'agent.dsh config.options',
+      );
       const { directory, instructionBytes } = await prepareNativeOutputProject(
         request,
         context,
@@ -77,7 +83,7 @@ export const createAgentDsh: OperationDefinition<
       try {
         await runDshProcess(
           config.executable ?? 'dsh',
-          config.options ?? [],
+          options,
           patch,
           request.message,
           (line) => {

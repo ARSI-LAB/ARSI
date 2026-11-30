@@ -25,6 +25,7 @@ import {
 } from '../../src/runtime/storage/index.js';
 import { object } from '../../src/shared/json.js';
 import type { DoctorContext } from '../../src/contracts/index.js';
+import { mockAgentEnvironment } from '../fixtures/agent-execution.js';
 
 const target = (path: string): JsonObject => ({
   schemaVersion: 'rsi.target/v1',
@@ -382,6 +383,7 @@ test('doctor resolves Pi model references and token limits without inference or 
 });
 
 test('doctor invokes native Codex diagnostics with configured model and inherited environment without claiming model discovery', async (t) => {
+  mockAgentEnvironment(t, { RSI_TEST_CODEX_DOCTOR_MODEL: 'proposal-model' });
   const { root, run } = await fixture(t);
   const executable = join(root, 'fake-codex.mjs');
   const calls = join(root, 'codex-calls.jsonl');
@@ -411,7 +413,7 @@ else throw new Error('No model inference or session may start');
   const result = await run('agent.codex', {
     executable,
     options: [
-      '--config=model="proposal-model"',
+      '--config=model="${RSI_TEST_CODEX_DOCTOR_MODEL}"',
       '-c',
       'model_reasoning_effort="high"',
       '-cmodel_verbosity="low"',

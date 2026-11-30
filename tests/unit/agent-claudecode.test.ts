@@ -6,6 +6,7 @@ import { createAgentClaudeCode } from '../../src/plugins/agent-claudecode/servic
 import {
   agentFixture,
   claudeAgentFixture,
+  mockAgentEnvironment,
 } from '../fixtures/agent-execution.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 
@@ -22,6 +23,7 @@ function claudeUserFrame(message: string): unknown {
 }
 
 test('Claude translates text, thinking and correlated tool results while returning structured output', async (t) => {
+  mockAgentEnvironment(t, { RSI_TEST_CLAUDE_PROMPT: 'Check each file.' });
   const f = await claudeAgentFixture(async (spec, consume) => {
     const inputOption = spec.args.indexOf('--input-format');
     assert.notEqual(inputOption, -1);
@@ -124,7 +126,7 @@ test('Claude translates text, thinking and correlated tool results while returni
         '--effort',
         'low',
         '--append-system-prompt',
-        'Check each file.',
+        '${RSI_TEST_CLAUDE_PROMPT}',
       ],
     },
     f.context,

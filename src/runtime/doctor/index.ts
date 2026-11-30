@@ -12,7 +12,11 @@ import {
   redactConfiguration,
   RuntimeCleanupInterruptedError,
 } from '../../shared/errors.js';
-import type { Runtime } from '../context.js';
+import {
+  createRuntime,
+  type Runtime,
+  type RuntimeOptions,
+} from '../context.js';
 import {
   pathContains,
   selectedResourceFields,
@@ -33,7 +37,42 @@ import {
   redactDoctorReport,
 } from './report.js';
 
-/** The caller owns the Runtime if diagnosis throws before releasing it. */
+export interface DoctorOptions
+  extends Pick<
+    RuntimeOptions,
+    'pluginDirectories' | 'homeDirectory' | 'rootDirectory' | 'directory'
+  > {
+  signal?: AbortSignal;
+}
+
+/** Diagnose a Recipe using an owned Runtime. Failed checks are returned in the
+ * report. Cancellation awaits Runtime disposal, then rejects with the signal reason
+ * or an error carrying the interruption and cleanup cause. A bounded probe may
+ * still be running after its 15-second cancellation grace period. */
+export async function doctor(
+  recipePath: string,
+  {
+    signal = new AbortController().signal,
+    pluginDirectories,
+    homeDirectory,
+    rootDirectory,
+    directory,
+  }: DoctorOptions = {},
+): Promise<DoctorReport> {
+  let runtime: Runtime;
+  return runDoctor(recipePath, {
+    signal,
+    openRuntime: async () =>
+      (runtime = await createRuntime({
+        pluginDirectories,
+        homeDirectory,
+        rootDirectory,
+        directory,
+      })),
+    releaseRuntime: () => runtime.dispose(),
+  });
+}
+
 export async function runDoctor(
   recipePath: string,
   {
@@ -46,6 +85,7 @@ export async function runDoctor(
     releaseRuntime(): Promise<void>;
   },
 ): Promise<DoctorReport> {
+  signal.throwIfAborted();
   let runtime: Runtime;
   try {
     runtime = await openRuntime();
@@ -54,21 +94,43 @@ export async function runDoctor(
     return createFailureReport('runtime.registration', error);
   }
 
-  const report = await doctorRecipe(runtime, recipePath, { signal }).catch(
-    (error: unknown) => {
-      signal.throwIfAborted();
-      return createFailureReport('doctor.runtime', error);
-    },
-  );
+  const cleanupFailures: Error[] = [];
+  let result: DoctorReport | Error;
+  let releaseFailure: Error | undefined;
   try {
-    await releaseRuntime();
-  } catch (error) {
-    if (signal.aborted)
-      throw new RuntimeCleanupInterruptedError(signal.reason, error);
-    const cleanupReport = createFailureReport('runtime.cleanup', error);
-    report.checks.push(...cleanupReport.checks);
+    result = await doctorRecipe(runtime, recipePath, {
+      signal,
+      cleanupFailures,
+    });
+  } catch (cause) {
+    result = new Error('Doctor diagnostics failed', { cause });
+  } finally {
+    try {
+      await releaseRuntime();
+    } catch (cause) {
+      releaseFailure = new Error('Doctor runtime disposal failed', { cause });
+      cleanupFailures.push(releaseFailure);
+    }
   }
+  if (signal.aborted && cleanupFailures.length)
+    throw new RuntimeCleanupInterruptedError(
+      signal.reason,
+      cleanupFailures.length === 1
+        ? cleanupFailures[0].cause
+        : new AggregateError(
+            cleanupFailures.map((failure) => failure.cause),
+            'Doctor cleanup failures',
+          ),
+    );
   signal.throwIfAborted();
+  const report =
+    result instanceof Error
+      ? createFailureReport('doctor.runtime', result.cause)
+      : result;
+  if (releaseFailure)
+    report.checks.push(
+      ...createFailureReport('runtime.cleanup', releaseFailure.cause).checks,
+    );
   return report;
 }
 
@@ -76,7 +138,10 @@ export async function runDoctor(
 export async function doctorRecipe(
   sourceRuntime: Runtime,
   recipePath: string,
-  { signal = new AbortController().signal }: { signal?: AbortSignal } = {},
+  {
+    signal = new AbortController().signal,
+    cleanupFailures = [],
+  }: { signal?: AbortSignal; cleanupFailures?: Error[] } = {},
 ): Promise<DoctorReport> {
   signal.throwIfAborted();
   let recipe: Recipe;
@@ -133,7 +198,7 @@ export async function doctorRecipe(
         : {}),
     });
   }
-  await checkBindings(sourceRuntime, recipe, report, signal);
+  await checkBindings(sourceRuntime, recipe, report, signal, cleanupFailures);
   signal.throwIfAborted();
   return redactDoctorReport(report, redact);
 }
@@ -143,6 +208,7 @@ async function checkBindings(
   recipe: Recipe,
   report: DoctorReport,
   signal: AbortSignal,
+  cleanupFailures: Error[],
 ): Promise<void> {
   const bindings = getDoctorBindings(recipe, sourceRuntime.registry);
   const probeRuntime = await openProbeRuntime(sourceRuntime, signal);
@@ -163,15 +229,19 @@ async function checkBindings(
           signal,
         },
         report,
+        cleanupFailures,
       );
     }
   } finally {
-    for (const { id, error } of await probeRuntime.dispose())
-      report.checks.push({
-        id,
-        status: 'failed',
-        reason: errorText(error),
-      });
+    for (const { id, error } of await probeRuntime.dispose()) {
+      cleanupFailures.push(new Error(id, { cause: error }));
+      if (!signal.aborted)
+        report.checks.push({
+          id,
+          status: 'failed',
+          reason: errorText(error),
+        });
+    }
   }
 }
 
@@ -199,6 +269,7 @@ function getDoctorBindings(
 async function checkBinding(
   context: DoctorContext & { registry: Registry; recipe: Recipe },
   report: DoctorReport,
+  cleanupFailures: Error[],
 ): Promise<void> {
   const { binding, signal } = context;
   const rules = [
@@ -234,10 +305,15 @@ async function checkBinding(
   }
 
   try {
-    const bindingResult = await diagnoseBinding(context.registry, context);
+    const bindingResult = await diagnoseBinding(
+      context.registry,
+      context,
+      (failure) => cleanupFailures.push(failure),
+    );
     signal.throwIfAborted();
     appendBindingResult(report, binding, bindingResult);
   } catch (error) {
+    if (error instanceof RuntimeCleanupInterruptedError) throw error;
     signal.throwIfAborted();
     appendBindingResult(report, binding, {
       checks: [
@@ -254,6 +330,7 @@ async function checkBinding(
 export async function diagnoseBinding(
   registry: Registry,
   context: DoctorContext,
+  onDisposeError?: (failure: Error) => void,
 ): Promise<DoctorResult> {
   const { binding, signal, directory } = context;
   try {
@@ -270,6 +347,7 @@ export async function diagnoseBinding(
         if (!rules) throw new Error('Doctor returned no check definitions.');
         return runDoctorRules(rules, signal);
       },
+      onDisposeError,
     );
     return (
       result ?? {
@@ -283,6 +361,9 @@ export async function diagnoseBinding(
       }
     );
   } catch (error) {
+    // A failed asynchronous disposer suppresses an error from the diagnostic body.
+    const disposal = error instanceof SuppressedError ? error.error : error;
+    if (disposal instanceof RuntimeCleanupInterruptedError) throw disposal;
     signal.throwIfAborted();
     return {
       checks: [{ id: 'script', status: 'failed', reason: errorText(error) }],

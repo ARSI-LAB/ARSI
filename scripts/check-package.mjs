@@ -249,6 +249,20 @@ export function register(registry){
   const doctorReport = JSON.parse(
     execFileSync(process.execPath, doctorJsonArgs, doctorOptions),
   );
+  const sdkReport = execFileSync(
+    process.execPath,
+    [
+      '--input-type=module',
+      '-e',
+      `import { doctor } from 'arsi';
+       const report = await doctor(process.argv[1], { pluginDirectories: [process.argv[2]], homeDirectory: false });
+       console.log(JSON.stringify(report));`,
+      doctorRecipePath,
+      doctorExtension,
+    ],
+    { ...doctorOptions, cwd: consumer },
+  );
+  assert.deepEqual(JSON.parse(sdkReport), doctorReport);
   assert.deepEqual(Object.keys(doctorReport).sort(), ['checks', 'recipeId']);
   assert.ok(doctorReport.checks.every(({ status }) => status !== 'failed'));
   assert.equal(

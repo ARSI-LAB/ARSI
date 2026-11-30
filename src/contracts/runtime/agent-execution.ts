@@ -6,6 +6,8 @@ export interface AgentProcessSpec {
   input: string;
   interactive?: boolean;
   env?: NodeJS.ProcessEnv;
+  /** Sensitive values to mask when exposing native stderr as a failure diagnostic. */
+  diagnosticValues?: readonly string[];
 }
 export type AgentLineHandler = (
   line: string,

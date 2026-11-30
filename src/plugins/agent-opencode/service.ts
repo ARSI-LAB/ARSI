@@ -7,6 +7,7 @@ import type {
   OperationDefinition,
   Operation,
 } from '../../contracts/index.js';
+import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { checkOpenCodeAgent } from './doctor.js';
 import {
@@ -34,7 +35,7 @@ export const createAgentOpenCode: OperationDefinition<
         throw new Error(
           'OpenCode role dispatch is not supported by this adapter; use native delegation',
         );
-      const options = resolveNativeOptions(
+      const { args: options, diagnosticValues } = resolveNativeOptions(
         config.options,
         argvOptionsSchema,
         'agent.opencode config.options',
@@ -47,9 +48,7 @@ export const createAgentOpenCode: OperationDefinition<
           env,
           request,
           signal: scope.signal,
-          launch: (spec, onLine) => scope.runAgentProcess(spec, onLine),
-          record: (observation) =>
-            scope.event.emit('rsi/agent-observation', observation),
+          ...nativeDiagnostics(scope, diagnosticValues),
         });
       };
       const projectConfigDisabled = /^(?:1|true)$/i.test(

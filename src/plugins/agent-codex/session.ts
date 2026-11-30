@@ -40,6 +40,7 @@ interface SessionOptions {
   signal: AbortSignal;
   record: (event: AgentObservation) => void;
   launch: AgentProcessLauncher;
+  redact: (message: string) => string;
 }
 export async function runSession(options: SessionOptions): Promise<JsonObject> {
   const { signal } = options;
@@ -77,7 +78,7 @@ async function runSessionAttempt(
   options: SessionOptions,
   markSubmitted: () => void,
 ): Promise<JsonObject> {
-  const { request, record } = options;
+  const { request, record, redact } = options;
   const observe = observeNative(
     codexObservations(record),
     record,
@@ -150,7 +151,7 @@ async function runSessionAttempt(
       observe(message, threadId);
       if (message.error)
         throw new Error(
-          `Codex app-server request failed${nativeError(message.error)}`,
+          `Codex app-server request failed${redact(nativeError(message.error))}`,
         );
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
@@ -241,7 +242,7 @@ async function runSessionAttempt(
         const turn = object(params.turn);
         if (turn.status !== 'completed')
           throw new Error(
-            `Codex turn ${string(turn.status)}${nativeError(turn.error)}`,
+            `Codex turn ${string(turn.status)}${redact(nativeError(turn.error))}`,
           );
         result = parseAgentResult(response);
         return true;

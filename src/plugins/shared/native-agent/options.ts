@@ -30,7 +30,8 @@ export function resolveNativeOptions(
   options: readonly string[] | undefined,
   schema: JsonObject,
   field: string,
-): string[] {
+): { args: string[]; diagnosticValues: string[] } {
+  const diagnosticValues = new Set<string>();
   const args = (options ?? []).map((option, index) =>
     option.replace(
       nativeOptionEnvironmentReference,
@@ -41,10 +42,14 @@ export function resolveNativeOptions(
           throw new Error(
             `${field}[${index}] references missing environment variable ${name}`,
           );
+        if (value) diagnosticValues.add(value);
         return value;
       },
     ),
   );
   validate(schema, args, field);
-  return args;
+  return {
+    args,
+    diagnosticValues: [...diagnosticValues],
+  };
 }

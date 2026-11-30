@@ -5,6 +5,7 @@ import type {
   OperationDefinition,
   Operation,
 } from '../../contracts/index.js';
+import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { checkCodexAgent } from './doctor.js';
 
@@ -21,19 +22,18 @@ export const createAgentCodex: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For Codex role delegation, use native spawn_agent');
+      const { args: options, diagnosticValues } = resolveNativeOptions(
+        config.options,
+        configSchema.properties.options,
+        'agent.codex config.options',
+      );
       return runSession({
         executable: config.executable ?? 'codex',
-        options: resolveNativeOptions(
-          config.options,
-          configSchema.properties.options,
-          'agent.codex config.options',
-        ),
+        options,
         directory: request.cwd,
         request,
         signal: context.signal,
-        launch: (spec, onLine) => context.runAgentProcess(spec, onLine),
-        record: (observation) =>
-          context.event.emit('rsi/agent-observation', observation),
+        ...nativeDiagnostics(context, diagnosticValues),
       });
     },
     async dispose() {},

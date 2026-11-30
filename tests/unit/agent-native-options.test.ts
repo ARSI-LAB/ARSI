@@ -23,18 +23,25 @@ test('native option schemas reserve only tokens supplied by the caller', () => {
 test('native options pass escaped environment references as literal text', (t) => {
   mockAgentEnvironment(t, {
     RSI_TEST_SET_ARG: 'expanded value',
+    RSI_TEST_ESCAPED_ARG: 'literal value',
     RSI_TEST_UNSET_ARG: undefined,
   });
   assert.deepEqual(
     resolveNativeOptions(
       [
-        '${RSI_TEST_SET_ARG} $${RSI_TEST_UNSET_ARG} $${RSI_TEST_SET_ARG}',
+        '${RSI_TEST_SET_ARG} $${RSI_TEST_UNSET_ARG} $${RSI_TEST_ESCAPED_ARG}',
         '$5 $$',
       ],
       nativeOptionsSchema([]),
       'agent.config.options',
     ),
-    ['expanded value ${RSI_TEST_UNSET_ARG} ${RSI_TEST_SET_ARG}', '$5 $$'],
+    {
+      args: [
+        'expanded value ${RSI_TEST_UNSET_ARG} ${RSI_TEST_ESCAPED_ARG}',
+        '$5 $$',
+      ],
+      diagnosticValues: ['expanded value'],
+    },
   );
 });
 

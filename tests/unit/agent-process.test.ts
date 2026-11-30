@@ -40,6 +40,34 @@ test(
 );
 
 test(
+  'Agent process diagnostics mask a value that crosses the stderr tail boundary',
+  { timeout: 30000 },
+  async () => {
+    const launch = agentProcessLauncher({
+      project: tmpdir(),
+      signal: AbortSignal.timeout(20000),
+    });
+    const value = 'test-value-private-tail';
+    const diagnostic = value + '.'.repeat(8183) + ' done';
+    await assert.rejects(
+      launch(
+        {
+          executable: process.execPath,
+          args: [
+            '-e',
+            `process.stderr.write(${JSON.stringify(diagnostic)}); process.exitCode = 17;`,
+          ],
+          input: '',
+          diagnosticValues: [value],
+        },
+        () => {},
+      ),
+      /^Error: Agent process exited with 17: \[REDACTED\]\.+ done$/,
+    );
+  },
+);
+
+test(
   'Windows accepts cancellation immediately after spawning the CLI',
   {
     skip: process.platform !== 'win32',

@@ -126,7 +126,7 @@ async function runCodexDiagnostics(
     `project_root_markers=[${JSON.stringify(projectMarker)}]`,
   ];
   // Runtime-only options may be invalid for the diagnostic subcommand.
-  const options = resolveNativeOptions(
+  const { args: options } = resolveNativeOptions(
     context.binding.config.options,
     configSchema.properties.options,
     `${context.binding.name}.config.options`,

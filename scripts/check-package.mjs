@@ -199,14 +199,12 @@ try {
 import {readFile} from 'node:fs/promises';
 import {fileURLToPath} from 'node:url';
 import {proposerContract,applicationContract} from 'arsi/contracts';
-export const doctorHooks = {};
 export const customDefinition={
  id:'proposer.consumer-doctor',contract:proposerContract,
  configSchema:{type:'object',properties:{inputFile:{type:'string','x-rsi-path':'file'}},required:['inputFile']},
  async create(config, ctx){
   ctx.event.on('rsi/doctor', (context) => {
    async function isInputReady(signal) {
-    doctorHooks.check?.();
     if(context.binding.pluginId!=='proposer.consumer-doctor')throw Error('Missing binding metadata');
     const value=await readFile(context.binding.config.inputFile,{encoding:'utf8',signal});
     return value==='doctor-ready';
@@ -219,13 +217,12 @@ export const customDefinition={
   ctx.event.on('rsi/cleanup', ({experimentId,bindingId,dryRun}) => [
    {key:experimentId + '/' + bindingId,status:dryRun ? 'preview':'complete'},
   ]);
-  return {async execute(){throw Error('unexpected proposer execution');},async dispose(){doctorHooks.dispose?.();}};
+  return {async execute(){throw Error('unexpected proposer execution');},async dispose(){}};
  }
 };
 export function register(registry){
- doctorHooks.register?.(registry);
  registry.registerOperation(customDefinition);
- registry.registerOperation({id:'consumer.doctor-application',contract:applicationContract,configSchema:{type:'object'},async create(){return {async execute(){throw Error('unexpected Application execution');},async dispose(){doctorHooks.disposeApplication?.();}};}});
+ registry.registerOperation({id:'consumer.doctor-application',contract:applicationContract,configSchema:{type:'object'},async create(){return {async execute(){throw Error('unexpected Application execution');},async dispose(){}};}});
  registry.registerPolicy('consumer.doctor',fileURLToPath(new URL('./policy.json',import.meta.url)));
 }
 `,
@@ -257,73 +254,13 @@ export function register(registry){
     [
       '--input-type=module',
       '-e',
-      `
-import assert from 'node:assert/strict';
-import {createRuntime, doctor} from 'arsi';
-import {doctorHooks} from './doctor-extension/index.mjs';
-const options = {pluginDirectories:[process.argv[2]], homeDirectory:false};
-const diagnose = (overrides = {}) => doctor(process.argv[1], {...options, ...overrides});
-const expected = await diagnose();
-console.log(JSON.stringify(expected));
-const host = await createRuntime({homeDirectory:false});
-try {
-  const catalog = host.registry.catalog();
-  assert.deepEqual(await diagnose({registry:host.registry}), expected);
-  assert.deepEqual(host.registry.catalog(), catalog);
-} finally {
-  await host.dispose();
-}
-let diagnosticRegistry;
-doctorHooks.register = registry => { diagnosticRegistry = registry; };
-const reason = Object.create(null);
-const cancelled = new AbortController();
-doctorHooks.check = () => cancelled.abort(reason);
-await assert.rejects(diagnose({signal:cancelled.signal}), error => error === reason);
-assert.deepEqual(diagnosticRegistry.catalog().plugins, []);
-
-for (const phase of ['check', 'dispose']) {
-  const controller = new AbortController();
-  const stopped = Object.create(null);
-  const cleanup = new Error('Plugin cleanup failed');
-  doctorHooks.check = () => { if (phase === 'check') controller.abort(stopped); };
-  doctorHooks.dispose = () => { controller.abort(stopped); throw cleanup; };
-  await assert.rejects(doctor(process.argv[1], {...options, signal:controller.signal}), error => {
-    assert.equal(error.interruption, stopped);
-    assert.equal(error.cause, cleanup);
-    return true;
-  });
-}
-delete doctorHooks.check;
-delete doctorHooks.dispose;
-const earlier = new Error('Application cleanup failed');
-doctorHooks.disposeApplication = () => { throw earlier; };
-const report = await diagnose();
-assert.ok(report.checks.some(check => check.status === 'failed' && check.reason.includes(earlier.message)));
-assert.ok(report.checks.some(check => check.id === 'custom.read-input' && check.status === 'passed'));
-
-for (const later of [undefined, new Error('Proposer cleanup failed')]) {
-  const controller = new AbortController();
-  doctorHooks.dispose = () => {
-    controller.abort(reason);
-    if (later) throw later;
-  };
-  await assert.rejects(diagnose({signal:controller.signal}), error => {
-    assert.equal(error.interruption, reason);
-    if (later) {
-      assert.ok(error.cause instanceof AggregateError);
-      assert.deepEqual(error.cause.errors, [earlier, later]);
-    } else {
-      assert.equal(error.cause, earlier);
-    }
-    return true;
-  });
-  assert.deepEqual(diagnosticRegistry.catalog().plugins, []);
-}
-`,
+      `import { doctor } from 'arsi';
+       const report = await doctor(process.argv[1], { pluginDirectories: [process.argv[2]], homeDirectory: false });
+       console.log(JSON.stringify(report));`,
       doctorRecipePath,
       doctorExtension,
     ],
-    { ...doctorOptions, cwd: consumer, timeout: 90000 },
+    { ...doctorOptions, cwd: consumer },
   );
   assert.deepEqual(JSON.parse(sdkReport), doctorReport);
   assert.deepEqual(Object.keys(doctorReport).sort(), ['checks', 'recipeId']);

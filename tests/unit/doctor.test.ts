@@ -18,7 +18,11 @@ import { createRuntime, type Runtime } from '../../src/runtime/context.js';
 import { runCommand as runCliCommand } from '../../src/entries/cli/commands.js';
 import { applicationContract } from '../../src/contracts/plugin-types/application.js';
 import type { JsonObject } from '../../src/contracts/json.js';
-import { doctorRecipe } from '../../src/runtime/doctor/index.js';
+import {
+  doctor,
+  doctorRecipe,
+  runDoctor,
+} from '../../src/runtime/doctor/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { waitForProcessExit } from '../helpers/process-exit.js';
 import type {
@@ -55,7 +59,10 @@ async function fixture(): Promise<{
   runtime: Runtime;
   root: string;
   path: string;
-  doctors(overrides: Record<string, OperationDoctor>): void;
+  doctors(
+    overrides: Record<string, OperationDoctor>,
+    onDispose?: (binding: string) => void,
+  ): void;
   dispose(): Promise<void>;
 }> {
   const root = await mkdtemp(join(tmpdir(), 'doctor-test-'));
@@ -146,7 +153,7 @@ async function fixture(): Promise<{
     runtime,
     root,
     path,
-    doctors(overrides) {
+    doctors(overrides, onDispose) {
       for (const [id, doctor] of Object.entries(overrides)) {
         const definition = registry.get(id);
         registrations.get(id)!();
@@ -158,7 +165,9 @@ async function fixture(): Promise<{
               async execute() {
                 return assert.fail('doctor cannot run the policy');
               },
-              async dispose() {},
+              async dispose() {
+                onDispose?.(ctx.bindingId);
+              },
             };
           },
         });
@@ -952,6 +961,87 @@ test('probe errors and deadlines preserve independent results, redact secrets an
     await f.dispose();
   }
 });
+
+test('SDK doctor ignores a host registry passed through wider options', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  const catalog = f.runtime.registry.catalog();
+  const options = { homeDirectory: false as const, rootDirectory: f.root };
+  const hostOptions = { ...options, registry: f.runtime.registry };
+  assert.deepEqual(
+    await doctor(f.path, hostOptions),
+    await doctor(f.path, options),
+  );
+  assert.deepEqual(f.runtime.registry.catalog(), catalog);
+});
+
+// Each row names the cancellation point and the bindings whose disposers fail, in order.
+const disposalCases: [string | null, string[]][] = [
+  ['application.check', []],
+  ['application.check', ['application']],
+  ['application.dispose', ['application']],
+  [null, ['application']],
+  ['left.dispose', ['application']],
+  ['left.dispose', ['application', 'left']],
+];
+
+for (const [abortAt, failedBindings] of disposalCases) {
+  test(`doctor ${abortAt ? 'cancels at ' + abortAt : 'completes'} with cleanup failures: ${failedBindings.join(', ') || 'none'}`, async () => {
+    const f = await fixture();
+    const controller = new AbortController();
+    const reason: unknown = Object.create(null);
+    const failures = new Map(
+      failedBindings.map((id) => [id, new Error(id + ' cleanup failed')]),
+    );
+    const ready: OperationDoctor = ({ binding }) => [
+      {
+        id: 'ready',
+        reason: 'Fixture must be ready.',
+        check() {
+          if (abortAt === binding.name + '.check') controller.abort(reason);
+          return true;
+        },
+      },
+    ];
+    f.doctors(
+      { 'test.application': ready, 'selector.metric': ready },
+      (binding) => {
+        if (abortAt === binding + '.dispose') controller.abort(reason);
+        if (failures.has(binding)) throw failures.get(binding);
+      },
+    );
+    const result = runDoctor(f.path, {
+      signal: controller.signal,
+      openRuntime: async () => f.runtime,
+      releaseRuntime: f.dispose,
+    });
+    if (abortAt === null) {
+      const { checks } = await result;
+      assert.match(
+        checks.find((check) => check.id === 'application.script')?.reason ?? '',
+        /application cleanup failed/,
+      );
+      assert.equal(
+        checks.find((check) => check.id === 'left.ready')?.status,
+        'passed',
+      );
+    } else {
+      await assert.rejects(result, (error: unknown) => {
+        if (!failures.size) return error === reason;
+        assert.ok(error instanceof Error && 'interruption' in error);
+        assert.equal(error.interruption, reason);
+        const causes = [...failures.values()];
+        if (causes.length === 1) assert.equal(error.cause, causes[0]);
+        else {
+          assert.ok(error.cause instanceof AggregateError);
+          assert.deepEqual(error.cause.errors, causes);
+        }
+        return true;
+      });
+    }
+    assert.deepEqual(f.runtime.registry.catalog().plugins, []);
+  });
+}
 
 test('interruption cancels an owned subprocess, cleans storage and stops dispatch', async () => {
   const f = await fixture();

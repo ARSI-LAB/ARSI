@@ -871,6 +871,14 @@ test('AISBench uses the final complete workload point for throughput and latency
       context(directory).extend(services).extend({ callId }),
     );
   };
+  const runLayered = async (callId: string) =>
+    normalizeInferencebench(
+      native,
+      { candidateRef: 'candidate:a' },
+      execution,
+      { kind: 'local', exitCode: 0, snapshot: snap, runDirectory: directory },
+      context(directory).extend(services).extend({ callId }),
+    );
   await run('complete');
   const measured = measurements[0]!;
   const metrics = object(measured.metrics);
@@ -935,6 +943,81 @@ test('AISBench uses the final complete workload point for throughput and latency
   await assert.rejects(run('malformed'), /finite or null/);
   delete point.metrics;
   await assert.rejects(run('legacy-sdk'), /SDK point metrics/);
+
+  // Evaluator 0.1.0 publishes normalized measurement categories instead of
+  // the legacy root metrics.json. ARSI must consume that layout without
+  // reparsing AISBench's native CSV.
+  object(snap.run).resultLayout = {
+    kind: 'inference-engine',
+    version: 2,
+    points: { [taskId]: 32 },
+    requestedMetrics: ['service/requests', 'engine/engine'],
+  };
+  await rm(join(directory, 'metrics.json'));
+  await mkdir(join(directory, 'metrics', 'service'), { recursive: true });
+  await writeFile(
+    join(directory, 'metrics', 'index.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      snapshotDigest: snap.digest,
+      files: {
+        'service/requests': {
+          path: 'service/requests.json',
+          status: { c32: 'measured' },
+        },
+      },
+    }),
+  );
+  await writeFile(
+    join(directory, 'metrics', 'service', 'requests.json'),
+    JSON.stringify({
+      schemaVersion: 1,
+      snapshotDigest: snap.digest,
+      points: [
+        {
+          concurrency: 32,
+          status: 'measured',
+          performance: {
+            source: 'c32/performance',
+            status: 'measured',
+            values: {
+              groups: [
+                {
+                  model: 'ascend-model',
+                  dataset: 'synthetic-text',
+                  concurrency: 32,
+                  status: 'measured',
+                  totals: {
+                    input_len: { total: '1075.8906' },
+                    output_len: { total: '1024.0' },
+                    total_req: { total: '64.0' },
+                    output_throughput: { total: '971.6127' },
+                    input_token_throughput: { total: '1020.8486' },
+                    E2E_throughput: { total: '1992.4614' },
+                    qps: { total: '0.9488' },
+                    'TTFT P90': { total: '527.6' },
+                    'TPOT SLO_P90': { total: '32.2' },
+                    'E2EL P90': { total: '33207.4' },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    }),
+  );
+  await runLayered('layered');
+  const layered = measurements.at(-1)!;
+  assert.equal(layered.coverage, 'complete');
+  assert.deepEqual(object(object(layered.metrics).outputThroughput).value, {
+    kind: 'scalar',
+    value: 971.6127,
+  });
+  assert.deepEqual(object(object(layered.metrics).tpotP90).value, {
+    kind: 'scalar',
+    value: 32.2,
+  });
 });
 
 test('AgentX preserves point distributions and official comparability, without an invented run average', async () => {

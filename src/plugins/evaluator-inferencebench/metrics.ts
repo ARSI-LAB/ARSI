@@ -77,8 +77,11 @@ export async function performancePoint(
   envelope: JsonObject | null,
   taskId: string,
 ): Promise<{ workload: JsonObject; metrics: JsonObject } | null> {
+  if (!envelope) throw new Error('SDK metrics envelope is missing');
+  const available = object(envelope.metrics, 'SDK metrics envelope');
   const result = object(
-    object(envelope?.metrics)['aisbench-performance'],
+    available['aisbench-performance'] ??
+      available['aisbench-native-performance'],
     'SDK performance metrics',
   );
   if (result.applicable !== true || !Array.isArray(result.points))

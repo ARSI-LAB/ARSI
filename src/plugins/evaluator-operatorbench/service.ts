@@ -151,11 +151,7 @@ export async function createOperatorbench(
                   {
                     configPath,
                     signal: context.signal,
-                    env: {
-                      ...process.env,
-                      RSI_KERNEL_REPLAY_NO_MODEL_KEY:
-                        'not-a-secret-no-model-calls',
-                    },
+                    env: process.env,
                   },
                   { context, cleanup: { kind: 'kernel' } },
                 ),
@@ -181,14 +177,14 @@ export async function createOperatorbench(
             ) {
               const key = object(object(snapshot.records[0]).key);
               if (key.taskId === selected.id && key.runId === native.runId)
-                entries = await archiveItemExecution(
+                ({ entries } = await archiveItemExecution(
                   context,
                   native,
                   selected.id,
                   string(key.attemptId),
                   null,
                   null,
-                );
+                ));
             }
             result = adaptSdkResult(native, prepared);
             if (assessment && result.status === 'completed')
@@ -310,14 +306,7 @@ export function prepareEvaluationConfig(
   const { sampling: _sampling, offset: _offset, ...run } = plain(config.run);
   return parseEvaluatorConfig({
     ...config,
-    // Kernel replay needs an SDK service declaration but never calls a model.
-    services: {
-      default: {
-        model: 'kernel-replay-no-model',
-        base_url: 'http://127.0.0.1:1',
-        api_key: '${RSI_KERNEL_REPLAY_NO_MODEL_KEY}',
-      },
-    },
+    mode: 'operator',
     benchmark: {
       ...benchmark,
       config: { ...kernel, manifest, operation, seeds: [selected.seed] },

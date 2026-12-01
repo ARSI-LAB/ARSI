@@ -88,7 +88,7 @@ export async function normalizeEvaluation(
       attempts,
       null,
     );
-    const entries = await archiveItemExecution(
+    const { entries } = await archiveItemExecution(
       context,
       result,
       id,

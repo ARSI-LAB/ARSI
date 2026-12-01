@@ -87,12 +87,6 @@ export function assertCallAdmitted<T extends CallDecision>(
     object(decision.metadata, 'Call admission metadata');
 }
 
-const controlledCallPrefix = 'call-';
-
-export function isControlledCallId(id: string): boolean {
-  return id.startsWith(controlledCallPrefix);
-}
-
 export function callIdentity(
   experiment: string,
   bindingId: string,
@@ -101,7 +95,7 @@ export function callIdentity(
   attempt?: string,
 ): string {
   return (
-    controlledCallPrefix +
+    'call-' +
     digest({
       experiment,
       bindingId,

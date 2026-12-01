@@ -35,7 +35,6 @@ import { Recipe } from '../loaders/recipe.js';
 import { Policy } from '../policy/index.js';
 import {
   assertDefinitionLock,
-  assertMeasurementCompatibility,
   definitionArchiveId,
   lockDefinition,
   parseLockedReflection,
@@ -400,13 +399,6 @@ export class Manager {
         });
         publishLogRedactor(options, recipe);
         assertRetryShape(locked, recipe.policy);
-        await assertMeasurementCompatibility(
-          locked,
-          recipe,
-          this.options.registry,
-          this.facts,
-          id,
-        );
         retryCalls = await readRetryCalls(this.facts, id);
         restore = await checkpoints.restore();
         if (restore) {

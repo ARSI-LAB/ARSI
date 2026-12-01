@@ -2,7 +2,6 @@ import { lstat, readFile, mkdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type {
   ArtifactStore,
-  FactStore,
   JsonObject,
   JsonValue,
   JsonSchema,
@@ -20,7 +19,6 @@ import {
 import { captureMemorySeed } from '../evolution/memory.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { inside } from '../storage/index.js';
-import { isControlledCallId } from './calls.js';
 
 export const definitionLockVersion = 'rsi.definition-lock/v3';
 
@@ -66,60 +64,6 @@ function resourceSnapshots(
       ];
     }),
   );
-}
-
-function measurementFormats(
-  recipe: Recipe,
-  registry: Registry,
-): Record<string, string> {
-  const formats: Record<string, string> = {};
-  for (const { pluginId } of Object.values(recipe.bindings)) {
-    const format = registry.get(pluginId).measurementComparisonFormat;
-    if (format !== undefined) formats[pluginId] = format;
-  }
-  return formats;
-}
-
-export async function assertMeasurementCompatibility(
-  locked: JsonObject,
-  recipe: Recipe,
-  registry: Registry,
-  facts: FactStore,
-  experimentId: string,
-): Promise<void> {
-  const previousFormats = object(locked.measurementFormats ?? {});
-  const savedBindings = object(object(locked.recipe).bindings);
-  const changedBindings = new Set<string>();
-  for (const [name, binding] of Object.entries(recipe.bindings)) {
-    const saved = savedBindings[name];
-    if (!saved) continue;
-    const previousPlugin = string(object(saved).plugin);
-    if (
-      previousFormats[previousPlugin] !==
-      registry.get(binding.pluginId).measurementComparisonFormat
-    )
-      changedBindings.add(name);
-  }
-  if (!changedBindings.size) return;
-  const measurements = facts.scan
-    ? facts.scan('measurements')
-    : await facts.list('measurements');
-  for await (const measurement of measurements) {
-    if (
-      measurement.experimentId !== experimentId ||
-      measurement.status !== 'succeeded'
-    )
-      continue;
-    const callId = string(measurement.callId);
-    if (!isControlledCallId(callId)) continue;
-    const call = await facts.read('calls', callId);
-    if (call.status !== 'succeeded') continue;
-    const bindingId = string(call.bindingId);
-    if (changedBindings.has(bindingId))
-      throw new Error(
-        `Cannot resume: ${bindingId} measurement comparison format changed. Use the original ARSI release or start a new experiment ID.`,
-      );
-  }
 }
 
 /** Lock definitions and owned resource copies before the first business side effect. */
@@ -293,7 +237,6 @@ export async function lockDefinition(
     policySourcePath: recipe.policy.sourcePath,
     plugins,
     bindingVersions,
-    measurementFormats: measurementFormats(recipe, registry),
     resources,
     resourceOrigins,
     ...evolution,

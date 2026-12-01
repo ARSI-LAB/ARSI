@@ -5,19 +5,16 @@ import {
   scorePoints,
 } from '../../web/features/experiments/charts/metric-data.js';
 import test from 'node:test';
-import {
-  managerFixture,
-  measurementFixture,
-} from '../helpers/manager-fixture.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse, stringify } from 'yaml';
+import { parse } from 'yaml';
 import { normalizeEvaluation as normalizeAgentbench } from '../../src/plugins/evaluator-agentbench/measurement.js';
 import { normalizeEvaluation as normalizeInferencebench } from '../../src/plugins/evaluator-inferencebench/measurement.js';
 import { meanReward } from '../../src/plugins/evaluator-agentbench/metrics.js';
-import { digest, object, string } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
 import { agentbenchDefinition } from '../../src/plugins/evaluator-agentbench/index.js';
 import { inferencebenchDefinition } from '../../src/plugins/evaluator-inferencebench/index.js';
 import { createAgentbench } from '../../src/plugins/evaluator-agentbench/service.js';
@@ -1466,166 +1463,4 @@ test('InferenceBench sample IDs execute two measurements in one parent call', as
     new Set(calls.map((call) => object(call.output).measurementRef)).size,
     2,
   );
-});
-
-test('resume checks the persisted inference comparison format before spending budget', async (t) => {
-  let runs = 0;
-  let interrupted = true;
-  const evaluator = evaluatorWithRunner('inferencebench', async () => {
-    runs++;
-    return { kind: 'local', exitCode: 0, snapshot: snapshot('performance') };
-  });
-  const replacement = {
-    ...evaluator,
-    id: 'test.replacement',
-    measurementComparisonFormat: 'new-format',
-    async create() {
-      throw new Error('replacement must not run');
-    },
-  };
-  const equivalent = {
-    ...replacement,
-    id: 'test.equivalent',
-    measurementComparisonFormat: evaluator.measurementComparisonFormat!,
-  };
-  const fixture = await managerFixture(
-    async () => {
-      if (interrupted) throw new Error('stop after baseline');
-      return {};
-    },
-    {
-      plugins: [
-        replacement,
-        equivalent,
-        {
-          ...evaluator,
-          async create(config, services) {
-            const op = await evaluator.create(config, services);
-            return {
-              execute: (input, ctx) =>
-                op.execute(
-                  input,
-                  ctx.extend({
-                    withInstance: async (_candidate, _capability, use) =>
-                      use({
-                        baseUrl: 'http://endpoint/v1',
-                        model: 'fixture',
-                        resources: { verified: true },
-                      }),
-                  }),
-                ),
-              dispose: () => op.dispose(),
-            };
-          },
-        },
-      ],
-      bindings: {
-        benchmark: { plugin: evaluator.id, config: { benchmark: 'agentx' } },
-      },
-      policy: {
-        steps: [
-          {
-            id: 'baseline',
-            type: 'invoke',
-            use: 'benchmark',
-            with: { candidateRef: '${{ application.initialCandidate }}' },
-          },
-          { id: 'drive', type: 'invoke', use: 'driver', with: {} },
-        ],
-      },
-    },
-  );
-  t.after(() => fixture.dispose());
-  await assert.rejects(fixture.run(), /stop after baseline/);
-  assert.equal(runs, 1);
-  const { facts } = fixture.manager;
-  const before = await facts.read('budgets', 'test');
-  const locked = await facts.read('definitions', 'test');
-  // Evaluator 0.0.6 locks predate the comparison-format field.
-  const { measurementFormats, digest: _digest, ...legacy } = locked;
-  assert.equal(
-    object(measurementFormats)[evaluator.id],
-    evaluator.measurementComparisonFormat,
-  );
-  await facts.write('definitions', 'test', {
-    ...legacy,
-    digest: digest(legacy),
-  });
-  const resume = () =>
-    fixture.manager.run(join(fixture.manager.rootDirectory, 'recipe.yaml'), {
-      id: 'test',
-      resume: true,
-    });
-  interrupted = false;
-  await assert.rejects(
-    resume(),
-    /comparison format changed.*original ARSI release.*new experiment ID/,
-  );
-  assert.deepEqual(await facts.read('budgets', 'test'), before);
-  await facts.write('definitions', 'test', locked);
-  const recipePath = join(fixture.manager.rootDirectory, 'recipe.yaml');
-  const recipe = object(parse(await readFile(recipePath, 'utf8')));
-  const benchmark = object(object(recipe.bindings).benchmark);
-  benchmark.plugin = replacement.id;
-  await writeFile(recipePath, stringify(recipe));
-  await assert.rejects(
-    resume(),
-    /benchmark measurement comparison format changed/,
-  );
-  assert.deepEqual(await facts.read('budgets', 'test'), before);
-  assert.deepEqual(await facts.read('definitions', 'test'), locked);
-  benchmark.plugin = equivalent.id;
-  await writeFile(recipePath, stringify(recipe));
-  assert.equal((await resume()).status, 'succeeded');
-  assert.equal(runs, 1);
-});
-
-test('resume ignores listener measurements when an unused evaluator changes format', async (t) => {
-  let interrupted = true;
-  let listenerMeasurement: string | undefined;
-  const fixture = await managerFixture(
-    async () => {
-      if (interrupted) throw new Error('interrupt driver');
-      return {};
-    },
-    {
-      plugins: [inferencebenchDefinition],
-      bindings: {
-        benchmark: {
-          plugin: inferencebenchDefinition.id,
-          config: { benchmark: 'agentx' },
-        },
-      },
-      driverEvents(events) {
-        events.on('rsi/before-call', async (_event, next, ctx) => {
-          if (!listenerMeasurement)
-            listenerMeasurement = await ctx.recordMeasurement(
-              await measurementFixture(ctx),
-            );
-          return next();
-        });
-      },
-    },
-  );
-  t.after(() => fixture.dispose());
-  await assert.rejects(fixture.run(), /interrupt driver/);
-  const { facts } = fixture.manager;
-  assert.ok(listenerMeasurement);
-  const measurement = await facts.read('measurements', listenerMeasurement);
-  await assert.rejects(facts.read('calls', string(measurement.callId)), {
-    code: 'ENOENT',
-  });
-
-  const locked = await facts.read('definitions', 'test');
-  const { measurementFormats: _formats, digest: _digest, ...legacy } = locked;
-  await facts.write('definitions', 'test', {
-    ...legacy,
-    digest: digest(legacy),
-  });
-  interrupted = false;
-  const result = await fixture.manager.run(
-    join(fixture.manager.rootDirectory, 'recipe.yaml'),
-    { id: 'test', resume: true },
-  );
-  assert.equal(result.status, 'succeeded');
 });

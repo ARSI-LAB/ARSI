@@ -338,12 +338,28 @@ export async function validateEdits(
   const seen = new Set<string>();
   const edits: { path: string; content: string | null }[] = [];
   const planned = new Map<string, 'file' | 'directory' | 'absent'>();
+  const plannedAncestorType = (
+    absolute: string,
+  ): 'file' | 'absent' | undefined => {
+    let ancestor = dirname(absolute);
+    while (ancestor !== directory) {
+      const type = planned.get(ancestor);
+      if (type === 'file') return type;
+      if (type === 'directory' || type === 'absent') return 'absent';
+      const parent = dirname(ancestor);
+      if (parent === ancestor) break;
+      ancestor = parent;
+    }
+    return undefined;
+  };
   const typeAt = async (
     absolute: string,
     label: string,
   ): Promise<'file' | 'directory' | 'absent'> => {
     const known = planned.get(absolute);
     if (known !== undefined) return known;
+    const ancestorType = plannedAncestorType(absolute);
+    if (ancestorType !== undefined) return ancestorType;
     try {
       const stat = await lstat(absolute);
       if (stat.isSymbolicLink())

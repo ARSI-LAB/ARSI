@@ -60,7 +60,7 @@ test('Agent process stream failures reject the launch instead of escaping', asyn
   child.kill = () => true;
   const launch = agentProcessLauncher(
     { project: tmpdir(), signal: new AbortController().signal },
-      (() => child as unknown as ChildProcess) as typeof spawn,
+    (() => child as unknown as ChildProcess) as typeof spawn,
   );
   const running = launch(
     {

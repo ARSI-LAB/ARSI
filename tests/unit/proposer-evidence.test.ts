@@ -394,20 +394,15 @@ test('training Proposer receives complete runs, authorized feedback and metric e
         config: {
           benchmark: {
             name: 'aisbench',
-            config: {
-              workload: {
-                concurrency: 330,
-                inputLength: 4096,
-                token: 'PRIVATE',
-              },
-            },
+            concurrency: [330],
+            workload: { inputTokens: 4096, token: 'PRIVATE' },
             solver: { password: 'PRIVATE' },
           },
         },
         identity: null,
       },
     });
-    assert.deepEqual(summary.workload, { concurrency: 330, inputLength: 4096 });
+    assert.deepEqual(summary.workload, { concurrency: 330, inputTokens: 4096 });
     const environmentRef = await artifacts.putJson(summary);
     const metrics = {
       throughput: {

@@ -32,7 +32,7 @@ import {
   conditionsSchema,
 } from '../shared/evaluator-adapter/schemas/index.js';
 import { conditions, environmentSummary } from './conditions.js';
-import { agentxMetrics, performancePoint } from './metrics.js';
+import { agentxMetrics, performancePoint, syntheticPoint } from './metrics.js';
 import { inferenceProfileSchema } from './measurement-schema.js';
 
 export async function normalizeEvaluation(
@@ -81,7 +81,20 @@ export async function normalizeEvaluation(
     const key = record ? plain(record.key) : {};
     const attemptId = typeof key.attemptId === 'string' ? key.attemptId : null;
     const solve = record ? nullableObject(record.solve) : null;
-    const pointSummary = solve ? nullableObject(solve.observations) : null;
+    const performance = Array.isArray(record?.steps)
+      ? nullableObject(
+          record.steps
+            .map((step) => object(step))
+            .find((step) => step.name === 'performance')?.solve,
+        )
+      : solve;
+    const observations = nullableObject(performance?.observations);
+    const pointSummary =
+      aisbench ||
+      (observations?.kind === 'agentx' &&
+        observations.artifactDirectory !== 'profiling')
+        ? observations
+        : null;
     const details = await archiveItemDetails(
       context,
       id,
@@ -115,7 +128,11 @@ export async function normalizeEvaluation(
     let pointMetrics: JsonObject = {};
     let pointKey = aisbench ? null : conditionsKey;
     const pointStatus = nativeStatus(record?.executionStatus, context.signal);
-    let pointCoverage = record ? (aisbench ? 'partial' : 'complete') : 'none';
+    let pointCoverage = record
+      ? aisbench || (run.resultLayout && !pointSummary)
+        ? 'partial'
+        : 'complete'
+      : 'none';
     let parameters: JsonObject | null = null;
     if (
       aisbench &&
@@ -124,11 +141,13 @@ export async function normalizeEvaluation(
       nullableObject(record.verdict)?.passed === null &&
       nullableObject(record.collection)?.artifacts === 'complete'
     ) {
-      const point = await performancePoint(
-        context.artifacts,
-        metricsEnvelope,
-        id,
-      );
+      const point = run.resultLayout
+        ? await syntheticPoint(
+            context.artifacts,
+            pointSummary,
+            plain(plain(object(native).benchmark).workload),
+          )
+        : await performancePoint(context.artifacts, metricsEnvelope, id);
       if (point) {
         pointMetrics = point.metrics;
         parameters = await typed(

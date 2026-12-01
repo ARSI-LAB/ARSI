@@ -1,3 +1,4 @@
+import { measurementDirectory } from 'arsi-evaluator';
 import type { SdkEvaluatorConfig } from './configuration.js';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
@@ -114,6 +115,41 @@ async function archiveAttemptFiles(
   entries: JsonValue[],
 ): Promise<void> {
   if (typeof result.runDirectory !== 'string') return;
+  const run = plain(plain(result.snapshot).run);
+  if (run.resultLayout) {
+    const concurrency = object(object(run.resultLayout).points)[itemId];
+    if (concurrency !== null && typeof concurrency !== 'number')
+      throw new Error('Missing SDK measurement point');
+    const directory = join(
+      result.runDirectory,
+      measurementDirectory(concurrency),
+    );
+    try {
+      if ((await lstat(directory)).isSymbolicLink())
+        throw new Error('Symbolic measurement directory rejected');
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+        return;
+      throw error;
+    }
+    const saved = await optionalJson(join(directory, 'measurement.json'));
+    const key = plain(saved?.key);
+    if (
+      key.taskId !== itemId ||
+      key.attemptId !== attemptId ||
+      key.runId !== run.runId
+    )
+      throw new Error('SDK measurement identity mismatch');
+    await captureAttemptDirectories(
+      services,
+      directory,
+      itemId,
+      attemptId,
+      entries,
+      true,
+    );
+    return;
+  }
   const tasks = join(result.runDirectory, 'tasks');
   let taskDirs: string[];
   try {
@@ -155,40 +191,63 @@ async function archiveAttemptFiles(
         throw new Error('Symbolic attempt evidence rejected');
       const record = await optionalJson(join(directory, 'result.json'));
       if (!record || plain(record.key).taskId !== itemId) continue;
-      for (const [sub, kind, access] of [
-        ['agent', 'trajectory', 'execution'],
-        ['artifacts', 'delivery', 'delivery'],
-        ['verifier', 'verifier', 'private'],
-      ] as const) {
-        const target = inside(directory, sub);
-        try {
-          const stat = await lstat(target);
-          if (stat.isSymbolicLink())
-            throw new Error('Symbolic evidence directory rejected');
-          if (!stat.isDirectory()) continue;
-          const artifactRef = await services.artifacts.capture(target);
-          entries.push({
-            id: `${itemId}/${attemptId}/${sub}`,
-            kind,
-            artifactRef,
-            mediaType: 'application/vnd.rsi.file-tree+json',
-            sizeBytes: null,
-            itemId,
-            attemptId,
-            access,
-            integrity: 'complete',
-          });
-        } catch (error) {
-          if (
-            error &&
-            typeof error === 'object' &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-            continue;
-          throw error;
-        }
-      }
+      await captureAttemptDirectories(
+        services,
+        directory,
+        itemId,
+        attemptId,
+        entries,
+        false,
+      );
+    }
+  }
+}
+async function captureAttemptDirectories(
+  services: RuntimeContext,
+  directory: string,
+  itemId: string,
+  attemptId: string,
+  entries: JsonValue[],
+  point: boolean,
+): Promise<void> {
+  for (const [sub, kind, access] of [
+    ['agent', 'trajectory', 'execution'],
+    ['artifacts', 'delivery', 'delivery'],
+    ['verifier', 'verifier', 'private'],
+    ...(point
+      ? ([
+          ['performance', 'native-result', 'private'],
+          ['profiling', 'native-result', 'private'],
+        ] as const)
+      : []),
+  ] as const) {
+    const target = inside(directory, sub);
+    try {
+      const stat = await lstat(target);
+      if (stat.isSymbolicLink())
+        throw new Error('Symbolic evidence directory rejected');
+      if (!stat.isDirectory()) continue;
+      const artifactRef = await services.artifacts.capture(target);
+      entries.push({
+        id: `${itemId}/${attemptId}/${sub}`,
+        kind,
+        artifactRef,
+        mediaType: 'application/vnd.rsi.file-tree+json',
+        sizeBytes: null,
+        itemId,
+        attemptId,
+        access,
+        integrity: 'complete',
+      });
+    } catch (error) {
+      if (
+        error &&
+        typeof error === 'object' &&
+        'code' in error &&
+        error.code === 'ENOENT'
+      )
+        continue;
+      throw error;
     }
   }
 }

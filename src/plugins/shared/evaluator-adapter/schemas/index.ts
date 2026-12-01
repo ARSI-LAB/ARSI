@@ -115,6 +115,9 @@ export const agentxWorkloadSchema = recordSchema(
     sha256: text,
     tracePath: { const: 'input/traces.jsonl' },
     traceCount: { type: 'integer', minimum: 1 },
+    nativeArgs: texts,
+    nativeConcurrency: { type: 'boolean' },
+    collection: { type: 'object' },
   },
   [
     'schemaVersion',
@@ -171,6 +174,13 @@ export const agentxSummarySchema = recordSchema(
       complete: { type: 'boolean' },
     }),
     telemetry: jsonData,
+    engine: jsonData,
+    deviceProfile: jsonData,
+    msprof: jsonData,
+    msprofAttempt: jsonData,
+    networkLatency: jsonData,
+    measuredConcurrency: { type: 'integer', minimum: 1 },
+    artifactDirectory: { enum: ['performance', 'profiling'] },
   },
   [
     'schemaVersion',

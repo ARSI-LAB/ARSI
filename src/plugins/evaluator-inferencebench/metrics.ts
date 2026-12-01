@@ -91,11 +91,61 @@ export async function performancePoint(
   const point = matches[0]!;
   if (point.status !== 'completed') return null;
   const workload = object(point.workload, 'SDK performance workload');
+  return {
+    workload,
+    metrics: await scalarMetrics(
+      artifacts,
+      point,
+      object(point.metrics, 'SDK point metrics'),
+    ),
+  };
+}
+
+export async function syntheticPoint(
+  artifacts: ArtifactStore,
+  summary: JsonObject | null,
+  workload: JsonObject,
+): Promise<{ workload: JsonObject; metrics: JsonObject } | null> {
+  if (summary?.kind !== 'aisbench-native' || summary.phase !== 'performance')
+    return null;
+  const groups = summary.groups;
+  if (!Array.isArray(groups) || groups.length !== 1) return null;
+  const group = object(groups[0]);
+  if (group.status !== 'measured' || group.dataset !== 'synthetic-text')
+    return null;
+  const totals = object(group.totals);
+  const metrics: JsonObject = {};
+  for (const [id, column, unit] of [
+    ['requestThroughput', 'qps', 'requests/sec'],
+    ['inputThroughput', 'input_token_throughput', 'tokens/sec'],
+    ['outputThroughput', 'output_throughput', 'tokens/sec'],
+    ['totalThroughput', 'E2E_throughput', 'tokens/sec'],
+    ['ttftP90', 'TTFT P90', 'ms'],
+    ['tpotP90', 'TPOT SLO_P90', 'ms'],
+    ['requestLatencyP90', 'E2EL P90', 'ms'],
+  ] as const) {
+    const raw = totals[column] && object(totals[column]).total;
+    const number = typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
+    metrics[id] = {
+      value: Number.isFinite(number) && number >= 0 ? number : null,
+      unit,
+      source: `/totals/${column}/total`,
+    };
+  }
+  return {
+    workload: { ...workload, concurrency: group.concurrency },
+    metrics: await scalarMetrics(artifacts, group, metrics),
+  };
+}
+
+async function scalarMetrics(
+  artifacts: ArtifactStore,
+  point: JsonObject,
+  values: JsonObject,
+): Promise<JsonObject> {
   const sourceRef = await artifacts.putJson(point);
   const metrics: JsonObject = {};
-  for (const [id, raw] of Object.entries(
-    object(point.metrics, 'SDK point metrics'),
-  )) {
+  for (const [id, raw] of Object.entries(values)) {
     const metric = object(raw, `SDK metric ${id}`);
     const unit = string(metric.unit, 'SDK metric unit');
     const pointer = string(metric.source, 'SDK metric evidence pointer');
@@ -131,5 +181,5 @@ export async function performancePoint(
             source: { artifactRef: sourceRef, pointer },
           };
   }
-  return { workload, metrics };
+  return metrics;
 }

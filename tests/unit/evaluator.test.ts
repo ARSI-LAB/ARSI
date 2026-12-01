@@ -771,16 +771,11 @@ test('AISBench uses the final complete workload point for throughput and latency
     resources: { verified: true, modelIdentity: 'fixture' },
   };
   const native = {
-    services: {
-      default: { model: execution.model, base_url: execution.baseUrl },
+    target: {
+      service: { model: execution.model, base_url: execution.baseUrl },
+      load: { ssh: { host: '${RSI_FIXTURE_AISBENCH_HOST}' } },
     },
-    benchmark: {
-      name: 'aisbench',
-      solver: {
-        name: 'aisbench-ssh',
-        config: { remote: { ssh: { host: '${RSI_FIXTURE_AISBENCH_HOST}' } } },
-      },
-    },
+    benchmark: { name: 'aisbench', workload: { type: 'synthetic-text' } },
   };
   const workload = {
     inputLength: 2048,
@@ -935,6 +930,66 @@ test('AISBench uses the final complete workload point for throughput and latency
   await assert.rejects(run('malformed'), /finite or null/);
   delete point.metrics;
   await assert.rejects(run('legacy-sdk'), /SDK point metrics/);
+
+  object(snap.run).resultLayout = {
+    kind: 'inference-engine',
+    version: 2,
+    points: { [taskId]: 16 },
+  };
+  const pointDir = join(directory, 'c16');
+  await mkdir(join(pointDir, 'performance'), { recursive: true });
+  await writeFile(
+    join(pointDir, 'measurement.json'),
+    JSON.stringify({ key: record.key }),
+  );
+  await writeFile(join(pointDir, 'performance', 'sample.json'), '{}');
+  const group = {
+    dataset: 'synthetic-text',
+    status: 'measured',
+    concurrency: 16,
+    totals: {
+      output_throughput: { total: '4096' },
+      'TPOT SLO_P90': { total: '17.5' },
+    },
+  };
+  record.steps = [
+    {
+      name: 'performance',
+      solve: {
+        observations: {
+          kind: 'aisbench-native',
+          phase: 'performance',
+          groups: [group],
+        },
+      },
+    },
+    { name: 'profiling', solve: {} },
+  ];
+  const measurePoint = () =>
+    normalizeInferencebench(
+      native,
+      { candidateRef: 'candidate:a' },
+      execution,
+      { kind: 'local', exitCode: 0, snapshot: snap, runDirectory: directory },
+      context(directory).extend(services),
+    );
+  await rm(join(directory, 'metrics.json'));
+  await measurePoint();
+  const nativeMeasurement = measurements.at(-1)!;
+  assert.equal(nativeMeasurement.coverage, 'complete');
+  assert.equal(
+    object(object(object(nativeMeasurement.metrics).outputThroughput).value)
+      .value,
+    4096,
+  );
+  assert.equal(
+    object(object(object(nativeMeasurement.metrics).tpotP90).value).value,
+    17.5,
+  );
+  group.status = 'partial';
+  await measurePoint();
+  assert.equal(measurements.at(-1)!.coverage, 'partial');
+  assert.deepEqual(measurements.at(-1)!.metrics, {});
 });
 
 test('AgentX preserves point distributions and official comparability, without an invented run average', async () => {
@@ -1024,9 +1079,8 @@ test('AgentX preserves point distributions and official comparability, without a
       {
         benchmark: {
           name: 'agentx',
-          scenario: 'replay',
-          config: { concurrency: [1, 4], traceCount: 16, durationSeconds: 600 },
-          solver: { config: { tokenizer: 'fixture' } },
+          workload: { type: 'replay', traces: 16, durationSeconds: 600 },
+          concurrency: [1, 4],
         },
       },
       services,
@@ -1036,7 +1090,7 @@ test('AgentX preserves point distributions and official comparability, without a
       context(directory).extend(services),
     );
     assert.equal(
-      ((native.services as JsonObject).default as JsonObject).base_url,
+      object(object(native.target).service).base_url,
       'http://127.0.0.1:12345/v1',
     );
     assert.deepEqual(measurements[0].metrics, {});

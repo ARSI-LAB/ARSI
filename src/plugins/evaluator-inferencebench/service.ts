@@ -144,55 +144,39 @@ export function prepareEvaluationConfig(
     typeof prepared.benchmark === 'string'
       ? { name: prepared.benchmark }
       : object(prepared.benchmark, 'benchmark');
-  if (concurrency !== undefined) {
-    const settings = object(benchmark.config ?? {}, 'benchmark.config');
-    benchmark.config = {
-      ...settings,
-      workload: {
-        ...object(settings.workload ?? {}, 'benchmark.config.workload'),
-        concurrency,
-      },
-    };
-  }
-  const solver: JsonObject =
-    typeof benchmark.solver === 'string'
-      ? { name: benchmark.solver }
-      : plain(benchmark.solver);
-  const serviceName = string(
-    solver.service ?? 'default',
-    'benchmark.solver.service',
-  );
-  const services: JsonObject =
-    prepared.services === undefined
-      ? { default: {} }
-      : object(prepared.services, 'services');
-  if (!Object.hasOwn(services, serviceName))
+  if (benchmark.name !== 'agentx' && benchmark.name !== 'aisbench')
     throw new Error(
-      `services.${serviceName} must be declared for the selected solver service`,
+      'inferencebench requires benchmark.name=agentx or aisbench',
     );
-  const service = object(services[serviceName], `services.${serviceName}`);
+  if (prepared.mode !== undefined && prepared.mode !== 'infer-engine')
+    throw new Error('inferencebench requires mode: infer-engine');
+  prepared.mode = 'infer-engine';
+  if (typeof prepared.benchmark === 'string' && benchmark.name === 'agentx')
+    benchmark.workload = { type: 'time-window' };
+  if (concurrency !== undefined) benchmark.concurrency = [concurrency];
+  prepared.benchmark = benchmark;
+  const target = object(prepared.target ?? {}, 'target');
+  const service = object(target.service ?? {}, 'target.service');
   for (const field of ['model', 'base_url', 'api_key']) {
     if (Object.hasOwn(service, field))
-      throw new Error(
-        `services.${serviceName}.${field} is supplied by the Application`,
-      );
+      throw new Error(`target.service.${field} is supplied by the Application`);
   }
   service.model = string(execution.model, 'inference model');
   service.base_url = string(execution.baseUrl, 'inference baseUrl');
-  if (typeof execution.credentialRef === 'string')
-    service.api_key = execution.credentialRef.startsWith('${')
-      ? execution.credentialRef
-      : `\${${execution.credentialRef}}`;
-  prepared.services = services;
+  if (typeof execution.credentialRef === 'string') {
+    const ref = execution.credentialRef;
+    service.api_key = ref.startsWith('${') ? ref : `\${${ref}}`;
+    if (!/^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(service.api_key))
+      throw new Error(
+        'target.service.api_key must be an environment reference',
+      );
+  }
+  prepared.target = { ...target, service };
   prepared.output = {
     ...plain(prepared.output),
     directory: join(directory, 'sdk'),
   };
   const parsed = parseEvaluatorConfig(prepared);
-  if (benchmark.name !== 'agentx' && benchmark.name !== 'aisbench')
-    throw new Error(
-      'inferencebench requires benchmark.name=agentx or aisbench',
-    );
   const environment =
     typeof parsed.environment === 'string'
       ? parsed.environment

@@ -35,5 +35,431 @@
     "topics": ["documentation"]
   },
   { "paths": ["web/"], "documents": [], "topics": ["web"] },
-  { "paths": [".github/", "scripts/"], "documents": [], "topics": ["ci"] }
+  { "paths": [".github/", "scripts/"], "documents": [], "topics": ["ci"] },
+  {
+    "ccMemory": true,
+    "paths": [
+      ".github/review/prepare.mjs",
+      ".github/review/review.mjs",
+      ".github/review/worker.mjs",
+      ".github/review/cli.mjs",
+      ".github/review/process.mjs",
+      ".github/review/context-routes.json",
+      ".github/review/skill/",
+      "tests/unit/review-worker.test.mjs"
+    ],
+    "documents": [],
+    "topics": ["review-inputs"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      ".github/review/worker.mjs",
+      ".github/review/github.mjs",
+      ".github/review/review.mjs",
+      ".github/workflows/ci.yml",
+      "tests/unit/review-activity.test.mjs",
+      "tests/unit/review-worker.test.mjs",
+      "tests/unit/ci-workflow.test.mjs"
+    ],
+    "documents": [],
+    "topics": ["review-admission"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      ".github/review/finding.schema.json",
+      ".github/review/publish.mjs",
+      ".github/review/prepare.mjs",
+      ".github/review/github.mjs",
+      ".github/review/worker.mjs",
+      "tests/unit/review-history.test.mjs",
+      "tests/unit/review-worker.test.mjs"
+    ],
+    "documents": [],
+    "topics": ["review-publication"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      ".github/workflows/ci.yml",
+      ".github/review/worker.mjs",
+      ".github/review/github.mjs",
+      "scripts/check-docs.mjs",
+      "tests/unit/ci-workflow.test.mjs"
+    ],
+    "documents": [],
+    "topics": ["ci-scope"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "scripts/check-package.mjs",
+      "scripts/check-operator-consumer.mjs",
+      "scripts/check-sdk-consumer.mjs",
+      ".github/workflows/ci.yml",
+      "tests/unit/agent-pi.test.ts",
+      "tests/unit/agent-timeout.test.ts",
+      "tests/unit/operator-sdk.test.ts",
+      "tests/unit/web-boundary.test.ts",
+      "tests/unit/doctor.test.ts",
+      "tests/unit/native-agent-windows.test.ts"
+    ],
+    "documents": [],
+    "topics": ["verification-scope"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/contracts/contract.ts",
+      "src/contracts/operation.ts",
+      "src/contracts/plugin-types/",
+      "src/contracts/policies/",
+      "src/runtime/registry/",
+      "src/runtime/builtins.ts",
+      "src/plugins/proposer-agent/",
+      "src/plugins/proposer-optuna/",
+      "src/policies/parameter/",
+      "tests/unit/registry.test.ts",
+      "tests/unit/plugin-contracts.test.ts",
+      "tests/unit/proposer-iterative-contract.test.ts"
+    ],
+    "documents": [],
+    "topics": ["extension-contracts"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "scripts/build.mjs",
+      "scripts/check-package.mjs",
+      "scripts/check-sdk-consumer.mjs",
+      "scripts/check-operator-consumer.mjs",
+      "package.json",
+      "pnpm-lock.yaml",
+      "pnpm-workspace.yaml",
+      "src/index.ts",
+      "src/contracts/index.ts",
+      "src/runtime/builtins.ts",
+      "src/plugins/agent-dsh/",
+      "skills/arsi/",
+      "examples/harness/dsh-gepa/"
+    ],
+    "documents": [],
+    "topics": ["package-consumers"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/entries/cli/",
+      "src/runtime/doctor/",
+      "src/contracts/doctor.ts",
+      "src/contracts/operation.ts",
+      "src/shared/doctor-check.ts",
+      "src/runtime/registry/",
+      "tests/unit/cli-home.test.ts",
+      "tests/unit/cli-commands.test.ts",
+      "tests/unit/doctor-definition.test.ts",
+      "tests/unit/doctor-rules.test.ts",
+      "tests/unit/doctor.test.ts"
+    ],
+    "documents": [],
+    "topics": ["doctor-dispatch"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/runtime/doctor/",
+      "src/entries/cli/",
+      "src/plugins/agent-codex/",
+      "src/plugins/agent-pi/",
+      "src/plugins/evaluator-agentbench/",
+      "src/plugins/evaluator-gym/",
+      "src/plugins/shared/",
+      "tests/unit/doctor-evaluator-sdk.test.ts",
+      "tests/unit/doctor-evaluators.test.ts",
+      "tests/unit/doctor-model-access.test.ts",
+      "tests/unit/doctor-native-agents.test.ts",
+      "tests/unit/doctor-report.test.ts"
+    ],
+    "documents": [],
+    "topics": ["doctor-probes"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/contracts/recipe.ts",
+      "src/contracts/policies/",
+      "src/contracts/runtime/",
+      "src/runtime/policy/",
+      "src/runtime/manager/",
+      "src/plugins/application-inference/",
+      "src/plugins/agent-codex/",
+      "src/plugins/agent-pi/",
+      "src/policies/harness2/",
+      "src/policies/wikiskill/",
+      "examples/harness/dsh-harness2/",
+      "tests/unit/budget.test.ts",
+      "tests/unit/inference-remote.test.ts",
+      "tests/unit/manager-time-budget.test.ts"
+    ],
+    "documents": [],
+    "topics": ["execution-limits"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/shared/agent-project.ts",
+      "src/shared/paths.ts",
+      "src/plugins/shared/",
+      "src/plugins/agent-codex/",
+      "src/plugins/agent-pi/",
+      "src/plugins/proposer-agent/",
+      "src/policies/gepa/",
+      "src/policies/parameter/",
+      "src/policies/wikiskill/",
+      "examples/harness/dsh-gepa/",
+      "tests/fixtures/gepa-runtime.ts",
+      "tests/unit/agent-project.test.ts",
+      "tests/unit/agent-editing-context.test.ts",
+      "tests/unit/agent-subagents.test.ts"
+    ],
+    "documents": [],
+    "topics": ["agent-workspaces"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/shared/agent-project.ts",
+      "src/shared/json.ts",
+      "src/plugins/shared/",
+      "src/plugins/proposer-agent/",
+      "src/plugins/application-agentbundle/",
+      "src/runtime/manager/",
+      "tests/unit/proposer-edit-recovery.test.ts",
+      "tests/unit/proposer-merge-edits.test.ts",
+      "tests/unit/agent-editing.test.ts",
+      "tests/unit/json.test.ts"
+    ],
+    "documents": [],
+    "topics": ["edit-recovery"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/policies/gepa/",
+      "src/plugins/proposer-pareto-evolution/",
+      "examples/harness/dsh-gepa/",
+      "tests/unit/gepa-engine-population.test.ts",
+      "tests/unit/gepa-feedback-sampling.test.ts",
+      "tests/unit/gepa-runtime.test.ts",
+      "tests/unit/gepa-engineering-measurement-boundaries.test.ts",
+      "tests/unit/proposer-pareto-evolution-engine.test.ts",
+      "tests/unit/proposer-pareto-evolution-state.test.ts"
+    ],
+    "documents": [],
+    "topics": ["gepa-search"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/plugins/evaluator-agentbench/",
+      "src/plugins/evaluator-gym/",
+      "src/plugins/shared/",
+      "src/policies/gepa/",
+      "examples/harness/dsh-gepa/",
+      "tests/unit/evaluator.test.ts",
+      "tests/unit/gym-evaluator.test.ts",
+      "tests/unit/gepa-engineering-measurement-boundaries.test.ts"
+    ],
+    "documents": [],
+    "topics": ["evaluator-results"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/runtime/evolution/",
+      "src/shared/evidence-redaction.ts",
+      "src/shared/observation/",
+      "src/contracts/runtime-evolution.ts",
+      "src/plugins/memory-agent/",
+      "src/plugins/reflection-agent/",
+      "src/plugins/proposer-agent/",
+      "src/policies/parameter/",
+      "src/policies/gepa/",
+      "src/policies/operator-search/",
+      "tests/unit/evolution-boundaries.test.ts",
+      "tests/unit/manager-evidence-options.test.ts",
+      "tests/unit/reflection-evidence.test.ts",
+      "tests/unit/memory-evidence-packets.test.ts",
+      "tests/unit/gepa-task-input-evidence.test.ts",
+      "tests/unit/training-feedback.test.ts"
+    ],
+    "documents": [],
+    "topics": ["learning-evidence"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/contracts/runtime-evolution.ts",
+      "src/contracts/recipe.ts",
+      "src/runtime/loaders/",
+      "src/runtime/evolution/",
+      "src/plugins/reflection-agent/",
+      "src/policies/operator-search/",
+      "src/policies/parameter/",
+      "src/policies/gym-rsi/",
+      "examples/harness/dsh-gym-gaia/",
+      "tests/unit/reflection-config.test.ts",
+      "tests/unit/reflection-scopes.test.ts",
+      "tests/unit/manager-agent-binding.test.ts",
+      "tests/unit/operator-search-policy.test.ts"
+    ],
+    "documents": [],
+    "topics": ["reflection-configuration"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/runtime/evolution/",
+      "src/runtime/loaders/",
+      "src/plugins/reflection-agent/",
+      "src/entries/cli/",
+      "src/entries/web/",
+      "web/api/evolution-client.ts",
+      "web/features/experiments/",
+      "tests/unit/manager-reflection-shared-prompts.test.ts",
+      "tests/unit/manager-reflection-modules.test.ts",
+      "tests/unit/reflection-application.test.ts",
+      "tests/unit/reflection-previews.test.ts",
+      "tests/unit/revisions.test.ts",
+      "tests/unit/web-evolution.test.ts"
+    ],
+    "documents": [],
+    "topics": ["reflection-revisions"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/plugins/memory-agent/",
+      "src/plugins/reflection-agent/",
+      "src/runtime/evolution/",
+      "src/runtime/manager/",
+      "src/runtime/doctor/",
+      "src/shared/agent-project.ts",
+      "src/shared/secrets.ts",
+      "src/policies/wikiskill/",
+      "src/policies/harness2/",
+      "tests/unit/activation-races.test.ts",
+      "tests/unit/manager-initialize-events.test.ts",
+      "tests/unit/experiment-retry.test.ts",
+      "tests/unit/wikiskill-policy.test.ts",
+      "src/entries/web/",
+      "web/api/observation-client.ts",
+      "web/features/experiments/",
+      "tests/unit/web-evolution.test.ts"
+    ],
+    "documents": [],
+    "topics": ["memory-lifecycle"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/runtime/storage/",
+      "src/runtime/manager/",
+      "src/runtime/loaders/",
+      "src/entries/cli/",
+      "src/plugins/evaluator-agentbench/",
+      "src/plugins/evaluator-gym/",
+      "tests/unit/manager-cleanup-recovery.test.ts",
+      "tests/unit/manager-cleanup.test.ts",
+      "tests/unit/cli-cleanup.test.ts",
+      "tests/unit/evaluator-cleanup.test.ts",
+      "tests/unit/definition-lock.test.ts",
+      "tests/unit/storage.test.ts",
+      "tests/unit/policy-checkpoints.test.ts"
+    ],
+    "documents": [],
+    "topics": ["experiment-recovery"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/runtime/manager/",
+      "src/runtime/services/",
+      "src/runtime/context.ts",
+      "src/contracts/operation.ts",
+      "src/contracts/runtime/",
+      "tests/unit/runtime-context-events.test.ts",
+      "tests/unit/manager-events.test.ts",
+      "tests/unit/agent-timeout.test.ts",
+      "tests/unit/agent-process.test.ts",
+      "tests/fixtures/agent-execution.ts"
+    ],
+    "documents": [],
+    "topics": ["runtime-hooks"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "web/features/experiments/",
+      "web/hooks/use-canvas-viewport.ts",
+      "web/hooks/use-reveal-selection.ts",
+      "web/styles/policy-structure.css",
+      "src/runtime/compiler/",
+      "tests/unit/web-policy-structure.test.ts",
+      "tests/unit/web-policy-layout.test.ts"
+    ],
+    "documents": [],
+    "topics": ["policy-data-focus"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/runtime/compiler/",
+      "src/shared/policy-expression-syntax.ts",
+      "src/shared/iterations.ts",
+      "src/entries/web/",
+      "web/features/experiments/",
+      "tests/unit/policy-structure.test.ts",
+      "tests/unit/web-policy-structure.test.ts",
+      "tests/unit/web-policy-expression-description.test.ts",
+      "tests/unit/web-boundary.test.ts",
+      "tests/unit/round-labels.test.ts"
+    ],
+    "documents": [],
+    "topics": ["policy-projection"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "README.md",
+      "README.zh-CN.md",
+      "docs/users/assets/",
+      "docs/users/concepts/",
+      "docs/users/guides/",
+      "docs/users/getting-started.md",
+      "docs/users/getting-started_zh.md",
+      "src/entries/cli/",
+      "src/contracts/doctor.ts",
+      "src/contracts/recipe.ts"
+    ],
+    "documents": [],
+    "topics": ["user-workflows"]
+  },
+  {
+    "ccMemory": true,
+    "paths": [
+      "src/plugins/agent-claudecode/",
+      "src/plugins/agent-opencode/",
+      "src/plugins/agent-dsh/",
+      "tests/unit/agent-claudecode.test.ts",
+      "tests/unit/agent-opencode.test.ts",
+      "tests/unit/agent-dsh.test.ts",
+      "tests/fixtures/claudecode-cli.cjs",
+      "tests/fixtures/opencode-cli.cjs",
+      "tests/fixtures/dsh-cli.cjs"
+    ],
+    "documents": [],
+    "topics": ["native-agent-launch"]
+  }
 ]

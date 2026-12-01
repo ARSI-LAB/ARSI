@@ -4,11 +4,12 @@ import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  AgentOutputError,
   RuntimeContext,
   type Candidate,
   type JsonObject,
 } from '../../src/contracts/index.js';
-import { object } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
 import {
   FileArtifacts,
   FileWorkspaces,
@@ -17,11 +18,14 @@ import { createFileApplication } from '../../src/plugins/shared/file-application
 import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
 import { resourceFiles } from '../../src/plugins/shared/agent-editing/index.js';
 
-async function fixture(responses: JsonObject[]) {
+async function fixture(
+  responses: Array<JsonObject | (() => never)>,
+  files?: Record<string, string>,
+) {
   const root = await mkdtemp(join(tmpdir(), 'rsi-proposer-recovery-'));
   const artifacts = new FileArtifacts(join(root, 'artifacts'));
   const workspaces = new FileWorkspaces(join(root, 'workspaces'), artifacts);
-  const initial = {
+  const initial = files ?? {
     'skill.md': 'one\nmiddle\nthree\n',
     'other.md': 'original',
     'notes.md': 'original notes',
@@ -54,6 +58,7 @@ async function fixture(responses: JsonObject[]) {
   const controller = new AbortController();
   let requests = 0;
   let commits = 0;
+  const messages: string[] = [];
   const context = new RuntimeContext().extend({
     experimentId: 'exp',
     callId: 'call',
@@ -78,9 +83,11 @@ async function fixture(responses: JsonObject[]) {
     },
     applicationMetadata: async () => ({ target }),
     readEvidence: async () => ({}),
-    invokeAgent: async () => {
+    invokeAgent: async (_binding, request) => {
       const result = responses[requests++];
       assert.ok(result, 'no unexpected model retry');
+      messages.push(request.message);
+      if (typeof result === 'function') return result();
       return result;
     },
   });
@@ -131,13 +138,15 @@ async function fixture(responses: JsonObject[]) {
     execution,
     controller,
     requests: () => requests,
+    messages: () => messages,
     commits: () => commits,
-    execute: (editConstraints?: JsonObject) =>
+    execute: (editConstraints?: JsonObject, maxCandidates?: number) =>
       proposer.execute(
         {
           parent: 'base',
           goal: 'Improve instructions',
           evidenceRefs: [],
+          ...(maxCandidates === undefined ? {} : { maxCandidates }),
           ...(editConstraints ? { editConstraints } : {}),
         },
         execution,
@@ -149,6 +158,44 @@ async function fixture(responses: JsonObject[]) {
     },
   };
 }
+
+test('Composer retries a schema-invalid proposal batch once', async () => {
+  const f = await fixture([
+    () => {
+      throw new AgentOutputError(
+        "Agent output: data must have required property 'proposals'",
+      );
+    },
+    {
+      proposals: [
+        {
+          edits: [{ op: 'replace', path: 'skill.md', content: 'recovered' }],
+          reason: 'Recovered batch proposal',
+        },
+      ],
+    },
+  ]);
+  try {
+    const result = object(await f.execute(undefined, 1));
+    assert.equal(result.status, 'batch');
+    assert.equal(f.requests(), 2);
+    assert.equal(f.messages().length, 2);
+    assert.match(
+      f.messages()[1]!,
+      /top-level structure required by that schema/u,
+    );
+    const candidate = await f.execution.readCandidate(
+      string((result.candidates as JsonObject[])[0]!.candidateRef),
+    );
+    assert.deepEqual(await resourceFiles(candidate.artifactRef, f.execution), {
+      'skill.md': 'recovered',
+      'other.md': 'original',
+      'notes.md': 'original notes',
+    });
+  } finally {
+    await f.close();
+  }
+});
 
 test('Composer conflict retains the whole parent and the next proposal can commit', async () => {
   const f = await fixture([
@@ -337,6 +384,74 @@ test('edit operations enforce parent file existence and reject mixed edits to th
     await assert.rejects(f.execute(), /Cannot create skill\.md/);
     await assert.rejects(f.execute(), /Duplicate edit path: skill\.md/);
     assert.equal(f.commits(), 0);
+  } finally {
+    await f.close();
+  }
+});
+
+test('an invalid tuning replacement is isolated inside a batch', async () => {
+  const f = await fixture(
+    [
+      {
+        proposals: [
+          {
+            edits: [{ op: 'replace', path: 'tuning.json', content: '{}' }],
+            reason: 'Reset engine parameters',
+          },
+          {
+            edits: [
+              { op: 'replace', path: 'skill.md', content: 'valid change' },
+            ],
+            reason: 'Improve instructions',
+          },
+        ],
+      },
+    ],
+    {
+      'tuning.json': '{"model":"base"}',
+      'skill.md': 'one\nmiddle\nthree\n',
+    },
+  );
+  try {
+    const result = object(await f.execute(undefined, 2));
+    assert.equal(result.status, 'batch');
+    const candidates = result.candidates as JsonObject[];
+    assert.equal(candidates.length, 1);
+    assert.match(String(candidates[0].rationale), /Improve instructions/);
+    assert.equal(f.commits(), 1);
+  } finally {
+    await f.close();
+  }
+});
+
+test('a batch without valid proposals reports rejection feedback', async () => {
+  const f = await fixture(
+    [
+      {
+        proposals: [
+          {
+            edits: [{ op: 'replace', path: 'tuning.json', content: '{}' }],
+            reason: 'Reset engine parameters',
+          },
+        ],
+      },
+    ],
+    {
+      'tuning.json': '{"model":"base"}',
+      'skill.md': 'one\nmiddle\nthree\n',
+    },
+  );
+  try {
+    const result = object(await f.execute(undefined, 1));
+    assert.equal(result.status, 'no-change');
+    assert.equal(result.diffRef, null);
+    assert.match(String(result.rationale), /non-empty configuration object/);
+    assert.equal(f.commits(), 0);
+    const parent = await f.execution.readCandidate('base');
+    assert.deepEqual(await resourceFiles(parent.artifactRef, f.execution), {
+      'tuning.json': '{"model":"base"}',
+      'skill.md': 'one\nmiddle\nthree\n',
+    });
   } finally {
     await f.close();
   }

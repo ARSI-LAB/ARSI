@@ -3,7 +3,7 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
-import { object } from '../../shared/json.js';
+import { object, string } from '../../shared/json.js';
 import { definition } from '../shared/evaluator-adapter/metric.js';
 const agentxUnits: Readonly<Record<string, string>> = {
   ttft: 'ms',
@@ -142,4 +142,69 @@ export async function syntheticPoint(
     workload: { ...workload, concurrency: expectedConcurrency },
     metrics,
   };
+}
+
+export async function performancePoint(
+  artifacts: ArtifactStore,
+  envelope: JsonObject | null,
+  taskId: string,
+): Promise<{ workload: JsonObject; metrics: JsonObject } | null> {
+  if (!envelope) return null;
+  const available = object(envelope.metrics, 'SDK metrics envelope');
+  const raw =
+    available['aisbench-performance'] ??
+    available['aisbench-native-performance'];
+  if (raw === undefined) return null;
+  const result = object(raw, 'SDK performance metrics');
+  if (result.applicable !== true || !Array.isArray(result.points))
+    throw new Error('SDK performance metrics are missing or not applicable');
+  const matches = result.points
+    .map((value) => object(value))
+    .filter((value) => value.taskId === taskId);
+  if (matches.length !== 1)
+    throw new Error('SDK performance point is missing or duplicated');
+  const point = matches[0]!;
+  if (point.status !== 'completed') return null;
+  const workload = object(point.workload, 'SDK performance workload');
+  const sourceRef = await artifacts.putJson(point);
+  const metrics: JsonObject = {};
+  for (const [id, item] of Object.entries(
+    object(point.metrics, 'SDK point metrics'),
+  )) {
+    const metric = object(item, `SDK metric ${id}`);
+    const unit = string(metric.unit, 'SDK metric unit');
+    const pointer = string(metric.source, 'SDK metric evidence pointer');
+    if (!pointer.startsWith('/'))
+      throw new Error('SDK metric evidence must be a JSON pointer');
+    const value = metric.value;
+    if (
+      value !== null &&
+      (typeof value !== 'number' || !Number.isFinite(value))
+    )
+      throw new Error('SDK scalar metric must be finite or null');
+    const definitionRef = await definition(
+      artifacts,
+      id,
+      unit,
+      'scalar',
+      id,
+      'single completed workload point; supplied by Evaluator',
+    );
+    metrics[id] =
+      value === null
+        ? {
+            definitionRef,
+            status: 'unavailable',
+            value: null,
+            reason: 'Native statistic is missing or invalid',
+            source: { artifactRef: sourceRef, pointer },
+          }
+        : {
+            definitionRef,
+            status: 'available',
+            value: { kind: 'scalar', value },
+            source: { artifactRef: sourceRef, pointer },
+          };
+  }
+  return { workload, metrics };
 }

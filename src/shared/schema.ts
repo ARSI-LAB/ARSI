@@ -6,6 +6,11 @@ const ajv = new Ajv.default({
   strict: false,
   useDefaults: true,
 });
+const shapeAjv = new Ajv.default({
+  allErrors: true,
+  strict: false,
+  useDefaults: false,
+});
 export function validateSchemaDefinition(
   schema: JsonSchema,
   label: string,
@@ -37,6 +42,34 @@ export function validate(
         : error,
     );
     throw new Error(`${label}: ${ajv.errorsText(errors)}`);
+  }
+}
+
+/** Validate a shape without filling defaults or otherwise mutating the value. */
+export function validateShape(
+  schema: JsonSchema,
+  value: unknown,
+  label = 'value',
+): void {
+  const existing =
+    typeof schema === 'object' && typeof schema.$id === 'string'
+      ? shapeAjv.getSchema(schema.$id)
+      : undefined;
+  if (existing && digest(existing.schema) !== digest(schema))
+    throw new Error(
+      `Conflicting Schema identity: ${typeof schema === 'object' ? schema.$id : ''}`,
+    );
+  const check = existing ?? shapeAjv.compile(schema);
+  if (!check(value)) {
+    const errors = check.errors?.map((error) =>
+      error.keyword === 'additionalProperties'
+        ? {
+            ...error,
+            message: `${error.message}: ${JSON.stringify(error.params.additionalProperty)}`,
+          }
+        : error,
+    );
+    throw new Error(`${label}: ${shapeAjv.errorsText(errors)}`);
   }
 }
 

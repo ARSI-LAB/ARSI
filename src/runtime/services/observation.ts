@@ -51,7 +51,7 @@ function restrictedFile(path: string): boolean {
 }
 
 const secretField =
-  /api[-_]?key|token|secret|password|authorization|credential/i;
+  /(?:^|[-_.])(api[-_]?key|authorization|credential|password|secret|token)(?:[-_.]|$)|api[-_]?key(?=$|[-_.]|[A-Z])/i;
 /** Traverse recorded JSON without interpreting Policy-specific keys or exposing secret fields. */
 function recordedStrings(
   value: JsonValue,
@@ -92,13 +92,18 @@ function numbers(value: JsonValue | undefined): Record<string, number> {
 function missing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
-function page<T>(items: T[], offset: number, limit: number): Page<T> {
+function page<T>(
+  items: T[],
+  offset: number,
+  limit: number,
+  maxLimit = 100,
+): Page<T> {
   if (
     !Number.isInteger(offset) ||
     offset < 0 ||
     !Number.isInteger(limit) ||
     limit < 1 ||
-    limit > 100
+    limit > maxLimit
   )
     throw new Error('Invalid observation page');
   return {
@@ -796,7 +801,7 @@ export class ObservationQueries {
     const directory = this.agentCallDirectory(id, callId, call);
     if (!directory)
       return {
-        ...page([], offset, limit),
+        ...page([], offset, limit, 300),
         unavailable: 'Agent record storage is unavailable',
         recording: 'unavailable',
         incomplete: false,
@@ -832,7 +837,7 @@ export class ObservationQueries {
     } catch (error) {
       if (missing(error))
         return {
-          ...page([], offset, limit),
+          ...page([], offset, limit, 300),
           unavailable: 'No agent record has been saved for this call',
           recording: 'unavailable',
           incomplete: false,

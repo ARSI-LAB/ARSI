@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { bootstrap, loadConfig } from 'arsi-evaluator';
+import { loadConfig } from 'arsi-evaluator';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import type { AgentbenchConfig } from '../../src/plugins/evaluator-agentbench/schema.js';
 import type { EvaluatorConfig } from '../../src/plugins/evaluator-inferencebench/schema.js';
@@ -279,41 +279,31 @@ test('Evaluator plugins check native configuration before charging or invoking t
   });
 });
 
-test('inferencebench passes AgentX limits through and the SDK enforces them', async (t) => {
+test('inferencebench rejects AgentX-owned controls before invoking the SDK', async (t) => {
   const directory = await temporaryDirectory(t);
-  const networkConfigPath = join(directory, 'network.yaml');
-  await writeFile(networkConfigPath, '{}\n');
-  const callDirectory = join(directory, 'limits');
-  await inferencebenchConfiguration(
-    {
-      benchmark: 'agentx',
-      target: { service: { maxTokens: 32 } },
-      hardware: 'gpu',
-    },
-    {
-      model: 'candidate',
-      baseUrl: 'http://localhost/v1',
-      credentialRef: 'TEST_KEY',
-    },
-    callDirectory,
+  await assert.rejects(
+    inferencebenchConfiguration(
+      {
+        benchmark: 'agentx',
+        target: { service: { maxTokens: 32 } },
+        hardware: 'gpu',
+      },
+      {
+        model: 'candidate',
+        baseUrl: 'http://localhost/v1',
+        credentialRef: 'TEST_KEY',
+      },
+      directory,
+    ),
+    /maxTokens/,
   );
-  const loaded = await loadConfig(
-    join(callDirectory, 'evaluator.json'),
-    {},
-    { TEST_KEY: 'fixture-key', EVALUATOR_CACHE_DIR: join(directory, 'cache') },
-    { networkConfigPath },
-  );
-  await assert.rejects(async () => {
-    const components = await bootstrap(loaded, callDirectory);
-    await components.dispose();
-  }, /maxTokens/);
   await assert.rejects(
     inferencebenchConfiguration(
       { benchmark: 'agentx', scheduler: { concurrency: 2 } },
       { model: 'candidate', baseUrl: 'http://localhost/v1' },
-      callDirectory,
+      directory,
     ),
-    /benchmark.concurrency/,
+    /scheduler concurrency/,
   );
 });
 
@@ -486,6 +476,73 @@ test('inferencebench preserves target settings and rejects candidate fields owne
       { message: `target.service.${field} is supplied by the Application` },
     );
   }
+});
+
+test('inferencebench translates legacy services while emitting the latest target schema', async (t) => {
+  const directory = await temporaryDirectory(t);
+  const config = {
+    benchmark: {
+      name: 'aisbench',
+      solver: {
+        service: 'workload',
+        config: {
+          tokenizerPath: '/model',
+          remote: {
+            ssh: { host: 'loadgen.internal', user: 'benchmark' },
+            aisbenchWorkPath: '/opt/aisbench',
+            aisbenchVersion: '1.1.0',
+          },
+        },
+      },
+      config: {
+        workload: {
+          dataset: 'gsm8k',
+          inputLength: 1024,
+          outputLength: 1024,
+          concurrency: 8,
+        },
+      },
+    },
+    services: {
+      workload: { contextWindow: 32768, retry: { maxAttempts: 2 } },
+    },
+    scheduler: { concurrency: 1 },
+  } satisfies EvaluatorConfig;
+  const before = structuredClone(config);
+  const native = await inferencebenchConfiguration(
+    config,
+    {
+      model: 'candidate',
+      baseUrl: 'http://127.0.0.1:8000/v1',
+      credentialRef: 'CANDIDATE_KEY',
+    },
+    directory,
+  );
+
+  assert.equal(native.mode, 'infer-engine');
+  assert.equal(native.services, undefined);
+  assert.deepEqual(object(native.target).service, {
+    contextWindow: 32768,
+    retry: { maxAttempts: 2 },
+    model: 'candidate',
+    base_url: 'http://127.0.0.1:8000/v1',
+    api_key: '${CANDIDATE_KEY}',
+  });
+  assert.deepEqual(object(object(native.benchmark).workload), {
+    type: 'synthetic-text',
+    inputTokens: 1024,
+    outputTokens: 1024,
+  });
+  assert.deepEqual(object(native.benchmark).concurrency, [8]);
+  assert.deepEqual(object(object(native.target).load), {
+    tokenizer: '/model',
+    ssh: { host: 'loadgen.internal', user: 'benchmark' },
+    aisbench: {
+      aisbenchWorkPath: '/opt/aisbench',
+      version: '1.1.0',
+    },
+  });
+  assert.deepEqual(config, before);
 });
 
 test('Evaluator loads bound agent configuration through its public SDK', async (t) => {

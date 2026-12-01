@@ -36,9 +36,49 @@ function textProblem(value: ArtifactPreview | null): string | null {
   if (!value.content) return 'Text was not recorded.';
   if (value.content.truncated)
     return 'Preview is truncated; a complete text comparison is unavailable.';
-  if (value.content.text.includes('[REDACTED]'))
-    return 'Redacted text cannot establish a complete comparison.';
   return null;
+}
+
+function comparisonText(path: string, text: string | null): string | null {
+  if (text === null || !path.toLowerCase().endsWith('tuning.json')) return text;
+  try {
+    return `${JSON.stringify(sortJsonKeys(JSON.parse(text)), null, 2)}\n`;
+  } catch {
+    return text;
+  }
+}
+
+function sortJsonKeys(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(sortJsonKeys);
+  if (value === null || typeof value !== 'object') return value;
+  return Object.fromEntries(
+    Object.keys(value)
+      .sort()
+      .map((key) => [
+        key,
+        sortJsonKeys((value as Record<string, unknown>)[key]),
+      ]),
+  );
+}
+
+function redactedText(value: ArtifactPreview | null): boolean {
+  return value?.content?.text.includes('[REDACTED]') ?? false;
+}
+
+function comparisonNotice(path: string, redacted: boolean): string | undefined {
+  const notices = [
+    ...(redacted
+      ? [
+          'Some values are redacted. The diff compares safe previews only, so changes hidden inside [REDACTED] values are not shown.',
+        ]
+      : []),
+    ...(path.toLowerCase().endsWith('tuning.json')
+      ? [
+          'JSON object keys are sorted before comparison; key-order-only changes are not shown.',
+        ]
+      : []),
+  ];
+  return notices.length ? notices.join(' ') : undefined;
 }
 /** Compare immutable public text previews only. Unknown/binary/restricted files never count as unchanged. */
 async function readCandidateDiff(
@@ -89,8 +129,9 @@ async function readCandidateDiff(
         signal.throwIfAborted();
         const index = cursor++,
           path = paths[index]!;
-        const oldDigest = before.get(path)?.digest;
-        if (oldDigest && oldDigest === after.get(path)?.digest) {
+        const beforeFile = before.get(path),
+          afterFile = after.get(path);
+        if (beforeFile?.digest && beforeFile.digest === afterFile?.digest) {
           changes[index] = null;
           continue;
         }
@@ -109,18 +150,58 @@ async function readCandidateDiff(
           before.has(path) ? read(parent) : null,
           after.has(path) ? read(current) : null,
         ]);
-        const reason = textProblem(left) ?? textProblem(right);
-        const oldText = left?.content?.text ?? null,
-          newText = right?.content?.text ?? null;
-        changes[index] = reason
-          ? { path, kind: 'unavailable', before: null, after: null, reason }
-          : !before.has(path)
-            ? { path, kind: 'added', before: null, after: newText }
-            : !after.has(path)
-              ? { path, kind: 'removed', before: oldText, after: null }
-              : oldText !== newText
-                ? { path, kind: 'modified', before: oldText, after: newText }
-                : null;
+        const problem = textProblem(left) ?? textProblem(right);
+        if (problem) {
+          changes[index] = {
+            path,
+            kind: 'unavailable',
+            before: null,
+            after: null,
+            reason: problem,
+          };
+          continue;
+        }
+        const oldText = comparisonText(path, left?.content?.text ?? null),
+          newText = comparisonText(path, right?.content?.text ?? null);
+        const redacted = redactedText(left) || redactedText(right);
+        const notice = comparisonNotice(path, redacted);
+        if (!before.has(path))
+          changes[index] = {
+            path,
+            kind: 'added',
+            before: null,
+            after: newText,
+            ...(notice ? { reason: notice } : {}),
+          };
+        else if (!after.has(path))
+          changes[index] = {
+            path,
+            kind: 'removed',
+            before: oldText,
+            after: null,
+            ...(notice ? { reason: notice } : {}),
+          };
+        else if (oldText !== newText)
+          changes[index] = {
+            path,
+            kind: 'modified',
+            before: oldText,
+            after: newText,
+            ...(notice ? { reason: notice } : {}),
+          };
+        else if (beforeFile?.digest !== afterFile?.digest)
+          changes[index] = {
+            path,
+            kind: 'unavailable',
+            before: null,
+            after: null,
+            reason: redacted
+              ? 'Only redacted values differ; the dashboard cannot show or verify those changes.'
+              : path.toLowerCase().endsWith('tuning.json')
+                ? 'Only JSON formatting or object key order differs.'
+                : 'The content digest differs, but the safe text preview is identical.',
+          };
+        else changes[index] = null;
       }
     }),
   );
@@ -221,4 +302,12 @@ export function changedLines(
     }
   }
   return lines;
+}
+
+export function diffLinesForChange(
+  change: TextChange | null | undefined,
+): DiffLine[] {
+  return change && change.kind !== 'unavailable'
+    ? changedLines(change.before, change.after)
+    : [];
 }

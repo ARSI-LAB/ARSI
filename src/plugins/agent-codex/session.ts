@@ -45,15 +45,37 @@ interface SessionOptions {
 export async function runSession(options: SessionOptions): Promise<JsonObject> {
   const { signal } = options;
   const backoffMs = [250, 500];
+  let directRecoveryUsed = false;
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();
     let submitted = false;
     try {
-      return await runSessionAttempt(options, () => {
-        submitted = true;
-      });
+      return await runSessionAttempt(
+        options,
+        () => {
+          submitted = true;
+        },
+        directRecoveryUsed,
+      );
     } catch (error) {
       signal.throwIfAborted();
+      if (
+        submitted &&
+        !directRecoveryUsed &&
+        error instanceof Error &&
+        isDuplicateAgentTypeArgumentError(error)
+      ) {
+        directRecoveryUsed = true;
+        options.record({
+          runId: 'main',
+          event: {
+            type: 'startup.retrying',
+            reason:
+              'Retrying Codex without multi-agent after a malformed agent_type tool call.',
+          },
+        });
+        continue;
+      }
       const wait = backoffMs[attempt];
       if (
         submitted ||
@@ -74,11 +96,24 @@ export async function runSession(options: SessionOptions): Promise<JsonObject> {
   }
 }
 
+function isDuplicateAgentTypeArgumentError(error: Error): boolean {
+  return /duplicate field[^\n]{0,40}\bagent_type\b/i.test(error.message);
+}
+
 async function runSessionAttempt(
   options: SessionOptions,
   markSubmitted: () => void,
+  directRecovery: boolean,
 ): Promise<JsonObject> {
-  const { request, record, redact } = options;
+  const request = directRecovery
+    ? {
+        ...options.request,
+        message:
+          options.request.message +
+          '\n\nA previous attempt failed before producing a result because a sub-agent tool call contained duplicate agent_type fields. Complete this task directly without sub-agent delegation.',
+      }
+    : options.request;
+  const { record, redact } = options;
   const observe = observeNative(
     codexObservations(record),
     record,
@@ -109,29 +144,35 @@ async function runSessionAttempt(
     });
   };
   const agentsDir = join(options.directory, '.codex', 'agents');
-  const roles = await readdir(agentsDir, { withFileTypes: true }).catch(
-    (error: unknown) => {
-      if (
-        !(error instanceof Error) ||
-        !('code' in error) ||
-        error.code !== 'ENOENT'
-      )
-        throw error;
-      return [];
-    },
-  );
-  let hasRoles = false;
-  for (const role of roles) {
-    const name = role.name.slice(0, -5);
-    if (
-      role.isFile() &&
-      role.name.endsWith('.toml') &&
-      new RegExp(roleNamePattern).test(name)
-    ) {
-      hasRoles = true;
-      launchConfig.push(
-        `agents.${name}.config_file=${JSON.stringify(join(agentsDir, role.name))}`,
+  const roles = directRecovery
+    ? []
+    : await readdir(agentsDir, { withFileTypes: true }).catch(
+        (error: unknown) => {
+          if (
+            !(error instanceof Error) ||
+            !('code' in error) ||
+            error.code !== 'ENOENT'
+          )
+            throw error;
+          return [];
+        },
       );
+  let hasRoles = false;
+  if (directRecovery) {
+    launchConfig.push('features.multi_agent=false');
+  } else {
+    for (const role of roles) {
+      const name = role.name.slice(0, -5);
+      if (
+        role.isFile() &&
+        role.name.endsWith('.toml') &&
+        new RegExp(roleNamePattern).test(name)
+      ) {
+        hasRoles = true;
+        launchConfig.push(
+          `agents.${name}.config_file=${JSON.stringify(join(agentsDir, role.name))}`,
+        );
+      }
     }
   }
   if (hasRoles)

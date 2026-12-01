@@ -83,6 +83,8 @@ function call(
 async function fixture(
   onHealth?: () => void,
   startupFailure?: 'start' | 'poll' | 'cleanup',
+  recoveryFailure?: 'once' | 'always',
+  startupInvalidOwner = false,
 ): Promise<{
   root: string;
   config: RemoteInferenceConfig;
@@ -108,6 +110,8 @@ async function fixture(
 let text='';for await(const chunk of process.stdin)text+=chunk;
 const r=JSON.parse(text), d={root:${JSON.stringify(root)}};
 const startupFailure=${JSON.stringify(startupFailure ?? null)};
+const recoveryFailure=${JSON.stringify(recoveryFailure ?? null)};
+const startupInvalidOwner=${JSON.stringify(startupInvalidOwner)};
 if('deployment' in r)throw Error('Unexpected deployment payload');
 await appendFile(d.root+'/requests.jsonl',JSON.stringify(r)+'\\n');
 let saved=null;try{saved=JSON.parse(await readFile(d.root+'/remote.json','utf8'))}catch(e){if(e.code!=='ENOENT')throw e}
@@ -123,7 +127,13 @@ if(r.action==='describe-parameters'){
  }
  else if(r.memoryUtilization>0.97)out={status:'capacity-rejected',instanceId:r.instanceId,parametersDigest:r.parametersDigest};
  else {saved={status:'ready',instanceId:r.instanceId,parametersDigest:r.parametersDigest,resources:identity};await writeFile(d.root+'/remote.json',JSON.stringify(saved));out=saved}
+}else if(r.action==='recover'){
+ let attempts=0;try{attempts=Number(await readFile(d.root+'/recover-attempts','utf8'))}catch(e){if(e.code!=='ENOENT')throw e}
+ attempts+=1;await writeFile(d.root+'/recover-attempts',String(attempts));
+ if(recoveryFailure==='always'||(recoveryFailure==='once'&&attempts===1))out={status:'unknown',instanceId:r.instanceId,parametersDigest:r.parametersDigest};
+ else {await writeFile(d.root+'/remote.json','null');out={status:'stopped',instanceId:r.instanceId};}
 }else if(r.action==='stop'){if(startupFailure==='cleanup')out={...saved,status:'unknown'};else {if(saved&&saved.instanceId!==r.instanceId)throw Error('ownership mismatch');await writeFile(d.root+'/remote.json','null');out={status:'stopped',instanceId:r.instanceId};}}
+else if(r.action==='status'&&startupInvalidOwner){let served=false;try{await readFile(d.root+'/invalid-owner-served');served=true}catch(e){if(e.code!=='ENOENT')throw e}if(!served){await writeFile(d.root+'/invalid-owner-served','1');out={status:'invalid-owner',instanceId:r.instanceId,parametersDigest:r.parametersDigest}}else out=saved??{status:'stopped',instanceId:r.instanceId}}
 else out=saved??{status:'stopped',instanceId:r.instanceId};
 process.stdout.write(JSON.stringify(out));`,
   );
@@ -722,6 +732,567 @@ test('remote release retries remove only the matching leftover local lock after 
       JSON.parse(await readFile(join(lock, 'owner.json'), 'utf8')),
       conflictingExperiment,
     );
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('remote release recovers a corrupt owner, records the stop and releases the lock', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const request = {
+    instanceId: 'corrupt-running',
+    experimentId: 'remote-test',
+    parametersDigest: 'parameters',
+  };
+  try {
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(lock, 'owner.json'), '{');
+    await services.facts.write(
+      'application-inference-remote',
+      request.instanceId,
+      {
+        status: 'running',
+        lockDirectory: lock,
+        request,
+      },
+    );
+
+    await backend.release({ instanceId: request.instanceId }, call(services));
+
+    const saved = await services.facts.read(
+      'application-inference-remote',
+      request.instanceId,
+    );
+    assert.equal(saved.status, 'stopped');
+    assert.equal(saved.lockDirectory, null);
+    await assert.rejects(readdir(lock), /ENOENT/);
+    const requests = (await readFile(join(f.root, 'requests.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => object(JSON.parse(line)));
+    assert.deepEqual(
+      requests.map((value) => value.action),
+      ['recover'],
+    );
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('remote release recovers a parseable but incomplete owner record', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const request = {
+    instanceId: 'incomplete-owner',
+    experimentId: 'remote-test',
+    parametersDigest: 'parameters',
+  };
+  try {
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(lock, 'owner.json'), '{}');
+    await services.facts.write(
+      'application-inference-remote',
+      request.instanceId,
+      {
+        status: 'running',
+        lockDirectory: lock,
+        leaseId: 'lease',
+        request,
+      },
+    );
+
+    await backend.release({ instanceId: request.instanceId }, call(services));
+
+    await assert.rejects(readdir(lock), /ENOENT/);
+    assert.equal(
+      (
+        await services.facts.read(
+          'application-inference-remote',
+          request.instanceId,
+        )
+      ).status,
+      'stopped',
+    );
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('remote release preserves corrupt owners that identify another lease', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const request = {
+    instanceId: 'protected-owner',
+    experimentId: 'remote-test',
+    parametersDigest: 'parameters',
+  };
+  try {
+    await services.facts.write(
+      'application-inference-remote',
+      request.instanceId,
+      {
+        status: 'running',
+        lockDirectory: lock,
+        leaseId: 'saved-lease',
+        request,
+      },
+    );
+    for (const owner of [
+      {
+        request: {
+          instanceId: 'foreign-instance',
+          experimentId: 'remote-test',
+        },
+      },
+      {
+        instanceId: request.instanceId,
+        experimentId: request.experimentId,
+        leaseId: 'newer-lease',
+        request: {
+          instanceId: request.instanceId,
+          experimentId: request.experimentId,
+        },
+      },
+    ]) {
+      await mkdir(lock, { recursive: true });
+      await writeFile(join(lock, 'owner.json'), JSON.stringify(owner));
+
+      await assert.rejects(
+        backend.release({ instanceId: request.instanceId }, call(services)),
+        /lock owner mismatch|lease identity mismatch/u,
+      );
+
+      assert.deepEqual(
+        JSON.parse(await readFile(join(lock, 'owner.json'), 'utf8')),
+        owner,
+      );
+      await assert.rejects(readFile(join(f.root, 'requests.jsonl')), /ENOENT/);
+    }
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('remote release recovers an interrupted calibration request', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const request = {
+    instanceId: 'calibrating-calibration',
+    experimentId: 'remote-test',
+    parametersDigest: 'parameters',
+  };
+  try {
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(lock, 'owner.json'), '{');
+    await services.facts.write('application-inference-remote', 'calibrating', {
+      status: 'starting',
+      lockDirectory: lock,
+      request,
+    });
+
+    await backend.release({ instanceId: 'calibrating' }, call(services));
+
+    await assert.rejects(readdir(lock), /ENOENT/);
+    const requests = (await readFile(join(f.root, 'requests.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => object(JSON.parse(line)));
+    assert.deepEqual(
+      requests.map((value) => [value.action, value.instanceId]),
+      [['recover', 'calibrating-calibration']],
+    );
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('a stopped fact cannot remove a newer lease for the same endpoint', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const oldRequest = {
+    instanceId: 'old-instance',
+    experimentId: 'remote-test',
+    parametersDigest: 'old-parameters',
+  };
+  const newRequest = {
+    instanceId: 'new-instance',
+    experimentId: 'remote-test',
+    parametersDigest: 'new-parameters',
+  };
+  try {
+    await services.facts.write(
+      'application-inference-remote',
+      oldRequest.instanceId,
+      {
+        status: 'stopped',
+        lockDirectory: null,
+        leaseId: 'old-lease',
+        request: oldRequest,
+      },
+    );
+    await mkdir(lock, { recursive: true });
+    const owner = {
+      instanceId: newRequest.instanceId,
+      experimentId: newRequest.experimentId,
+      leaseId: 'new-lease',
+      request: newRequest,
+    };
+    await writeFile(join(lock, 'owner.json'), JSON.stringify(owner));
+
+    await backend.release(
+      { instanceId: oldRequest.instanceId },
+      call(services),
+    );
+
+    assert.deepEqual(
+      JSON.parse(await readFile(join(lock, 'owner.json'), 'utf8')),
+      owner,
+    );
+    await assert.rejects(readFile(join(f.root, 'requests.jsonl')), /ENOENT/);
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('a losing acquisition releases locally without touching the winner', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const remote = { ...f.config.remote };
+  delete remote.calibration;
+  const config = { ...f.config, remote };
+  const winner = await createRemoteBackend(config, services);
+  const loser = await createRemoteBackend(config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(config.endpoint).origin }),
+  );
+  try {
+    const identity = await winner.verify(
+      join(f.root, 'baseline'),
+      call(services),
+    );
+    await winner.acquire(
+      join(f.root, 'baseline'),
+      identity,
+      'winner',
+      call(services),
+    );
+    const owner = JSON.parse(await readFile(join(lock, 'owner.json'), 'utf8'));
+    await assert.rejects(
+      loser.acquire(
+        join(f.root, 'baseline'),
+        identity,
+        'loser',
+        call(services),
+      ),
+      /already leased/u,
+    );
+
+    await loser.release({ instanceId: 'loser' }, call(services));
+
+    assert.deepEqual(
+      JSON.parse(await readFile(join(lock, 'owner.json'), 'utf8')),
+      owner,
+    );
+    assert.equal(
+      object(JSON.parse(await readFile(join(f.root, 'remote.json'), 'utf8')))
+        .instanceId,
+      'winner',
+    );
+    await winner.release({ instanceId: 'winner' }, call(services));
+  } finally {
+    await loser.dispose();
+    await winner.dispose();
+    await f.close();
+  }
+});
+
+test('a failed startup recovery can resume through release', async () => {
+  const f = await fixture(undefined, undefined, 'once', true);
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  try {
+    const identity = await backend.verify(
+      join(f.root, 'baseline'),
+      call(services),
+    );
+    await assert.rejects(
+      backend.acquire(
+        join(f.root, 'baseline'),
+        identity,
+        'startup-recovery',
+        call(services),
+      ),
+      /recovery outcome is unknown/u,
+    );
+    const saved = await services.facts.read(
+      'application-inference-remote',
+      'startup-recovery',
+    );
+    assert.equal(saved.recoveryPending, true);
+
+    await backend.release({ instanceId: 'startup-recovery' }, call(services));
+
+    assert.equal(
+      (
+        await services.facts.read(
+          'application-inference-remote',
+          'startup-recovery',
+        )
+      ).status,
+      'stopped',
+    );
+    const requests = (await readFile(join(f.root, 'requests.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => object(JSON.parse(line)));
+    assert.deepEqual(
+      requests.map((value) => value.action),
+      ['status', 'recover', 'recover'],
+    );
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('remote release recovers a running fact when the local owner is absent', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const request = {
+    instanceId: 'owner-absent-running',
+    experimentId: 'remote-test',
+    parametersDigest: 'parameters',
+  };
+  try {
+    await mkdir(lock, { recursive: true });
+    await services.facts.write(
+      'application-inference-remote',
+      request.instanceId,
+      {
+        status: 'running',
+        lockDirectory: lock,
+        request,
+      },
+    );
+
+    await backend.release({ instanceId: request.instanceId }, call(services));
+
+    const saved = await services.facts.read(
+      'application-inference-remote',
+      request.instanceId,
+    );
+    assert.equal(saved.status, 'stopped');
+    assert.equal(saved.lockDirectory, null);
+    await assert.rejects(readdir(lock), /ENOENT/);
+    const requests = (await readFile(join(f.root, 'requests.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => object(JSON.parse(line)));
+    assert.deepEqual(
+      requests.map((value) => value.action),
+      ['recover'],
+    );
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('remote release removes a stale lock after a stopped fact even without a readable owner', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const request = {
+    instanceId: 'corrupt-stopped',
+    experimentId: 'remote-test',
+    parametersDigest: 'parameters',
+  };
+  try {
+    await services.facts.write(
+      'application-inference-remote',
+      request.instanceId,
+      {
+        status: 'stopped',
+        lockDirectory: null,
+        request,
+      },
+    );
+    for (const owner of ['{', null] as const) {
+      await mkdir(lock, { recursive: true });
+      if (owner !== null) await writeFile(join(lock, 'owner.json'), owner);
+      await backend.release({ instanceId: request.instanceId }, call(services));
+      await assert.rejects(readdir(lock), /ENOENT/);
+    }
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('a failed corrupt-owner recovery leaves a retryable lock', async () => {
+  const f = await fixture(undefined, undefined, 'once');
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const request = {
+    instanceId: 'corrupt-retry',
+    experimentId: 'remote-test',
+    parametersDigest: 'parameters',
+  };
+  try {
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(lock, 'owner.json'), '{');
+    await services.facts.write(
+      'application-inference-remote',
+      request.instanceId,
+      {
+        status: 'running',
+        lockDirectory: lock,
+        request,
+      },
+    );
+
+    await assert.rejects(
+      backend.release({ instanceId: request.instanceId }, call(services)),
+      /recovery outcome is unknown/,
+    );
+    assert.equal(await readFile(join(lock, 'owner.json'), 'utf8'), '{');
+    assert.equal(
+      (
+        await services.facts.read(
+          'application-inference-remote',
+          request.instanceId,
+        )
+      ).status,
+      'running',
+    );
+
+    await backend.release({ instanceId: request.instanceId }, call(services));
+    await assert.rejects(readdir(lock), /ENOENT/);
+    const requests = (await readFile(join(f.root, 'requests.jsonl'), 'utf8'))
+      .trim()
+      .split('\n')
+      .map((line) => object(JSON.parse(line)));
+    assert.deepEqual(
+      requests.map((value) => value.action),
+      ['recover', 'recover'],
+    );
+  } finally {
+    await backend.dispose();
+    await f.close();
+  }
+});
+
+test('corrupt-owner recovery rejects cleanup facts for another lock or instance', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const backend = await createRemoteBackend(f.config, services);
+  const lock = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-locks',
+    digest({ origin: object(f.config.endpoint).origin }),
+  );
+  const request = {
+    instanceId: 'corrupt-owner-target',
+    experimentId: 'remote-test',
+    parametersDigest: 'parameters',
+  };
+  try {
+    await mkdir(lock, { recursive: true });
+    await writeFile(join(lock, 'owner.json'), '{');
+    await services.facts.write(
+      'application-inference-remote',
+      request.instanceId,
+      {
+        status: 'running',
+        lockDirectory: `${lock}-other`,
+        request,
+      },
+    );
+    await assert.rejects(
+      backend.release({ instanceId: request.instanceId }, call(services)),
+      /lock identity mismatch/,
+    );
+
+    await services.facts.write(
+      'application-inference-remote',
+      request.instanceId,
+      {
+        status: 'running',
+        lockDirectory: lock,
+        request: { ...request, instanceId: 'another-instance' },
+      },
+    );
+    await assert.rejects(
+      backend.release({ instanceId: request.instanceId }, call(services)),
+      /cleanup request identity mismatch/,
+    );
+    assert.equal(await readFile(join(lock, 'owner.json'), 'utf8'), '{');
+    await assert.rejects(readFile(join(f.root, 'requests.jsonl')), /ENOENT/);
   } finally {
     await backend.dispose();
     await f.close();

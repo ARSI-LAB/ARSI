@@ -1,4 +1,6 @@
 import type { AgentEditingConfig } from './schema.js';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type {
   JsonObject,
   JsonSchema,
@@ -6,7 +8,9 @@ import type {
   ProposerInput,
   ProposerOutput,
 } from '../../contracts/index.js';
-import { object, string } from '../../shared/json.js';
+import { applicationContract } from '../../contracts/plugin-types/index.js';
+import { json, object, string } from '../../shared/json.js';
+import { validate } from '../../shared/schema.js';
 import {
   agentEvidencePath,
   agentInputPath,
@@ -30,9 +34,45 @@ export const createProposerAgent: OperationDefinition<
   AgentEditingConfig
 >['create'] = async (config, services) => {
   services.event?.on('rsi/doctor', checkProposerAgent);
+  const validationMessages = [
+    'Proposed tuning.json must contain a non-empty configuration object',
+    'Proposed tuning.json must be valid JSON',
+    'Invalid edit path',
+    'Invalid edit content',
+    'Invalid parent file content',
+    'Invalid or duplicate edit path',
+    'Resource edit path is not authorized',
+    'Resource edit maxChangedFiles exceeded',
+    'Resource edit exceeds byte limit',
+    'Resource edit cannot follow a symbolic link',
+    'Duplicate edit path',
+    'Binary file',
+    'expected a UTF-8 text file',
+    'oldText not found',
+    'ambiguous oldText',
+    'changes overlap',
+    'path already exists',
+    'file does not exist',
+  ];
+  const isProposalValidationError = (error: unknown): error is Error =>
+    error instanceof Error &&
+    validationMessages.some((message) => error.message.includes(message));
   return {
     async execute(input, context) {
+      json(input);
       const parent = await context.readCandidate(input.parent);
+      const proposerEditsSchema = object(
+        object(object(proposerEditOutputSchema).properties).edits,
+      );
+      const proposerWithEditsSchema: JsonSchema = {
+        type: 'object',
+        additionalProperties: false,
+        required: ['edits', 'reason'],
+        properties: {
+          reason: { type: 'string' },
+          edits: proposerEditsSchema,
+        },
+      };
       const metadata = await context.applicationMetadata();
       const refs = editEvidenceRefs(input);
       const view = config.evidenceView ?? 'execution';
@@ -73,7 +113,7 @@ export const createProposerAgent: OperationDefinition<
                 proposals: {
                   type: 'array',
                   maxItems: input.maxCandidates,
-                  items: proposerEditOutputSchema,
+                  items: proposerWithEditsSchema,
                 },
               },
             };
@@ -96,6 +136,7 @@ export const createProposerAgent: OperationDefinition<
         evidenceContext,
         batchSchema ?? proposerEditOutputSchema,
         config.subagents ?? [],
+        true,
       );
       if (!batchSchema) return commitProposal(response);
 
@@ -105,7 +146,16 @@ export const createProposerAgent: OperationDefinition<
       >['candidates'] = [];
       const noChangeReasons: string[] = [];
       for (const proposal of response.proposals as JsonObject[]) {
-        const result = await commitProposal(proposal);
+        let result: Exclude<ProposerOutput, { status: 'batch' }>;
+        try {
+          result = await commitProposal(proposal);
+        } catch (error) {
+          if (!isProposalValidationError(error)) throw error;
+          noChangeReasons.push(
+            `${string(proposal.reason ?? '')} [proposal rejected: ${error.message}]`.trim(),
+          );
+          continue;
+        }
         if (result.status === 'created') {
           const { candidateRef, diffRef, rationale } = result;
           candidates.push({ candidateRef, diffRef, rationale });
@@ -157,6 +207,37 @@ export const createProposerAgent: OperationDefinition<
             constraints,
             expanded.createOnly,
           );
+          const parentFiles = await resourceFiles(parent.artifactRef, context);
+          if (
+            Object.keys(parentFiles).some(
+              (path) => path === 'tuning.json' || path.endsWith('/tuning.json'),
+            )
+          ) {
+            const tuningPath = join(edit.directory, 'tuning.json');
+            try {
+              const tuning = JSON.parse(
+                await readFile(tuningPath, 'utf8'),
+              ) as unknown;
+              if (
+                !tuning ||
+                typeof tuning !== 'object' ||
+                Array.isArray(tuning) ||
+                !Object.keys(tuning).length
+              )
+                throw new Error(
+                  'Proposed tuning.json must contain a non-empty configuration object',
+                );
+            } catch (error) {
+              if (
+                error instanceof Error &&
+                error.message.includes('non-empty configuration object')
+              )
+                throw error;
+              throw new Error('Proposed tuning.json must be valid JSON', {
+                cause: error,
+              });
+            }
+          }
           const committed = await context.application({
             action: 'commit',
             parentCandidateRef: parent.ref,
@@ -165,6 +246,11 @@ export const createProposerAgent: OperationDefinition<
               ? { editConstraints: input.editConstraints }
               : {}),
           });
+          validate(
+            applicationContract.output_schema,
+            committed,
+            'Application commit output',
+          );
           if (committed.action !== 'commit')
             throw new Error('Application did not return a commit result');
           const candidateRef = string(committed.candidateRef);

@@ -1,8 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
+import { PassThrough } from 'node:stream';
 import { join } from 'node:path';
 import { agentProcessLauncher } from '../../src/runtime/services/agent-execution/process.js';
 
@@ -38,6 +41,43 @@ test(
     );
   },
 );
+
+test('Agent process stream failures reject the launch instead of escaping', async () => {
+  const child = new EventEmitter() as EventEmitter & {
+    stdin: PassThrough;
+    stdout: PassThrough;
+    stderr: PassThrough;
+    pid?: number;
+    exitCode: number | null;
+    signalCode: NodeJS.Signals | null;
+    kill: () => boolean;
+  };
+  child.stdin = new PassThrough();
+  child.stdout = new PassThrough();
+  child.stderr = new PassThrough();
+  child.exitCode = 0;
+  child.signalCode = null;
+  child.kill = () => true;
+  const launch = agentProcessLauncher(
+    { project: tmpdir(), signal: new AbortController().signal },
+    (() => child as unknown as ChildProcess) as typeof spawn,
+  );
+  const running = launch(
+    {
+      executable: process.execPath,
+      args: ['-e', ''],
+      input: '',
+    },
+    () => {},
+  );
+  await delay(0);
+  child.stdout.emit(
+    'error',
+    Object.assign(new Error('broken stdout'), { code: 'ENOTCONN' }),
+  );
+  child.emit('close', 0, null);
+  await assert.rejects(running, /Agent process stdout failed \(ENOTCONN\)/);
+});
 
 test(
   'Agent process diagnostics mask a value that crosses the stderr tail boundary',

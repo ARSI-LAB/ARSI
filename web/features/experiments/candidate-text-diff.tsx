@@ -4,7 +4,7 @@ import React, { useCallback } from 'react';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
 import { Feedback } from '../../components/observation-feedback';
 import {
-  changedLines,
+  diffLinesForChange,
   loadCandidateDiff,
   type CandidateDiff,
 } from './candidate-diff';
@@ -35,10 +35,7 @@ export function CandidateTextDiff({
   const currentFile = selected
     ? state.data?.changes.find((change) => change.path === selected)
     : state.data?.changes[0];
-  const lines =
-    currentFile && currentFile.kind !== 'unavailable'
-      ? changedLines(currentFile.before, currentFile.after)
-      : [];
+  const lines = diffLinesForChange(currentFile);
   const comparableChanges =
     state.data?.changes.filter((change) => change.kind !== 'unavailable')
       .length ?? 0;
@@ -96,7 +93,9 @@ export function CandidateTextDiff({
                 </h3>
                 {currentFile?.reason ? (
                   <p className="filter-note">{currentFile.reason}</p>
-                ) : currentFile && !lines.length ? (
+                ) : null}
+                {currentFile?.kind === 'unavailable' ? null : currentFile &&
+                  !lines.length ? (
                   <p className="muted">
                     {currentFile.kind === 'modified'
                       ? 'Only line endings changed.'

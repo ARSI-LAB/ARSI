@@ -51,6 +51,18 @@ export type AgentEvent =
       mode: 'cumulative' | 'incremental';
       values: JsonObject;
     }
+  | {
+      type: 'output.normalized';
+      rule: 'wrap-single-proposal';
+      sourceKeys: string[];
+      sourceDigest: string;
+    }
+  | {
+      type: 'output.rejected';
+      error: string;
+      sourceKeys: string[];
+      sourceDigest: string | null;
+    }
   | { type: 'observation.gap'; reason: string }
   | {
       type: 'run.finished';
@@ -172,6 +184,24 @@ export const agentObservationSchema = recordSchema(
           mode: { enum: ['cumulative', 'incremental'] },
           values: { type: 'object' },
         }),
+        recordSchema(
+          {
+            type: { const: 'output.normalized' },
+            rule: { const: 'wrap-single-proposal' },
+            sourceKeys: { type: 'array', items: text },
+            sourceDigest: text,
+          },
+          ['type', 'rule', 'sourceKeys', 'sourceDigest'],
+        ),
+        recordSchema(
+          {
+            type: { const: 'output.rejected' },
+            error: text,
+            sourceKeys: { type: 'array', items: text },
+            sourceDigest: { type: ['string', 'null'] },
+          },
+          ['type', 'error', 'sourceKeys', 'sourceDigest'],
+        ),
         recordSchema({ type: { const: 'observation.gap' }, reason: text }),
         recordSchema(
           {

@@ -54,6 +54,112 @@ async function optionalJson(path: string): Promise<JsonObject | null> {
     throw error;
   }
 }
+
+function nativeNumber(value: unknown): number | null {
+  if (typeof value !== 'string' && typeof value !== 'number') return null;
+  const number = Number(value);
+  return Number.isFinite(number) && number >= 0 ? number : null;
+}
+
+function totalNumber(totals: JsonObject, field: string): number | null {
+  const value = totals[field];
+  if (value === undefined) return null;
+  return nativeNumber(object(value, `SDK metric ${field}`).total);
+}
+
+function pointerPart(value: string): string {
+  return value.replaceAll('~', '~0').replaceAll('/', '~1');
+}
+
+function layeredAisbenchMetrics(
+  index: JsonObject,
+  requests: JsonObject,
+  snapshot: JsonObject,
+): JsonObject {
+  const layout = object(
+    snapshot.run && object(snapshot.run).resultLayout,
+    'SDK result layout',
+  );
+  const layoutPoints = object(layout.points, 'SDK result layout points');
+  if (!Array.isArray(requests.points))
+    throw new Error('SDK service/requests metrics points: expected array');
+  const points = requests.points.map((raw) => {
+    const point = object(raw, 'SDK service/requests point');
+    const concurrency = point.concurrency;
+    if (typeof concurrency !== 'number')
+      throw new Error('SDK service/requests concurrency: expected number');
+    const taskIds = Object.entries(layoutPoints).flatMap(([taskId, value]) =>
+      value === concurrency ? [taskId] : [],
+    );
+    if (taskIds.length !== 1)
+      throw new Error(
+        'SDK service/requests point does not identify exactly one task',
+      );
+    const performance =
+      point.performance === undefined
+        ? null
+        : object(point.performance, 'SDK service performance');
+    const values =
+      performance === null
+        ? {}
+        : object(performance.values, 'SDK service performance values');
+    const groups = Array.isArray(values.groups)
+      ? values.groups.map((value) => object(value, 'SDK performance group'))
+      : [];
+    if (groups.length !== 1)
+      return {
+        taskId: taskIds[0],
+        status: 'incomplete',
+        workload: {},
+        metrics: {},
+      };
+    const group = groups[0]!;
+    const totals = object(group.totals, 'SDK performance totals');
+    const fields = [
+      ['requestThroughput', 'qps', 'requests/sec'],
+      ['inputThroughput', 'input_token_throughput', 'tokens/sec'],
+      ['outputThroughput', 'output_throughput', 'tokens/sec'],
+      ['totalThroughput', 'E2E_throughput', 'tokens/sec'],
+      ['ttftP90', 'TTFT P90', 'ms'],
+      ['tpotP90', 'TPOT SLO_P90', 'ms'],
+      ['requestLatencyP90', 'E2EL P90', 'ms'],
+    ] as const;
+    const metrics = Object.fromEntries(
+      fields.map(([id, field, unit]) => [
+        id,
+        {
+          value: totalNumber(totals, field),
+          unit,
+          source: `/performance/values/groups/0/totals/${pointerPart(field)}/total`,
+        },
+      ]),
+    );
+    const workload = {
+      source: snapshot.run && object(snapshot.run).source,
+      dataset: group.dataset ?? null,
+      model: group.model ?? null,
+      concurrency,
+      inputTokens: totalNumber(totals, 'input_len'),
+      outputTokens: totalNumber(totals, 'output_len'),
+      requests: totalNumber(totals, 'total_req'),
+    };
+    return {
+      taskId: taskIds[0],
+      status:
+        point.status === 'measured' && group.status === 'measured'
+          ? 'completed'
+          : 'incomplete',
+      workload,
+      metrics,
+    };
+  });
+  return {
+    snapshotDigest: index.snapshotDigest,
+    metrics: {
+      'aisbench-native-performance': { applicable: true, points },
+    },
+  };
+}
 export async function typed(
   services: RuntimeContext,
   id: string,
@@ -69,9 +175,30 @@ export async function readMetrics(
 ): Promise<JsonObject | null> {
   if (typeof result.runDirectory !== 'string' || !snapshot) return null;
   const metrics = await optionalJson(join(result.runDirectory, 'metrics.json'));
-  if (metrics && metrics.snapshotDigest !== snapshot.digest)
-    throw new Error('Native metrics snapshotDigest mismatch');
-  return metrics;
+  if (metrics) {
+    if (metrics.snapshotDigest !== snapshot.digest)
+      throw new Error('Native metrics snapshotDigest mismatch');
+    return metrics;
+  }
+  const root = join(result.runDirectory, 'metrics');
+  const index = await optionalJson(join(root, 'index.json'));
+  if (!index) return null;
+  if (index.snapshotDigest !== snapshot.digest)
+    throw new Error('Native metrics index snapshotDigest mismatch');
+  const files = object(index.files, 'SDK metrics index files');
+  const entry = files['service/requests'];
+  if (entry === undefined || entry === null)
+    throw new Error('SDK metrics index has no service/requests metric');
+  const descriptor = object(entry, 'SDK service/requests metric descriptor');
+  const path = string(descriptor.path, 'SDK service/requests metric path');
+  const requests = await optionalJson(inside(root, path));
+  if (!requests)
+    throw new Error(
+      'SDK metrics index points to a missing service/requests file',
+    );
+  if (requests.snapshotDigest !== snapshot.digest)
+    throw new Error('Native service/requests snapshotDigest mismatch');
+  return layeredAisbenchMetrics(index, requests, snapshot);
 }
 export async function snapshotOf(
   result: JsonObject,

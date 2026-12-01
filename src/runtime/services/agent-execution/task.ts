@@ -4,7 +4,10 @@ import type {
   JsonObject,
   Operation,
 } from '../../../contracts/index.js';
-import { AgentOutputError } from '../../../contracts/runtime/errors.js';
+import {
+  AgentOutputError,
+  isAgentOutputError,
+} from '../../../contracts/runtime/errors.js';
 import {
   agentContract,
   type AgentInput,
@@ -15,8 +18,9 @@ import {
   validate,
   validateSchemaDefinition,
 } from '../../../shared/schema.js';
-import { object } from '../../../shared/json.js';
+import { digest, object } from '../../../shared/json.js';
 import { FileAgentRecorder } from '../../storage/agent-records.js';
+import { normalizeAgentOutput } from './output-normalization.js';
 import { agentProgress } from './progress.js';
 
 /** Installed by the registry for every Agent. Plugins need only execute/dispose. */
@@ -96,15 +100,60 @@ export function managedAgentOperation(operation: Operation): Operation {
           event: { ...context.event, emit },
         });
         try {
-          const output = await operation.execute(input, scope);
+          let output: unknown;
+          try {
+            output = await operation.execute(input, scope);
+          } catch (error) {
+            if (!isAgentOutputError(error)) throw error;
+            const source = outputErrorSource(error);
+            const detail =
+              error instanceof Error ? error.message : String(error);
+            record({
+              runId: 'main',
+              event: {
+                type: 'output.rejected',
+                error: detail.slice(0, 2000),
+                ...source,
+              },
+            });
+            if (error instanceof AgentOutputError) throw error;
+            throw new AgentOutputError(detail, {
+              cause: error,
+              ...source,
+            });
+          }
           signal.throwIfAborted();
           let result: JsonObject;
           try {
-            validate(request.outputSchema, output, 'Agent output');
-            result = object(output);
+            const normalized = normalizeAgentOutput(
+              output,
+              request.outputSchema,
+            );
+            if (normalized.normalization) {
+              record({
+                runId: 'main',
+                event: {
+                  type: 'output.normalized',
+                  ...normalized.normalization,
+                },
+              });
+            }
+            validate(request.outputSchema, normalized.output, 'Agent output');
+            result = object(normalized.output);
           } catch (error) {
+            const source = diagnosticSource(output);
+            const detail =
+              error instanceof Error ? error.message : String(error);
+            record({
+              runId: 'main',
+              event: {
+                type: 'output.rejected',
+                error: detail.slice(0, 2000),
+                ...source,
+              },
+            });
             throw new AgentOutputError(
-              error instanceof Error ? error.message : String(error),
+              `${detail}; response keys: ${source.sourceKeys.join(', ') || '(none)'}; digest: ${source.sourceDigest ?? '(unavailable)'}`,
               { cause: error },
             );
           }
@@ -132,4 +181,41 @@ export function managedAgentOperation(operation: Operation): Operation {
       await operation.dispose();
     },
   };
+}
+
+function outputErrorSource(error: Error): {
+  sourceKeys: string[];
+  sourceDigest: string | null;
+} {
+  const candidate = error as Error & {
+    sourceKeys?: unknown;
+    sourceDigest?: unknown;
+  };
+  return {
+    sourceKeys: Array.isArray(candidate.sourceKeys)
+      ? candidate.sourceKeys.filter(
+          (value): value is string => typeof value === 'string',
+        )
+      : [],
+    sourceDigest:
+      typeof candidate.sourceDigest === 'string'
+        ? candidate.sourceDigest
+        : null,
+  };
+}
+
+function diagnosticSource(output: unknown): {
+  sourceKeys: string[];
+  sourceDigest: string | null;
+} {
+  if (output === null || typeof output !== 'object' || Array.isArray(output))
+    return { sourceKeys: [], sourceDigest: null };
+  try {
+    return {
+      sourceKeys: Object.keys(output).sort(),
+      sourceDigest: digest(output),
+    };
+  } catch {
+    return { sourceKeys: Object.keys(output).sort(), sourceDigest: null };
+  }
 }

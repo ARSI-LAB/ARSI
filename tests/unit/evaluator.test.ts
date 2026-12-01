@@ -859,6 +859,54 @@ test('AISBench publishes selector metrics only for the complete requested concur
     17.5,
   );
   assert.equal(typeof nativeMeasurement.comparisonKey, 'string');
+  const layeredDirectory = join(directory, 'metrics');
+  await mkdir(layeredDirectory);
+  await writeFile(
+    join(layeredDirectory, 'index.json'),
+    JSON.stringify({
+      snapshotDigest: snap.digest,
+      files: { 'service/requests': { path: 'requests.json' } },
+    }),
+  );
+  await writeFile(
+    join(layeredDirectory, 'requests.json'),
+    JSON.stringify({
+      snapshotDigest: snap.digest,
+      points: [
+        {
+          concurrency: 16,
+          status: 'measured',
+          performance: {
+            values: {
+              groups: [
+                {
+                  status: 'measured',
+                  dataset: 'synthetic-text',
+                  model: execution.model,
+                  totals: {
+                    output_throughput: { total: '5000' },
+                    'TPOT SLO_P90': { total: '12.3' },
+                  },
+                },
+              ],
+            },
+          },
+        },
+      ],
+    }),
+  );
+  await measurePoint();
+  const layered = measurements.at(-1)!;
+  assert.equal(layered.coverage, 'complete');
+  assert.equal(
+    object(object(object(layered.metrics).outputThroughput).value).value,
+    5000,
+  );
+  assert.equal(
+    object(object(object(layered.metrics).tpotP90).value).value,
+    12.3,
+  );
+  await rm(layeredDirectory, { recursive: true, force: true });
   process.env.RSI_FIXTURE_AISBENCH_HOST = 'loadgen-b';
   await measurePoint();
   assert.notEqual(

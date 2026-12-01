@@ -32,7 +32,7 @@ import {
   conditionsSchema,
 } from '../shared/evaluator-adapter/schemas/index.js';
 import { conditions, environmentSummary } from './conditions.js';
-import { agentxMetrics, syntheticPoint } from './metrics.js';
+import { agentxMetrics, performancePoint, syntheticPoint } from './metrics.js';
 import { inferenceProfileSchema } from './measurement-schema.js';
 
 export async function normalizeEvaluation(
@@ -144,12 +144,14 @@ export async function normalizeEvaluation(
       nullableObject(record.verdict)?.passed === null &&
       nullableObject(record.collection)?.artifacts === 'complete'
     ) {
-      const point = await syntheticPoint(
-        context.artifacts,
-        pointSummary,
-        plain(plain(object(native).benchmark).workload),
-        plain(object(run.resultLayout).points)[id],
-      );
+      const point =
+        (await performancePoint(context.artifacts, metricsEnvelope, id)) ??
+        (await syntheticPoint(
+          context.artifacts,
+          pointSummary,
+          plain(plain(object(native).benchmark).workload),
+          plain(object(run.resultLayout).points)[id],
+        ));
       if (point) {
         pointMetrics = point.metrics;
         parameters = await typed(

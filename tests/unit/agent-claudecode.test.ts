@@ -214,7 +214,10 @@ for (const output of [undefined, null, [], 'text', { wrong: true }]) {
     assert.equal(launches, 1);
     const records = await readAgentRecords(f.context.directory, 0, 100, true);
     assert.equal(records.recording, 'closed');
-    assert.deepEqual(records.items.at(-1)?.event, {
+    const finished = records.items.find(
+      (record) => record.event.type === 'run.finished',
+    );
+    assert.deepEqual(finished?.event, {
       type: 'run.finished',
       status: 'completed',
       nativeStatus: 'success',

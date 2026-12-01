@@ -233,11 +233,17 @@ export async function createOperatorbench(
             context,
             input.action,
           );
-          if (result.status !== 'completed' || result.cleanup !== 'confirmed')
+          if (result.status !== 'completed' || result.cleanup !== 'confirmed') {
+            const detail = result.diagnostics.find(
+              (diagnostic) => diagnostic.code === 'SDK_ASSESSMENT_UNCONFIRMED',
+            )?.message;
             throw Object.assign(
-              new Error(`Operator SDK assessment ${result.status}`),
+              new Error(
+                `Operator SDK assessment ${result.status}${detail ? `: ${detail}` : ''}`,
+              ),
               { measurementRef, status: result.status },
             );
+          }
           return input.action === 'profile'
             ? {
                 action: 'profile',

@@ -1,15 +1,18 @@
 import { execFile, spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
   mkdir,
   mkdtemp,
   readFile,
   rename,
   rm,
+  stat,
   writeFile,
 } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getLogger } from '@logtape/logtape';
+import { lock as acquireFileLock } from 'proper-lockfile';
 import type { RuntimeContext, JsonObject } from '../../contracts/index.js';
 import type { ApplicationBackend } from '../shared/file-application/files.js';
 import { safePath } from '../shared/file-application/target.js';
@@ -72,6 +75,114 @@ function endpointOrigin(raw: unknown): string {
     throw new Error('endpoint.origin must be a credential-free HTTP(S) origin');
   return url.origin;
 }
+
+type RemoteOwnerState = {
+  state: 'absent' | 'valid' | 'invalid';
+  owner: JsonObject | null;
+};
+
+async function readRemoteOwner(lock: string): Promise<RemoteOwnerState> {
+  let raw: string;
+  try {
+    raw = await readFile(join(lock, 'owner.json'), 'utf8');
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return { state: 'absent', owner: null };
+    throw error;
+  }
+  let owner: JsonObject;
+  try {
+    owner = object(JSON.parse(raw));
+  } catch {
+    return { state: 'invalid', owner: null };
+  }
+  try {
+    const instanceId = string(owner.instanceId, 'remote owner instanceId');
+    const experimentId = string(
+      owner.experimentId,
+      'remote owner experimentId',
+    );
+    if (owner.leaseId !== undefined)
+      string(owner.leaseId, 'remote owner leaseId');
+    const request = object(owner.request, 'remote owner request');
+    if (request.instanceId !== instanceId)
+      throw new Error('Remote owner request instance mismatch');
+    if (request.experimentId !== experimentId)
+      throw new Error('Remote owner request experiment mismatch');
+    string(request.parametersDigest, 'remote owner parametersDigest');
+    return { state: 'valid', owner };
+  } catch {
+    return { state: 'invalid', owner };
+  }
+}
+
+async function withFileGuard<T>(
+  guard: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  await mkdir(join(guard, '..'), { recursive: true });
+  await writeFile(guard, '', { flag: 'a' });
+  const release = await acquireFileLock(guard, {
+    realpath: false,
+    stale: 30_000,
+    retries: {
+      retries: 100,
+      factor: 1,
+      minTimeout: 10,
+      maxTimeout: 50,
+    },
+  });
+  try {
+    return await operation();
+  } finally {
+    await release();
+  }
+}
+
+function requestForInstance(request: JsonObject, instanceId: string): boolean {
+  return (
+    request.instanceId === instanceId ||
+    request.instanceId === `${instanceId}-calibration`
+  );
+}
+
+function sameLease(
+  expected: string | undefined,
+  actual: string | undefined,
+): boolean {
+  return expected === actual;
+}
+
+function ownerIdentityConflict(
+  owner: JsonObject | null,
+  instanceId: string,
+  experimentId: string | undefined,
+  leaseId: string | undefined,
+): boolean {
+  if (!owner) return false;
+  const identities = [owner];
+  if (
+    owner.request !== null &&
+    typeof owner.request === 'object' &&
+    !Array.isArray(owner.request)
+  )
+    identities.push(owner.request);
+  if (
+    identities.some(
+      (identity) =>
+        (typeof identity.instanceId === 'string' &&
+          identity.instanceId !== instanceId) ||
+        (experimentId !== undefined &&
+          typeof identity.experimentId === 'string' &&
+          identity.experimentId !== experimentId),
+    )
+  )
+    return true;
+  return (
+    typeof owner.leaseId === 'string' && !sameLease(leaseId, owner.leaseId)
+  );
+}
+
 /** A script request is a bounded command, never the lifetime owner of the remote server. */
 async function command(
   executable: string,
@@ -220,6 +331,12 @@ export async function createRemoteBackend(
     'remote-locks',
     digest({ origin }),
   );
+  const leaseGuard = join(
+    services.dataDirectory,
+    'application-inference',
+    'remote-lock-guards',
+    digest({ origin }),
+  );
   const active = new Set<string>();
   const calibration =
     remote.calibration === undefined ? null : object(remote.calibration);
@@ -314,6 +431,60 @@ export async function createRemoteBackend(
     if (response.status !== 'stopped')
       throw new Error('Remote service stop outcome is unknown');
   };
+  const recoverRemote = async (
+    request: JsonObject,
+    signal: AbortSignal,
+  ): Promise<JsonObject> => {
+    const response = await invoke({ ...request, action: 'recover' }, signal);
+    if (response.status !== 'stopped')
+      throw new Error('Remote service recovery outcome is unknown');
+    return response;
+  };
+  const removeLease = async (
+    instanceId: string,
+    experimentId: string | undefined,
+    leaseId: string | undefined,
+    allowInvalid: boolean,
+  ): Promise<'removed' | 'absent' | 'foreign'> =>
+    withFileGuard(leaseGuard, async () => {
+      const state = await readRemoteOwner(lock);
+      if (state.state === 'absent') {
+        try {
+          await stat(lock);
+        } catch (error) {
+          if (
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'ENOENT'
+          )
+            return 'absent';
+          throw error;
+        }
+        if (!allowInvalid) return 'foreign';
+        await rm(lock, { recursive: true, force: true });
+        return 'removed';
+      }
+      if (state.state === 'invalid') {
+        const owner = state.owner;
+        if (ownerIdentityConflict(owner, instanceId, experimentId, leaseId))
+          return 'foreign';
+        if (!allowInvalid) return 'foreign';
+        await rm(lock, { recursive: true, force: true });
+        return 'removed';
+      }
+      const owner = state.owner!;
+      if (
+        owner.instanceId !== instanceId ||
+        (experimentId !== undefined && owner.experimentId !== experimentId) ||
+        !sameLease(
+          leaseId,
+          typeof owner.leaseId === 'string' ? owner.leaseId : undefined,
+        )
+      )
+        return 'foreign';
+      await rm(lock, { recursive: true, force: true });
+      return 'removed';
+    });
   const release = async (
     instance: JsonObject,
     context: Pick<RuntimeContext, 'signal'> &
@@ -321,19 +492,79 @@ export async function createRemoteBackend(
   ): Promise<void> => {
     const instanceId = string(instance.instanceId);
     const saved = await fact(services, instanceId);
-    let holder: JsonObject | null;
-    try {
-      holder = object(
-        JSON.parse(await readFile(join(lock, 'owner.json'), 'utf8')),
-      );
-    } catch (error) {
-      if (
-        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      )
-        throw error;
-      holder = null;
-    }
+    const ownerState = await readRemoteOwner(lock);
+    const holder = ownerState.owner;
+    const savedLeaseId =
+      saved && typeof saved.leaseId === 'string' ? saved.leaseId : undefined;
+    const holderLeaseId =
+      holder && typeof holder.leaseId === 'string' ? holder.leaseId : undefined;
+    const stoppedExperimentId =
+      saved?.request !== null &&
+      saved?.request !== undefined &&
+      typeof saved.request === 'object' &&
+      !Array.isArray(saved.request) &&
+      typeof saved.request.experimentId === 'string'
+        ? saved.request.experimentId
+        : undefined;
     if (!holder || holder.instanceId !== instanceId) {
+      if (saved?.status === 'stopped') {
+        await removeLease(instanceId, stoppedExperimentId, savedLeaseId, true);
+        active.delete(instanceId);
+        return;
+      }
+      if (saved && saved.status !== 'stopped' && ownerState.state !== 'valid') {
+        if (saved.lockDirectory !== lock)
+          throw new Error('Remote service lock identity mismatch');
+        const recoveryRequest = object(saved.request, 'remote cleanup request');
+        if (!requestForInstance(recoveryRequest, instanceId))
+          throw new Error('Remote cleanup request identity mismatch');
+        const experimentId =
+          context.experimentId ??
+          instance.experimentId ??
+          recoveryRequest.experimentId;
+        if (recoveryRequest.experimentId !== experimentId)
+          throw new Error('Remote service lock owner mismatch');
+        if (
+          ownerIdentityConflict(
+            holder,
+            instanceId,
+            experimentId as string,
+            savedLeaseId,
+          )
+        )
+          throw new Error('Remote service lock owner mismatch');
+        await recoverRemote(
+          recoveryRequest,
+          AbortSignal.any([
+            context.signal,
+            AbortSignal.timeout(cleanupTimeout),
+          ]),
+        );
+        await services.facts.write(namespace, instanceId, {
+          ...saved,
+          request: recoveryRequest,
+          status: 'stopped',
+          lockDirectory: null,
+        });
+        const removed = await removeLease(
+          instanceId,
+          recoveryRequest.experimentId as string,
+          savedLeaseId,
+          true,
+        );
+        if (removed === 'foreign')
+          throw new Error('Remote service lease changed during recovery');
+        active.delete(instanceId);
+        return;
+      }
+      // A losing contender never persisted a private acquisition fact. A
+      // well-formed foreign owner is the winner and must remain untouched.
+      if (!saved && ownerState.state === 'valid') {
+        active.delete(instanceId);
+        return;
+      }
+      if (ownerState.state !== 'absent')
+        throw new Error('Remote service lock owner is invalid');
       if (saved && saved.status !== 'stopped')
         throw new Error('Remote service lock owner mismatch');
       active.delete(instanceId);
@@ -352,10 +583,41 @@ export async function createRemoteBackend(
       request.experimentId !== experimentId
     )
       throw new Error('Remote service lock owner mismatch');
-    if (!saved && request.instanceId !== instanceId)
+    if (!requestForInstance(request, instanceId))
       throw new Error(
         'Remote ownership intent does not match the cleanup request',
       );
+    const leaseId = savedLeaseId ?? holderLeaseId;
+    if (
+      savedLeaseId !== undefined &&
+      holderLeaseId !== undefined &&
+      savedLeaseId !== holderLeaseId
+    )
+      throw new Error('Remote service lease identity mismatch');
+    if (saved?.recoveryPending === true) {
+      await recoverRemote(
+        request,
+        AbortSignal.any([context.signal, AbortSignal.timeout(cleanupTimeout)]),
+      );
+      await services.facts.write(namespace, instanceId, {
+        ...saved,
+        request,
+        status: 'stopped',
+        lockDirectory: null,
+        ...(leaseId === undefined ? {} : { leaseId }),
+        recoveryPending: false,
+      });
+      const removed = await removeLease(
+        instanceId,
+        request.experimentId as string,
+        leaseId,
+        true,
+      );
+      if (removed === 'foreign')
+        throw new Error('Remote service lease changed during recovery');
+      active.delete(instanceId);
+      return;
+    }
     if (!saved || saved.status !== 'stopped') {
       // A published ownership intent precedes the first private fact. Confirm stop
       // using that intent if interruption occurred before the fact was written.
@@ -369,11 +631,19 @@ export async function createRemoteBackend(
         request,
         status: 'stopped',
         lockDirectory: null,
+        ...(leaseId === undefined ? {} : { leaseId }),
       });
     }
     // A stopped fact can survive an interrupted unlink. Retry the owned unlink;
     // never leave the lease permanently held merely because remote stop succeeded.
-    await rm(lock, { recursive: true, force: true });
+    const removed = await removeLease(
+      instanceId,
+      request.experimentId as string,
+      leaseId,
+      true,
+    );
+    if (removed === 'foreign')
+      throw new Error('Remote service lease changed during cleanup');
     active.delete(instanceId);
   };
   const verify: ApplicationBackend['verify'] = async (directory, context) => {
@@ -480,56 +750,77 @@ export async function createRemoteBackend(
         memoryUtilization: utilization,
         endpoint: { origin, model: string(endpoint.model) },
       };
-      const persist = async (): Promise<void> => {
+      const leaseId = randomUUID();
+      const persist = async (extra: JsonObject = {}): Promise<void> => {
         await services.facts.write(namespace, instanceId, {
           status: 'starting',
           lockDirectory: lock,
           request,
+          leaseId,
+          ...extra,
         });
       };
       await mkdir(join(lock, '..'), { recursive: true });
       const pending = await mkdtemp(join(lock, '..', '.pending-'));
       let claimed = false;
       try {
-        // Publish a complete owner atomically; a crash while writing the owner
-        // leaves only an unpublished temporary directory, never an ownerless lease.
-        await writeFile(
-          join(pending, 'owner.json'),
-          JSON.stringify({
-            instanceId,
-            experimentId: context.experimentId,
-            request,
-          }),
-        );
-        try {
-          await rename(pending, lock);
-        } catch (error) {
-          if (
-            error instanceof Error &&
-            'code' in error &&
-            ['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(String(error.code))
-          ) {
-            throw new Error(
-              'Remote inference resources are already leased by another instance',
-              { cause: error },
+        claimed = await withFileGuard(leaseGuard, async () => {
+          let published = false;
+          try {
+            // Publish a complete owner atomically; a crash while writing the
+            // owner leaves only an unpublished temporary directory.
+            await writeFile(
+              join(pending, 'owner.json'),
+              JSON.stringify({
+                instanceId,
+                experimentId: context.experimentId,
+                leaseId,
+                request,
+              }),
             );
+            try {
+              await rename(pending, lock);
+            } catch (error) {
+              if (
+                error instanceof Error &&
+                'code' in error &&
+                ['EEXIST', 'ENOTEMPTY', 'EPERM'].includes(String(error.code))
+              ) {
+                throw new Error(
+                  'Remote inference resources are already leased by another instance',
+                  { cause: error },
+                );
+              }
+              throw error;
+            }
+            published = true;
+            await persist();
+            return true;
+          } catch (error) {
+            if (published) await rm(lock, { recursive: true, force: true });
+            throw error;
           }
-          throw error;
-        }
-        claimed = true;
-        await persist();
-      } catch (error) {
-        if (claimed) await rm(lock, { recursive: true, force: true });
-        throw error;
+        });
       } finally {
         if (!claimed) await rm(pending, { recursive: true, force: true });
       }
       active.add(instanceId);
       const start = async (): Promise<JsonObject> => {
-        const previous = await invoke(
+        let previous = await invoke(
           { ...request, action: 'status' },
           context.signal,
         );
+        if (previous.status === 'invalid-owner') {
+          await persist({ recoveryPending: true });
+          previous = await recoverRemote(
+            request,
+            AbortSignal.any([
+              context.signal,
+              AbortSignal.timeout(cleanupTimeout),
+            ]),
+          );
+          await persist({ recoveryPending: false });
+        }
         if (previous.status === 'stopped') {
           reportTaskPhase(logger, context, 'starting remote server');
           const started = await invoke(
@@ -620,6 +911,7 @@ export async function createRemoteBackend(
         status: 'running',
         lockDirectory: lock,
         request,
+        leaseId,
       });
       return {
         kind: 'inference-endpoint',

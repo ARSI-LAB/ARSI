@@ -32,6 +32,10 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
         'prompt.md',
         'Task fixture-private-value\napi_key: file-private-key # keep this explanation\nmgmt_api_key_config.enable_api_key=true keeps explanatory text\nSafe content',
       ),
+      file(
+        'tuning.json',
+        '{"tokenizer_mode":"deepseek_v4","api_key":"file-private-key","token_id":"file-private-key"}',
+      ),
       file('.env', 'PRIVATE=hidden'),
       file('long.txt', 'x'.repeat(40000)),
       file('large.txt', 'x'.repeat(1024 * 1024 + 1)),
@@ -65,7 +69,13 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
   });
   await facts.write('experiments', 'run-alpha', {
     ...(await facts.read('experiments', 'run-alpha')),
-    output: { artifactRef: jsonRef, malformedRef, apiKey: 'file-private-key' },
+    output: {
+      artifactRef: jsonRef,
+      malformedRef,
+      apiKey: 'file-private-key',
+      tokenizer_mode: 'deepseek_v4',
+      tokenizerPath: '/models/deepseek_v4',
+    },
   });
   const snapshot = async (): Promise<string> =>
     JSON.stringify(
@@ -136,10 +146,10 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
   const listing = parseArtifact(
     (await get(endpoint + '?limit=1&offset=1')).json(),
   );
-  assert.equal(listing.files?.total, 10);
+  assert.equal(listing.files?.total, 11);
   assert.equal(listing.files?.nextOffset, 2);
-  assert.equal(listing.files?.items[0]?.path, '.env');
-  assert.equal(listing.files?.items[0]?.digest, undefined);
+  assert.equal(listing.files?.items[0]?.path, 'tuning.json');
+  assert.match(listing.files?.items[0]?.digest!, /^[a-f0-9]{64}$/);
   const content = parseArtifact(
     (await get(endpoint + '?path=prompt.md')).json(),
   );
@@ -158,6 +168,12 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
     content.content!.text,
     /api_key: \[REDACTED\] # keep this explanation/,
   );
+  const tuning = parseArtifact(
+    (await get(endpoint + '?path=tuning.json')).json(),
+  );
+  assert.match(tuning.content!.text, /"tokenizer_mode":"deepseek_v4"/);
+  assert.match(tuning.content!.text, /"api_key":"\[REDACTED\]"/);
+  assert.match(tuning.content!.text, /"token_id":"\[REDACTED\]"/);
   for (const path of ['docs/token-guide.md', 'src/secret-utils.ts']) {
     const preview = parseArtifact(
       (await get(endpoint + '?path=' + encodeURIComponent(path))).json(),

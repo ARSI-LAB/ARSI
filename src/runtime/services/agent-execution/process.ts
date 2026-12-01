@@ -47,10 +47,13 @@ function hasNoLiveGroupMembers(pgid: number): boolean {
 }
 
 /** The caller waits for process and pipe settlement before publishing any result. */
-export function agentProcessLauncher(scope: {
-  project: string;
-  signal: AbortSignal;
-}): AgentProcessLauncher {
+export function agentProcessLauncher(
+  scope: {
+    project: string;
+    signal: AbortSignal;
+  },
+  spawnProcess: typeof spawn = spawn,
+): AgentProcessLauncher {
   return async (spec, onLine) => {
     scope.signal.throwIfAborted();
     const diagnosticValues = spec.diagnosticValues?.filter(Boolean) ?? [];
@@ -60,7 +63,7 @@ export function agentProcessLauncher(scope: {
       0,
     );
     await new Promise<void>((resolve, reject) => {
-      const child = spawn(spec.executable, spec.args, {
+      const child = spawnProcess(spec.executable, spec.args, {
         cwd: scope.project,
         env: spec.env ?? process.env,
         detached: process.platform !== 'win32',
@@ -145,12 +148,25 @@ export function agentProcessLauncher(scope: {
           stop();
         }
       });
+      const streamFailure = (
+        stream: 'stdout' | 'stderr',
+        error: Error,
+      ): void => {
+        const code = 'code' in error ? ` (${String(error.code)})` : '';
+        failure ??= new Error(
+          `Agent process ${stream} failed${code}: ${error.message}`,
+          { cause: error },
+        );
+        stop();
+      };
       // Drain diagnostics, but protocol observations alone enter the durable record.
       child.stderr.setEncoding('utf8');
+      child.stderr.on('error', (error) => streamFailure('stderr', error));
       child.stderr.on('data', (chunk: string) => {
         stderr = (stderr + chunk).slice(-(stderrTailLength + overlap));
       });
       child.stdout.setEncoding('utf8');
+      child.stdout.on('error', (error) => streamFailure('stdout', error));
       child.stdout.on('data', (chunk: string) => {
         child.stdout.pause();
         buffer += chunk;

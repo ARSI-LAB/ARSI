@@ -15,6 +15,7 @@ export const inferencebenchDefinition: OperationDefinition<
   description:
     'Measure inference instances with the Evaluator SDK InferenceBench.',
   contract: inferencebenchContract,
+  measurementComparisonFormat: 'inference-target/v1',
   configSchema,
   create: createInferencebench,
 };

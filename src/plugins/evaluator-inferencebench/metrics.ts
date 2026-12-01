@@ -1,5 +1,9 @@
-import type { ArtifactStore, JsonObject } from '../../contracts/index.js';
-import { object, string } from '../../shared/json.js';
+import type {
+  ArtifactStore,
+  JsonObject,
+  JsonValue,
+} from '../../contracts/index.js';
+import { object } from '../../shared/json.js';
 import { definition } from '../shared/evaluator-adapter/metric.js';
 const agentxUnits: Readonly<Record<string, string>> = {
   ttft: 'ms',
@@ -71,49 +75,28 @@ export async function agentxMetrics(
   return metrics;
 }
 
-// Consume SDK-normalized metrics, without interpreting benchmark-native evidence.
-export async function performancePoint(
-  artifacts: ArtifactStore,
-  envelope: JsonObject | null,
-  taskId: string,
-): Promise<{ workload: JsonObject; metrics: JsonObject } | null> {
-  const result = object(
-    object(envelope?.metrics)['aisbench-performance'],
-    'SDK performance metrics',
-  );
-  if (result.applicable !== true || !Array.isArray(result.points))
-    throw new Error('SDK performance metrics are missing or not applicable');
-  const matches = result.points
-    .map((v) => object(v))
-    .filter((v) => v.taskId === taskId);
-  if (matches.length !== 1)
-    throw new Error('SDK performance point is missing or duplicated');
-  const point = matches[0]!;
-  if (point.status !== 'completed') return null;
-  const workload = object(point.workload, 'SDK performance workload');
-  return {
-    workload,
-    metrics: await scalarMetrics(
-      artifacts,
-      point,
-      object(point.metrics, 'SDK point metrics'),
-    ),
-  };
-}
-
 export async function syntheticPoint(
   artifacts: ArtifactStore,
   summary: JsonObject | null,
   workload: JsonObject,
+  expectedConcurrency: JsonValue | undefined,
 ): Promise<{ workload: JsonObject; metrics: JsonObject } | null> {
   if (summary?.kind !== 'aisbench-native' || summary.phase !== 'performance')
     return null;
   const groups = summary.groups;
   if (!Array.isArray(groups) || groups.length !== 1) return null;
   const group = object(groups[0]);
-  if (group.status !== 'measured' || group.dataset !== 'synthetic-text')
+  if (
+    group.status !== 'measured' ||
+    group.dataset !== 'synthetic-text' ||
+    typeof expectedConcurrency !== 'number' ||
+    !Number.isSafeInteger(expectedConcurrency) ||
+    expectedConcurrency < 1 ||
+    group.concurrency !== expectedConcurrency
+  )
     return null;
   const totals = object(group.totals);
+  const sourceRef = await artifacts.putJson(group);
   const metrics: JsonObject = {};
   for (const [id, column, unit] of [
     ['requestThroughput', 'qps', 'requests/sec'],
@@ -126,37 +109,11 @@ export async function syntheticPoint(
   ] as const) {
     const raw = totals[column] && object(totals[column]).total;
     const number = typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
-    metrics[id] = {
-      value: Number.isFinite(number) && number >= 0 ? number : null,
-      unit,
-      source: `/totals/${column}/total`,
+    const value = Number.isFinite(number) && number >= 0 ? number : null;
+    const source = {
+      artifactRef: sourceRef,
+      pointer: `/totals/${column}/total`,
     };
-  }
-  return {
-    workload: { ...workload, concurrency: group.concurrency },
-    metrics: await scalarMetrics(artifacts, group, metrics),
-  };
-}
-
-async function scalarMetrics(
-  artifacts: ArtifactStore,
-  point: JsonObject,
-  values: JsonObject,
-): Promise<JsonObject> {
-  const sourceRef = await artifacts.putJson(point);
-  const metrics: JsonObject = {};
-  for (const [id, raw] of Object.entries(values)) {
-    const metric = object(raw, `SDK metric ${id}`);
-    const unit = string(metric.unit, 'SDK metric unit');
-    const pointer = string(metric.source, 'SDK metric evidence pointer');
-    if (!pointer.startsWith('/'))
-      throw new Error('SDK metric evidence must be a JSON pointer');
-    const value = metric.value;
-    if (
-      value !== null &&
-      (typeof value !== 'number' || !Number.isFinite(value))
-    )
-      throw new Error('SDK scalar metric must be finite or null');
     const definitionRef = await definition(
       artifacts,
       id,
@@ -172,14 +129,17 @@ async function scalarMetrics(
             status: 'unavailable',
             value: null,
             reason: 'Native statistic is missing or invalid',
-            source: { artifactRef: sourceRef, pointer },
+            source,
           }
         : {
             definitionRef,
             status: 'available',
             value: { kind: 'scalar', value },
-            source: { artifactRef: sourceRef, pointer },
+            source,
           };
   }
-  return metrics;
+  return {
+    workload: { ...workload, concurrency: expectedConcurrency },
+    metrics,
+  };
 }

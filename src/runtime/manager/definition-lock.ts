@@ -2,6 +2,7 @@ import { lstat, readFile, mkdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type {
   ArtifactStore,
+  FactStore,
   JsonObject,
   JsonValue,
   JsonSchema,
@@ -64,6 +65,50 @@ function resourceSnapshots(
       ];
     }),
   );
+}
+
+function measurementFormats(
+  recipe: Recipe,
+  registry: Registry,
+): Record<string, string> {
+  const formats: Record<string, string> = {};
+  for (const { pluginId } of Object.values(recipe.bindings)) {
+    const format = registry.get(pluginId).measurementComparisonFormat;
+    if (format !== undefined) formats[pluginId] = format;
+  }
+  return formats;
+}
+
+export async function assertMeasurementCompatibility(
+  locked: JsonObject,
+  recipe: Recipe,
+  registry: Registry,
+  facts: FactStore,
+  experimentId: string,
+): Promise<void> {
+  const previous = object(locked.measurementFormats ?? {});
+  const current = measurementFormats(recipe, registry);
+  const changed = new Set(
+    Object.values(recipe.bindings)
+      .map((binding) => binding.pluginId)
+      .filter((id) => previous[id] !== current[id]),
+  );
+  if (!changed.size) return;
+  const measurements = facts.scan
+    ? facts.scan('measurements')
+    : await facts.list('measurements');
+  for await (const measurement of measurements) {
+    if (
+      measurement.experimentId !== experimentId ||
+      measurement.status !== 'succeeded'
+    )
+      continue;
+    const id = string(object(measurement.evaluator).pluginId);
+    if (changed.has(id))
+      throw new Error(
+        `Cannot resume: ${id} measurement comparison format changed. Use the original ARSI release or start a new experiment ID.`,
+      );
+  }
 }
 
 /** Lock definitions and owned resource copies before the first business side effect. */
@@ -237,6 +282,7 @@ export async function lockDefinition(
     policySourcePath: recipe.policy.sourcePath,
     plugins,
     bindingVersions,
+    measurementFormats: measurementFormats(recipe, registry),
     resources,
     resourceOrigins,
     ...evolution,

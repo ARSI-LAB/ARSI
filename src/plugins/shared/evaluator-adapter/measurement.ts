@@ -133,7 +133,8 @@ async function archiveAttemptFiles(
       throw error;
     }
     const saved = await optionalJson(join(directory, 'measurement.json'));
-    const key = plain(saved?.key);
+    if (!saved) return;
+    const key = plain(saved.key);
     if (
       key.taskId !== itemId ||
       key.attemptId !== attemptId ||

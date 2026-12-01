@@ -19,6 +19,8 @@ export interface OperationDefinition<
   id: string;
   description?: string;
   implementationDigest?: string;
+  /** Format of persisted measurements that this evaluator can reuse on resume. */
+  measurementComparisonFormat?: string;
   contract: PluginContract;
   configSchema: JsonSchema;
   create(config: C, context: RuntimeContext<C>): Promise<Operation<I, O>>;

@@ -82,6 +82,7 @@ export class Registry {
           'contract',
           'configSchema',
           'implementationDigest',
+          'measurementComparisonFormat',
           'create',
         ].includes(key),
     );

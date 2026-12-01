@@ -151,7 +151,7 @@ arsi show parameter-grid-first
 
 Validation does not check that the template is implemented, start a remote service,
 or prove that deployment settings are usable. Resume requires a compatible
-Policy shape. An unconfirmed remote lifecycle operation can execute again.
+Policy shape. An unfinished inference experiment with measurements from Evaluator 0.0.6 must resume with its original ARSI release. To use Evaluator 0.0.7, start a new experiment ID so the baseline is measured under the same comparison format as subsequent candidates. An unconfirmed remote lifecycle operation can execute again.
 
 ```sh
 arsi run examples/artifacts/inference/parameter-grid/recipe.yaml --id parameter-grid-first --resume

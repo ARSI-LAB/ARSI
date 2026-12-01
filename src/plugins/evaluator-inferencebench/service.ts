@@ -32,10 +32,11 @@ function rejectOwned(
   root: JsonObject,
   path: string,
   replacement: string,
+  displayPath = path,
 ): void {
   if (Object.hasOwn(root, path))
     throw new Error(
-      `${path} has moved to ${replacement}; migrate the recipe instead of relying on translation`,
+      `${displayPath} has moved to ${replacement}; migrate the recipe instead of relying on translation`,
     );
 }
 
@@ -167,12 +168,24 @@ export function prepareEvaluationConfig(
     );
   if (prepared.mode !== undefined && prepared.mode !== 'infer-engine')
     throw new Error('inferencebench requires mode: infer-engine');
-
-  const solver: JsonObject =
-    typeof benchmark.solver === 'string'
-      ? { name: benchmark.solver }
-      : plain(benchmark.solver);
-  const solverConfig = plain(solver.config);
+  rejectOwned(
+    benchmark,
+    'solver',
+    'the workload and target',
+    'benchmark.solver',
+  );
+  rejectOwned(
+    benchmark,
+    'scenario',
+    'the workload profile',
+    'benchmark.scenario',
+  );
+  rejectOwned(
+    benchmark,
+    'verifier',
+    'the workload profile',
+    'benchmark.verifier',
+  );
   const existingTarget = object(prepared.target ?? {}, 'target');
   const service = object(existingTarget.service ?? {}, 'target.service');
   for (const field of ['model', 'base_url', 'api_key']) {
@@ -198,18 +211,6 @@ export function prepareEvaluationConfig(
   rejectOwned(configSettings, 'workload', 'benchmark.workload');
   rejectOwned(configSettings, 'concurrency', 'benchmark.concurrency');
   rejectOwned(configSettings, 'profiling', 'benchmark.profiling');
-  rejectOwned(
-    solverConfig,
-    'remote',
-    'target.load.ssh and target.load.aisbench',
-  );
-  rejectOwned(solverConfig, 'tokenizerPath', 'target.load.tokenizer');
-  const legacyTelemetry = plain(solverConfig.telemetry);
-  rejectOwned(
-    legacyTelemetry,
-    'msprof',
-    'target.service.telemetry.ascend and benchmark.profiling.preset',
-  );
   rejectOwned(prepared, 'services', 'target.service');
   rejectOwned(prepared, 'environment', 'RSI-managed local execution');
   rejectOwned(prepared, 'deployment', 'RSI-managed local execution');

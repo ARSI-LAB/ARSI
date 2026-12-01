@@ -10,6 +10,12 @@ export type SdkDoctorOptions = Required<
 
 export type SdkDoctorRunner = (options: SdkDoctorOptions) => Promise<unknown>;
 
+export type SdkCheckDeferral = (check: {
+  name: string;
+  status: 'passed' | 'failed' | 'not-checked';
+  detail: string;
+}) => { status: 'not-checked'; detail: string } | undefined;
+
 export function sdkDoctor(options: DoctorOptions): Promise<DoctorReport> {
   return new Evaluator().doctor(options);
 }

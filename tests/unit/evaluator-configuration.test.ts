@@ -583,6 +583,27 @@ test('inferencebench rejects legacy evaluator configuration with migration paths
   }
 });
 
+test('inferencebench rejects benchmark-owned solver selection', async (t) => {
+  const directory = await temporaryDirectory(t);
+  await assert.rejects(
+    inferencebenchConfiguration(
+      {
+        benchmark: {
+          name: 'aisbench',
+          solver: { name: 'aisbench-ssh' },
+        },
+      },
+      {
+        model: 'candidate',
+        baseUrl: 'http://127.0.0.1:8000/v1',
+        credentialRef: 'CANDIDATE_KEY',
+      },
+      directory,
+    ),
+    /benchmark\.solver has moved to the workload and target; migrate the recipe/,
+  );
+});
+
 test('inferencebench passes the shared benchmark contract and native plugin config unchanged', async (t) => {
   const directory = await temporaryDirectory(t);
   const native = await inferencebenchConfiguration(

@@ -3,8 +3,28 @@ import { string } from '../../shared/json.js';
 import type { SdkEvaluatorConfig } from '../shared/evaluator-adapter/configuration.js';
 import { plain } from '../shared/evaluator-adapter/data.js';
 import { sdkDoctorRules } from '../shared/evaluator-adapter/doctor.js';
-import type { SdkDoctorRunner } from '../shared/evaluator-adapter/doctor-sdk.js';
+import type {
+  SdkCheckDeferral,
+  SdkDoctorRunner,
+} from '../shared/evaluator-adapter/doctor-sdk.js';
 import { prepareEvaluationConfig } from './service.js';
+
+const deferApplicationEndpointProbe: SdkCheckDeferral = (check) => {
+  if (
+    check.status !== 'failed' ||
+    check.name !== 'Load generator: model service and workload inputs' ||
+    !/(?:URLError|Connection refused|timed out|Network is unreachable|Temporary failure in name resolution|Name or service not known)/iu.test(
+      check.detail,
+    )
+  )
+    return undefined;
+  return {
+    status: 'not-checked',
+    detail:
+      'The Application starts and health-checks the model endpoint after doctor. ' +
+      `Endpoint reachability is deferred; workload toolchain checks remain active. Native detail: ${check.detail}`,
+  };
+};
 
 function prepareInferencebenchConfig(
   context: DoctorContext,
@@ -35,7 +55,12 @@ export function createInferencebenchDoctor(
   run?: SdkDoctorRunner,
 ): OperationDoctor {
   return (context) => [
-    ...sdkDoctorRules(context, prepareInferencebenchConfig, run),
+    ...sdkDoctorRules(
+      context,
+      prepareInferencebenchConfig,
+      run,
+      deferApplicationEndpointProbe,
+    ),
     {
       id: 'inference-endpoint',
       reason:

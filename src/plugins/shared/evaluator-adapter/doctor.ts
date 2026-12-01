@@ -12,6 +12,7 @@ import {
 } from './configuration.js';
 import {
   sdkDoctor,
+  type SdkCheckDeferral,
   type SdkDoctorOptions,
   type SdkDoctorRunner,
 } from './doctor-sdk.js';
@@ -23,6 +24,7 @@ export function sdkDoctorRules(
     env: NodeJS.ProcessEnv,
   ) => SdkEvaluatorConfig | Promise<SdkEvaluatorConfig>,
   run: SdkDoctorRunner = sdkDoctor,
+  defer?: SdkCheckDeferral,
 ): DoctorRule[] {
   let options: SdkDoctorOptions;
   let report: SdkReport;
@@ -46,7 +48,16 @@ export function sdkDoctorRules(
 
   async function isSdkReady(signal: AbortSignal): Promise<boolean> {
     // The SDK owns the complete diagnostic workflow and its per-probe limits.
-    report = parseSdkDoctorReport(await run({ ...options, signal }));
+    const native = parseSdkDoctorReport(await run({ ...options, signal }));
+    report = defer
+      ? {
+          ...native,
+          checks: native.checks.map((check) => {
+            const deferred = defer(check);
+            return deferred ? { ...check, ...deferred } : check;
+          }),
+        }
+      : native;
     signal.throwIfAborted();
     return !report.checks.some((check) => check.status === 'failed');
   }

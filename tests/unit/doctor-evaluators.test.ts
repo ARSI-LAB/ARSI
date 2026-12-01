@@ -453,6 +453,53 @@ test('inferencebench delegates SDK configuration while the future Application en
   );
 });
 
+test('inferencebench defers only the future Application endpoint probe', async (t) => {
+  const f = await fixture(t);
+  const data = f.recipe.toJSON();
+  data.application = {
+    plugin: 'application.inference',
+    config: {
+      target: { schema: resolve('examples/harness/dsh-harness2/target.yaml') },
+      baseline: { directory: f.directory },
+      start: { argv: [process.execPath] },
+      endpoint: { model: 'application-model' },
+    },
+  };
+  const recipe = await Recipe.fromJSON(data, f.registry, {
+    sourcePath: join(f.directory, 'recipe.json'),
+  });
+  const ctx = f.context(
+    {
+      benchmark: {
+        name: 'agentx',
+        workload: { type: 'time-window' },
+      },
+    },
+    'evaluator.inferencebench',
+    { recipe },
+  );
+  const { checks } = await createInferencebenchDoctor(async () => ({
+    checks: [
+      {
+        name: 'Load generator: model service and workload inputs',
+        status: 'failed',
+        detail:
+          'urllib.error.URLError: <urlopen error [Errno 111] Connection refused>',
+      },
+    ],
+    network: { status: 'passed', probes: [] },
+  }))(ctx);
+  const sdk = checks.find((check) => check.id === 'sdk-doctor');
+  assert.equal(sdk?.status, 'passed');
+  const deferred = object((object(sdk?.details).checks as unknown[])[0]);
+  assert.equal(deferred.status, 'not-checked');
+  assert.match(String(deferred.detail), /reachability is deferred/);
+  assert.equal(
+    checks.find((check) => check.id === 'sdk.coverage')?.status,
+    'unchecked',
+  );
+});
+
 test('inferencebench rejects service fields owned by its Application before SDK invocation', async (t) => {
   const f = await fixture(t);
   const data = f.recipe.toJSON();

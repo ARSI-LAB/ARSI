@@ -38,6 +38,8 @@ export const createMemoryAgent: OperationDefinition<
           evolutionTaskVariables(input.goal, evidence),
         ),
         evidence,
+        undefined,
+        true,
       );
       if (updated.changeRef === null)
         return {

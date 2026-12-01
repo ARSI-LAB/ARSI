@@ -74,7 +74,8 @@ test('an ordinary registered Agent gets recording and final Schema validation wi
   );
   assert.equal(runs, 1);
   const records = await readAgentRecords(f.context.directory, 0, 100, true);
-  assert.deepEqual(records.items, []);
+  assert.equal(records.items.length, 1);
+  assert.equal(records.items[0]?.event.type, 'output.rejected');
   assert.equal(records.recording, 'closed');
 });
 

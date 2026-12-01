@@ -214,11 +214,20 @@ for (const output of [undefined, null, [], 'text', { wrong: true }]) {
     assert.equal(launches, 1);
     const records = await readAgentRecords(f.context.directory, 0, 100, true);
     assert.equal(records.recording, 'closed');
-    assert.deepEqual(records.items.at(-1)?.event, {
-      type: 'run.finished',
-      status: 'completed',
-      nativeStatus: 'success',
-    });
+    assert.ok(
+      records.items.some(
+        (record) =>
+          record.event.type === 'run.finished' &&
+          record.event.status === 'completed' &&
+          record.event.nativeStatus === 'success',
+      ),
+    );
+    assert.equal(
+      records.items.at(-1)?.event.type,
+      output !== null && typeof output === 'object' && !Array.isArray(output)
+        ? 'output.rejected'
+        : 'run.finished',
+    );
   });
 }
 

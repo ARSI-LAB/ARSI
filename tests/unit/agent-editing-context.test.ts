@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RuntimeContext } from '../../src/contracts/index.js';
+import { AgentOutputError, RuntimeContext } from '../../src/contracts/index.js';
 import {
   agentConfigSchema,
   requestEdit,
@@ -185,4 +185,132 @@ test('the editor reads text resources and the current prompt for each request', 
     );
     assert.ok(string(response.reason).startsWith(instructions + '\n'));
   }
+});
+
+test('editor retries one schema-invalid result when recovery is enabled', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-editor-retry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prompt = join(root, 'prompt.md');
+  await writeFile(prompt, 'Return the edit contract.\n');
+  let calls = 0;
+  const context = new RuntimeContext().extend({
+    directory: root,
+    artifacts: new FileArtifacts(join(root, 'artifacts')),
+    readEvidence: async () => ({}),
+    invokeAgent: async (_binding, request) => {
+      calls += 1;
+      if (calls === 1)
+        throw new AgentOutputError(
+          "Agent output: data must have required property 'edits'",
+        );
+      assert.match(request.message, /Required top-level keys: edits, reason/u);
+      assert.match(
+        request.message,
+        /reason must not be placed inside an edit/u,
+      );
+      return {
+        edits: [{ path: 'note.md', content: 'recovered' }],
+        reason: 'Return the complete edit plan',
+      };
+    },
+  });
+
+  const response = await requestEdit(
+    { prompt },
+    { goal: 'Improve guidance' },
+    null,
+    context,
+    'Improve the supplied files.',
+    undefined,
+    undefined,
+    [],
+    true,
+  );
+
+  assert.equal(calls, 2);
+  assert.equal(response.reason, 'Return the complete edit plan');
+});
+
+test('editor retries prose output with an explicit JSON-only correction', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-editor-json-retry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prompt = join(root, 'prompt.md');
+  await writeFile(prompt, 'Return the edit contract.\n');
+  let calls = 0;
+  const context = new RuntimeContext().extend({
+    directory: root,
+    artifacts: new FileArtifacts(join(root, 'artifacts')),
+    readEvidence: async () => ({}),
+    invokeAgent: async (_binding, request) => {
+      calls += 1;
+      if (calls === 1)
+        throw new AgentOutputError(
+          'Agent final response must be a JSON object',
+          { cause: new SyntaxError('Unexpected token A in JSON') },
+        );
+      assert.match(
+        request.message,
+        /previous final response was not parseable as a JSON object/u,
+      );
+      assert.match(request.message, /Do not explain, summarize/u);
+      assert.match(
+        request.message,
+        /Use the shape \{"proposals":\[\{"reason":"\.\.\.","edits":/u,
+      );
+      return {
+        proposals: [
+          {
+            reason: 'Return a parseable proposal',
+            edits: [{ path: 'tuning.json', content: '{}' }],
+          },
+        ],
+      };
+    },
+  });
+
+  const response = await requestEdit(
+    { prompt },
+    { goal: 'Improve tuning' },
+    null,
+    context,
+    'Propose one tuning change.',
+    undefined,
+    {
+      type: 'object',
+      additionalProperties: false,
+      required: ['proposals'],
+      properties: {
+        proposals: {
+          type: 'array',
+          minItems: 1,
+          maxItems: 1,
+          items: {
+            type: 'object',
+            additionalProperties: false,
+            required: ['reason', 'edits'],
+            properties: {
+              reason: { type: 'string' },
+              edits: {
+                type: 'array',
+                items: {
+                  type: 'object',
+                  additionalProperties: false,
+                  required: ['path', 'content'],
+                  properties: {
+                    path: { type: 'string' },
+                    content: { type: 'string' },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    [],
+    true,
+  );
+
+  assert.equal(calls, 2);
+  assert.equal(response.proposals instanceof Array, true);
 });

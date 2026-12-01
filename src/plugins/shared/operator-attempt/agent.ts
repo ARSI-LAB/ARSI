@@ -4,7 +4,7 @@ import {
   type RuntimeContext,
 } from '../../../contracts/index.js';
 import { digest, object } from '../../../shared/json.js';
-import { AgentOutputError } from '../../../contracts/runtime/errors.js';
+import { isAgentOutputError } from '../../../contracts/runtime/errors.js';
 import { prepareAgentProject } from '../agent-editing/project.js';
 import {
   renderTaskMessage,
@@ -124,7 +124,7 @@ export async function requestOperatorAgent(
     });
   } catch (error) {
     context.signal.throwIfAborted();
-    if (error instanceof AgentOutputError)
+    if (isAgentOutputError(error))
       throw new OperatorModelOutputError(error.message, { cause: error });
     throw error;
   }

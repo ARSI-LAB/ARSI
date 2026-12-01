@@ -7,7 +7,7 @@ import type {
   JsonSchema,
   JsonValue,
 } from '../../../contracts/index.js';
-import { parseFileTree } from '../../../contracts/index.js';
+import { isAgentOutputError, parseFileTree } from '../../../contracts/index.js';
 import { inside } from '../../../runtime/storage/index.js';
 import { canonical, object, string, strings } from '../../../shared/json.js';
 import { prepareAgentProject, type AgentRole } from './project.js';
@@ -90,6 +90,7 @@ export async function requestEdit(
   readOnly?: ReadOnlyEditContext,
   outputSchema: JsonSchema = editOutputSchema,
   roles: readonly AgentRole[] = [],
+  retryInvalidOutput = false,
 ): Promise<JsonObject> {
   const files = await resourceFiles(ref, context);
   if (readOnly)
@@ -166,25 +167,100 @@ Read context/input.json for the target, edit constraints, observations and sourc
     outputSchema: object(outputSchema),
   };
   const agentRef = config.agentRef ?? 'agent.default';
-  const result = await context.invokeAgent(agentRef, request);
-  const plans = Array.isArray(result.proposals)
-    ? result.proposals.map((plan) => object(plan))
-    : [result];
-  for (const plan of plans) {
-    if (!Array.isArray(plan.edits)) continue;
-    for (const raw of plan.edits) {
-      const path = string(object(raw).path);
-      if (path === 'context' || path.startsWith('context/'))
-        throw new Error('Cannot modify read-only context');
-      if (
-        sources.length > 0 &&
-        (path === 'sources' || path.startsWith('sources/'))
-      )
-        throw new Error('Cannot modify read-only source context');
+  let currentMessage = message;
+  let retried = false;
+  for (;;) {
+    try {
+      const result = await context.invokeAgent(agentRef, {
+        ...request,
+        message: currentMessage,
+      });
+      const plans = Array.isArray(result.proposals)
+        ? result.proposals.map((plan) => object(plan))
+        : [result];
+      for (const plan of plans) {
+        if (!Array.isArray(plan.edits)) continue;
+        for (const raw of plan.edits) {
+          const path = string(object(raw).path);
+          if (path === 'context' || path.startsWith('context/'))
+            throw new Error('Cannot modify read-only context');
+          if (
+            sources.length > 0 &&
+            (path === 'sources' || path.startsWith('sources/'))
+          )
+            throw new Error('Cannot modify read-only source context');
+        }
+      }
+      return result;
+    } catch (error) {
+      context.signal?.throwIfAborted();
+      if (!retryInvalidOutput || retried || !isAgentOutputError(error))
+        throw error;
+      retried = true;
+      currentMessage = retryMessage(message, error, outputSchema);
     }
   }
-  return result;
 }
+
+function retryMessage(
+  message: string,
+  error: unknown,
+  schema: JsonSchema,
+): string {
+  const detail = errorDetail(error);
+  const nonJson = /Agent final response must be a JSON object/u.test(detail);
+  const correction = nonJson
+    ? 'Your previous final response was not parseable as a JSON object. Do not explain, summarize, use Markdown, or wrap the answer in a code fence. Start with "{" and end with "}".'
+    : 'Your previous final response failed output validation. Correct the reported structure without changing the requested work.';
+  return `${message}\n\n${correction}\nReturn exactly one JSON object matching outputSchema. Required top-level keys: ${requiredKeys(schema)}. ${editContractHint(schema)} Do not add a status, result, or other envelope unless the schema requires it. For edits, use unique normalized relative paths and satisfy every edit constraint.\nPrevious failure: ${detail}`;
+}
+
+function errorDetail(error: unknown): string {
+  const messages: string[] = [];
+  const seen = new Set<unknown>();
+  let current = error;
+  while (messages.join('; ').length < 1000) {
+    if (typeof current === 'string') {
+      messages.push(current);
+      break;
+    }
+    if (current === null || typeof current !== 'object' || seen.has(current))
+      break;
+    seen.add(current);
+    const candidate = current as { message?: unknown; cause?: unknown };
+    if (typeof candidate.message === 'string' && candidate.message)
+      messages.push(candidate.message);
+    current = candidate.cause;
+  }
+  const detail = messages.join('; cause: ').slice(0, 1000);
+  if (detail) return detail;
+  try {
+    return String(error).slice(0, 1000);
+  } catch {
+    return '(unprintable error)';
+  }
+}
+
+function requiredKeys(schema: JsonSchema): string {
+  if (
+    schema === false ||
+    schema === null ||
+    typeof schema !== 'object' ||
+    !Array.isArray(schema.required)
+  )
+    return '(as defined by outputSchema)';
+  return schema.required.map(String).join(', ') || '(none)';
+}
+
+function editContractHint(schema: JsonSchema): string {
+  const keys = requiredKeys(schema);
+  if (/\bproposals\b/u.test(keys))
+    return 'Use the shape {"proposals":[{"reason":"...","edits":[{"path":"...","content":"..."}]}]}; put reason and edits inside each proposal, never at the top level.';
+  if (/\bedits\b/u.test(keys))
+    return 'Use the shape {"edits":[{"path":"...","content":"..."}],"reason":"..."}; each edit contains path and content, and reason must not be placed inside an edit.';
+  return '';
+}
+
 /** Validate the complete plan before any file is changed. */
 export async function validateEdits(
   directory: string,
@@ -288,6 +364,7 @@ export async function editResource(
   message: string,
   readOnly?: ReadOnlyEditContext,
   roles?: readonly AgentRole[],
+  retryInvalidOutput = false,
 ): Promise<{
   resourceRef: string | null;
   changeRef: string | null;
@@ -302,6 +379,7 @@ export async function editResource(
     readOnly,
     editOutputSchema,
     roles,
+    retryInvalidOutput,
   );
   const workspace = await context.workspaces.create(ref ?? undefined);
   try {

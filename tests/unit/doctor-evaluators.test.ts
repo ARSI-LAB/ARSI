@@ -425,9 +425,16 @@ test('inferencebench delegates SDK configuration while the future Application en
   const recipe = await Recipe.fromJSON(data, f.registry, {
     sourcePath: join(f.directory, 'recipe.json'),
   });
-  const ctx = f.context({ benchmark: 'agentx' }, 'evaluator.inferencebench', {
-    recipe,
-  });
+  const ctx = f.context(
+    {
+      benchmark: {
+        name: 'agentx',
+        workload: { type: 'time-window' },
+      },
+    },
+    'evaluator.inferencebench',
+    { recipe },
+  );
   let calls = 0;
   const { checks } = await createInferencebenchDoctor(async (options) => {
     calls++;
@@ -468,7 +475,13 @@ test('inferencebench rejects service fields owned by its Application before SDK 
   ];
   for (const services of invalidServices) {
     const ctx = f.context(
-      { benchmark: 'agentx', services },
+      {
+        benchmark: {
+          name: 'agentx',
+          workload: { type: 'time-window' },
+        },
+        services,
+      },
       'evaluator.inferencebench',
       { recipe },
     );

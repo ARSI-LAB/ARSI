@@ -1,4 +1,4 @@
-import { measurementDirectory } from 'arsi-evaluator';
+import { measurementDirectory, readMetricsCategory } from 'arsi-evaluator';
 import type { SdkEvaluatorConfig } from './configuration.js';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join, relative, resolve, sep } from 'node:path';
@@ -12,6 +12,14 @@ import { object, string, strings } from '../../../shared/json.js';
 import { validate } from '../../../shared/schema.js';
 import { clone, plain, redact } from './data.js';
 import { itemDetailsSchema, provenanceSchema } from './schemas/index.js';
+
+export type ProfilingArchiveStats = {
+  status: 'complete' | 'partial';
+  fileCount: number;
+  sizeBytes: number;
+  elapsedMs: number;
+  reason: string | null;
+};
 export function nativeStatus(
   value: JsonValue | undefined,
   signal: AbortSignal,
@@ -72,7 +80,6 @@ function pointerPart(value: string): string {
 }
 
 function layeredAisbenchMetrics(
-  index: JsonObject,
   requests: JsonObject,
   snapshot: JsonObject,
 ): JsonObject {
@@ -154,7 +161,7 @@ function layeredAisbenchMetrics(
     };
   });
   return {
-    snapshotDigest: index.snapshotDigest,
+    snapshotDigest: snapshot.digest,
     metrics: {
       'aisbench-native-performance': { applicable: true, points },
     },
@@ -183,22 +190,17 @@ export async function readMetrics(
   const root = join(result.runDirectory, 'metrics');
   const index = await optionalJson(join(root, 'index.json'));
   if (!index) return null;
-  if (index.snapshotDigest !== snapshot.digest)
-    throw new Error('Native metrics index snapshotDigest mismatch');
-  const files = object(index.files, 'SDK metrics index files');
-  const entry = files['service/requests'];
-  if (entry === undefined || entry === null)
-    throw new Error('SDK metrics index has no service/requests metric');
-  const descriptor = object(entry, 'SDK service/requests metric descriptor');
-  const path = string(descriptor.path, 'SDK service/requests metric path');
-  const requests = await optionalJson(inside(root, path));
-  if (!requests)
-    throw new Error(
-      'SDK metrics index points to a missing service/requests file',
-    );
-  if (requests.snapshotDigest !== snapshot.digest)
-    throw new Error('Native service/requests snapshotDigest mismatch');
-  return layeredAisbenchMetrics(index, requests, snapshot);
+  const category = await readMetricsCategory(
+    result.runDirectory,
+    'service/requests',
+    String(snapshot.digest),
+  );
+  if (category.document === null)
+    throw new Error('SDK metrics index has no service/requests data');
+  return layeredAisbenchMetrics(
+    object(category.document, 'SDK service/requests metrics'),
+    snapshot,
+  );
 }
 export async function snapshotOf(
   result: JsonObject,
@@ -240,8 +242,12 @@ async function archiveAttemptFiles(
   itemId: string,
   attemptId: string,
   entries: JsonValue[],
-): Promise<boolean> {
-  if (typeof result.runDirectory !== 'string') return false;
+): Promise<{
+  verified: boolean;
+  profilingArchive: ProfilingArchiveStats | null;
+}> {
+  if (typeof result.runDirectory !== 'string')
+    return { verified: false, profilingArchive: null };
   const run = plain(plain(result.snapshot).run);
   if (run.resultLayout) {
     const concurrency = object(object(run.resultLayout).points)[itemId];
@@ -256,11 +262,11 @@ async function archiveAttemptFiles(
         throw new Error('Symbolic measurement directory rejected');
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-        return false;
+        return { verified: false, profilingArchive: null };
       throw error;
     }
     const saved = await optionalJson(join(directory, 'measurement.json'));
-    if (!saved) return false;
+    if (!saved) return { verified: false, profilingArchive: null };
     const key = plain(saved.key);
     if (
       key.taskId !== itemId ||
@@ -268,7 +274,7 @@ async function archiveAttemptFiles(
       key.runId !== run.runId
     )
       throw new Error('SDK measurement identity mismatch');
-    await captureAttemptDirectories(
+    const profilingArchive = await captureAttemptDirectories(
       services,
       directory,
       itemId,
@@ -276,7 +282,7 @@ async function archiveAttemptFiles(
       entries,
       true,
     );
-    return true;
+    return { verified: true, profilingArchive };
   }
   const tasks = join(result.runDirectory, 'tasks');
   let taskDirs: string[];
@@ -289,7 +295,7 @@ async function archiveAttemptFiles(
       'code' in error &&
       error.code === 'ENOENT'
     )
-      return false;
+      return { verified: false, profilingArchive: null };
     throw error;
   }
   for (const task of taskDirs) {
@@ -329,7 +335,7 @@ async function archiveAttemptFiles(
       );
     }
   }
-  return false;
+  return { verified: false, profilingArchive: null };
 }
 async function captureAttemptDirectories(
   services: RuntimeContext,
@@ -338,7 +344,8 @@ async function captureAttemptDirectories(
   attemptId: string,
   entries: JsonValue[],
   point: boolean,
-): Promise<void> {
+): Promise<ProfilingArchiveStats | null> {
+  let profilingArchive: ProfilingArchiveStats | null = null;
   for (const [sub, kind, access] of [
     ['agent', 'trajectory', 'execution'],
     ['artifacts', 'delivery', 'delivery'],
@@ -356,6 +363,87 @@ async function captureAttemptDirectories(
       if (stat.isSymbolicLink())
         throw new Error('Symbolic evidence directory rejected');
       if (!stat.isDirectory()) continue;
+      if (sub === 'profiling') {
+        const started = Date.now();
+        try {
+          const scan = await scanDirectory(target);
+          profilingArchive = {
+            status: scan.status,
+            fileCount: scan.fileCount,
+            sizeBytes: scan.sizeBytes,
+            elapsedMs: scan.elapsedMs,
+            reason: scan.reason,
+          };
+          if (scan.status === 'partial') {
+            const artifactRef = await services.artifacts.putJson({
+              schemaVersion: 'rsi.profiling-archive-manifest/v1',
+              files: scan.files,
+              fileCount: scan.fileCount,
+              sizeBytes: scan.sizeBytes,
+              elapsedMs: scan.elapsedMs,
+              reason: scan.reason,
+            });
+            entries.push({
+              id: `${itemId}/${attemptId}/${sub}`,
+              kind,
+              artifactRef,
+              mediaType: 'application/json',
+              sizeBytes: scan.sizeBytes,
+              itemId,
+              attemptId,
+              access,
+              integrity: 'partial',
+            });
+            continue;
+          }
+          const artifactRef = await services.artifacts.capture(target);
+          entries.push({
+            id: `${itemId}/${attemptId}/${sub}`,
+            kind,
+            artifactRef,
+            mediaType: 'application/vnd.rsi.file-tree+json',
+            sizeBytes: scan.sizeBytes,
+            itemId,
+            attemptId,
+            access,
+            integrity: 'complete',
+          });
+        } catch (error) {
+          const reason = `Profiling evidence capture failed: ${
+            error instanceof Error ? error.message : String(error)
+          }`;
+          profilingArchive = {
+            status: 'partial',
+            fileCount: 0,
+            sizeBytes: 0,
+            elapsedMs: Date.now() - started,
+            reason,
+          };
+          try {
+            const artifactRef = await services.artifacts.putJson({
+              schemaVersion: 'rsi.profiling-archive-manifest/v1',
+              fileCount: 0,
+              sizeBytes: 0,
+              elapsedMs: profilingArchive.elapsedMs,
+              reason,
+            });
+            entries.push({
+              id: `${itemId}/${attemptId}/${sub}`,
+              kind,
+              artifactRef,
+              mediaType: 'application/json',
+              sizeBytes: 0,
+              itemId,
+              attemptId,
+              access,
+              integrity: 'partial',
+            });
+          } catch {
+            // Profiling evidence is advisory; failure must not reject performance.
+          }
+        }
+        continue;
+      }
       const artifactRef = await services.artifacts.capture(target);
       entries.push({
         id: `${itemId}/${attemptId}/${sub}`,
@@ -379,6 +467,75 @@ async function captureAttemptDirectories(
       throw error;
     }
   }
+  return profilingArchive;
+}
+
+const PROFILING_ARCHIVE_LIMITS = {
+  maxFiles: 4096,
+  maxBytes: 256 * 1024 * 1024,
+  maxElapsedMs: 30 * 60 * 1000,
+  sampleFiles: 128,
+} as const;
+
+async function scanDirectory(root: string): Promise<{
+  status: 'complete' | 'partial';
+  files: string[];
+  fileCount: number;
+  sizeBytes: number;
+  elapsedMs: number;
+  reason: string | null;
+}> {
+  const started = Date.now();
+  let fileCount = 0;
+  let sizeBytes = 0;
+  const files: string[] = [];
+  const pending = [root];
+  while (pending.length) {
+    const directory = pending.pop()!;
+    for (const name of await readdir(directory)) {
+      const path = join(directory, name);
+      const stat = await lstat(path);
+      if (stat.isSymbolicLink())
+        throw new Error('Symbolic profiling evidence rejected');
+      if (stat.isDirectory()) {
+        pending.push(path);
+        continue;
+      }
+      if (!stat.isFile()) continue;
+      fileCount++;
+      sizeBytes += stat.size;
+      const relativePath = relative(root, path).replaceAll(sep, '/');
+      if (files.length < PROFILING_ARCHIVE_LIMITS.sampleFiles)
+        files.push(relativePath);
+      const elapsedMs = Date.now() - started;
+      if (
+        fileCount > PROFILING_ARCHIVE_LIMITS.maxFiles ||
+        sizeBytes > PROFILING_ARCHIVE_LIMITS.maxBytes ||
+        elapsedMs > PROFILING_ARCHIVE_LIMITS.maxElapsedMs
+      )
+        return {
+          status: 'partial',
+          files,
+          fileCount,
+          sizeBytes,
+          elapsedMs,
+          reason:
+            fileCount > PROFILING_ARCHIVE_LIMITS.maxFiles
+              ? `profiling archive exceeds ${PROFILING_ARCHIVE_LIMITS.maxFiles} files`
+              : sizeBytes > PROFILING_ARCHIVE_LIMITS.maxBytes
+                ? `profiling archive exceeds ${PROFILING_ARCHIVE_LIMITS.maxBytes} bytes`
+                : `profiling archive scan exceeds ${PROFILING_ARCHIVE_LIMITS.maxElapsedMs} ms`,
+        };
+    }
+  }
+  return {
+    status: 'complete',
+    files,
+    fileCount,
+    sizeBytes,
+    elapsedMs: Date.now() - started,
+    reason: null,
+  };
 }
 export function evaluationStatus(
   value: unknown,
@@ -447,8 +604,13 @@ export async function archiveItemExecution(
   attemptId: string | null,
   solve: JsonObject | null,
   task: JsonObject | null,
-): Promise<{ entries: JsonValue[]; pointManifestVerified: boolean }> {
+): Promise<{
+  entries: JsonValue[];
+  pointManifestVerified: boolean;
+  profilingArchive: ProfilingArchiveStats | null;
+}> {
   const entries: JsonValue[] = [];
+  let profilingArchive: ProfilingArchiveStats | null = null;
   if (task) {
     const prompt = string(task.prompt, 'SDK task.prompt');
     if (!prompt.trim())
@@ -483,10 +645,13 @@ export async function archiveItemExecution(
       integrity: 'complete',
     });
   }
-  const pointManifestVerified =
-    attemptId !== null &&
-    (await archiveAttemptFiles(context, result, id, attemptId, entries));
-  return { entries, pointManifestVerified };
+  const archived =
+    attemptId === null
+      ? { verified: false, profilingArchive: null }
+      : await archiveAttemptFiles(context, result, id, attemptId, entries);
+  const pointManifestVerified = archived.verified;
+  profilingArchive = archived.profilingArchive;
+  return { entries, pointManifestVerified, profilingArchive };
 }
 
 export async function archiveProvenance(

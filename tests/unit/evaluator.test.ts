@@ -29,6 +29,7 @@ import {
   type OperationDefinition,
 } from '../../src/contracts/index.js';
 type EvaluatorKind = 'agentbench' | 'inferencebench';
+const SNAPSHOT_DIGEST = 'a'.repeat(64);
 function evaluatorWithRunner(
   kind: EvaluatorKind,
   runner: EvaluatorRunner,
@@ -119,7 +120,7 @@ function harness(directory: string): {
 }
 function snapshot(kind = 'quality'): JsonObject {
   return {
-    digest: 'snapshot',
+    digest: SNAPSHOT_DIGEST,
     run: {
       runId: 'native',
       evaluationKind: kind,
@@ -597,7 +598,7 @@ test('agentbench injects native path/taskIds while preserving solver config, sto
       await writeFile(
         join(runDir, 'metrics.json'),
         JSON.stringify({
-          snapshotDigest: 'snapshot',
+          snapshotDigest: SNAPSHOT_DIGEST,
           revision: 1,
           metrics: {
             'success-rate': {
@@ -816,15 +817,6 @@ test('AISBench publishes selector metrics only for the complete requested concur
     JSON.stringify({ key: record.key }),
   );
   await writeFile(join(pointDir, 'performance', 'sample.json'), '{}');
-  const group: JsonObject = {
-    dataset: 'synthetic-text',
-    status: 'measured',
-    concurrency: 16,
-    totals: {
-      output_throughput: { total: '4096' },
-      'TPOT SLO_P90': { total: '17.5' },
-    },
-  };
   record.steps = [
     {
       name: 'performance',
@@ -832,12 +824,54 @@ test('AISBench publishes selector metrics only for the complete requested concur
         observations: {
           kind: 'aisbench-native',
           phase: 'performance',
-          groups: [group],
+          groups: [{ status: 'measured', concurrency: 16 }],
         },
       },
     },
     { name: 'profiling', solve: {} },
   ];
+  const layeredDirectory = join(directory, 'metrics');
+  const writeLayeredMetrics = async (snapshotDigest = snap.digest) => {
+    await mkdir(layeredDirectory, { recursive: true });
+    await writeFile(
+      join(layeredDirectory, 'index.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        snapshotDigest: snap.digest,
+        files: { 'service/requests': { path: 'service/requests.json' } },
+      }),
+    );
+    await mkdir(join(layeredDirectory, 'service'), { recursive: true });
+    await writeFile(
+      join(layeredDirectory, 'service/requests.json'),
+      JSON.stringify({
+        schemaVersion: 1,
+        snapshotDigest,
+        points: [
+          {
+            concurrency: 16,
+            status: 'measured',
+            performance: {
+              values: {
+                groups: [
+                  {
+                    status: 'measured',
+                    dataset: 'synthetic-text',
+                    model: execution.model,
+                    totals: {
+                      output_throughput: { total: '5000' },
+                      'TPOT SLO_P90': { total: '12.3' },
+                    },
+                  },
+                ],
+              },
+            },
+          },
+        ],
+      }),
+    );
+  };
+  await writeLayeredMetrics();
   const measurePoint = () =>
     normalizeInferencebench(
       native,
@@ -852,86 +886,22 @@ test('AISBench publishes selector metrics only for the complete requested concur
   assert.equal(
     object(object(object(nativeMeasurement.metrics).outputThroughput).value)
       .value,
-    4096,
-  );
-  assert.equal(
-    object(object(object(nativeMeasurement.metrics).tpotP90).value).value,
-    17.5,
-  );
-  assert.equal(typeof nativeMeasurement.comparisonKey, 'string');
-  const layeredDirectory = join(directory, 'metrics');
-  await mkdir(layeredDirectory);
-  await writeFile(
-    join(layeredDirectory, 'index.json'),
-    JSON.stringify({
-      snapshotDigest: snap.digest,
-      files: { 'service/requests': { path: 'requests.json' } },
-    }),
-  );
-  await writeFile(
-    join(layeredDirectory, 'requests.json'),
-    JSON.stringify({
-      snapshotDigest: snap.digest,
-      points: [
-        {
-          concurrency: 16,
-          status: 'measured',
-          performance: {
-            values: {
-              groups: [
-                {
-                  status: 'measured',
-                  dataset: 'synthetic-text',
-                  model: execution.model,
-                  totals: {
-                    output_throughput: { total: '5000' },
-                    'TPOT SLO_P90': { total: '12.3' },
-                  },
-                },
-              ],
-            },
-          },
-        },
-      ],
-    }),
-  );
-  await measurePoint();
-  const layered = measurements.at(-1)!;
-  assert.equal(layered.coverage, 'complete');
-  assert.equal(
-    object(object(object(layered.metrics).outputThroughput).value).value,
     5000,
   );
   assert.equal(
-    object(object(object(layered.metrics).tpotP90).value).value,
+    object(object(object(nativeMeasurement.metrics).tpotP90).value).value,
     12.3,
   );
-  await rm(layeredDirectory, { recursive: true, force: true });
+  assert.equal(typeof nativeMeasurement.comparisonKey, 'string');
   process.env.RSI_FIXTURE_AISBENCH_HOST = 'loadgen-b';
   await measurePoint();
   assert.notEqual(
     measurements.at(-1)!.comparisonKey,
     nativeMeasurement.comparisonKey,
   );
-  for (const reported of [8, undefined]) {
-    if (reported === undefined) delete group.concurrency;
-    else group.concurrency = reported;
-    await measurePoint();
-    const incomplete = measurements.at(-1)!;
-    assert.equal(incomplete.coverage, 'partial');
-    assert.equal(incomplete.comparisonKey, null);
-    assert.deepEqual(incomplete.metrics, {});
-    const items = object(stored.get(string(incomplete.itemsRef))).items;
-    assert.ok(Array.isArray(items));
-    assert.equal(object(items[0]).comparisonKey, null);
-    assert.deepEqual(object(items[0]).metrics, {});
-  }
-  group.concurrency = 16;
-  group.status = 'partial';
-  await measurePoint();
-  assert.equal(measurements.at(-1)!.coverage, 'partial');
-  assert.deepEqual(measurements.at(-1)!.metrics, {});
-  group.status = 'measured';
+  await writeLayeredMetrics('foreign-snapshot');
+  await assert.rejects(measurePoint(), /snapshotDigest mismatch/);
+  await writeLayeredMetrics();
   await rm(join(pointDir, 'measurement.json'));
   await measurePoint();
   const unverified = measurements.at(-1)!;
@@ -959,6 +929,7 @@ test('AgentX preserves point distributions and official comparability, without a
         baseUrl: 'http://127.0.0.1:12345/v1',
         model: 'served-model',
         credentialRef: 'MODEL_API_KEY',
+        resources: { verified: true, devices: ['npu:0'] },
       });
     let native: JsonObject = {};
     const snap = snapshot('performance');
@@ -1046,7 +1017,27 @@ test('AgentX preserves point distributions and official comparability, without a
       const pointDir = join(directory, string(key.taskId).split('-').at(-1)!);
       for (const phase of ['performance', 'profiling']) {
         await mkdir(join(pointDir, phase), { recursive: true });
-        await writeFile(join(pointDir, phase, 'result.json'), '{}');
+        await writeFile(
+          join(pointDir, phase, 'result.json'),
+          JSON.stringify(
+            phase === 'profiling'
+              ? {
+                  workload: { durationSeconds: 600 },
+                  deviceProfile: {
+                    backend: 'msprof',
+                    preset: 'compute',
+                    devices: [0, 1],
+                    aggregate: { mac_fp16_ratio_mean: 0.7 },
+                    availability: { npu: 'available' },
+                  },
+                  msprofAttempt: {
+                    requestedDevices: [0, 1],
+                    status: 'success',
+                  },
+                }
+              : {},
+          ),
+        );
       }
       await writeFile(
         join(pointDir, 'measurement.json'),
@@ -1068,10 +1059,13 @@ test('AgentX preserves point distributions and official comparability, without a
     });
     const op = await def.create(
       {
+        target: { service: { devices: [0, 1] } },
         benchmark: {
           name: 'agentx',
           workload: { type: 'replay', traces: 16, durationSeconds: 600 },
           concurrency: [1, 4],
+          collect: 'all',
+          profiling: { preset: 'compute' },
         },
       },
       services,
@@ -1085,6 +1079,20 @@ test('AgentX preserves point distributions and official comparability, without a
       'http://127.0.0.1:12345/v1',
     );
     assert.deepEqual(measurements[0].metrics, {});
+    assert.equal(measurements[0].comparisonKey, null);
+    const profilingEvidence = (
+      measurements[0].extensions as JsonObject[]
+    ).filter((extension) => extension.schemaId === 'measurement.profiling/v1');
+    assert.equal(profilingEvidence.length, 2);
+    for (const extension of profilingEvidence) {
+      const value = object(stored.get(string(extension.artifactRef)));
+      assert.equal(value.backend, 'msprof');
+      assert.equal(value.preset, 'compute');
+      assert.deepEqual(value.requestedDevices, [0, 1]);
+      assert.deepEqual(value.resolvedDevices, [0, 1]);
+      assert.deepEqual(value.availability, { npu: 'available' });
+      assert.equal(typeof value.artifactRef, 'string');
+    }
     // Exercise the current adapter output through the same query/client/chart path as the UI.
     const queries = new ObservationQueries(
       {
@@ -1182,6 +1190,177 @@ test('AgentX preserves point distributions and official comparability, without a
   }
 });
 
+test('AgentX collect-all promotes one performance point and keeps missing profiling advisory', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'rsi-agentx-collect-all-'));
+  try {
+    const { services, measurements, stored } = harness(directory);
+    services.withInstance = async (_c, _p, use) =>
+      use({
+        kind: 'inference-endpoint',
+        baseUrl: 'http://127.0.0.1:12345/v1',
+        model: 'served-model',
+        credentialRef: 'MODEL_API_KEY',
+        resources: { verified: true, devices: ['npu:0'] },
+      });
+    const taskId = 'agentx-256k-replay-c1';
+    const snap = snapshot('performance');
+    Object.assign(object(snap.run), {
+      taskIds: [taskId],
+      resultLayout: {
+        kind: 'inference-engine',
+        version: 2,
+        points: { [taskId]: 1 },
+      },
+    });
+    snap.records = [
+      {
+        key: { runId: 'native', taskId, attemptId: 'a1' },
+        executionStatus: 'completed',
+        scoreStatus: 'not-applicable',
+        cleanupStatus: 'cleaned',
+        steps: [
+          {
+            name: 'performance',
+            solve: {
+              observations: {
+                schemaVersion: 1,
+                kind: 'agentx',
+                harnessVersion: '1.0.7',
+                upstreamInvalidReasons: [],
+                workload: {
+                  schemaVersion: 1,
+                  kind: 'agentx',
+                  variant: '256k',
+                  mode: 'replay',
+                  concurrency: 1,
+                  durationSeconds: 600,
+                  seed: 42,
+                  dataset: 'fixture',
+                  loader: 'fixture',
+                  revision: 'rev',
+                  sha256: 'trace',
+                  tracePath: 'input/traces.jsonl',
+                  traceCount: 16,
+                },
+                lexicon: {
+                  source: 'fixture',
+                  revision: '1',
+                  digest: 'lex',
+                },
+                profiling: {
+                  outputThroughput: {
+                    unit: 'tokens/sec',
+                    mean: 700,
+                    p50: null,
+                    p95: null,
+                    p99: null,
+                    count: null,
+                  },
+                },
+                warmup: {},
+                comparable: false,
+                incomparableReasons: ['full_trace_replay'],
+                upstreamSubmissionValid: null,
+              },
+            },
+          },
+          {
+            name: 'profiling',
+            solve: {
+              observations: {
+                kind: 'agentx',
+                artifactDirectory: 'profiling',
+              },
+            },
+          },
+        ],
+        verdict: { passed: null, details: {} },
+        errors: [],
+        collection: { trajectory: 'not-produced', artifacts: 'not-produced' },
+      },
+    ];
+    const point = join(directory, 'c1');
+    for (const phase of ['performance', 'profiling']) {
+      await mkdir(join(point, phase), { recursive: true });
+      await writeFile(join(point, phase, 'result.json'), '{}\n');
+    }
+    await writeFile(
+      join(point, 'measurement.json'),
+      JSON.stringify({ key: object(snap.records[0]).key }),
+    );
+    const operation = await createInferencebench(
+      {
+        hardware: 'npu',
+        target: { service: { devices: [0] } },
+        benchmark: {
+          name: 'agentx',
+          workload: { type: 'replay', traces: 16, durationSeconds: 600 },
+          concurrency: [1],
+          collect: 'all',
+          profiling: { preset: 'compute' },
+        },
+      },
+      services,
+      async () => ({
+        kind: 'local',
+        exitCode: 0,
+        runId: 'native',
+        runDirectory: directory,
+        reportPath: null,
+        snapshot: snap,
+      }),
+    );
+    await operation.execute(
+      { candidateRef: 'candidate:a' },
+      context(directory).extend(services),
+    );
+    const measurement = measurements[0]!;
+    assert.equal(typeof measurement.comparisonKey, 'string');
+    assert.equal(
+      object(object(object(measurement.metrics).outputThroughput).value).mean,
+      700,
+    );
+    const profiling = (measurement.extensions as JsonObject[]).find(
+      (extension) => extension.schemaId === 'measurement.profiling/v1',
+    );
+    assert.ok(profiling);
+    const evidence = object(stored.get(string(profiling.artifactRef)));
+    assert.equal(object(evidence.archive).status, 'complete');
+    assert.deepEqual(object(evidence.availability), {
+      status: 'missing',
+      reason: 'Evaluator did not emit a profiling summary',
+    });
+    assert.equal(measurement.status, 'succeeded');
+
+    await writeFile(
+      join(point, 'profiling', 'result.json'),
+      JSON.stringify({
+        workload: 'invalid',
+        deviceProfile: { aggregate: [] },
+      }),
+    );
+    await operation.execute(
+      { candidateRef: 'candidate:a' },
+      context(directory).extend(services),
+    );
+    const malformed = measurements.at(-1)!;
+    assert.equal(malformed.status, 'succeeded');
+    assert.equal(typeof malformed.comparisonKey, 'string');
+    const malformedProfiling = (malformed.extensions as JsonObject[]).find(
+      (extension) => extension.schemaId === 'measurement.profiling/v1',
+    );
+    assert.ok(malformedProfiling);
+    const malformedEvidence = object(
+      stored.get(string(malformedProfiling.artifactRef)),
+    );
+    assert.equal(object(malformedEvidence.availability).status, 'partial');
+    assert.deepEqual(malformedEvidence.window, {});
+    assert.deepEqual(malformedEvidence.aggregate, {});
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 for (const kind of ['agentbench', 'inferencebench'] as const) {
   for (const outcome of [
     'partial-error',
@@ -1270,7 +1449,12 @@ for (const kind of ['agentbench', 'inferencebench'] as const) {
                   default: { model: 'fixture', base_url: 'http://model' },
                 },
               }
-            : { benchmark: 'agentx' },
+            : {
+                benchmark: {
+                  name: 'agentx',
+                  workload: { type: 'time-window' },
+                },
+              },
           services,
         );
         const evaluation = op.execute(
@@ -1332,7 +1516,12 @@ for (const kind of ['agentbench', 'inferencebench'] as const) {
                 default: { model: 'fixture', base_url: 'http://model' },
               },
             }
-          : { benchmark: 'agentx' },
+          : {
+              benchmark: {
+                name: 'agentx',
+                workload: { type: 'time-window' },
+              },
+            },
         services,
       );
       const call = context(directory).extend(services);
@@ -1371,7 +1560,7 @@ test('inferencebench rejects malformed native metrics before storing artifacts o
       const { services, stored, measurements } = harness(directory);
       await writeFile(
         join(directory, 'metrics.json'),
-        JSON.stringify({ snapshotDigest: 'snapshot', metrics }),
+        JSON.stringify({ snapshotDigest: SNAPSHOT_DIGEST, metrics }),
       );
       await assert.rejects(
         normalizeInferencebench(
@@ -1419,7 +1608,12 @@ test('inferencebench records cleaned startup rejection once without invoking the
       );
     };
     const evaluator = await createInferencebench(
-      { benchmark: 'agentx' },
+      {
+        benchmark: {
+          name: 'agentx',
+          workload: { type: 'time-window' },
+        },
+      },
       services,
       async () => {
         throw Error('SDK must not run');
@@ -1494,7 +1688,15 @@ test('InferenceBench sample IDs execute two measurements in one parent call', as
     {
       plugins: [evaluator],
       bindings: {
-        benchmark: { plugin: evaluator.id, config: { benchmark: 'agentx' } },
+        benchmark: {
+          plugin: evaluator.id,
+          config: {
+            benchmark: {
+              name: 'agentx',
+              workload: { type: 'time-window' },
+            },
+          },
+        },
       },
     },
   );

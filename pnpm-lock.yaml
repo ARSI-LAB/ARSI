@@ -198,8 +198,8 @@ importers:
         specifier: 8.20.0
         version: 8.20.0
       arsi-evaluator:
-        specifier: git+https://github.com/ARSI-LAB/ARSI-Evaluator.git#0.0.7
-        version: https://codeload.github.com/ARSI-LAB/ARSI-Evaluator/tar.gz/59153a6eeeb0c1c3e2bfa16d43a4f859b361efd2(@aws-sdk/credential-provider-node@3.972.86)(@deepseek-ai/cordis-plugin-include@1.0.7)(@deepseek-ai/cordis-plugin-loader@1.0.3)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(ws@8.22.0)(zod@4.6.7)
+        specifier: git+https://github.com/future-millionaire-wang/ARSI-Evaluator.git#ccb78c5bbf0b0f5ae843f61fa84bfd7fd63bcd51
+        version: https://codeload.github.com/future-millionaire-wang/ARSI-Evaluator/tar.gz/ccb78c5bbf0b0f5ae843f61fa84bfd7fd63bcd51(@aws-sdk/credential-provider-node@3.972.86)(@deepseek-ai/cordis-plugin-include@1.0.7)(@deepseek-ai/cordis-plugin-loader@1.0.3)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(ws@8.22.0)(zod@4.6.7)
       boxen:
         specifier: 9.0.0
         version: 9.0.0
@@ -1594,8 +1594,8 @@ packages:
     resolution: {integrity: sha512-BNoCY6SXXPQ7gF2opIP4GBE+Xw7U+pHMYKuzjgCN3GwiaIR09UUeKfheyIry77QtrCBlC0KK0q5/TER/tYh3PQ==}
     engines: {node: '>= 0.4'}
 
-  arsi-evaluator@https://codeload.github.com/ARSI-LAB/ARSI-Evaluator/tar.gz/59153a6eeeb0c1c3e2bfa16d43a4f859b361efd2:
-    resolution: {gitHosted: true, integrity: sha512-UwNdxYU50oSHDCffZ229Neo6ZIyjCOC4TNHu/D8XALmfOfdH9Ysq68lAsRJ0O5QEjiDYugqdc2jsWd63Zsz/Qw==, tarball: https://codeload.github.com/ARSI-LAB/ARSI-Evaluator/tar.gz/59153a6eeeb0c1c3e2bfa16d43a4f859b361efd2}
+  arsi-evaluator@https://codeload.github.com/future-millionaire-wang/ARSI-Evaluator/tar.gz/ccb78c5bbf0b0f5ae843f61fa84bfd7fd63bcd51:
+    resolution: {gitHosted: true, integrity: sha512-LawZyGTc1pDan+lIADB4S2/ZYWYhC6cttDDDmbdlHcSF7tMAT1If09IEuZV0Xrqo6XG44JjsxwyG3tpu2wwHnA==, tarball: https://codeload.github.com/future-millionaire-wang/ARSI-Evaluator/tar.gz/ccb78c5bbf0b0f5ae843f61fa84bfd7fd63bcd51}
     version: 0.1.0
     engines: {node: '>=24.19.0'}
     hasBin: true
@@ -5172,7 +5172,7 @@ snapshots:
       get-intrinsic: 1.3.0
       is-array-buffer: 3.0.5
 
-  arsi-evaluator@https://codeload.github.com/ARSI-LAB/ARSI-Evaluator/tar.gz/59153a6eeeb0c1c3e2bfa16d43a4f859b361efd2(@aws-sdk/credential-provider-node@3.972.86)(@deepseek-ai/cordis-plugin-include@1.0.7)(@deepseek-ai/cordis-plugin-loader@1.0.3)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(ws@8.22.0)(zod@4.6.7):
+  arsi-evaluator@https://codeload.github.com/future-millionaire-wang/ARSI-Evaluator/tar.gz/ccb78c5bbf0b0f5ae843f61fa84bfd7fd63bcd51(@aws-sdk/credential-provider-node@3.972.86)(@deepseek-ai/cordis-plugin-include@1.0.7)(@deepseek-ai/cordis-plugin-loader@1.0.3)(@smithy/signature-v4@5.7.4)(supports-color@7.2.0)(ws@8.22.0)(zod@4.6.7):
     dependencies:
       '@deepseek-ai/cordis': 4.0.2(@deepseek-ai/cordis-plugin-include@1.0.7)(@deepseek-ai/cordis-plugin-loader@1.0.3)
       '@earendil-works/chord': 1.1.0

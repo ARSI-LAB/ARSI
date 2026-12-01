@@ -1,4 +1,7 @@
 import type { SdkEvaluatorConfig } from '../shared/evaluator-adapter/configuration.js';
+import { measurementDirectory } from 'arsi-evaluator';
+import { lstat, readFile } from 'node:fs/promises';
+import { join, relative, resolve, sep } from 'node:path';
 import type {
   RuntimeContext,
   JsonObject,
@@ -26,14 +29,241 @@ import {
   archiveItemDetails,
   archiveItemExecution,
   archiveProvenance,
+  type ProfilingArchiveStats,
 } from '../shared/evaluator-adapter/measurement.js';
 import {
   agentxWorkloadSchema,
   conditionsSchema,
 } from '../shared/evaluator-adapter/schemas/index.js';
 import { conditions, environmentSummary } from './conditions.js';
-import { agentxMetrics, performancePoint, syntheticPoint } from './metrics.js';
+import { agentxMetrics, performancePoint } from './metrics.js';
 import { inferenceProfileSchema } from './measurement-schema.js';
+import { profilingEvidenceSchema } from './measurement-schema.js';
+
+function observationForStep(
+  record: JsonObject | null,
+  name: 'performance' | 'profiling',
+): JsonObject | null {
+  if (!Array.isArray(record?.steps)) return null;
+  const step = record.steps
+    .map((value) => object(value))
+    .find((value) => value.name === name);
+  const solve = nullableObject(step?.solve);
+  return solve ? nullableObject(solve.observations) : null;
+}
+
+function inside(root: string, path: string): string {
+  const target = resolve(root, path);
+  const rel = relative(root, target);
+  if (rel.startsWith(`..${sep}`) || rel === '..') return '';
+  return target;
+}
+
+function objectOrEmpty(value: JsonValue | undefined): {
+  value: JsonObject;
+  valid: boolean;
+} {
+  if (value === undefined) return { value: {}, valid: true };
+  try {
+    return { value: plain(object(value)), valid: true };
+  } catch {
+    return { value: {}, valid: false };
+  }
+}
+
+async function readJsonEvidence(path: string): Promise<JsonObject | null> {
+  try {
+    if ((await lstat(path)).isSymbolicLink()) return null;
+    return object(JSON.parse(await readFile(path, 'utf8')));
+  } catch {
+    return null;
+  }
+}
+
+async function profilingSummaryFor(
+  result: JsonObject,
+  run: JsonObject,
+  record: JsonObject | null,
+  taskId: string,
+): Promise<JsonObject | null> {
+  const observations = observationForStep(record, 'profiling');
+  if (
+    !observations ||
+    typeof result.runDirectory !== 'string' ||
+    typeof observations.artifactDirectory !== 'string'
+  )
+    return null;
+  const concurrency = plain(object(run.resultLayout).points)[taskId];
+  if (typeof concurrency !== 'number') return null;
+  const pointRoot = inside(
+    result.runDirectory,
+    measurementDirectory(concurrency),
+  );
+  if (!pointRoot) return null;
+  const archive = inside(pointRoot, observations.artifactDirectory);
+  if (!archive) return null;
+  for (const name of [
+    'agentx-summary.json',
+    'profiling-summary.json',
+    'result.json',
+  ]) {
+    const value = await readJsonEvidence(join(archive, name));
+    if (
+      value &&
+      [
+        'deviceProfile',
+        'profilingSummary',
+        'status',
+        'availability',
+        'backend',
+        'aggregate',
+        'workload',
+        'resolvedDevices',
+        'devices',
+        'msprofAttempt',
+      ].some((field) => Object.hasOwn(value, field))
+    )
+      return value;
+  }
+  return null;
+}
+
+function configuredDevices(native: SdkEvaluatorConfig | null): JsonValue {
+  if (!native) return [];
+  const target = plain(object(native.target));
+  const service =
+    target.service === undefined ? {} : plain(object(target.service));
+  if (service.devices !== undefined)
+    return structuredClone(service.devices) as JsonValue;
+  const telemetry =
+    service.telemetry === undefined ? {} : plain(object(service.telemetry));
+  const ascend =
+    telemetry.ascend === undefined ? {} : plain(object(telemetry.ascend));
+  return ascend.devices === undefined
+    ? []
+    : (structuredClone(ascend.devices) as JsonValue);
+}
+
+async function profilingExtensions(
+  native: SdkEvaluatorConfig | null,
+  result: JsonObject,
+  run: JsonObject,
+  taskIds: string[],
+  records: JsonObject[],
+  entriesByTask: Map<string, JsonValue[]>,
+  profilingByTask: Map<string, ProfilingArchiveStats>,
+  snapshot: JsonObject | null,
+  context: RuntimeContext,
+): Promise<JsonObject[]> {
+  if (!native) return [];
+  const benchmark =
+    typeof native.benchmark === 'string'
+      ? { name: native.benchmark }
+      : plain(object(native.benchmark));
+  const profiling = plain(benchmark.profiling);
+  const configured =
+    Object.keys(profiling).length > 0 ||
+    benchmark.collect === 'all' ||
+    benchmark.collect === 'profiling';
+  if (!configured) return [];
+  const extensions: JsonObject[] = [];
+  for (const taskId of taskIds) {
+    const record = records.find((value) => plain(value.key).taskId === taskId);
+    const observations = observationForStep(record ?? null, 'profiling');
+    if (!observations && !configured) continue;
+    const summary = await profilingSummaryFor(
+      result,
+      run,
+      record ?? null,
+      taskId,
+    );
+    const profileValue = summary
+      ? (summary.deviceProfile ?? summary.profilingSummary ?? summary)
+      : undefined;
+    const profileShape = objectOrEmpty(profileValue);
+    const profile = profileShape.value;
+    const entries = entriesByTask.get(taskId) ?? [];
+    const archiveStats = profilingByTask.get(taskId);
+    const evidence = entries
+      .map((value) => object(value))
+      .find((value) => String(value.id).endsWith('/profiling'));
+    const workloadShape = objectOrEmpty(summary?.workload);
+    const aggregateShape = objectOrEmpty(
+      profile.aggregate ?? summary?.aggregate,
+    );
+    const normalized =
+      profileShape.valid && workloadShape.valid && aggregateShape.valid;
+    const availability = !normalized
+      ? {
+          status: 'partial',
+          reason:
+            'Profiling evidence was preserved, but its window or aggregate was not an object',
+        }
+      : (profile.availability ??
+        summary?.availability ??
+        (summary
+          ? { status: summary.status ?? 'available' }
+          : {
+              status: 'missing',
+              reason: 'Evaluator did not emit a profiling summary',
+            }));
+    extensions.push(
+      await typed(
+        context,
+        'measurement.profiling/v1',
+        profilingEvidenceSchema,
+        {
+          pointId: taskId,
+          backend:
+            summary && typeof profile.backend === 'string'
+              ? profile.backend
+              : null,
+          preset:
+            typeof profile.preset === 'string'
+              ? profile.preset
+              : typeof profiling.preset === 'string'
+                ? profiling.preset
+                : null,
+          window: workloadShape.value,
+          requestedDevices: configuredDevices(native),
+          resolvedDevices:
+            profile.resolvedDevices ??
+            profile.devices ??
+            summary?.resolvedDevices ??
+            [],
+          aggregate: aggregateShape.value,
+          availability: plain(availability),
+          msprofAttempt:
+            summary?.msprofAttempt ?? profile.msprofAttempt ?? null,
+          artifactRef:
+            typeof evidence?.artifactRef === 'string'
+              ? evidence.artifactRef
+              : null,
+          snapshotDigest:
+            typeof snapshot?.digest === 'string' ? snapshot.digest : null,
+          archive: {
+            status:
+              archiveStats?.status ??
+              (evidence?.integrity === 'complete'
+                ? 'complete'
+                : evidence
+                  ? 'partial'
+                  : 'missing'),
+            files: archiveStats?.fileCount ?? 0,
+            bytes: archiveStats?.sizeBytes ?? 0,
+            elapsedMs: archiveStats?.elapsedMs ?? 0,
+            reason:
+              archiveStats?.reason ??
+              (evidence?.integrity === 'complete'
+                ? null
+                : 'Profiling evidence was not archived'),
+          },
+        },
+      ),
+    );
+  }
+  return extensions;
+}
 
 export async function normalizeEvaluation(
   native: SdkEvaluatorConfig | null,
@@ -73,6 +303,8 @@ export async function normalizeEvaluation(
     : [];
   const items: JsonValue[] = [];
   const allEvidence: JsonValue[] = [];
+  const entriesByTask = new Map<string, JsonValue[]>();
+  const profilingByTask = new Map<string, ProfilingArchiveStats>();
   let completedPoints = 0;
   let comparisonKey = aisbench ? null : conditionsKey;
   let metrics: JsonObject = {};
@@ -102,14 +334,15 @@ export async function normalizeEvaluation(
       attempts,
       aisbench ? null : pointSummary,
     );
-    const { entries, pointManifestVerified } = await archiveItemExecution(
-      context,
-      result,
-      id,
-      attemptId,
-      solve,
-      record ? nullableObject(record.task) : null,
-    );
+    const { entries, pointManifestVerified, profilingArchive } =
+      await archiveItemExecution(
+        context,
+        result,
+        id,
+        attemptId,
+        solve,
+        record ? nullableObject(record.task) : null,
+      );
     entries.push({
       id: `${id}/native-result`,
       kind: 'native-result',
@@ -121,6 +354,8 @@ export async function normalizeEvaluation(
       access: 'private',
       integrity: record ? 'complete' : 'missing',
     });
+    entriesByTask.set(id, entries);
+    if (profilingArchive) profilingByTask.set(id, profilingArchive);
     const evidence = { schemaVersion: 'rsi.measurement-evidence/v1', entries };
     validate(measurementEvidenceSchema, evidence, 'item evidence');
     const evidenceIndexRef = await context.artifacts.putJson(evidence);
@@ -144,14 +379,11 @@ export async function normalizeEvaluation(
       nullableObject(record.verdict)?.passed === null &&
       nullableObject(record.collection)?.artifacts === 'complete'
     ) {
-      const point =
-        (await performancePoint(context.artifacts, metricsEnvelope, id)) ??
-        (await syntheticPoint(
-          context.artifacts,
-          pointSummary,
-          plain(plain(object(native).benchmark).workload),
-          plain(object(run.resultLayout).points)[id],
-        ));
+      const point = await performancePoint(
+        context.artifacts,
+        metricsEnvelope,
+        id,
+      );
       if (point) {
         pointMetrics = point.metrics;
         parameters = await typed(
@@ -218,6 +450,16 @@ export async function normalizeEvaluation(
       details,
     });
   }
+  if (aisbench) {
+    comparisonKey = taskIds.length === 1 ? comparisonKey : null;
+  } else if (items.length === 1) {
+    const only = object(items[0]!);
+    metrics = plain(only.metrics);
+    comparisonKey =
+      typeof only.comparisonKey === 'string' ? only.comparisonKey : null;
+  } else {
+    comparisonKey = null;
+  }
   const itemList = { schemaVersion: 'rsi.measurement-items/v1', items };
   validate(measurementItemsSchema, itemList, 'measurement items');
   const itemsRef = await context.artifacts.putJson(itemList);
@@ -272,6 +514,17 @@ export async function normalizeEvaluation(
     nativeResultRef,
     metricsEnvelope,
   );
+  const profilingEvidence = await profilingExtensions(
+    native,
+    result,
+    run,
+    taskIds,
+    records,
+    entriesByTask,
+    profilingByTask,
+    snapshot,
+    context,
+  );
   let status = nativeStatus(run.status, context.signal);
   if (status !== 'cancelled') {
     if (native === null && failure?.phase === 'startup') status = 'failed';
@@ -324,6 +577,7 @@ export async function normalizeEvaluation(
         environmentSummarySchema,
         object(redact(environmentSummary(condition))),
       ),
+      ...profilingEvidence,
     ],
   };
   return {

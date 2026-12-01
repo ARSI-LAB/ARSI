@@ -1,8 +1,4 @@
-import type {
-  ArtifactStore,
-  JsonObject,
-  JsonValue,
-} from '../../contracts/index.js';
+import type { ArtifactStore, JsonObject } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
 import { definition } from '../shared/evaluator-adapter/metric.js';
 const agentxUnits: Readonly<Record<string, string>> = {
@@ -73,75 +69,6 @@ export async function agentxMetrics(
         };
   }
   return metrics;
-}
-
-export async function syntheticPoint(
-  artifacts: ArtifactStore,
-  summary: JsonObject | null,
-  workload: JsonObject,
-  expectedConcurrency: JsonValue | undefined,
-): Promise<{ workload: JsonObject; metrics: JsonObject } | null> {
-  if (summary?.kind !== 'aisbench-native' || summary.phase !== 'performance')
-    return null;
-  const groups = summary.groups;
-  if (!Array.isArray(groups) || groups.length !== 1) return null;
-  const group = object(groups[0]);
-  if (
-    group.status !== 'measured' ||
-    group.dataset !== 'synthetic-text' ||
-    typeof expectedConcurrency !== 'number' ||
-    !Number.isSafeInteger(expectedConcurrency) ||
-    expectedConcurrency < 1 ||
-    group.concurrency !== expectedConcurrency
-  )
-    return null;
-  const totals = object(group.totals);
-  const sourceRef = await artifacts.putJson(group);
-  const metrics: JsonObject = {};
-  for (const [id, column, unit] of [
-    ['requestThroughput', 'qps', 'requests/sec'],
-    ['inputThroughput', 'input_token_throughput', 'tokens/sec'],
-    ['outputThroughput', 'output_throughput', 'tokens/sec'],
-    ['totalThroughput', 'E2E_throughput', 'tokens/sec'],
-    ['ttftP90', 'TTFT P90', 'ms'],
-    ['tpotP90', 'TPOT SLO_P90', 'ms'],
-    ['requestLatencyP90', 'E2EL P90', 'ms'],
-  ] as const) {
-    const raw = totals[column] && object(totals[column]).total;
-    const number = typeof raw === 'string' && raw.trim() ? Number(raw) : NaN;
-    const value = Number.isFinite(number) && number >= 0 ? number : null;
-    const source = {
-      artifactRef: sourceRef,
-      pointer: `/totals/${column}/total`,
-    };
-    const definitionRef = await definition(
-      artifacts,
-      id,
-      unit,
-      'scalar',
-      id,
-      'single completed workload point; supplied by Evaluator',
-    );
-    metrics[id] =
-      value === null
-        ? {
-            definitionRef,
-            status: 'unavailable',
-            value: null,
-            reason: 'Native statistic is missing or invalid',
-            source,
-          }
-        : {
-            definitionRef,
-            status: 'available',
-            value: { kind: 'scalar', value },
-            source,
-          };
-  }
-  return {
-    workload: { ...workload, concurrency: expectedConcurrency },
-    metrics,
-  };
 }
 
 export async function performancePoint(

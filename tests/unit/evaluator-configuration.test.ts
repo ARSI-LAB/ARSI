@@ -42,8 +42,32 @@ async function inferencebenchConfiguration(
   directory: string,
   concurrency?: number,
 ): Promise<JsonObject> {
+  const workload = (name: string) =>
+    name === 'agentx' ? { type: 'time-window' } : { type: 'synthetic-text' };
+  const benchmark = (
+    typeof config.benchmark === 'string'
+      ? {
+          ...config,
+          benchmark: {
+            name: config.benchmark,
+            workload: workload(config.benchmark),
+          },
+        }
+      : typeof config.benchmark === 'object' &&
+          config.benchmark !== null &&
+          !Array.isArray(config.benchmark) &&
+          config.benchmark.workload === undefined
+        ? {
+            ...config,
+            benchmark: {
+              ...config.benchmark,
+              workload: workload(config.benchmark.name),
+            },
+          }
+        : config
+  ) as EvaluatorConfig;
   return captureEvaluatorConfiguration(
-    await createInferencebench(config, new RuntimeContext()),
+    await createInferencebench(benchmark, new RuntimeContext()),
     {
       candidateRef: 'candidate',
       ...(concurrency === undefined ? {} : { concurrency }),
@@ -58,7 +82,6 @@ test('Evaluator plugins persist SDK-normalized settings without mutating the inp
   t.after(() => rm(directory, { recursive: true, force: true }));
   const common = {
     hardware: 'gpu',
-    scheduler: { name: 'local' },
     store: 'local',
     reporter: 'markdown',
     metrics: [
@@ -73,6 +96,7 @@ test('Evaluator plugins persist SDK-normalized settings without mutating the inp
       kind: 'agentbench' as const,
       config: {
         ...common,
+        scheduler: { name: 'local' },
         benchmark: 'gsm8k',
         services: {
           default: {
@@ -87,7 +111,10 @@ test('Evaluator plugins persist SDK-normalized settings without mutating the inp
       kind: 'inferencebench' as const,
       config: {
         ...common,
-        benchmark: 'agentx',
+        benchmark: {
+          name: 'agentx',
+          workload: { type: 'time-window' },
+        },
         target: { service: options },
       },
     },
@@ -113,8 +140,16 @@ test('Evaluator plugins persist SDK-normalized settings without mutating the inp
             join(directory, kind),
           );
     assert.equal(native.hardware, 'gpu');
-    assert.equal(object(native.benchmark).name, config.benchmark);
-    assert.deepEqual(native.scheduler, { name: 'local', config: {} });
+    assert.equal(
+      object(native.benchmark).name,
+      typeof config.benchmark === 'string'
+        ? config.benchmark
+        : object(config.benchmark).name,
+    );
+    assert.deepEqual(
+      native.scheduler,
+      kind === 'agentbench' ? { name: 'local', config: {} } : undefined,
+    );
     assert.deepEqual(native.store, { name: 'local', config: {} });
     assert.deepEqual(native.reporter, { name: 'markdown', config: {} });
     assert.deepEqual(native.metrics, [
@@ -244,7 +279,18 @@ test('Evaluator plugins check native configuration before charging or invoking t
     } else {
       invalidConfigs.push(
         { ...config, benchmark: 'gsm8k' },
-        { ...config, environment: 'docker' },
+        { ...config, environment: 'local' },
+        {
+          ...config,
+          benchmark: {
+            name: 'agentx',
+            config: {
+              workload: { type: 'time-window' },
+              concurrency: [1],
+              profiling: { preset: 'compute' },
+            },
+          },
+        },
       );
     }
     for (const invalid of invalidConfigs) {
@@ -268,7 +314,7 @@ test('Evaluator plugins check native configuration before charging or invoking t
         } finally {
           await invalidOperation.dispose();
         }
-      }, /target.service|belongs in target|scheduler.*profile|supplied by the Application|configuration|services.default.maxTokens|duplicates|api_key|owned by RSI|must be agentbundle|requires benchmark.name=agentx or aisbench|requires local execution/);
+      }, /target.service|belongs in target|scheduler|supplied by the Application|configuration|services.default.maxTokens|duplicates|api_key|owned by RSI|must be agentbundle|requires benchmark.name=agentx or aisbench|has moved to|migrate the recipe/);
     }
   }
   assert.equal(sdkCalls, 0);
@@ -303,7 +349,7 @@ test('inferencebench rejects AgentX-owned controls before invoking the SDK', asy
       { model: 'candidate', baseUrl: 'http://localhost/v1' },
       directory,
     ),
-    /scheduler concurrency/,
+    /scheduler has moved to the measurement input concurrency/,
   );
 });
 
@@ -478,71 +524,124 @@ test('inferencebench preserves target settings and rejects candidate fields owne
   }
 });
 
-test('inferencebench translates legacy services while emitting the latest target schema', async (t) => {
+test('inferencebench rejects legacy evaluator configuration with migration paths', async (t) => {
   const directory = await temporaryDirectory(t);
-  const config = {
-    benchmark: {
-      name: 'aisbench',
-      solver: {
-        service: 'workload',
+  const execution = {
+    model: 'candidate',
+    baseUrl: 'http://127.0.0.1:8000/v1',
+    credentialRef: 'CANDIDATE_KEY',
+  };
+  const legacy: JsonObject[] = [
+    {
+      benchmark: 'agentx',
+      services: { default: { retry: { maxAttempts: 2 } } },
+    },
+    { benchmark: 'agentx', environment: 'local' },
+    {
+      benchmark: 'agentx',
+      scheduler: { name: 'local', concurrency: 1 },
+    },
+    {
+      benchmark: {
+        name: 'aisbench',
         config: {
-          tokenizerPath: '/model',
-          remote: {
-            ssh: { host: 'loadgen.internal', user: 'benchmark' },
-            aisbenchWorkPath: '/opt/aisbench',
-            aisbenchVersion: '1.1.0',
+          workload: {
+            dataset: 'gsm8k',
+            inputLength: 1024,
+            outputLength: 1024,
           },
         },
       },
-      config: {
-        workload: {
-          dataset: 'gsm8k',
-          inputLength: 1024,
-          outputLength: 1024,
-          concurrency: 8,
+    },
+    {
+      benchmark: {
+        name: 'aisbench',
+        solver: {
+          config: {
+            tokenizerPath: '/model',
+            remote: { ssh: { host: 'loadgen.internal' } },
+          },
         },
       },
     },
-    services: {
-      workload: { contextWindow: 32768, retry: { maxAttempts: 2 } },
+    {
+      benchmark: {
+        name: 'agentx',
+        solver: { config: { telemetry: { msprof: { deviceIds: [0] } } } },
+      },
     },
-    scheduler: { concurrency: 1 },
-  } satisfies EvaluatorConfig;
-  const before = structuredClone(config);
+  ];
+  for (const config of legacy) {
+    await assert.rejects(
+      inferencebenchConfiguration(
+        config as EvaluatorConfig,
+        execution,
+        directory,
+      ),
+      /has moved to|migrate the recipe/,
+    );
+  }
+});
+
+test('inferencebench passes the shared benchmark contract and native plugin config unchanged', async (t) => {
+  const directory = await temporaryDirectory(t);
   const native = await inferencebenchConfiguration(
-    config,
+    {
+      hardware: 'npu',
+      target: {
+        service: {
+          devices: [0, 1],
+        },
+      },
+      benchmark: {
+        name: 'aisbench',
+        workload: {
+          type: 'synthetic-text',
+          inputTokens: 1024,
+          outputTokens: 128,
+          requests: 32,
+        },
+        concurrency: [8],
+        collect: 'all',
+        profiling: { preset: 'timeline', exportTimeoutSeconds: 600 },
+        config: {
+          generationParams: { temperature: 0 },
+          hfToken: '${HF_TOKEN}',
+        },
+      },
+    },
     {
       model: 'candidate',
       baseUrl: 'http://127.0.0.1:8000/v1',
       credentialRef: 'CANDIDATE_KEY',
     },
     directory,
+    8,
   );
 
-  assert.equal(native.mode, 'infer-engine');
-  assert.equal(native.services, undefined);
+  const benchmark = object(native.benchmark);
+  assert.deepEqual(benchmark.workload, {
+    type: 'synthetic-text',
+    inputTokens: 1024,
+    outputTokens: 128,
+    requests: 32,
+  });
+  assert.deepEqual(benchmark.concurrency, [8]);
+  assert.equal(benchmark.collect, 'all');
+  assert.deepEqual(benchmark.profiling, {
+    preset: 'timeline',
+    exportTimeoutSeconds: 600,
+  });
+  assert.deepEqual(benchmark.config, {
+    generationParams: { temperature: 0 },
+    hfToken: '${HF_TOKEN}',
+  });
   assert.deepEqual(object(native.target).service, {
-    contextWindow: 32768,
-    retry: { maxAttempts: 2 },
+    devices: [0, 1],
     model: 'candidate',
     base_url: 'http://127.0.0.1:8000/v1',
     api_key: '${CANDIDATE_KEY}',
   });
-  assert.deepEqual(object(object(native.benchmark).workload), {
-    type: 'synthetic-text',
-    inputTokens: 1024,
-    outputTokens: 1024,
-  });
-  assert.deepEqual(object(native.benchmark).concurrency, [8]);
-  assert.deepEqual(object(object(native.target).load), {
-    tokenizer: '/model',
-    ssh: { host: 'loadgen.internal', user: 'benchmark' },
-    aisbench: {
-      aisbenchWorkPath: '/opt/aisbench',
-      version: '1.1.0',
-    },
-  });
-  assert.deepEqual(config, before);
 });
 
 test('Evaluator loads bound agent configuration through its public SDK', async (t) => {

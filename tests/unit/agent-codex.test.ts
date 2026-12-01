@@ -5,6 +5,8 @@ import { createAgentCodex } from '../../src/plugins/agent-codex/service.js';
 import { agentFixture } from '../fixtures/agent-execution.js';
 import { object } from '../../src/shared/json.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
+import { mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
 test('Codex drives app-server, records commentary and tools, and validates the terminal answer', async (t) => {
   const sent: JsonValue[] = [];
@@ -510,3 +512,99 @@ for (const phase of ['startup', 'submitted'] as const) {
     assert.equal(turns, 1);
   });
 }
+
+test('Codex retries without multi-agent after duplicate agent_type arguments', async (t) => {
+  let launches = 0;
+  const launchArgs: string[][] = [];
+  const sent: JsonObject[][] = [];
+  const f = await agentFixture(async (spec, consume) => {
+    launches++;
+    launchArgs.push(spec.args);
+    const messages: JsonObject[] = [];
+    sent.push(messages);
+    const send = (message: JsonValue) => {
+      messages.push(JSON.parse(JSON.stringify(message)) as JsonObject);
+    };
+    const threadId = `thread-${launches}`;
+    await consume(JSON.stringify({ id: 1, result: {} }), send);
+    if (process.platform === 'win32')
+      await consume(
+        JSON.stringify({
+          id: 4,
+          result: { config: { windows: {} }, origins: {} },
+        }),
+        send,
+      );
+    await consume(
+      JSON.stringify({ id: 2, result: { thread: { id: threadId } } }),
+      send,
+    );
+    if (launches === 1) {
+      await consume(
+        JSON.stringify({
+          method: 'turn/completed',
+          params: {
+            threadId,
+            turn: {
+              status: 'failed',
+              error: {
+                message:
+                  'InvalidParameter: input[99].arguments has duplicate field \\"agent_type\\"',
+              },
+            },
+          },
+        }),
+        send,
+      );
+      return;
+    }
+    await consume(
+      JSON.stringify({
+        method: 'item/completed',
+        params: {
+          threadId,
+          item: { id: 'answer', type: 'agentMessage', text: '{"answer":"ok"}' },
+        },
+      }),
+      send,
+    );
+    await consume(
+      JSON.stringify({
+        method: 'turn/completed',
+        params: { threadId, turn: { status: 'completed' } },
+      }),
+      send,
+    );
+  });
+  t.after(() => f.close());
+  const roles = join(f.directory, '.codex', 'agents');
+  await mkdir(roles, { recursive: true });
+  await writeFile(join(roles, 'reviewer.toml'), 'model = "test"\n');
+  const agent = await createAgentCodex(
+    { executable: process.execPath },
+    f.context,
+  );
+
+  assert.deepEqual(await f.execute(agent), { answer: 'ok' });
+  assert.equal(launches, 2);
+  assert(
+    launchArgs[0].some((value) =>
+      value.startsWith('agents.reviewer.config_file='),
+    ),
+  );
+  assert(launchArgs[0].includes('features.multi_agent=true'));
+  assert.equal(
+    launchArgs[1].some((value) =>
+      value.startsWith('agents.reviewer.config_file='),
+    ),
+    false,
+  );
+  assert(launchArgs[1].includes('features.multi_agent=false'));
+  const recoveryTurn = sent[1].find(
+    (message) => message.method === 'turn/start',
+  );
+  assert.match(
+    JSON.stringify(object(object(recoveryTurn).params).input),
+    /without sub-agent delegation/,
+  );
+});

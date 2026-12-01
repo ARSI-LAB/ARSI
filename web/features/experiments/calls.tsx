@@ -368,10 +368,12 @@ export function Calls({
                         <path d="m6 9 6 6 6-6" />
                       </svg>
                     </summary>
+                    {/* Keep focus inside while a label forwards the click to its checkbox. */}
                     <div
                       className="component-filter-menu"
                       role="group"
                       aria-label="Components"
+                      tabIndex={-1}
                     >
                       <div className="component-filter-actions">
                         <button

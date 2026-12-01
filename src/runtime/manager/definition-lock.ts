@@ -20,6 +20,7 @@ import {
 import { captureMemorySeed } from '../evolution/memory.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { inside } from '../storage/index.js';
+import { isControlledCallId } from './calls.js';
 
 export const definitionLockVersion = 'rsi.definition-lock/v3';
 
@@ -109,7 +110,10 @@ export async function assertMeasurementCompatibility(
       measurement.status !== 'succeeded'
     )
       continue;
-    const call = await facts.read('calls', string(measurement.callId));
+    const callId = string(measurement.callId);
+    if (!isControlledCallId(callId)) continue;
+    const call = await facts.read('calls', callId);
+    if (call.status !== 'succeeded') continue;
     const bindingId = string(call.bindingId);
     if (changedBindings.has(bindingId))
       throw new Error(

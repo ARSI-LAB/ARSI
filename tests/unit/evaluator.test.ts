@@ -5,7 +5,10 @@ import {
   scorePoints,
 } from '../../web/features/experiments/charts/metric-data.js';
 import test from 'node:test';
-import { managerFixture } from '../helpers/manager-fixture.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1575,4 +1578,54 @@ test('resume checks the persisted inference comparison format before spending bu
   await writeFile(recipePath, stringify(recipe));
   assert.equal((await resume()).status, 'succeeded');
   assert.equal(runs, 1);
+});
+
+test('resume ignores listener measurements when an unused evaluator changes format', async (t) => {
+  let interrupted = true;
+  let listenerMeasurement: string | undefined;
+  const fixture = await managerFixture(
+    async () => {
+      if (interrupted) throw new Error('interrupt driver');
+      return {};
+    },
+    {
+      plugins: [inferencebenchDefinition],
+      bindings: {
+        benchmark: {
+          plugin: inferencebenchDefinition.id,
+          config: { benchmark: 'agentx' },
+        },
+      },
+      driverEvents(events) {
+        events.on('rsi/before-call', async (_event, next, ctx) => {
+          if (!listenerMeasurement)
+            listenerMeasurement = await ctx.recordMeasurement(
+              await measurementFixture(ctx),
+            );
+          return next();
+        });
+      },
+    },
+  );
+  t.after(() => fixture.dispose());
+  await assert.rejects(fixture.run(), /interrupt driver/);
+  const { facts } = fixture.manager;
+  assert.ok(listenerMeasurement);
+  const measurement = await facts.read('measurements', listenerMeasurement);
+  await assert.rejects(facts.read('calls', string(measurement.callId)), {
+    code: 'ENOENT',
+  });
+
+  const locked = await facts.read('definitions', 'test');
+  const { measurementFormats: _formats, digest: _digest, ...legacy } = locked;
+  await facts.write('definitions', 'test', {
+    ...legacy,
+    digest: digest(legacy),
+  });
+  interrupted = false;
+  const result = await fixture.manager.run(
+    join(fixture.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.equal(result.status, 'succeeded');
 });

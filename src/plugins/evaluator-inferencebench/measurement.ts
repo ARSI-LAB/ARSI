@@ -102,7 +102,7 @@ export async function normalizeEvaluation(
       attempts,
       aisbench ? null : pointSummary,
     );
-    const entries = await archiveItemExecution(
+    const { entries, pointManifestVerified } = await archiveItemExecution(
       context,
       result,
       id,
@@ -126,17 +126,19 @@ export async function normalizeEvaluation(
     const evidenceIndexRef = await context.artifacts.putJson(evidence);
     allEvidence.push(...entries);
     let pointMetrics: JsonObject = {};
-    let pointKey = aisbench ? null : conditionsKey;
+    const missingManifest = run.resultLayout && !pointManifestVerified;
+    if (missingManifest) comparisonKey = null;
+    let pointKey = aisbench || missingManifest ? null : conditionsKey;
     const pointStatus = nativeStatus(record?.executionStatus, context.signal);
     let pointCoverage = record
-      ? aisbench || (run.resultLayout && !pointSummary)
+      ? aisbench || missingManifest || (run.resultLayout && !pointSummary)
         ? 'partial'
         : 'complete'
       : 'none';
     let parameters: JsonObject | null = null;
     if (
       aisbench &&
-      run.resultLayout &&
+      pointManifestVerified &&
       pointStatus === 'succeeded' &&
       record?.evaluationKind === 'performance' &&
       nullableObject(record.verdict)?.passed === null &&
@@ -166,7 +168,7 @@ export async function normalizeEvaluation(
           metrics = pointMetrics;
         }
       }
-    } else if (!aisbench && pointSummary) {
+    } else if (!aisbench && pointSummary && !missingManifest) {
       const source = nullableObject(run.source);
       const workload = object(pointSummary.workload, 'AgentX workload');
       if (source && workload.revision !== source.revision)

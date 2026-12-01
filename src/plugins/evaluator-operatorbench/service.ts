@@ -177,14 +177,14 @@ export async function createOperatorbench(
             ) {
               const key = object(object(snapshot.records[0]).key);
               if (key.taskId === selected.id && key.runId === native.runId)
-                entries = await archiveItemExecution(
+                ({ entries } = await archiveItemExecution(
                   context,
                   native,
                   selected.id,
                   string(key.attemptId),
                   null,
                   null,
-                );
+                ));
             }
             result = adaptSdkResult(native, prepared);
             if (assessment && result.status === 'completed')

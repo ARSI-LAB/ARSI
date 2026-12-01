@@ -113,8 +113,8 @@ async function archiveAttemptFiles(
   itemId: string,
   attemptId: string,
   entries: JsonValue[],
-): Promise<void> {
-  if (typeof result.runDirectory !== 'string') return;
+): Promise<boolean> {
+  if (typeof result.runDirectory !== 'string') return false;
   const run = plain(plain(result.snapshot).run);
   if (run.resultLayout) {
     const concurrency = object(object(run.resultLayout).points)[itemId];
@@ -129,11 +129,11 @@ async function archiveAttemptFiles(
         throw new Error('Symbolic measurement directory rejected');
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-        return;
+        return false;
       throw error;
     }
     const saved = await optionalJson(join(directory, 'measurement.json'));
-    if (!saved) return;
+    if (!saved) return false;
     const key = plain(saved.key);
     if (
       key.taskId !== itemId ||
@@ -149,7 +149,7 @@ async function archiveAttemptFiles(
       entries,
       true,
     );
-    return;
+    return true;
   }
   const tasks = join(result.runDirectory, 'tasks');
   let taskDirs: string[];
@@ -162,7 +162,7 @@ async function archiveAttemptFiles(
       'code' in error &&
       error.code === 'ENOENT'
     )
-      return;
+      return false;
     throw error;
   }
   for (const task of taskDirs) {
@@ -202,6 +202,7 @@ async function archiveAttemptFiles(
       );
     }
   }
+  return false;
 }
 async function captureAttemptDirectories(
   services: RuntimeContext,
@@ -319,7 +320,7 @@ export async function archiveItemExecution(
   attemptId: string | null,
   solve: JsonObject | null,
   task: JsonObject | null,
-): Promise<JsonValue[]> {
+): Promise<{ entries: JsonValue[]; pointManifestVerified: boolean }> {
   const entries: JsonValue[] = [];
   if (task) {
     const prompt = string(task.prompt, 'SDK task.prompt');
@@ -355,9 +356,10 @@ export async function archiveItemExecution(
       integrity: 'complete',
     });
   }
-  if (attemptId)
-    await archiveAttemptFiles(context, result, id, attemptId, entries);
-  return entries;
+  const pointManifestVerified =
+    attemptId !== null &&
+    (await archiveAttemptFiles(context, result, id, attemptId, entries));
+  return { entries, pointManifestVerified };
 }
 
 export async function archiveProvenance(

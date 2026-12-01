@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { normalizeEvaluation as normalizeAgentbench } from '../../src/plugins/evaluator-agentbench/measurement.js';
 import { normalizeEvaluation as normalizeInferencebench } from '../../src/plugins/evaluator-inferencebench/measurement.js';
 import { meanReward } from '../../src/plugins/evaluator-agentbench/metrics.js';
@@ -883,6 +883,17 @@ test('AISBench publishes selector metrics only for the complete requested concur
   await measurePoint();
   assert.equal(measurements.at(-1)!.coverage, 'partial');
   assert.deepEqual(measurements.at(-1)!.metrics, {});
+  group.status = 'measured';
+  await rm(join(pointDir, 'measurement.json'));
+  await measurePoint();
+  const unverified = measurements.at(-1)!;
+  const pointItems = object(stored.get(string(unverified.itemsRef))).items;
+  assert.ok(Array.isArray(pointItems));
+  for (const scope of [unverified, object(pointItems[0])]) {
+    assert.equal(scope.coverage, 'partial');
+    assert.equal(scope.comparisonKey, null);
+    assert.deepEqual(scope.metrics, {});
+  }
   await writeFile(
     join(pointDir, 'measurement.json'),
     JSON.stringify({ key: { ...object(record.key), attemptId: 'foreign' } }),
@@ -1102,6 +1113,21 @@ test('AgentX preserves point distributions and official comparability, without a
       1,
       'invalid private data is rejected before recording',
     );
+    object(observations.workload).concurrency = 1;
+    await rm(join(directory, 'c4', 'measurement.json'));
+    await op.execute(
+      { candidateRef: 'candidate:a' },
+      context(directory).extend(services),
+    );
+    const partial = measurements.at(-1)!;
+    assert.equal(partial.coverage, 'partial');
+    assert.equal(partial.comparisonKey, null);
+    const items = object(stored.get(string(partial.itemsRef))).items;
+    assert.ok(Array.isArray(items));
+    assert.equal(object(items[0]).coverage, 'complete');
+    assert.equal(object(items[1]).coverage, 'partial');
+    assert.equal(object(items[1]).comparisonKey, null);
+    assert.deepEqual(object(items[1]).metrics, {});
     await op.dispose();
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -1446,6 +1472,19 @@ test('resume checks the persisted inference comparison format before spending bu
     runs++;
     return { kind: 'local', exitCode: 0, snapshot: snapshot('performance') };
   });
+  const replacement = {
+    ...evaluator,
+    id: 'test.replacement',
+    measurementComparisonFormat: 'new-format',
+    async create() {
+      throw new Error('replacement must not run');
+    },
+  };
+  const equivalent = {
+    ...replacement,
+    id: 'test.equivalent',
+    measurementComparisonFormat: evaluator.measurementComparisonFormat!,
+  };
   const fixture = await managerFixture(
     async () => {
       if (interrupted) throw new Error('stop after baseline');
@@ -1453,6 +1492,8 @@ test('resume checks the persisted inference comparison format before spending bu
     },
     {
       plugins: [
+        replacement,
+        equivalent,
         {
           ...evaluator,
           async create(config, services) {
@@ -1519,6 +1560,19 @@ test('resume checks the persisted inference comparison format before spending bu
   );
   assert.deepEqual(await facts.read('budgets', 'test'), before);
   await facts.write('definitions', 'test', locked);
+  const recipePath = join(fixture.manager.rootDirectory, 'recipe.yaml');
+  const recipe = object(parse(await readFile(recipePath, 'utf8')));
+  const benchmark = object(object(recipe.bindings).benchmark);
+  benchmark.plugin = replacement.id;
+  await writeFile(recipePath, stringify(recipe));
+  await assert.rejects(
+    resume(),
+    /benchmark measurement comparison format changed/,
+  );
+  assert.deepEqual(await facts.read('budgets', 'test'), before);
+  assert.deepEqual(await facts.read('definitions', 'test'), locked);
+  benchmark.plugin = equivalent.id;
+  await writeFile(recipePath, stringify(recipe));
   assert.equal((await resume()).status, 'succeeded');
   assert.equal(runs, 1);
 });

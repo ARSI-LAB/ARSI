@@ -86,14 +86,20 @@ export async function assertMeasurementCompatibility(
   facts: FactStore,
   experimentId: string,
 ): Promise<void> {
-  const previous = object(locked.measurementFormats ?? {});
-  const current = measurementFormats(recipe, registry);
-  const changed = new Set(
-    Object.values(recipe.bindings)
-      .map((binding) => binding.pluginId)
-      .filter((id) => previous[id] !== current[id]),
-  );
-  if (!changed.size) return;
+  const previousFormats = object(locked.measurementFormats ?? {});
+  const savedBindings = object(object(locked.recipe).bindings);
+  const changedBindings = new Set<string>();
+  for (const [name, binding] of Object.entries(recipe.bindings)) {
+    const saved = savedBindings[name];
+    if (!saved) continue;
+    const previousPlugin = string(object(saved).plugin);
+    if (
+      previousFormats[previousPlugin] !==
+      registry.get(binding.pluginId).measurementComparisonFormat
+    )
+      changedBindings.add(name);
+  }
+  if (!changedBindings.size) return;
   const measurements = facts.scan
     ? facts.scan('measurements')
     : await facts.list('measurements');
@@ -103,10 +109,11 @@ export async function assertMeasurementCompatibility(
       measurement.status !== 'succeeded'
     )
       continue;
-    const id = string(object(measurement.evaluator).pluginId);
-    if (changed.has(id))
+    const call = await facts.read('calls', string(measurement.callId));
+    const bindingId = string(call.bindingId);
+    if (changedBindings.has(bindingId))
       throw new Error(
-        `Cannot resume: ${id} measurement comparison format changed. Use the original ARSI release or start a new experiment ID.`,
+        `Cannot resume: ${bindingId} measurement comparison format changed. Use the original ARSI release or start a new experiment ID.`,
       );
   }
 }

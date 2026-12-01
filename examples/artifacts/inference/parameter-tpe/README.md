@@ -47,7 +47,7 @@ arsi show parameter-tpe-first
 arsi run examples/artifacts/inference/parameter-tpe/recipe.yaml --id parameter-tpe-first --resume
 ```
 
-Resume requires a compatible Policy shape. An unfinished inference experiment with measurements from Evaluator 0.0.6 must resume with its original ARSI release. To use Evaluator 0.0.7, start a new experiment ID so the baseline is measured under the same comparison format as subsequent candidates. Unfinished work uses the supplied
+Resume requires a compatible Policy shape and compatible baseline measurements. Unfinished work uses the supplied
 configuration, and an unconfirmed remote lifecycle operation can execute again.
 The supplied deployment script is a template that
 raises `NotImplementedError` until implemented; no real evaluation is performed

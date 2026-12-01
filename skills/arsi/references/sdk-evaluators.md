@@ -2,7 +2,7 @@
 
 The starter's `evaluator.skill-text` demonstrates a legal custom evaluator. For real benchmarks bind `evaluator.agentbench` (requires an `agentbundle` instance) or `evaluator.inferencebench` (requires an `inference-endpoint` instance). Both run the installed Evaluator SDK in-process; a separate RSIRunner daemon is not required.
 
-AgentBench uses named model routes in `services` and a `benchmark`. For InferenceBench with Evaluator 0.0.7, put the workload in `benchmark.workload`, concurrency points in `benchmark.concurrency`, and load-generator settings in `target.load`. The Application supplies the model, endpoint and credential reference in `target.service`. Configure its credential through `application.config.credentials.apiKeyEnv`.
+AgentBench uses named model routes in `services` and a `benchmark`. For InferenceBench, put the workload in `benchmark.workload`, concurrency points in `benchmark.concurrency`, and load-generator settings in `target.load`. The Application supplies the model, endpoint and credential reference in `target.service`. Configure its credential through `application.config.credentials.apiKeyEnv`.
 
 ## Start from the installed Evaluator configuration
 

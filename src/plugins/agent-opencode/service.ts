@@ -7,6 +7,8 @@ import type {
   OperationDefinition,
   Operation,
 } from '../../contracts/index.js';
+import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
+import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { checkOpenCodeAgent } from './doctor.js';
 import {
   prepareOpenCodeProject,
@@ -14,7 +16,7 @@ import {
   taskInstructionsVariable,
 } from './project.js';
 
-import type { AgentOpenCodeConfig } from './schema.js';
+import { argvOptionsSchema, type AgentOpenCodeConfig } from './schema.js';
 import {
   addInlineInstructions,
   launchEnvironment,
@@ -33,23 +35,26 @@ export const createAgentOpenCode: OperationDefinition<
         throw new Error(
           'OpenCode role dispatch is not supported by this adapter; use native delegation',
         );
+      const { args: options, diagnosticValues } = resolveNativeOptions(
+        config.options,
+        argvOptionsSchema,
+        'agent.opencode config.options',
+      );
       const run = (directory: string, env: NodeJS.ProcessEnv) => {
         context.signal.throwIfAborted();
         const scope = context.extend({ agentProject: directory });
         return runSession({
-          config,
+          config: { ...config, options },
           env,
           request,
           signal: scope.signal,
-          launch: (spec, onLine) => scope.runAgentProcess(spec, onLine),
-          record: (observation) =>
-            scope.event.emit('rsi/agent-observation', observation),
+          ...nativeDiagnostics(scope, diagnosticValues),
         });
       };
       const projectConfigDisabled = /^(?:1|true)$/i.test(
         process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? '',
       );
-      const continuingSession = (config.options ?? []).some((option) =>
+      const continuingSession = options.some((option) =>
         /^(?:--(?:continue|session)(?:=|$)|-[cs])/.test(option),
       );
       const temporary = await mkdtemp(join(context.directory, 'opencode-'));

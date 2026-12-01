@@ -1,5 +1,8 @@
 import type { JsonSchema } from '../../contracts/index.js';
-import { nativeOptionsSchema } from '../shared/native-agent/options.js';
+import {
+  nativeOptionEnvironmentReference,
+  nativeOptionsSchema,
+} from '../shared/native-agent/options.js';
 
 export type AgentOpenCodeConfig = {
   executable?: string;
@@ -7,34 +10,38 @@ export type AgentOpenCodeConfig = {
   timeoutMs?: number;
 };
 
-export const configSchema: JsonSchema = {
+const reservedFlags = [
+  '-',
+  '--',
+  '-h',
+  '--help',
+  '-V',
+  '--version',
+  '--standalone',
+  '--no-standalone',
+  '--server',
+  '--format',
+  '--archived',
+  '--no-archived',
+  '--wizard',
+  '--completions',
+  '-v',
+];
+// The Effect CLI parses each short option before an attached value.
+const reservedShortOptionGroup = '-[^-=][^=]*[hVv]';
+export const argvOptionsSchema = nativeOptionsSchema(reservedFlags, [
+  reservedShortOptionGroup,
+]);
+
+export const configSchema = {
   type: 'object',
   additionalProperties: false,
   properties: {
     executable: { type: 'string', minLength: 1, default: 'opencode' },
-    options: nativeOptionsSchema(
-      [
-        '-',
-        '--',
-        '-h',
-        '--help',
-        '-V',
-        '--version',
-        '--standalone',
-        '--no-standalone',
-        '--server',
-        '--format',
-        '--archived',
-        '--no-archived',
-        '--wizard',
-        '--completions',
-        '-v',
-      ],
-      [
-        // The Effect CLI parses each short option before an attached value.
-        '-[^-=][^=]*[hVv]',
-      ],
-    ),
+    options: nativeOptionsSchema(reservedFlags, [
+      // A reference before the value can change the short option group.
+      `(?![^=]*${nativeOptionEnvironmentReference.source})${reservedShortOptionGroup}`,
+    ]),
     timeoutMs: { type: 'integer', minimum: 1, maximum: 2147483647 },
   },
-};
+} satisfies JsonSchema;

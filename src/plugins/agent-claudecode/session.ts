@@ -18,8 +18,9 @@ export async function runSession(options: {
   signal: AbortSignal;
   record: (event: AgentObservation) => void;
   launch: AgentProcessLauncher;
+  redact: (message: string) => string;
 }): Promise<JsonObject> {
-  const { config, request, record } = options;
+  const { config, request, record, redact } = options;
   const observe = observeNative(
     claudeObservations(record),
     record,
@@ -69,7 +70,7 @@ export async function runSession(options: {
           );
         if (event.is_error !== false || event.subtype !== 'success')
           throw new Error(
-            `Claude Code task failed (${typeof event.subtype === 'string' ? event.subtype : 'unknown status'})`,
+            `Claude Code task failed (${typeof event.subtype === 'string' ? redact(event.subtype) : 'unknown status'})`,
           );
         const output = event.structured_output;
         if (output === undefined)

@@ -69,7 +69,13 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
   });
   await facts.write('experiments', 'run-alpha', {
     ...(await facts.read('experiments', 'run-alpha')),
-    output: { artifactRef: jsonRef, malformedRef, apiKey: 'file-private-key' },
+    output: {
+      artifactRef: jsonRef,
+      malformedRef,
+      apiKey: 'file-private-key',
+      tokenizer_mode: 'deepseek_v4',
+      tokenizerPath: '/models/deepseek_v4',
+    },
   });
   const snapshot = async (): Promise<string> =>
     JSON.stringify(

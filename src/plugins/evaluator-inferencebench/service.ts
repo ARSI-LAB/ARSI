@@ -104,8 +104,6 @@ function aisbenchWorkload(config: JsonObject): {
     ? {
         type: 'synthetic-text',
         ...select(legacy, [
-          'dataset',
-          'generationParams',
           'prefixCache',
           'testType',
           'requestRate',
@@ -148,6 +146,11 @@ function aisbenchWorkload(config: JsonObject): {
     'profiling',
     'workload',
   ]);
+  if (
+    settings.generationParams === undefined &&
+    legacy.generationParams !== undefined
+  )
+    settings.generationParams = legacy.generationParams;
   if (!synthetic)
     Object.assign(
       settings,

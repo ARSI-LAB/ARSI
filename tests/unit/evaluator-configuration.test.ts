@@ -434,13 +434,11 @@ test('inferencebench resolves the bundled AISBench SSH profile with the owned en
   );
   assert.deepEqual(object(native.benchmark).workload, {
     type: 'synthetic-text',
-    dataset: 'gsm8k',
-    generationParams: {
-      chat_template_kwargs: { enable_thinking: false },
-    },
     inputTokens: 512,
   });
-  assert.equal(object(native.benchmark).config, undefined);
+  assert.deepEqual(object(object(native.benchmark).config).generationParams, {
+    chat_template_kwargs: { enable_thinking: false },
+  });
   assert.deepEqual(object(native.benchmark).concurrency, [8]);
   assert.deepEqual(object(object(config.benchmark).config).workload, {
     dataset: 'gsm8k',
@@ -485,8 +483,8 @@ test('inferencebench resolves the bundled AISBench SSH profile with the owned en
   assert.equal(
     object(
       object(object(resolved.experiment.benchmark).config).syntheticWorkload,
-    ).dataset,
-    'gsm8k',
+    ).inputLength,
+    512,
   );
 });
 

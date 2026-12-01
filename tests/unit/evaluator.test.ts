@@ -1361,6 +1361,118 @@ test('AgentX collect-all promotes one performance point and keeps missing profil
   }
 });
 
+test('AgentX profiling-only preserves evidence without inventing performance metrics', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'rsi-agentx-profiling-only-'));
+  try {
+    const { services, measurements, stored } = harness(directory);
+    services.withInstance = async (_c, _p, use) =>
+      use({
+        kind: 'inference-endpoint',
+        baseUrl: 'http://127.0.0.1:12345/v1',
+        model: 'served-model',
+        credentialRef: 'MODEL_API_KEY',
+        resources: { verified: true, devices: ['npu:0'] },
+      });
+    const taskId = 'agentx-256k-replay-c1';
+    const snap = snapshot('performance');
+    Object.assign(object(snap.run), {
+      taskIds: [taskId],
+      resultLayout: {
+        kind: 'inference-engine',
+        version: 2,
+        points: { [taskId]: 1 },
+      },
+    });
+    snap.records = [
+      {
+        key: { runId: 'native', taskId, attemptId: 'a1' },
+        executionStatus: 'completed',
+        scoreStatus: 'not-applicable',
+        cleanupStatus: 'cleaned',
+        steps: [
+          {
+            name: 'profiling',
+            solve: {
+              observations: {
+                kind: 'agentx',
+                artifactDirectory: 'profiling',
+              },
+            },
+          },
+        ],
+        verdict: { passed: null, details: {} },
+        errors: [],
+        collection: { trajectory: 'not-produced', artifacts: 'not-produced' },
+      },
+    ];
+    const point = join(directory, 'c1');
+    await mkdir(join(point, 'profiling'), { recursive: true });
+    await writeFile(
+      join(point, 'profiling', 'result.json'),
+      JSON.stringify({
+        workload: { durationSeconds: 600 },
+        deviceProfile: {
+          backend: 'msprof',
+          preset: 'compute',
+          aggregate: { mac_fp16_ratio_mean: 0.7 },
+          availability: { status: 'available' },
+        },
+      }),
+    );
+    await writeFile(
+      join(point, 'measurement.json'),
+      JSON.stringify({ key: object(snap.records[0]).key }),
+    );
+    const operation = await createInferencebench(
+      {
+        hardware: 'npu',
+        target: { service: { devices: [0] } },
+        benchmark: {
+          name: 'agentx',
+          workload: { type: 'replay', traces: 16, durationSeconds: 600 },
+          concurrency: [1],
+          collect: 'profiling',
+          profiling: { preset: 'compute' },
+        },
+      },
+      services,
+      async () => ({
+        kind: 'local',
+        exitCode: 0,
+        runId: 'native',
+        runDirectory: directory,
+        reportPath: null,
+        snapshot: snap,
+      }),
+    );
+
+    await operation.execute(
+      { candidateRef: 'candidate:a' },
+      context(directory).extend(services),
+    );
+
+    const measurement = measurements[0]!;
+    assert.deepEqual(measurement.metrics, {});
+    assert.equal(measurement.comparisonKey, null);
+    assert.equal(measurement.coverage, 'partial');
+    const items = object(stored.get(string(measurement.itemsRef))).items;
+    assert.ok(Array.isArray(items));
+    assert.equal(object(items[0]).comparisonKey, null);
+    assert.deepEqual(object(items[0]).metrics, {});
+    const profiling = (measurement.extensions as JsonObject[]).find(
+      (extension) => extension.schemaId === 'measurement.profiling/v1',
+    );
+    assert.ok(profiling);
+    const evidence = object(stored.get(string(profiling.artifactRef)));
+    assert.equal(evidence.backend, 'msprof');
+    assert.equal(evidence.preset, 'compute');
+    assert.equal(typeof evidence.artifactRef, 'string');
+    await operation.dispose();
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 for (const kind of ['agentbench', 'inferencebench'] as const) {
   for (const outcome of [
     'partial-error',

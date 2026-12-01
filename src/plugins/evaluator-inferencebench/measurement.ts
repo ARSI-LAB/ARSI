@@ -306,7 +306,7 @@ export async function normalizeEvaluation(
   const entriesByTask = new Map<string, JsonValue[]>();
   const profilingByTask = new Map<string, ProfilingArchiveStats>();
   let completedPoints = 0;
-  let comparisonKey = aisbench ? null : conditionsKey;
+  let comparisonKey: string | null = null;
   let metrics: JsonObject = {};
   for (const id of taskIds) {
     const record = records.find((v) => plain(v.key).taskId === id) ?? null;
@@ -327,6 +327,8 @@ export async function normalizeEvaluation(
         observations.artifactDirectory !== 'profiling')
         ? observations
         : null;
+    const profilingOnly =
+      observationForStep(record, 'profiling') !== null && !pointSummary;
     const details = await archiveItemDetails(
       context,
       id,
@@ -363,12 +365,17 @@ export async function normalizeEvaluation(
     let pointMetrics: JsonObject = {};
     const missingManifest = run.resultLayout && !pointManifestVerified;
     if (missingManifest) comparisonKey = null;
-    let pointKey = aisbench || missingManifest ? null : conditionsKey;
+    let pointKey =
+      aisbench || missingManifest || profilingOnly ? null : conditionsKey;
     const pointStatus = nativeStatus(record?.executionStatus, context.signal);
     let pointCoverage = record
-      ? aisbench || missingManifest || (run.resultLayout && !pointSummary)
-        ? 'partial'
-        : 'complete'
+      ? aisbench
+        ? pointManifestVerified
+          ? 'complete'
+          : 'partial'
+        : missingManifest || profilingOnly
+          ? 'partial'
+          : 'complete'
       : 'none';
     let parameters: JsonObject | null = null;
     if (
@@ -456,7 +463,9 @@ export async function normalizeEvaluation(
     const only = object(items[0]!);
     metrics = plain(only.metrics);
     comparisonKey =
-      typeof only.comparisonKey === 'string' ? only.comparisonKey : null;
+      only.coverage === 'complete' && typeof only.comparisonKey === 'string'
+        ? only.comparisonKey
+        : null;
   } else {
     comparisonKey = null;
   }

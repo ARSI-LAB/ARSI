@@ -3,7 +3,7 @@ allowBuilds:
   '@google/genai': false
   esbuild: true
   protobufjs: false
-  'arsi-evaluator@https://codeload.github.com/future-millionaire-wang/ARSI-Evaluator/tar.gz/ccb78c5bbf0b0f5ae843f61fa84bfd7fd63bcd51': true
+  'arsi-evaluator@https://codeload.github.com/future-millionaire-wang/ARSI-Evaluator/tar.gz/c9b24805b5feefd07c70325a25f6948978402d1b': true
   'agent-bundle-core@git+https://github.com/ARSI-LAB/agentbundle.git': true
   'agentbundle-workspace@git+https://github.com/ARSI-LAB/agentbundle.git': true
 overrides:

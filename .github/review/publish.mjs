@@ -6,7 +6,7 @@ export function sticky(comments, login) {
   const comment = comments.find(
     (c) => c.user.login === login && c.body.startsWith(summaryMarker + '\n'),
   );
-  if (!comment) return { round: 0, nits: [] };
+  if (!comment) return { round: 0 };
   const match = comment.body.match(
     /\n<!-- arsi-ai-review:state ([A-Za-z0-9_-]+) -->$/,
   );
@@ -15,8 +15,6 @@ export function sticky(comments, login) {
   if (
     !Number.isSafeInteger(state.round) ||
     state.round < 0 ||
-    !Array.isArray(state.nits) ||
-    state.nits.length > 3 ||
     (state.reviewed !== undefined &&
       (!Array.isArray(state.reviewed) ||
         state.reviewed.some((sha) => !/^[a-f0-9]{40}$/.test(sha)))) ||
@@ -149,13 +147,7 @@ export async function publish(
   fresh,
 ) {
   const head = pr.head.sha;
-  const nits = new Set(state.nits);
-  const findings = result.findings.filter((f) => {
-    if (f.severity !== 'Nit' || nits.has(f.finding_id)) return true;
-    if (nits.size >= 3) return false;
-    nits.add(f.finding_id);
-    return true;
-  });
+  const { findings } = result;
   const important = Map.groupBy(
     findings.filter((f) => f.severity === 'Important'),
     (f) => f.bug_class,
@@ -258,10 +250,13 @@ export async function publish(
       .join(', ') +
     '.';
   if (findings.length) {
-    body += '\n\n| Severity | Location | Finding |\n| --- | --- | --- |';
+    body +=
+      '\n\n| Category | Severity | Location | Finding |\n| --- | --- | --- | --- |';
     for (const [index, f] of findings.entries()) {
       const row =
         '\n| ' +
+        f.category +
+        ' | ' +
         f.severity +
         ' | ' +
         plain(f.file) +
@@ -302,7 +297,6 @@ export async function publish(
           head,
         ]),
       ],
-      nits: [...nits],
     }),
   );
 }

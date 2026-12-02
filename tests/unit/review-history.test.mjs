@@ -36,7 +36,13 @@ test('subsequent review rounds follow the current PR history', async (t) => {
         previous,
         pr: { number: 1, base: { sha: base }, head: { sha: head } },
       },
-      ({ patch, context, fullPaths }) => ({ patch, context, fullPaths }),
+      ({ patch, context, fullPaths, changedLines, findingLimit }) => ({
+        patch,
+        context,
+        fullPaths,
+        changedLines,
+        findingLimit,
+      }),
     );
   };
 
@@ -62,18 +68,24 @@ test('subsequent review rounds follow the current PR history', async (t) => {
   await run('switch', '-c', 'topic');
   const runtime = 'src/runtime/change.ts';
   const unit = 'tests/unit/change.ts';
-  await write(runtime, 'first PR change\n');
+  await write(runtime, 'first PR change\n'.repeat(750));
   const first = await commit('first round');
+  const firstSnapshot = await snapshot();
+  assert.equal(firstSnapshot.changedLines, 750);
+  assert.equal(firstSnapshot.findingLimit, 3);
   await write(unit, 'second PR change\n');
   const second = await commit('second round');
 
   await t.test(
     'fast-forward uses the incremental patch and full PR guide routes',
     async () => {
-      const { patch, context, fullPaths } = await snapshot(first);
+      const { patch, context, fullPaths, changedLines, findingLimit } =
+        await snapshot(first);
       assert.match(patch, /second PR change/);
       assert.doesNotMatch(patch, /first PR change/);
       assert.deepEqual(fullPaths, [runtime, unit]);
+      assert.equal(changedLines, 751);
+      assert.equal(findingLimit, 4);
       assert.deepEqual(context, [
         { path: 'AGENTS.md', content: 'Rules' },
         { path: guide, content: 'Trusted runtime guide' },
@@ -91,7 +103,9 @@ test('subsequent review rounds follow the current PR history', async (t) => {
     'amend falls back to the full PR after the old head is pruned',
     async () => {
       await assert.rejects(run('cat-file', '-e', second));
-      const { patch } = await snapshot(second);
+      const { patch, changedLines, findingLimit } = await snapshot(second);
+      assert.equal(changedLines, 751);
+      assert.equal(findingLimit, 4);
       assert.match(patch, /first PR change/);
       assert.match(patch, /amended PR change/);
     },
@@ -105,7 +119,9 @@ test('subsequent review rounds follow the current PR history', async (t) => {
   await run('rebase', 'master');
 
   const assertCurrentPr = async () => {
-    const { patch } = await snapshot(amended);
+    const { patch, changedLines, findingLimit } = await snapshot(amended);
+    assert.equal(changedLines, 751);
+    assert.equal(findingLimit, 4);
     assert.match(patch, /first PR change/);
     assert.match(patch, /amended PR change/);
     assert.doesNotMatch(patch, /base-only|unrelated upstream change/);
@@ -120,5 +136,29 @@ test('subsequent review rounds follow the current PR history', async (t) => {
   await t.test(
     'merging master into the PR also excludes upstream-only changes',
     assertCurrentPr,
+  );
+
+  await t.test(
+    'replay volume counts text rename sides and excludes binary files',
+    async () => {
+      await run('switch', 'master');
+      await write('old.txt', 'moved line\n'.repeat(1501));
+      await write('removed.txt', 'remove me\n');
+      await commit('prepare volume fixture');
+      await run('switch', '-c', 'moves');
+      await write('image.bin', Buffer.from([0, 10, 10, 10]));
+      await commit('add binary file');
+      const binary = await snapshot();
+      assert.equal(binary.changedLines, 0);
+      assert.equal(binary.findingLimit, 3);
+      await run('mv', 'old.txt', 'new.txt');
+      await run('rm', 'removed.txt');
+      await write('added.txt', 'added\n'.repeat(2));
+      await commit('rename, add and delete text files');
+      const moved = await snapshot();
+      assert.match(moved.patch, /rename from old\.txt/);
+      assert.equal(moved.changedLines, 2 * 1501 + 1 + 2);
+      assert.equal(moved.findingLimit, 12);
+    },
   );
 });

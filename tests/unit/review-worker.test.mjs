@@ -17,6 +17,7 @@ import {
   github,
   greenRules,
   isResolvePermissionError,
+  summaryMarker,
 } from '../../.github/review/github.mjs';
 import {
   eligible,
@@ -36,6 +37,8 @@ const schema = JSON.parse(
 const snapshot = {
   head,
   schema,
+  changedLines: 12,
+  findingLimit: 3,
   promptPath: skillPath,
   prompt: 'trusted',
   context: [],
@@ -51,6 +54,7 @@ const input = {
 };
 const finding = {
   severity: 'Important',
+  category: 'functional',
   finding_id: 'a',
   bug_class: 'wrong-result',
   file: 'diff.ts',
@@ -65,7 +69,7 @@ const finding = {
 };
 const result = (findings, threads = []) => ({ findings, threads });
 const ok = async () => {};
-const state = { round: 0, nits: [] };
+const state = { round: 0 };
 const pr = { number: 12, head: { sha: head } };
 
 test('L1 belongs to this PR, head and latest attempt', async () => {
@@ -610,6 +614,27 @@ test('only Important candidates run a fresh verifier, with strict schema, diff a
   );
 });
 
+test('final validation allows both categories to fill and rejects either category exceeding its own limit', async () => {
+  const drafts = ['functional', 'usability'].flatMap((category) =>
+    Array.from({ length: snapshot.findingLimit }, (_, i) => ({
+      ...finding,
+      finding_id: category + '-' + i,
+      severity: i === 0 ? 'Pre-existing' : 'Nit',
+      category,
+    })),
+  );
+  const submit = (findings) =>
+    review(snapshot, input, undefined, async () => result(findings));
+  assert.deepEqual((await submit(drafts)).findings, drafts);
+  for (const category of ['functional', 'usability']) {
+    const overflowing = [
+      ...drafts.filter((f) => f.category === category),
+      { ...finding, finding_id: 'over-limit', category },
+    ];
+    await assert.rejects(submit(overflowing), /Finding limit exceeded/);
+  }
+});
+
 test('mixed reviews publish only GitHub-addressable Important lines and retain summary-only findings on changed files', async () => {
   const anchors = changedLines(
     [
@@ -640,12 +665,19 @@ test('mixed reviews publish only GitHub-addressable Important lines and retain s
       side: 'LEFT',
       line: 17,
     },
-    { ...finding, finding_id: 'nit', severity: 'Nit', line: 9 },
+    {
+      ...finding,
+      finding_id: 'nit',
+      severity: 'Nit',
+      category: 'usability',
+      line: 9,
+    },
     { ...finding, finding_id: 'existing', severity: 'Pre-existing', line: 8 },
     {
       ...finding,
       finding_id: 'missing',
       severity: 'Nit',
+      category: 'usability',
       file: 'untouched.ts',
     },
   ];
@@ -710,7 +742,7 @@ test('mixed reviews publish only GitHub-addressable Important lines and retain s
   assert.equal(comments.length, 2);
 });
 
-test('partial publication reconciles native threads, deduplicates root classes, caps Nits and preserves a single sticky summary', async () => {
+test('publication retains all accepted Nits by category and reconciles existing review state', async () => {
   const reviews = [],
     summaries = [];
   const api = {
@@ -723,22 +755,44 @@ test('partial publication reconciles native threads, deduplicates root classes, 
     ...Array.from({ length: 5 }, (_, i) => ({
       ...finding,
       severity: 'Nit',
+      category: 'usability',
       finding_id: 'nit-' + i,
     })),
   ];
+  const legacy = {
+    id: 1,
+    user: { login: 'worker' },
+    body:
+      summaryMarker +
+      '\nPrevious review\n<!-- arsi-ai-review:state ' +
+      Buffer.from(JSON.stringify({ round: 0, nits: ['x', 'y', 'z'] })).toString(
+        'base64url',
+      ) +
+      ' -->',
+  };
   await publish(
     api,
     pr,
-    state,
+    sticky([legacy], 'worker'),
     'worker',
     [],
-    snapshot,
+    { ...snapshot, changedLines: 1001, findingLimit: 5 },
     { ...result(findings), dropped: 2 },
     ok,
   );
   assert.equal(reviews[0][2].length, 1);
   assert.match(reviews[0][2][0].body, /Additional occurrences/);
+  assert.equal(summaries[0][1], legacy.id);
   assert.match(summaries[0][2], /Verifier dropped 2/);
+  assert.match(
+    summaries[0][2],
+    /\| Category \| Severity \| Location \| Finding \|/,
+  );
+  assert.equal(
+    summaries[0][2].match(/^\| functional \| Important \|/gm).length,
+    2,
+  );
+  assert.equal(summaries[0][2].match(/^\| usability \| Nit \|/gm).length, 5);
   assert.ok(summaries[0][2].includes(skillPath));
   assert.doesNotMatch(summaries[0][2], /pending publication/);
   const owned = { id: 1, body: summaries[0][2], user: { login: 'worker' } };
@@ -747,7 +801,7 @@ test('partial publication reconciles native threads, deduplicates root classes, 
     'worker',
   );
   assert.equal(read.id, 1);
-  assert.equal(read.nits.length, 3);
+  assert.ok(!Object.hasOwn(read, 'nits'));
   assert.equal(eligible(read, head), false);
   assert.equal(eligible({ ...read, head: 'b'.repeat(40) }, head), false);
   assert.equal(eligible({ ...read, round: 3 }, 'b'.repeat(40)), false);
@@ -783,8 +837,8 @@ test('partial publication reconciles native threads, deduplicates root classes, 
     assert.equal(latest.head, head);
     assert.equal(latest.failed, attempted);
     assert.equal(latest.completedSummary, read.completedSummary);
-    assert.match(body, /\| Important \| diff\.ts/);
-    assert.match(body, /\| Nit \| diff\.ts/);
+    assert.match(body, /\| functional \| Important \| diff\.ts/);
+    assert.match(body, /\| usability \| Nit \| diff\.ts/);
     assert.equal(body.split('AI Review Skipped').length - 1, 1);
     assert.equal(body.split('## Last completed review').length - 1, 1);
   }

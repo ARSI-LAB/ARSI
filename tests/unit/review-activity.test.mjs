@@ -150,6 +150,7 @@ if (args.includes('--output-schema')) {
     finding_id: 'fixture',
     bug_class: 'fixture-class',
     severity: 'Important',
+    category: 'functional',
     file: 'a',
     side: 'RIGHT',
     line: 1,
@@ -185,6 +186,8 @@ if (args.includes('--output-schema')) {
     temp,
     worktree: temp,
     emptyGhConfig: temp,
+    changedLines: 751,
+    findingLimit: 4,
     schema: JSON.parse(
       await readFile(
         new URL('../../.github/review/finding.schema.json', import.meta.url),
@@ -221,6 +224,17 @@ if (args.includes('--output-schema')) {
     );
     assert.ok(!first.args.includes('--output-schema'));
     assert.ok(!first.args.includes('--output-last-message'));
+    const mcpArgs = 'mcp_servers.review_submission.args=';
+    const serverArgs = JSON.parse(
+      first.args.find((arg) => arg.startsWith(mcpArgs)).slice(mcpArgs.length),
+    );
+    const prepared = JSON.parse(await readFile(serverArgs.at(-2), 'utf8'));
+    assert.equal(prepared.changedLines, 751);
+    assert.equal(prepared.findingLimit, 4);
+    assert.match(
+      first.prompt,
+      /751 text lines.*at most 4 functional findings and at most 4 usability findings/,
+    );
     assert.match(
       first.prompt,
       /finish_review[\s\S]*Trusted strategy fixture[\s\S]*<untrusted-data-/,

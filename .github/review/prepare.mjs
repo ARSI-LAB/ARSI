@@ -152,6 +152,25 @@ export async function withSnapshot(config, use) {
       base = trusted;
     }
     const mergeBase = (await runGit(['merge-base', base, head])).trim();
+    // Match replay's full PR numstat, including both paths of a text rename.
+    // Displayed patches and inline anchors retain rename detection.
+    const stat = await runGit([
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--numstat',
+      '-z',
+      mergeBase,
+      head,
+      '--',
+    ]);
+    let textLines = 0;
+    for (const row of stat.split('\0')) {
+      if (!row) continue;
+      const [added, deleted] = row.split('\t', 2);
+      if (added !== '-') textLines += Number(added) + Number(deleted);
+    }
     let reviewBase = mergeBase;
     if (previous && previous !== mergeBase) {
       // The head fetch already includes its ancestors. Reuse a reviewed commit
@@ -208,6 +227,8 @@ export async function withSnapshot(config, use) {
       emptyGhConfig,
       head,
       patch: incremental.patch,
+      changedLines: textLines,
+      findingLimit: Math.min(12, Math.max(3, Math.ceil(textLines / 250))),
       fullPaths: full.files,
       anchors: full.anchors,
       context,

@@ -17,4 +17,4 @@ Evaluate these dimensions in one pass:
 6. Flag duplicated rules, debugging narration or claims of verification unsupported by the evidence.
 7. Check that changes to directories, commands or responsibilities keep AGENTS.md and docs/AGENTS.md accurate.
 
-Suppress issues covered by the supplied successful L1 rules. Important requires a real defect and impact. Nit is optional and limited to three. Pre-existing is advisory only.
+Suppress issues covered by the supplied successful L1 rules. Classify each finding as functional or usability and assess its severity independently. Important requires a real defect and impact and is eligible for an inline thread. Nit and Pre-existing are summary-only advisories.

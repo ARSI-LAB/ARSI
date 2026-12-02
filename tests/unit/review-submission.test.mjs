@@ -20,6 +20,8 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     schema,
     anchors: [['diff.ts', { LEFT: [[3, 4]], RIGHT: [[2, 5]] }]],
     open: ['thread-one', 'thread-two'],
+    changedLines: 751,
+    findingLimit: 4,
   });
   await writeFile(context, prepared);
   const finding = {
@@ -29,6 +31,7 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     side: 'RIGHT',
     line: 5,
     severity: 'Important',
+    category: 'functional',
     problem: 'Returns the input.',
     impact: 'The caller receives the wrong value.',
     recommendation: 'Apply the documented transform.',
@@ -37,7 +40,23 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     acceptance: 'Verify that input 2 is transformed to 4.',
   };
   const corrected = { ...finding, side: 'LEFT', line: 4 };
-  const advisory = { ...finding, finding_id: 'nit', severity: 'Nit', line: 12 };
+  const advisory = {
+    ...finding,
+    finding_id: 'nit',
+    severity: 'Nit',
+    category: 'usability',
+    line: 12,
+  };
+  const functional = ['f1', 'f2', 'f3'].map((finding_id) => ({
+    ...finding,
+    finding_id,
+  }));
+  const usability = ['u1', 'u2', 'u3'].map((finding_id) => ({
+    ...advisory,
+    finding_id,
+  }));
+  const reclassified = { ...functional[0], category: 'usability' };
+  const replacement = { ...finding, finding_id: 'replacement' };
   const open = {
     thread_id: 'thread-one',
     disposition: 'open',
@@ -64,6 +83,11 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     report({ line: 1.5 }, /line must be an integer/),
     report({ side: 'right' }, /side must be one of LEFT, RIGHT/),
     report({ severity: 'Critical' }, /severity must be one of/),
+    report({ category: undefined }, /Missing category/),
+    report(
+      { category: 'other' },
+      /category must be one of functional, usability/,
+    ),
     report({ file: 'other.ts' }, /file must match an exact path/),
     report({ side: 'LEFT', line: 2 }, /line 2 is outside the LEFT diff hunks/),
     report({ line: 6 }, /line 6 is outside the RIGHT diff hunks/),
@@ -73,6 +97,15 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     ['retract_finding', { finding_id: finding.finding_id }],
     report(corrected),
     report(advisory),
+    ...functional.map((f) => report(f)),
+    report(replacement, /functional=4, usability=1, limit=4.*retract_finding/),
+    ...usability.map((f) => report(f)),
+    report(reclassified, /Duplicate finding_id/),
+    ['retract_finding', { finding_id: reclassified.finding_id }],
+    report(reclassified, /functional=3, usability=4, limit=4.*retract_finding/),
+    ['retract_finding', { finding_id: advisory.finding_id }],
+    report(reclassified),
+    report(replacement),
     [
       'dispose_open_thread',
       { ...open, thread_id: 'external' },
@@ -136,6 +169,7 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     listed.result.tools[0].inputSchema,
     schema.properties.findings.items,
   );
+  assert.match(listed.result.tools[0].description, /751 text lines.*up to 4/);
   assert.deepEqual(
     listed.result.tools[2].inputSchema,
     schema.properties.threads.items,
@@ -151,7 +185,13 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     if (error) assert.match(result.content[0].text, error);
   }
   assert.deepEqual(JSON.parse(await readFile(state, 'utf8')), {
-    findings: [corrected, advisory],
+    findings: [
+      corrected,
+      ...functional.slice(1),
+      ...usability,
+      reclassified,
+      replacement,
+    ],
     threads: [accepted, fixed],
   });
   assert.equal(await readFile(context, 'utf8'), prepared);

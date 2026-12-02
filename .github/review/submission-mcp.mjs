@@ -9,6 +9,12 @@ export function inDiffHunk(ranges, side, line) {
   return ranges?.[side]?.some(([first, last]) => line >= first && line <= last);
 }
 
+export function countFindingsByCategory(findings) {
+  const counts = { functional: 0, usability: 0 };
+  for (const finding of findings) counts[finding.category]++;
+  return counts;
+}
+
 // Validate the flat object schemas advertised by these tools without a runtime dependency.
 function validateArguments(schema, args) {
   if (!args || typeof args !== 'object' || Array.isArray(args))
@@ -46,7 +52,12 @@ function validateArguments(schema, args) {
   }
 }
 
-function submission({ anchors, open, schema }, statePath) {
+function submission(
+  { anchors, open, schema, changedLines, findingLimit },
+  statePath,
+) {
+  if (!Number.isSafeInteger(findingLimit) || findingLimit < 1)
+    throw new Error('Expected a positive finding limit');
   const diff = new Map(anchors);
   const allowedThreads = new Set(open);
   const findings = new Map();
@@ -56,8 +67,7 @@ function submission({ anchors, open, schema }, statePath) {
   const definitions = [
     {
       name: 'report_finding',
-      description:
-        'Add one finding to the draft. An Important finding must use an exact file, side and line inside a hunk of the full PR diff. Correct any validation error and retry.',
+      description: `Add one finding to the draft. The full PR diff adds and deletes ${changedLines} text lines. Each category allows up to ${findingLimit} findings. An Important finding must use an exact file, side and line inside a hunk of the full PR diff. Correct any validation error and retry.`,
       inputSchema: findingInput,
       run(finding) {
         if (findings.has(finding.finding_id))
@@ -80,6 +90,11 @@ function submission({ anchors, open, schema }, statePath) {
                 finding.file,
             );
         }
+        const counts = countFindingsByCategory(findings.values());
+        if (counts[finding.category] >= findingLimit)
+          throw new Error(
+            `The ${finding.category} category is full (functional=${counts.functional}, usability=${counts.usability}, limit=${findingLimit} per category). Use retract_finding to remove a lower-priority draft in the same category before retrying.`,
+          );
         findings.set(finding.finding_id, finding);
         return 'Finding recorded.';
       },

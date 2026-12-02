@@ -30,6 +30,11 @@
             "enum": ["Important", "Nit", "Pre-existing"],
             "description": "Important requires a valid inline anchor. Nit and Pre-existing are summary-only advisories."
           },
+          "category": {
+            "type": "string",
+            "enum": ["functional", "usability"],
+            "description": "Use functional for defects in logic, contracts, concurrency or cancellation, resource lifecycles, business correctness, or discrepancies between implementation and documentation. Use usability for issues with API simplicity, consistent command registration or naming, readability, maintainability, or the developer or user experience."
+          },
           "bug_class": {
             "type": "string",
             "maxLength": 80,
@@ -90,6 +95,7 @@
           "line",
           "side",
           "severity",
+          "category",
           "bug_class",
           "finding_id",
           "problem",

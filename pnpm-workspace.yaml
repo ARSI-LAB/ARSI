@@ -3,15 +3,10 @@ allowBuilds:
   '@google/genai': false
   esbuild: true
   protobufjs: false
-  'arsi-evaluator@git+https://github.com/ARSI-LAB/ARSI-Evaluator.git': true
+  'arsi-evaluator@git+https://github.com/chestnut19981123/ember-evaluator.git': true
   'agent-bundle-core@git+https://github.com/ARSI-LAB/agentbundle.git': true
   'agentbundle-workspace@git+https://github.com/ARSI-LAB/agentbundle.git': true
 overrides:
   agent-bundle-core: 'git+https://github.com/ARSI-LAB/agentbundle.git#0.0.2&path:/packages/core'
 nodeLinker: hoisted
 blockExoticSubdeps: false
-
-# The pinned 0.0.7 SDK plus this distribution patch matches Evaluator commit
-# 108c00620647a0c9b858df44f270257f4c6595e6. Replace both when upgrading the pin.
-patchedDependencies:
-  arsi-evaluator@0.1.0: patches/arsi-evaluator-108c0062.patch

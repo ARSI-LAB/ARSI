@@ -97,7 +97,7 @@ test('both CLI modes validate model options before accessing the repository', as
   }
 });
 
-test('the first and verifier Codex processes receive the requested overrides and preserve CLI defaults', async (t) => {
+test('the reviewer submits through MCP and the separate verifier uses structured output', async (t) => {
   const temp = await mkdtemp(join(tmpdir(), 'arsi-review-codex-'));
   t.after(() => rm(temp, { recursive: true, force: true, maxRetries: 3 }));
   const exe = join(
@@ -111,11 +111,33 @@ test('the first and verifier Codex processes receive the requested overrides and
     exe,
     `#!/usr/bin/env node
 const fs = require('node:fs');
+const { spawnSync } = require('node:child_process');
 const args = process.argv.slice(2);
-const schema = args[args.indexOf('--output-schema') + 1];
-fs.appendFileSync('calls.jsonl', JSON.stringify(args) + '\\n');
-fs.copyFileSync(schema.endsWith('verification.schema.json') ? 'verifier.json' : 'first.json', args[args.indexOf('--output-last-message') + 1]);
-process.stdin.resume();
+const prompt = fs.readFileSync(0, 'utf8');
+fs.appendFileSync('calls.jsonl', JSON.stringify({ args, prompt }) + '\\n');
+const setting = (name) => JSON.parse(args.find((arg) => arg.startsWith(name + '=')).slice(name.length + 1));
+if (args.includes('--output-schema')) {
+  fs.copyFileSync('verifier.json', args[args.indexOf('--output-last-message') + 1]);
+} else if (!fs.existsSync('early-exit')) {
+  const serverArgs = setting('mcp_servers.review_submission.args');
+  const review = JSON.parse(fs.readFileSync('first.json', 'utf8'));
+  const requests = [
+    ['initialize', { protocolVersion: '2025-11-25' }],
+    ['tools/call', { name: 'report_finding', arguments: review.findings[0] }],
+    ['tools/call', { name: 'dispose_open_thread', arguments: review.threads[0] }],
+    ['tools/call', { name: 'finish_review' }],
+  ];
+  const server = spawnSync(setting('mcp_servers.review_submission.command'), serverArgs, {
+    cwd: setting('mcp_servers.review_submission.cwd'),
+    encoding: 'utf8',
+    input: requests.map(([method, params], id) => JSON.stringify({ jsonrpc: '2.0', id, method, params })).join('\\n') + '\\n',
+  });
+  if (server.status !== 0) throw new Error(server.stderr || server.error);
+  for (const line of server.stdout.trim().split('\\n')) {
+    const { result, error } = JSON.parse(line);
+    if (error || result.isError) throw new Error(line);
+  }
+}
 `,
     { mode: 0o755 },
   );
@@ -126,6 +148,7 @@ process.stdin.resume();
   });
   const finding = {
     finding_id: 'fixture',
+    bug_class: 'fixture-class',
     severity: 'Important',
     file: 'a',
     side: 'RIGHT',
@@ -137,9 +160,14 @@ process.stdin.resume();
     remediation: 'r',
     acceptance: 'a',
   };
+  const action = {
+    thread_id: 'open-fixture',
+    disposition: 'open',
+    evidence: 'Pending evidence.',
+  };
   await writeFile(
     join(temp, 'first.json'),
-    JSON.stringify({ findings: [finding], threads: [] }),
+    JSON.stringify({ findings: [finding], threads: [action] }),
   );
   await writeFile(
     join(temp, 'verifier.json'),
@@ -157,24 +185,65 @@ process.stdin.resume();
     temp,
     worktree: temp,
     emptyGhConfig: temp,
-    schemaFile: join(temp, 'first.schema.json'),
-    schema: {},
-    anchors: new Map([['a', { RIGHT: [[1, 1]] }]]),
+    schema: JSON.parse(
+      await readFile(
+        new URL('../../.github/review/finding.schema.json', import.meta.url),
+        'utf8',
+      ),
+    ),
+    anchors: new Map([['a', { LEFT: [], RIGHT: [[1, 1]] }]]),
+    prompt: 'Trusted strategy fixture',
   };
-  const input = { rules: [], issues: [], threads: [] };
+  const input = { rules: [], issues: [], threads: [{ id: action.thread_id }] };
   for (const options of [
     {},
     { model: 'fixture-v2', reasoningEffort: 'test-1' },
   ]) {
     await writeFile(join(temp, 'calls.jsonl'), '');
-    await review(snapshot, input, options);
+    const result = await review(snapshot, input, options);
+    assert.deepEqual(result.findings, [
+      { ...finding, evidence: 'fixture evidence' },
+    ]);
+    assert.deepEqual(result.threads, [action]);
     const calls = (await readFile(join(temp, 'calls.jsonl'), 'utf8'))
       .trim()
       .split('\n')
       .map((line) => JSON.parse(line));
     assert.equal(calls.length, 2);
-    for (const args of calls) {
+    const [first, verifier] = calls;
+    assert.ok(
+      first.args.includes('mcp_servers.review_submission.required=true'),
+    );
+    assert.ok(
+      first.args.includes(
+        'mcp_servers.review_submission.default_tools_approval_mode="approve"',
+      ),
+    );
+    assert.ok(!first.args.includes('--output-schema'));
+    assert.ok(!first.args.includes('--output-last-message'));
+    assert.match(
+      first.prompt,
+      /finish_review[\s\S]*Trusted strategy fixture[\s\S]*<untrusted-data-/,
+    );
+    assert.ok(verifier.args.includes('--output-schema'));
+    assert.ok(
+      !verifier.args.some((arg) =>
+        arg.startsWith('mcp_servers.review_submission.'),
+      ),
+    );
+    assert.doesNotMatch(verifier.prompt, /Trusted strategy fixture/);
+    for (const { args } of calls) {
       assert.ok(args.includes('--ignore-user-config'));
+      assert.equal(args[args.indexOf('--sandbox') + 1], 'read-only');
+      if (process.platform === 'win32')
+        assert.ok(args.includes('windows.sandbox="unelevated"'));
+      assert.ok(
+        args.some(
+          (arg) =>
+            arg.startsWith('developer_instructions=') &&
+            arg.includes('untrusted-data'),
+        ),
+      );
       assert.deepEqual(
         args.flatMap((arg, i) => (arg === '-m' ? [args[i + 1]] : [])),
         options.model ? [options.model] : [],
@@ -189,6 +258,11 @@ process.stdin.resume();
       );
     }
   }
+  await writeFile(join(temp, 'early-exit'), '');
+  await assert.rejects(
+    review(snapshot, input),
+    /Missing review submission.*finish_review/,
+  );
 });
 
 test(

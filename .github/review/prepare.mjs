@@ -1,11 +1,4 @@
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from './process.mjs';
@@ -207,11 +200,6 @@ export async function withSnapshot(config, use) {
     const context = [];
     for (const path of sourcePaths)
       context.push({ path, content: await trustedBlob(path) });
-    const schemaFile = join(temp, 'finding.schema.json');
-    await writeFile(
-      schemaFile,
-      await trustedBlob('.github/review/finding.schema.json'),
-    );
     const emptyGhConfig = join(temp, 'empty-gh');
     await mkdir(emptyGhConfig);
     return await use({
@@ -223,8 +211,9 @@ export async function withSnapshot(config, use) {
       fullPaths: full.files,
       anchors: full.anchors,
       context,
-      schemaFile,
-      schema: JSON.parse(await readFile(schemaFile, 'utf8')),
+      schema: JSON.parse(
+        await trustedBlob('.github/review/finding.schema.json'),
+      ),
       promptPath,
       prompt: await trustedBlob(promptPath),
     });

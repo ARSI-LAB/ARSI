@@ -789,9 +789,11 @@ try {
   if(id==='policy.operator-search'){
    for(const resource of ['schemas/config.yaml','schemas/result.yaml'])assert.ok((await readFile(await packageResource(resolve(dirname(path),resource)),'utf8')).length);
    assert.deepEqual(policy.requirements.summarizer,operatorSummarizerContract);
-   assert.ok((await readFile(await packageResource(resolve(dirname(path),bindings.summarizer.config.promptFile)),'utf8')).trim().length);
-   const promptsDirectory=await packageResource(resolve(dirname(path),bindings.proposer.config.promptsDirectory));
-   for(const prompt of ['diagnose.md','generate.md','diagnose-metrics.md','generate-metrics.md','repair.md'])assert.ok((await readFile(await packageResource(resolve(promptsDirectory,prompt)),'utf8')).trim().length);
+   for(const directory of ['prompts','prompts-ascendc']){
+    for(const stage of ['diagnose','generate','diagnose-metrics','generate-metrics','repair','summarize']){
+     assert.ok((await readFile(await packageResource(resolve(dirname(path),directory,stage+'.md')),'utf8')).trim().length);
+    }
+   }
   }
  }
  register(runtime.registry);

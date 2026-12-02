@@ -55,6 +55,7 @@ async function fixture(
   t: TestContext,
   options: {
     entryFile?: string;
+    format?: 'ascendc';
     target?: JsonObject;
   } = {},
 ) {
@@ -119,6 +120,7 @@ async function fixture(
     target: { schema: options.target ?? target },
     baseline: { directory: baseline },
     entryFile: options.entryFile ?? sourcePath,
+    ...(options.format && { format: options.format }),
   };
   const application = await createApplicationKernel(config, context);
   const initial = await application.execute({ action: 'initialize' }, context);
@@ -178,6 +180,39 @@ test('kernel source leases preserve artifact identity and raw UTF-8 bytes until 
     code: 'ENOENT',
   });
   assert.deepEqual(await readdir(context.workspaces.directory), []);
+});
+
+test('Ascend C leases expose the selected format with the same source bundle and caller ABI', async (t) => {
+  const { application, context, initial, config } = await fixture(t, {
+    format: 'ascendc',
+  });
+  validate(kernelApplicationDefinition.configSchema, config);
+  assert.throws(
+    () =>
+      validate(kernelApplicationDefinition.configSchema, {
+        ...config,
+        format: 'cuda',
+      }),
+    /format/,
+  );
+  const lease = await application.execute(
+    {
+      action: 'acquire',
+      candidateRef: initial.initialCandidateRef,
+      instanceId: 'ascendc-source',
+      capability: 'kernel-source',
+    },
+    context,
+  );
+  assert.ok(lease.action === 'acquire');
+  const execution = parseKernelExecution(lease.execution);
+  assert.equal(execution.format, 'ascendc');
+  assert.equal(execution.entryPoint, 'kernel_function');
+  assert.ok(execution.sourceFiles.some((file) => file.path === sourcePath));
+  await application.execute(
+    { action: 'release', instanceId: 'ascendc-source' },
+    context,
+  );
 });
 
 test('kernel bundle supports a read-only entry and helper-only edits', async (t) => {

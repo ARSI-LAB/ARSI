@@ -74,7 +74,11 @@ async function setup(
   await writeFile(fixture.recipePath, stringify(recipe));
   const runtime = await createRuntime({ rootDirectory: fixture.root });
   t.after(() => runtime.dispose());
-  const requests: { input: JsonObject; source: string }[] = [];
+  const requests: {
+    input: JsonObject;
+    source: string;
+    instructions: string;
+  }[] = [];
   let generated = 0;
   const agent: OperationDefinition<AgentInput, AgentOutput, JsonObject> = {
     id: 'agent.operator-policy-fixture',
@@ -90,6 +94,10 @@ async function setup(
           );
           requests.push({
             input,
+            instructions: await readFile(
+              join(request.cwd, 'AGENTS.md'),
+              'utf8',
+            ),
             source: await readFile(
               join(request.cwd, 'context/sources', string(input.sourcePath)),
               'utf8',
@@ -219,6 +227,89 @@ test('operator search inherits policy prompt paths while resolving recipe overri
   assert.equal(
     custom.bindings.proposer!.config.promptsDirectory,
     join(f.root, 'example/custom-prompts'),
+  );
+});
+
+test('Ascend C search locks all six selected prompts and delivers them to proposal and summary agents', async (t) => {
+  const f = await setup(t, {
+    markers: ['fixture:incorrect', 'fixture:latency=8'],
+  });
+  const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
+  object(object(declaration.application).config).format = 'ascendc';
+  await writeFile(f.recipePath, stringify(declaration));
+  const recipe = await Recipe.load(f.recipePath, f.registry);
+  const prompts = fileURLToPath(
+    new URL(
+      '../../src/policies/operator-search/prompts-ascendc',
+      import.meta.url,
+    ),
+  );
+  assert.equal(recipe.bindings.proposer!.config.promptsDirectory, prompts);
+  assert.equal(
+    recipe.bindings.summarizer!.config.promptFile,
+    join(prompts, 'summarize.md'),
+  );
+  const experiment = await f.manager.run(f.recipePath, {
+    id: 'ascendc-prompts',
+  });
+  assert.equal(experiment.status, 'succeeded');
+  const definition = await f.manager.facts.read(
+    'definitions',
+    string(experiment.id),
+  );
+  const locked = object(object(definition.recipe).bindings);
+  const lockedPrompts = string(
+    object(object(locked.proposer).config).promptsDirectory,
+  );
+  const lockedSummary = string(
+    object(object(locked.summarizer).config).promptFile,
+  );
+  assert.notEqual(lockedPrompts, prompts);
+  assert.notEqual(lockedSummary, join(prompts, 'summarize.md'));
+  for (const stage of [
+    'diagnose',
+    'generate',
+    'repair',
+    'diagnose-metrics',
+    'generate-metrics',
+    'summarize',
+  ]) {
+    const selected = await readFile(join(prompts, stage + '.md'), 'utf8');
+    assert.match(selected, /Ascend C/);
+    assert.equal(
+      await readFile(
+        stage === 'summarize'
+          ? lockedSummary
+          : join(lockedPrompts, stage + '.md'),
+        'utf8',
+      ),
+      selected,
+    );
+  }
+  assert.deepEqual(
+    f.requests.map(({ input }) => input.stage),
+    ['diagnose', 'generate', 'repair', 'summarize'],
+  );
+  for (const { input, instructions } of f.requests) {
+    const selected = await readFile(
+      join(prompts, string(input.stage) + '.md'),
+      'utf8',
+    );
+    assert.ok(instructions.startsWith(selected.trimEnd()));
+  }
+  const bindings = object(declaration.bindings);
+  object(object(bindings.proposer).config).promptsDirectory = './own-prompts';
+  bindings.summarizer = { config: { promptFile: './own-summary.md' } };
+  const custom = await Recipe.fromJSON(declaration, f.registry, {
+    sourcePath: f.recipePath,
+  });
+  assert.equal(
+    custom.bindings.proposer!.config.promptsDirectory,
+    join(f.root, 'example/own-prompts'),
+  );
+  assert.equal(
+    custom.bindings.summarizer!.config.promptFile,
+    join(f.root, 'example/own-summary.md'),
   );
 });
 

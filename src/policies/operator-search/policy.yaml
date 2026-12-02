@@ -98,12 +98,12 @@ defaults:
     proposer:
       plugin: proposer.operator
       config:
-        promptsDirectory: ./prompts
+        promptsDirectory: ${{ if(application.plugin == 'application.kernel' && application.config.format == 'ascendc', './prompts-ascendc', './prompts') }}
     summarizer:
       plugin: summarizer.operator
       config:
         agentRef: agent
-        promptFile: ./prompts/summarize.md
+        promptFile: ${{ if(application.plugin == 'application.kernel' && application.config.format == 'ascendc', './prompts-ascendc/summarize.md', './prompts/summarize.md') }}
 steps:
   - id: evaluate_baseline
     use: evaluator

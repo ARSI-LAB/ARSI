@@ -6,7 +6,9 @@ import type { OperationDefinition } from '../../contracts/operation.js';
 import { object, string, freezeSnapshot } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Registry } from '../registry/index.js';
-import { resolvePaths } from './config.js';
+import { configPathFields } from '../../shared/paths.js';
+import { evaluateTemplate } from '../policy/expression.js';
+import { pointerParent, resolvePaths } from './config.js';
 
 export interface BindingSource {
   /** Raw declaration data is validated before any internal merge. */
@@ -18,6 +20,8 @@ export interface ResolveBindingOptions {
   name: string;
   required: PluginContract;
   registry: Registry;
+  /** Validated application binding available to Policy default resource expressions. */
+  application?: BindingData;
   defaults?: BindingSource;
   override?: BindingSource;
 }
@@ -33,7 +37,11 @@ export function mergeDeclarations(
   override: JsonObject,
   defaultsDirectory: string | ((pointer: string) => string),
   overrideDirectory: string,
-): { value: JsonObject; directory(pointer: string): string } {
+): {
+  value: JsonObject;
+  directory(pointer: string): string;
+  inherited: ReadonlySet<string>;
+} {
   const origins = new Map<string, string>();
   const recordOrigins = (
     value: JsonValue,
@@ -66,17 +74,21 @@ export function mergeDeclarations(
       else {
         result[key] = structuredClone(value);
         for (const known of origins.keys())
-          if (known === child || known.startsWith(`${child}/`))
+          if (known === child || known.startsWith(`${child}/`)) {
             origins.delete(known);
+            inherited.delete(known);
+          }
         recordOrigins(value, child, directory);
       }
     }
     return result;
   };
   recordOrigins(defaults, '', defaultsDirectory);
+  const inherited = new Set(origins.keys());
   const value = merge(defaults, override, '', overrideDirectory);
   return {
     value,
+    inherited,
     directory(pointer) {
       let current = pointer;
       while (!origins.has(current) && current.includes('/'))
@@ -153,6 +165,26 @@ export class Binding {
       switched ? options.override!.directory : fallbackDirectory,
       options.override?.directory ?? fallbackDirectory,
     );
+    if (options.application && options.defaults && !switched) {
+      const environment = { application: { ...options.application } };
+      for (const { pointer, reference } of configPathFields(
+        definition.configSchema,
+        merged.value,
+      )) {
+        if (
+          !merged.inherited.has(pointer) ||
+          !reference.trimStart().startsWith('${{')
+        )
+          continue;
+        const path = string(
+          evaluateTemplate(reference, environment),
+          `${label}.config${pointer}`,
+        );
+        const { parent, key } = pointerParent(merged.value, pointer);
+        if (Array.isArray(parent)) parent[Number(key)] = path;
+        else parent[key] = path;
+      }
+    }
     validate(definition.configSchema, merged.value, `${label}.config`);
     const config = resolvePaths(
       merged.value,

@@ -108,6 +108,7 @@ async function invoke(
     ];
   } else {
     const contextFile = join(snapshot.temp, randomUUID() + '.context.json');
+    const staging = output + '.staging';
     await writeFile(
       contextFile,
       JSON.stringify({
@@ -122,10 +123,13 @@ async function invoke(
     const serverArgs = [
       '--permission',
       '--allow-fs-read=' + contextFile,
+      '--allow-fs-read=' + staging,
+      '--allow-fs-write=' + staging,
       '--allow-fs-write=' + output,
       submissionServer,
       contextFile,
       output,
+      staging,
     ];
     stageArgs = [
       '-c',

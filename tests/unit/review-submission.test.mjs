@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { command } from '../../.github/review/process.mjs';
 
 const source = new URL('../../.github/review/', import.meta.url);
@@ -11,11 +11,36 @@ const schema = JSON.parse(
   await readFile(new URL('finding.schema.json', source), 'utf8'),
 );
 
-test('submission MCP validates, revises and seals only the prepared review', async (t) => {
+test('submission MCP validates drafts and retries a failed staging write', async (t) => {
   const dir = await mkdtemp(join(tmpdir(), 'arsi-review-submission-'));
   t.after(() => rm(dir, { recursive: true, force: true, maxRetries: 3 }));
   const context = join(dir, 'context.json');
   const state = join(dir, 'state.json');
+  const staging = join(dir, 'state.json.staging');
+  const failFirstWrite = join(dir, 'fail-first-write.mjs');
+  await writeFile(
+    failFirstWrite,
+    `
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+const [, , , statePath, stagingPath] = process.argv;
+const writeFile = fs.writeFile;
+let first = true;
+fs.writeFile = async (path, text, options) => {
+  assert.equal(path, stagingPath);
+  if (first) {
+    first = false;
+    await writeFile(path, '{', options);
+    throw new Error('Simulated partial staging write');
+  }
+  await assert.rejects(fs.access(statePath), { code: 'ENOENT' });
+  assert.equal(await fs.readFile(stagingPath, 'utf8'), '{');
+  return writeFile(path, text, options);
+};
+syncBuiltinESMExports();
+`,
+  );
   const prepared = JSON.stringify({
     schema,
     anchors: [['diff.ts', { LEFT: [[3, 4]], RIGHT: [[2, 5]] }]],
@@ -99,7 +124,12 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     report(advisory),
     ...functional.map((f) => report(f)),
     report(replacement, /functional=4, usability=1, limit=4.*retract_finding/),
-    ...usability.map((f) => report(f)),
+    ...usability.slice(0, 2).map((f) => report(f)),
+    report(
+      { ...usability[2], file: 'untouched.ts' },
+      /file must match an exact path/,
+    ),
+    report(usability[2]),
     report(reclassified, /Duplicate finding_id/),
     ['retract_finding', { finding_id: reclassified.finding_id }],
     report(reclassified, /functional=3, usability=4, limit=4.*retract_finding/),
@@ -125,6 +155,7 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     ['finish_review', {}, /thread-two/],
     ['dispose_open_thread', accepted],
     ['dispose_open_thread', fixed],
+    ['finish_review', {}, /Simulated partial staging write/],
     ['finish_review', {}],
     report({ finding_id: 'late-finding' }, /Review already finalized/),
     ['finish_review', {}],
@@ -141,7 +172,14 @@ test('submission MCP validates, revises and seals only the prepared review', asy
   ];
   const stdout = await command(
     process.execPath,
-    [fileURLToPath(new URL('submission-mcp.mjs', source)), context, state],
+    [
+      '--import',
+      pathToFileURL(failFirstWrite).href,
+      fileURLToPath(new URL('submission-mcp.mjs', source)),
+      context,
+      state,
+      staging,
+    ],
     {
       input:
         requests
@@ -194,5 +232,6 @@ test('submission MCP validates, revises and seals only the prepared review', asy
     ],
     threads: [accepted, fixed],
   });
+  await assert.rejects(readFile(staging), { code: 'ENOENT' });
   assert.equal(await readFile(context, 'utf8'), prepared);
 });

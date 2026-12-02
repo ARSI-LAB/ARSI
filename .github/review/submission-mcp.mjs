@@ -1,4 +1,4 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, rename, writeFile } from 'node:fs/promises';
 import { isAbsolute, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -55,6 +55,7 @@ function validateArguments(schema, args) {
 function submission(
   { anchors, open, schema, changedLines, findingLimit },
   statePath,
+  stagingPath,
 ) {
   if (!Number.isSafeInteger(findingLimit) || findingLimit < 1)
     throw new Error('Expected a positive finding limit');
@@ -74,22 +75,21 @@ function submission(
           throw new Error(
             'Duplicate finding_id. Retract the current draft before replacing it.',
           );
-        if (finding.severity === 'Important') {
-          const ranges = diff.get(finding.file);
-          if (!ranges)
-            throw new Error(
-              'file must match an exact path in the full PR diff',
-            );
-          if (!inDiffHunk(ranges, finding.side, finding.line))
-            throw new Error(
-              'line ' +
-                finding.line +
-                ' is outside the ' +
-                finding.side +
-                ' diff hunks for ' +
-                finding.file,
-            );
-        }
+        const ranges = diff.get(finding.file);
+        if (!ranges)
+          throw new Error('file must match an exact path in the full PR diff');
+        if (
+          finding.severity === 'Important' &&
+          !inDiffHunk(ranges, finding.side, finding.line)
+        )
+          throw new Error(
+            'line ' +
+              finding.line +
+              ' is outside the ' +
+              finding.side +
+              ' diff hunks for ' +
+              finding.file,
+          );
         const counts = countFindingsByCategory(findings.values());
         if (counts[finding.category] >= findingLimit)
           throw new Error(
@@ -149,11 +149,9 @@ function submission(
           findings: [...findings.values()],
           threads: [...threads.values()],
         };
-        // Only finalization creates the host-selected file. Drafts stay in memory.
-        await writeFile(statePath, JSON.stringify(result), {
-          flag: 'wx',
-          mode: 0o600,
-        });
+        // A retry replaces any partial staging file before publishing the result.
+        await writeFile(stagingPath, JSON.stringify(result), { mode: 0o600 });
+        await rename(stagingPath, statePath);
         finished = true;
         return 'Review finalized.';
       },
@@ -172,17 +170,19 @@ function submission(
   };
 }
 
-async function serve(contextPath, statePath) {
+async function serve(contextPath, statePath, stagingPath) {
   if (
-    !contextPath ||
-    !statePath ||
-    !isAbsolute(contextPath) ||
-    !isAbsolute(statePath)
+    ![contextPath, statePath, stagingPath].every(
+      (path) => path && isAbsolute(path),
+    )
   )
-    throw new Error('Expected host-selected absolute context and state paths');
+    throw new Error(
+      'Expected absolute context, state and staging paths from the host',
+    );
   const review = submission(
     JSON.parse(await readFile(contextPath, 'utf8')),
     statePath,
+    stagingPath,
   );
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   const reply = (id, payload) =>
@@ -243,4 +243,4 @@ if (
   process.argv[1] &&
   pathToFileURL(resolve(process.argv[1])).href === import.meta.url
 )
-  await serve(process.argv[2], process.argv[3]);
+  await serve(process.argv[2], process.argv[3], process.argv[4]);

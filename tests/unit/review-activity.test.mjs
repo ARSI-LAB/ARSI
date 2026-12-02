@@ -228,7 +228,7 @@ if (args.includes('--output-schema')) {
     const serverArgs = JSON.parse(
       first.args.find((arg) => arg.startsWith(mcpArgs)).slice(mcpArgs.length),
     );
-    const prepared = JSON.parse(await readFile(serverArgs.at(-2), 'utf8'));
+    const prepared = JSON.parse(await readFile(serverArgs.at(-3), 'utf8'));
     assert.equal(prepared.changedLines, 751);
     assert.equal(prepared.findingLimit, 4);
     assert.match(

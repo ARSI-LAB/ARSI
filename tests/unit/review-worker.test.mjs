@@ -759,13 +759,14 @@ test('publication retains all accepted Nits by category and reconciles existing 
       finding_id: 'nit-' + i,
     })),
   ];
+  const legacyNits = ['x', 'y', 'z'];
   const legacy = {
     id: 1,
     user: { login: 'worker' },
     body:
       summaryMarker +
       '\nPrevious review\n<!-- arsi-ai-review:state ' +
-      Buffer.from(JSON.stringify({ round: 0, nits: ['x', 'y', 'z'] })).toString(
+      Buffer.from(JSON.stringify({ round: 0, nits: legacyNits })).toString(
         'base64url',
       ) +
       ' -->',
@@ -801,7 +802,7 @@ test('publication retains all accepted Nits by category and reconciles existing 
     'worker',
   );
   assert.equal(read.id, 1);
-  assert.ok(!Object.hasOwn(read, 'nits'));
+  assert.deepEqual(read.nits, legacyNits);
   assert.equal(eligible(read, head), false);
   assert.equal(eligible({ ...read, head: 'b'.repeat(40) }, head), false);
   assert.equal(eligible({ ...read, round: 3 }, 'b'.repeat(40)), false);
@@ -820,6 +821,7 @@ test('publication retains all accepted Nits by category and reconciles existing 
   await skipped(api, pr, state, 'Codex authentication unavailable', ok);
   const skip = sticky([{ ...owned, body: summaries.at(-1)[2] }], 'worker');
   assert.equal(skip.round, 0);
+  assert.deepEqual(skip.nits, []);
   assert.equal(eligible(skip, head), false);
   assert.equal(eligible(skip, head, true), true);
   let latest = read;

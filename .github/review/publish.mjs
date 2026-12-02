@@ -15,6 +15,8 @@ export function sticky(comments, login) {
   if (
     !Number.isSafeInteger(state.round) ||
     state.round < 0 ||
+    (state.nits !== undefined &&
+      (!Array.isArray(state.nits) || state.nits.length > 3)) ||
     (state.reviewed !== undefined &&
       (!Array.isArray(state.reviewed) ||
         state.reviewed.some((sha) => !/^[a-f0-9]{40}$/.test(sha)))) ||
@@ -45,13 +47,14 @@ export function eligible(state, head, manual = false, now = Date.now()) {
 }
 
 function summary(text, state) {
-  const { id, completedSummary, ...metadata } = state;
+  // Older workers require the historical Nit IDs when reading sticky state.
+  const { id, completedSummary, nits = [], ...metadata } = state;
   return (
     summaryMarker +
     '\n' +
     text +
     '\n<!-- arsi-ai-review:state ' +
-    Buffer.from(JSON.stringify(metadata)).toString('base64url') +
+    Buffer.from(JSON.stringify({ ...metadata, nits })).toString('base64url') +
     ' -->'
   );
 }
@@ -290,6 +293,7 @@ export async function publish(
     summary(body, {
       round,
       head,
+      nits: state.nits,
       reviewed: [
         ...new Set([
           ...(state.reviewed ?? []),

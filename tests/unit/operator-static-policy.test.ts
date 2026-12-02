@@ -24,6 +24,7 @@ test('static search compiles with the independent proposer and summarizer contra
     );
     assert.deepEqual(Object.keys(policy.requirements).sort(), [
       'agent',
+      'deliverySelector',
       'evaluator',
       'proposer',
       'selector',

@@ -894,8 +894,8 @@ type Check<T extends true>=T;
 declare const pipeline:EventPipeline;
 type Notice=Parameters<typeof pipeline.on<'consumer/notice'>>[1];
 export type PublicChecks=[
- Check<Equal<OperatorbenchInput,{action:'evaluate';candidateRef:string;caseIds:string[]}|{action:'profile';candidateRef:string;caseIds:string[];assessmentMeasurementRef:string}>>,
- Check<Equal<OperatorbenchOutput,{action:'evaluate';measurementRef:string}|{action:'profile';measurementRef:string;collectionStatus:'completed'|'unavailable'}>>,
+ Check<Equal<OperatorbenchInput,{action:'evaluate';candidateRef:string;caseIds:string[]}|{action:'full-call';candidateRef:string;caseIds:string[]}|{action:'profile';candidateRef:string;caseIds:string[];assessmentMeasurementRef:string}>>,
+ Check<Equal<OperatorbenchOutput,{action:'evaluate';measurementRef:string;format?:'ascendc'|'triton-ascend'}|{action:'full-call';measurementRef:string;precisionPassed:boolean}|{action:'profile';measurementRef:string;collectionStatus:'completed'|'unavailable'}>>,
  Check<Equal<OperatorProposerInput['action'],'propose'|'repair'>>,
  Check<Equal<OperatorProposerOutput['action'],'propose'|'repair'>>,
  Check<Equal<OperatorSummarizerInput['actions'],OperatorProposerOutput[]>>,

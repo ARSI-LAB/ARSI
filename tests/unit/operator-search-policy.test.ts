@@ -684,3 +684,133 @@ test('budget failure delivers a materializable incumbent before its final assess
   });
   assert.deepEqual(await f.manager.get(id), running);
 });
+
+for (const [marker, milliseconds, accepted] of [
+  ['fixture:full-call=9', 9, true],
+  ['fixture:full-call=15', 15, false],
+  ['fixture:full-incorrect', null, false],
+] as const) {
+  test(`Ascend C delivery with ${marker} pairs its selected artifact with its own valid full-call measurement`, async (t) => {
+    const f = await setup(t, {
+      markers: [`fixture:latency=8 ${marker}`],
+    });
+    const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+    object(object(recipe.application).config).format = 'ascendc';
+    await writeFile(f.recipePath, stringify(recipe));
+    const experiment = await f.manager.run(f.recipePath, {
+      id: `full-call-${milliseconds}`,
+    });
+    assert.equal(experiment.status, 'succeeded');
+    const output = object(experiment.output);
+    assert.equal(
+      output.finalValidity,
+      milliseconds === null ? 'invalid' : 'valid',
+    );
+    assert.equal(typeof output.finalDecisionRef, 'string');
+    const delivery = object(output.delivery);
+    const initial = object(experiment.application).initialCandidateRef;
+    assert.equal(delivery.accepted, accepted);
+    assert.notEqual(delivery.rankedCandidateRef, initial);
+    assert.equal(
+      output.bestCandidateRef,
+      accepted ? delivery.rankedCandidateRef : initial,
+    );
+    assert.equal(
+      output.bestMeasurementRef,
+      accepted
+        ? delivery.candidateMeasurementRef
+        : delivery.baselineMeasurementRef,
+    );
+    const candidate = await f.manager.facts.read(
+      'candidates',
+      string(output.bestCandidateRef),
+    );
+    const selected = await f.manager.facts.read(
+      'measurements',
+      string(output.bestMeasurementRef),
+    );
+    assert.equal(candidate.experimentId, experiment.id);
+    assert.equal(selected.experimentId, experiment.id);
+    assert.equal(selected.candidateRef, candidate.ref);
+    const provenance = object(
+      await f.manager.artifacts.readJson(
+        string(object(selected.provenance).artifactRef),
+      ),
+    );
+    assert.equal(provenance.artifactRef, candidate.artifactRef);
+    assert.equal(selected.status, 'succeeded');
+    assert.equal(
+      object(object(object(selected.metrics).candidateValid).value).value,
+      1,
+    );
+    const attempt = await f.manager.facts.read(
+      'measurements',
+      string(delivery.candidateMeasurementRef),
+    );
+    assert.equal(attempt.candidateRef, delivery.rankedCandidateRef);
+    const details = object(
+      await f.manager.artifacts.readJson(
+        string(object(attempt.profile).artifactRef),
+      ),
+    );
+    const replay = object(details.fullCall);
+    assert.deepEqual(replay.invocationIds, ['call-0', 'call-1']);
+    assert.equal(replay.precisionPassed, milliseconds !== null);
+    assert.deepEqual(
+      replay.samplesMs,
+      milliseconds === null ? [] : Array(20).fill(milliseconds),
+    );
+    assert.equal(replay.meanMs, milliseconds);
+    assert.equal(
+      object(object(attempt.metrics).fullCallMeanMs).status,
+      milliseconds === null ? 'unavailable' : 'available',
+    );
+    assert.equal(object(attempt.metrics).latencyMeanMs, undefined);
+  });
+}
+
+test('an unavailable Ascend C delivery replay preserves the independently measured frozen baseline', async (t) => {
+  const f = await setup(t, {
+    markers: ['fixture:latency=8 fixture:full-unavailable'],
+  });
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  object(object(recipe.application).config).format = 'ascendc';
+  await writeFile(f.recipePath, stringify(recipe));
+  const id = 'full-call-unavailable';
+  await assert.rejects(
+    f.manager.run(f.recipePath, { id }),
+    /full-call infrastructure (failed|unknown)/i,
+  );
+  const experiment = await f.manager.get(id);
+  assert.equal(experiment.status, 'failed');
+  const partial = object(experiment.partialOutput);
+  assert.equal(
+    partial.bestCandidateRef,
+    object(experiment.application).initialCandidateRef,
+  );
+  assert.equal(partial.finalDecisionRef, null);
+  assert.equal(partial.finalValidity, null);
+  const frozen = await f.manager.facts.read(
+    'measurements',
+    string(partial.bestMeasurementRef),
+  );
+  assert.equal(frozen.candidateRef, partial.bestCandidateRef);
+  assert.equal(
+    object(object(frozen.metrics).fullCallMeanMs).status,
+    'available',
+  );
+  const failed = (await f.manager.facts.list('measurements')).filter(
+    (m) => m.status === 'failed' || m.status === 'unknown',
+  );
+  assert.equal(failed.length, 1);
+  const details = object(
+    await f.manager.artifacts.readJson(
+      string(object(failed[0]!.profile).artifactRef),
+    ),
+  );
+  assert.equal(details.operation, 'full-call');
+  assert.equal(
+    object(object(failed[0]!.metrics).fullCallMeanMs).status,
+    'unavailable',
+  );
+});

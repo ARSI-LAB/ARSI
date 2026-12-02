@@ -15,6 +15,7 @@ export type PreparedOperatorCase = {
   contract: KernelContract;
   candidateSha256: string;
   referenceSha256: string;
+  replaySha256?: string;
   sourceInventory: {
     entryFile: string;
     files: { path: string; sha256: string }[];
@@ -31,7 +32,7 @@ export async function prepareOperatorCase({
   editablePaths,
   assessedHotspots,
 }: {
-  task: { definition: JsonObject; reference: Uint8Array };
+  task: { definition: JsonObject; reference: Uint8Array; replay?: Uint8Array };
   selected: { id: string; seed: number };
   execution: KernelExecution;
   manifest: string;
@@ -44,6 +45,9 @@ export async function prepareOperatorCase({
     ...object(task.definition.contract),
     caseId: selected.id,
   });
+  const replay = operation === 'full-call' ? task.replay : undefined;
+  if (operation === 'full-call' && !replay)
+    throw new Error('Full-call evaluation requires task.replay: replay.py');
   const root = await realpath(execution.directory);
   await mkdir(data, { recursive: true });
   for (const file of execution.sourceFiles) {
@@ -60,6 +64,7 @@ export async function prepareOperatorCase({
     await writeFile(staged, source);
   }
   await writeFile(join(data, 'problem.py'), task.reference);
+  if (replay) await writeFile(join(data, 'replay.py'), replay);
   await writeFile(
     manifest,
     JSON.stringify({
@@ -67,6 +72,7 @@ export async function prepareOperatorCase({
         {
           id: selected.id,
           problem: 'problem.py',
+          ...(replay && { replay: 'replay.py' }),
           candidateRoot: 'candidate',
           candidate: `candidate/${execution.sourcePath}`,
           files: execution.sourceFiles
@@ -91,6 +97,9 @@ export async function prepareOperatorCase({
       execution.sourceFiles.find((file) => file.path === execution.sourcePath)
         ?.sha256,
     ),
+    ...(replay && {
+      replaySha256: createHash('sha256').update(replay).digest('hex'),
+    }),
     referenceSha256: createHash('sha256').update(task.reference).digest('hex'),
     sourceInventory: {
       entryFile: execution.sourcePath,

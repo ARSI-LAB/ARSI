@@ -24,7 +24,7 @@ export const sdkProvenanceSchema = recordSchema({
 });
 const requiredDetails = {
   mode: { const: 'sdk' },
-  operation: { enum: ['evaluate', 'profile'] },
+  operation: { enum: ['evaluate', 'profile', 'full-call'] },
   sourceDigest: hashSchema,
   sourceBundleDigest: hashSchema,
   caseId: text,
@@ -32,6 +32,10 @@ const requiredDetails = {
   profile: { type: ['object', 'null'] },
 };
 export const sdkDetailsSchema = recordSchema(
-  { ...requiredDetails, hotspots: { type: 'object' } },
+  {
+    ...requiredDetails,
+    hotspots: { type: 'object' },
+    fullCall: { type: 'object' },
+  },
   Object.keys(requiredDetails),
 );

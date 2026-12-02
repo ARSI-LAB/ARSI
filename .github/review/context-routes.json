@@ -35,5 +35,11 @@
     "topics": ["documentation"]
   },
   { "paths": ["web/"], "documents": [], "topics": ["web"] },
-  { "paths": [".github/", "scripts/"], "documents": [], "topics": ["ci"] }
+  { "paths": [".github/", "scripts/"], "documents": [], "topics": ["ci"] },
+  {
+    "paths": ["src/", "web/"],
+    "documents": [],
+    "topics": ["business-logic"],
+    "ccMemory": true
+  }
 ]

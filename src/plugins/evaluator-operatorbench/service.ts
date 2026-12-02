@@ -125,7 +125,12 @@ export async function createOperatorbench(
           const target = parseTarget(
             (await context.applicationMetadata()).target,
           );
+          const assessedHotspots =
+            assessment && execution.format === 'ascendc'
+              ? object(assessment.hotspots, 'assessment hotspots')
+              : undefined;
           const prepared = await prepareOperatorCase({
+            ...(assessedHotspots && { assessedHotspots }),
             task,
             selected,
             execution,

@@ -8,6 +8,7 @@ import type { KernelExecution } from '../shared/kernel-execution.js';
 import { object, string } from '../../shared/json.js';
 
 export type PreparedOperatorCase = {
+  format?: KernelExecution['format'];
   operation: OperatorbenchInput['action'];
   taskId: string;
   seed: number;
@@ -28,6 +29,7 @@ export async function prepareOperatorCase({
   manifest,
   operation,
   editablePaths,
+  assessedHotspots,
 }: {
   task: { definition: JsonObject; reference: Uint8Array };
   selected: { id: string; seed: number };
@@ -35,6 +37,7 @@ export async function prepareOperatorCase({
   manifest: string;
   operation: OperatorbenchInput['action'];
   editablePaths: string[];
+  assessedHotspots?: JsonObject;
 }): Promise<PreparedOperatorCase> {
   const data = dirname(manifest);
   const contract = parseKernelContract({
@@ -71,12 +74,15 @@ export async function prepareOperatorCase({
             .map((file) => `candidate/${file.path}`)
             .sort(),
           referenceKind: 'pytorch',
+          ...(execution.format === 'ascendc' && { format: execution.format }),
+          ...(assessedHotspots && { assessedHotspots }),
           contract,
         },
       ],
     }),
   );
   return {
+    format: execution.format,
     operation,
     taskId: selected.id,
     seed: selected.seed,

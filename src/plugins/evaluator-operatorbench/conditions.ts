@@ -6,6 +6,7 @@ import type { PreparedOperatorCase } from './kernel-input.js';
 
 type ProfileAssessment = {
   ref: string;
+  hotspots?: JsonObject;
   conditions: JsonObject;
   sourceBundleDigest: string;
   comparisonKey: string;
@@ -93,6 +94,16 @@ export async function readProfileAssessment(
     throw new Error('Diagnostic cannot certify another diagnostic');
   return {
     ref,
+    ...(evaluation.format === 'ascendc' && {
+      hotspots: object(
+        object(
+          await context.artifacts.readJson(
+            string(object(measurement.profile).artifactRef),
+          ),
+        ).hotspots,
+        'assessment hotspots',
+      ),
+    }),
     conditions: evaluation,
     sourceBundleDigest: string(provenance.sourceBundleDigest),
     comparisonKey: string(measurement.comparisonKey),

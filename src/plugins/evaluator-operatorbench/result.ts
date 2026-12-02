@@ -15,6 +15,7 @@ export type SdkOperatorResult = {
   speedup: number | null;
   native: JsonObject;
   assessment: KernelAssessment | null;
+  hotspots?: JsonObject;
   conditions: JsonObject | null;
   profile: JsonObject | null;
   runId: string | null;
@@ -197,6 +198,9 @@ export function adaptSdkResult(
     status: 'completed',
     valid: true,
     assessment,
+    ...(prepared.format === 'ascendc'
+      ? { hotspots: object(details.hotspots, 'SDK candidate hotspots') }
+      : {}),
     profile,
     candidateMs: number('candidateMs'),
     referenceMs: number('referenceMs'),
@@ -204,6 +208,7 @@ export function adaptSdkResult(
     conditions: {
       ...conditions,
       mode: 'sdk',
+      ...(prepared.format === 'ascendc' && { format: prepared.format }),
       contract: prepared.contract,
       protocol: assessment.effectiveProtocol,
       environment: assessment.environment,

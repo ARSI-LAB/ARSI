@@ -164,6 +164,7 @@ export async function recordSdkMeasurement(
     caseId,
     assessment: result.assessment,
     profile: result.profile,
+    ...(result.hotspots && { hotspots: result.hotspots }),
   });
   const detailRef = await typed(
     context,

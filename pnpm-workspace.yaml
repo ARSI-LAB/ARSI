@@ -10,3 +10,8 @@ overrides:
   agent-bundle-core: 'git+https://github.com/ARSI-LAB/agentbundle.git#0.0.2&path:/packages/core'
 nodeLinker: hoisted
 blockExoticSubdeps: false
+
+# The pinned 0.0.7 SDK plus this distribution patch matches Evaluator commit
+# 108c00620647a0c9b858df44f270257f4c6595e6. Replace both when upgrading the pin.
+patchedDependencies:
+  arsi-evaluator@0.1.0: patches/arsi-evaluator-108c0062.patch

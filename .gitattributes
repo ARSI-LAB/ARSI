@@ -10,3 +10,4 @@ experiments/instances/*/baseline/** -text
 
 # Unified diffs encode an empty context line with a literal space.
 src/plugins/harness2-worker/deployment/*.diff whitespace=-blank-at-eol
+patches/*.patch whitespace=-blank-at-eol

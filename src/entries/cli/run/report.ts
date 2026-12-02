@@ -10,6 +10,7 @@ import { PolicyCheckpoints } from '../../../runtime/policy/checkpoint.js';
 import {
   callLabel,
   formatDuration,
+  scalarMetric,
   selectionLogDetails,
   type SelectionLogDetails,
 } from '../../../shared/call-log.js';
@@ -19,20 +20,6 @@ function record(value?: JsonValue): JsonObject | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
     ? value
     : undefined;
-}
-
-function scalarMetric(
-  metrics: JsonValue | undefined,
-  name: string,
-): number | undefined {
-  const entry = record(record(metrics)?.[name]);
-  const value = record(entry?.value);
-  if (
-    entry?.status === 'available' &&
-    value?.kind === 'scalar' &&
-    typeof value.value === 'number'
-  )
-    return value.value;
 }
 
 function byStart(a: JsonObject, b: JsonObject): number {

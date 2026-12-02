@@ -1,16 +1,19 @@
 import assert from 'node:assert/strict';
+import { ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Writable } from 'node:stream';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import { stripVTControlCharacters } from 'node:util';
 import { withContext } from '@logtape/logtape';
 import stringWidth from 'string-width';
 import {
   cliLogger,
   configureCliLogging,
+  formatTerminalLine,
   parseLogLevels,
+  type RunningTask,
   runtimeLogger,
 } from '../../src/entries/cli/logging/index.js';
 import { renderBanner } from '../../src/entries/cli/ui/banner.js';
@@ -18,7 +21,8 @@ import {
   parseShellLine,
   splitCommandLine,
 } from '../../src/entries/cli/ui/shell-parser.js';
-import { runWithSpinner } from '../../src/entries/cli/ui/task-runner.js';
+import { createTaskSpinner } from '../../src/entries/cli/ui/task-runner.js';
+import { TerminalRenderer } from '../../src/entries/cli/ui/terminal-renderer.js';
 import { reportTaskProgress } from '../../src/shared/task-progress.js';
 
 test('log levels use the most specific category and quiet still permits logging to a file', async (t) => {
@@ -185,36 +189,42 @@ test('Ora follows live calls and prints Cargo records during foreground work', a
   t.after(() => {
     terminal.destroy();
   });
-  const activeTask = { id: 'test', label: 'evaluator (baseline)' };
-  await runWithSpinner(
-    logging,
-    () =>
-      logging.run(
-        { noLogFile: true },
-        async () => {
-          runtimeLogger.debug('Opening runtime');
-          runtimeLogger.debug('Running {label}', { ...activeTask, activeTask });
-          cliLogger.warn('Transient network error');
-          terminal.columns = 58;
-          terminal.emit('resize');
-          reportTaskProgress(
-            runtimeLogger,
-            activeTask.id,
-            '检查中\n' + '界🌐'.repeat(30),
-          );
-          cliLogger.info('evaluator · 1/2 task-a completed', {
-            stage: 'Progress',
-          });
-          runtimeLogger.info('{label} 0.0s', {
-            label: activeTask.label,
-            stage: 'Completed',
-            activeTask: { ...activeTask, done: true },
-          });
-        },
-        { command: 'run' },
-      ),
-    terminal,
+  const spinner = createTaskSpinner(terminal);
+  const restore = logging.takeTerminal(
+    (record, mode) =>
+      terminal.write(formatTerminalLine(record, mode, terminal)),
+    spinner.update,
   );
+  const activeTask = { id: 'test', label: 'evaluator (baseline)' };
+  try {
+    await logging.run(
+      { noLogFile: true },
+      async () => {
+        runtimeLogger.debug('Opening runtime');
+        runtimeLogger.debug('Running {label}', { ...activeTask, activeTask });
+        cliLogger.warn('Transient network error');
+        terminal.columns = 58;
+        terminal.emit('resize');
+        reportTaskProgress(
+          runtimeLogger,
+          activeTask.id,
+          '检查中\n' + '界🌐'.repeat(30),
+        );
+        cliLogger.info('evaluator · 1/2 task-a completed', {
+          stage: 'Progress',
+        });
+        runtimeLogger.info('{label} 0.0s', {
+          label: activeTask.label,
+          stage: 'Completed',
+          activeTask: { ...activeTask, done: true },
+        });
+      },
+      { command: 'run' },
+    );
+  } finally {
+    spinner.dispose();
+    restore();
+  }
   const plain = stripVTControlCharacters(output);
   assert.match(plain, /Running evaluator \(baseline\) · \d+\.\ds/);
   assert.match(plain, / {3}Warning Transient network error/);
@@ -229,6 +239,118 @@ test('Ora follows live calls and prints Cargo records during foreground work', a
   assert.equal(output.match(/\x1b\[\?25l/g)?.length, 1);
   assert.match(plain, / Completed evaluator \(baseline\) 0\.0s/);
   assert.doesNotMatch(plain, /Opening runtime|Executing/);
+});
+
+type DisplayMessage = { text: string } | { task: RunningTask | null };
+
+function rendererChannel(t: TestContext) {
+  const child = new ChildProcess();
+  const batches: DisplayMessage[][] = [];
+  const send = t.mock.fn(
+    (batch: DisplayMessage[], sent: (error: Error | null) => void) => {
+      batches.push(batch);
+      sent(null);
+      return false;
+    },
+  );
+  const disconnect = t.mock.fn(() => {
+    Object.assign(child, { connected: false });
+    child.emit('disconnect');
+    child.emit('exit', 0, null);
+  });
+  Object.assign(child, { connected: true, send, disconnect });
+  const acknowledge = () => child.emit('message', 'terminal-written');
+  return { child, batches, send, disconnect, acknowledge };
+}
+
+test('renderer sends one batch until the terminal ACK, coalesces tasks, and keeps errors and summaries', async (t) => {
+  const { child, batches, acknowledge, disconnect } = rendererChannel(t);
+  const renderer = new TerminalRenderer(child);
+  renderer.write('stderr', 'in flight');
+  for (const label of ['old task', 'current task'])
+    renderer.setTask({ label, startedAt: 0 });
+  assert.equal(batches.length, 1);
+  acknowledge();
+  assert.deepEqual(batches[1], [
+    { task: { label: 'current task', detail: '', startedAt: 0 } },
+  ]);
+
+  renderer.setTask({ label: 'stale progress', startedAt: 0 });
+  renderer.write('stderr', 'keep this error', true);
+  for (let i = 0; i < 200; i++) renderer.write('stderr', 'line ' + i);
+  renderer.write('stderr', 'keep this summary', true);
+  assert.equal(batches.length, 2);
+
+  const finished = renderer.finish();
+  for (let i = 0; i < 9; i++) acknowledge();
+  await finished;
+  assert.equal(disconnect.mock.callCount(), 1);
+  assert.ok(batches.every((batch) => batch.length <= 16));
+  const pending = batches.slice(2).flat();
+  assert.equal(pending.length, 128);
+  assert.deepEqual(pending[0], { stream: 'stderr', text: 'keep this error' });
+  assert.deepEqual(pending.at(-1), {
+    stream: 'stderr',
+    text: 'keep this summary',
+  });
+  assert.ok(pending.every((message) => 'text' in message));
+});
+
+test('renderer caps UTF-8 backlog and clips only the terminal copy of oversized text', async (t) => {
+  const { child, batches, acknowledge } = rendererChannel(t);
+  const renderer = new TerminalRenderer(child);
+  renderer.write('stderr', 'in flight');
+  const wide = '界'.repeat(16000);
+  for (let i = 0; i < 5; i++) renderer.write('stderr', wide + i);
+  acknowledge();
+  assert.deepEqual(batches[1], [
+    { stream: 'stderr', text: wide + 3 },
+    { stream: 'stderr', text: wide + 4 },
+  ]);
+
+  const large = '🌐'.repeat(40000);
+  renderer.write('stdout', large, true);
+  acknowledge();
+  const message = batches[2]?.[0];
+  assert.ok(message && 'text' in message);
+  assert.ok(Buffer.byteLength(message.text) <= 128 * 1024);
+  assert.match(message.text, /^(?:🌐)+…\n$/u);
+  const finished = renderer.finish();
+  acknowledge();
+  await finished;
+});
+
+test('renderer drops output after an IPC send failure', async (t) => {
+  const { child, send, disconnect } = rendererChannel(t);
+  send.mock.mockImplementation((_batch, sent) => {
+    sent(new Error('IPC closed'));
+    return false;
+  });
+  const renderer = new TerminalRenderer(child);
+  renderer.write('stderr', 'IPC failed');
+  renderer.write('stderr', 'another error', true);
+  await renderer.finish();
+  assert.equal(send.mock.callCount(), 1);
+  assert.equal(disconnect.mock.callCount(), 1);
+});
+
+test('renderer kills a stalled child when the finish deadline expires', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const { child, disconnect } = rendererChannel(t);
+  const kill = t.mock.method(child, 'kill', (signal: NodeJS.Signals) => {
+    child.emit('exit', null, signal);
+    return true;
+  });
+  const renderer = new TerminalRenderer(child);
+  renderer.write('stderr', 'blocked terminal write');
+  const finished = renderer.finish();
+  t.mock.timers.tick(499);
+  assert.equal(kill.mock.callCount(), 0);
+  t.mock.timers.tick(1);
+  await finished;
+  assert.equal(kill.mock.callCount(), 1);
+  assert.deepEqual(kill.mock.calls[0].arguments, ['SIGKILL']);
+  assert.equal(disconnect.mock.callCount(), 0);
 });
 
 test('Cargo announces real parent calls lazily and labels interleaved child output', async (t) => {

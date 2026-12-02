@@ -12,7 +12,11 @@ import {
 } from './logging/command.js';
 import { runtimeLogger } from './logging/index.js';
 import { formatLogError } from './logging/log-text.js';
-import { createCliSession, type CliSession } from './ui/session.js';
+import {
+  createCliSession,
+  type CliSession,
+  type CommandOutput,
+} from './ui/session.js';
 
 async function main(argv: string[]): Promise<number> {
   const controller = new AbortController();
@@ -21,8 +25,10 @@ async function main(argv: string[]): Promise<number> {
     execute(args, signal, session, defaults),
   );
   const abort = (signal: NodeJS.Signals = 'SIGINT'): void => {
-    if (controller.signal.aborted)
+    if (controller.signal.aborted) {
+      session.killRenderer();
       process.exit(128 + constants.signals[signal]);
+    }
     controller.abort(new Error('Interrupted'));
   };
   process.on('SIGINT', abort);
@@ -36,29 +42,33 @@ async function main(argv: string[]): Promise<number> {
   }
 }
 
-async function execute(
+function execute(
   argv: string[],
   signal: AbortSignal,
   session: CliSession,
   defaults?: CommandOptions,
 ): Promise<number> {
-  let exitCode = 0;
-  const context = createCommandContext(signal, session, defaults);
-  try {
-    const result = await runCommand(argv, context);
-    if (result.stdout !== undefined) process.stdout.write(result.stdout);
-    exitCode = result.exitCode;
-  } catch (error) {
-    exitCode = failCommand(error, signal.aborted);
-  } finally {
-    exitCode = await finishCommand(context, exitCode);
-  }
-  return exitCode;
+  return session.withOutput(async (output) => {
+    let exitCode = 0;
+    const context = createCommandContext(signal, output, defaults);
+    const report = (error: unknown, prefix = ''): void =>
+      output.writeErr(prefix + formatLogError(error) + '\n');
+    try {
+      const result = await runCommand(argv, context);
+      if (result.stdout !== undefined) output.writeOut(result.stdout);
+      exitCode = result.exitCode;
+    } catch (error) {
+      exitCode = reportCommandFailure(error, signal.aborted, report);
+    } finally {
+      exitCode = await releaseCommandRuntime(context, exitCode, report);
+    }
+    return exitCode;
+  });
 }
 
 function createCommandContext(
   signal: AbortSignal,
-  session: CliSession,
+  output: CommandOutput,
   defaults?: CommandOptions,
 ): CommandContext {
   let runtime: Runtime | undefined;
@@ -80,28 +90,13 @@ function createCommandContext(
   }
 
   return {
+    ...output,
     signal,
     openRuntime,
     releaseRuntime,
     defaults,
-    dispatch: session.dispatch,
-    openShell: defaults ? undefined : session.openShell,
+    openShell: defaults ? undefined : output.openShell,
   };
-}
-
-function failCommand(error: unknown, aborted: boolean): number {
-  return reportCommandFailure(error, aborted, writeDiagnostic);
-}
-
-function finishCommand(
-  context: CommandContext,
-  exitCode: number,
-): Promise<number> {
-  return releaseCommandRuntime(context, exitCode, writeDiagnostic);
-}
-
-function writeDiagnostic(error: unknown, prefix = ''): void {
-  process.stderr.write(prefix + formatLogError(error) + '\n');
 }
 
 process.exitCode = await main(process.argv.slice(2));

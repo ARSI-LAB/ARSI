@@ -1,6 +1,27 @@
 import { terminateWindowsTree } from './terminate.js';
 import { execFileSync, spawn } from 'node:child_process';
 import type { AgentProcessLauncher } from '../../../contracts/runtime/agent-execution.js';
+import { redactText } from '../../../shared/secrets.js';
+
+const stderrTailLength = 8192;
+
+function redactStderrTail(
+  stderr: string,
+  diagnosticValues: readonly string[],
+): string {
+  const start = Math.max(0, stderr.length - stderrTailLength);
+  let visibleStart = start;
+  if (start > 0) {
+    for (const value of diagnosticValues) {
+      const index = stderr.lastIndexOf(value, start - 1);
+      if (index >= 0)
+        visibleStart = Math.max(visibleStart, index + value.length);
+    }
+  }
+  const visible = redactText(stderr.slice(visibleStart), diagnosticValues);
+  const prefix = visibleStart > start ? '[REDACTED]' : '';
+  return (prefix + visible.slice(-(stderrTailLength - prefix.length))).trim();
+}
 
 // Darwin can report EPERM for a group containing only unreaped zombies.
 function hasNoLiveGroupMembers(pgid: number): boolean {
@@ -32,6 +53,12 @@ export function agentProcessLauncher(scope: {
 }): AgentProcessLauncher {
   return async (spec, onLine) => {
     scope.signal.throwIfAborted();
+    const diagnosticValues = spec.diagnosticValues?.filter(Boolean) ?? [];
+    // Retain enough context to recognize a value cut by the diagnostic tail.
+    const overlap = diagnosticValues.reduce(
+      (length, value) => Math.max(length, value.length - 1),
+      0,
+    );
     await new Promise<void>((resolve, reject) => {
       const child = spawn(spec.executable, spec.args, {
         cwd: scope.project,
@@ -121,7 +148,7 @@ export function agentProcessLauncher(scope: {
       // Drain diagnostics, but protocol observations alone enter the durable record.
       child.stderr.setEncoding('utf8');
       child.stderr.on('data', (chunk: string) => {
-        stderr = (stderr + chunk).slice(-8192);
+        stderr = (stderr + chunk).slice(-(stderrTailLength + overlap));
       });
       child.stdout.setEncoding('utf8');
       child.stdout.on('data', (chunk: string) => {
@@ -145,13 +172,14 @@ export function agentProcessLauncher(scope: {
         scope.signal.removeEventListener('abort', stop);
         if (failure) reject(failure);
         else if (scope.signal.aborted) reject(scope.signal.reason);
-        else if (code !== 0)
+        else if (code !== 0) {
+          const diagnostic = redactStderrTail(stderr, diagnosticValues);
           reject(
             new Error(
-              `Agent process exited with ${signal ?? code}${stderr.trim() ? `: ${stderr.trim()}` : ''}`,
+              `Agent process exited with ${signal ?? code}${diagnostic ? `: ${diagnostic}` : ''}`,
             ),
           );
-        else resolve();
+        } else resolve();
       });
       if (spec.interactive) {
         child.stdin.write(

@@ -6,4 +6,4 @@ import type {
 export { configSchema } from '../shared/evaluator-adapter/configuration.js';
 /** AgentBench requires the Recipe to supply complete SDK services. */
 export type AgentbenchConfig = EvaluatorConfig &
-  Pick<SdkEvaluatorConfig, 'services'>;
+  Required<Pick<SdkEvaluatorConfig, 'services'>>;

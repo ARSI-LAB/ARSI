@@ -1,10 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access } from 'node:fs/promises';
+import { access, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   agentFixture,
   claudeAgentFixture,
+  mockAgentEnvironment,
 } from '../fixtures/agent-execution.js';
 import { createAgentClaudeCode } from '../../src/plugins/agent-claudecode/service.js';
 import { createAgentDsh } from '../../src/plugins/agent-dsh/service.js';
@@ -14,6 +16,10 @@ import { dshDefinition } from '../../src/plugins/agent-dsh/index.js';
 import { openCodeDefinition } from '../../src/plugins/agent-opencode/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import type { JsonObject } from '../../src/contracts/index.js';
+import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
+import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
+import { string } from '../../src/shared/json.js';
 
 for (const [name, create, events, pattern] of [
   [
@@ -140,5 +146,99 @@ for (const [name, definition] of [
       f.context,
     );
     await assert.rejects(f.execute(agent), /Native launch failed/);
+  });
+}
+
+for (const { definition, flag, failure, expected } of [
+  {
+    definition: openCodeDefinition,
+    flag: '--model=',
+    failure: 'process.stderr.write(message); process.exitCode = 17;',
+    expected: /Agent process exited with 17: native value \[REDACTED\]/,
+  },
+  {
+    definition: dshDefinition,
+    flag: '--session-id=',
+    failure: 'console.log(JSON.stringify({ type: "error", message }));',
+    expected: /DSH execution failed: native value \[REDACTED\]/,
+  },
+]) {
+  test(`${definition.id} removes expanded option values from saved failure diagnostics`, async (t) => {
+    const value = 'rsi-option-diagnostic-fixture';
+    mockAgentEnvironment(t, {
+      RSI_TEST_NATIVE_VALUE: value,
+      OPENCODE_CONFIG: undefined,
+      OPENCODE_CONFIG_CONTENT: undefined,
+      OPENCODE_DISABLE_PROJECT_CONFIG: 'true',
+    });
+    const directory = await mkdtemp(join(tmpdir(), 'rsi-native-diagnostic-'));
+    t.after(() => rm(directory, { recursive: true, force: true }));
+    const executable = join(directory, 'native-agent.mjs');
+    await writeFile(
+      executable,
+      `const flag = ${JSON.stringify(flag)};
+const arg = process.argv.find((arg) => arg.startsWith(flag));
+if (arg?.slice(flag.length) !== process.env.RSI_TEST_NATIVE_VALUE)
+  throw new Error('Native process did not receive the expanded option');
+const message = 'native value ' + arg.slice(flag.length);
+${failure}
+`,
+    );
+
+    const fixture = await managerFixture(
+      async (context) =>
+        context.invokeAgent('agent', {
+          cwd: await prepareAgentProject(
+            context,
+            'diagnostic test',
+            {},
+            [],
+            [],
+          ),
+          message: 'Return an object.',
+          outputSchema: { type: 'object' },
+        }),
+      {
+        plugins: [definition],
+        bindings: {
+          agent: {
+            plugin: definition.id,
+            config: {
+              executable,
+              options: [flag + '${RSI_TEST_NATIVE_VALUE}'],
+            },
+          },
+        },
+      },
+    );
+    t.after(() => fixture.dispose());
+    await assert.rejects(fixture.run(), /native value/);
+    const receipt = (await fixture.manager.facts.list('calls')).find(
+      (call) => call.bindingId === 'agent',
+    );
+    assert(receipt);
+    assert.equal(receipt.status, 'failed');
+    assert.match(string(receipt.error), expected);
+    assert.ok(!JSON.stringify(receipt).includes(value));
+
+    if (definition === dshDefinition) {
+      const records = await readAgentRecords(
+        join(
+          fixture.manager.directory,
+          'experiments',
+          'test',
+          'calls',
+          string(receipt.callId),
+        ),
+        0,
+        100,
+        true,
+      );
+      const finished = records.items.find(
+        (item) => item.event.type === 'run.finished',
+      );
+      assert.equal(finished?.event.type, 'run.finished');
+      assert.equal(finished.event.error, 'native value [REDACTED]');
+    }
   });
 }

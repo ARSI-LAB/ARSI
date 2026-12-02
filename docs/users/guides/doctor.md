@@ -13,6 +13,19 @@ arsi doctor my-experiment/recipe.yaml
 - From a source checkout, run `pnpm build` first. Set the environment variables required by the selected components before running `pnpm arsi doctor my-experiment/recipe.yaml`.
 - `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible bindings, proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
 
+### Node.js SDK
+
+```js
+import { doctor } from 'arsi';
+
+const { checks } = await doctor('my-experiment/recipe.yaml');
+const failures = checks.filter((check) => check.status === 'failed');
+```
+
+Pass an optional second argument to select extension directories (`pluginDirectories`), set the extension home (`homeDirectory`), override the project root or runtime directory (`rootDirectory`, `directory`), or supply an `AbortSignal` (`signal`).
+
+On cancellation, `doctor()` awaits runtime disposal and rejects with `signal.reason`. If cleanup also failed, the error carries the abort reason in `interruption` and the cleanup failure in `cause` (an `AggregateError` for multiple failures). A bounded probe that ignores cancellation may still be running after its 15-second grace period, even when the call has rejected.
+
 ## 2. How it works
 
 ### Loading and dispatch
@@ -99,7 +112,7 @@ The following built-in implementations provide a `rsi/doctor` handler. Doctor ch
 | `application.kernel`      | 1. Check the target definition, baseline and kernel source files.<br>2. Initialize the application and validate the kernel source structure.<br>3. Acquire a temporary instance, read its source, release it and confirm cleanup.                                    |
 | `application.inference`   | 1. Check the target definition and baseline inputs.<br>2. Check the local launch command, working directory and resources, or the remote controller interpreter, script and parameter file.<br>3. Validate the credential environment variables and launch settings. |
 | `agent.pi`                | 1. Validate the model, service address, credentials and token limits.<br>2. Connect to the model service from the RSI process and confirm that its model list contains the selected model.                                                                           |
-| `agent.codex`             | 1. Check that the Codex command is available and supports native diagnostics.<br>2. Run native diagnostics in an isolated project using the Codex `-c` / `--config` overrides from `options`, then read the results.                                                             |
+| `agent.codex`             | 1. Check the Codex command and detect JSON diagnostic support.<br>2. Validate the CLI arguments in `options`.<br>3. When supported, run native diagnostics in an isolated project using the `-c` / `--config` overrides. |
 | `agent.claudecode`        | Check CLI options and native JSON authentication status. Text-only installation diagnostics remain `unchecked`; run `claude doctor` manually. Model access is not verified.                                                                                          |
 | `agent.dsh`               | Check CLI options and compose the headless configuration to detect composition errors. This may refresh native caches; dynamic model routes, stored credentials and model access are not verified.                                                                   |
 | `agent.opencode`          | Check the V2 CLI version, required options, and composition of native configuration with the RSI read-only Agent. Uses a private instance and may refresh native caches.                                                                                             |

@@ -5,9 +5,11 @@ import type {
   OperationDefinition,
   Operation,
 } from '../../contracts/index.js';
+import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
+import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { checkClaudeCodeAgent } from './doctor.js';
 
-import type { AgentClaudeCodeConfig } from './schema.js';
+import { configSchema, type AgentClaudeCodeConfig } from './schema.js';
 import { runSession } from './session.js';
 import { requireClaudeCodeVersion } from './version.js';
 
@@ -21,6 +23,11 @@ export const createAgentClaudeCode: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For Claude Code role delegation, use native Agent');
+      const { args: options, diagnosticValues } = resolveNativeOptions(
+        config.options,
+        configSchema.properties.options,
+        'agent.claudecode config.options',
+      );
       const probe = context.extend({
         signal: AbortSignal.any([context.signal, AbortSignal.timeout(5000)]),
       });
@@ -30,13 +37,11 @@ export const createAgentClaudeCode: OperationDefinition<
       );
       probe.signal.throwIfAborted();
       return runSession({
-        config,
+        config: { ...config, options },
         directory: request.cwd,
         request,
         signal: context.signal,
-        launch: (spec, onLine) => context.runAgentProcess(spec, onLine),
-        record: (observation) =>
-          context.event.emit('rsi/agent-observation', observation),
+        ...nativeDiagnostics(context, diagnosticValues),
       });
     },
     async dispose() {},

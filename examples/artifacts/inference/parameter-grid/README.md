@@ -151,7 +151,7 @@ arsi show parameter-grid-first
 
 Validation does not check that the template is implemented, start a remote service,
 or prove that deployment settings are usable. Resume requires a compatible
-Policy shape. An unconfirmed remote lifecycle operation can execute again.
+Policy shape and compatible baseline measurements. An unconfirmed remote lifecycle operation can execute again.
 
 ```sh
 arsi run examples/artifacts/inference/parameter-grid/recipe.yaml --id parameter-grid-first --resume

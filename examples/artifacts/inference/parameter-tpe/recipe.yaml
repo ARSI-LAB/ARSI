@@ -90,28 +90,13 @@ bindings:
     config:
       benchmark:
         name: agentx
-        # Complete selected traces; input/output lengths and dependencies come from traces.
-        scenario: replay
-        config:
-          # Verify the deployed model supports 256K traces plus headroom.
-          # Use full only for a compatible ~1M-context service; update selector.itemId too.
-          variant: 256k
-          # Concurrent session trees, not the outer scheduler or HTTP count.
-          concurrency: [4]
-          # Replay this many traces; must be >= each concurrency value.
-          traceCount: 8
-          # Replay bound (seconds); incomplete replay is not comparable.
-          durationSeconds: 7200
-          # Fixed random seed for reproducible workload scheduling.
-          seed: 42
-        solver:
-          config:
-            # Export a matching tokenizer repository or local directory.
-            tokenizer: ${AGENTX_TOKENIZER}
-            # Enable only when your chosen tokenizer requires trusted code.
-            trustRemoteCode: false
-            # Per-model-request timeout in seconds.
-            requestTimeoutSeconds: 3600
+        workload: { type: replay, traces: 8, durationSeconds: 7200 }
+        concurrency: [4]
+        config: { variant: 256k, seed: 42 }
+      target:
+        load:
+          tokenizer: ${AGENTX_TOKENIZER}
+          agentx: { trustRemoteCode: false, requestTimeoutSeconds: 3600 }
       # Environment/local scheduler/concurrency=1 come from AgentX defaults.
       metrics: [agentx-performance, duration, usage]
       run:

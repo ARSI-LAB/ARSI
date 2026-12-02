@@ -9,21 +9,18 @@ import { prepareEvaluationConfig } from './service.js';
 
 async function prepareOperatorbenchConfig(
   context: DoctorContext,
-  env: NodeJS.ProcessEnv,
 ): Promise<SdkEvaluatorConfig> {
   const directory = string(
     object(context.binding.config.task, 'task').directory,
     'task.directory',
   );
   const task = await loadOperatorTask(directory);
-  const config = prepareEvaluationConfig(context.binding.config, {
+  return prepareEvaluationConfig(context.binding.config, {
     selected: task.cases[0]!,
     operation: 'evaluate',
     directory: context.directory,
     manifest: join(context.directory, 'manifest.json'),
   });
-  env.RSI_KERNEL_REPLAY_NO_MODEL_KEY = 'not-a-secret-no-model-calls';
-  return config;
 }
 
 export function createOperatorbenchDoctor(

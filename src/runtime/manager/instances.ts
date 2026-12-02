@@ -6,6 +6,7 @@ import type {
   EventPipeline,
   OperationEventMap,
 } from '../../contracts/index.js';
+import { RuntimeCleanupInterruptedError } from '../../shared/errors.js';
 import type { Registry } from '../registry/index.js';
 import { type EventScope, ManagedEvents } from '../services/events.js';
 
@@ -256,6 +257,7 @@ export async function withBindingInstance<
     event: Name,
     runtime: RuntimeContext,
   ) => Promise<Result>,
+  onDisposeError?: (failure: Error) => void,
 ): Promise<Result | undefined> {
   context.signal.throwIfAborted();
   await using lifetime = new AsyncDisposableStack();
@@ -277,7 +279,20 @@ export async function withBindingInstance<
       }
     },
   );
-  lifetime.defer(operation.dispose);
+  lifetime.defer(async () => {
+    try {
+      await operation.dispose();
+    } catch (error) {
+      onDisposeError?.(
+        new Error(`Failed to dispose binding ${context.bindingId}`, {
+          cause: error,
+        }),
+      );
+      if (context.signal.aborted)
+        throw new RuntimeCleanupInterruptedError(context.signal.reason, error);
+      throw error;
+    }
+  });
   context.signal.throwIfAborted();
   const handlers = [...scope.subscriptions].filter(
     (entry) => entry.name === name,

@@ -13,6 +13,19 @@ arsi doctor my-experiment/recipe.yaml
 - 在源码仓库中，完成 `pnpm build` 后使用 `pnpm arsi doctor my-experiment/recipe.yaml`，运行前设置所选组件需要的环境变量。
 - `doctor` 将 Recipe 校验与组件专用检查结合起来，可以发现提示词或基线缺失、绑定不兼容、提案侧模型连接失败，以及 SDK 报告的评测配置、运行前提或下载路线问题。
 
+### Node.js SDK
+
+```js
+import { doctor } from 'arsi';
+
+const { checks } = await doctor('my-experiment/recipe.yaml');
+const failures = checks.filter((check) => check.status === 'failed');
+```
+
+可选的第二个参数用于指定扩展目录（`pluginDirectories`）、扩展主目录（`homeDirectory`）、项目根目录（`rootDirectory`）、运行数据目录（`directory`），或传入取消信号（`signal`）。
+
+取消时，`doctor()` 会等待 Runtime 释放，随后抛出原始的 `signal.reason`。如果清理也失败，异常的 `interruption` 保存取消原因，`cause` 保存清理错误（多个错误用 `AggregateError` 汇总）。对于有时限的探测，取消后最多再等 15 秒。如果探测忽略取消，即使调用已返回异常，探测仍可能在运行。
+
 ## 2. doctor 的机制简介
 
 ### 加载与分发
@@ -99,7 +112,7 @@ arsi doctor my-experiment/recipe.yaml --json
 | `application.kernel`      | 1. 检查目标定义、基线和内核源文件。<br>2. 初始化应用并校验内核源码结构。<br>3. 获取临时实例，读取源码，释放实例并确认清理完成。                               |
 | `application.inference`   | 1. 检查目标定义和基线输入。<br>2. 检查本地启动命令、工作目录和资源，或远程控制脚本的解释器、脚本及参数文件。<br>3. 检查凭据所需的环境变量和启动配置是否合法。 |
 | `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 从 RSI 进程连接模型服务，确认模型列表包含所选模型。                                                    |
-| `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持原生诊断。<br>2. 使用 `options` 中 Codex 的 `-c` / `--config` 覆盖，在隔离项目中运行原生诊断并读取结果。                                               |
+| `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 `options` 中的 CLI 参数。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
 | `agent.claudecode`        | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                       |
 | `agent.dsh`               | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                             |
 | `agent.opencode`          | 检查 V2 CLI 版本、必要参数，以及原生配置能否与 RSI 只读 Agent 组合。使用独立实例，可能刷新原生缓存。                                                          |

@@ -1,6 +1,8 @@
 import { prepareNativeOutputProject } from '../shared/native-agent/output-project.js';
 import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
+import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { observeNative } from '../shared/native-agent/observe.js';
+import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { parseAgentResult } from '../shared/native-agent/result.js';
 import { writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -13,7 +15,7 @@ import type {
 import { object, string } from '../../shared/json.js';
 import { checkDshAgent } from './doctor.js';
 
-import type { AgentDshConfig } from './schema.js';
+import { configSchema, type AgentDshConfig } from './schema.js';
 import { runDshProcess } from './process.js';
 import { dshObservations } from './observations.js';
 
@@ -27,15 +29,20 @@ export const createAgentDsh: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For DSH role delegation, use native subagents');
+      const { args: options, diagnosticValues } = resolveNativeOptions(
+        config.options,
+        configSchema.properties.options,
+        'agent.dsh config.options',
+      );
       const { directory, instructionBytes } = await prepareNativeOutputProject(
         request,
         context,
       );
       const scope = context.extend({ agentProject: directory });
-      const launch: import('../../contracts/index.js').AgentProcessLauncher = (
-        spec,
-        onLine,
-      ) => scope.runAgentProcess(spec, onLine);
+      const { launch, record, redact } = nativeDiagnostics(
+        scope,
+        diagnosticValues,
+      );
       const patch = join(context.directory, 'dsh-launch.json');
       await writeFile(
         patch,
@@ -62,11 +69,6 @@ export const createAgentDsh: OperationDefinition<
         ]),
         { mode: 0o600 },
       );
-      const record = (
-        observation: import('../../contracts/index.js').AgentObservation,
-      ): void => {
-        context.event.emit('rsi/agent-observation', observation);
-      };
       const observe = observeNative(
         dshObservations(record),
         record,
@@ -77,7 +79,7 @@ export const createAgentDsh: OperationDefinition<
       try {
         await runDshProcess(
           config.executable ?? 'dsh',
-          config.options ?? [],
+          options,
           patch,
           request.message,
           (line) => {
@@ -98,7 +100,9 @@ export const createAgentDsh: OperationDefinition<
                   error: String(event.message),
                 },
               });
-              throw new Error(`DSH execution failed: ${String(event.message)}`);
+              throw new Error(
+                `DSH execution failed: ${redact(String(event.message))}`,
+              );
             } else if (event.type === 'final') {
               if (
                 !sessionId ||

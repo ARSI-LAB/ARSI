@@ -69,9 +69,9 @@ AgentBench binds the candidate Bundle to the `agentbundle` solver and replaces s
 
 When the optimizer needs the public task prompt, set `run.includeTaskAnswer: true` in the Evaluator configuration so the SDK records task data. RSI publishes the public prompt as `task-input` execution evidence for later plugins; reference answers remain in private native records.
 
-InferenceBench runs the SDK locally for AgentX and AISBench. The AISBench solver connects to the load generator over SSH. Omitting `services` binds the candidate to the default service. For a named route, declare the service selected by `benchmark.solver.service`. That entry accepts SDK options such as `retry` and `contextWindow`. Supplying `model`, `base_url`, or `api_key` in that entry is an error. Configure the credential reference on the Application with `credentials.apiKeyEnv`. Other service entries follow the SDK requirements.
+InferenceBench takes the workload in `benchmark.workload`, concurrency points in `benchmark.concurrency`, and load-generator settings in `target.load`. ARSI supplies the model, endpoint and credential reference in `target.service` from the active Application instance. The AISBench load generator is reached over SSH. Put additional service options in `target.service` and configure the credential reference under `application.config.credentials.apiKeyEnv`. The [grid Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) shows AgentX replay at concurrency 4.
 
-OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. After selecting the case, RSI builds and checks the final SDK configuration before acquiring the candidate. RSI supplies the service required for kernel replay. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. RSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy/recipe.search.yaml).
+OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. After selecting the case, RSI builds and checks the final SDK configuration before acquiring the candidate. Kernel replay runs in operator mode. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. RSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy/recipe.search.yaml).
 
 ### Choose and configure an Agent backend
 
@@ -149,7 +149,7 @@ bindings:
     config: {}
 ```
 
-`config: {}` uses the native default model. All four backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. RSI passes the array in order directly to the CLI, so shell expansion does not apply. The CLI interprets relative argument paths from the Agent workspace.
+`config: {}` uses the native default model. All four backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. At the start of each Agent call, RSI expands `${NAME}` environment references and converts `$${NAME}` to literal `${NAME}`. An undefined variable during expansion stops the call before the CLI starts. RSI passes the arguments to the CLI in array order without a shell. The CLI interprets relative argument paths from the Agent workspace.
 
 Codex receives options supported by `codex app-server --help`. Claude Code receives them in print mode, DSH receives them before the stdin task marker `-`, and OpenCode receives them as options to `run` in standalone mode.
 
@@ -160,7 +160,7 @@ Codex receives options supported by `codex app-server --help`. Claude Code recei
 | DSH | Set the model in the native headless profile. For example, `options: ["--session-id", "existing-session-id"]` selects a saved session in that profile. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
 
-RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects them in both separate-token and `--flag=value` forms. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
+RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
 
 | Backend | Reserved protocol options |
 | --- | --- |

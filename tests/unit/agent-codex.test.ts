@@ -2,7 +2,10 @@ import type { JsonValue, JsonObject } from '../../src/contracts/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createAgentCodex } from '../../src/plugins/agent-codex/service.js';
-import { agentFixture } from '../fixtures/agent-execution.js';
+import {
+  agentFixture,
+  mockAgentEnvironment,
+} from '../fixtures/agent-execution.js';
 import { object } from '../../src/shared/json.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 
@@ -267,7 +270,7 @@ test('native agents reject an unenforceable modelCalls budget before launch', as
   );
 });
 
-for (const model of [undefined, 'explicit-model']) {
+for (const model of [undefined, 'explicit model']) {
   test(`Codex forwards CLI options and schema with model ${model ?? 'default'}`, async (t) => {
     const sent: Array<JsonObject> = [];
     const f = await agentFixture(async (spec, consume) => {
@@ -323,7 +326,7 @@ for (const model of [undefined, 'explicit-model']) {
         ...(model
           ? {
               options: [
-                `--config=model="${model}"`,
+                '--config=model="${RSI_TEST_CODEX_MODEL}"',
                 '-c',
                 'model_reasoning_effort="high"',
               ],
@@ -332,6 +335,7 @@ for (const model of [undefined, 'explicit-model']) {
       },
       f.context,
     );
+    if (model) mockAgentEnvironment(t, { RSI_TEST_CODEX_MODEL: model });
     assert.deepEqual(await f.execute(agent), { answer: 'ok' });
     assert.deepEqual(
       sent.find((message) => message.method === 'thread/start'),

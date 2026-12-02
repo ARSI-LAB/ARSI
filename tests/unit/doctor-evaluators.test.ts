@@ -425,18 +425,16 @@ test('inferencebench delegates SDK configuration while the future Application en
   const recipe = await Recipe.fromJSON(data, f.registry, {
     sourcePath: join(f.directory, 'recipe.json'),
   });
-  const ctx = f.context(
-    { benchmark: 'agentx', services: { default: {} } },
-    'evaluator.inferencebench',
-    { recipe },
-  );
+  const ctx = f.context({ benchmark: 'agentx' }, 'evaluator.inferencebench', {
+    recipe,
+  });
   let calls = 0;
   const { checks } = await createInferencebenchDoctor(async (options) => {
     calls++;
     const config = object(
       JSON.parse(await readFile(options.configPath, 'utf8')),
     );
-    const service = object(object(config.services).default);
+    const service = object(object(config.target).service);
     assert.equal(service.model, 'application-model');
     assert.equal(service.base_url, 'http://127.0.0.1:1');
     return nativeReport();

@@ -3,10 +3,14 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { createAgentDsh } from '../../src/plugins/agent-dsh/service.js';
-import { agentFixture } from '../fixtures/agent-execution.js';
+import {
+  agentFixture,
+  mockAgentEnvironment,
+} from '../fixtures/agent-execution.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 
 test('DSH consumes committed text, thinking, tools, truncation and its native final result', async (t) => {
+  mockAgentEnvironment(t, { RSI_TEST_DSH_SESSION: 'existing-session' });
   let executionProject = '';
   const f = await agentFixture(async (spec, consume, context) => {
     assert.equal(spec.input, f.request.message);
@@ -73,7 +77,7 @@ test('DSH consumes committed text, thinking, tools, truncation and its native fi
   const agent = await createAgentDsh(
     {
       executable: process.execPath,
-      options: ['--session-id', 'existing-session'],
+      options: ['--session-id', '${RSI_TEST_DSH_SESSION}'],
     },
     f.context,
   );

@@ -1,11 +1,4 @@
-import {
-  mkdtemp,
-  mkdir,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
+import { mkdtemp, mkdir, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { git } from './process.mjs';
@@ -159,6 +152,25 @@ export async function withSnapshot(config, use) {
       base = trusted;
     }
     const mergeBase = (await runGit(['merge-base', base, head])).trim();
+    // Match replay's full PR numstat, including both paths of a text rename.
+    // Displayed patches and inline anchors retain rename detection.
+    const stat = await runGit([
+      'diff',
+      '--no-ext-diff',
+      '--no-textconv',
+      '--no-renames',
+      '--numstat',
+      '-z',
+      mergeBase,
+      head,
+      '--',
+    ]);
+    let textLines = 0;
+    for (const row of stat.split('\0')) {
+      if (!row) continue;
+      const [added, deleted] = row.split('\t', 2);
+      if (added !== '-') textLines += Number(added) + Number(deleted);
+    }
     let reviewBase = mergeBase;
     if (previous && previous !== mergeBase) {
       // The head fetch already includes its ancestors. Reuse a reviewed commit
@@ -207,11 +219,6 @@ export async function withSnapshot(config, use) {
     const context = [];
     for (const path of sourcePaths)
       context.push({ path, content: await trustedBlob(path) });
-    const schemaFile = join(temp, 'finding.schema.json');
-    await writeFile(
-      schemaFile,
-      await trustedBlob('.github/review/finding.schema.json'),
-    );
     const emptyGhConfig = join(temp, 'empty-gh');
     await mkdir(emptyGhConfig);
     return await use({
@@ -220,11 +227,14 @@ export async function withSnapshot(config, use) {
       emptyGhConfig,
       head,
       patch: incremental.patch,
+      changedLines: textLines,
+      findingLimit: Math.min(12, Math.max(3, Math.ceil(textLines / 250))),
       fullPaths: full.files,
       anchors: full.anchors,
       context,
-      schemaFile,
-      schema: JSON.parse(await readFile(schemaFile, 'utf8')),
+      schema: JSON.parse(
+        await trustedBlob('.github/review/finding.schema.json'),
+      ),
       promptPath,
       prompt: await trustedBlob(promptPath),
     });

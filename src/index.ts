@@ -1,3 +1,4 @@
+export { doctor, type DoctorOptions } from './runtime/doctor/index.js';
 export {
   createRuntime,
   type Runtime,

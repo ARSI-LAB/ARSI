@@ -1,4 +1,8 @@
 import type { JsonObject } from '../../../contracts/index.js';
+import { validate } from '../../../shared/schema.js';
+
+export const nativeOptionEnvironmentReference =
+  /(\$)?\$\{([A-Za-z_][A-Za-z0-9_]*)\}/g;
 
 export function nativeOptionsSchema(
   reservedFlags: readonly string[],
@@ -19,5 +23,33 @@ export function nativeOptionsSchema(
     description:
       'Extra CLI arguments in argv order. RSI reserves its protocol arguments.',
     items: { type: 'string', pattern: `^${guard}[^\\u0000]*$` },
+  };
+}
+
+export function resolveNativeOptions(
+  options: readonly string[] | undefined,
+  schema: JsonObject,
+  field: string,
+): { args: string[]; diagnosticValues: string[] } {
+  const diagnosticValues = new Set<string>();
+  const args = (options ?? []).map((option, index) =>
+    option.replace(
+      nativeOptionEnvironmentReference,
+      (match, escape: string | undefined, name: string) => {
+        if (escape) return match.slice(1);
+        const value = process.env[name];
+        if (typeof value !== 'string')
+          throw new Error(
+            `${field}[${index}] references missing environment variable ${name}`,
+          );
+        if (value) diagnosticValues.add(value);
+        return value;
+      },
+    ),
+  );
+  validate(schema, args, field);
+  return {
+    args,
+    diagnosticValues: [...diagnosticValues],
   };
 }

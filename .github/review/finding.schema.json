@@ -9,45 +9,85 @@
         "additionalProperties": false,
         "properties": {
           "file": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Exact repository-relative path from the full PR diff. For missing documentation or cross-file defects, use the triggering edit."
           },
           "line": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "description": "One-based line number on the selected diff side. Important findings must land within a hunk of the full PR diff, including during incremental review. For summary-only advisories, cite the relevant line in a changed file."
           },
           "side": {
             "type": "string",
-            "enum": ["LEFT", "RIGHT"]
+            "enum": ["LEFT", "RIGHT"],
+            "description": "RIGHT for additions and visible context in the head file. LEFT for deletions in the base file."
           },
           "severity": {
             "type": "string",
-            "enum": ["Important", "Nit", "Pre-existing"]
+            "enum": ["Important", "Nit", "Pre-existing"],
+            "description": "Important requires a valid inline anchor. Nit and Pre-existing are summary-only advisories."
+          },
+          "category": {
+            "type": "string",
+            "enum": ["functional", "usability"],
+            "description": "Use functional for defects in logic, contracts, concurrency or cancellation, resource lifecycles, business correctness, or discrepancies between implementation and documentation. Use usability for issues with API simplicity, consistent command registration or naming, readability, maintainability, or the developer or user experience."
           },
           "bug_class": {
             "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,79}$"
+            "maxLength": 80,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Stable kebab-case label shared by occurrences of the same root cause."
           },
           "finding_id": {
             "type": "string",
-            "pattern": "^[a-z0-9][a-z0-9-]{0,79}$"
+            "maxLength": 80,
+            "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$",
+            "description": "Stable kebab-case identifier unique among the current drafts."
           },
           "problem": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "State the concrete defect at the anchor."
           },
           "impact": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Describe the observable consequence and the conditions that trigger it."
           },
           "recommendation": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Summarize the change needed to address the defect."
           },
           "evidence": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Cite the source, caller, or contract that demonstrates the defect and impact."
           },
           "remediation": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Describe a concrete way to fix the root cause."
           },
           "acceptance": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Describe the observable behavior or regression check that would verify the fix."
           }
         },
         "required": [
@@ -55,6 +95,7 @@
           "line",
           "side",
           "severity",
+          "category",
           "bug_class",
           "finding_id",
           "problem",
@@ -73,14 +114,23 @@
         "additionalProperties": false,
         "properties": {
           "thread_id": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Exact ID of an open AI review thread supplied for this review."
           },
           "disposition": {
             "type": "string",
-            "enum": ["fixed", "accepted", "disagree", "open"]
+            "enum": ["fixed", "accepted", "disagree", "open"],
+            "description": "Use fixed when the new source addresses the issue, accepted when the author's rationale resolves it, disagree for a reasoned disagreement with the author's response, and open when it remains unresolved or uncertain."
           },
           "evidence": {
-            "type": "string"
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4000,
+            "pattern": "\\S",
+            "description": "Explain the disposition using the current source or the author's rationale."
           }
         },
         "required": ["thread_id", "disposition", "evidence"]

@@ -1,6 +1,6 @@
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type { SdkEvaluatorConfig } from '../shared/evaluator-adapter/configuration.js';
-import { object, string } from '../../shared/json.js';
+import { object } from '../../shared/json.js';
 import {
   clone,
   nullableObject,
@@ -41,36 +41,15 @@ export function conditions(
       unresolved.push(name);
       return `{unknown:${name}}`;
     });
-  for (const value of Object.values(plain(fixed.services))) {
-    const service = object(value);
-    delete service.api_key;
-    for (const field of ['model', 'base_url'])
-      if (typeof service[field] === 'string')
-        service[field] = expand(string(service[field]));
-  }
+  const target = plain(fixed.target);
+  const service = plain(target.service);
+  delete service.api_key;
+  service.base_url = '{owned-endpoint}';
+  const load = plain(target.load);
+  if (load.ssh && typeof load.ssh === 'object' && !Array.isArray(load.ssh))
+    delete load.ssh.identityFile;
+  fixed.target = expandConfig({ ...target, service, load }, expand);
   delete fixed.output;
-  const r = plain(fixed.run);
-  delete r.taskIds;
-  delete r.maxTasks;
-  delete r.sampling;
-  fixed.run = r;
-  const b = object(fixed.benchmark);
-  const s = plain(b.solver);
-  const sc = plain(s.config);
-  delete sc.path;
-  delete sc.dshhome;
-  delete sc.dshprofile;
-  s.config = sc;
-  if (b.name === 'aisbench') {
-    const ssh = nullableObject(nullableObject(sc.remote)?.ssh);
-    if (ssh) delete ssh.identityFile;
-    // The load-generator host and tokenizer can be configured with environment references.
-    s.config = expandConfig(sc, expand);
-  }
-  b.solver = s;
-  for (const model of Object.values(plain(fixed.services))) {
-    object(model).base_url = '{owned-endpoint}';
-  }
   const reasons: string[] = unresolved.map(
     (name) => `Inference identity environment ${name} unavailable`,
   );
@@ -162,14 +141,15 @@ export function environmentSummary(condition: JsonObject): JsonObject {
   const resources = nullableObject(fixed.serviceResources);
   const config = nullableObject(fixed.config);
   const benchmark = nullableObject(config?.benchmark);
-  const workload = nullableObject(nullableObject(benchmark?.config)?.workload);
+  const workload = nullableObject(benchmark?.workload);
   const load: JsonObject = {};
   for (const key of [
-    'dataset',
-    'inputLength',
-    'outputLength',
-    'dataCount',
-    'concurrency',
+    'type',
+    'inputTokens',
+    'outputTokens',
+    'requests',
+    'durationSeconds',
+    'traces',
     'requestRate',
     'warmups',
     'testType',
@@ -181,6 +161,10 @@ export function environmentSummary(condition: JsonObject): JsonObject {
       typeof value === 'boolean'
     )
       load[key] = value;
+  }
+  if (Array.isArray(benchmark?.concurrency)) {
+    const points = benchmark.concurrency;
+    load.concurrency = points.length === 1 ? points[0]! : points.join(', ');
   }
   return {
     software: resources?.software ?? null,

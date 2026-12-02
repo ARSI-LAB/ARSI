@@ -1,4 +1,5 @@
 import { agentContract } from '../../src/contracts/index.js';
+import type { TestContext } from 'node:test';
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -23,6 +24,22 @@ export const answerSchema = {
   required: ['answer'],
   additionalProperties: false,
 };
+
+export function mockAgentEnvironment(
+  t: TestContext,
+  variables: NodeJS.ProcessEnv,
+): void {
+  for (const [name, value] of Object.entries(variables)) {
+    const previous = process.env[name];
+    if (value === undefined) delete process.env[name];
+    else process.env[name] = value;
+    t.after(() => {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    });
+  }
+}
+
 export async function agentFixture(
   onLaunch?: (
     spec: AgentProcessSpec,

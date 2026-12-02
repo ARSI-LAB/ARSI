@@ -31,7 +31,7 @@ Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理
 路径、模型目录、身份文件、外部知识包和外部检索脚本的占位值。
 [hardware-context.md](./hardware-context.md) 中的硬件描述应与所选设备一致。
 
-Policy 通过 `bindings.proposer.config.promptsDirectory` 提供五份默认提案提示词，
+该算子默认使用 ngo-agent 的 Triton-Ascend 优化指导。Policy 通过 `bindings.proposer.config.promptsDirectory` 提供五份提案提示词，
 通过 `bindings.summarizer.config.promptFile` 提供独立的总结提示词。
 本 Recipe 选择本地 [prompts 目录](./prompts)和[总结提示词](./prompts/summarize.md)。
 相对路径以 Recipe 所在目录为基准解析。Policy 的 [Reflection 默认配置](../../../../src/policies/operator-search/reflection.yaml)将修订范围限定为提案器提示词和总结器提示词。提案器和评估器共用同一份基准任务目录。Memory 和 Reflection 复用 Recipe 的 `agent` 绑定，在每轮静态搜索和已启用的指标优化轮次结束时运行。两者都通过 `training` 证据视图读取脱敏执行证据以及实测性能和正确性指标。

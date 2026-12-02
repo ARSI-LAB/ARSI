@@ -1,7 +1,11 @@
-import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
+import { prepareNodeFixture } from '../fixtures/operator-sdk/executable.js';
+import {
+  sdkProfileArtifactSkip,
+  useOperatorSdkTestEnvironment,
+} from '../fixtures/operator-sdk/environment.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { type TestContext } from 'node:test';
@@ -118,6 +122,16 @@ async function setup(
                     },
                   ],
             };
+          if (stage === 'diagnose-metrics')
+            return {
+              status: 'hypothesis',
+              category: 'vector',
+              summary: 'Check the profiled vector operation',
+              reasoning: 'The measured counter supports a bounded experiment',
+              rootCause: 'The input expression repeats vector work',
+              recommendedFix: 'Compute the repeated expression once',
+              evidence: [object(object(input.evidenceGuide).example)],
+            };
           if (stage === 'summarize') {
             if (options.failSummary) throw new Error('Fixture summary failure');
             return {
@@ -230,88 +244,133 @@ test('operator search inherits policy prompt paths while resolving recipe overri
   );
 });
 
-test('Ascend C search locks all six selected prompts and delivers them to proposal and summary agents', async (t) => {
-  const f = await setup(t, {
-    markers: ['fixture:incorrect', 'fixture:latency=8'],
-  });
-  const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
-  object(object(declaration.application).config).format = 'ascendc';
-  await writeFile(f.recipePath, stringify(declaration));
-  const recipe = await Recipe.load(f.recipePath, f.registry);
-  const prompts = fileURLToPath(
-    new URL(
-      '../../src/policies/operator-search/prompts-ascendc',
-      import.meta.url,
-    ),
-  );
-  assert.equal(recipe.bindings.proposer!.config.promptsDirectory, prompts);
-  assert.equal(
-    recipe.bindings.summarizer!.config.promptFile,
-    join(prompts, 'summarize.md'),
-  );
-  const experiment = await f.manager.run(f.recipePath, {
-    id: 'ascendc-prompts',
-  });
-  assert.equal(experiment.status, 'succeeded');
-  const definition = await f.manager.facts.read(
-    'definitions',
-    string(experiment.id),
-  );
-  const locked = object(object(definition.recipe).bindings);
-  const lockedPrompts = string(
-    object(object(locked.proposer).config).promptsDirectory,
-  );
-  const lockedSummary = string(
-    object(object(locked.summarizer).config).promptFile,
-  );
-  assert.notEqual(lockedPrompts, prompts);
-  assert.notEqual(lockedSummary, join(prompts, 'summarize.md'));
-  for (const stage of [
-    'diagnose',
-    'generate',
-    'repair',
-    'diagnose-metrics',
-    'generate-metrics',
-    'summarize',
-  ]) {
-    const selected = await readFile(join(prompts, stage + '.md'), 'utf8');
-    assert.match(selected, /Ascend C/);
-    assert.equal(
-      await readFile(
-        stage === 'summarize'
-          ? lockedSummary
-          : join(lockedPrompts, stage + '.md'),
-        'utf8',
+for (const [format, directory, generationGuidance] of [
+  ['triton-ascend', 'prompts', 'GM round-trip consumer tracking'],
+  ['ascendc', 'prompts-ascendc', 'AscendC programming constraints'],
+] as const) {
+  test(`${format} search locks and delivers the ngo-agent stage prompts`, async (t) => {
+    const f = await setup(t, {
+      markers: ['fixture:incorrect', 'fixture:latency=8'],
+    });
+    const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
+    object(object(declaration.application).config).format = format;
+    if (!sdkProfileArtifactSkip) {
+      Object.assign(object(object(declaration.policy).config), {
+        metricsEnabled: true,
+        maxRounds: 1,
+      });
+      const msprof = join(f.root, 'msprof.mjs');
+      await copyFile(
+        new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
+        msprof,
+      );
+      const evaluator = object(
+        object(object(declaration.bindings).evaluator).config,
+      );
+      object(object(evaluator.benchmark).config).profiling = {
+        enabled: false,
+        cacheEnabled: false,
+        collection: 'Default',
+        warmup: 25,
+        maxAttempts: 1,
+        attemptTimeoutSeconds: 10,
+        msprofBin: await prepareNodeFixture(msprof),
+      };
+    }
+    await writeFile(f.recipePath, stringify(declaration));
+    const recipe = await Recipe.load(f.recipePath, f.registry);
+    const prompts = fileURLToPath(
+      new URL(
+        '../../src/policies/operator-search/' + directory,
+        import.meta.url,
       ),
-      selected,
     );
-  }
-  assert.deepEqual(
-    f.requests.map(({ input }) => input.stage),
-    ['diagnose', 'generate', 'repair', 'summarize'],
-  );
-  for (const { input, instructions } of f.requests) {
-    const selected = await readFile(
-      join(prompts, string(input.stage) + '.md'),
-      'utf8',
+    assert.equal(recipe.bindings.proposer!.config.promptsDirectory, prompts);
+    assert.equal(
+      recipe.bindings.summarizer!.config.promptFile,
+      join(prompts, 'summarize.md'),
     );
-    assert.ok(instructions.startsWith(selected.trimEnd()));
-  }
-  const bindings = object(declaration.bindings);
-  object(object(bindings.proposer).config).promptsDirectory = './own-prompts';
-  bindings.summarizer = { config: { promptFile: './own-summary.md' } };
-  const custom = await Recipe.fromJSON(declaration, f.registry, {
-    sourcePath: f.recipePath,
+    const experiment = await f.manager.run(f.recipePath, {
+      id: format + '-prompts',
+    });
+    assert.equal(experiment.status, 'succeeded');
+    const definition = await f.manager.facts.read(
+      'definitions',
+      string(experiment.id),
+    );
+    const locked = object(object(definition.recipe).bindings);
+    const lockedPrompts = string(
+      object(object(locked.proposer).config).promptsDirectory,
+    );
+    const lockedSummary = string(
+      object(object(locked.summarizer).config).promptFile,
+    );
+    assert.notEqual(lockedPrompts, prompts);
+    assert.notEqual(lockedSummary, join(prompts, 'summarize.md'));
+    for (const stage of [
+      'diagnose',
+      'generate',
+      'repair',
+      'diagnose-metrics',
+      'generate-metrics',
+      'summarize',
+    ]) {
+      const selected = await readFile(join(prompts, stage + '.md'), 'utf8');
+      assert.match(selected, /ngo-agent/);
+      if (stage === 'generate')
+        assert.ok(selected.includes(generationGuidance));
+      if (stage === 'diagnose-metrics')
+        assert.match(selected, /no-new-hypothesis/);
+      if (stage === 'summarize') assert.match(selected, /agent-report/);
+      assert.equal(
+        await readFile(
+          stage === 'summarize'
+            ? lockedSummary
+            : join(lockedPrompts, stage + '.md'),
+          'utf8',
+        ),
+        selected,
+      );
+    }
+    const delivered = f.requests.map(({ input, instructions }) => ({
+      stage:
+        input.stage === 'generate' && input.phase === 'metrics'
+          ? 'generate-metrics'
+          : string(input.stage),
+      instructions,
+    }));
+    assert.deepEqual(
+      delivered.map(({ stage }) => stage),
+      [
+        'diagnose',
+        'generate',
+        'repair',
+        'summarize',
+        ...(sdkProfileArtifactSkip
+          ? []
+          : ['diagnose-metrics', 'generate-metrics', 'summarize']),
+      ],
+    );
+    for (const { stage, instructions } of delivered) {
+      const selected = await readFile(join(prompts, stage + '.md'), 'utf8');
+      assert.ok(instructions.startsWith(selected.trimEnd()));
+    }
+    const bindings = object(declaration.bindings);
+    object(object(bindings.proposer).config).promptsDirectory = './own-prompts';
+    bindings.summarizer = { config: { promptFile: './own-summary.md' } };
+    const custom = await Recipe.fromJSON(declaration, f.registry, {
+      sourcePath: f.recipePath,
+    });
+    assert.equal(
+      custom.bindings.proposer!.config.promptsDirectory,
+      join(f.root, 'example/own-prompts'),
+    );
+    assert.equal(
+      custom.bindings.summarizer!.config.promptFile,
+      join(f.root, 'example/own-summary.md'),
+    );
   });
-  assert.equal(
-    custom.bindings.proposer!.config.promptsDirectory,
-    join(f.root, 'example/own-prompts'),
-  );
-  assert.equal(
-    custom.bindings.summarizer!.config.promptFile,
-    join(f.root, 'example/own-summary.md'),
-  );
-});
+}
 
 test('static SDK search summarizes a failed repair chain and delivers it to a fresh entry attempt before adopting and retesting', async (t) => {
   const f = await setup(t, {

@@ -1,25 +1,38 @@
-# Diagnose an Ascend C profile
+<!--
+Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/rsi/prompts/diagnose-metrics.md.j2.
+RSI supplies the workspace, experiment budget and response schema.
+-->
 
-Use the candidate source, supplied profile, hardware context, and prior
-attempts. Relate measured activity to one source mechanism, such as GM reads
-into on-chip buffers (MTE2), writes back to GM (MTE3), scalar bookkeeping,
-vector computation or work distribution. Select one supported category from
-`scalar`, `vector`, `mte2`, `mte3`, `underutilized` and `tiling`.
-A busy pipeline alone does not identify which change would improve runtime.
+# Diagnose one measured AscendC bottleneck
 
-For each evidence item, copy the exact numeric value from the supplied profile
-and give its RFC 6901 JSON pointer under `/kernels/`, ending at the numeric
-field in the measured metrics. Escape `~` as `~0` and `/` as `~1` in each key.
-Use the input's `evidenceGuide` to locate an observed value. Keep units and
-kernel, iteration and block coverage intact. A representative block or LAST
-row does not establish imbalance across cores. Leave absent counters, peak
-bandwidth, capacity and utilization denominators unknown.
+Use the supplied current source, immutable task, measured profile, hardware
+context and previous attempts. For a new supported hypothesis, choose one primary bottleneck category:
+`scalar`, `vector`, `mte2`, `mte3`, `underutilized` or `tiling`. Explain its
+likely cause and recommend one coordinated source transformation. Keep the
+hypothesis distinct from observed evidence, and state uncertainty explicitly.
 
-Read formal measurements, source changes and earlier hypotheses separately.
-Describe which observation supports a distinct, bounded experiment, its
-assumptions and the Ascend C change that could test it. When evidence supports a
-hypothesis, return JSON matching outputSchema with `status: "hypothesis"`,
-`category`, `summary`, `reasoning`, `rootCause`, `recommendedFix` and
-`evidence` containing `path` and `value`. Otherwise return
-`{"status":"no-new-hypothesis","reason":"..."}` explaining the concrete
-limitation. This stage analyzes the measured profile without editing source.
+The profile is the only authority for measurements. Use its observed kernel metrics and the supplied evidence guide.
+
+Do not invent absent metrics, bandwidth peaks, buffer capacities, per-core
+coverage or utilization ratios. A profiling row marked LAST does not establish
+multicore imbalance. Respect the collector's declared kernel coverage; missing
+hardware facts stay unknown. Pipe utilization is diagnostic, not a measured
+speedup or a roofline attainment. Timing and candidate selection belong to the
+evaluator and Policy, not to this diagnosis.
+
+## Budget and evidence economy
+
+Work within the experiment’s configured budget. The profile and source are already supplied; inspect them once, do not run builds, tests or the evaluator, avoid subagents, and return the JSON object promptly.
+
+## Output
+
+For one supported hypothesis return `status: "hypothesis"`, `category`,
+`summary`, `reasoning`, `rootCause`, `recommendedFix` and `evidence` in one
+JSON object matching outputSchema. Supply one to sixteen evidence items with
+`path` and `value`. Follow the supplied `evidenceGuide`. Each RFC 6901 pointer
+starts at `/kernels/` and ends at the observed numeric field without a trailing
+slash. Escape `~` as `~0` and `/` as `~1` in keys and copy the numeric value
+exactly. If the evidence and prior attempts support no distinct experiment,
+return `{"status":"no-new-hypothesis","reason":"..."}`. Return JSON only.

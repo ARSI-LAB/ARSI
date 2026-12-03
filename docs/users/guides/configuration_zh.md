@@ -221,10 +221,6 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 `proposer.agent` 使用一套 Agent 输出 Schema。`edits` 中的每一项都有路径和 `op`。`replace` 和 `create` 提供完整的 `content`，`patch` 在 `changes` 中提供精确的 `oldText` 和 `newText`，`delete` 只需提供路径。同一个提案可以对不同路径使用不同操作。Proposer 和 Application 会执行编辑约束和 Target 权限检查。
 
-提案 Agent 返回无效 JSON 或输出未通过 Schema 校验时，`requestEdit` 会将校验错误和原任务一起传回 Agent，最多重试 3 次（含首次共 4 次）。每次尝试使用同一个已准备的项目，按实验预算计费。即使调用前的钩子改写了消息，每次尝试也有独立的调用记录。取消、预算耗尽或后端故障会立即向上传递。
-
-四次输出都无效时，内置 Proposer 的单提案模式返回 `no-change` 并保留父候选。批量模式下，只有调用方的 Schema 和最后一次实际生效的 Schema 都接受空批次，`requestEdit` 才会返回空 `proposals` 数组。内置 Proposer 收到空批次时会保留父候选。任一 Schema 拒绝空批次时，框架会传回 Agent 最后一次输出的校验错误。
-
 如果路径使用了 `patch`，该路径只能有一条操作。同一路径上的多条整文件编辑仍按现有规则合并和处理冲突。
 
 迁移自定义 Proposer prompt 时，从绑定配置删除 `editProtocol`，并为每条 edit 添加 `op`。整文件编辑中，已有文件用 `replace`，新文件用 `create`，删除用 `delete`。已有的带 `op` 的 patch 操作保留原有字段。

@@ -10,7 +10,14 @@ import type {
 import type { ArtifactStore, JsonObject } from '../../contracts/index.js';
 import { canonical, object } from '../../shared/json.js';
 import { requestTimings } from './aisbench-timeline.js';
-import { safeId } from '../storage/index.js';
+import { safeId, type FileArtifacts } from '../storage/index.js';
+import {
+  storedMembers,
+  type FileTreeMember,
+} from '../storage/file-tree-index.js';
+
+export type ReportArtifacts = Pick<ArtifactStore, 'readJson'> &
+  Partial<Pick<FileArtifacts, 'scanFileTree' | 'readFileTreeMember'>>;
 
 const emptyTable = (): NativeDataTable => ({ columns: [], rows: [] });
 const numberText = (value: unknown): string =>
@@ -178,6 +185,12 @@ class DisplayLimit extends Error {
     super('Dashboard display limit exceeded');
   }
 }
+function isDisplayLimit(error: unknown): boolean {
+  return (
+    error instanceof DisplayLimit ||
+    (error instanceof Error && error.message.includes('size limit'))
+  );
+}
 function limit(count: number, maximum: number): void {
   if (count > maximum) throw new DisplayLimit();
 }
@@ -217,10 +230,47 @@ interface ReportFiles {
 }
 
 async function archivedFiles(
-  artifacts: Pick<ArtifactStore, 'readJson'>,
+  artifacts: ReportArtifacts,
   ref: string,
-  budget: { bytes: number },
+  indexRef: string | undefined,
+  budget: { bytes: number; scanBytes: number },
 ): Promise<ReportFiles> {
+  if (artifacts.readFileTreeMember && artifacts.scanFileTree) {
+    let members: FileTreeMember[] | undefined;
+    if (indexRef) {
+      try {
+        members = storedMembers(
+          await artifacts.readJson(indexRef, 1024 * 1024),
+          ref,
+        );
+      } catch {
+        /* A missing companion can be rebuilt from the verified tree. */
+      }
+    }
+    if (!members) {
+      members = await artifacts.scanFileTree(ref, (bytes) => {
+        limit(bytes, budget.scanBytes);
+        budget.scanBytes -= bytes;
+      });
+    }
+    const byPath = new Map(
+      members.map((member) => ['performance/' + member.path, member]),
+    );
+    const read = artifacts.readFileTreeMember.bind(artifacts);
+    return {
+      source: 'archive',
+      paths: byPath.keys(),
+      async read(path, maxBytes) {
+        const member = byPath.get(path)!;
+        const allowed = Math.min(budget.bytes, maxBytes);
+        limit(member.length, 4 * Math.ceil(allowed / 3));
+        const bytes = await read(ref, member, allowed);
+        budget.bytes -= bytes.length;
+        return bytes.toString('utf8');
+      },
+    };
+  }
+  // Stores exposing only the JSON API can still serve bounded trees.
   const tree = object(
     await artifacts.readJson(ref, Math.min(16 * MiB, budget.bytes)),
   );
@@ -261,9 +311,14 @@ async function localFiles(
           await readFileAt(join(dir, 'measurement.json'), MiB, budget),
         ),
       );
+      const key = object(identity.key),
+        saved = object(record.key);
       if (
-        canonical(identity.key) === canonical(record.key) &&
-        canonical(identity.record) === canonical(record)
+        key.runId === saved.runId &&
+        key.taskId === saved.taskId &&
+        key.attemptId === saved.attemptId &&
+        (!Object.hasOwn(identity, 'record') ||
+          canonical(identity.record) === canonical(record))
       )
         matched.push(dir);
     } catch (error) {
@@ -358,7 +413,7 @@ async function pointReports(
       } catch (error) {
         r.notes.push(
           path +
-            (error instanceof DisplayLimit
+            (isDisplayLimit(error)
               ? ' exceeds the dashboard display limit.'
               : ' could not be verified or read.'),
         );
@@ -403,7 +458,7 @@ export async function readAisbenchReports(
   callId: string,
   run: string,
   ref: string,
-  artifacts: Pick<ArtifactStore, 'readJson'>,
+  artifacts: ReportArtifacts,
   snapshot: JsonObject,
   evidence: JsonObject,
   section: AisbenchSection,
@@ -425,7 +480,7 @@ export async function readAisbenchReports(
   const reports: AisbenchObservation[] = [];
   let roots: string[] | undefined;
   let remaining = 2 * MiB;
-  const budget = { bytes: 32 * MiB };
+  const budget = { bytes: 32 * MiB, scanBytes: 256 * MiB };
   const candidates = Object.entries(points)
     .filter(([, n]) => section === 'summary' || 'c' + n === workload)
     .sort(([, a], [, b]) => Number(a) - Number(b));
@@ -456,9 +511,25 @@ export async function readAisbenchReports(
           e.integrity === 'complete',
       );
       let files: ReportFiles;
-      if (archive && typeof archive.artifactRef === 'string')
-        files = await archivedFiles(artifacts, archive.artifactRef, budget);
-      else {
+      if (archive && typeof archive.artifactRef === 'string') {
+        const index = entries.find(
+          (e) =>
+            e.itemId === task &&
+            e.attemptId === attempt &&
+            e.id === task + '/' + attempt + '/performance-index' &&
+            e.kind === 'native-result' &&
+            e.mediaType === 'application/vnd.rsi.file-tree-index+json' &&
+            e.integrity === 'complete',
+        );
+        files = await archivedFiles(
+          artifacts,
+          archive.artifactRef,
+          typeof index?.artifactRef === 'string'
+            ? index.artifactRef
+            : undefined,
+          budget,
+        );
+      } else {
         if (!directory)
           throw new EvidenceError('Local SDK directory unavailable');
         if (!roots) {
@@ -489,8 +560,7 @@ export async function readAisbenchReports(
         ? 'Missing evidence file or manifest'
         : error instanceof SyntaxError
           ? 'Malformed manifest or evidence JSON'
-          : error instanceof DisplayLimit ||
-              (error instanceof Error && error.message.includes('size limit'))
+          : isDisplayLimit(error)
             ? 'Dashboard display limit exceeded'
             : error instanceof EvidenceError
               ? error.message

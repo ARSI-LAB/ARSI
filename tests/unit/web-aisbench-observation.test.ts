@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, rm, writeFile, symlink } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile, symlink, open } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
@@ -169,6 +169,45 @@ test('native observations use the measurement’s own run, preserve zero and exp
     (await query.aisbench('mine', 'm'))![1]!.notes.join(' '),
     /c4.*limit/,
   );
+  const measurement = await facts.read('measurements', 'm');
+  const missingIndex = 'artifact:' + 'f'.repeat(64);
+  await facts.write('measurements', 'm', {
+    ...measurement,
+    evidenceIndexRef: missingIndex,
+  });
+  await writeFile(join(dir, 'measurement.json'), JSON.stringify({ key }));
+  const recovered = (await query.aisbench('mine', 'm'))![0]!;
+  assert.equal(recovered.source, 'local');
+  assert.deepEqual(recovered.totals, detail.totals);
+  assert.match(recovered.notes.join(' '), /index could not be read/);
+  await writeFile(
+    join(dir, 'measurement.json'),
+    JSON.stringify({ key, record: { ...record, wrong: true } }),
+  );
+  const mismatch = (await query.aisbench('mine', 'm'))![0]!;
+  assert.equal(mismatch.report, '');
+  assert.match(
+    mismatch.notes.join(' '),
+    /index could not be read.*No unique local copy/,
+  );
+  await writeFile(
+    join(dir, 'measurement.json'),
+    JSON.stringify({ key: { ...key, attemptId: 'wrong' } }),
+  );
+  assert.equal((await query.aisbench('mine', 'm'))![0]!.report, '');
+  await writeFile(
+    join(dir, 'measurement.json'),
+    JSON.stringify({ key, record }),
+  );
+  await writeFile(
+    join(artifacts.directory, missingIndex.slice(9) + '.json'),
+    '{}',
+  );
+  assert.match(
+    (await query.aisbench('mine', 'm'))![0]!.notes.join(' '),
+    /index failed its integrity check/,
+  );
+  await facts.write('measurements', 'm', measurement);
   await writeFile(join(dir, report + '.json'), '{}');
   await rm(join(dir, report + '.csv'));
   await symlink(join(dir, 'files.json'), join(dir, report + '.csv'));
@@ -307,4 +346,132 @@ test('only the corresponding native statistic with matching units and precision 
     nativeMetricCoverage(report, { ...rate, values: { value: 3.7472 } }),
     'distinct',
   );
+});
+
+test('large archived collectors leave small summaries and engine data independently readable', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-archive-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const disk = new FileArtifacts(join(root, 'artifacts'));
+  const facts = new FileFacts(join(root, 'facts'));
+  const run = { runId: 'r', resultLayout: { points: { task: 1 } } };
+  const key = { runId: 'r', taskId: 'task', attemptId: 'one' };
+  await facts.write('experiments', 'exp', { id: 'exp' });
+  const profile = await disk.putJson({
+    run,
+    snapshotRef: await disk.putJson({ run, records: [{ key }] }),
+  });
+  const dir = join(root, 'performance');
+  const dataset = 'outputs/run/performances/work/work';
+  await mkdir(join(dir, dataset, '..'), { recursive: true });
+  await writeFile(join(dir, 'a-unrelated-测试.log'), 'unused');
+  await writeFile(join(dir, dataset + '.json'), '{"QPS":{"total":"3"}}');
+  await writeFile(
+    join(dir, dataset + '.csv'),
+    'Performance Parameters,Stage,Average,N\nTTFT,total,0 ms,1\n',
+  );
+  await writeFile(
+    join(dir, dataset + '_details.jsonl'),
+    Buffer.alloc(13 * 1024 * 1024, 65),
+  );
+  await writeFile(
+    join(dir, 'engine-window.json'),
+    '{"status":"complete","window":{"load":{"mean":4}}}',
+  );
+  const { treeRef, indexRef } = await disk.captureIndexed(dir);
+  await rm(dir, { recursive: true, force: true });
+  const evidence = {
+    id: 'task/one/performance',
+    kind: 'native-result',
+    integrity: 'complete',
+    mediaType: 'application/vnd.rsi.file-tree+json',
+    itemId: 'task',
+    attemptId: 'one',
+    artifactRef: treeRef,
+  };
+  const index = {
+    ...evidence,
+    id: evidence.id + '-index',
+    mediaType: 'application/vnd.rsi.file-tree-index+json',
+    artifactRef: indexRef,
+  };
+  const reads: string[] = [];
+  let scans = 0;
+  let totalOffset = 0;
+  const query = new ObservationQueries(
+    facts,
+    {
+      readJson: async (ref, limit) => {
+        assert.notEqual(ref, treeRef, 'the entire tree must not be decoded');
+        return disk.readJson(ref, limit);
+      },
+      readFileTreeMember: async (ref, member, limit) => {
+        reads.push(member.path);
+        if (member.path === dataset + '.json') totalOffset = member.offset;
+        return disk.readFileTreeMember(ref, member, limit);
+      },
+      scanFileTree: async (ref, limit) => {
+        scans++;
+        return disk.scanFileTree(ref, limit);
+      },
+    },
+    root,
+  );
+  for (const entries of [[evidence, index], [evidence]]) {
+    await facts.write('measurements', 'm', {
+      experimentId: 'exp',
+      callId: 'c',
+      ref: 'm',
+      profile: { schemaId: 'measurement.aisbench/v1', artifactRef: profile },
+      evidenceIndexRef: await disk.putJson({ entries }),
+    });
+    reads.length = 0;
+    const summary = (await query.aisbench('exp', 'm'))![0]!;
+    assert.equal(summary.source, 'archive');
+    assert.deepEqual(summary.totals, { QPS: '3' });
+    assert.deepEqual(summary.distribution.rows, [
+      ['TTFT', 'total', '0 ms', '1'],
+    ]);
+    assert.deepEqual(reads, [dataset + '.json', dataset + '.csv']);
+    const engine = (await query.aisbench(
+      'exp',
+      'm',
+      'engine',
+      'c1',
+      summary.reportId,
+    ))![0]!;
+    assert.equal(engine.engineStatus, 'complete');
+    assert.deepEqual(engine.engine.rows, [['load', '', '', '4', '', '']]);
+    const requests = (await query.aisbench(
+      'exp',
+      'm',
+      'requests',
+      'c1',
+      summary.reportId,
+    ))![0]!;
+    assert.match(
+      requests.notes.join(' '),
+      /details\.jsonl exceeds the dashboard display limit/,
+    );
+    assert.ok(!reads.includes(dataset + '_details.jsonl'));
+    if (entries.length === 2) assert.equal(scans, 0);
+    else assert.ok(scans > 0);
+  }
+  // The cached legacy index still authenticates each selected byte range.
+  assert.ok(totalOffset > 0);
+  const damaged = await open(
+    join(disk.directory, treeRef.slice(9) + '.json'),
+    'r+',
+  );
+  try {
+    await damaged.write(Buffer.from('!'), 0, 1, totalOffset);
+  } finally {
+    await damaged.close();
+  }
+  const damagedSummary = (await query.aisbench('exp', 'm'))![0]!;
+  assert.deepEqual(damagedSummary.totals, {});
+  assert.match(
+    damagedSummary.notes.join(' '),
+    /work\.json could not be verified/,
+  );
+  assert.equal(damagedSummary.distribution.rows.length, 1);
 });

@@ -1,4 +1,7 @@
-import { readAisbenchReports } from './aisbench-observation.js';
+import {
+  readAisbenchReports,
+  type ReportArtifacts,
+} from './aisbench-observation.js';
 import type {
   AisbenchObservation,
   AisbenchSection,
@@ -17,7 +20,6 @@ import type {
   ObservationSource,
 } from '../../contracts/observation.js';
 import type {
-  ArtifactStore,
   FactStore,
   JsonObject,
   JsonValue,
@@ -124,7 +126,7 @@ function page<T>(
 export class ObservationQueries {
   constructor(
     private readonly facts: Pick<FactStore, 'read' | 'list' | 'scan'>,
-    private readonly artifacts: Pick<ArtifactStore, 'readJson'>,
+    private readonly artifacts: ReportArtifacts,
     private readonly directory?: string,
     private readonly pluginDescriptions?: () => (
       id: string,
@@ -1189,15 +1191,27 @@ export class ObservationQueries {
     const snapshot = object(
       await this.artifacts.readJson(profile.snapshotRef, 16 * 1024 * 1024),
     );
-    const evidence =
-      typeof record.evidenceIndexRef === 'string'
-        ? object(
-            await this.artifacts.readJson(
-              record.evidenceIndexRef,
-              4 * 1024 * 1024,
-            ),
-          )
-        : {};
+    let evidence: JsonObject = {};
+    let indexWarning: string | undefined;
+    if (typeof record.evidenceIndexRef === 'string') {
+      try {
+        const index = object(
+          await this.artifacts.readJson(
+            record.evidenceIndexRef,
+            4 * 1024 * 1024,
+          ),
+        );
+        if (!Array.isArray(index.entries))
+          throw new Error('Invalid evidence index');
+        index.entries.forEach((e) => object(e));
+        evidence = index;
+      } catch (error) {
+        indexWarning =
+          error instanceof Error && error.message.includes('digest mismatch')
+            ? 'The archived evidence index failed its integrity check.'
+            : 'The archived evidence index could not be read.';
+      }
+    }
     const reports = await readAisbenchReports(
       this.directory,
       id,
@@ -1221,7 +1235,9 @@ export class ObservationQueries {
       ...r,
       report: clean(r.report),
       engineStatus: clean(r.engineStatus),
-      notes: r.notes.map(clean),
+      notes: indexWarning
+        ? [indexWarning, ...r.notes.map(clean)]
+        : r.notes.map(clean),
       totals: Object.fromEntries(
         Object.entries(r.totals).map(([k, v]) => [clean(k), clean(v)]),
       ),

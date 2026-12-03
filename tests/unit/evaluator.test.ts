@@ -762,6 +762,10 @@ test('AISBench publishes selector metrics only for the complete requested concur
   const directory = await mkdtemp(join(tmpdir(), 'rsi-aisbench-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const { services, stored, measurements } = harness(directory);
+  services.artifacts.captureIndexed = async (path) => {
+    assert.equal(path, join(directory, 'c16/performance'));
+    return { treeRef: 'artifact:tree', indexRef: 'artifact:member-index' };
+  };
   const originalHost = process.env.RSI_FIXTURE_AISBENCH_HOST;
   process.env.RSI_FIXTURE_AISBENCH_HOST = 'loadgen-a';
   t.after(() => {
@@ -848,6 +852,21 @@ test('AISBench publishes selector metrics only for the complete requested concur
     );
   await measurePoint();
   const nativeMeasurement = measurements.at(-1)!;
+  const evidence = object(
+    stored.get(string(nativeMeasurement.evidenceIndexRef)),
+  ).entries;
+  assert.ok(Array.isArray(evidence));
+  assert.ok(
+    evidence.some(
+      (entry) =>
+        object(entry).artifactRef === 'artifact:member-index' &&
+        object(entry).id ===
+          taskId +
+            '/' +
+            String(object(record.key).attemptId) +
+            '/performance-index',
+    ),
+  );
   assert.equal(nativeMeasurement.coverage, 'complete');
   assert.equal(
     object(object(object(nativeMeasurement.metrics).outputThroughput).value)

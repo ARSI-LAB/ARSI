@@ -109,6 +109,7 @@ export async function normalizeEvaluation(
       attemptId,
       solve,
       record ? nullableObject(record.task) : null,
+      aisbench,
     );
     entries.push({
       id: `${id}/native-result`,

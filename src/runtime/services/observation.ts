@@ -92,6 +92,28 @@ function numbers(value: JsonValue | undefined): Record<string, number> {
 function missing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
+function propagatedErrors(entries: readonly JsonObject[]): Set<string> {
+  const propagated = new Set<string>();
+  for (const entry of entries) {
+    if (entry.status !== 'failed' || typeof entry.error !== 'string') continue;
+    const callId = string(entry.callId);
+    const error = entry.error;
+    if (
+      entries.some(
+        (child) =>
+          child.status === 'failed' &&
+          child.parentCallId === callId &&
+          typeof child.error === 'string' &&
+          (child.error === error ||
+            (error.length >= 20 &&
+              child.error.length >= 20 &&
+              (error.includes(child.error) || child.error.includes(error)))),
+      )
+    )
+      propagated.add(callId);
+  }
+  return propagated;
+}
 function page<T>(items: T[], offset: number, limit: number): Page<T> {
   if (
     !Number.isInteger(offset) ||
@@ -711,6 +733,7 @@ export class ObservationQueries {
     record: JsonObject,
     secrets: string[],
     paths = new Map<string, string>(),
+    propagated = false,
   ): CallSummary {
     return {
       callId: string(record.callId),
@@ -741,12 +764,14 @@ export class ObservationQueries {
         typeof record.error === 'string'
           ? redactText(record.error, secrets)
           : null,
+      ...(propagated ? { errorPropagated: true } : {}),
     };
   }
   async calls(id: string, offset = 0, limit = 50): Promise<Page<CallSummary>> {
     const paths = await this.evolutionPaths(id);
     const entries = await this.owned('calls', id),
       secrets = await this.secrets(id);
+    const propagated = propagatedErrors(entries);
     entries.sort(
       (a, b) =>
         String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
@@ -755,7 +780,9 @@ export class ObservationQueries {
     const selected = page(entries, offset, limit);
     return {
       ...selected,
-      items: selected.items.map((entry) => this.call(entry, secrets, paths)),
+      items: selected.items.map((entry) =>
+        this.call(entry, secrets, paths, propagated.has(string(entry.callId))),
+      ),
     };
   }
   async agentPayload(
@@ -933,8 +960,14 @@ export class ObservationQueries {
   async callDetail(id: string, callId: string): Promise<CallDetail> {
     const secrets = await this.secrets(id),
       record = await this.ownedCall(id, callId);
+    const entries = await this.owned('calls', id);
     return {
-      ...this.call(record, secrets, await this.evolutionPaths(id)),
+      ...this.call(
+        record,
+        secrets,
+        await this.evolutionPaths(id),
+        propagatedErrors(entries).has(callId),
+      ),
       input: this.preview(record.input, secrets),
       output: this.preview(record.output, secrets),
     };

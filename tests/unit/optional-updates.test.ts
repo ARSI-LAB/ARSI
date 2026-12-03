@@ -102,10 +102,7 @@ test('Memory reaches Agent projects through the pinned caller version and leaves
       return {
         async execute(input) {
           const cwd = string(object(input).cwd);
-          assert.match(
-            cwd.replaceAll('\\', '/'),
-            /agent-projects\/[a-f0-9]{64}\/project$/,
-          );
+          assert.match(cwd.replaceAll('\\', '/'), /\/ap\/[a-f0-9]{32}$/);
           for (const instructions of ['AGENTS.md', 'CLAUDE.md']) {
             const path = join(cwd, instructions);
             assert.equal((await lstat(path)).mode & 0o222, 0);

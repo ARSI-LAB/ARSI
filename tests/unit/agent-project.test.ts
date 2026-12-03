@@ -18,6 +18,10 @@ import {
   prepareAgentProject,
   projectMarker,
 } from '../../src/plugins/shared/agent-editing/project.js';
+import {
+  agentProjectArtifactRef,
+  resolveAgentProject,
+} from '../../src/shared/agent-project.js';
 
 async function fixture() {
   const root = await mkdtemp(join(tmpdir(), 'rsi-agent-project-'));
@@ -62,7 +66,9 @@ test('concurrent project publication and repeat preparation preserve live edits 
       'live edit',
     );
     const snapshot = parseFileTree(
-      await f.artifacts.readJson(`artifact:${basename(dirname(first))}`),
+      await f.artifacts.readJson(
+        await agentProjectArtifactRef(f.directory, first),
+      ),
     );
     const original = snapshot.files.find(
       (file) => file.path === 'candidate/prompt.md',
@@ -77,6 +83,65 @@ test('concurrent project publication and repeat preparation preserve live edits 
         name.startsWith('agent-input-'),
       ).length,
       0,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('agent project paths stay below the Windows path limit for nested candidate files', async () => {
+  const f = await fixture();
+  try {
+    const longCall = join(f.root, 'calls', 'c'.repeat(80));
+    const context = new RuntimeContext().extend({
+      directory: longCall,
+      artifacts: f.artifacts,
+    });
+    const project = await prepareAgentProject(
+      context,
+      'Read a nested candidate file.',
+      { 'candidate/lessons/task-queue-enable.md': 'nested content' },
+      [],
+      [],
+    );
+    assert.match(project, /[\\/]ap[\\/][a-f0-9]{32}$/u);
+    if (process.platform === 'win32')
+      assert.ok(
+        join(project, 'candidate/lessons/task-queue-enable.md').length < 260,
+      );
+    assert.equal(
+      await readFile(
+        join(project, 'candidate/lessons/task-queue-enable.md'),
+        'utf8',
+      ),
+      'nested content',
+    );
+    assert.equal(
+      /^artifact:[a-f0-9]{64}$/u.test(
+        await agentProjectArtifactRef(context.directory, project),
+      ),
+      true,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
+test('legacy projects retain their full artifact identity after a restart', async () => {
+  const f = await fixture();
+  try {
+    const hash = 'a'.repeat(64);
+    const project = join(f.directory, 'agent-projects', hash, 'project');
+    await mkdir(project, { recursive: true });
+    await mkdir(join(project, 'candidate'));
+    await writeFile(join(project, projectMarker), '');
+    await writeFile(join(project, 'candidate/prompt.md'), 'legacy');
+    const located = await resolveAgentProject(project);
+    assert.equal(located.directory, f.directory);
+    assert.equal(located.artifactRef, `artifact:${hash}`);
+    assert.equal(
+      await agentProjectArtifactRef(f.directory, project),
+      `artifact:${hash}`,
     );
   } finally {
     await f.close();
@@ -124,7 +189,10 @@ test('project reuse rejects an ownership path redirected through a directory lin
     );
     await assert.rejects(f.prepare, /Agent project/);
     assert.equal(
-      await readFile(join(relocated, 'project/candidate/prompt.md'), 'utf8'),
+      await readFile(
+        join(relocated, basename(project), 'candidate/prompt.md'),
+        'utf8',
+      ),
       'original',
     );
   } finally {
@@ -136,7 +204,7 @@ test('project preparation rejects a redirected parent before creating any child 
   const f = await fixture();
   try {
     const project = await f.prepare();
-    const projects = dirname(dirname(project));
+    const projects = dirname(project);
     const relocated = join(f.root, 'relocated');
     await f.move(projects, relocated);
     await symlink(
@@ -205,7 +273,9 @@ test('managed projects preserve Claude instructions, skill resources and native 
     assert.match(nativeRole, /Report findings only/);
     assert.doesNotMatch(nativeRole, /^tools:/m);
     const snapshot = parseFileTree(
-      await f.artifacts.readJson(`artifact:${basename(dirname(project))}`),
+      await f.artifacts.readJson(
+        await agentProjectArtifactRef(f.directory, project),
+      ),
     );
     assert(
       snapshot.files.some((file) => file.path === '.claude/agents/scout.md'),

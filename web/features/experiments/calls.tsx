@@ -94,8 +94,14 @@ function CallPayload({
             </h3>
             <Status value={current.status} />
           </div>
-          {current.error ? (
+          {current.error && !current.errorPropagated ? (
             <p className="error-notice">{current.error}</p>
+          ) : null}
+          {current.errorPropagated ? (
+            <p className="muted">
+              This failure was propagated from a nested call. Open the child
+              call for the primary error.
+            </p>
           ) : null}
           <p className="muted">{identity?.plugins}</p>
           <details className="call-metadata">
@@ -508,7 +514,7 @@ export function Calls({
                             ? 'Duration not recorded'
                             : `${seconds.toLocaleString(undefined, { maximumFractionDigits: 2 })} s`}
                         </small>
-                        {item.error ? (
+                        {item.error && !item.errorPropagated ? (
                           <span className="error-text">{item.error}</span>
                         ) : null}
                       </a>

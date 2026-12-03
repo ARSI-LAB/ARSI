@@ -42,6 +42,8 @@ export interface CallSummary {
   startedAt: string | null;
   finishedAt: string | null;
   error: string | null;
+  /** The same failure was already recorded by a failed nested call. */
+  errorPropagated?: boolean;
 }
 export interface CallDetail extends CallSummary {
   input: JsonPreview | null;

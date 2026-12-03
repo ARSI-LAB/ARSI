@@ -1,9 +1,9 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { basename, dirname, join } from 'node:path';
+import { join } from 'node:path';
 import type { AgentInput, RuntimeContext } from '../../../contracts/index.js';
 import {
-  assertOwnedAgentProject,
   publishAgentProject,
+  resolveAgentProject,
 } from '../../../shared/agent-project.js';
 import { directoryFingerprint } from '../../../shared/directory-fingerprint.js';
 import { outputInstructions } from './result.js';
@@ -12,9 +12,9 @@ export async function prepareNativeOutputProject(
   request: AgentInput,
   context: RuntimeContext,
 ): Promise<{ directory: string; instructionBytes: number }> {
-  const owner = dirname(dirname(dirname(request.cwd)));
-  await assertOwnedAgentProject(owner, request.cwd);
-  const snapshot = 'artifact:' + basename(dirname(request.cwd));
+  const project = await resolveAgentProject(request.cwd);
+  const owner = project.directory;
+  const snapshot = project.artifactRef;
   const staging = await mkdtemp(join(owner, 'native-project-'));
   try {
     await context.artifacts.materialize(snapshot, staging);

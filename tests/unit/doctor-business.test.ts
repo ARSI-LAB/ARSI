@@ -136,9 +136,9 @@ for (const id of [
       workingResult.checks.map((check) => check.status),
       ['passed', 'passed'],
     );
-    const projects = await readdir(join(f.root, 'probe/agent-projects'));
+    const projects = await readdir(join(f.root, 'probe/ap'));
     const instructions = await readFile(
-      join(f.root, 'probe/agent-projects', projects[0]!, 'project/AGENTS.md'),
+      join(f.root, 'probe/ap', projects[0]!, 'AGENTS.md'),
       'utf8',
     );
     assert.match(instructions, /supplied evidence/);
@@ -152,10 +152,7 @@ for (const id of [
       prompt: join(f.root, 'missing.md'),
     });
     const brokenResult = await runDoctor(broken);
-    assert.deepEqual(
-      await readdir(join(f.root, 'probe/agent-projects')),
-      projects,
-    );
+    assert.deepEqual(await readdir(join(f.root, 'probe/ap')), projects);
     assert.equal(
       brokenResult.checks.find((check) => check.id === 'editing-inputs')
         ?.status,

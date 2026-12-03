@@ -96,6 +96,63 @@ test('agent records preserve content without redaction and enforce call ownershi
   );
 });
 
+test('nested failures show their primary error once without hiding the propagation chain', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'rsi-call-errors-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { facts, artifacts } = await seedObservation(directory);
+  const error =
+    "Agent output: data must have required property 'edits'; cause: invalid response";
+  await facts.write('calls', 'root-call', {
+    experimentId: 'run-alpha',
+    callId: 'root-call',
+    parentCallId: 'root',
+    bindingId: 'root',
+    pluginId: 'test.root',
+    path: 'steps/memory',
+    status: 'failed',
+    error,
+    startedAt: '2026-01-01T00:00:00Z',
+  });
+  await facts.write('calls', 'memory-call', {
+    experimentId: 'run-alpha',
+    callId: 'memory-call',
+    parentCallId: 'root-call',
+    bindingId: '_memory',
+    pluginId: 'memory.agent',
+    path: 'memory',
+    status: 'failed',
+    error: `Memory generation failed; ${error}`,
+    startedAt: '2026-01-01T00:00:01Z',
+  });
+  await facts.write('calls', 'agent-call', {
+    experimentId: 'run-alpha',
+    callId: 'agent-call',
+    parentCallId: 'memory-call',
+    bindingId: 'agent',
+    pluginId: 'agent.pi',
+    path: 'call-memory',
+    status: 'failed',
+    error,
+    startedAt: '2026-01-01T00:00:02Z',
+  });
+
+  const query = new ObservationQueries(facts, artifacts, directory);
+  const page = await query.calls('run-alpha');
+  const byId = new Map(page.items.map((call) => [call.callId, call]));
+  assert.equal(byId.get('root-call')?.errorPropagated, true);
+  assert.equal(byId.get('memory-call')?.errorPropagated, true);
+  assert.equal(byId.get('agent-call')?.errorPropagated, undefined);
+  assert.equal(byId.get('agent-call')?.error, error);
+  assert.equal(
+    (await query.callDetail('run-alpha', 'agent-call')).errorPropagated,
+    undefined,
+  );
+  assert.equal(
+    (await query.callDetail('run-alpha', 'memory-call')).errorPropagated,
+    true,
+  );
+});
+
 test('candidate creation paths follow recorded parent calls rather than later evaluations', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'rsi-origins-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

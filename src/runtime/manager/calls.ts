@@ -1,11 +1,14 @@
 import { persistFact } from '../storage/persistence-error.js';
 import { OperationRejectedError } from '../../contracts/runtime/errors.js';
 import { mkdir } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { getLogger } from '@logtape/logtape';
 import { agentContract } from '../../contracts/index.js';
 import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
-import { assertOwnedAgentProject } from '../../shared/agent-project.js';
+import {
+  agentProjectArtifactRef,
+  assertOwnedAgentProject,
+} from '../../shared/agent-project.js';
 import { pinnedMemory } from '../evolution/memory-delivery.js';
 import type { ActiveMemory } from '../evolution/memory.js';
 import type {
@@ -141,6 +144,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     let definition: OperationDefinition;
     let agentInput: JsonObject | undefined;
     let project: string | undefined;
+    let projectArtifactRef: string | undefined;
     try {
       const selected = options.binding(bindingId);
       if (!selected) throw new Error(`Unknown binding ${bindingId}`);
@@ -163,17 +167,21 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         typeof agentInput?.cwd === 'string' ? agentInput.cwd : undefined;
       if (project !== undefined) {
         if (caller.agentProject === undefined) {
-          const hash = basename(dirname(project));
-          const projects = join(resolve(caller.directory), 'agent-projects');
-          if (
-            !isAbsolute(project) ||
-            project !== join(projects, hash, 'project') ||
-            !/^[a-f0-9]{64}$/.test(hash) ||
-            agentInput?.role !== undefined
-          )
+          if (agentInput?.role !== undefined)
             throw new Error(
               'Agent cwd must be a prepared project owned by this call',
             );
+          try {
+            projectArtifactRef = await agentProjectArtifactRef(
+              caller.directory,
+              project,
+            );
+          } catch (error) {
+            throw new Error(
+              'Agent cwd must be a prepared project owned by this call',
+              { cause: error },
+            );
+          }
         } else if (
           project !== caller.agentProject ||
           agentInput?.role === undefined
@@ -196,7 +204,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             caller.callId,
             path ?? caller.callId,
             agentInput,
-            `artifact:${basename(dirname(project))}`,
+            projectArtifactRef!,
           )
         : undefined;
     const policyReceipt =
@@ -247,12 +255,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
         [pinnedMemory]: memory,
       });
-      let projectArtifactRef: string | undefined;
       if (project !== undefined) {
         if (caller.agentProject === undefined) {
-          const hash = basename(dirname(project));
           await assertOwnedAgentProject(caller.directory, project);
-          projectArtifactRef = `artifact:${hash}`;
         }
         ctx = ctx.extend({ agentProject: project });
       }

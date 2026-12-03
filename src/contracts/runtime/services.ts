@@ -57,11 +57,12 @@ declare module './context.js' {
     readMeasurement(this: RuntimeContext, ref: string): Promise<JsonObject>;
     application(this: RuntimeContext, input: JsonObject): Promise<JsonObject>;
     applicationMetadata(this: RuntimeContext): Promise<JsonObject>;
-    /** Run an Agent using the specified Recipe binding. */
+    /** An explicit retry request allows up to three corrections of invalid Agent output. */
     invokeAgent(
       this: RuntimeContext,
       agentRef: string,
       input: AgentInput,
+      options?: { retryInvalidOutput: boolean },
     ): Promise<AgentOutput>;
     readEvidence(
       this: RuntimeContext,

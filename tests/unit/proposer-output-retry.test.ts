@@ -12,6 +12,7 @@ import {
 import { AgentOutputError } from '../../src/contracts/runtime/errors.js';
 import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import { requestEdit } from '../../src/plugins/shared/agent-editing/index.js';
+import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { parseAgentResult } from '../../src/plugins/shared/native-agent/result.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
@@ -127,7 +128,7 @@ test('a proposer corrects the same project on the third retry and all four calls
   assert.equal((await run.manager.facts.read('budgets', 'test')).modelCalls, 4);
 });
 
-test('four invalid responses produce an empty permitted batch and the next request succeeds immediately', async (t) => {
+test('four invalid responses produce an empty permitted batch and an identical new request succeeds immediately', async (t) => {
   let attempts = 0;
   const run = await fixture(
     async (ctx) => {
@@ -137,7 +138,7 @@ test('four invalid responses produce an empty permitted batch and the next reque
           input,
           null,
           ctx,
-          'First proposal',
+          'Propose',
           undefined,
           schema,
         ),
@@ -149,7 +150,7 @@ test('four invalid responses produce an empty permitted batch and the next reque
           input,
           null,
           ctx,
-          'Next proposal',
+          'Propose',
           undefined,
           schema,
         ),
@@ -162,6 +163,254 @@ test('four invalid responses produce an empty permitted batch and the next reque
   t.after(run.dispose);
   assert.equal((await run.run()).status, 'succeeded');
   assert.equal(attempts, 5);
+});
+
+test('a fixed admission message gives each correction a distinct receipt and replays the accepted output on resume', async (t) => {
+  let attempts = 0;
+  let accepted = 0;
+  const run = await fixture(
+    async (ctx) => {
+      ctx.event.on('rsi/before-agent-invoke', async (_event, next) => {
+        const decision = await next();
+        if (decision.kind === 'reject') return decision;
+        return {
+          ...decision,
+          input: { ...decision.input, message: 'Fixed task' },
+        };
+      });
+      assert.deepEqual(
+        await requestEdit(
+          config,
+          input,
+          null,
+          ctx,
+          'Propose',
+          undefined,
+          schema,
+        ),
+        valid,
+      );
+      if (++accepted === 1)
+        throw new Error('interrupted after the corrected proposal');
+      return {};
+    },
+    async () => (++attempts === 1 ? invalid : valid),
+  );
+  t.after(run.dispose);
+  await assert.rejects(run.run(), /interrupted after the corrected proposal/);
+  const calls = (await run.manager.facts.list('calls')).filter(
+    (call) => call.bindingId === 'agent',
+  );
+  assert.deepEqual(calls.map((call) => call.status).sort(), [
+    'failed',
+    'succeeded',
+  ]);
+  assert.deepEqual(calls[0]!.input, calls[1]!.input);
+  assert.equal(object(calls[0]!.input).message, 'Fixed task');
+  assert.notEqual(calls[0]!.callId, calls[1]!.callId);
+  const experiment = await run.manager.get('test');
+  const resumed = await run.manager.run(string(experiment.recipePath), {
+    id: 'test',
+    resume: true,
+  });
+  assert.equal(resumed.status, 'succeeded');
+  assert.equal(accepted, 2);
+  assert.equal(attempts, 2);
+});
+
+test('an empty proposal batch must satisfy the schema admitted for the last attempt', async (t) => {
+  let attempts = 0;
+  const run = await fixture(
+    async (ctx) => {
+      ctx.event.on('rsi/before-agent-invoke', async (_event, next) => {
+        const decision = await next();
+        if (decision.kind === 'reject' || attempts < 3) return decision;
+        const outputSchema = {
+          ...schema,
+          properties: {
+            proposals: { ...schema.properties.proposals, minItems: 1 },
+          },
+        };
+        return { ...decision, input: { ...decision.input, outputSchema } };
+      });
+      return requestEdit(
+        config,
+        input,
+        null,
+        ctx,
+        'Propose',
+        undefined,
+        schema,
+      );
+    },
+    async () => {
+      attempts++;
+      if (attempts === 4) return parseAgentResult('malformed final JSON');
+      return invalid;
+    },
+  );
+  t.after(run.dispose);
+  await assert.rejects(run.run(), /final response must be a JSON object/);
+  assert.equal(attempts, 4);
+});
+
+test('admitted schema defaults cannot add properties forbidden by the proposer schema', async (t) => {
+  let attempts = 0;
+  const run = await fixture(
+    async (ctx) => {
+      ctx.event.on('rsi/before-agent-invoke', async (_event, next) => {
+        const decision = await next();
+        if (decision.kind === 'reject') return decision;
+        const outputSchema = {
+          ...schema,
+          properties: {
+            ...schema.properties,
+            source: { type: 'string', default: 'hook' },
+          },
+        };
+        return { ...decision, input: { ...decision.input, outputSchema } };
+      });
+      return requestEdit(
+        config,
+        input,
+        null,
+        ctx,
+        'Propose',
+        undefined,
+        schema,
+      );
+    },
+    async () => {
+      attempts++;
+      return invalid;
+    },
+  );
+  t.after(run.dispose);
+  await assert.rejects(run.run(), /knowledge must be array/);
+  assert.equal(attempts, 4);
+});
+
+test('resume reuses an older successful Agent receipt once and distinguishes new required calls from proposals', async (t) => {
+  for (const legacy of [true, false]) {
+    let attempts = 0;
+    let resume = false;
+    const run = await fixture(
+      async (ctx) => {
+        if (!resume) {
+          await requestEdit(
+            config,
+            { goal: input.goal },
+            null,
+            ctx,
+            'Propose',
+            undefined,
+            schema,
+          );
+          throw new Error('interrupted after the first response');
+        }
+        for (let i = 0; i < 2; i++)
+          assert.deepEqual(
+            await requestEdit(
+              config,
+              input,
+              null,
+              ctx,
+              'Propose',
+              undefined,
+              schema,
+            ),
+            valid,
+          );
+        return {};
+      },
+      async () => {
+        attempts++;
+        return valid;
+      },
+    );
+    t.after(run.dispose);
+    await assert.rejects(run.run(), /interrupted after the first response/);
+    const calls = (await run.manager.facts.list('calls')).filter(
+      (call) => call.bindingId === 'agent',
+    );
+    assert.equal(calls.length, 1);
+    const receipt = calls[0]!;
+    assert.equal(receipt.agentOutputRecovery, false);
+    if (legacy) {
+      delete receipt.agentOutputRecovery;
+      await run.manager.facts.write('calls', string(receipt.callId), receipt);
+    }
+    resume = true;
+    const experiment = await run.manager.get('test');
+    assert.equal(
+      (
+        await run.manager.run(string(experiment.recipePath), {
+          id: 'test',
+          resume: true,
+        })
+      ).status,
+      'succeeded',
+    );
+    assert.equal(attempts, legacy ? 2 : 3);
+  }
+});
+
+test('a required Agent format failure stops the experiment even when its caller catches the rejection', async (t) => {
+  let caught = false;
+  const run = await fixture(
+    async (ctx) => {
+      const cwd = await prepareAgentProject(ctx, 'Answer the task', {}, [], []);
+      try {
+        await ctx.invokeAgent('agent', {
+          cwd,
+          message: 'Answer',
+          outputSchema: schema,
+        });
+      } catch (error) {
+        assert.ok(error instanceof AgentOutputError);
+        caught = true;
+      }
+      return {};
+    },
+    async () => invalid,
+  );
+  t.after(run.dispose);
+  await assert.rejects(run.run(), /knowledge must be array/);
+  assert.equal(caught, true);
+  assert.equal((await run.manager.get('test')).status, 'failed');
+  const calls = (await run.manager.facts.list('calls')).filter(
+    (call) => call.bindingId === 'agent',
+  );
+  assert.deepEqual(
+    calls.map((call) => call.status),
+    ['failed'],
+  );
+});
+
+test('unconfirmed or cancelled Agent outcomes propagate without format retries', async (t) => {
+  for (const status of ['unknown', 'cancelled']) {
+    let attempts = 0;
+    const run = await fixture(
+      (ctx) =>
+        requestEdit(config, input, null, ctx, 'Propose', undefined, schema),
+      async () => {
+        attempts++;
+        throw Object.assign(new AgentOutputError('no confirmed result'), {
+          status,
+        });
+      },
+    );
+    t.after(run.dispose);
+    await assert.rejects(run.run(), /no confirmed result/);
+    assert.equal(attempts, 1);
+    const calls = (await run.manager.facts.list('calls')).filter(
+      (call) => call.bindingId === 'agent',
+    );
+    assert.deepEqual(
+      calls.map((call) => call.status),
+      [status],
+    );
+  }
 });
 
 test('exhaustion preserves the validation error when a proposal batch must contain an item', async (t) => {

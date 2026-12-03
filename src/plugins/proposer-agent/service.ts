@@ -6,7 +6,7 @@ import type {
   ProposerInput,
   ProposerOutput,
 } from '../../contracts/index.js';
-import { AgentOutputError } from '../../contracts/runtime/errors.js';
+import { AgentOutputRetriesExhaustedError } from '../../contracts/runtime/errors.js';
 import { object, string } from '../../shared/json.js';
 import {
   agentEvidencePath,
@@ -102,7 +102,8 @@ export const createProposerAgent: OperationDefinition<
           config.subagents ?? [],
         );
       } catch (error) {
-        if (!(error instanceof AgentOutputError)) throw error;
+        if (batchSchema || !(error instanceof AgentOutputRetriesExhaustedError))
+          throw error;
         context.signal.throwIfAborted();
         context.scope?.signal.throwIfAborted();
         return {

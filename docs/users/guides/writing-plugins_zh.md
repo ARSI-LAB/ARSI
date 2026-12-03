@@ -338,7 +338,9 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-编辑文件的 Proposer 可以从 `arsi` 导入 `requestEdit` 并调用 `requestEdit(config, input, artifactRef, context, message, readOnly, outputSchema, roles)`。传入含有 `parent` 引用的 Proposer 输入即可启用输出纠错。使用旧版调用方式的扩展可以省略消息参数，框架会用 `input.goal` 作为任务。详见 [Proposer 文件编辑](configuration_zh.md#proposer-文件编辑)。
+默认情况下，必需的 Agent 调用返回无效输出会导致实验失败，即使调用插件捕获了错误。如果调用方需要处理格式错误，可将 `{ retryInvalidOutput: true }` 作为第三个参数传给 `invokeAgent`。Runtime 会最多重试 3 次。重试耗尽后，调用方会收到 `arsi/contracts` 导出的 `AgentOutputRetriesExhaustedError`。其中 `cause` 是最后一次校验错误，`outputSchema` 是该次调用实际生效的 Schema。
+
+编辑文件的 Proposer 可以从 `arsi` 导入 `requestEdit` 并调用 `requestEdit(config, input, artifactRef, context, message, readOnly, outputSchema, roles)`。传入含有 `parent` 引用的 Proposer 输入会自动启用上述纠错。使用旧版调用方式的扩展可以省略消息参数，框架会用 `input.goal` 作为任务。详见 [Proposer 文件编辑](configuration_zh.md#proposer-文件编辑)。
 
 ### 调用与资源清理
 

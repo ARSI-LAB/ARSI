@@ -338,7 +338,9 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-File-based Proposers can import `requestEdit` from `arsi` and call `requestEdit(config, input, artifactRef, context, message, readOnly, outputSchema, roles)`. Pass the Proposer input with its `parent` reference to enable output corrections. Extensions using the earlier signature can omit the message argument and use `input.goal` as the task. See [Proposer file edits](configuration.md#proposer-file-edits).
+By default, invalid output from a required Agent call fails the experiment even if the calling plugin catches the error. Pass `{ retryInvalidOutput: true }` as the third argument to `invokeAgent` when the caller handles format failures. The Runtime then allows up to three corrections. If they are exhausted, the caller receives `AgentOutputRetriesExhaustedError` from `arsi/contracts`. Its `cause` holds the final validation error and `outputSchema` holds the schema admitted for that attempt.
+
+File-based Proposers can import `requestEdit` from `arsi` and call `requestEdit(config, input, artifactRef, context, message, readOnly, outputSchema, roles)`. Passing the Proposer input with its `parent` reference enables these corrections automatically. Extensions using the earlier signature can omit the message argument and use `input.goal` as the task. See [Proposer file edits](configuration.md#proposer-file-edits).
 
 ### Calls and resource cleanup
 

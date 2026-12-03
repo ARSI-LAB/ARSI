@@ -14,13 +14,13 @@ import type {
 } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
-import { object, string, digest, freezeSnapshot } from '../../shared/json.js';
+import { object, string, digest } from '../../shared/json.js';
 import {
-  assertCallAdmitted,
   callIdentity,
   createCallExecutor,
   type CallExecutor,
 } from './calls.js';
+import { createAgentInvoker } from './invoke-agent.js';
 import { Instances } from './instances.js';
 import { acquireExecutionLock } from './execution-lock.js';
 import { ManagedEvents } from '../services/events.js';
@@ -842,7 +842,7 @@ export class Manager {
             );
           return calls.invoke(binding, input, this);
         },
-        async invokeAgent(this: RuntimeContext, agentRef, input) {
+        invokeAgent: createAgentInvoker(calls, delivery, (agentRef) => {
           const binding = activation.bindings[agentRef];
           if (!binding) throw new Error(`Unknown Agent ${agentRef}`);
           if (
@@ -852,34 +852,7 @@ export class Manager {
             throw new Error(
               `Binding ${agentRef} does not implement contract.agent`,
             );
-          const event = freezeSnapshot({
-            experimentId: id,
-            callerBindingId: this.bindingId,
-            callerDirectory: this.directory,
-            agentRef,
-            input: structuredClone(input),
-          });
-          delivery?.pin(event, this);
-          const decision = await this.event.waterfall(
-            'rsi/before-agent-invoke',
-            event,
-            async () => ({
-              kind: 'proceed',
-              input: structuredClone(event.input),
-            }),
-          );
-          this.signal.throwIfAborted();
-          assertCallAdmitted(decision);
-          return object(
-            await calls.invoke(
-              agentRef,
-              decision.input,
-              this,
-              undefined,
-              decision.metadata,
-            ),
-          );
-        },
+        }),
         async readEvidence(this: RuntimeContext, refs, options) {
           return experimentFacts.readEvidence(refs, options, this);
         },

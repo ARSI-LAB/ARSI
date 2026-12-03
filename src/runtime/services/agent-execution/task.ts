@@ -11,8 +11,8 @@ import {
 } from '../../../contracts/plugin-types/agent.js';
 import { agentObservationSchema } from '../../../contracts/models/agent-record.js';
 import {
+  compileSchema,
   parseConfig,
-  validate,
   validateSchemaDefinition,
 } from '../../../shared/schema.js';
 import { object } from '../../../shared/json.js';
@@ -31,6 +31,10 @@ export function managedAgentOperation(operation: Operation): Operation {
       );
       validateSchemaDefinition(request.outputSchema, 'Agent outputSchema');
       context.signal.throwIfAborted();
+      const validateOutput = compileSchema(
+        request.outputSchema,
+        'Agent output',
+      );
       const directory = request.cwd;
       const controller = new AbortController();
       const signal = AbortSignal.any([context.signal, controller.signal]);
@@ -98,17 +102,15 @@ export function managedAgentOperation(operation: Operation): Operation {
         try {
           const output = await operation.execute(input, scope);
           signal.throwIfAborted();
-          let result: JsonObject;
           try {
-            validate(request.outputSchema, output, 'Agent output');
-            result = object(output);
+            validateOutput(output);
+            return object(output);
           } catch (error) {
             throw new AgentOutputError(
               error instanceof Error ? error.message : String(error),
               { cause: error },
             );
           }
-          return result;
         } finally {
           reportProgress = undefined;
           try {

@@ -1,3 +1,4 @@
+import assert from 'node:assert/strict';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
@@ -478,18 +479,15 @@ function fakeAgentPlugin(
             JSON.parse(string(projectFiles['context/input.json'])),
           );
           if (metadata.evidenceIndex === 'context/evolution/index.json') {
-            if (!Object.hasOwn(projectFiles, 'candidate/manifest.json'))
-              return {
-                edits: [
-                  {
-                    path: 'lesson.md',
-                    content:
-                      'Inspect the training examples before proposing changes.',
-                  },
-                ],
-                reason: 'Record a training lesson',
-              };
-            return { edits: [], reason: 'No evolution edit for this window' };
+            assert.deepEqual(input.capture, ['candidate']);
+            if (!Object.hasOwn(projectFiles, 'candidate/manifest.json')) {
+              await writeFile(
+                join(input.cwd, 'candidate', 'lesson.md'),
+                'Inspect the training examples before proposing changes.',
+              );
+              return { text: 'Record a training lesson' };
+            }
+            return { text: 'No evolution edit for this window' };
           }
           const evidence = object(
             JSON.parse(string(projectFiles['context/measurements.json'])),

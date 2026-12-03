@@ -326,3 +326,20 @@ test('Claude uses the host launcher for version preflight with a distinct cancel
   assert.equal(signals.length, 2);
   assert.notEqual(signals[0], signals[1]);
 });
+
+test('Claude rejects another working tree for a captured edit before launch', async (t) => {
+  const f = await agentFixture();
+  t.after(() => f.close());
+  const agent = await createAgentClaudeCode(
+    { executable, options: ['--worktree=another-checkout'] },
+    f.context,
+  );
+  await assert.rejects(
+    f.execute(agent, {
+      cwd: f.directory,
+      message: 'Edit',
+      capture: ['candidate'],
+    }),
+    /workspace editing requires a fresh local session/,
+  );
+});

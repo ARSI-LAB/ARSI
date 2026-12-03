@@ -61,7 +61,8 @@ if(stage!=='summarize')assert.ok(await readFile(join(request.cwd,'context/task/t
 assert.ok(await readFile(join(request.cwd,'roles/operator-reviewer.md'),'utf8'));
 if(stage==='diagnose')return{issues:[{issue_type:'loop_invariant_hoisting',issue_summary:'Invariant expression inside loop',problematic_code:['        y = x + 1'],evidence:['x does not change in the loop']}]};
 if(stage==='summarize')return{explanation:'Synthetic measured result',lessons:[],avoidPatterns:[],tryPatterns:[]};
-return{edits:[{path:input.sourcePath,content:source('fixture:latency=8')}],reason:'Installed fixture change'};
+assert.deepEqual(request.capture,['candidate']);assert.equal(request.outputSchema,undefined);
+await writeFile(join(request.cwd,'candidate',input.sourcePath),source('fixture:latency=8'));return{text:'Installed fixture change'};
 },async dispose(){}};}});
 try{
 expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts'));

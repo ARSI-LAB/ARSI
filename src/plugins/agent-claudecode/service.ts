@@ -28,6 +28,17 @@ export const createAgentClaudeCode: OperationDefinition<
         configSchema.properties.options,
         'agent.claudecode config.options',
       );
+      if (
+        request.capture &&
+        options.some((option) =>
+          /^(?:--(?:worktree|continue|resume|from-pr|bg|background|remote|cloud|environment|teleport)(?:=|$)|-[crw])/.test(
+            option,
+          ),
+        )
+      )
+        throw new Error(
+          'Claude Code workspace editing requires a fresh local session in the supplied directory',
+        );
       const probe = context.extend({
         signal: AbortSignal.any([context.signal, AbortSignal.timeout(5000)]),
       });

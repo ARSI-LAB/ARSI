@@ -31,11 +31,17 @@ test('operator stages derive separate scopes, preserve cancellation and reject a
       assert.equal(binding, 'agent');
       assert.equal(this.scope?.limits.modelCalls, undefined);
       assert.ok(typeof request.cwd === 'string');
-      assert.deepEqual(Object.keys(request).sort(), [
-        'cwd',
-        'message',
-        'outputSchema',
-      ]);
+      if (scopes.length) {
+        assert.equal(request.outputSchema, undefined);
+        assert.deepEqual(request.capture, ['candidate']);
+        assert.equal(
+          await readFile(join(request.cwd, 'candidate/kernels/add.py'), 'utf8'),
+          'authorized source',
+        );
+      } else {
+        assert.ok(request.outputSchema);
+        assert.equal(request.capture, undefined);
+      }
       assert.equal(
         await readFile(
           join(request.cwd, 'context/sources/kernels/add.py'),
@@ -73,16 +79,31 @@ test('operator stages derive separate scopes, preserve cancellation and reject a
     editablePaths: ['kernels/add.py'],
     files: { 'context/sources/kernels/add.py': 'authorized source' },
     input: { hardwareContext: 'authorized hardware context' },
-    outputSchema: { type: 'object' },
   };
-  await requestOperatorAgent('diagnose', 'agent', request, context);
-  await requestOperatorAgent('generate', 'agent', request, context);
+  await requestOperatorAgent(
+    'diagnose',
+    'agent',
+    { ...request, outputSchema: { type: 'object' } },
+    context,
+  );
+  const artifactRef = await context.artifacts.putJson({
+    kind: 'file-tree',
+    files: [
+      {
+        path: 'kernels/add.py',
+        mode: 0o644,
+        base64: Buffer.from('authorized source').toString('base64'),
+      },
+    ],
+  });
+  const edit = { ...request, candidateArtifactRef: artifactRef };
+  await requestOperatorAgent('generate', 'agent', edit, context);
   assert.notEqual(scopes[0], scopes[1]);
   await assert.rejects(
     requestOperatorAgent(
       'generate',
       'agent',
-      request,
+      edit,
       context.extend({
         scope: {
           id: 'outer',

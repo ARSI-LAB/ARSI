@@ -99,15 +99,12 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
               ).trim(),
             );
             for (let i = 0; i < 51; i++) await context.charge('modelCalls', 1);
-            return {
-              edits: [
-                {
-                  path: 'resources/proposer/prompt',
-                  content: 'Verify applicability first.',
-                },
-              ],
-              reason: 'Clarify the verification step',
-            };
+            assert.equal(request.outputSchema, undefined);
+            await writeFile(
+              join(string(request.cwd), 'candidate/resources/proposer/prompt'),
+              'Verify applicability first.',
+            );
+            return { text: 'Clarify the verification step' };
           }
           prompts.push(
             await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8'),
@@ -275,7 +272,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
   });
   let proposals = 0,
     reflections = 0;
-  const reflectionProjects: string[] = [];
+  const reflectionCalls: string[] = [];
   registry.registerOperation({
     id: 'comparison.agent',
     contract: agentContract,
@@ -286,19 +283,14 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
         await context.charge('modelCalls', 1);
         if (string(request.message).includes('Inspect proposer changes')) {
           reflections++;
-          reflectionProjects.push(string(request.cwd));
-          return {
-            edits:
-              reflections === 1
-                ? [
-                    {
-                      path: 'resources/proposer/prompt',
-                      content: 'Inspect source asset before editing.',
-                    },
-                  ]
-                : [],
-            reason: 'Controlled resource comparison',
-          };
+          reflectionCalls.push(context.callId);
+          assert.equal(request.outputSchema, undefined);
+          if (reflections === 1)
+            await writeFile(
+              join(string(request.cwd), 'candidate/resources/proposer/prompt'),
+              'Inspect source asset before editing.',
+            );
+          return { text: 'Controlled resource comparison' };
         }
         proposals++;
         if (proposals === 2)
@@ -409,7 +401,8 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
   );
   assert.equal(reflections, 2);
   assert.deepEqual(await manager.facts.list('measurements'), []);
-  const cwd = reflectionProjects[1]!;
+  const receipt = await manager.facts.read('calls', reflectionCalls[1]!);
+  const cwd = string(object(receipt.input).cwd);
   const entries = await readdir(cwd, { recursive: true, withFileTypes: true });
   const files = entries.filter(
     (entry) => entry.isFile() && entry.parentPath !== cwd,

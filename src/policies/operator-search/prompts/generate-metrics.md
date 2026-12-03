@@ -24,13 +24,15 @@ materials and state uncertainty. References do not establish measured timing or
 verified hardware facts. Correctness, observed improvement and confidence remain
 separate until evaluation.
 
-## Output
+## Deliver the edit
 
-Return only JSON with `edits` and `reason`, matching outputSchema. A supported
-change contains one edit per changed file from `editablePaths`, with its complete replacement
-Python source as content.
-Return an empty edits array with an explicit reason when no supported change
-remains. Do not add business result fields, tests, timing code or external writes.
+Edit the existing files under `candidate/` at the exact paths listed in
+`editablePaths` in `context/input.json`. Preserve the task contract while testing
+the supplied bottleneck hypothesis. Keep tests, timing code and external writes
+outside the task.
+
+Use your final reply to explain the change and its expected tradeoff. If no
+supported change remains, leave the candidate unchanged and explain the reason.
 
 ## Use history without turning uncertainty into a ban
 
@@ -53,11 +55,11 @@ experiment distinct; explain that difference.
 A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
 it does not need a demonstrated speedup. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
-for empty edits. Do not run timing sweeps or use ad hoc local timings to decide
+to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector
 decides promotion. Cheap static checks of bounds and coverage are appropriate.
 
 If the recommended implementation violates an invariant, correct the implementation
-while preserving the hypothesis when possible. Return empty edits only when no
-reasonable, distinct, testable edit can be formed within the authorized scope;
+while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
+can be formed within the authorized scope.
 explain the concrete obstacle. Do not claim that this proves global optimality.

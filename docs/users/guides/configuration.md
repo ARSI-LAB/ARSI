@@ -160,7 +160,7 @@ Codex receives options supported by `codex app-server --help`. Claude Code recei
 | DSH         | Set the model in the native headless profile. For example, `options: ["--session-id", "existing-session-id"]` selects a saved session in that profile for ordinary calls. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
 
-Agent calls that capture file edits start a fresh native session in the prepared workspace. For these calls, remove DSH’s `--session-id` and OpenCode’s `--continue` or `--session` options and their short aliases. Calls that do not capture files can use native session continuation.
+Agent calls that capture file edits start a fresh native session in the prepared workspace. For these calls, remove DSH’s `--session-id` and OpenCode’s `--continue` or `--session` options and their short aliases. Claude Code and OpenCode also reject options such as `--worktree` that move the session away from the supplied directory. Calls without file capture can use native session continuation.
 
 RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
 

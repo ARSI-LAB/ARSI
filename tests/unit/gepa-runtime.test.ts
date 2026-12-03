@@ -871,6 +871,7 @@ test('default GEPA evolution Agents receive only training evidence after held-ou
   );
   const memory = calls.find((call) => call.bindingId === '_memory');
   assert.ok(memory);
+  assert.equal(memory.status, 'succeeded', String(memory.error ?? ''));
   const memoryOutput = object(memory.output);
   assert.equal(memoryOutput.status, 'updated');
   const memoryFiles = decodeTree(

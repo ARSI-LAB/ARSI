@@ -129,17 +129,14 @@ for (const customized of [false, true]) {
               );
               if (memories === 2)
                 throw new Error('Simulated Memory backend failure');
-              return memories === 1
-                ? {
-                    edits: [
-                      {
-                        path: 'index.md',
-                        content: 'Measured lesson: check graph coverage.',
-                      },
-                    ],
-                    reason: 'Record evidence',
-                  }
-                : { edits: [], reason: 'Existing lesson remains sufficient' };
+              assert.equal(request.outputSchema, undefined);
+              if (memories !== 1)
+                return { text: 'Existing lesson remains sufficient' };
+              await writeFile(
+                join(cwd, 'candidate/index.md'),
+                'Measured lesson: check graph coverage.',
+              );
+              return { text: 'Record evidence' };
             }
             if (string(request.message).includes(reflectionGoal)) {
               reflections++;
@@ -155,17 +152,14 @@ for (const customized of [false, true]) {
                 ),
                 /proposer/,
               );
-              return reflections === 1
-                ? {
-                    edits: [
-                      {
-                        path: 'resources/proposer/prompt',
-                        content: revisedPrompt,
-                      },
-                    ],
-                    reason: 'Improve hypothesis discrimination',
-                  }
-                : { edits: [], reason: 'No further prompt changes' };
+              assert.equal(request.outputSchema, undefined);
+              if (reflections !== 1)
+                return { text: 'No further prompt changes' };
+              await writeFile(
+                join(cwd, 'candidate/resources/proposer/prompt'),
+                revisedPrompt,
+              );
+              return { text: 'Improve hypothesis discrimination' };
             }
             proposals++;
             events.push('propose');

@@ -387,3 +387,26 @@ test('OpenCode returns free-form text from the editable project without a schema
     text: input.message,
   });
 });
+
+test('OpenCode rejects a native worktree or directory override for a captured edit', async (t) => {
+  const f = await agentFixture();
+  t.after(() => f.close());
+  for (const flag of [
+    '--worktree=another-checkout',
+    '-w=another-checkout',
+    '--dir=another-directory',
+  ]) {
+    const agent = await createAgentOpenCode(
+      { executable: process.execPath, options: [flag] },
+      f.context,
+    );
+    await assert.rejects(
+      f.execute(agent, {
+        cwd: f.directory,
+        message: 'Edit',
+        capture: ['candidate'],
+      }),
+      /workspace editing requires a fresh local session/,
+    );
+  }
+});

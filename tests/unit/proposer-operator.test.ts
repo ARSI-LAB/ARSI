@@ -138,6 +138,13 @@ async function setup(
           });
           await context.charge('modelCalls', 1);
           const stage = input.stage;
+          if (stage === 'generate' || stage === 'repair') {
+            assert.equal(request.outputSchema, undefined);
+            assert.deepEqual(request.capture, ['candidate']);
+          } else {
+            assert.ok(request.outputSchema);
+            assert.equal(request.capture, undefined);
+          }
           if (stage === 'diagnose-metrics')
             return options.noMetricsHypothesis
               ? {
@@ -197,12 +204,11 @@ async function setup(
           }
           if (stage === options.invalidEdits) {
             await Promise.resolve();
-            return {
-              edits: [
-                { path: 'input.py', content: 'unauthorized replacement' },
-              ],
-              reason: 'Invalid response',
-            };
+            await writeFile(
+              join(request.cwd, 'candidate/input.py'),
+              'unauthorized replacement',
+            );
+            return { text: 'Attempted an unauthorized source change' };
           }
           const marker =
             options.metrics && options.initialValid
@@ -212,23 +218,19 @@ async function setup(
                 : generation++ === 0 && !options.initialValid
                   ? 'fixture:incorrect'
                   : 'fixture:latency=8';
-          return {
-            edits: options.noChange
-              ? []
-              : [
-                  {
-                    path: options.bundle
-                      ? 'tiling.py'
-                      : string(input.sourcePath),
-                    content:
-                      options.outputSource ??
-                      (options.bundle
-                        ? 'BLOCK = 64\n'
-                        : operatorFixtureSource(marker)),
-                  },
-                ],
-            reason: options.outputReason ?? `Changed ${marker}`,
-          };
+          if (!options.noChange)
+            await writeFile(
+              join(
+                request.cwd,
+                'candidate',
+                options.bundle ? 'tiling.py' : string(input.sourcePath),
+              ),
+              options.outputSource ??
+                (options.bundle
+                  ? 'BLOCK = 64\n'
+                  : operatorFixtureSource(marker)),
+            );
+          return { text: options.outputReason ?? `Changed ${marker}` };
         },
         async dispose() {},
       };
@@ -1381,11 +1383,23 @@ test('operator source bytes follow the explicit Application Target rather than a
         outputSource,
       );
     } else {
-      await assert.rejects(
-        fixture.runtime.manager.run(fixture.recipePath, {
-          id: 'large-source-rejected',
-        }),
-        /content|size|bytes/i,
+      const result = await fixture.runtime.manager.run(fixture.recipePath, {
+        id: 'large-source-rejected',
+      });
+      assert.equal(result.status, 'succeeded');
+      const output = object(result.output);
+      assert.equal(output.status, 'failed');
+      assert.equal(output.reasonCode, 'invalid-model-output');
+      assert.equal(output.diffRef, null);
+      const error = object(
+        await fixture.runtime.manager.artifacts.readJson(
+          string(output.errorRef),
+        ),
+      );
+      assert.match(string(error.message), /content size outside bounds/);
+      assert.equal(
+        (await fixture.runtime.manager.facts.list('candidates')).length,
+        1,
       );
     }
   }
@@ -1552,7 +1566,7 @@ test('asynchronous invalid generation retains error evidence and history for the
       assert.equal(error.attempt, 1);
       assert.match(
         string(error.message),
-        /edits\/0\/path must be equal to one of the allowed values/,
+        /change is not authorized: create input\.py/,
       );
       const summary = object(
         await context.invoke('summarizer', {

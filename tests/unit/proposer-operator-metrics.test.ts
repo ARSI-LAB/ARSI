@@ -5,7 +5,6 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { operatorProposerContract } from '../../src/contracts/plugin-types/proposer-operator.js';
-import { operatorEditOutputSchema } from '../../src/plugins/proposer-operator/schema.js';
 import { parseMetricsDiagnosis as parse } from '../../src/plugins/shared/operator-attempt/service.js';
 import { metricEvidenceGuide } from '../../src/plugins/shared/operator-attempt/metric-evidence.js';
 import { validate } from '../../src/shared/schema.js';
@@ -85,24 +84,6 @@ test('metric analysis requires measured numeric evidence and keeps model inferen
       ),
     /evidence/i,
   );
-});
-
-test('operator edits accept complete source only at the literal Target path', () => {
-  const sourcePath = 'kernels/transpose[0].py';
-  const schema = operatorEditOutputSchema([sourcePath]);
-  assert.doesNotThrow(() =>
-    validate(schema, {
-      edits: [{ path: sourcePath, content: '\u20ac'.repeat(12000) }],
-      reason: 'Complete source subject to the Application Target',
-    }),
-  );
-  for (const path of ['input.py', 'kernels/transpose0.py', 'context/source.py'])
-    assert.throws(() =>
-      validate(schema, {
-        edits: [{ path, content: 'invalid replacement' }],
-        reason: 'Outside the Target',
-      }),
-    );
 });
 
 test('metric diagnosis distinguishes an unsupported search direction from an invalid diagnosis', () => {

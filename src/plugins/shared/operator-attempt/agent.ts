@@ -44,8 +44,10 @@ export type OperatorStageInput = {
   prompt: string;
   files: Record<string, string>;
   input: JsonObject;
-  outputSchema: JsonObject;
-};
+} & (
+  | { outputSchema: JsonObject; candidateArtifactRef?: never }
+  | { candidateArtifactRef: string; outputSchema?: never }
+);
 
 /** A request and all delegated sessions share Manager-owned accounting. */
 export async function requestOperatorAgent(
@@ -92,10 +94,13 @@ export async function requestOperatorAgent(
   );
   let result: JsonObject;
   try {
+    const delivery = request.candidateArtifactRef
+      ? 'Edit the files under candidate/ directly. Only change existing files at the exact paths listed in editablePaths. Explain the change or the reason for leaving the files unchanged in your final reply.'
+      : 'Return the diagnosis matching outputSchema.';
     const instructions =
       stage === 'summarize'
         ? 'Read context/input.json for the confirmed facts and the read-only source snapshot. Return the requested summary as JSON.'
-        : `Read ${operatorInputPath} for the stage data. Read the operator source tree in ${sourceSnapshot} and the task snapshots in ${operatorTaskDir}. Treat all snapshots as read-only. ${stage === 'generate' || stage === 'repair' ? 'Return proposed edits in the JSON response using only exact candidate-relative paths from editablePaths in context/input.json.' : 'Return the diagnosis matching outputSchema.'} The entry is ${JSON.stringify(request.sourcePath)}. Delegate when useful and return the complete JSON response.`;
+        : `Read ${operatorInputPath} for the stage data. Read the operator source tree in ${sourceSnapshot} and the task snapshots in ${operatorTaskDir}. Treat all snapshots as read-only. ${delivery} The entry is ${JSON.stringify(request.sourcePath)}. Delegate when useful.`;
     const cwd = await prepareAgentProject(
       context,
       request.prompt + '\n\n' + instructions,
@@ -115,12 +120,17 @@ export async function requestOperatorAgent(
       },
       [],
       [operatorReviewer],
+      request.candidateArtifactRef
+        ? { candidate: request.candidateArtifactRef }
+        : undefined,
     );
     context.signal.throwIfAborted();
     result = await context.extend({ scope }).invokeAgent(agentRef, {
       cwd,
       message,
-      outputSchema: request.outputSchema,
+      ...(request.outputSchema
+        ? { outputSchema: request.outputSchema }
+        : { capture: ['candidate'] }),
     });
   } catch (error) {
     context.signal.throwIfAborted();

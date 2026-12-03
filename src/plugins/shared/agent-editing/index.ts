@@ -1,5 +1,5 @@
-import { lstat, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { dirname, join, matchesGlob } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { matchesGlob } from 'node:path';
 import type {
   AgentInput,
   RuntimeContext,
@@ -7,8 +7,10 @@ import type {
   JsonSchema,
   JsonValue,
 } from '../../../contracts/index.js';
-import { parseFileTree } from '../../../contracts/index.js';
-import { inside } from '../../../runtime/storage/index.js';
+import {
+  OperationRejectedError,
+  parseFileTree,
+} from '../../../contracts/index.js';
 import { canonical, object, string, strings } from '../../../shared/json.js';
 import { prepareAgentProject, type AgentRole } from './project.js';
 import type { AgentEditingConfig } from './schema.js';
@@ -284,101 +286,6 @@ Read context/input.json for the target, edit constraints, observations and sourc
   }
   return result;
 }
-/** Validate the complete plan before any file is changed. */
-export async function validateEdits(
-  directory: string,
-  result: JsonObject,
-  context: RuntimeContext,
-  constraints: JsonObject = {},
-  allowDuplicatePaths = false,
-): Promise<{ path: string; content: string | null }[]> {
-  if (!Array.isArray(result.edits)) throw new Error('Expected edits array');
-  const allowed =
-    constraints.allowedPaths === undefined
-      ? null
-      : strings(constraints.allowedPaths);
-  const maxFiles = constraints.maxChangedFiles;
-  const maxBytes = allowDuplicatePaths
-    ? undefined
-    : constraints.maxChangedBytes;
-  const seen = new Set<string>();
-  const removed = new Set<string>();
-  const edits: { path: string; content: string | null }[] = [];
-  let total = 0;
-  for (const raw of result.edits) {
-    context.signal.throwIfAborted();
-    const edit = object(raw);
-    const path = string(edit.path);
-    if (
-      (!allowDuplicatePaths && seen.has(path)) ||
-      path.includes('\\') ||
-      path.split('/').some((x) => !x || x === '.' || x === '..')
-    )
-      throw new Error('Invalid or duplicate edit path');
-    if (allowed && !allowed.some((pattern) => matchesGlob(path, pattern)))
-      throw new Error(`Resource edit path is not authorized: ${path}`);
-    seen.add(path);
-    if (typeof maxFiles === 'number' && seen.size > maxFiles)
-      throw new Error('Resource edit maxChangedFiles exceeded');
-    const absolute = inside(directory, path);
-    let node = directory;
-    for (const part of path.split('/')) {
-      node = join(node, part);
-      // Earlier deletions make this path absent when the plan is applied.
-      // In particular, POSIX lstat would otherwise reject a/b with ENOTDIR
-      // while a is still the file scheduled for deletion.
-      if (removed.has(node)) break;
-      try {
-        const stat = await lstat(node);
-        if (stat.isSymbolicLink())
-          throw new Error('Resource edit cannot follow a symbolic link');
-      } catch (error) {
-        if (
-          !(
-            error &&
-            typeof error === 'object' &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-        )
-          throw error;
-      }
-    }
-    if (edit.content !== null) {
-      if (typeof edit.content !== 'string')
-        throw new Error('Invalid edit content');
-      const length = Buffer.byteLength(edit.content);
-      total += length;
-      if (typeof maxBytes === 'number' && total > maxBytes)
-        throw new Error('Resource edit exceeds byte limit');
-    }
-    if (edit.content === null) removed.add(absolute);
-    else removed.delete(absolute);
-    edits.push({ path, content: edit.content });
-  }
-  return edits;
-}
-export async function applyEdits(
-  directory: string,
-  result: JsonObject,
-  context: RuntimeContext,
-  constraints: JsonObject = {},
-  createOnly: ReadonlySet<string> = new Set(),
-): Promise<void> {
-  const edits = await validateEdits(directory, result, context, constraints);
-  for (const edit of edits) {
-    context.signal.throwIfAborted();
-    const absolute = inside(directory, edit.path);
-    if (edit.content === null) await rm(absolute, { force: true });
-    else {
-      await mkdir(dirname(absolute), { recursive: true });
-      await writeFile(absolute, edit.content, {
-        mode: 0o644,
-        flag: createOnly.has(edit.path) ? 'wx' : 'w',
-      });
-    }
-  }
-}
 export async function editResource(
   config: AgentEditingConfig,
   input: JsonObject,
@@ -392,43 +299,90 @@ export async function editResource(
   changeRef: string | null;
   reason: string;
 }> {
-  const result = await requestEdit(
+  const original = ref
+    ? parseFileTree(await context.artifacts.readJson(ref)).files
+    : [];
+  if (original.some((file) => Object.hasOwn(readOnly?.files ?? {}, file.path)))
+    throw new OperationRejectedError(
+      'Read-only context shadows an editable file',
+    );
+
+  const snapshot = await requestFileEdit(
     config,
     input,
     ref,
     context,
     message,
     readOnly,
-    editOutputSchema,
     roles,
   );
-  const workspace = await context.workspaces.create(ref ?? undefined);
-  try {
-    await applyEdits(
-      workspace.directory,
-      result,
-      context,
-      input.editConstraints === undefined ? {} : object(input.editConstraints),
-    );
-    const updated = await context.artifacts.capture(workspace.directory);
-    const old =
-      ref ??
-      (await context.artifacts.putJson({ kind: 'file-tree', files: [] }));
-    if (updated === old)
-      return {
-        resourceRef: ref,
-        changeRef: null,
-        reason: string(result.reason),
-      };
-    const changeRef = await context.artifacts.putJson({
-      before: ref,
-      after: updated,
-      edits: result.edits,
+  const item = snapshot.items[0];
+  if (!item) throw new Error('Missing resource edit snapshot item');
+  if ('error' in item) throw new OperationRejectedError(item.error);
+
+  const before = new Map(original.map((file) => [file.path, file]));
+  const after = new Map(
+    parseFileTree(await context.artifacts.readJson(item.artifactRef)).files.map(
+      (file) => [file.path, file],
+    ),
+  );
+  const constraints = object(input.editConstraints ?? {});
+  const allowed =
+    constraints.allowedPaths === undefined
+      ? null
+      : strings(constraints.allowedPaths);
+  const edits: { path: string; content: string | null }[] = [];
+  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+  let bytes = 0;
+  for (const path of [...new Set([...before.keys(), ...after.keys()])].sort()) {
+    context.signal.throwIfAborted();
+    const previous = before.get(path),
+      next = after.get(path);
+    if (previous?.base64 === next?.base64 && previous?.mode === next?.mode)
+      continue;
+    if (path === 'context' || path.startsWith('context/'))
+      throw new OperationRejectedError('Cannot modify read-only context');
+    if (allowed && !allowed.some((pattern) => matchesGlob(path, pattern)))
+      throw new OperationRejectedError(
+        `Resource edit path is not authorized: ${path}`,
+      );
+    if (
+      typeof constraints.maxChangedFiles === 'number' &&
+      edits.length >= constraints.maxChangedFiles
+    )
+      throw new OperationRejectedError(
+        'Resource edit maxChangedFiles exceeded',
+      );
+    const content = next ? Buffer.from(next.base64, 'base64') : null;
+    bytes += content?.length ?? 0;
+    if (
+      typeof constraints.maxChangedBytes === 'number' &&
+      bytes > constraints.maxChangedBytes
+    )
+      throw new OperationRejectedError('Resource edit exceeds byte limit');
+    edits.push({
+      path,
+      content: content === null ? null : decoder.decode(content),
     });
-    return { resourceRef: updated, changeRef, reason: string(result.reason) };
-  } finally {
-    await context.workspaces.release(workspace.ref);
   }
+
+  const reason = item.reason || snapshot.text.trim();
+  if (!edits.length)
+    return {
+      resourceRef: ref,
+      changeRef: null,
+      reason: reason || 'No resource files changed.',
+    };
+  const changeRef = await context.artifacts.putJson({
+    before: ref,
+    after: item.artifactRef,
+    edits,
+  });
+  return {
+    resourceRef: item.artifactRef,
+    changeRef,
+    reason: reason || 'Updated resource files.',
+  };
 }
 export function operationSchema(
   properties: JsonObject,

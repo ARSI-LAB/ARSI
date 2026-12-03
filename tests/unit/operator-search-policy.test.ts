@@ -129,17 +129,14 @@ async function setup(
             };
           }
           const marker = options.markers?.[generated++];
-          return {
-            edits: marker
-              ? [
-                  {
-                    path: string(input.sourcePath),
-                    content: operatorFixtureSource(marker),
-                  },
-                ]
-              : [],
-            reason: 'Fixture source change',
-          };
+          assert.deepEqual(request.capture, ['candidate']);
+          assert.equal(request.outputSchema, undefined);
+          if (marker)
+            await writeFile(
+              join(request.cwd, 'candidate', string(input.sourcePath)),
+              operatorFixtureSource(marker),
+            );
+          return { text: 'Fixture source change' };
         },
         async dispose() {},
       };

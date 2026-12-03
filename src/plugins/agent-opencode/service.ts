@@ -54,8 +54,16 @@ export const createAgentOpenCode: OperationDefinition<
       const continuingSession = options.some((option) =>
         /^(?:--(?:continue|session)(?:=|$)|-[^-][^=]*[cs]|-[cs])/.test(option),
       );
-      if (request.capture && continuingSession)
-        throw new Error('OpenCode workspace editing requires a new session');
+      if (
+        request.capture &&
+        (continuingSession ||
+          options.some((option) =>
+            /^(?:--(?:worktree|dir|attach)(?:=|$)|-[^-][^=]*w|-w)/.test(option),
+          ))
+      )
+        throw new Error(
+          'OpenCode workspace editing requires a fresh local session in the supplied directory',
+        );
       const { outputSchema } = request;
       if (outputSchema === undefined)
         return run(request.cwd, launchEnvironment(request.cwd));

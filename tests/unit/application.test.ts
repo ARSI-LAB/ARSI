@@ -611,3 +611,49 @@ test('inference recovery checks private process state and lock ownership before 
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('Target accepts many large file changes when limits are omitted', () => {
+  const content = 'x'.repeat(1024 * 1024 + 1);
+  const edits = [
+    { path: 'files/large.md', content },
+    ...Array.from({ length: 32 }, (_, i) => ({
+      path: `files/${i}.md`,
+      content: 'new',
+    })),
+  ];
+  const after = Object.fromEntries(
+    edits.map(({ path, content }) => [
+      path,
+      { content: Buffer.from(content).toString('base64'), mode: 0o644 },
+    ]),
+  );
+  const target = parseTarget({
+    schemaVersion: 'rsi.target/v1',
+    id: 'test',
+    entries: [
+      {
+        path: 'files',
+        description: 'Editable files',
+        kind: 'directory',
+        changes: ['create'],
+      },
+    ],
+  });
+  assert.equal(checkTarget({}, after, target).length, 33);
+  assert.throws(
+    () => checkTarget({}, after, { ...target, maxChangedFiles: 32 }),
+    /maxChangedFiles/,
+  );
+  assert.throws(
+    () => checkTarget({}, after, target, { maxChangedBytes: 1024 }),
+    /maxChangedBytes/,
+  );
+  assert.throws(
+    () =>
+      checkTarget({}, after, {
+        ...target,
+        entries: [{ ...target.entries[0]!, maxBytes: 1024 }],
+      }),
+    /content size/,
+  );
+});

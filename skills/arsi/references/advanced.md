@@ -58,11 +58,11 @@ The default two-round examples trigger each enabled module after each round. Lat
 
 For `proposer.agent`, edit authorized files directly under `candidate/` for one proposal, or numbered copies such as `candidates/01/` for a ranked batch. Return a short explanation for a single candidate. Use matching files such as `notes/01.md` for batch reasons. The Runtime captures the edited files and Application validates the proposal.
 
-For Memory and Reflection, honor the requested `outputSchema`. Return `edits` with `path` and `content` plus a `reason`. Paths are relative to the supplied resource directory. Memory can delete authorized files with `null` content. Reflection preserves existing files and file modes.
+For Memory and Reflection, edit authorized resource files under `candidate/` and explain the evidence and intended change in your final reply. Memory may remove authorized files. Reflection preserves existing files and file modes. The Runtime compares the captured files with the active version before activation.
 
 One editor invocation is not one model request: `agent.pi` can request a file, receive it, and then produce its result over multiple requests. Reserve headroom for those turns; a three-request editor cap may run out even on a small task. Count baseline and all per-round proposer/Memory/Reflection invocations before choosing the experiment budget. Prefer the smallest mode needed: model-only, Memory-only, Reflection-only, or the combined example. Do not enable Memory merely to test Reflection.
 
-A model can return malformed edits, no-change, or time out. Follow [bounded recovery](validation-and-troubleshooting.md#bounded-recovery), retaining task-level attempt limits across experiment IDs. Do not claim activation or online use from a successful overall experiment alone: Reflection can be skipped/rejected while the Policy continues. Verify the module's status and later effect explicitly. A custom single-request Agent may be appropriate for a small fully inline structured-output task, but report that as a different backend; it does not establish `agent.pi` reliability.
+An edit can fail validation, leave files as they are, or time out. Follow [bounded recovery](validation-and-troubleshooting.md#bounded-recovery), retaining task-level attempt limits across experiment IDs. Do not claim activation or online use from a successful overall experiment alone: Reflection can be skipped/rejected while the Policy continues. Verify the module's status and later effect explicitly. A custom single-request Agent may be appropriate for a small fully inline structured-output task, but report that as a different backend; it does not establish `agent.pi` reliability.
 
 ## Observe the right Reflection layer
 

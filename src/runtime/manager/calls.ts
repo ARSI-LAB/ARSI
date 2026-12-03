@@ -248,6 +248,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     const job = (async (): Promise<JsonValue> => {
       let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
         [pinnedMemory]: memory,
+        ...(agentInput === undefined
+          ? {}
+          : {
+              modelUsageComponent:
+                caller.modelUsageComponent ??
+                (caller.callId === 'root' ? bindingId : caller.bindingId),
+            }),
       });
       let projectArtifactRef: string | undefined;
       if (project !== undefined) {

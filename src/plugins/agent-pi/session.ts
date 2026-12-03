@@ -97,6 +97,8 @@ export async function createPiSession(
         | Awaited<ReturnType<typeof createAgentSession>>['session']
         | undefined;
       let unsubscribe: (() => void) | undefined;
+      let tokenWrite = Promise.resolve();
+      let callFailure: Error | undefined;
       let executionFinished = false;
       const publish = (
         event: import('../../contracts/index.js').AgentObservation,
@@ -198,13 +200,16 @@ export async function createPiSession(
         if (request.role === undefined) {
           const tool = await createProjectSubagentTool(
             cwd,
-            (role, goal, toolSignal) =>
-              delegate(
+            async (role, goal, toolSignal) => {
+              await tokenWrite;
+              if (callFailure) throw callFailure;
+              return delegate(
                 role,
                 goal,
                 request,
                 toolSignal ? AbortSignal.any([signal, toolSignal]) : signal,
-              ),
+              );
+            },
           );
           if (tool) tools.push(tool);
         }
@@ -228,16 +233,22 @@ export async function createPiSession(
           )
             observe(event);
         });
-        let callFailure: Error | undefined;
+        const rejectRequest = (error: unknown): void => {
+          callFailure ??=
+            error instanceof Error ? error : new Error(String(error));
+          session?.setAutoRetryEnabled(false);
+        };
+        const recordUsage = (totalTokens?: number): Promise<void> =>
+          context.recordModelTokens(totalTokens).catch(rejectRequest);
         const original = session.agent.streamFunction;
         session.agent.streamFunction = async (m, c, o) => {
           signal.throwIfAborted();
           try {
+            await tokenWrite;
+            if (callFailure) throw callFailure;
             await context.charge('modelCalls', 1);
           } catch (error) {
-            callFailure =
-              error instanceof Error ? error : new Error(String(error));
-            session?.setAutoRetryEnabled(false);
+            rejectRequest(error);
             throw error;
           }
           signal.throwIfAborted();
@@ -289,23 +300,37 @@ export async function createPiSession(
                     }
                   : o?.onPayload,
             });
-            void stream.result().then((message) => {
-              release();
-              const statusText = /^(\d{3})\b/.exec(
-                message.errorMessage ?? '',
-              )?.[1];
-              const status =
-                statusText === undefined ? null : Number(statusText);
-              // An explicit permanent HTTP status outranks transient-looking provider text.
-              if (
-                requestSignal.aborted ||
-                (status !== null && status !== 429 && status < 500)
-              )
-                session?.setAutoRetryEnabled(false);
-            }, release);
+            tokenWrite = stream.result().then(
+              (message) => {
+                release();
+                const statusText = /^(\d{3})\b/.exec(
+                  message.errorMessage ?? '',
+                )?.[1];
+                const status =
+                  statusText === undefined ? null : Number(statusText);
+                // An explicit permanent HTTP status outranks transient-looking provider text.
+                if (
+                  requestSignal.aborted ||
+                  (status !== null && status !== 429 && status < 500)
+                )
+                  session?.setAutoRetryEnabled(false);
+                const { totalTokens } = message.usage;
+                // Pi initializes usage to zero when no usage chunk was received.
+                return recordUsage(
+                  Number.isSafeInteger(totalTokens) && totalTokens > 0
+                    ? totalTokens
+                    : undefined,
+                );
+              },
+              () => {
+                release();
+                return recordUsage();
+              },
+            );
             return stream;
           } catch (error) {
             release();
+            await recordUsage();
             throw error;
           }
         };
@@ -327,6 +352,7 @@ export async function createPiSession(
             expandPromptTemplates: false,
           });
           await session.waitForIdle();
+          await tokenWrite;
           signal.throwIfAborted();
           if (callFailure) throw callFailure;
           const message = session.messages
@@ -385,6 +411,7 @@ export async function createPiSession(
           await session?.abort();
         } finally {
           try {
+            await tokenWrite;
             session?.dispose();
           } finally {
             if (directory)

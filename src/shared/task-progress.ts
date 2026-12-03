@@ -1,4 +1,23 @@
 import type { Logger } from '@logtape/logtape';
+import type { PolicyIteration } from '../contracts/runtime/execution.js';
+
+export type TokenUsageAmount = {
+  totalTokens: number;
+  unreportedRequests: number;
+};
+
+export interface TokenBudgetProgress extends TokenUsageAmount {
+  limit?: number;
+  components: Readonly<Record<string, TokenUsageAmount>>;
+  round?: {
+    iteration: PolicyIteration;
+    components: Readonly<Record<string, TokenUsageAmount>>;
+  };
+}
+
+export function policyIterationPath(iteration: PolicyIteration): string {
+  return `${iteration.loopPath}/iteration-${iteration.index}`;
+}
 
 /** Update a running call's terminal status without producing a log line. */
 export function reportTaskProgress(

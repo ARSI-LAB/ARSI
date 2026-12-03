@@ -4,10 +4,12 @@ import {
   readAgentPayload,
 } from '../../src/runtime/storage/agent-records.js';
 import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { OperationDefinition } from '../../src/contracts/index.js';
 import { agentContract } from '../../src/contracts/plugin-types/index.js';
+import { configureCliLogging } from '../../src/entries/cli/logging/index.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
@@ -98,6 +100,228 @@ test('Agent admission composes request transformations and records both waterfal
   } finally {
     await fixture.dispose();
   }
+});
+
+test('resuming a Policy preserves component token totals across nested rounds', async (t) => {
+  const interruption = new AbortController();
+  const agent: OperationDefinition = {
+    id: 'test.metered-agent',
+    contract: agentContract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute(input, context) {
+          await context.charge('modelCalls', 1);
+          await context.recordModelTokens(Number(object(input).message));
+          return {};
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    async (context) => {
+      if (
+        context.bindingId === 'reviewer' &&
+        context.policyLocation?.iterations.at(-1)?.index === 1 &&
+        !interruption.signal.aborted
+      ) {
+        interruption.abort(new Error('pause mid-round'));
+        context.signal.throwIfAborted();
+      }
+      await context.invokeAgent('agent', {
+        cwd: await prepareAgentProject(context, 'test', {}, [], []),
+        message: context.bindingId === 'driver' ? '7' : '3',
+        outputSchema: { type: 'object' },
+      });
+      return {};
+    },
+    {
+      plugins: [agent],
+      bindings: {
+        agent: { plugin: agent.id, config: {} },
+        reviewer: { plugin: 'test.driver', config: {} },
+      },
+      budget: { totalTokens: 100 },
+      policy: {
+        steps: [
+          {
+            id: 'search',
+            type: 'loop',
+            maxIterations: 2,
+            steps: [
+              { id: 'proposal', type: 'invoke', use: 'driver', with: {} },
+              {
+                id: 'review',
+                type: 'loop',
+                maxIterations: 2,
+                steps: [
+                  { id: 'inspect', type: 'invoke', use: 'reviewer', with: {} },
+                ],
+              },
+            ],
+          },
+          { id: 'evaluate', type: 'loop', maxIterations: 1, steps: [] },
+        ],
+        output: {},
+      },
+    },
+  );
+  t.after(() => fixture.dispose());
+  const logging = configureCliLogging(false, () => {});
+  t.after(() => logging.dispose());
+  const recipePath = join(fixture.manager.rootDirectory, 'recipe.yaml');
+  const logFile = join(fixture.manager.rootDirectory, 'tokens.log');
+  const run = (options: { signal?: AbortSignal; resume?: boolean }) =>
+    logging.run(
+      { logFile },
+      () => fixture.manager.run(recipePath, { id: 'tokens', ...options }),
+      { command: 'run', experimentId: 'tokens' },
+    );
+  await assert.rejects(run({ signal: interruption.signal }), /pause mid-round/);
+  assert.equal(
+    (await fixture.manager.facts.read('budgets', 'tokens')).totalTokens,
+    10,
+  );
+  const firstReview = 'steps/search/iteration-0/review/iteration-0';
+  const reviewSummary = `Tokens · ${firstReview} · totalTokens=3`;
+  assert.ok((await readFile(logFile, 'utf8')).includes(reviewSummary));
+
+  const result = await run({ resume: true });
+  assert.equal(result.status, 'succeeded');
+  const budget = await fixture.manager.facts.read('budgets', 'tokens');
+  assert.equal(budget.totalTokens, 26);
+  assert.equal(budget.modelCalls, 6);
+  const log = await readFile(logFile, 'utf8');
+  assert.equal(log.split(reviewSummary).length - 1, 1);
+  assert.doesNotMatch(log, /Tokens · steps\/evaluate\//);
+  const entries = await fixture.manager.facts.list('checkpoint-entries');
+  const boundaries = entries
+    .filter(({ kind }) => kind === 'boundary')
+    .map(({ path }) => path);
+  assert.ok(boundaries.includes('steps/search/iteration-0'));
+  assert.ok(!boundaries.includes(firstReview));
+  const tokens = object(budget.tokenUsage);
+  const amount = (totalTokens: number) => ({
+    totalTokens,
+    unreportedRequests: 0,
+  });
+  assert.deepEqual(tokens.components, {
+    driver: amount(14),
+    reviewer: amount(12),
+  });
+  assert.deepEqual(tokens.rounds, {
+    'steps/search/iteration-0': { driver: amount(7), reviewer: amount(6) },
+    'steps/search/iteration-0/review/iteration-0': { reviewer: amount(3) },
+    'steps/search/iteration-0/review/iteration-1': { reviewer: amount(3) },
+    'steps/search/iteration-1': { driver: amount(7), reviewer: amount(6) },
+    'steps/search/iteration-1/review/iteration-0': { reviewer: amount(3) },
+    'steps/search/iteration-1/review/iteration-1': { reviewer: amount(3) },
+  });
+});
+
+test('an unfinished parallel iteration still gets a partial token summary', async (t) => {
+  let markBothStarted!: () => void;
+  const bothStarted = new Promise<void>((resolve) => {
+    markBothStarted = resolve;
+  });
+  let markFirstFinished!: () => void;
+  const firstFinished = new Promise<void>((resolve) => {
+    markFirstFinished = resolve;
+  });
+  let calls = 0;
+  let unfinished = '';
+  const fixture = await managerFixture(
+    async (context) => {
+      const iteration = context.policyLocation?.iterations.at(-1);
+      if (!iteration) {
+        markFirstFinished();
+        return {};
+      }
+      const call = ++calls;
+      await context.charge('modelCalls', 1);
+      await context.recordModelTokens(1);
+      if (call === 1) {
+        await bothStarted;
+        return {};
+      }
+      unfinished = `${iteration.loopPath}/iteration-${iteration.index}`;
+      markBothStarted();
+      await firstFinished;
+      throw new Error('stop parallel iteration');
+    },
+    {
+      policy: {
+        steps: [
+          {
+            id: 'branches',
+            type: 'foreach',
+            foreach: ['first', 'second'],
+            as: 'branch',
+            key: '${{ branch }}',
+            concurrency: 2,
+            steps: [
+              {
+                id: 'search',
+                type: 'loop',
+                maxIterations: 1,
+                steps: [
+                  { id: 'spend', type: 'invoke', use: 'driver', with: {} },
+                ],
+              },
+              { id: 'second_gate', type: 'invoke', use: 'driver', with: {} },
+            ],
+          },
+        ],
+        output: {},
+      },
+    },
+  );
+  t.after(() => fixture.dispose());
+  const logging = configureCliLogging(false, () => {});
+  t.after(() => logging.dispose());
+  const logFile = join(fixture.manager.rootDirectory, 'tokens.log');
+  await assert.rejects(
+    logging.run({ logFile }, () => fixture.run(), {
+      command: 'run',
+      experimentId: 'test',
+    }),
+    /stop parallel iteration/,
+  );
+  assert.ok(unfinished);
+  const log = await readFile(logFile, 'utf8');
+  assert.ok(
+    log.includes(
+      `Tokens · ${unfinished} · totalTokens=1 · driver=1 · status=partial`,
+    ),
+  );
+  const entries = await fixture.manager.facts.list('checkpoint-entries');
+  assert.ok(
+    !entries.some(
+      ({ kind, path }) =>
+        kind === 'boundary' &&
+        typeof path === 'string' &&
+        path.startsWith('steps/branches/key-'),
+    ),
+  );
+});
+
+test('a configured totalTokens budget rejects a native Agent before launch', async (t) => {
+  const fixture = await managerFixture(
+    async (context) => {
+      await context.runAgentProcess(
+        { executable: process.execPath, args: ['--version'], input: '' },
+        () => assert.fail('must not launch the native Agent'),
+      );
+      return {};
+    },
+    { budget: { totalTokens: 100 } },
+  );
+  t.after(() => fixture.dispose());
+  await assert.rejects(
+    fixture.run(),
+    /cannot enforce the configured totalTokens budget/,
+  );
 });
 
 test('Agent invocation listeners cannot change the caller or the forwarded request by assignment', async (t) => {

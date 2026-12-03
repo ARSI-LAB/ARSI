@@ -3,6 +3,7 @@ import type {
   JsonValue,
   PluginContract,
   PolicyBoundaryCompletedEvent,
+  PolicyIteration,
   RuntimeContext,
 } from '../../contracts/index.js';
 import type { Policy } from './policy.js';
@@ -37,7 +38,14 @@ export interface PolicyOptions {
     input: JsonValue,
     stablePath: string,
     parallel: boolean,
+    iterations: readonly PolicyIteration[],
   ): Promise<JsonValue>;
+  onIterationStart?(iterations: readonly PolicyIteration[]): void;
+  /** Nested iterations are reported only when they perform work outside journal replay. */
+  onIterationEnd?(
+    iterations: readonly PolicyIteration[],
+    committed: boolean,
+  ): void;
   checkpoint(snapshot: JsonObject): Promise<void>;
   restore?: JsonObject;
   recovery?: PolicyRecovery;
@@ -67,6 +75,7 @@ interface Frame {
 interface Environment {
   frames: readonly Frame[];
   locals: JsonObject;
+  iterations: readonly PolicyIteration[];
 }
 
 function changedFields(
@@ -99,14 +108,21 @@ type PolicyInvocation = (
   input: JsonValue,
   stablePath: string,
   parallel: boolean,
+  iterations: readonly PolicyIteration[],
 ) => Promise<JsonValue>;
 
 function validatedInvocation(
   options: PolicyExecutionOptions,
 ): PolicyInvocation {
-  return async (contract, binding, input, path, parallel) => {
+  return async (contract, binding, input, path, parallel, iterations) => {
     validate(contract.input_schema, input, `${binding}.input`);
-    const value = await options.invoke(binding, input, path, parallel);
+    const value = await options.invoke(
+      binding,
+      input,
+      path,
+      parallel,
+      iterations,
+    );
     options.context.signal.throwIfAborted();
     const result = structuredClone(value);
     validate(contract.output_schema, result, `${binding}.output`);
@@ -303,14 +319,16 @@ export async function runPolicy(
   const hasTopLevelLoop = policy.steps.some((step) => step.type === 'loop');
   async function boundary(
     key: string,
-    event: Pick<
+    event?: Pick<
       PolicyBoundaryCompletedEvent,
-      'boundary' | 'stepId' | 'stepPath' | 'iteration'
+      'boundary' | 'stepId' | 'stepPath' | 'iteration' | 'iterations'
     >,
-  ): Promise<void> {
+    onWork?: () => void,
+  ): Promise<boolean> {
     signal.throwIfAborted();
-    if (boundaries[key] === true) return;
-    if (eventInfo) {
+    if (boundaries[key] === true) return false;
+    onWork?.();
+    if (eventInfo && event) {
       // A pending boundary is redelivered on resume. Subscribers can reconcile
       // their own effects using the stable step path, boundary and iteration.
       if (boundaries[key] !== false) {
@@ -326,6 +344,7 @@ export async function runPolicy(
     }
     boundaries[key] = true;
     await persist({ kind: 'boundary', path: key, value: true });
+    return true;
   }
   function environment(scope: Environment, extra: JsonObject = {}): JsonObject {
     const outputs: JsonObject = {};
@@ -356,6 +375,7 @@ export async function runPolicy(
     scope: Environment,
     path: string,
     parallel: boolean,
+    onWork?: () => void,
   ): Promise<StepResult> {
     signal.throwIfAborted();
     const stepPath = `${path}/${step.id}`;
@@ -366,7 +386,10 @@ export async function runPolicy(
       if (Object.keys(patch).length) updateState(patch, parallel);
       result = stepResult(record.result!);
     } else {
+      onWork?.();
       const before = state;
+      const topLevel = path === 'steps' && !parallel;
+      let startedIteration: readonly PolicyIteration[] | undefined;
       const context: StepContext = {
         input,
         config,
@@ -412,6 +435,7 @@ export async function runPolicy(
             structuredClone(payload()),
             stepPath,
             parallel,
+            scope.iterations,
           );
           signal.throwIfAborted();
           return structuredClone(value);
@@ -421,25 +445,58 @@ export async function runPolicy(
           return updateState(patch, parallel);
         },
         runSteps(children, settings) {
+          const iterations =
+            settings.iteration === undefined
+              ? scope.iterations
+              : [
+                  ...scope.iterations,
+                  { loopPath: stepPath, index: settings.iteration },
+                ];
+          const start =
+            settings.iteration === undefined
+              ? undefined
+              : () => {
+                  if (startedIteration) return;
+                  startedIteration = iterations;
+                  options.onIterationStart?.(iterations);
+                };
+          if (topLevel) start?.();
           return runSteps(
             children,
             {
               frames: scope.frames,
               locals: { ...scope.locals, ...settings.locals },
+              iterations,
             },
             `${stepPath}/${settings.scope}`,
             parallel || (settings.parallel ?? false),
             settings.output,
+            topLevel ? undefined : start,
           );
         },
         async boundary(iteration) {
-          if (path === 'steps')
-            await boundary(`${stepPath}/iteration-${iteration}`, {
+          const started = startedIteration;
+          startedIteration = undefined;
+          if (!topLevel) {
+            signal.throwIfAborted();
+            if (started) options.onIterationEnd?.(started, true);
+            return;
+          }
+          const iterations = [
+            ...scope.iterations,
+            { loopPath: stepPath, index: iteration },
+          ];
+          const committed = await boundary(
+            `${stepPath}/iteration-${iteration}`,
+            {
               boundary: 'iteration-completed',
               stepId: step.id,
               stepPath,
               iteration,
-            });
+              iterations,
+            },
+          );
+          options.onIterationEnd?.(iterations, committed);
         },
       };
       result = await step.execute(context);
@@ -462,16 +519,21 @@ export async function runPolicy(
         );
     }
     if (!parallel) {
-      const location = { stepId: step.id, stepPath };
+      const location = {
+        stepId: step.id,
+        stepPath,
+        ...(scope.iterations.length ? { iterations: scope.iterations } : {}),
+      };
       if (step.type === 'loop' && path === 'steps')
         await boundary(`${stepPath}/@loop-completed`, {
           ...location,
           boundary: 'loop-completed',
         });
-      await boundary(`${stepPath}/@step-completed`, {
-        ...location,
-        boundary: 'step-completed',
-      });
+      await boundary(
+        `${stepPath}/@step-completed`,
+        { ...location, boundary: 'step-completed' },
+        onWork,
+      );
     }
     return result;
   }
@@ -481,6 +543,7 @@ export async function runPolicy(
     path: string,
     parallel: boolean,
     output: Template = null,
+    onWork?: () => void,
   ): Promise<StepResult> {
     const frame: Frame = {
       declared: new Set(steps.map((step) => step.id)),
@@ -491,7 +554,7 @@ export async function runPolicy(
       frames: [...inherited.frames, frame],
     };
     for (const step of steps) {
-      const result = await runStep(step, scope, path, parallel);
+      const result = await runStep(step, scope, path, parallel, onWork);
       if (result.kind !== 'completed') return result;
       frame.outputs[step.id] = freezeSnapshot({
         output: structuredClone(result.output),
@@ -510,7 +573,7 @@ export async function runPolicy(
   signal.throwIfAborted();
   const result = await runSteps(
     policy.steps,
-    { frames: [], locals: {} },
+    { frames: [], locals: {}, iterations: [] },
     'steps',
     false,
     policy.output,
@@ -535,7 +598,7 @@ export async function executeControlledPolicy(
   return runPolicy(
     policy,
     options,
-    (_contract, binding, input, path, parallel) =>
-      options.invoke(binding, input, path, parallel),
+    (_contract, binding, input, path, parallel, iterations) =>
+      options.invoke(binding, input, path, parallel, iterations),
   );
 }

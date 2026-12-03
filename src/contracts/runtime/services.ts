@@ -79,6 +79,17 @@ declare module './context.js' {
       input: JsonValue,
     ): Promise<JsonValue>;
     charge(this: RuntimeContext, metric: string, amount: number): Promise<void>;
+    /**
+     * Token-metered backends await `charge('modelCalls', 1)` for admission before
+     * each model request, then await this service exactly once per admitted
+     * attempt before continuing or delegating. Pass the reported token total
+     * or omit it when usage is unavailable, including on failure. Runtime
+     * owns persistence and propagates settlement errors to the caller.
+     */
+    recordModelTokens(
+      this: RuntimeContext,
+      totalTokens?: number,
+    ): Promise<void>;
     withInstance<T>(
       this: RuntimeContext,
       candidateRef: string,

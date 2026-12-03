@@ -231,6 +231,10 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 声明 `partial_output` 的策略在运行错误或取消得到处理时也会保存部分结果。算子搜索返回的 `bestCandidateRef` 和 `bestMeasurementRef` 指向已确认的最佳候选及其测量。`finalMeasurementRef` 或 `finalDecisionRef` 为 null 表示对应的最终步骤尚无已提交结果。如果进程退出前未能保存终态，使用 `arsi show <experiment-id> --checkpoint` 可以只读查询已提交的检查点，实验状态和执行进度保持不变。
 
+用 `budget.totalTokens` 限制一场实验中支持计量的 Agent 后端（当前为 Pi）所报告的输入和输出 Token 总量。省略时仍统计用量，Token 不限额。设为 0 会阻止第一次模型请求。Runtime 在每次请求发出前检查余额，请求结束后结算，已在途的请求可能让总量超过上限。达到或超过上限后，下一次模型请求会被拒绝，实验随之停止。用量未知的请求单独计数，其中包括未返回用量的失败请求。配置该上限时，Runtime 会在尝试启动原生 Agent CLI 时拒绝执行。基准 Solver 和 Judge 的请求由 Evaluator 管理。
+
+`.rsi/facts/budgets/<experiment-id>.json` 保存 `totalTokens` 和 `tokenUsage`，后者按组件、Policy 轮次和循环外阶段记录用量。嵌套轮次的用量会计入各层轮次小计，在整场合计中只计一次。续跑恢复总量和明细。交互式 `arsi run` 进度区显示本轮和整场用量，实验日志记录有模型用量或未报告用量请求的轮次小计，以及整场最终用量。
+
 Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺省时”指对应配置最终仍未设置该项的情况；其他层的限制仍可能生效。
 
 | 位置                                  | 配置项                                             | 含义                                                                                                    | 缺省时                                                                            |
@@ -238,6 +242,7 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Recipe                                | `budget.operations`                                | Runtime 操作调用总数上限，包含嵌套调用。                                                                | 无实验级次数上限。                                                                |
 | Recipe                                | `budget.evaluationRuns`                            | 评测调用总数上限；一次调用可包含多个任务，OperatorBench 的评测和性能分析调用均计入。                    | 无实验级评测次数上限。                                                            |
 | Recipe                                | `budget.modelCalls`                                | 支持计量的后端实际模型请求总数上限，包含重试、输出纠正和子 Agent；不限制基准 Solver 或原生 Codex、Claude Code 或 DSH 请求。 | 无实验级模型调用次数上限。                                                        |
+| Recipe                                | `budget.totalTokens`                               | 一场实验中支持计量的 Agent 后端（当前为 Pi）所报告的 Token 总量上限。 | 无实验级 Token 上限。 |
 | Recipe                                | `budget.elapsedWallMs`                             | 整个实验的经过时间上限，单位毫秒；恢复时包含中断期间，不会重新计时。                                    | 无实验级运行时长上限。                                                            |
 | Recipe                                | `budget.cleanupReserveMs`                          | 释放实例、关闭插件等清理工作的时长上限，单位毫秒，单独计时。                                            | 无 Runtime 清理期限。                                                             |
 | Pi                                    | `maxTokens`                                        | 单次模型请求的最大输出 Token 数。                                                                       | 不发送输出 Token 上限，由模型服务决定。                                           |

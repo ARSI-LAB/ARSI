@@ -18,6 +18,7 @@ import {
   selectionLogDetails,
   type SelectionLogDetails,
 } from '../../../shared/call-log.js';
+import type { TokenBudgetProgress } from '../../../shared/task-progress.js';
 import {
   formatLogError,
   formatErrorStack,
@@ -77,6 +78,7 @@ interface Invocation {
   file?: { descriptor: number; path: string; hasRecords?: boolean };
   pending?: LogRecord[];
   usage?: LogRecord;
+  tokenProgress?: TokenBudgetProgress;
   failed?: boolean;
   preparedId?: string;
   tasks: Map<string, RunningTask>;
@@ -347,7 +349,7 @@ export function formatLogLine(
 
 function formatFileLogLine(record: LogRecord): string {
   const parts = logLineParts(record);
-  const { stage, meanReward, selection } = record.properties;
+  const { stage, meanReward, selection, tokenComponents } = record.properties;
   if (stage === 'Completed') {
     const decision = selectionLogDetails(selection);
     if (decision)
@@ -355,6 +357,12 @@ function formatFileLogLine(record: LogRecord): string {
     else if (typeof meanReward === 'number' && Number.isFinite(meanReward))
       parts.message += ` · meanReward=${meanReward.toFixed(4)}`;
   }
+  if (
+    stage === 'Usage' &&
+    typeof tokenComponents === 'string' &&
+    tokenComponents
+  )
+    parts.message += ` · component tokens · ${singleLine(tokenComponents)}`;
   return renderLogLine(parts);
 }
 
@@ -531,7 +539,7 @@ export interface CliLogging {
   ): Promise<T>;
   takeTerminal(
     sink: (record: LogRecord, mode: TerminalMode) => void,
-    onTask?: (task?: RunningTask) => void,
+    onTask?: (task?: RunningTask, tokens?: TokenBudgetProgress) => void,
   ): () => void;
   dispose(): void;
 }
@@ -764,7 +772,9 @@ export function configureCliLogging(
   let terminalSink:
     | ((record: LogRecord, mode: TerminalMode) => void)
     | undefined;
-  let taskSink: ((task?: RunningTask) => void) | undefined;
+  let taskSink:
+    | ((task?: RunningTask, tokens?: TokenBudgetProgress) => void)
+    | undefined;
   const show = (record: LogRecord, mode: TerminalMode): void => {
     if (terminalSink) terminalSink(record, mode);
     else write(formatTerminalLine(record, mode));
@@ -817,6 +827,8 @@ export function configureCliLogging(
           stage,
           terminalOnly,
           progressOnly,
+          fileOnly,
+          tokenProgress,
         } = record.properties;
         if (scope && stage === 'Preparing' && isManagerLog(record)) {
           const id = record.properties.experimentId;
@@ -833,18 +845,30 @@ export function configureCliLogging(
           moduleLevel(record.category, settings) ??
           settings.level ??
           (interactive || scope?.command === 'dashboard' ? 'info' : 'warning');
-        if (
-          scope &&
-          mode === 'cargo' &&
-          updateTasks(
+        if (scope && mode === 'cargo') {
+          const showProgress = !scope.quiet && threshold !== 'off';
+          const changed = updateTasks(
             scope,
             activeTask,
             record.timestamp,
-            !scope.quiet && threshold !== 'off',
-          )
-        )
-          taskSink?.(Array.from(scope.tasks.values()).at(-1));
-        if (progressOnly === true) return;
+            showProgress,
+          );
+          const hasTokenProgress =
+            showProgress &&
+            scope.command === 'run' &&
+            isManagerLog(record) &&
+            progressOnly === true &&
+            tokenProgress !== null &&
+            typeof tokenProgress === 'object';
+          if (hasTokenProgress)
+            scope.tokenProgress = tokenProgress as TokenBudgetProgress;
+          if (changed || hasTokenProgress)
+            taskSink?.(
+              Array.from(scope.tasks.values()).at(-1),
+              scope.tokenProgress,
+            );
+        }
+        if (progressOnly === true || fileOnly === true) return;
         const quietFailureLog =
           scope?.quiet &&
           scope.failed &&
@@ -947,7 +971,7 @@ export function configureCliLogging(
                 });
             } finally {
               scope.closed = true;
-              if (scope.tasks.size) taskSink?.();
+              if (scope.tasks.size || scope.tokenProgress) taskSink?.();
               if (scope.file) closeSync(scope.file.descriptor);
             }
           }

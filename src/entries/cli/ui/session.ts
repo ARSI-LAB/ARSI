@@ -84,8 +84,9 @@ export function createCliSession(
                 important,
               );
             },
-            (task) => {
-              if (showTasks && (task || renderer)) getRenderer()?.setTask(task);
+            (task, tokens) => {
+              if (showTasks && (task || renderer))
+                getRenderer()?.setTask(task, tokens);
             },
           )
         : undefined;

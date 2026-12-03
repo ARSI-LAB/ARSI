@@ -66,6 +66,7 @@ export interface StepContext {
     options: {
       scope: string;
       locals?: JsonObject;
+      iteration?: number;
       parallel?: boolean;
       output?: Template;
     },
@@ -353,6 +354,7 @@ export class LoopStep implements Step {
       const result = await context.runSteps(this.steps, {
         scope,
         locals,
+        iteration: index,
       });
       await context.boundary(index);
       if (result.kind === 'break') break;

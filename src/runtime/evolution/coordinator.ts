@@ -4,6 +4,7 @@ import type {
 } from '../../contracts/runtime/events.js';
 import type { PolicyCheckpoints } from '../policy/checkpoint.js';
 import type { JsonObject } from '../../contracts/json.js';
+import type { PolicyIteration } from '../../contracts/runtime/execution.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { RuntimeEvolutionActivation } from '../manager/activation.js';
 import { remember } from './memory.js';
@@ -53,7 +54,8 @@ export class RuntimeEvolutionCoordinator {
             : `${boundary.stepPath}/iteration-${boundary.iteration}`;
         const key = `${path}/@${boundary.boundary}/${kind}`;
         const count = await this.options.checkpoints.triggerHit(kind, key);
-        if (count % trigger.every === 0) await this.execute(kind, key, path);
+        if (count % trigger.every === 0)
+          await this.execute(kind, key, path, boundary.iterations);
       });
     }
   }
@@ -81,6 +83,7 @@ export class RuntimeEvolutionCoordinator {
     kind: RuntimeEvolutionKind,
     stepPath: string,
     triggerPath: string,
+    iterations: readonly PolicyIteration[] = [],
   ): Promise<RuntimeEvolutionResult> {
     const {
       context,
@@ -100,7 +103,7 @@ export class RuntimeEvolutionCoordinator {
         ...(attempt ? { attempt } : {}),
       },
       priorAttempts: this.priorRuns.get(stepPath),
-      context,
+      context: context.extend({ policyLocation: { stepPath, iterations } }),
       directory,
       invoke,
       callId,

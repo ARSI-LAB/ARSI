@@ -9,10 +9,22 @@ export interface BudgetScope {
     evidenceBytes?: number;
   };
 }
+export interface PolicyIteration {
+  readonly loopPath: string;
+  readonly index: number;
+}
+
+interface PolicyLocation {
+  readonly stepPath: string;
+  readonly iterations: readonly PolicyIteration[];
+}
+
 declare module './context.js' {
   interface RuntimeContext {
     experimentId: string;
     scope?: BudgetScope;
+    policyLocation?: PolicyLocation;
+    modelUsageComponent?: string;
     callId: string;
     bindingId: string;
     idempotencyKey: string;

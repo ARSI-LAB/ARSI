@@ -1,6 +1,10 @@
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
+import {
+  policyIterationPath,
+  type TokenUsageAmount,
+} from '../../shared/task-progress.js';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getConfig, getLogger, withContext } from '@logtape/logtape';
@@ -11,6 +15,7 @@ import type {
   Binding,
   JsonObject,
   JsonValue,
+  PolicyIteration,
 } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
@@ -76,6 +81,14 @@ import {
 } from '../policy/executor.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
+
+function formatComponentTokens(
+  components: Readonly<Record<string, TokenUsageAmount>>,
+): string[] {
+  return Object.entries(components).map(
+    ([name, amount]) => `${name}=${amount.totalTokens}`,
+  );
+}
 
 interface RunOptions {
   id?: string;
@@ -498,6 +511,47 @@ export class Manager {
       failureCause = error;
       stopping.abort(error);
     });
+    const activeIterations = new Map<string, PolicyIteration>();
+    const publishTokenProgress = (
+      iteration = Array.from(activeIterations.values()).at(-1),
+    ): void => {
+      const tokenProgress = budget.tokenProgress(iteration);
+      if (tokenProgress)
+        logger.debug('Token budget progress', {
+          experimentId: id,
+          progressOnly: true,
+          tokenProgress,
+        });
+    };
+    const logTokenRound = (
+      iteration: PolicyIteration,
+      partial = false,
+    ): void => {
+      const round = budget.tokenProgress(iteration)?.round;
+      if (!round) return;
+      const components = Object.values(round.components);
+      if (components.length === 0) return;
+      const totalTokens = components.reduce(
+        (sum, value) => sum + value.totalTokens,
+        0,
+      );
+      const unreported = components.reduce(
+        (sum, value) => sum + value.unreportedRequests,
+        0,
+      );
+      const totals = [
+        `totalTokens=${totalTokens}`,
+        ...formatComponentTokens(round.components),
+      ];
+      if (unreported) totals.push(`unreportedTokenRequests=${unreported}`);
+      if (partial) totals.push('status=partial');
+      logger.info('Tokens · {roundPath} · {totals}', {
+        experimentId: id,
+        fileOnly: true,
+        roundPath: policyIterationPath(iteration),
+        totals: totals.join(' · '),
+      });
+    };
     let initial: JsonObject = {};
     let activeEvolution: RuntimeEvolutionActivation | undefined;
     // Definition locking can fail before the call executor is assembled.
@@ -769,6 +823,10 @@ export class Manager {
             throw new Error(
               'Native CLI execution cannot enforce the configured modelCalls budget',
             );
+          if (recipe.budget.totalTokens !== undefined)
+            throw new Error(
+              'Native CLI execution cannot enforce the configured totalTokens budget',
+            );
           return agentProcessLauncher({
             project: this.agentProject ?? this.directory,
             signal: this.signal,
@@ -776,6 +834,11 @@ export class Manager {
         },
         async charge(this: RuntimeContext, metric, amount) {
           return charge(metric, amount, this);
+        },
+        async recordModelTokens(this: RuntimeContext, totalTokens) {
+          assertBusiness();
+          await budget.recordModelTokens(totalTokens, this);
+          publishTokenProgress(this.policyLocation?.iterations.at(-1));
         },
         async readCandidate(this: RuntimeContext, ref) {
           return experimentFacts.readCandidate(ref, this);
@@ -959,12 +1022,12 @@ export class Manager {
             ? prior.callId
             : callIdentity(id, binding, path, input);
         },
-        invoke: (binding, input, path, scope) =>
+        invoke: (binding, input, path, scope, caller) =>
           businessWait(
             calls.invoke(
               binding,
               input,
-              root.extend({ scope, signal: scope.signal }),
+              caller.extend({ scope, signal: scope.signal }),
               path,
             ),
             scope.signal,
@@ -1029,6 +1092,7 @@ export class Manager {
       } catch (error) {
         diagnose('rsi/experiment-started', error);
       }
+      publishTokenProgress();
       const result = await businessWait(
         executeControlledPolicy(policy, {
           input: recipe.policyInput,
@@ -1054,8 +1118,24 @@ export class Manager {
             },
             diagnose,
           },
-          invoke: async (binding, value, path) =>
-            calls.invoke(binding, value, root, path),
+          invoke: (binding, value, path, _parallel, iterations) =>
+            calls.invoke(
+              binding,
+              value,
+              root.extend({ policyLocation: { stepPath: path, iterations } }),
+              path,
+            ),
+          onIterationStart(iterations) {
+            const iteration = iterations.at(-1)!;
+            activeIterations.set(policyIterationPath(iteration), iteration);
+            publishTokenProgress(iteration);
+          },
+          onIterationEnd(iterations, committed) {
+            const iteration = iterations.at(-1)!;
+            if (committed) logTokenRound(iteration);
+            activeIterations.delete(policyIterationPath(iteration));
+            publishTokenProgress();
+          },
           incrementalCheckpoint: checkpoints,
         }),
       );
@@ -1213,6 +1293,27 @@ export class Manager {
       if (terminal) {
         const durationMs = Date.now() - started;
         const usage = budget.usage;
+        const tokens = budget.tokenProgress();
+        const totals = Object.entries(usage).map(
+          ([metric, amount]) => `${metric}=${amount}`,
+        );
+        if (tokens && usage.totalTokens === undefined)
+          totals.push('totalTokens=0');
+        if (tokens?.limit !== undefined) {
+          totals.push(`tokenBudget=${tokens.limit}`);
+          totals.push(
+            `tokensRemaining=${Math.max(0, tokens.limit - tokens.totalTokens)}`,
+          );
+          if (tokens.totalTokens > tokens.limit)
+            totals.push(
+              `tokensOverBudget=${tokens.totalTokens - tokens.limit}`,
+            );
+        }
+        if (tokens?.unreportedRequests)
+          totals.push(`unreportedTokenRequests=${tokens.unreportedRequests}`);
+        if (terminal !== 'succeeded')
+          for (const iteration of activeIterations.values())
+            logTokenRound(iteration, true);
         logger.info('{experimentId} {status} in {duration}', {
           stage: 'Finished',
           experimentId: id,
@@ -1224,10 +1325,9 @@ export class Manager {
           stage: 'Usage',
           experimentId: id,
           usage,
-          totals:
-            Object.entries(usage)
-              .map(([metric, amount]) => `${metric}=${amount}`)
-              .join(' ') || 'operations=0',
+          totals: totals.join(' ') || 'operations=0',
+          tokenComponents:
+            tokens && formatComponentTokens(tokens.components).join(' · '),
         });
       }
     }

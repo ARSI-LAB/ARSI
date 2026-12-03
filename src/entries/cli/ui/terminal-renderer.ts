@@ -1,12 +1,13 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import type { TokenBudgetProgress } from '../../../shared/task-progress.js';
 import type { RunningTask } from '../logging/index.js';
-import type { TaskSpinner } from './task-runner.js';
+import type { TaskSpinner, TokenPanel } from './task-runner.js';
 
 type OutputStream = 'stdout' | 'stderr';
 type TerminalMessage =
   | { stream: OutputStream; text: string }
-  | { task: RunningTask | null };
+  | { task: RunningTask | null; tokens?: TokenPanel };
 
 interface PendingMessage {
   message: TerminalMessage;
@@ -18,6 +19,7 @@ const rendererPath = fileURLToPath(import.meta.url);
 const maxPendingMessages = 128;
 const maxPendingBytes = 128 * 1024;
 const maxBatchMessages = 16;
+const maxTokenRows = 6;
 const finishTimeoutMs = 500;
 const ack = 'terminal-written';
 
@@ -27,6 +29,42 @@ function clipText(text: string, limit: number, suffix: string): string {
   if (end < 0) return '';
   const prefix = Buffer.from(text.slice(0, limit)).subarray(0, end);
   return new TextDecoder().decode(prefix, { stream: true }) + suffix;
+}
+
+function tokenPanel(progress: TokenBudgetProgress): TokenPanel {
+  const entries = Object.entries(progress.components);
+  const row = ([binding, amount]: (typeof entries)[number]) => ({
+    name: clipText(binding.replace(/^_(memory|reflection)$/, '$1'), 96, '…'),
+    total: amount.totalTokens,
+    round: progress.round?.components[binding]?.totalTokens ?? 0,
+  });
+  const visible =
+    entries.length > maxTokenRows ? maxTokenRows - 1 : maxTokenRows;
+  const rows = entries.slice(0, visible).map(row);
+  if (entries.length > visible) {
+    const rest = { name: 'Other', total: 0, round: 0 };
+    for (const [binding, amount] of entries.slice(visible)) {
+      rest.total += amount.totalTokens;
+      rest.round += progress.round?.components[binding]?.totalTokens ?? 0;
+    }
+    rows.push(rest);
+  }
+  const iteration = progress.round?.iteration;
+  return {
+    used: progress.totalTokens,
+    limit: progress.limit,
+    unreportedRequests: progress.unreportedRequests,
+    rows,
+    ...(iteration === undefined
+      ? {}
+      : {
+          roundLabel: clipText(
+            `${iteration.loopPath.replace(/^steps\//, '')} #${iteration.index + 1}`,
+            192,
+            '…',
+          ),
+        }),
+  };
 }
 
 export function startTerminalRenderer(
@@ -90,7 +128,7 @@ export class TerminalRenderer {
     );
   }
 
-  setTask(task?: RunningTask): void {
+  setTask(task?: RunningTask, progress?: TokenBudgetProgress): void {
     if (this.stopped || this.closing) return;
     const previous = this.pending.findIndex(({ message }) => 'task' in message);
     if (previous >= 0) this.remove(previous);
@@ -98,16 +136,18 @@ export class TerminalRenderer {
       this.enqueue({ task: null }, 0, false);
       return;
     }
-    const label = clipText(task.label, maxPendingBytes, '…');
+    const tokens = progress && tokenPanel(progress);
+    const panelBytes = tokens ? Buffer.byteLength(JSON.stringify(tokens)) : 0;
+    const limit = maxPendingBytes - panelBytes;
+    const label = clipText(task.label, limit, '…');
     const labelBytes = Buffer.byteLength(label);
-    const detail = clipText(
-      task.detail ?? '',
-      maxPendingBytes - labelBytes,
-      '…',
-    );
+    const detail = clipText(task.detail ?? '', limit - labelBytes, '…');
     this.enqueue(
-      { task: { label, detail, startedAt: task.startedAt } },
-      labelBytes + Buffer.byteLength(detail),
+      {
+        task: { label, detail, startedAt: task.startedAt },
+        ...(tokens && { tokens }),
+      },
+      labelBytes + Buffer.byteLength(detail) + panelBytes,
       false,
     );
   }
@@ -227,7 +267,7 @@ function serveTerminalRenderer(): void {
           const { createTaskSpinner } = await import('./task-runner.js');
           spinner = createTaskSpinner(stderr);
         }
-        spinner?.update(message.task ?? undefined);
+        spinner?.update(message.task ?? undefined, message.tokens);
       } else {
         const stream = process[message.stream];
         await writeAndWait(stream.write.bind(stream), message.text);

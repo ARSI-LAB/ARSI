@@ -43,7 +43,7 @@ export * from './models/measurement.js';
 export * from './models/file-tree.js';
 export { OperationRejectedError, AgentOutputError } from './runtime/errors.js';
 export { RuntimeContext } from './runtime/context.js';
-export type { BudgetScope } from './runtime/execution.js';
+export type { BudgetScope, PolicyIteration } from './runtime/execution.js';
 export type {
   ArtifactStore,
   FactStore,

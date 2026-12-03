@@ -98,7 +98,10 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
                 await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8')
               ).trim(),
             );
-            for (let i = 0; i < 51; i++) await context.charge('modelCalls', 1);
+            for (let i = 0; i < 51; i++) {
+              await context.charge('modelCalls', 1);
+              await context.recordModelTokens(10);
+            }
             return {
               edits: [
                 {
@@ -214,6 +217,11 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
     'usage.experiment',
   );
   assert.equal(budgets.modelCalls, 51);
+  assert.equal(budgets.totalTokens, 510);
+  const stages = object(object(budgets.tokenUsage).stages);
+  assert.deepEqual(stages['steps/observe_3/@step-completed/reflection'], {
+    _reflection: { totalTokens: 510, unreportedRequests: 0 },
+  });
 });
 test('real Proposer calls without Measurements expose linked versions, actual Agent requests, traces and candidate patches', async (t) => {
   const directory = await mkdtemp(

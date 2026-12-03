@@ -17,6 +17,7 @@ import { agentTaskMessage } from '../fixtures/agent-execution.js';
 
 interface Reply {
   contextTokens?: number;
+  omitTotalTokens?: boolean;
   status?: number;
   content?: string;
   read?: boolean;
@@ -59,7 +60,7 @@ function respond(response: ServerResponse, reply: Reply): void {
       chunk({}, reply.read || reply.tool ? 'tool_calls' : 'stop') +
       (reply.contextTokens === undefined
         ? ''
-        : `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [], usage: { prompt_tokens: reply.contextTokens, completion_tokens: 1, total_tokens: reply.contextTokens + 1 } })}\n\n`) +
+        : `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [], usage: { prompt_tokens: reply.contextTokens, completion_tokens: 1, ...(reply.omitTotalTokens ? {} : { total_tokens: reply.contextTokens + 1 }) } })}\n\n`) +
       'data: [DONE]\n\n',
   );
 }
@@ -68,9 +69,11 @@ async function modelFixture(
   replies: Reply[],
   settings: AgentPiConfig = {},
   chargeLimit = Infinity,
+  tokenLimit = Infinity,
 ) {
   const requests: JsonObject[] = [];
   const charges: number[] = [];
+  const tokenUsage: (number | undefined)[] = [];
   const controller = new AbortController();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const responseCloses: Promise<void>[] = [];
@@ -138,7 +141,15 @@ async function modelFixture(
       assert.equal(metric, 'modelCalls');
       chargeAttempts++;
       if (charges.length >= chargeLimit) throw new Error('Budget rejected 503');
+      const used = tokenUsage.reduce<number>(
+        (sum, amount) => sum + (amount ?? 0),
+        0,
+      );
+      if (used >= tokenLimit) throw new Error('Budget exceeded: totalTokens');
       charges.push(amount);
+    },
+    async recordModelTokens(amount) {
+      tokenUsage.push(amount);
     },
   });
   const registry = new Registry();
@@ -182,6 +193,7 @@ async function modelFixture(
         callContext(),
       ),
     charges,
+    tokenUsage,
     controller,
     services,
     disconnected: () => disconnected,
@@ -477,9 +489,23 @@ test('Pi rejects invalid settings at creation before resolving credentials or in
   }
 });
 
+test('Pi settles a response before admitting the next tool continuation', async (t) => {
+  const fixture = await modelFixture(
+    [{ read: true, contextTokens: 16, omitTotalTokens: true }],
+    {},
+    Infinity,
+    12,
+  );
+  t.after(() => fixture.close());
+  await assert.rejects(fixture.run(), /Budget exceeded: totalTokens/);
+  assert.equal(fixture.requests.length, 1);
+  assert.deepEqual(fixture.charges, [1]);
+  assert.deepEqual(fixture.tokenUsage, [17]);
+});
+
 test('Pi retries transient failures once per charged attempt', async () => {
   for (const status of [429, 503]) {
-    const f = await modelFixture([{ status }, {}], {
+    const f = await modelFixture([{ status }, { contextTokens: 2 }], {
       retries: 1,
       retryBaseDelayMs: 0,
     });
@@ -487,6 +513,7 @@ test('Pi retries transient failures once per charged attempt', async () => {
       assert.deepEqual(await f.run(), { ok: true });
       assert.equal(f.requests.length, 2);
       assert.deepEqual(f.charges, [1, 1]);
+      assert.deepEqual(f.tokenUsage, [undefined, 3]);
     } finally {
       await f.close();
     }
@@ -686,6 +713,7 @@ test('Pi compacts a completed conversation without an RSI correction call', asyn
     assert.deepEqual(await f.execute(join(f.directory, 'workspace')), result);
     assert.equal(f.requests.length, 3);
     assert.deepEqual(f.charges, [1, 1, 1]);
+    assert.deepEqual(f.tokenUsage, [undefined, 260001, undefined]);
     assert.match(
       JSON.stringify(f.requests[2]),
       /context summarization assistant/,
@@ -745,6 +773,33 @@ test('Pi cancellation interrupts a native child model request', async () => {
   } finally {
     await f.close();
   }
+});
+
+test('Pi does not delegate when the parent token settlement fails', async (t) => {
+  const fixture = await modelFixture([
+    {
+      contextTokens: 8,
+      tool: {
+        name: 'subagent',
+        arguments: '{"agent":"scout","task":"Inspect"}',
+      },
+    },
+    { content: '{"findings":"Observed"}' },
+    { content: '{"ok":true}' },
+  ]);
+  t.after(() => fixture.close());
+  fixture.services.recordModelTokens = async () => {
+    throw new Error('budget storage unavailable');
+  };
+  await mkdir(join(fixture.directory, 'workspace/roles'));
+  await writeFile(
+    join(fixture.directory, 'workspace/roles/scout.md'),
+    'Inspect evidence.',
+  );
+
+  await assert.rejects(fixture.run(), /budget storage unavailable/);
+  assert.equal(fixture.requests.length, 1);
+  assert.equal(fixture.chargeAttempts(), 1);
 });
 
 test('Pi records delegation and final responses for both runs', async () => {

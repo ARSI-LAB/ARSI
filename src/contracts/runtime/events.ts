@@ -4,6 +4,7 @@ import type { JsonObject } from '../json.js';
 import type { AgentObservation } from '../models/agent-record.js';
 import type { AgentInput } from '../plugin-types/agent.js';
 import type { RuntimeContext } from './context.js';
+import type { PolicyIteration } from './execution.js';
 import type { FactStore } from './services.js';
 
 /** Native Cordis publishing, including explicit dispatch `this` and filtering. */
@@ -100,6 +101,7 @@ export interface PolicyBoundaryCompletedEvent extends PolicyEventInfo {
     | 'step-completed'
     | 'policy-completed';
   readonly iteration?: number;
+  readonly iterations?: readonly PolicyIteration[];
   readonly stepId?: string;
   readonly stepPath?: string;
   readonly hasTopLevelLoop: boolean;

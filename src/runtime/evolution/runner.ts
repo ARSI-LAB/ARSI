@@ -44,6 +44,7 @@ export interface CycleOptions {
     input: JsonValue,
     key: string,
     scope: BudgetScope,
+    caller: RuntimeContext,
   ): Promise<JsonValue>;
 }
 export async function optionalFact(
@@ -246,7 +247,7 @@ export async function runEvolutionCycle(
         binding = '_' + kind;
       if (options.callId)
         await save('prepared', { callId: options.callId(binding, input, key) });
-      const output = await options.invoke(binding, input, key, scope);
+      const output = await options.invoke(binding, input, key, scope, context);
       assertScope();
       return output;
     },

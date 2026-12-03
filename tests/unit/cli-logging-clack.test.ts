@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import test, { type TestContext } from 'node:test';
 import { stripVTControlCharacters } from 'node:util';
-import { withContext } from '@logtape/logtape';
+import { getLogger, withContext } from '@logtape/logtape';
 import stringWidth from 'string-width';
 import {
   cliLogger,
@@ -21,7 +21,12 @@ import {
   parseShellLine,
   splitCommandLine,
 } from '../../src/entries/cli/ui/shell-parser.js';
-import { createTaskSpinner } from '../../src/entries/cli/ui/task-runner.js';
+import {
+  createTaskSpinner,
+  formatTokenPanel,
+  type TokenPanel,
+} from '../../src/entries/cli/ui/task-runner.js';
+import type { TokenBudgetProgress } from '../../src/shared/task-progress.js';
 import { TerminalRenderer } from '../../src/entries/cli/ui/terminal-renderer.js';
 import { reportTaskProgress } from '../../src/shared/task-progress.js';
 
@@ -193,7 +198,7 @@ test('Ora follows live calls and prints Cargo records during foreground work', a
   const restore = logging.takeTerminal(
     (record, mode) =>
       terminal.write(formatTerminalLine(record, mode, terminal)),
-    spinner.update,
+    (task) => spinner.update(task),
   );
   const activeTask = { id: 'test', label: 'evaluator (baseline)' };
   try {
@@ -241,7 +246,9 @@ test('Ora follows live calls and prints Cargo records during foreground work', a
   assert.doesNotMatch(plain, /Opening runtime|Executing/);
 });
 
-type DisplayMessage = { text: string } | { task: RunningTask | null };
+type DisplayMessage =
+  | { text: string }
+  | { task: RunningTask | null; tokens?: TokenPanel };
 
 function rendererChannel(t: TestContext) {
   const child = new ChildProcess();
@@ -294,6 +301,107 @@ test('renderer sends one batch until the terminal ACK, coalesces tasks, and keep
     text: 'keep this summary',
   });
   assert.ok(pending.every((message) => 'text' in message));
+});
+
+test('renderer coalesces token snapshots and fits the table to terminal width', async (t) => {
+  const { child, batches, acknowledge } = rendererChannel(t);
+  const renderer = new TerminalRenderer(child);
+  renderer.write('stderr', 'in flight');
+  const task = { label: 'Proposing', startedAt: 0 };
+  const progress = (totalTokens: number): TokenBudgetProgress => {
+    const components = { proposer: { totalTokens, unreportedRequests: 0 } };
+    return {
+      totalTokens,
+      limit: 20,
+      unreportedRequests: 0,
+      components,
+      round: { components, iteration: { loopPath: 'steps/search', index: 1 } },
+    };
+  };
+  renderer.setTask(task, progress(8));
+  renderer.setTask(task, progress(12));
+  assert.equal(batches.length, 1);
+  acknowledge();
+  assert.equal(batches[1]?.length, 1);
+  const message = batches[1]?.[0];
+  assert.ok(message && 'task' in message && message.tokens);
+  const table = formatTokenPanel(message.tokens, 58, 12);
+  assert.match(table, /Tokens 12 \/ 20/);
+  assert.match(table, /Policy search #2/);
+  assert.match(table, /proposer +12 +12/);
+  assert.ok(table.split('\n').every((line) => stringWidth(line) <= 58));
+  const narrow = formatTokenPanel(message.tokens, 25, 12);
+  assert.match(narrow, /^Tokens 12 \/ 20/);
+  assert.ok(!narrow.includes('\n') && stringWidth(narrow) <= 25);
+  const finished = renderer.finish();
+  acknowledge();
+  await finished;
+});
+
+test('short token tables group hidden components into Other', () => {
+  const panel: TokenPanel = {
+    used: 21,
+    roundLabel: 'search #1',
+    unreportedRequests: 0,
+    rows: [
+      { name: 'proposer', round: 2, total: 5 },
+      { name: 'reviewer', round: 3, total: 7 },
+      { name: 'Other', round: 4, total: 9 },
+    ],
+  };
+  const short = formatTokenPanel(panel, 58, 6).split('\n');
+  assert.equal(short.length, 6);
+  assert.match(short[3]!, /^proposer +2 +5$/);
+  assert.match(short[4]!, /^Other +7 +16$/);
+  assert.match(short[5]!, /^Total +9 +21$/);
+  const shortest = formatTokenPanel(panel, 58, 5).split('\n');
+  assert.equal(shortest.length, 5);
+  assert.match(shortest[3]!, /^Other +9 +21$/);
+});
+
+test('Token progress is ephemeral and round summaries go only to the file', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'arsi-token-log-'));
+  const logFile = join(directory, 'experiment.log');
+  const terminal: string[] = [];
+  const updates: (number | undefined)[] = [];
+  const logging = configureCliLogging(true);
+  t.after(() => logging.dispose());
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const restore = logging.takeTerminal(
+    (record, mode) => terminal.push(formatTerminalLine(record, mode)),
+    (_task, tokens) => updates.push(tokens?.totalTokens),
+  );
+  t.after(restore);
+  const managerLogger = getLogger(['arsi', 'runtime', 'manager']);
+  await logging.run(
+    { logFile },
+    async () => {
+      managerLogger.debug('Token budget progress', {
+        progressOnly: true,
+        tokenProgress: {
+          totalTokens: 12,
+          limit: 20,
+          unreportedRequests: 0,
+          components: { proposer: { totalTokens: 12, unreportedRequests: 0 } },
+        },
+      });
+      managerLogger.info('Tokens · steps/search/iteration-0 · totalTokens=12', {
+        fileOnly: true,
+      });
+      managerLogger.info('totalTokens=12 tokenBudget=20 tokensRemaining=8', {
+        stage: 'Usage',
+        tokenComponents: 'proposer=12',
+      });
+    },
+    { command: 'run', experimentId: 'tokens' },
+  );
+  assert.deepEqual(updates, [12, undefined]);
+  const file = await readFile(logFile, 'utf8');
+  assert.match(file, /Tokens · steps\/search\/iteration-0 · totalTokens=12/);
+  assert.match(file, /tokensRemaining=8 · component tokens · proposer=12/);
+  assert.doesNotMatch(file, /Token budget progress/);
+  assert.match(terminal.join(''), /totalTokens=12 tokenBudget=20/);
+  assert.doesNotMatch(terminal.join(''), /iteration-0|component tokens/);
 });
 
 test('renderer caps UTF-8 backlog and clips only the terminal copy of oversized text', async (t) => {

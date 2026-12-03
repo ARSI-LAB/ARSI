@@ -1,12 +1,7 @@
 import ora from 'ora';
 import stringWidth from 'string-width';
 import { formatDuration } from '../../../shared/call-log.js';
-import {
-  formatCargoLine,
-  formatLogLine,
-  type CliLogging,
-  type RunningTask,
-} from '../logging/index.js';
+import type { RunningTask } from '../logging/index.js';
 
 const segmenter = new Intl.Segmenter();
 
@@ -24,15 +19,18 @@ function fitLine(text: string, width: number): string {
   return `${result.trimEnd()}…`;
 }
 
-export async function runWithSpinner<T>(
-  logging: CliLogging,
-  execute: () => Promise<T>,
+export interface TaskSpinner {
+  update(task?: RunningTask): void;
+  dispose(): void;
+}
+
+export function createTaskSpinner(
   stream: NodeJS.WritableStream &
     Pick<
       NodeJS.WriteStream,
       'isTTY' | 'columns' | 'cursorTo' | 'clearLine' | 'moveCursor'
-    > = process.stderr,
-): Promise<T> {
+    >,
+): TaskSpinner {
   let task: RunningTask | undefined;
   // Reserve the spinner glyph, its space and the last terminal column.
   const available = (): number => Math.max(0, (stream.columns || 80) - 3);
@@ -57,16 +55,8 @@ export async function runWithSpinner<T>(
     spinner.text = fitLine(`Running ${task.label}${detail}`, width - timer - 1);
   };
   stream.on('resize', refreshText);
-  const restore = logging.takeTerminal(
-    (record, mode) => {
-      // Ora redraws below writes to its stream while it is spinning.
-      stream.write(
-        mode === 'spring'
-          ? formatLogLine(record, true)
-          : formatCargoLine(record, stream),
-      );
-    },
-    (next) => {
+  return {
+    update(next) {
       if (next === task) return;
       task = next;
       if (task && spinner.isEnabled) {
@@ -74,12 +64,9 @@ export async function runWithSpinner<T>(
         if (!spinner.isSpinning) spinner.start();
       } else if (spinner.isSpinning) spinner.stop();
     },
-  );
-  try {
-    return await execute();
-  } finally {
-    stream.off('resize', refreshText);
-    if (spinner.isSpinning) spinner.stop();
-    restore();
-  }
+    dispose() {
+      stream.off('resize', refreshText);
+      if (spinner.isSpinning) spinner.stop();
+    },
+  };
 }

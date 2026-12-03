@@ -1,4 +1,4 @@
-import type { JsonValue } from '../contracts/index.js';
+import type { JsonObject, JsonValue } from '../contracts/index.js';
 import type { MetricSelectorOutput } from '../contracts/plugin-types/selector-metrics.js';
 
 export function formatDuration(milliseconds: number): string {
@@ -18,6 +18,25 @@ export function callLabel(
     return step || (typeof action === 'string' ? action : binding);
   }
   return step && step !== binding ? `${binding} (${step})` : binding;
+}
+
+export function scalarMetric(
+  metrics: JsonValue | undefined,
+  name: string,
+): number | undefined {
+  const record = (value?: JsonValue): JsonObject | undefined =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? value
+      : undefined;
+  const entry = record(record(metrics)?.[name]);
+  const value = record(entry?.value);
+  if (
+    entry?.status === 'available' &&
+    value?.kind === 'scalar' &&
+    typeof value.value === 'number' &&
+    Number.isFinite(value.value)
+  )
+    return value.value;
 }
 
 export type SelectionLogDetails = Pick<

@@ -327,13 +327,35 @@ export function logLineParts(record: LogRecord): {
   };
 }
 
-export function formatLogLine(record: LogRecord, color = false): string {
-  const { timestamp, level, context, category, message, stack } =
-    logLineParts(record);
-  const severity = color
-    ? styleText(logLevelColors[record.level], level, { stream: process.stderr })
-    : level;
-  return `${timestamp} ${severity} ${process.pid} --- [${context}] ${category} : ${message}${stack ? `\n${stack}` : ''}\n`;
+function renderLogLine(parts: ReturnType<typeof logLineParts>): string {
+  const { timestamp, level, context, category, message, stack } = parts;
+  return `${timestamp} ${level} ${process.pid} --- [${context}] ${category} : ${message}${stack ? `\n${stack}` : ''}\n`;
+}
+
+export function formatLogLine(
+  record: LogRecord,
+  color = false,
+  stream: NodeJS.WritableStream = process.stderr,
+): string {
+  const parts = logLineParts(record);
+  if (color)
+    parts.level = styleText(logLevelColors[record.level], parts.level, {
+      stream,
+    });
+  return renderLogLine(parts);
+}
+
+function formatFileLogLine(record: LogRecord): string {
+  const parts = logLineParts(record);
+  const { stage, meanReward, selection } = record.properties;
+  if (stage === 'Completed') {
+    const decision = selectionLogDetails(selection);
+    if (decision)
+      parts.message += ` · ${singleLine(formatSelection(decision))}`;
+    else if (typeof meanReward === 'number' && Number.isFinite(meanReward))
+      parts.message += ` · meanReward=${meanReward.toFixed(4)}`;
+  }
+  return renderLogLine(parts);
 }
 
 const stageColors = new Map<
@@ -454,16 +476,17 @@ export function formatCargoLine(
   return `${message ? prefix : prefix.trimEnd()}${childStage}${message.replaceAll('\n', '\n' + ' '.repeat(depth ? prefix.length : 11))}\n`;
 }
 
-function writeTerminal(
+export function formatTerminalLine(
   record: LogRecord,
   mode: TerminalMode,
-  write: (text: string) => void,
-): void {
-  if (mode === 'spring') write(formatLogLine(record, true));
-  else if (mode === 'plain') {
+  stream: NodeJS.WritableStream = process.stderr,
+): string {
+  if (mode === 'spring') return formatLogLine(record, true, stream);
+  if (mode === 'plain') {
     const prefix = record.properties.stage === 'Log' ? 'Log ' : '';
-    write(`${prefix}${terminalMessage(record, ': ')}\n`);
-  } else write(formatCargoLine(record));
+    return `${prefix}${terminalMessage(record, ': ')}\n`;
+  }
+  return formatCargoLine(record, stream);
 }
 
 /** Command errors are user-facing diagnostics even when logging is off. */
@@ -581,7 +604,10 @@ function writeFileLog(scope: Invocation, record: LogRecord): void {
     record = unique;
   }
   try {
-    writeSync(file.descriptor, formatLogLine(withExperiment(record, scope)));
+    writeSync(
+      file.descriptor,
+      formatFileLogLine(withExperiment(record, scope)),
+    );
     file.hasRecords = true;
   } catch (error) {
     scope.file = undefined;
@@ -741,7 +767,7 @@ export function configureCliLogging(
   let taskSink: ((task?: RunningTask) => void) | undefined;
   const show = (record: LogRecord, mode: TerminalMode): void => {
     if (terminalSink) terminalSink(record, mode);
-    else writeTerminal(record, mode, write);
+    else write(formatTerminalLine(record, mode));
   };
   configureSync({
     contextLocalStorage: new AsyncLocalStorage(),

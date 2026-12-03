@@ -361,6 +361,144 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   );
   assert.match(saved, new RegExp(candidateRef));
   assert.doesNotMatch(saved, /Reused| : Summary|score=0\.0000/);
+  assert.match(
+    saved,
+    /Completed selector \(select\) [^\n]*accepted · score 0\.0000 → 0\.7500 \(\+0\.7500\)/,
+  );
+});
+
+test('committed calls log only their own available mean reward to the file', async (t) => {
+  const cases = ['zero', 'missing', 'unavailable', 'forwarded', 'read_error'];
+  let index = 0;
+  let zeroRef = '';
+  let readErrorRef = '';
+  let candidateRef = '';
+  const fixture = await managerFixture(
+    async (context) => {
+      const step = cases[index++];
+      if (step === 'forwarded') return { measurementRef: zeroRef };
+      candidateRef = string((await context.facts.list('candidates'))[0]?.ref);
+      const measurement = await measurementFixture(context);
+      measurement.candidateRef = candidateRef;
+      const metrics = object(measurement.metrics);
+      const score = object(metrics.score);
+      if (step === 'unavailable')
+        metrics.meanReward = {
+          definitionRef: score.definitionRef!,
+          status: 'unavailable',
+          value: null,
+          reason: 'No reward reported',
+          source: null,
+        };
+      else if (step !== 'missing')
+        metrics.meanReward = {
+          ...score,
+          value: { kind: 'scalar', value: step === 'zero' ? 0 : 0.8796 },
+        };
+      const measurementRef = await context.recordMeasurement(measurement);
+      if (step === 'zero') zeroRef = measurementRef;
+      if (step === 'read_error') readErrorRef = measurementRef;
+      return { measurementRef };
+    },
+    {
+      plugins: [
+        {
+          id: 'test.selector',
+          contract: metricSelectorContract,
+          configSchema: { type: 'object' },
+          async create() {
+            return {
+              async execute() {
+                return {
+                  accepted: false,
+                  candidateFeasible: true,
+                  selectedCandidateRef: candidateRef,
+                  reason: 'Worse',
+                  decisionRef: 'decision-fixture',
+                  measurementRef: zeroRef,
+                  metric: 'meanReward',
+                  incumbentValue: 0,
+                  candidateValue: -0.0607,
+                  selectedValue: 0,
+                };
+              },
+              async dispose() {},
+            };
+          },
+        },
+      ],
+      bindings: { selector: { plugin: 'test.selector', config: {} } },
+      policy: {
+        steps: [
+          ...cases.map((id) => ({
+            id,
+            type: 'invoke',
+            use: 'driver',
+            with: {},
+          })),
+          {
+            id: 'select',
+            type: 'invoke',
+            use: 'selector',
+            with: {
+              incumbentMeasurementRef:
+                '${{ steps.zero.output.measurementRef }}',
+              candidateMeasurementRef:
+                '${{ steps.read_error.output.measurementRef }}',
+            },
+          },
+        ],
+        output: {},
+      },
+    },
+  );
+  t.after(() => fixture.dispose());
+  const facts = fixture.manager.facts;
+  const read = facts.read.bind(facts);
+  let readsOfZero = 0;
+  let readFailures = 0;
+  t.mock.method(facts, 'read', async (kind: string, ref: string) => {
+    if (kind === 'measurements' && ref === zeroRef) readsOfZero++;
+    if (kind === 'measurements' && ref === readErrorRef) {
+      readFailures++;
+      throw new Error('Cannot read committed measurement');
+    }
+    return read(kind, ref);
+  });
+  const terminal: string[] = [];
+  const logging = configureCliLogging(true, (text) => terminal.push(text));
+  t.after(() => logging.dispose());
+  const workspace = fixture.manager.rootDirectory;
+  const result = await fixtureCommand(fixture, logging)(
+    'run',
+    join(workspace, 'recipe.yaml'),
+    '--id',
+    'completion-scores',
+    '--log-level',
+    'debug',
+  );
+  assert.equal(result.exitCode, 0, terminal.join(''));
+  assert.equal(readFailures, 1);
+  assert.equal(readsOfZero, 2);
+  const saved = await readFile(
+    join(workspace, '.rsi', 'logs', 'completion-scores.log'),
+    'utf8',
+  );
+  assert.match(saved, /Completed driver \(zero\) .* · meanReward=0\.0000$/m);
+  for (const name of cases.slice(1)) {
+    const row = saved
+      .split('\n')
+      .find((line) => line.includes('Completed driver (' + name + ')'));
+    assert.ok(row);
+    assert.doesNotMatch(row, /meanReward/);
+  }
+  assert.match(
+    saved,
+    /Completed selector \(select\) .* · rejected · meanReward 0\.0000 → -0\.0607 \(-0\.0607\) · kept 0\.0000$/m,
+  );
+  assert.equal(saved.match(/meanReward[= ]/g)?.length, 2);
+  assert.match(terminal.join(''), /Completed selector \(select\)/);
+  assert.doesNotMatch(terminal.join(''), /meanReward[= ]/);
 });
 
 test('run failures log the original stack once and turn repeated causes into a single summary', async (t) => {

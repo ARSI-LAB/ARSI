@@ -4,6 +4,7 @@ import { mkdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { getLogger } from '@logtape/logtape';
 import { agentContract } from '../../contracts/index.js';
+import { artifactSelectorContract } from '../../contracts/plugin-types/selector-artifacts.js';
 import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
 import { assertOwnedAgentProject } from '../../shared/agent-project.js';
 import { pinnedMemory } from '../evolution/memory-delivery.js';
@@ -26,6 +27,7 @@ import { errorText } from '../../shared/errors.js';
 import {
   callLabel,
   formatDuration,
+  scalarMetric,
   selectionLogDetails,
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
@@ -545,6 +547,21 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             : typeof measurementRef === 'string'
               ? ` · measurement ${measurementRef}`
               : '';
+        const contractId = definition.contract.id;
+        let meanReward: number | undefined;
+        if (
+          typeof measurementRef === 'string' &&
+          contractId !== metricSelectorContract.id &&
+          contractId !== artifactSelectorContract.id
+        ) {
+          try {
+            const measurement = await ctx.readMeasurement(measurementRef);
+            if (measurement.callId === callId)
+              meanReward = scalarMetric(measurement.metrics, 'meanReward');
+          } catch {
+            // A completion score is optional once the call has committed.
+          }
+        }
         logger.info('{label} {duration}{reference}', {
           ...completion,
           stage: 'Completed',
@@ -552,7 +569,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           measurementRef,
           reference,
           applicationAction,
-          ...(definition.contract.id === metricSelectorContract.id
+          ...(meanReward === undefined ? {} : { meanReward }),
+          ...(contractId === metricSelectorContract.id
             ? { selection: selectionLogDetails(output) }
             : {}),
         });

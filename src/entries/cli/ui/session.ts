@@ -1,46 +1,117 @@
 import { readFileSync } from 'node:fs';
 import { findPackageJSON } from 'node:module';
 import type { CommandContext, CommandOptions } from '../commands.js';
-import { configureCliLogging } from '../logging/index.js';
+import { configureCliLogging, formatTerminalLine } from '../logging/index.js';
+import {
+  startTerminalRenderer,
+  type TerminalRenderer,
+} from './terminal-renderer.js';
 
-export interface CliSession extends Pick<CommandContext, 'openShell'> {
-  dispatch: NonNullable<CommandContext['dispatch']>;
+export type CommandOutput = Required<
+  Pick<CommandContext, 'dispatch' | 'writeOut' | 'writeErr'>
+> &
+  Pick<CommandContext, 'openShell'>;
+
+export interface CliSession {
+  withOutput<T>(execute: (output: CommandOutput) => Promise<T>): Promise<T>;
+  killRenderer(): void;
   dispose(): void;
 }
+
+const summaryStages = new Set([
+  'Cancelled',
+  'Finished',
+  'Usage',
+  'Summary',
+  'Log',
+]);
 
 export function createCliSession(
   signal: AbortSignal,
   run: (argv: string[], options: CommandOptions) => Promise<number>,
 ): CliSession {
+  const tty = {
+    stdout: Boolean(process.stdout.isTTY),
+    stderr: Boolean(process.stderr.isTTY),
+  };
   const ci = process.env.CI?.toLowerCase();
   const interactive =
-    Boolean(
-      process.stdin.isTTY && process.stdout.isTTY && process.stderr.isTTY,
-    ) &&
+    Boolean(process.stdin.isTTY && tty.stdout && tty.stderr) &&
     (!ci || ci === '0' || ci === 'false');
-  const logging = configureCliLogging(interactive);
-  const session: CliSession = {
-    async dispatch(command, options, action, experimentId) {
-      const execute = () =>
-        logging.run(options, action, { command, experimentId });
-      if (!interactive || options.quiet) return execute();
-      const { runWithSpinner } = await import('./task-runner.js');
-      return runWithSpinner(logging, execute);
+  const logging = configureCliLogging(
+    interactive,
+    tty.stderr ? () => {} : undefined,
+  );
+  let activeRenderer: TerminalRenderer | undefined;
+
+  async function openShell(options: CommandOptions): Promise<number> {
+    const { runInteractive } = await import('./interactive.js');
+    return runInteractive({
+      options,
+      signal,
+      version: cliVersion(),
+      workspace: process.cwd(),
+      run,
+    });
+  }
+
+  return {
+    async withOutput(execute) {
+      let renderer: TerminalRenderer | null | undefined;
+      let showTasks = false;
+      const getRenderer = (): TerminalRenderer | null => {
+        if (renderer === undefined) {
+          renderer = startTerminalRenderer(tty) ?? null;
+          activeRenderer = renderer ?? undefined;
+        }
+        return renderer;
+      };
+      const write = (stream: 'stdout' | 'stderr', text: string): void => {
+        if (tty[stream]) getRenderer()?.write(stream, text, true);
+        else process[stream].write(text);
+      };
+      const restore = tty.stderr
+        ? logging.takeTerminal(
+            (record, mode) => {
+              const { stage } = record.properties;
+              const important =
+                record.level === 'error' ||
+                record.level === 'fatal' ||
+                (typeof stage === 'string' && summaryStages.has(stage));
+              getRenderer()?.write(
+                'stderr',
+                formatTerminalLine(record, mode),
+                important,
+              );
+            },
+            (task) => {
+              if (showTasks && (task || renderer)) getRenderer()?.setTask(task);
+            },
+          )
+        : undefined;
+
+      try {
+        return await execute({
+          dispatch(command, options, action, experimentId) {
+            showTasks = interactive && !options.quiet;
+            return logging.run(options, action, { command, experimentId });
+          },
+          writeOut: (text) => write('stdout', text),
+          writeErr: (text) => write('stderr', text),
+          openShell: interactive ? openShell : undefined,
+        });
+      } finally {
+        try {
+          await renderer?.finish();
+        } finally {
+          if (activeRenderer === renderer) activeRenderer = undefined;
+          restore?.();
+        }
+      }
     },
+    killRenderer: () => activeRenderer?.kill(),
     dispose: () => logging.dispose(),
   };
-  if (interactive)
-    session.openShell = async (options) => {
-      const { runInteractive } = await import('./interactive.js');
-      return runInteractive({
-        options,
-        signal,
-        version: cliVersion(),
-        workspace: process.cwd(),
-        run,
-      });
-    };
-  return session;
 }
 
 function cliVersion(): string {

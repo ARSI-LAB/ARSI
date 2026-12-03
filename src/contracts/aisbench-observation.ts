@@ -13,6 +13,7 @@ export interface RequestTiming {
 export type AisbenchSection = 'summary' | 'requests' | 'engine';
 export interface AisbenchObservation {
   source?: 'archive' | 'local';
+  hasEngine?: boolean;
   measurementRef: string;
   workload: string;
   report: string;

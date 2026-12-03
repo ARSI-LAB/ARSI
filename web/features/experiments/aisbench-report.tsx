@@ -353,13 +353,17 @@ function RequestOutcomes({
 
 const sections = ['Overview', 'Distributions', 'Requests', 'Engine'] as const;
 function ReportDetail({
-  report: overview,
+  reports,
   path,
 }: {
   path: string;
-  report: AisbenchObservation;
+  reports: AisbenchObservation[];
 }): React.JSX.Element {
-  const [section, setSection] = useState<(typeof sections)[number]>('Overview');
+  const [dataset, setDataset] = useState('');
+  const overview = reports.find((r) => r.reportId === dataset) ?? reports[0]!;
+  const [requestedSection, setSection] =
+    useState<(typeof sections)[number]>('Overview');
+  const section = overview.report ? requestedSection : 'Engine';
   const detailSection = section === 'Requests' || section === 'Engine';
   const query = useObservation(
     detailSection
@@ -368,42 +372,73 @@ function ReportDetail({
           new URLSearchParams({
             section: section.toLowerCase(),
             workload: overview.workload,
-            report: overview.reportId ?? '',
+            ...(section === 'Requests' ? { report: overview.reportId! } : {}),
           }).toString()
       : null,
     parseAisbench,
     null,
   );
   const detail = query.data?.[0];
-  const r = detailSection && detail ? detail : overview;
+  const active = detailSection ? detail : overview;
+  const r = active ?? overview;
   return (
     <section className="native-report">
       <header>
         <div>
           <h3>AISBench performance</h3>
           <p>
-            {overview.report.split('/').at(-1)} · Concurrency target{' '}
-            {r.workload.slice(1)}
+            {section !== 'Engine' &&
+              overview.report &&
+              overview.report.split('/').at(-1) + ' · '}
+            Concurrency target {overview.workload.slice(1)}
           </p>
         </div>
-        {overview.source === 'local' && (
+        {active?.source === 'archive' && (
+          <p className="muted">
+            Archived performance evidence · verified against the recorded
+            artifact.
+          </p>
+        )}
+        {active?.source === 'local' && (
           <p className="muted">
             Local SDK copy · matched to the saved attempt and checked against
-            the local manifest. No archived report checksum is available.
+            the local manifest.
           </p>
         )}
       </header>
-      <div className="native-sections" role="group" aria-label="Report section">
-        {sections.map((name) => (
-          <button
-            type="button"
-            aria-pressed={section === name}
-            key={name}
-            onClick={() => setSection(name)}
+      {!overview.report && (
+        <p className="muted">
+          No dataset report was collected for this workload.
+        </p>
+      )}
+      {reports.length > 1 && section !== 'Engine' && (
+        <label>
+          Dataset{' '}
+          <select
+            value={overview.reportId}
+            onChange={(e) => setDataset(e.target.value)}
           >
-            {name}
-          </button>
-        ))}
+            {reports.map((r) => (
+              <option key={r.reportId} value={r.reportId}>
+                {r.report}
+              </option>
+            ))}
+          </select>
+        </label>
+      )}
+      <div className="native-sections" role="group" aria-label="Report section">
+        {sections
+          .filter((name) => overview.report || name === 'Engine')
+          .map((name) => (
+            <button
+              type="button"
+              aria-pressed={section === name}
+              key={name}
+              onClick={() => setSection(name)}
+            >
+              {name}
+            </button>
+          ))}
       </div>
       {section === 'Overview' && <RunOverview report={r} />}
       {section === 'Distributions' && (
@@ -431,7 +466,7 @@ function ReportDetail({
           <RequestOutcomes data={r.requests} />
         </>
       )}
-      {section === 'Engine' && detail?.report && (
+      {section === 'Engine' && detail?.source && (
         <>
           <h4>Engine load during the benchmark</h4>
           {r.engineStatus && (
@@ -447,7 +482,7 @@ function ReportDetail({
           <DataGrid label="Engine window" data={r.engine} />
         </>
       )}
-      {r.notes.length > 0 && (
+      {active && active.notes.length > 0 && (
         <details>
           <summary>Unavailable evidence ({r.notes.length})</summary>
           {r.notes.map((note) => (
@@ -476,6 +511,12 @@ export function MeasurementReport({
   const enabled = measurement.profileSchemaId === 'measurement.aisbench/v1';
   const query = useObservation(enabled ? path : null, parseAisbench, null);
   const reports = query.data ?? [];
+  const workloads = new Map<string, AisbenchObservation[]>();
+  for (const r of reports) {
+    const group = workloads.get(r.workload);
+    if (group) group.push(r);
+    else workloads.set(r.workload, [r]);
+  }
   const unique = reports.length === 1 ? reports[0] : undefined;
   const remaining = [];
   const nativeOnly = [];
@@ -492,17 +533,13 @@ export function MeasurementReport({
           The native AISBench report is unavailable for this measurement.
         </p>
       )}
-      {reports.map((r) =>
-        !r.report ? (
-          <p role="status" key={r.workload}>
-            {r.notes.join(' ')}
-          </p>
+      {[...workloads].map(([workload, group]) =>
+        group.some((r) => r.report || r.hasEngine) ? (
+          <ReportDetail path={path} key={workload} reports={group} />
         ) : (
-          <ReportDetail
-            path={path}
-            key={JSON.stringify([r.measurementRef, r.workload, r.report])}
-            report={r}
-          />
+          <p role="status" key={workload}>
+            {group.flatMap((r) => r.notes).join(' ')}
+          </p>
         ),
       )}
       {measurement.status !== 'succeeded' ? (

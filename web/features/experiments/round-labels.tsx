@@ -13,6 +13,7 @@ import {
   parseMetricRecords,
 } from '../../api/observation-client';
 import {
+  cachedObservation,
   useAllObservations,
   useObservation,
   type QueryState,
@@ -120,6 +121,38 @@ export function RoundLabels({
     >
       <LabelContext.Provider value={labels}>{children}</LabelContext.Provider>
     </RecordsContext.Provider>
+  );
+}
+// Reuse friendly names when drilling down from a loaded list. A cold bookmark
+// can render from its own measurement without fetching the experiment's collections.
+export function cachedMeasurementLabels(
+  id: string,
+  ref: string,
+): ReturnType<typeof buildRoundLabels> | undefined {
+  const path = '/' + encodeURIComponent(id);
+  const measurements = cachedObservation(
+    'all:' + path + '/measurements',
+    parseMeasurements,
+  );
+  if (!measurements?.items.some((m) => m.ref === ref)) return undefined;
+  const candidates = cachedObservation(
+    'all:' + path + '/candidates',
+    parseCandidates,
+  );
+  const calls = cachedObservation('all:' + path + '/calls', parseCalls);
+  if (!calls || !candidates) return undefined;
+  const details =
+    cachedObservation('completed:' + path + '/details', parseDetails) ??
+    cachedObservation(path + '/details', parseDetails);
+  return buildRoundLabels(
+    candidates.items,
+    calls.items,
+    measurements.items,
+    cachedObservation(
+      'all:' + path + '/metric-observations',
+      parseMetricRecords,
+    )?.items,
+    comparisonPolicy(details?.configuration),
   );
 }
 export function useRoundLabels(): ReturnType<typeof buildRoundLabels> {

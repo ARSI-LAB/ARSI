@@ -26,6 +26,21 @@ export function roundLabel(path: string | null | undefined): string | null {
         : ' / ',
     );
 }
+export function evaluationPathLabel(path: string): string | null {
+  const round = roundLabel(path);
+  const stage = /(?:^|\/)train(?:\/|$)/.test(path)
+    ? 'Training'
+    : /(?:^|\/)validate(?:\/|$)/.test(path)
+      ? 'Validation'
+      : /(?:^|\/)(?:test|final_test)(?:\/|$)/.test(path)
+        ? 'Final test'
+        : null;
+  return round
+    ? `${round} · ${stage ?? 'Evaluation'}`
+    : /(?:^|\/)baseline(?:\/|$)/.test(path)
+      ? 'Baseline evaluation'
+      : stage;
+}
 export interface HarnessStage {
   round: string;
   variant: 'Base' | 'Invariant' | 'Domain' | 'Composed';
@@ -97,19 +112,7 @@ export function buildRoundLabels(
         evaluations.set(measurement.ref, `${phase.round} · ${phase.variant}`);
         break;
       }
-      const round = roundLabel(path);
-      const stage = /(?:^|\/)train(?:\/|$)/.test(path)
-        ? 'Training'
-        : /(?:^|\/)validate(?:\/|$)/.test(path)
-          ? 'Validation'
-          : /(?:^|\/)(?:test|final_test)(?:\/|$)/.test(path)
-            ? 'Final test'
-            : null;
-      const label = round
-        ? `${round} · ${stage ?? 'Evaluation'}`
-        : /(?:^|\/)baseline(?:\/|$)/.test(path)
-          ? 'Baseline evaluation'
-          : stage;
+      const label = evaluationPathLabel(path);
       if (label) {
         evaluations.set(measurement.ref, label);
         break;
@@ -172,7 +175,8 @@ export function buildRoundLabels(
       const label = evaluations.get(ref);
       if (
         label?.endsWith('Validation') ||
-        (label === 'Baseline evaluation' && policyRef === 'policy.wikiskill')
+        (label === 'Baseline evaluation' &&
+          (policyRef === 'policy.wikiskill' || policyRef === 'policy.gym-rsi'))
       )
         return 'Validation set';
       if (label?.endsWith('Training')) return 'Optimization set';

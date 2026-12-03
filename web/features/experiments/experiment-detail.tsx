@@ -16,6 +16,7 @@ import { Results } from './results';
 import { Evolution } from './evolution';
 import { Calls } from './calls';
 import { Candidates } from './candidates';
+import { MeasurementDetail } from './measurement-detail';
 import { Measurements } from './measurements';
 import { Overview } from './overview';
 import { useObservation } from './use-observation';
@@ -101,6 +102,13 @@ export function Experiment({
         <Suspense fallback={<p role="status">Loading Policy structure…</p>}>
           <PolicyStructure id={id} />
         </Suspense>
+      ) : view === 'measurements' && measurement ? (
+        <MeasurementDetail
+          key={id + ':' + measurement}
+          id={id}
+          reference={measurement}
+          candidate={candidate}
+        />
       ) : result.data && view === 'evolution' ? (
         <Evolution id={id} finished={!!result.data.finishedAt} />
       ) : result.data && view === 'recipe' ? (
@@ -147,7 +155,6 @@ export function Experiment({
                   id={id}
                   candidate={candidate}
                   policyRef={result.data.policyRef}
-                  measurement={measurement}
                 />
               </>
             )}

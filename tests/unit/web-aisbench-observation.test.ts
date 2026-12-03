@@ -125,6 +125,45 @@ test('native observations use the measurement’s own run, preserve zero and exp
     parseAisbench(
       await query.aisbench('mine', 'm', name, 'c2', detail.reportId),
     )![0]!;
+  const brokenRetry = join(
+    root,
+    'experiments/mine/calls/call/attempts/broken/sdk/saved/c2',
+  );
+  await mkdir(brokenRetry, { recursive: true });
+  await writeFile(join(brokenRetry, 'measurement.json'), '{');
+  const recoveredSibling = (await query.aisbench('mine', 'm'))![0]!;
+  assert.deepEqual(recoveredSibling.totals, detail.totals);
+  assert.match(
+    recoveredSibling.notes.join(' '),
+    /Skipped unreadable SDK point identities: 1/,
+  );
+  await writeFile(
+    join(brokenRetry, 'measurement.json'),
+    JSON.stringify({ key, record }),
+  );
+  assert.match(
+    (await query.aisbench('mine', 'm'))![0]!.notes.join(' '),
+    /No unique local copy/,
+  );
+  await rm(brokenRetry, { recursive: true });
+  await writeFile(
+    join(dir, 'files.json'),
+    JSON.stringify({
+      files: files.filter((f) => f.path.startsWith('performance/engine-')),
+    }),
+  );
+  const onlyEngine = (await query.aisbench('mine', 'm'))![0]!;
+  assert.equal(onlyEngine.hasEngine, true);
+  assert.match(onlyEngine.notes.join(' '), /No dataset report/);
+  const independentEngine = (await query.aisbench(
+    'mine',
+    'm',
+    'engine',
+    'c2',
+  ))!;
+  assert.equal(independentEngine.length, 1);
+  assert.deepEqual(independentEngine[0]!.samples.rows, [['0', '0']]);
+  await writeFile(join(dir, 'files.json'), JSON.stringify({ files }));
   const requests = await section('requests'),
     engine = await section('engine');
   assert.deepEqual(requests.timings, [

@@ -1,14 +1,9 @@
-import { MeasurementReport } from './aisbench-report';
 import { measurementMetricValue } from './measurement-metrics';
-import { MeasurementDiagnostics } from './measurement-diagnostics';
-import { ItemResults } from './item-results';
 import { primaryMetric, metricLabel } from './measurement-score';
-import { recordedDuration } from './experiment-summary';
 import type { MetricObservation } from '../../api/observation-client';
 import { useCallRecords, useRoundLabels } from './round-labels';
 import React, { useState } from 'react';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
-import { parseMetricRecords } from '../../api/observation-client';
 import { route } from '../../app/routing';
 import {
   Feedback,
@@ -16,7 +11,7 @@ import {
   Status,
   Timestamp,
 } from '../../components/observation-feedback';
-import { Card, CardContent, CardHeader } from '../../components/ui/card';
+import { Card, CardContent } from '../../components/ui/card';
 import {
   Table,
   TableBody,
@@ -25,7 +20,6 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table';
-import { useAllObservations } from './use-observation';
 function metricKey(metric: MetricObservation): string {
   return JSON.stringify([metric.name, metric.unit, metric.definitionRef]);
 }
@@ -34,12 +28,10 @@ export function Measurements({
   id,
   candidate,
   policyRef,
-  measurement: selected,
 }: {
   id: string;
   policyRef?: string | null;
   candidate?: string;
-  measurement?: string;
 }): React.JSX.Element {
   const labels = useRoundLabels();
   const [round, setRound] = useState('');
@@ -54,10 +46,6 @@ export function Measurements({
   const requestedOffset = useRoute().offset ?? 0;
   const setOffset = (offset: number): void => replaceRouteSelection({ offset });
   const { measurements: result } = useCallRecords();
-  const taskRecords = useAllObservations(
-    selected ? `/${encodeURIComponent(id)}/metric-observations` : null,
-    parseMetricRecords,
-  );
   const metrics = result.data?.items.flatMap((item) => item.metrics) ?? [];
   const primary = primaryMetric(metrics);
   const columns = [
@@ -81,10 +69,9 @@ export function Measurements({
   const matching =
     result.data?.items.filter(
       (item) =>
-        (!selected || item.ref === selected) &&
         (!candidate || item.candidateRef === candidate) &&
-        (selected || !round || roundName(item.ref) === round) &&
-        (selected || !stage || stageName(item.ref) === stage),
+        (!round || roundName(item.ref) === round) &&
+        (!stage || stageName(item.ref) === stage),
     ) ?? [];
   const offset = requestedOffset < matching.length ? requestedOffset : 0;
   const visible = matching.slice(offset, offset + 50);
@@ -92,7 +79,7 @@ export function Measurements({
     <div className="section-stack measurement-page">
       <div className="section-heading">
         <div>
-          <h2>{selected ? 'Measurement details' : 'Measurements'}</h2>
+          <h2>Measurements</h2>
         </div>
         {candidate ? (
           <a href={route(id, 'measurements')} className="quiet-button">
@@ -100,78 +87,69 @@ export function Measurements({
           </a>
         ) : null}
       </div>
-      {selected ? (
-        <p className="filter-note">
-          <a className="text-link" href={route(id, 'measurements', candidate)}>
-            Show all measurements
-          </a>
-        </p>
-      ) : null}
       {candidate ? (
         <p className="filter-note">
           Candidate:{' '}
           <code title={candidate}>{labels.candidate(candidate)}</code>
         </p>
       ) : null}
-      {!selected ? (
-        <div className="chart-controls measurement-filters">
+      <div className="chart-controls measurement-filters">
+        <label>
+          Round{' '}
+          <select
+            value={round}
+            onChange={(event) => {
+              setRound(event.target.value);
+              setOffset(0);
+            }}
+          >
+            <option value="">All rounds</option>
+            {rounds.map((name) => (
+              <option key={name}>{name}</option>
+            ))}
+          </select>
+        </label>
+        {stages.length > 1 && (
           <label>
-            Round{' '}
+            {labels.isHarness ? 'Version' : 'Evaluation set'}{' '}
             <select
-              value={round}
+              value={stage}
               onChange={(event) => {
-                setRound(event.target.value);
+                setStage(event.target.value);
                 setOffset(0);
               }}
             >
-              <option value="">All rounds</option>
-              {rounds.map((name) => (
+              <option value="">
+                {labels.isHarness ? 'All versions' : 'All sets'}
+              </option>
+              {stages.map((name) => (
                 <option key={name}>{name}</option>
               ))}
             </select>
           </label>
-          {stages.length > 1 && (
-            <label>
-              {labels.isHarness ? 'Version' : 'Evaluation set'}{' '}
-              <select
-                value={stage}
-                onChange={(event) => {
-                  setStage(event.target.value);
-                  setOffset(0);
-                }}
+        )}
+        {columns.length > summaryColumns.length && (
+          <fieldset className="metric-switch">
+            <legend>Metric columns</legend>
+            <div>
+              <button
+                type="button"
+                aria-pressed={!allMetrics}
+                onClick={() => setAllMetrics(false)}
               >
-                <option value="">
-                  {labels.isHarness ? 'All versions' : 'All sets'}
-                </option>
-                {stages.map((name) => (
-                  <option key={name}>{name}</option>
-                ))}
-              </select>
-            </label>
-          )}
-          {columns.length > summaryColumns.length && (
-            <fieldset className="metric-switch">
-              <legend>Metric columns</legend>
-              <div>
-                <button
-                  type="button"
-                  aria-pressed={!allMetrics}
-                  onClick={() => setAllMetrics(false)}
-                >
-                  Key metrics
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={allMetrics}
-                  onClick={() => setAllMetrics(true)}
-                >
-                  All metrics ({columns.length})
-                </button>
-              </div>
-            </fieldset>
-          )}
-        </div>
-      ) : null}
+                Key metrics
+              </button>
+              <button
+                type="button"
+                aria-pressed={allMetrics}
+                onClick={() => setAllMetrics(true)}
+              >
+                All metrics ({columns.length})
+              </button>
+            </div>
+          </fieldset>
+        )}
+      </div>
       <Feedback {...result} />
       {result.data ? (
         <>
@@ -179,13 +157,11 @@ export function Measurements({
             <Card>
               <CardContent>
                 <p className="empty-state">
-                  {selected
-                    ? 'The linked measurement is not in the recorded measurements.'
-                    : `No measurements recorded${candidate ? ' for this candidate' : ''}.`}
+                  {`No measurements recorded${candidate ? ' for this candidate' : ''}.`}
                 </p>
               </CardContent>
             </Card>
-          ) : !selected ? (
+          ) : (
             <Table className="measurement-comparison">
               <TableHeader>
                 <TableRow>
@@ -279,109 +255,6 @@ export function Measurements({
                 ))}
               </TableBody>
             </Table>
-          ) : (
-            visible.map((measurement) => (
-              <Card key={measurement.ref} className="measurement-detail">
-                <CardHeader>
-                  <div className="section-heading">
-                    <h3 title={measurement.ref}>
-                      {labels.evaluation(measurement.ref)}
-                    </h3>
-                    <Status value={measurement.status} />
-                  </div>
-                  {labels.task(measurement.ref) ? (
-                    <p className="muted harness-task-label">
-                      {labels.task(measurement.ref)}
-                    </p>
-                  ) : null}
-                  <dl className="measurement-context">
-                    <div>
-                      <dt>Candidate</dt>
-                      <dd>
-                        <a
-                          className="text-link"
-                          href={route(
-                            id,
-                            'candidates',
-                            measurement.candidateRef,
-                          )}
-                        >
-                          {labels.candidate(measurement.candidateRef)}
-                        </a>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Evaluation call</dt>
-                      <dd>
-                        <a
-                          className="text-link"
-                          href={route(id, 'calls', undefined, undefined, {
-                            call: measurement.callId,
-                          })}
-                        >
-                          View call →
-                        </a>
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Coverage</dt>
-                      <dd>{measurement.coverage}</dd>
-                    </div>
-                    <div>
-                      <dt>Started</dt>
-                      <dd>
-                        <Timestamp value={measurement.startedAt} />
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Duration</dt>
-                      <dd>
-                        {recordedDuration(
-                          measurement.startedAt,
-                          measurement.finishedAt,
-                        )}
-                      </dd>
-                    </div>
-                    <div>
-                      <dt>Finished</dt>
-                      <dd>
-                        <Timestamp value={measurement.finishedAt} />
-                      </dd>
-                    </div>
-                  </dl>
-                  <details className="measurement-identifiers">
-                    <summary>Record identifiers</summary>
-                    <dl className="facts">
-                      <dt>Measurement</dt>
-                      <dd>
-                        <code>{measurement.ref}</code>
-                      </dd>
-                      <dt>Comparison key</dt>
-                      <dd>
-                        {measurement.comparisonKey ??
-                          'Unknown — comparability not established'}
-                      </dd>
-                    </dl>
-                  </details>
-                </CardHeader>
-                <CardContent>
-                  <MeasurementReport id={id} measurement={measurement} />
-                  <MeasurementDiagnostics
-                    id={id}
-                    diagnosticsRef={measurement.diagnosticsRef}
-                  />
-                  <h3>Item results</h3>
-                  <Feedback {...taskRecords} />
-                  {taskRecords.data ? (
-                    <ItemResults
-                      measurementRef={measurement.ref}
-                      records={taskRecords.data.items}
-                      aggregate={measurement}
-                    />
-                  ) : null}
-                </CardContent>
-              </Card>
-            ))
           )}
           <Pagination
             page={{

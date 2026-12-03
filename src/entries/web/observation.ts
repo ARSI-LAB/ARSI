@@ -126,14 +126,22 @@ export function registerObservationRoutes(
               maxLength: 64,
             },
           },
-          if: {
-            required: ['section'],
-            properties: { section: { enum: ['requests', 'engine'] } },
-          },
-          then: {
-            required: ['workload', 'report'],
-            properties: { workload: {}, report: {} },
-          },
+          allOf: [
+            {
+              if: {
+                required: ['section'],
+                properties: { section: { enum: ['requests', 'engine'] } },
+              },
+              then: { required: ['workload'], properties: { workload: {} } },
+            },
+            {
+              if: {
+                required: ['section'],
+                properties: { section: { const: 'requests' } },
+              },
+              then: { required: ['report'], properties: { report: {} } },
+            },
+          ],
           required: ['measurement'],
           additionalProperties: false,
         },
@@ -203,6 +211,22 @@ export function registerObservationRoutes(
         request.query.limit,
         request.query.candidate,
       ),
+  );
+  const measurementParams = {
+    ...params,
+    properties: { id, ref: id },
+    required: ['id', 'ref'],
+  };
+  app.get<{ Params: { id: string; ref: string } }>(
+    '/api/observation/experiments/:id/measurements/:ref',
+    { schema: { params: measurementParams } },
+    ({ params }) => queries.measurement(params.id, params.ref),
+  );
+  app.get<{ Params: { id: string; ref: string }; Querystring: Window }>(
+    '/api/observation/experiments/:id/measurements/:ref/items',
+    { schema: { params: measurementParams, querystring: pagination } },
+    ({ params, query }) =>
+      queries.metricRecords(params.id, query.offset, query.limit, params.ref),
   );
   app.get<{ Params: { id: string; callId: string } }>(
     '/api/observation/experiments/:id/calls/:callId',

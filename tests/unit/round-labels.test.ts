@@ -70,6 +70,11 @@ test('round labels use creation provenance and evaluation paths independently', 
   assert.notEqual(labels.candidate('old'), labels.candidate('other'));
   assert.match(labels.candidate('unknown'), /^Candidate \d$/);
   assert.equal(labels.stage('m0', 'policy.wikiskill'), 'Validation set');
+  assert.equal(labels.stage('m0', 'policy.gym-rsi'), 'Validation set');
+  assert.equal(
+    labels.stage('nested-measurement', 'policy.gym-rsi'),
+    'Validation set',
+  );
   assert.equal(
     labels.stage('nested-measurement', 'policy.wikiskill'),
     'Validation set',

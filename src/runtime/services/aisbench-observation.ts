@@ -47,7 +47,8 @@ async function readFileAt(
   try {
     const stat = await file.stat();
     if (!stat.isFile()) throw new Error('Unsupported report file');
-    limit(stat.size, Math.min(maxBytes, budget.bytes));
+    limit(stat.size, maxBytes);
+    if (stat.size > budget.bytes) throw new ReadBudgetExceeded();
     budget.bytes -= stat.size;
     const bytes = Buffer.alloc(stat.size);
     let offset = 0;
@@ -185,6 +186,7 @@ class DisplayLimit extends Error {
     super('Dashboard display limit exceeded');
   }
 }
+class ReadBudgetExceeded extends DisplayLimit {}
 function isDisplayLimit(error: unknown): boolean {
   return (
     error instanceof DisplayLimit ||
@@ -227,6 +229,7 @@ interface ReportFiles {
   paths: Iterable<string>;
   read(path: string, maxBytes: number): Promise<string>;
   source: 'archive' | 'local';
+  note?: string;
 }
 
 async function archivedFiles(
@@ -303,6 +306,7 @@ async function localFiles(
   budget: { bytes: number },
 ): Promise<ReportFiles> {
   const matched: string[] = [];
+  let unreadable = 0;
   for (const root of roots) {
     const dir = join(root, point);
     try {
@@ -322,11 +326,12 @@ async function localFiles(
       )
         matched.push(dir);
     } catch (error) {
-      if (error instanceof DisplayLimit) throw error;
-      if (!isMissing(error))
-        throw new EvidenceError('Cannot verify the saved point identity');
+      if (error instanceof ReadBudgetExceeded) throw error;
+      if (!isMissing(error)) unreadable++;
     }
   }
+  if (!matched.length && unreadable)
+    throw new EvidenceError('Cannot verify the saved point identity');
   if (matched.length !== 1)
     throw new EvidenceError(
       'No unique local copy matches the recorded run, task and attempt',
@@ -352,6 +357,9 @@ async function localFiles(
   }
   return {
     source: 'local',
+    note: unreadable
+      ? 'Skipped unreadable SDK point identities: ' + unreadable + '.'
+      : undefined,
     paths: files.keys(),
     async read(path, maxBytes) {
       const text = await readFileAt(
@@ -373,6 +381,47 @@ async function pointReports(
   selected: string | undefined,
 ): Promise<AisbenchObservation[]> {
   const paths = new Set(files.paths);
+  async function consume(
+    r: AisbenchObservation,
+    path: string,
+    maxBytes: number,
+    parse: (text: string) => void,
+  ): Promise<void> {
+    if (!paths.has(path)) {
+      r.notes.push(path + ' was not collected.');
+      return;
+    }
+    try {
+      parse(await files.read(path, maxBytes));
+    } catch (error) {
+      r.notes.push(
+        path +
+          (isDisplayLimit(error)
+            ? ' exceeds the dashboard display limit.'
+            : ' could not be verified or read.'),
+      );
+    }
+  }
+  const hasEngine =
+    paths.has('performance/engine-window.json') ||
+    paths.has('performance/engine-series.jsonl');
+  function pointReport(): AisbenchObservation {
+    const r = emptyReport(ref, point);
+    r.source = files.source;
+    r.hasEngine = hasEngine;
+    if (files.note) r.notes.push(files.note);
+    return r;
+  }
+  if (section === 'engine') {
+    const r = pointReport();
+    await consume(r, 'performance/engine-window.json', 128 * 1024, (text) =>
+      engineWindow(text, r),
+    );
+    await consume(r, 'performance/engine-series.jsonl', 4 * MiB, (text) => {
+      r.samples = engineSeries(text);
+    });
+    return [r];
+  }
   const folders = new Map<string, string>();
   for (const path of paths) {
     const match =
@@ -394,59 +443,36 @@ async function pointReports(
   for (const [folder, name] of folders) {
     const reportId = createHash('sha256').update(folder).digest('hex');
     if (section !== 'summary' && selected !== reportId) continue;
-    const r = emptyReport(ref, point);
+    const r = pointReport();
     r.report = folder;
     r.reportId = reportId;
-    r.source = files.source;
     const prefix = 'performance/outputs/' + folder + '/' + name;
-    async function consume(
-      path: string,
-      maxBytes: number,
-      parse: (text: string) => void,
-    ): Promise<void> {
-      if (!paths.has(path)) {
-        r.notes.push(path + ' was not collected.');
-        return;
-      }
-      try {
-        parse(await files.read(path, maxBytes));
-      } catch (error) {
-        r.notes.push(
-          path +
-            (isDisplayLimit(error)
-              ? ' exceeds the dashboard display limit.'
-              : ' could not be verified or read.'),
-        );
-      }
-    }
     if (section === 'summary') {
-      await consume(prefix + suffixes.totals, 32 * 1024, (text) => {
+      await consume(r, prefix + suffixes.totals, 32 * 1024, (text) => {
         const entries = Object.entries(object(JSON.parse(text)));
         limit(entries.length, 128);
         r.totals = Object.fromEntries(
           entries.map(([key, v]) => [key, quantity(object(v).total)]),
         );
       });
-      await consume(prefix + suffixes.distribution, 64 * 1024, (text) => {
+      await consume(r, prefix + suffixes.distribution, 64 * 1024, (text) => {
         r.distribution = distribution(text);
       });
     } else if (section === 'requests') {
-      await consume(prefix + suffixes.timings, 4 * MiB, (text) => {
+      await consume(r, prefix + suffixes.timings, 4 * MiB, (text) => {
         const rows = requestTimings(text);
         limit(rows.length, 4096);
         r.timings = rows;
       });
-      await consume(prefix + suffixes.requests, 4 * MiB, (text) => {
+      await consume(r, prefix + suffixes.requests, 4 * MiB, (text) => {
         r.requests = requestRows(text);
       });
-    } else {
-      await consume('performance/engine-window.json', 128 * 1024, (text) =>
-        engineWindow(text, r),
-      );
-      await consume('performance/engine-series.jsonl', 4 * MiB, (text) => {
-        r.samples = engineSeries(text);
-      });
     }
+    reports.push(r);
+  }
+  if (section === 'summary' && !reports.length && hasEngine) {
+    const r = pointReport();
+    r.notes.push('No dataset report was collected for this workload.');
     reports.push(r);
   }
   return reports;

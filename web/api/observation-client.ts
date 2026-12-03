@@ -182,7 +182,7 @@ function parseMetric(raw: unknown): MetricObservation {
     ),
   };
 }
-function parseMeasurement(raw: unknown): MeasurementSummary {
+export function parseMeasurement(raw: unknown): MeasurementSummary {
   const data = record(raw);
   return {
     profileSchemaId: nullable(data.profileSchemaId ?? null),
@@ -240,6 +240,7 @@ export const parseAisbench = (raw: unknown): AisbenchObservation[] | null =>
             data.source === 'local' || data.source === 'archive'
               ? data.source
               : undefined,
+          hasEngine: data.hasEngine === true,
           measurementRef: text(data.measurementRef),
           workload: text(data.workload),
           report: text(data.report),

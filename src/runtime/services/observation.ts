@@ -1085,12 +1085,24 @@ export class ObservationQueries {
     );
   }
 
+  private async ownedMeasurement(id: string, ref: string): Promise<JsonObject> {
+    const record = await this.facts.read('measurements', safeId(ref));
+    if (record.experimentId !== id)
+      throw Object.assign(new Error('Measurement not found in experiment'), {
+        statusCode: 404,
+      });
+    return record;
+  }
   async metricRecords(
     id: string,
     offset = 0,
     limit = 50,
+    itemMeasurement?: string,
   ): Promise<Page<MetricRecord>> {
-    const entries = await this.owned('measurements', id);
+    const entries =
+      itemMeasurement === undefined
+        ? await this.owned('measurements', id)
+        : [await this.ownedMeasurement(id, itemMeasurement)];
     entries.sort(
       (a, b) =>
         String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
@@ -1098,8 +1110,14 @@ export class ObservationQueries {
     );
     const records: { measurement: JsonObject; item: JsonObject | null }[] = [];
     for (const measurement of entries) {
-      if (Object.keys(object(measurement.metrics)).length)
+      if (
+        itemMeasurement === undefined &&
+        Object.keys(object(measurement.metrics)).length
+      )
         records.push({ measurement, item: null });
+      // Older aggregate-only records have no item collection.
+      if (measurement.itemsRef === undefined || measurement.itemsRef === null)
+        continue;
       const list = await this.artifacts.readJson(string(measurement.itemsRef));
       validate(measurementItemsSchema, list, 'Measurement items');
       const items = object(list).items;
@@ -1169,11 +1187,7 @@ export class ObservationQueries {
     workload?: string,
     reportId?: string,
   ): Promise<AisbenchObservation[] | null> {
-    const record = await this.facts.read('measurements', safeId(ref));
-    if (record.experimentId !== id)
-      throw Object.assign(new Error('Measurement not found in experiment'), {
-        statusCode: 404,
-      });
+    const record = await this.ownedMeasurement(id, ref);
     if (
       !record.profile ||
       object(record.profile).schemaId !== 'measurement.aisbench/v1'
@@ -1248,6 +1262,29 @@ export class ObservationQueries {
     }));
   }
 
+  async measurement(id: string, ref: string): Promise<MeasurementSummary> {
+    const record = await this.ownedMeasurement(id, ref);
+    return this.measurementSummary(record, await this.secrets(id));
+  }
+  private async measurementSummary(
+    entry: JsonObject,
+    secrets: string[],
+  ): Promise<MeasurementSummary> {
+    const metrics = await this.metrics(entry.metrics!, secrets);
+    return {
+      profileSchemaId: optionalText(object(entry.profile ?? {}).schemaId),
+      diagnosticsRef: optionalText(entry.diagnosticsRef),
+      ref: string(entry.ref),
+      candidateRef: string(entry.candidateRef),
+      callId: string(entry.callId),
+      status: string(entry.status),
+      coverage: string(entry.coverage),
+      comparisonKey: optionalText(entry.comparisonKey),
+      startedAt: optionalText(entry.startedAt),
+      finishedAt: optionalText(entry.finishedAt),
+      metrics,
+    };
+  }
   async measurements(
     id: string,
     offset = 0,
@@ -1265,22 +1302,7 @@ export class ObservationQueries {
     const selected = page(entries, offset, limit),
       secrets = await this.secrets(id);
     const items = await Promise.all(
-      selected.items.map(async (entry): Promise<MeasurementSummary> => {
-        const metrics = await this.metrics(entry.metrics!, secrets);
-        return {
-          profileSchemaId: optionalText(object(entry.profile ?? {}).schemaId),
-          diagnosticsRef: optionalText(entry.diagnosticsRef),
-          ref: string(entry.ref),
-          candidateRef: string(entry.candidateRef),
-          callId: string(entry.callId),
-          status: string(entry.status),
-          coverage: string(entry.coverage),
-          comparisonKey: optionalText(entry.comparisonKey),
-          startedAt: optionalText(entry.startedAt),
-          finishedAt: optionalText(entry.finishedAt),
-          metrics,
-        };
-      }),
+      selected.items.map((entry) => this.measurementSummary(entry, secrets)),
     );
     return { ...selected, items };
   }

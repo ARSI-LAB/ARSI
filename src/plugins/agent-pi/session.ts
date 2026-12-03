@@ -24,7 +24,6 @@ import type {
   AgentOutput,
   RuntimeContext,
 } from '../../contracts/index.js';
-import { object } from '../../shared/json.js';
 import { createProjectSubagentTool, readProjectRole } from './subagent.js';
 import { piObservations } from './observations.js';
 import { projectTools } from './project-tools.js';
@@ -152,6 +151,8 @@ export async function createPiSession(
         const schema = request.outputSchema;
         if (request.parentRunId !== null && schema !== undefined)
           validateSchemaDefinition(schema, 'Pi child outputSchema');
+        const responseInstructions =
+          schema === undefined ? undefined : outputInstructions(schema);
         const settingsManager = SettingsManager.inMemory({
           cacheWarming: 'off',
           compaction: {
@@ -173,8 +174,17 @@ export async function createPiSession(
         const path = join(cwd, 'AGENTS.md');
         const skills = join(cwd, '.agents', 'skills');
         const agentsFiles = [{ path, content: await readFile(path, 'utf8') }];
-        if (request.role !== undefined)
-          agentsFiles.push(await readProjectRole(cwd, request.role));
+        if (request.role !== undefined) {
+          const role = await readProjectRole(cwd, request.role);
+          if (
+            request.parentRunId !== null &&
+            responseInstructions !== undefined
+          )
+            role.content +=
+              "\n\nThe main task's final-response instructions apply to the main agent.\n\n" +
+              responseInstructions;
+          agentsFiles.push(role);
+        }
         const hasSkills = await lstat(skills).then(
           (stat) => stat.isDirectory(),
           () => false,
@@ -191,8 +201,7 @@ export async function createPiSession(
           additionalSkillPaths: hasSkills ? [skills] : [],
           agentsFilesOverride: () => ({ agentsFiles }),
           appendSystemPrompt: [],
-          systemPrompt:
-            schema === undefined ? undefined : outputInstructions(schema),
+          systemPrompt: responseInstructions,
         });
         await resourceLoader.reload();
         const tools = projectTools(cwd);
@@ -357,6 +366,12 @@ export async function createPiSession(
                   .join('')
               : '';
           finishMessage(response);
+          const result =
+            schema === undefined
+              ? { text: response }
+              : parseAgentResult(response);
+          if (schema !== undefined && request.parentRunId !== null)
+            validate(schema, result, 'Pi child output');
           publish({
             runId: request.runId,
             event: {
@@ -368,11 +383,7 @@ export async function createPiSession(
             },
           });
           executionFinished = true;
-          if (schema === undefined) return { text: response };
-          const result = parseAgentResult(response);
-          if (request.parentRunId !== null)
-            validate(schema, result, 'Pi child output');
-          return object(result);
+          return result;
         } finally {
           signal.removeEventListener('abort', cancel);
         }

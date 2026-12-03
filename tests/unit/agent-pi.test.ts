@@ -864,6 +864,89 @@ test('Pi records delegation and final responses for both runs', async () => {
   }
 });
 
+test('Pi gives a delegated Agent its response instructions after the shared project and role prompts', async () => {
+  const f = await modelFixture([
+    {
+      tool: {
+        name: 'subagent',
+        arguments: '{"agent":"scout","task":"Inspect"}',
+      },
+    },
+    { content: '{"findings":"Observed"}' },
+    { content: 'Finished the review.' },
+  ]);
+  try {
+    const cwd = join(f.directory, 'workspace');
+    await writeFile(
+      join(cwd, 'AGENTS.md'),
+      'Read only the supplied evidence. Explain the main task result in prose.',
+    );
+    await mkdir(join(cwd, 'roles'));
+    await writeFile(join(cwd, 'roles/scout.md'), 'Inspect relevant evidence.');
+
+    assert.deepEqual(await f.runFreeForm('Review the candidate.'), {
+      text: 'Finished the review.',
+    });
+    const mainPrompt = JSON.stringify(f.requests[0]?.messages);
+    const childPrompt = JSON.stringify(f.requests[1]?.messages);
+    const delegation =
+      "The main task's final-response instructions apply to the main agent.";
+    assert.doesNotMatch(mainPrompt, /Return only a JSON object/);
+    assert.match(childPrompt, /Read only the supplied evidence/);
+    assert.match(childPrompt, /Inspect relevant evidence/);
+    assert.ok(childPrompt.includes(delegation));
+    assert.ok(
+      childPrompt.lastIndexOf(delegation) >
+        childPrompt.indexOf('Inspect relevant evidence'),
+    );
+    assert.ok(
+      childPrompt.lastIndexOf('Return only a JSON object') >
+        childPrompt.indexOf(delegation),
+    );
+    assert.match(JSON.stringify(f.requests[2]?.messages), /Observed/);
+  } finally {
+    await f.close();
+  }
+});
+
+for (const invalid of [
+  'Review in prose.',
+  '{"recommendation":"Inspect again."}',
+]) {
+  test(`Pi records a failed delegated run for invalid output ${invalid}`, async () => {
+    const f = await modelFixture([
+      {
+        tool: {
+          name: 'subagent',
+          arguments: '{"agent":"scout","task":"Inspect"}',
+        },
+      },
+      { content: invalid },
+      { content: 'Review unavailable.' },
+    ]);
+    try {
+      const cwd = join(f.directory, 'workspace');
+      await mkdir(join(cwd, 'roles'));
+      await writeFile(join(cwd, 'roles/scout.md'), 'Inspect evidence.');
+      assert.deepEqual(await f.runFreeForm('Review the candidate.'), {
+        text: 'Review unavailable.',
+      });
+      const records = await readAgentRecords(
+        join(f.directory, 'call-0'),
+        0,
+        100,
+        true,
+      );
+      const childOutcomes = records.items.flatMap(({ runId, event }) =>
+        runId !== 'main' && event.type === 'run.finished' ? [event.status] : [],
+      );
+      assert.deepEqual(childOutcomes, ['failed']);
+    } finally {
+      await f.close();
+    }
+  });
+}
+
 test('Pi compaction respects the shared budget and cancellation', async () => {
   const replies: Reply[] = [
     { read: true },

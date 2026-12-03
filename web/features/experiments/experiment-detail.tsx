@@ -1,10 +1,11 @@
 import { RoundLabels, PresentationReady } from './round-labels';
 import React, { lazy, Suspense } from 'react';
+import { useActiveTab } from '../../hooks/use-active-tab';
 import { ChartBoundary } from '../../components/chart-boundary';
 import { parseOverview } from '../../api/observation-client';
 import { useRoute } from '../../app/use-route';
 import { viewRoute } from '../../app/view-memory';
-import { route } from '../../app/routing';
+import { experimentViews, route } from '../../app/routing';
 import {
   Feedback,
   Status,
@@ -29,16 +30,6 @@ const PolicyStructure = lazy(() =>
   })),
 );
 
-const views = [
-  'overview',
-  'calls',
-  'candidates',
-  'measurements',
-  'evolution',
-  'policy',
-  'recipe',
-  'results',
-] as const;
 export function Experiment({
   id,
   view,
@@ -50,7 +41,7 @@ export function Experiment({
   directory,
 }: {
   id: string;
-  view: string;
+  view: (typeof experimentViews)[number];
   candidate?: string;
   artifact?: string;
   call?: string;
@@ -60,7 +51,7 @@ export function Experiment({
 }): React.JSX.Element {
   const navigation = useRoute();
   const result = useObservation(`/${encodeURIComponent(id)}`, parseOverview);
-  const selected = views.find((item) => item === view) ?? 'overview';
+  const activeTab = useActiveTab(view);
   return (
     <div className="page-stack">
       <header className="page-heading">
@@ -74,7 +65,7 @@ export function Experiment({
               <code>{id}</code>
             </p>
           ) : null}
-          {selected === 'overview' && result.data ? (
+          {view === 'overview' && result.data ? (
             <p className="muted">
               Started <Timestamp value={result.data.startedAt} /> · Finished{' '}
               <Timestamp value={result.data.finishedAt} />
@@ -86,15 +77,16 @@ export function Experiment({
         </div>
       </header>
       <nav className="view-nav" aria-label="Experiment views">
-        {views.map((item) => (
+        {experimentViews.map((item) => (
           <a
             key={item}
+            ref={view === item ? activeTab : undefined}
             href={
-              selected === item
+              view === item
                 ? route(id, item, candidate, artifact, navigation)
                 : viewRoute(id, item)
             }
-            aria-current={selected === item ? 'page' : undefined}
+            aria-current={view === item ? 'page' : undefined}
           >
             {item === 'evolution'
               ? 'Reflection & Memory'
@@ -105,20 +97,18 @@ export function Experiment({
         ))}
       </nav>
       <Feedback {...result} />
-      {selected === 'policy' ? (
+      {view === 'policy' ? (
         <Suspense fallback={<p role="status">Loading Policy structure…</p>}>
           <PolicyStructure id={id} />
         </Suspense>
+      ) : result.data && view === 'evolution' ? (
+        <Evolution id={id} finished={!!result.data.finishedAt} />
+      ) : result.data && view === 'recipe' ? (
+        <Recipe id={id} />
       ) : result.data ? (
         <RoundLabels id={id} finished={!!result.data.finishedAt}>
-          <PresentationReady
-            required={selected !== 'evolution' && selected !== 'recipe'}
-          >
-            {selected === 'evolution' ? (
-              <Evolution id={id} finished={!!result.data.finishedAt} />
-            ) : selected === 'recipe' ? (
-              <Recipe id={id} />
-            ) : selected === 'results' ? (
+          <PresentationReady>
+            {view === 'results' ? (
               <>
                 {result.data.error ? (
                   <p className="error-notice" role="alert">
@@ -127,22 +117,22 @@ export function Experiment({
                 ) : null}
                 <Results id={id} status={result.data.status} />
               </>
-            ) : selected === 'overview' ? (
+            ) : view === 'overview' ? (
               <>
                 {result.data.error ? (
                   <p className="error-notice">{result.data.error}</p>
                 ) : null}
                 <Overview data={result.data}>
-                  <ChartBoundary key={selected}>
+                  <ChartBoundary key={view}>
                     <Suspense fallback={<p role="status">Loading charts…</p>}>
                       <ScoreCharts id={id} />
                     </Suspense>
                   </ChartBoundary>
                 </Overview>
               </>
-            ) : selected === 'calls' ? (
+            ) : view === 'calls' ? (
               <Calls id={id} call={call} />
-            ) : selected === 'candidates' ? (
+            ) : view === 'candidates' ? (
               <Candidates
                 id={id}
                 selected={candidate}

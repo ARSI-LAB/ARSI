@@ -287,24 +287,22 @@ async function readProjection<T>(
   parse: (raw: unknown) => T,
   signal?: AbortSignal,
 ): Promise<T> {
+  const timeout = AbortSignal.timeout(15000);
   let response: Response;
   try {
     response = await fetch(url, {
       method: 'GET',
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
-        : AbortSignal.timeout(15000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    setDisconnected(true);
-    throw new Error(connectionError);
-  }
-  if ([502, 503, 504].includes(response.status)) {
+    if (timeout.aborted) throw new Error('The data request timed out.');
     setDisconnected(true);
     throw new Error(connectionError);
   }
   setDisconnected(false);
+  if ([502, 503, 504].includes(response.status))
+    throw new Error(`Data temporarily unavailable (HTTP ${response.status}).`);
   const value: unknown = await response.json();
   if (!response.ok)
     throw new Error(

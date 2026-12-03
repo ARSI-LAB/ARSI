@@ -1,3 +1,4 @@
+import { callSummaryPageLimit } from '../../shared/observation/pagination.js';
 import type { FastifyInstance } from 'fastify';
 import type { ObservationQueries } from '../../runtime/services/observation.js';
 
@@ -117,10 +118,22 @@ export function registerObservationRoutes(
     },
     ({ params, query }) => queries.aisbench(params.id, query.measurement),
   );
+  const callPagination = {
+    ...pagination,
+    properties: {
+      ...pagination.properties,
+      limit: { ...pagination.properties.limit, maximum: callSummaryPageLimit },
+    },
+  };
   for (const resource of ['calls', 'candidates'] as const) {
     app.get<{ Params: { id: string }; Querystring: Window }>(
       `/api/observation/experiments/:id/${resource}`,
-      { schema: { params, querystring: pagination } },
+      {
+        schema: {
+          params,
+          querystring: resource === 'calls' ? callPagination : pagination,
+        },
+      },
       (request) =>
         queries[resource](
           request.params.id,

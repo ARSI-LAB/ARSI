@@ -147,6 +147,8 @@ Run from an experiment workspace that already contains `.rsi/`. The web dashboar
 
 Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 
+If a panel reports a temporary data request failure, use its **Retry** button to reload that panel. A bookmark past the last experiment page opens the last available page and retains its filters.
+
 In an AISBench measurement, Overview shows throughput and workload totals. Distributions contains the latency percentiles and other request statistics. Requests shows one sortable timing row per plot index, with the first-token and decode phases on the same row. Outcome records use separate request IDs. Identical outcomes and token lengths share a row with the request IDs available on demand. Engine offers chart and table views of the same samples. Additional ARSI metrics appear when the native report omits a reading or the recorded values differ beyond the displayed precision. A single workload that supplies the run metrics shows only its distinct readings. Keep the call’s SDK output directory and file manifest when moving an experiment.
 
 Measurement details show each recorded item's full identifier, subject kind, status, coverage, and metrics. Failed, cancelled, and unknown items show no valid score rather than a numeric result. Missing item evidence is reported explicitly; a successful zero score remains zero.

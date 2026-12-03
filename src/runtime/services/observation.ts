@@ -21,6 +21,7 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
+import { callSummaryPageLimit } from '../../shared/observation/pagination.js';
 import type {
   Page,
   ExperimentSummary,
@@ -97,13 +98,18 @@ function numbers(value: JsonValue | undefined): Record<string, number> {
 function missing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
-function page<T>(items: T[], offset: number, limit: number): Page<T> {
+function page<T>(
+  items: T[],
+  offset: number,
+  limit: number,
+  maximum = 100,
+): Page<T> {
   if (
     !Number.isInteger(offset) ||
     offset < 0 ||
     !Number.isInteger(limit) ||
     limit < 1 ||
-    limit > 100
+    limit > maximum
   )
     throw new Error('Invalid observation page');
   return {
@@ -237,36 +243,47 @@ export class ObservationQueries {
     return values;
   }
 
-  private async artifactRefs(id: string): Promise<Set<string>> {
-    const refs = new Set<string>();
-    const collect = (value: JsonValue): void => {
-      recordedStrings(value, '', (ref) => {
-        if (/^artifact:[a-f0-9]{64}$/.test(ref)) refs.add(ref);
+  private async hasArtifactRef(id: string, ref: string): Promise<boolean> {
+    if (!/^artifact:[a-f0-9]{64}$/.test(ref)) return false;
+    const containsRef = (value: JsonValue | undefined): boolean => {
+      if (value === undefined) return false;
+      let found = false;
+      recordedStrings(value, '', (text) => {
+        if (text === ref) found = true;
       });
+      return found;
     };
     const experiment = await this.experiment(id);
-    if (experiment.output !== undefined) collect(experiment.output);
+    if (containsRef(experiment.output)) return true;
     for (const kind of [
       'candidates',
-      'measurements',
-      'calls',
       'revisions',
       'memory-revisions',
+      'measurements',
       'evolution-runs',
+      'calls',
     ] as const)
       for await (const entry of this.scanOwned(kind, id)) {
-        if (kind === 'revisions') {
-          if (entry.resourceRef) collect(entry.resourceRef);
-        } else if (kind === 'memory-revisions') {
-          if (entry.artifactRef) collect(entry.artifactRef);
-          if (entry.changeRef) collect(entry.changeRef);
-        } else if (kind === 'candidates') collect(entry.artifactRef!);
-        else if (kind === 'calls') {
-          if (entry.output !== undefined) collect(entry.output);
-          if (entry.evidenceRef !== undefined) collect(entry.evidenceRef);
-        } else collect(entry);
+        if (kind === 'candidates' && containsRef(entry.artifactRef))
+          return true;
+        if (kind === 'revisions' && containsRef(entry.resourceRef)) return true;
+        if (
+          kind === 'memory-revisions' &&
+          (containsRef(entry.artifactRef) || containsRef(entry.changeRef))
+        )
+          return true;
+        if (
+          kind === 'calls' &&
+          (containsRef(entry.output) || containsRef(entry.evidenceRef))
+        )
+          return true;
+        if (
+          (kind === 'measurements' || kind === 'evolution-runs') &&
+          containsRef(entry)
+        )
+          return true;
       }
-    return refs;
+    return false;
   }
 
   /** Compact runtime evolution records; file contents use the existing bounded artifact projection. */
@@ -447,11 +464,7 @@ export class ObservationQueries {
     offset = 0,
     limit = 50,
   ): Promise<ArtifactPreview> {
-    const candidates = await this.owned('candidates', id);
-    if (
-      !candidates.some((candidate) => candidate.artifactRef === ref) &&
-      !(await this.artifactRefs(id)).has(ref)
-    )
+    if (!(await this.hasArtifactRef(id, ref)))
       throw Object.assign(new Error('Artifact not found in experiment'), {
         statusCode: 404,
       });
@@ -757,7 +770,7 @@ export class ObservationQueries {
         String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
         string(a.callId).localeCompare(string(b.callId)),
     );
-    const selected = page(entries, offset, limit);
+    const selected = page(entries, offset, limit, callSummaryPageLimit);
     return {
       ...selected,
       items: selected.items.map((entry) => this.call(entry, secrets, paths)),

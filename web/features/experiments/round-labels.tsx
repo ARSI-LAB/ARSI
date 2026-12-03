@@ -128,13 +128,11 @@ export function useRoundLabels(): ReturnType<typeof buildRoundLabels> {
 /** Do not select a presentation from incomplete policy/task associations. */
 export function PresentationReady({
   children,
-  required = true,
 }: {
   children: React.ReactNode;
-  required?: boolean;
 }): React.JSX.Element {
   const records = useCallRecords();
-  if (required && (records.labelsLoading || records.labelsError))
+  if (records.labelsLoading || records.labelsError)
     return (
       <Feedback
         loading={records.labelsLoading}

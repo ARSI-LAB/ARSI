@@ -714,7 +714,6 @@ function DataNode({
         className="policy-data-node-control"
         onClick={onSelect}
         onDoubleClick={onFocusNode}
-        aria-label={label}
         aria-pressed={selected}
         title={`${label} · Double-click to focus`}
       >

@@ -92,6 +92,18 @@ test('observation HTTP projects existing facts, isolates experiments and never m
   assert.equal(parseOverview(await get('/run-other')).usage, null);
   const calls = parseCalls(await get('/run-alpha/calls?limit=1'));
   assert.equal(calls.total, 2);
+  assert.equal(
+    parseCalls(await get('/run-alpha/calls?limit=500')).items.length,
+    2,
+  );
+  assert.equal(
+    (
+      await server.inject(
+        '/api/observation/experiments/run-alpha/calls?limit=501',
+      )
+    ).statusCode,
+    400,
+  );
   assert.equal(calls.items[0]?.pluginId, 'unfamiliar.plugin');
   assert.equal(
     parseCalls(await get('/run-alpha/calls?offset=1')).items[0]?.status,
@@ -245,7 +257,7 @@ test('observation client rejects invalid payloads and propagates failures and ca
   );
   await assert.rejects(
     readObservation('', parseExperiments),
-    /Connection unavailable/,
+    /Data temporarily unavailable \(HTTP 503\)/,
   );
   t.mock.restoreAll();
   const controller = new AbortController();

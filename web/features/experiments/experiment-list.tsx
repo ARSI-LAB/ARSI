@@ -1,4 +1,5 @@
 import React from 'react';
+import { useCorrectPageOffset } from '../../hooks/use-correct-page-offset';
 import { parseExperiments } from '../../api/observation-client';
 import { route } from '../../app/routing';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
@@ -29,6 +30,7 @@ export function Experiments(): React.JSX.Element {
   const query = new URLSearchParams({ offset: String(offset) });
   if (policy) query.set('policy', policy);
   const result = useObservation(`?${query}`, parseExperiments);
+  const expiredPage = useCorrectPageOffset(offset, result.data?.total);
   const visible = result.data?.items.filter((entry) =>
     `${entry.id} ${entry.recipeId ?? ''} ${entry.status}`
       .toLowerCase()
@@ -78,8 +80,8 @@ export function Experiments(): React.JSX.Element {
           {result.data?.total ?? '—'} experiments
         </span>
       </div>
-      <Feedback {...result} />
-      {result.data ? (
+      <Feedback {...result} loading={result.loading || expiredPage} />
+      {result.data && !expiredPage ? (
         <Card>
           <CardContent>
             {visible?.length ? (

@@ -3,6 +3,23 @@ import type { MeasurementSummary } from '../../api/observation-client';
 import { primaryMetric, metricLabel } from './measurement-score';
 import { scoreLabel } from './record-identifiers';
 
+export function measurementMetricValue(
+  metric: MeasurementSummary['metrics'][number] | undefined,
+): string {
+  if (!metric) return '—';
+  if (metric.status !== 'available') return metric.reason ?? metric.status;
+  if ('value' in metric.values)
+    return metric.values.value == null ? '—' : scoreLabel(metric.values.value);
+  return (
+    Object.entries(metric.values)
+      .map(
+        ([name, number]) =>
+          `${name}: ${number == null ? '—' : scoreLabel(number)}`,
+      )
+      .join(' · ') || '—'
+  );
+}
+
 export function MeasurementMetrics({
   metrics,
 }: {
@@ -14,7 +31,7 @@ export function MeasurementMetrics({
   );
   const total = metrics.find((metric) => metric.name === 'reward.tests_total');
   const displayed = [
-    ...(primary ? [primary] : []),
+    ...(primary && primary !== passed && primary !== total ? [primary] : []),
     ...metrics.filter(
       (metric) => metric !== primary && metric !== passed && metric !== total,
     ),
@@ -24,22 +41,6 @@ export function MeasurementMetrics({
     const label = metricLabel(metric);
     labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
   }
-  const value = (metric: typeof primary | undefined): string => {
-    if (!metric) return '—';
-    if (metric.status !== 'available') return metric.reason ?? metric.status;
-    if ('value' in metric.values)
-      return metric.values.value == null
-        ? '—'
-        : scoreLabel(metric.values.value);
-    return (
-      Object.entries(metric.values)
-        .map(
-          ([name, number]) =>
-            `${name}: ${number == null ? '—' : scoreLabel(number)}`,
-        )
-        .join(' · ') || '—'
-    );
-  };
   if (!primary) return <p className="muted">No metrics recorded.</p>;
   return (
     <dl className="measurement-metrics">
@@ -53,15 +54,23 @@ export function MeasurementMetrics({
               <span className="muted"> · {metric.name}</span>
             ) : null}
           </dt>
-          <dd>{value(metric)}</dd>
+          <dd>
+            {metric.status === 'available' ? (
+              measurementMetricValue(metric)
+            ) : (
+              <span className="metric-unavailable">
+                Unavailable{metric.reason && <small>{metric.reason}</small>}
+              </span>
+            )}
+          </dd>
         </div>
       ))}
       {passed || total ? (
         <div>
           <dt>Tests passed</dt>
           <dd>
-            {value(passed)}
-            {total ? ` / ${value(total)}` : ''}
+            {measurementMetricValue(passed)}
+            {total ? ` / ${measurementMetricValue(total)}` : ''}
           </dd>
         </div>
       ) : null}

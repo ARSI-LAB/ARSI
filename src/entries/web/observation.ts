@@ -99,6 +99,24 @@ export function registerObservationRoutes(
         request.query.limit,
       ),
   );
+  app.get<{
+    Params: { id: string };
+    Querystring: { measurement: string };
+  }>(
+    '/api/observation/experiments/:id/aisbench',
+    {
+      schema: {
+        params,
+        querystring: {
+          type: 'object',
+          properties: { measurement: id },
+          required: ['measurement'],
+          additionalProperties: false,
+        },
+      },
+    },
+    ({ params, query }) => queries.aisbench(params.id, query.measurement),
+  );
   for (const resource of ['calls', 'candidates'] as const) {
     app.get<{ Params: { id: string }; Querystring: Window }>(
       `/api/observation/experiments/:id/${resource}`,

@@ -1,3 +1,7 @@
+import type {
+  AisbenchObservation,
+  NativeDataTable,
+} from '../../src/contracts/aisbench-observation.js';
 import { connectionError, setDisconnected } from './connection-state.js';
 import type { JsonValue } from '../../src/contracts/json.js';
 import { isStructureRangePreviewBounds } from '../../src/shared/observation/policy-range-preview.js';
@@ -217,6 +221,42 @@ export function parseExperiments(raw: unknown): ExperimentPage {
 }
 export const parseCalls = parsePage(parseCall);
 export const parseCandidates = parsePage(parseCandidate);
+function nativeTable(raw: unknown): NativeDataTable {
+  const data = record(raw);
+  return {
+    columns: array(data.columns, text),
+    rows: array(data.rows, (row) => array(row, text)),
+  };
+}
+export const parseAisbench = (raw: unknown): AisbenchObservation[] | null =>
+  raw === null
+    ? null
+    : array(raw, (value) => {
+        const data = record(value);
+        return {
+          measurementRef: text(data.measurementRef),
+          workload: text(data.workload),
+          report: text(data.report),
+          totals: Object.fromEntries(
+            Object.entries(record(data.totals)).map(([k, v]) => [k, text(v)]),
+          ),
+          notes: array(data.notes, text),
+          engineStatus: text(data.engineStatus),
+          distribution: nativeTable(data.distribution),
+          requests: nativeTable(data.requests),
+          timings: array(data.timings, (raw) => {
+            const row = record(raw);
+            return {
+              index: number(row.index),
+              start: number(row.start),
+              firstToken: number(row.firstToken),
+              end: number(row.end),
+            };
+          }),
+          engine: nativeTable(data.engine),
+          samples: nativeTable(data.samples),
+        };
+      });
 export const parseMeasurements = parsePage(parseMeasurement);
 
 /** This client has no mutation methods. Validate network data before rendering. */

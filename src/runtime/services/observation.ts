@@ -1,3 +1,8 @@
+import { readAisbenchReports } from './aisbench-observation.js';
+import type {
+  AisbenchObservation,
+  NativeDataTable,
+} from '../../contracts/aisbench-observation.js';
 import {
   readAgentRecords,
   readAgentPayload,
@@ -1119,6 +1124,53 @@ export class ObservationQueries {
       ),
     );
     return { ...selected, items };
+  }
+
+  async aisbench(
+    id: string,
+    ref: string,
+  ): Promise<AisbenchObservation[] | null> {
+    const record = await this.facts.read('measurements', safeId(ref));
+    if (record.experimentId !== id)
+      throw Object.assign(new Error('Measurement not found in experiment'), {
+        statusCode: 404,
+      });
+    if (
+      !record.profile ||
+      object(record.profile).schemaId !== 'measurement.aisbench/v1'
+    )
+      return null;
+    const profile = object(
+      await this.artifacts.readJson(string(object(record.profile).artifactRef)),
+    );
+    const runId = profile.run && object(profile.run).runId;
+    if (!this.directory || typeof runId !== 'string') return [];
+    const reports = await readAisbenchReports(
+      this.directory,
+      id,
+      string(record.callId),
+      runId,
+      ref,
+    );
+    const secrets = await this.secrets(id);
+    const clean = (s: string): string => redactText(s, secrets);
+    const table = (t: NativeDataTable): NativeDataTable => ({
+      columns: t.columns.map(clean),
+      rows: t.rows.map((row) => row.map(clean)),
+    });
+    return reports.map((r) => ({
+      ...r,
+      report: clean(r.report),
+      engineStatus: clean(r.engineStatus),
+      notes: r.notes.map(clean),
+      totals: Object.fromEntries(
+        Object.entries(r.totals).map(([k, v]) => [clean(k), clean(v)]),
+      ),
+      distribution: table(r.distribution),
+      requests: table(r.requests),
+      engine: table(r.engine),
+      samples: table(r.samples),
+    }));
   }
 
   async measurements(

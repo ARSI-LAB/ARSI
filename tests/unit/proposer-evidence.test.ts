@@ -162,9 +162,9 @@ test('Proposer can read every non-thinking event and full arguments while only t
         assert.equal(binding, 'configured-agent');
         requests++;
         assert.deepEqual(Object.keys(request).sort(), [
+          'capture',
           'cwd',
           'message',
-          'outputSchema',
         ]);
         const cwd = string(request.cwd);
         const instructions = await readFile(join(cwd, 'AGENTS.md'), 'utf8');
@@ -212,11 +212,19 @@ test('Proposer can read every non-thinking event and full arguments while only t
           /MIDDLE_ACTION/,
         );
         assert.match(complete, /PUBLIC_TOOL_RESULT/);
+        if (forbidden) await writeFile(join(cwd, path), 'overwrite evidence');
+        const text = 'No supported edit.';
         return {
-          edits: forbidden
-            ? [{ op: 'replace', path, content: 'overwrite evidence' }]
-            : [],
-          reason: 'No supported edit.',
+          text,
+          snapshotRef: await artifacts.putJson({
+            text,
+            items: [
+              {
+                artifactRef: await artifacts.capture(join(cwd, 'candidate')),
+                reason: text,
+              },
+            ],
+          }),
         };
       },
       invoke: unused,
@@ -243,14 +251,14 @@ test('Proposer can read every non-thinking event and full arguments while only t
       'no-change',
     );
     forbidden = true;
-    await assert.rejects(
-      operation.execute(input, context.extend(services)),
-      /read.only/i,
+    assert.equal(
+      object(await operation.execute(input, context.extend(services))).status,
+      'no-change',
     );
     assert.equal(requests, 2);
-    assert.equal(commits, 1);
-    assert.equal(creates, 1);
-    assert.equal(releases, 1);
+    assert.equal(commits, 0);
+    assert.equal(creates, 0);
+    assert.equal(releases, 0);
     await operation.dispose();
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -465,6 +473,7 @@ test('training Proposer receives complete runs, authorized feedback and metric e
     const candidate = await artifacts.putJson({ kind: 'file-tree', files: [] });
     const context = new RuntimeContext().extend({
       directory: root,
+      signal: new AbortController().signal,
       artifacts,
       readCandidate: async (ref) => ({
         ref,
@@ -532,7 +541,14 @@ test('training Proposer receives complete runs, authorized feedback and metric e
           metricFile + JSON.stringify(evidence) + run,
           /PRIVATE|credential-in-allowed-field/,
         );
-        return { proposals: [] };
+        const text = 'No supported edit.';
+        return {
+          text,
+          snapshotRef: await artifacts.putJson({
+            text,
+            items: [{ artifactRef: candidate, reason: '' }],
+          }),
+        };
       },
     });
     const proposer = await createProposerAgent(

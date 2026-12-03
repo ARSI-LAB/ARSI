@@ -65,6 +65,16 @@ export async function readRetryCalls(
   const calls = facts.scan ? facts.scan('calls') : await facts.list('calls');
   for await (const call of calls) {
     if (call.experimentId !== id) continue;
+    if (
+      call.contractId === 'contract.agent' &&
+      call.status === 'succeeded' &&
+      typeof call.parentCallId === 'string' &&
+      Object.hasOwn(object(call.input), 'outputSchema')
+    ) {
+      const output = object(call.output);
+      if (Array.isArray(output.edits) || Array.isArray(output.proposals))
+        steps.set('legacy-agent-edits/' + call.parentCallId, call);
+    }
     if (typeof call.agentProjectArtifactRef === 'string') {
       const key = agentReplayKey(
         string(call.bindingId),

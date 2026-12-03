@@ -24,7 +24,12 @@ export interface Workspace {
   parentCandidateRef: string | null;
 }
 export interface WorkspaceService {
-  create(artifactRef?: string, parentCandidateRef?: string): Promise<Workspace>;
+  /** A supplied ref reopens an identical workspace across retry attempts. */
+  create(
+    artifactRef?: string,
+    parentCandidateRef?: string,
+    ref?: string,
+  ): Promise<Workspace>;
   read(ref: string): Promise<Workspace>;
   release(ref: string): Promise<void>;
 }

@@ -338,7 +338,7 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-Supply `outputSchema` when the caller needs a JSON object with known fields. Omit it to receive `{ text }` with the Agent’s final reply. The built-in backends support both forms.
+Supply `outputSchema` when the caller needs a JSON object with known fields. Omit it to receive `{ text }` with the Agent’s final reply. The built-in backends support both forms. For direct file editing, pass `capture` with the ordered relative directory paths in the prepared project. Runtime runs the Agent on a fresh copy and returns `{ text, snapshotRef }` after saving the files. Read the immutable manifest with `context.artifacts.readJson(snapshotRef)`. Its `items` follow the registered order, with an `artifactRef` and `reason` for each captured directory or an `error` for a rejected directory.
 
 ### Calls and resource cleanup
 

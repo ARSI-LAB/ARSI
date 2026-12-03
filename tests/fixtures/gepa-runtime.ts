@@ -1,9 +1,9 @@
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve, join, matchesGlob } from 'node:path';
+import { dirname, resolve, join, matchesGlob } from 'node:path';
 import { stringify } from 'yaml';
 import type {
   AgentInput,
@@ -458,6 +458,7 @@ function fakeAgentPlugin(
   modules: { id: string; path: string }[],
   reads: number,
   output?: JsonObject,
+  edits?: Readonly<Record<string, string | null>>,
 ): OperationDefinition<AgentInput, AgentOutput, JsonObject> {
   return {
     id: 'test.gepa-agent',
@@ -530,15 +531,18 @@ function fakeAgentPlugin(
             projectFiles,
             candidateFiles: files,
           });
-          return (
-            output ?? {
-              edits:
-                typeof proposals[moduleId] === 'string'
-                  ? [{ op: 'replace', path, content: proposals[moduleId] }]
-                  : [],
-              reason: 'controlled proposal',
+          const proposed = proposals[moduleId];
+          for (const [changedPath, content] of Object.entries(
+            edits ?? (typeof proposed === 'string' ? { [path]: proposed } : {}),
+          )) {
+            const destination = join(input.cwd, 'candidate', changedPath);
+            if (content === null) await rm(destination);
+            else {
+              await mkdir(dirname(destination), { recursive: true });
+              await writeFile(destination, content);
             }
-          );
+          }
+          return output ?? { text: 'controlled proposal' };
         },
         async dispose() {},
       };
@@ -561,6 +565,7 @@ export async function runGepa(options: {
   modelCallBudget?: number;
   reads?: number;
   agentOutput?: JsonObject;
+  agentEdits?: Readonly<Record<string, string | null>>;
   baselineFiles?: Record<string, string>;
   editConstraints?: JsonObject;
   modules?: { id: string; path: string }[];
@@ -638,6 +643,7 @@ export async function runGepa(options: {
         modules,
         options.reads ?? 0,
         options.agentOutput,
+        options.agentEdits,
       ),
     );
   registry.registerOperation(paretoEvolutionProposerDefinition);

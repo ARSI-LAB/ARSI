@@ -111,9 +111,9 @@ test('a complete mutation round uses sampled evidence, admits strict improvement
     assert.equal(run.agentCalls[0]!.moduleId, 'a');
     const request = run.agentCalls[0]!;
     assert.deepEqual(Object.keys(request.request).sort(), [
+      'capture',
       'cwd',
       'message',
-      'outputSchema',
     ]);
     assert.equal(request.evidence.view, 'training-summary');
     assert.deepEqual(object(request.metadata.editConstraints).allowedPaths, [
@@ -618,17 +618,9 @@ test('Proposer receives the existing training summary while Runtime retains full
 });
 
 for (const [name, edit, reason] of [
-  [
-    'another module',
-    { op: 'replace', path: 'b.md', content: 'B1' },
-    /not authorized/,
-  ],
-  ['deleted module', { op: 'delete', path: 'a.md' }, /not authorized/],
-  [
-    'empty module',
-    { op: 'replace', path: 'a.md', content: '' },
-    /content size/,
-  ],
+  ['another module', { 'b.md': 'B1' }, /does not authorize/],
+  ['deleted module', { 'a.md': null }, /not authorized/],
+  ['empty module', { 'a.md': '' }, /content size/],
 ] as const) {
   test(`the shared Proposer rejects ${name} before candidate evaluation`, async () => {
     await expectRunFailure(
@@ -640,14 +632,14 @@ for (const [name, edit, reason] of [
         selectionTasks: ['task-a'],
         scoreTable: { 'A0|B0': { scores: { 'task-a': 0.2 } } },
         proposals: {},
-        agentOutput: { edits: [edit], reason: 'Attempt a forbidden edit' },
+        agentEdits: edit,
       },
       reason,
     );
   });
 }
 
-test('empty edits from the shared Proposer retain the parent without evaluation', async () => {
+test('an unchanged workspace retains the parent without evaluation', async () => {
   const run = await runGepa({
     seed: 6,
     maxRounds: 1,
@@ -712,15 +704,12 @@ test('mutation treats module path metacharacters literally and rejects an expand
       proposals: { a: 'A1' },
       ...(editSibling
         ? {
-            agentOutput: {
-              edits: [{ op: 'replace', path: sibling, content: 'B1' }],
-              reason: 'Try a sibling',
-            },
+            agentEdits: { [sibling]: 'B1' },
           }
         : {}),
     };
     if (editSibling) {
-      await expectRunFailure(options, /not authorized/);
+      await expectRunFailure(options, /does not authorize/);
       continue;
     }
     const run = await runGepa(options);
@@ -776,13 +765,10 @@ for (const entry of constraintCases) {
   });
 }
 
-test('malformed reflective outputs fail before committing or evaluating a proposal', async () => {
+test('invalid free-form Agent backend results fail before candidate evaluation', async () => {
   const malformedOutputs: JsonObject[] = [
-    {
-      edits: [{ op: 'replace', path: 'a.md', content: 42 }],
-      reason: 'Invalid replacement type',
-    },
-    { edits: [{ op: 'replace', path: 'a.md', content: 'A1' }] },
+    { text: 42 },
+    { unrelated: 'Missing final text' },
   ];
   for (const agentOutput of malformedOutputs) {
     await expectRunFailure(
@@ -799,7 +785,7 @@ test('malformed reflective outputs fail before committing or evaluating a propos
         proposals: {},
         agentOutput,
       },
-      /Agent output/,
+      /Agent reply text must be a string/,
     );
   }
 });

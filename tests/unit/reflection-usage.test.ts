@@ -86,7 +86,7 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
     configSchema: { type: 'object' },
     async create() {
       return {
-        async execute(raw, context) {
+        async execute(raw, context): Promise<JsonObject> {
           const request = object(raw);
           if (string(request.message).includes('Improve the Proposer prompt')) {
             generated++;
@@ -112,7 +112,7 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
           prompts.push(
             await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8'),
           );
-          return { edits: [], reason: 'Keep the candidate' };
+          return { text: 'Keep the candidate' };
         },
         async dispose() {},
       };
@@ -281,7 +281,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
     contract: agentContract,
     configSchema: { type: 'object' },
     create: async () => ({
-      execute: async (raw, context) => {
+      execute: async (raw, context): Promise<JsonObject> => {
         const request = object(raw);
         await context.charge('modelCalls', 1);
         if (string(request.message).includes('Inspect proposer changes')) {
@@ -323,16 +323,11 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
             },
           },
         });
-        return {
-          edits: [
-            {
-              op: 'replace',
-              path: 'asset.md',
-              content: `candidate revision ${proposals}`,
-            },
-          ],
-          reason: `proposed revision ${proposals}`,
-        };
+        await writeFile(
+          join(string(request.cwd), 'candidate/asset.md'),
+          `candidate revision ${proposals}`,
+        );
+        return { text: `proposed revision ${proposals}` };
       },
       dispose: async () => {},
     }),

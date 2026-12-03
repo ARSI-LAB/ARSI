@@ -1,26 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile } from 'node:fs/promises';
+import { mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  RuntimeContext,
-  type Candidate,
-  type JsonObject,
-} from '../../src/contracts/index.js';
-import { object } from '../../src/shared/json.js';
+import { RuntimeContext, type Candidate } from '../../src/contracts/index.js';
 import {
   FileArtifacts,
+  FileFacts,
   FileWorkspaces,
 } from '../../src/runtime/storage/index.js';
 import { createFileApplication } from '../../src/plugins/shared/file-application/files.js';
 import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
+import { object } from '../../src/shared/json.js';
 import { resourceFiles } from '../../src/plugins/shared/agent-editing/index.js';
 
-async function fixture(responses: JsonObject[]) {
+async function fixture(
+  edit: (cwd: string, slots: string[]) => Promise<string>,
+) {
   const root = await mkdtemp(join(tmpdir(), 'rsi-proposer-recovery-'));
   const artifacts = new FileArtifacts(join(root, 'artifacts'));
   const workspaces = new FileWorkspaces(join(root, 'workspaces'), artifacts);
+  const facts = new FileFacts(join(root, 'facts'));
   const initial = {
     'skill.md': 'one\nmiddle\nthree\n',
     'other.md': 'original',
@@ -43,7 +43,8 @@ async function fixture(responses: JsonObject[]) {
   const target = {
     schemaVersion: 'rsi.target/v1',
     id: 'edit-recovery',
-    entries: [...Object.keys(initial), 'new.md'].map((path) => ({
+    protected: ['notes.md'],
+    entries: ['skill.md', 'other.md', 'new.md'].map((path) => ({
       path,
       kind: 'file',
       description: 'editable instructions',
@@ -53,7 +54,6 @@ async function fixture(responses: JsonObject[]) {
   };
   const controller = new AbortController();
   let requests = 0;
-  let commits = 0;
   const context = new RuntimeContext().extend({
     experimentId: 'exp',
     callId: 'call',
@@ -66,6 +66,7 @@ async function fixture(responses: JsonObject[]) {
     cleanup: new AbortController().signal,
     artifacts,
     workspaces,
+    facts,
     readCandidate: async (ref) => {
       const candidate = candidates.get(ref);
       assert.ok(candidate);
@@ -78,10 +79,18 @@ async function fixture(responses: JsonObject[]) {
     },
     applicationMetadata: async () => ({ target }),
     readEvidence: async () => ({}),
-    invokeAgent: async () => {
-      const result = responses[requests++];
-      assert.ok(result, 'no unexpected model retry');
-      return result;
+    invokeAgent: async (_binding, input) => {
+      requests++;
+      assert.equal(input.outputSchema, undefined);
+      assert.ok(input.capture);
+      const text = await edit(input.cwd, input.capture);
+      const items = await Promise.all(
+        input.capture.map(async (path, index) => ({
+          artifactRef: await artifacts.capture(join(input.cwd, path)),
+          reason: index === 0 ? text : '',
+        })),
+      );
+      return { text, snapshotRef: await artifacts.putJson({ text, items }) };
     },
   });
   const unused = async (): Promise<never> => {
@@ -104,7 +113,6 @@ async function fixture(responses: JsonObject[]) {
   const execution = context.extend({
     application: async (input) => {
       assert.equal(input.action, 'commit');
-      commits++;
       return application.execute(
         {
           action: 'commit',
@@ -131,14 +139,14 @@ async function fixture(responses: JsonObject[]) {
     execution,
     controller,
     requests: () => requests,
-    commits: () => commits,
-    execute: (editConstraints?: JsonObject) =>
+    candidateCount: () => candidates.size,
+    execute: (maxCandidates?: number) =>
       proposer.execute(
         {
           parent: 'base',
           goal: 'Improve instructions',
           evidenceRefs: [],
-          ...(editConstraints ? { editConstraints } : {}),
+          ...(maxCandidates === undefined ? {} : { maxCandidates }),
         },
         execution,
       ),
@@ -150,194 +158,74 @@ async function fixture(responses: JsonObject[]) {
   };
 }
 
-test('Composer conflict retains the whole parent and the next proposal can commit', async () => {
-  const f = await fixture([
-    {
-      edits: [
-        { op: 'replace', path: 'other.md', content: 'must not be applied' },
-        { op: 'replace', path: 'skill.md', content: 'changed' },
-        { op: 'delete', path: 'skill.md' },
-      ],
-      reason: 'Compose changes',
-    },
-    {
-      edits: [{ op: 'replace', path: 'skill.md', content: 'next proposal' }],
-      reason: 'Continue',
-    },
-  ]);
-  try {
-    const result = object(await f.execute());
-    assert.equal(result.status, 'no-change');
-    assert.equal(result.candidateRef, 'base');
-    assert.equal(result.diffRef, null);
-    assert.match(String(result.rationale), /conflict|merge/i);
-    const parent = await f.execution.readCandidate('base');
-    assert.deepEqual(
-      await resourceFiles(parent.artifactRef, f.execution),
-      f.initial,
-    );
-    assert.deepEqual(await readdir(join(f.root, 'workspaces')), []);
-    const next = object(await f.execute());
-    assert.equal(next.status, 'created');
-    const candidate = await f.execution.readCandidate(
-      String(next.candidateRef),
-    );
-    assert.deepEqual(await resourceFiles(candidate.artifactRef, f.execution), {
-      'skill.md': 'next proposal',
-      'other.md': 'original',
-      'notes.md': 'original notes',
-    });
-    assert.equal(f.requests(), 2);
-    assert.deepEqual(await readdir(join(f.root, 'workspaces')), []);
-  } finally {
-    await f.close();
-  }
+test('a single file proposal can replace, create and delete authorized files', async (t) => {
+  const f = await fixture(async (cwd, slots) => {
+    assert.deepEqual(slots, ['candidate']);
+    const candidate = join(cwd, 'candidate');
+    await writeFile(join(candidate, 'skill.md'), 'ONE\nmiddle\nTHREE\n');
+    await writeFile(join(candidate, 'new.md'), '');
+    await rm(join(candidate, 'other.md'));
+    return 'Revise instructions';
+  });
+  t.after(f.close);
+  const result = await f.execute();
+  assert.equal(result.status, 'created');
+  assert.equal(result.rationale, 'Revise instructions');
+  const candidate = await f.execution.readCandidate(result.candidateRef);
+  assert.deepEqual(await resourceFiles(candidate.artifactRef, f.execution), {
+    'skill.md': 'ONE\nmiddle\nTHREE\n',
+    'new.md': '',
+    'notes.md': 'original notes',
+  });
+  const parent = await f.execution.readCandidate('base');
+  assert.deepEqual(
+    await resourceFiles(parent.artifactRef, f.execution),
+    f.initial,
+  );
+  assert.deepEqual(await readdir(join(f.root, 'workspaces')), []);
 });
 
-test('Composer merges duplicate paths before committing through the Application', async () => {
-  const f = await fixture([
-    {
-      edits: [
-        { op: 'replace', path: 'skill.md', content: 'ONE\nmiddle\nthree\n' },
-        { op: 'replace', path: 'skill.md', content: 'one\nmiddle\nTHREE\n' },
-      ],
-      reason: 'Independent improvements',
-    },
-    {
-      edits: [
-        { op: 'create', path: 'new.md', content: 'First addition' },
-        { op: 'create', path: 'new.md', content: 'Conflicting addition' },
-      ],
-      reason: 'Independent additions',
-    },
-  ]);
-  try {
-    const result = object(await f.execute());
-    assert.equal(result.status, 'created');
-    const candidate = await f.execution.readCandidate(
-      String(result.candidateRef),
-    );
-    assert.equal(
-      (await resourceFiles(candidate.artifactRef, f.execution))['skill.md'],
-      'ONE\nmiddle\nTHREE\n',
-    );
-    const conflicting = await f.execute();
-    assert.equal(conflicting.status, 'no-change');
-    assert.match(conflicting.rationale, /different new-file additions/);
-  } finally {
-    await f.close();
-  }
+test('a ranked batch keeps valid edits in order when one candidate is rejected', async (t) => {
+  const f = await fixture(async (cwd, slots) => {
+    assert.deepEqual(slots, [
+      'candidates/01',
+      'candidates/02',
+      'candidates/03',
+    ]);
+    await writeFile(join(cwd, slots[0]!, 'skill.md'), 'First valid candidate');
+    await writeFile(join(cwd, slots[1]!, 'notes.md'), 'Unauthorized');
+    await writeFile(join(cwd, slots[2]!, 'skill.md'), 'Third valid candidate');
+    return 'Prefer the first candidate.';
+  });
+  t.after(f.close);
+  const result = await f.execute(3);
+  assert.equal(result.status, 'batch');
+  assert.equal(f.requests(), 1);
+  assert.equal(f.candidateCount(), 3);
+  assert.deepEqual(
+    result.candidates.map((entry) => entry.rationale),
+    ['Prefer the first candidate.', 'Changed skill.md.'],
+  );
+  assert.deepEqual(
+    await Promise.all(
+      result.candidates.map(async ({ candidateRef }) => {
+        const candidate = await f.execution.readCandidate(candidateRef);
+        assert.equal(candidate.parentRef, 'base');
+        return (await resourceFiles(candidate.artifactRef, f.execution))[
+          'skill.md'
+        ];
+      }),
+    ),
+    ['First valid candidate', 'Third valid candidate'],
+  );
 });
 
-test('Composer does not disguise unauthorized edits or cancellation as merge fallback', async () => {
-  const response: JsonObject = {
-    edits: [
-      { op: 'replace', path: 'other.md', content: 'unauthorized' },
-      { op: 'replace', path: 'skill.md', content: 'changed' },
-      { op: 'delete', path: 'skill.md' },
-    ],
-    reason: 'Invalid scope',
-  };
-  const f = await fixture([response, response]);
-  try {
-    await assert.rejects(
-      f.execute({ allowedPaths: ['skill.md'] }),
-      /authorized/,
-    );
-    f.controller.abort(new Error('cancelled by caller'));
-    await assert.rejects(f.execute(), /cancelled by caller/);
-    assert.deepEqual(await readdir(join(f.root, 'workspaces')), []);
-  } finally {
-    await f.close();
-  }
-});
-
-test('a single proposal can patch, replace, create and delete files', async () => {
-  const f = await fixture([
-    {
-      edits: [
-        {
-          op: 'patch',
-          path: 'skill.md',
-          changes: [
-            { oldText: 'one', newText: 'one three' },
-            { oldText: 'three', newText: 'THREE' },
-          ],
-        },
-        { op: 'create', path: 'new.md', content: '' },
-        { op: 'replace', path: 'notes.md', content: 'updated notes' },
-        { op: 'delete', path: 'other.md' },
-      ],
-      reason: 'Revise instructions',
-    },
-  ]);
-  try {
-    const result = await f.execute();
-    assert.equal(result.status, 'created');
-    const candidate = await f.execution.readCandidate(result.candidateRef);
-    assert.deepEqual(await resourceFiles(candidate.artifactRef, f.execution), {
-      'skill.md': 'one three\nmiddle\nTHREE\n',
-      'new.md': '',
-      'notes.md': 'updated notes',
-    });
-  } finally {
-    await f.close();
-  }
-});
-
-test('an ambiguous patch prevents the whole batch from being submitted', async () => {
-  const f = await fixture([
-    {
-      edits: [
-        { op: 'create', path: 'new.md', content: 'uncommitted' },
-        {
-          op: 'patch',
-          path: 'skill.md',
-          changes: [{ oldText: 'e', newText: '' }],
-        },
-      ],
-      reason: 'Invalid edit batch',
-    },
-  ]);
-  try {
-    await assert.rejects(f.execute(), /skill.md.*ambiguous/);
-    assert.equal(f.commits(), 0);
-    const parent = await f.execution.readCandidate('base');
-    assert.deepEqual(
-      await resourceFiles(parent.artifactRef, f.execution),
-      f.initial,
-    );
-  } finally {
-    await f.close();
-  }
-});
-
-test('edit operations enforce parent file existence and reject mixed edits to the same path', async () => {
-  const patch = {
-    op: 'patch',
-    path: 'skill.md',
-    changes: [{ oldText: 'middle', newText: 'updated' }],
-  };
-  const f = await fixture([
-    {
-      edits: [{ op: 'replace', path: 'new.md', content: '' }],
-      reason: 'Replace a missing file',
-    },
-    {
-      edits: [{ op: 'create', path: 'skill.md', content: '' }],
-      reason: 'Create an existing file',
-    },
-    {
-      edits: [patch, { op: 'replace', path: 'skill.md', content: '' }],
-      reason: 'Mix operations on the same file',
-    },
-  ]);
-  try {
-    await assert.rejects(f.execute(), /Cannot replace new\.md/);
-    await assert.rejects(f.execute(), /Cannot create skill\.md/);
-    await assert.rejects(f.execute(), /Duplicate edit path: skill\.md/);
-    assert.equal(f.commits(), 0);
-  } finally {
-    await f.close();
-  }
+test('a rejected edit and unchanged siblings fail with the original slot number', async (t) => {
+  const f = await fixture(async (cwd, slots) => {
+    await writeFile(join(cwd, slots[1]!, 'notes.md'), 'Unauthorized');
+    return 'Changed only the second candidate.';
+  });
+  t.after(f.close);
+  await assert.rejects(f.execute(2), /Candidate 02: protected path: notes\.md/);
+  assert.equal(f.candidateCount(), 1);
 });

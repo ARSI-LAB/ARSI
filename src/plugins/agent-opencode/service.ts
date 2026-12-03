@@ -51,15 +51,17 @@ export const createAgentOpenCode: OperationDefinition<
           ...nativeDiagnostics(scope, diagnosticValues),
         });
       };
+      const continuingSession = options.some((option) =>
+        /^(?:--(?:continue|session)(?:=|$)|-[^-][^=]*[cs]|-[cs])/.test(option),
+      );
+      if (request.capture && continuingSession)
+        throw new Error('OpenCode workspace editing requires a new session');
       const { outputSchema } = request;
       if (outputSchema === undefined)
         return run(request.cwd, launchEnvironment(request.cwd));
 
       const projectConfigDisabled = /^(?:1|true)$/i.test(
         process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? '',
-      );
-      const continuingSession = options.some((option) =>
-        /^(?:--(?:continue|session)(?:=|$)|-[cs])/.test(option),
       );
       const temporary = await mkdtemp(join(context.directory, 'opencode-'));
       try {

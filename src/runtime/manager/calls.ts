@@ -21,7 +21,7 @@ import type {
   Operation,
   OperationDefinition,
 } from '../../contracts/index.js';
-import { object, digest, json } from '../../shared/json.js';
+import { object, digest, json, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import { errorText } from '../../shared/errors.js';
 import {
@@ -32,6 +32,7 @@ import {
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
 import { agentReplayKey } from './retry.js';
+import { readEditSnapshot } from '../services/agent-execution/edit-snapshot.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
@@ -280,9 +281,19 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           : undefined;
       if (prior?.status === 'succeeded') {
         const output = checkedOutput(prior.output);
+        if (agentInput?.capture)
+          await readEditSnapshot(ctx, string(object(output).snapshotRef));
         reportReuse?.(prior);
         return output;
       }
+      if (
+        agentInput?.capture &&
+        !prior &&
+        options.retryCalls?.has('legacy-agent-edits/' + caller.callId)
+      )
+        throw new Error(
+          'Cannot resume an unfinished JSON edit as a workspace edit. Use the original experiment version to resume.',
+        );
       ctx.signal.throwIfAborted();
       // Receipt recovery does not reserve a version; pin it together with its lease.
       const binding = options.binding(bindingId);

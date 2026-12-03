@@ -1,3 +1,4 @@
+import { OperationRejectedError } from '../../../contracts/index.js';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { join, matchesGlob, posix } from 'node:path';
 import type { JsonObject, JsonValue } from '../../../contracts/index.js';
@@ -228,20 +229,33 @@ export function checkTarget(
           ? 'delete'
           : 'modify';
     if (target.protected.some((pattern) => matchesGlob(path, pattern)))
-      throw new Error(`protected path: ${path}`);
+      throw new OperationRejectedError(`protected path: ${path}`);
     const entry = targetEntry(target, path);
     if (!entry || !entry.changes.includes(change))
-      throw new Error(`change is not authorized: ${change} ${path}`);
+      throw new OperationRejectedError(
+        `change is not authorized: ${change} ${path}`,
+      );
     if (allowed && !allowed.some((pattern) => matchesGlob(path, pattern)))
-      throw new Error(`editConstraints does not authorize ${path}`);
+      throw new OperationRejectedError(
+        `editConstraints does not authorize ${path}`,
+      );
     if (next) {
       const content = Buffer.from(next.content, 'base64');
-      new TextDecoder('utf-8', { fatal: true }).decode(content);
+      try {
+        new TextDecoder('utf-8', { fatal: true }).decode(content);
+      } catch (cause) {
+        throw new OperationRejectedError(
+          `Invalid UTF-8 candidate file: ${path}`,
+          { cause },
+        );
+      }
       if (
         content.length < entry.minBytes ||
         (entry.maxBytes !== undefined && content.length > entry.maxBytes)
       )
-        throw new Error(`content size outside bounds: ${path}`);
+        throw new OperationRejectedError(
+          `content size outside bounds: ${path}`,
+        );
       bytes += content.length;
     } else bytes += Buffer.from(previous.content, 'base64').length;
     roots.add(entry.path);
@@ -261,7 +275,7 @@ export function checkTarget(
       changes.length > target.maxChangedFiles) ||
     (maxChangedFiles !== undefined && changes.length > maxChangedFiles)
   )
-    throw new Error('maxChangedFiles exceeded');
+    throw new OperationRejectedError('maxChangedFiles exceeded');
   const maxChangedBytes = integer(
     constraints.maxChangedBytes,
     'maxChangedBytes',
@@ -270,12 +284,12 @@ export function checkTarget(
     (target.maxChangedBytes !== undefined && bytes > target.maxChangedBytes) ||
     (maxChangedBytes !== undefined && bytes > maxChangedBytes)
   )
-    throw new Error('maxChangedBytes exceeded');
+    throw new OperationRejectedError('maxChangedBytes exceeded');
   const maxChangedSubtrees = integer(
     constraints.maxChangedSubtrees,
     'maxChangedSubtrees',
   );
   if (maxChangedSubtrees !== undefined && roots.size > maxChangedSubtrees)
-    throw new Error('maxChangedSubtrees exceeded');
+    throw new OperationRejectedError('maxChangedSubtrees exceeded');
   return changes;
 }

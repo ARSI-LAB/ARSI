@@ -1,0 +1,73 @@
+import {
+  OperationRejectedError,
+  type ApplicationOutput,
+  type JsonObject,
+  type RuntimeContext,
+} from '../../../contracts/index.js';
+import { digest } from '../../../shared/json.js';
+
+export async function commitEdit(
+  context: RuntimeContext,
+  parentCandidateRef: string,
+  snapshotRef: string,
+  index: number,
+  item: { artifactRef: string },
+  editConstraints?: JsonObject,
+): Promise<
+  Extract<ApplicationOutput, { action: 'commit' }> &
+    (
+      | { status: 'created'; diffRef: string }
+      | { status: 'no-change'; diffRef: null }
+    )
+> {
+  const ref =
+    'edit-' +
+    digest({
+      call: context.callId,
+      snapshotRef,
+      index,
+      parentCandidateRef,
+      editConstraints: editConstraints ?? {},
+    });
+  let outcome: JsonObject | undefined;
+  try {
+    outcome = await context.facts.read('edit-acceptance', ref);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+      throw error;
+  }
+  if (typeof outcome?.error === 'string')
+    throw new OperationRejectedError(outcome.error);
+  const workspace = await context.workspaces.create(
+    item.artifactRef,
+    parentCandidateRef,
+    ref,
+  );
+  try {
+    const committed = await context.application({
+      action: 'commit',
+      parentCandidateRef,
+      editRef: workspace.ref,
+      ...(editConstraints ? { editConstraints } : {}),
+    });
+    // The Application contract is checked by the Manager.
+    if (committed.action !== 'commit')
+      throw new Error('Application did not return a commit result');
+    const { status, candidateRef, diffRef } = committed;
+    if (typeof candidateRef !== 'string')
+      throw new Error('Application did not return a candidate reference');
+    if (status === 'created' && typeof diffRef === 'string')
+      return { action: 'commit', status, candidateRef, diffRef };
+    if (status === 'no-change' && diffRef === null)
+      return { action: 'commit', status, candidateRef, diffRef };
+    throw new Error('Invalid Application commit result');
+  } catch (error) {
+    if (error instanceof OperationRejectedError)
+      await context.facts.write('edit-acceptance', ref, {
+        error: error.message,
+      });
+    throw error;
+  } finally {
+    await context.workspaces.release(workspace.ref);
+  }
+}

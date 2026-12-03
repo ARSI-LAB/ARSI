@@ -338,7 +338,7 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-调用方需要读取固定字段时，请传入 `outputSchema`。省略该字段可通过 `{ text }` 获取 Agent 的最终回复。内置后端均支持这两种调用。
+调用方需要读取固定字段时，请传入 `outputSchema`。省略该字段可通过 `{ text }` 获取 Agent 的最终回复。内置后端均支持这两种调用。直接编辑文件时，用 `capture` 传入已准备项目中按序排列的相对目录路径。Runtime 在独立副本中运行 Agent，保存文件后返回 `{ text, snapshotRef }`。通过 `context.artifacts.readJson(snapshotRef)` 可以读取不可变清单。清单的 `items` 沿用登记顺序，每项包含目录的 `artifactRef` 和 `reason`，被拒绝时包含 `error`。
 
 ### 调用与资源清理
 

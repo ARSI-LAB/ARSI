@@ -35,6 +35,13 @@ export const createAgentDsh: OperationDefinition<
         'agent.dsh config.options',
       );
       const { outputSchema } = request;
+      if (
+        request.capture &&
+        options.some((option) =>
+          /^--(?:session-id|resume|continue)(?:=|$)/.test(option),
+        )
+      )
+        throw new Error('DSH workspace editing requires a new session');
       const { directory, instructionBytes } = outputSchema
         ? await prepareNativeOutputProject(
             { ...request, outputSchema },

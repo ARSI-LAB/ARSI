@@ -177,14 +177,7 @@ for (const customized of [false, true]) {
                   : /Propose configuration candidates/,
               );
               assert.equal(Object.hasOwn(metadata, 'memory'), false);
-              return {
-                proposals: [
-                  {
-                    edits: [],
-                    reason: 'Need a different supported mechanism.',
-                  },
-                ],
-              };
+              return { text: 'Need a different supported mechanism.' };
             } else {
               assert.equal(
                 await readFile(join(cwd, 'context/memory/index.md'), 'utf8'),
@@ -195,20 +188,16 @@ for (const customized of [false, true]) {
                 /Revised method: distinguish graph coverage/,
               );
             }
-            return {
-              proposals: [
-                {
-                  edits: [
-                    {
-                      op: 'replace',
-                      path: 'tuning.json',
-                      content: JSON.stringify({ batch: proposals }),
-                    },
-                  ],
-                  reason: 'Test a discriminating configuration',
-                },
-              ],
-            };
+            await writeFile(
+              join(cwd, 'candidates/01/tuning.json'),
+              JSON.stringify({ batch: proposals }),
+            );
+            await mkdir(join(cwd, 'notes'), { recursive: true });
+            await writeFile(
+              join(cwd, 'notes/01.md'),
+              'Test a discriminating configuration',
+            );
+            return { text: 'Updated the first configuration candidate.' };
           },
           async dispose() {},
         };

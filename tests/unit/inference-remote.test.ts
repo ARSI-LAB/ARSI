@@ -1009,3 +1009,38 @@ test('configuration candidates allow engine options and nested values without di
     await f.close();
   }
 });
+
+test('remote Application rejects malformed tuning content as a candidate error', async () => {
+  const f = await fixture();
+  const services = servicesFor(f.root);
+  const app = await inferenceDefinition.create(f.config, services);
+  try {
+    const context = call(services);
+    const baseline = await app.execute({ action: 'initialize' }, context);
+    assert.equal(baseline.action, 'initialize');
+    const parent = await context.readCandidate(baseline.initialCandidateRef);
+    const edit = await services.workspaces.create(
+      parent.artifactRef,
+      parent.ref,
+    );
+    try {
+      await writeFile(join(edit.directory, 'tuning.json'), '{invalid');
+      await assert.rejects(
+        app.execute(
+          {
+            action: 'commit',
+            parentCandidateRef: parent.ref,
+            editRef: edit.ref,
+          },
+          context,
+        ),
+        { name: 'OperationRejectedError' },
+      );
+    } finally {
+      await services.workspaces.release(edit.ref);
+    }
+  } finally {
+    await app.dispose();
+    await f.close();
+  }
+});

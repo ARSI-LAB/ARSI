@@ -9,7 +9,7 @@
 Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getting-started_zh.md#2-编写-recipe-并选择内置-policy)：
 
 | 字段            | 必填 | 职责                                     | 填写方式                                                                                                                                                                     |
-| --------------- | ---- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --------------- | ---- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schemaVersion` | 是   | 指定 Recipe 的格式版本。                 | 填写 Recipe 所使用的协议版本标识，如 `rsi.recipe/v1`（当前仅支持此版本）。                                                                                                   |
 | `id`            | 是   | 为这份实验配置命名。                     | 如 `my-terminal-skills`；某次运行的实验 ID 可通过 CLI 的 `--id` 指定。                                                                                                       |
 | `description`   | 否   | 说明这份配置的用途。                     | 填写一段说明文字。                                                                                                                                                           |
@@ -129,10 +129,10 @@ settings:
 ### 原生 CLI 后端
 
 - **用户负责准备环境**：安装或更新所选 CLI，并在 Recipe 中选择对应的 Agent 后端。使用启动 RSI 的同一系统用户完成 CLI 登录或模型服务配置，再通过 CLI 确认模型可用。已有配置可直接沿用，无需在 Recipe 中重复填写 API 地址和密钥。
-- **RSI 自动完成调用**：启动对应 CLI，为任务准备工作目录、提示词和会话，调用原生工具读取任务文件，校验返回结果，并在调用结束时清理进程和临时调用文件。Agent 返回修改建议，由 RSI 检查并应用。
+- **RSI 自动完成调用**：启动对应 CLI，为任务准备工作目录、提示词和会话，调用原生工具读取任务文件，校验返回结果，并在调用结束时清理进程和临时调用文件。生成文件提案时，Agent 编辑候选副本，由 RSI 检查保存下来的改动。
 
 | 后端 | 安装与配置说明 | 登录或验证 | Recipe 的 `plugin` |
-| --- | --- | --- | --- |
+| ------------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------ |
 | Codex | [官方文档](https://developers.openai.com/codex/cli/) | `codex login` 登录，`codex login status` 检查；运行 `codex` 验证模型 | `agent.codex` |
 | Claude Code 2.1.248 或更高版本 | [官方文档](https://code.claude.com/docs/en/setup) | `claude auth login` 登录，`claude auth status` 检查；运行 `claude` 验证模型 | `agent.claudecode` |
 | DSH | [官方文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | 配置 headless profile 后，运行 `dsh --profile headless "Reply with OK."` 验证模型 | `agent.dsh` |
@@ -154,16 +154,18 @@ bindings:
 Codex 接收 `codex app-server --help` 列出的参数。RSI 将 Claude Code 参数用于打印模式，将 DSH 参数放在读取标准输入的任务标记 `-` 前，并将 OpenCode 参数传给独立实例的 `run` 命令。
 
 | 后端 | 模型与推理配置写法 |
-| --- | --- |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH | 在原生 headless profile 中设置模型。例如，`options: ["--session-id", "existing-session-id"]` 可选用该 profile 已保存的会话。 |
+| DSH         | 在原生 headless profile 中设置模型。例如，`options: ["--session-id", "existing-session-id"]` 可在普通调用中选用该 profile 已保存的会话。 |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`，其中 `#variant` 后缀可省略。 |
+
+捕获文件改动的 Agent 调用会在已准备好的工作区启动新会话。此类调用请移除 DSH 的 `--session-id`、OpenCode 的 `--continue` 或 `--session` 及其短参数别名。无需捕获文件的调用可以续用原生会话。
 
 RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列后端专用参数也由 RSI 管理。无论参数和值分开填写，还是写成 `--flag=value`，Recipe 校验都会拒绝直接填写的保留参数。如果展开后的参数命中保留规则，调用会在 CLI 启动前报错。Claude Code 的保留短参数也不能通过 `-cv` 等组合写法传入。
 
 | 后端 | 保留的协议参数 |
-| --- | --- |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Codex | `--listen`、`--stdio`、`--print-startup-config`、`--startup-sign-out`，以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema`、`generate-internal-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`project_root_markers`、`sandbox_workspace_write.network_access`、`features.multi_agent`、`agents.max_depth` 和 `agents.<role>.config_file`，也保留对 `sandbox_workspace_write`、`features` 和 `agents` 整张表的赋值。`--enable` 和 `--disable` 也保留 `multi_agent`。 |
 | Claude Code | `-p` / `--print`、`--input-format`、`--output-format`、`--verbose`、`--no-session-persistence`、`--forward-subagent-text`、`--json-schema`、`-v`。 |
 | DSH | `--profile`、`--from-default-profile`、`--patch`、`--json`、`--dump-config`、`--dump-config-schema`、`--dump-default-config`。 |
@@ -190,7 +192,7 @@ arsi run path/to/recipe.yaml
 
 使用源码仓库时，将 `arsi` 换为 `pnpm arsi`。如果找不到原生 CLI，重新打开终端，或在绑定的 `config` 中用 `executable` 指定 CLI 完整路径。
 
-原生 CLI 后端可加 `timeoutMs: 180000`，将每次 Agent 任务限制为 3 分钟；省略则不设此期限。它们不支持用 `budget.modelCalls` 限制模型请求次数。Agent 返回修改建议，由 RSI 检查并应用。项目指令、任务正文模板（`messageTemplates`）和 Skills 在 Proposer 等调用组件中配置。
+原生 CLI 后端可加 `timeoutMs: 180000`，将每次 Agent 任务限制为 3 分钟；省略则不设此期限。它们不支持用 `budget.modelCalls` 限制模型请求次数。生成文件提案时，Agent 编辑候选副本，由 RSI 检查保存下来的改动。项目指令、任务正文模板（`messageTemplates`）和 Skills 在 Proposer 等调用组件中配置。
 
 ## 推理优化
 
@@ -219,11 +221,11 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 ## Proposer 文件编辑
 
-`proposer.agent` 使用一套 Agent 输出 Schema。`edits` 中的每一项都有路径和 `op`。`replace` 和 `create` 提供完整的 `content`，`patch` 在 `changes` 中提供精确的 `oldText` 和 `newText`，`delete` 只需提供路径。同一个提案可以对不同路径使用不同操作。Proposer 和 Application 会执行编辑约束和 Target 权限检查。
+RSI 为 `proposer.agent` 准备父候选副本。Agent 直接编辑副本，可以在最终回复中解释修改。RSI 保存修改后的文件，再由 Application 检查 Target 和当前的 `editConstraints`。
 
-如果路径使用了 `patch`，该路径只能有一条操作。同一路径上的多条整文件编辑仍按现有规则合并和处理冲突。
+单候选使用 `candidate/`。当 Policy 请求一批候选时，一个 Agent 按推荐顺序编辑 `candidates/01/`、`candidates/02/` 等副本，并可在对应的 `notes/01.md`、`notes/02.md` 中说明理由。未使用的副本保持原样。RSI 按顺序提交通过校验的修改，并记录其他候选的拒绝原因。所有副本均无改动时，Proposer 返回 `no-change`。
 
-迁移自定义 Proposer prompt 时，从绑定配置删除 `editProtocol`，并为每条 edit 添加 `op`。整文件编辑中，已有文件用 `replace`，新文件用 `create`，删除用 `delete`。已有的带 `op` 的 patch 操作保留原有字段。
+迁移自定义 Proposer 提示词时，请指示 Agent 直接编辑这些工作区副本，并用自然语言回复。
 
 ## 限制与预算
 
@@ -234,7 +236,7 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺省时”指对应配置最终仍未设置该项的情况；其他层的限制仍可能生效。
 
 | 位置                                  | 配置项                                             | 含义                                                                                                    | 缺省时                                                                            |
-| ------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| ------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Recipe                                | `budget.operations`                                | Runtime 操作调用总数上限，包含嵌套调用。                                                                | 无实验级次数上限。                                                                |
 | Recipe                                | `budget.evaluationRuns`                            | 评测调用总数上限；一次调用可包含多个任务，OperatorBench 的评测和性能分析调用均计入。                    | 无实验级评测次数上限。                                                            |
 | Recipe                                | `budget.modelCalls`                                | 支持计量的后端实际模型请求总数上限，包含重试、输出纠正和子 Agent；不限制基准 Solver 或原生 Codex、Claude Code 或 DSH 请求。 | 无实验级模型调用次数上限。                                                        |

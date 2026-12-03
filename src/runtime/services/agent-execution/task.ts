@@ -1,3 +1,4 @@
+import { rm } from 'node:fs/promises';
 import type {
   AgentObservation,
   EventPipeline,
@@ -18,6 +19,11 @@ import {
 import { object } from '../../../shared/json.js';
 import { FileAgentRecorder } from '../../storage/agent-records.js';
 import { agentProgress } from './progress.js';
+import {
+  prepareEditAttempt,
+  saveEditSnapshot,
+  savedEditSnapshot,
+} from './edit-snapshot.js';
 
 /** Installed by the registry for every Agent. Plugins need only execute/dispose. */
 export function managedAgentOperation(operation: Operation): Operation {
@@ -31,8 +37,15 @@ export function managedAgentOperation(operation: Operation): Operation {
       );
       if (request.outputSchema)
         validateSchemaDefinition(request.outputSchema, 'Agent outputSchema');
+      if (request.capture && (request.outputSchema || request.role))
+        throw new Error(
+          'File capture requires a main Agent task without outputSchema',
+        );
       context.signal.throwIfAborted();
-      const directory = request.cwd;
+      if (request.capture) {
+        const saved = await savedEditSnapshot(context);
+        if (saved) return saved;
+      }
       const controller = new AbortController();
       const signal = AbortSignal.any([context.signal, controller.signal]);
       const execution = (async (): Promise<JsonObject> => {
@@ -91,13 +104,25 @@ export function managedAgentOperation(operation: Operation): Operation {
           }
           return Reflect.apply(context.event.emit, context.event, args);
         }) as EventPipeline['emit'];
-        const scope = context.extend({
-          agentProject: directory,
-          signal,
-          event: { ...context.event, emit },
-        });
+        let attempt: string | undefined;
         try {
-          const output = await operation.execute(input, scope);
+          if (request.capture)
+            attempt = await prepareEditAttempt(
+              request.cwd,
+              request.capture,
+              context,
+            );
+          const cwd = attempt ?? request.cwd;
+          const scope = context.extend({
+            agentProject: cwd,
+            signal,
+            event: { ...context.event, emit },
+          });
+          signal.throwIfAborted();
+          const output = await operation.execute(
+            attempt ? { ...object(input), cwd } : input,
+            scope,
+          );
           signal.throwIfAborted();
           let result: JsonObject;
           try {
@@ -112,6 +137,17 @@ export function managedAgentOperation(operation: Operation): Operation {
               { cause: error },
             );
           }
+          if (request.capture && attempt) {
+            if (typeof result.text !== 'string')
+              throw new Error('Invalid Agent reply text');
+            return await saveEditSnapshot(
+              scope,
+              attempt,
+              request.capture,
+              result.text,
+              request.cwd,
+            );
+          }
           return result;
         } finally {
           reportProgress = undefined;
@@ -120,6 +156,7 @@ export function managedAgentOperation(operation: Operation): Operation {
           } catch {
             // Closing optional telemetry cannot replace execution or cancellation.
           }
+          if (attempt) await rm(attempt, { recursive: true, force: true });
         }
       })();
       active.set(controller, execution);

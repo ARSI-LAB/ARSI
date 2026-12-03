@@ -146,6 +146,7 @@ export function Experiment({
                   key={`${candidate ?? ''}:${measurement ?? ''}`}
                   id={id}
                   candidate={candidate}
+                  policyRef={result.data.policyRef}
                   measurement={measurement}
                 />
               </>

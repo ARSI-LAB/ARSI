@@ -22,6 +22,7 @@ const LabelContext = createContext<ReturnType<typeof buildRoundLabels>>({
   candidate: () => '…',
   evaluation: (ref) => `Evaluation ${ref}`,
   harness: () => null,
+  stage: () => 'Other',
   task: () => null,
   evaluationGroup: () => null,
   isHarness: false,

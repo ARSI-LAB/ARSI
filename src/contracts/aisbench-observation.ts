@@ -10,10 +10,13 @@ export interface RequestTiming {
   firstToken: number;
   end: number;
 }
+export type AisbenchSection = 'summary' | 'requests' | 'engine';
 export interface AisbenchObservation {
+  source?: 'archive' | 'local';
   measurementRef: string;
   workload: string;
   report: string;
+  reportId?: string;
   totals: Record<string, string>;
   distribution: NativeDataTable;
   requests: NativeDataTable;

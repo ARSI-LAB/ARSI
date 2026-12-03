@@ -1,3 +1,4 @@
+import type { AisbenchSection } from '../../contracts/aisbench-observation.js';
 import { callSummaryPageLimit } from '../../shared/observation/pagination.js';
 import type { FastifyInstance } from 'fastify';
 import type { ObservationQueries } from '../../runtime/services/observation.js';
@@ -102,7 +103,12 @@ export function registerObservationRoutes(
   );
   app.get<{
     Params: { id: string };
-    Querystring: { measurement: string };
+    Querystring: {
+      measurement: string;
+      section?: AisbenchSection;
+      workload?: string;
+      report?: string;
+    };
   }>(
     '/api/observation/experiments/:id/aisbench',
     {
@@ -110,13 +116,37 @@ export function registerObservationRoutes(
         params,
         querystring: {
           type: 'object',
-          properties: { measurement: id },
+          properties: {
+            measurement: id,
+            section: { enum: ['summary', 'requests', 'engine'] },
+            workload: { type: 'string', pattern: '^c[0-9]+$', maxLength: 32 },
+            report: {
+              type: 'string',
+              pattern: '^[a-f0-9]{64}$',
+              maxLength: 64,
+            },
+          },
+          if: {
+            required: ['section'],
+            properties: { section: { enum: ['requests', 'engine'] } },
+          },
+          then: {
+            required: ['workload', 'report'],
+            properties: { workload: {}, report: {} },
+          },
           required: ['measurement'],
           additionalProperties: false,
         },
       },
     },
-    ({ params, query }) => queries.aisbench(params.id, query.measurement),
+    ({ params, query }) =>
+      queries.aisbench(
+        params.id,
+        query.measurement,
+        query.section,
+        query.workload,
+        query.report,
+      ),
   );
   const callPagination = {
     ...pagination,

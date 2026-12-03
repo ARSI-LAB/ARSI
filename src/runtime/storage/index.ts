@@ -1,4 +1,5 @@
 import {
+  open,
   mkdir,
   readFile,
   writeFile,
@@ -89,8 +90,16 @@ export class FileArtifacts implements ArtifactStore {
       await rm(temp, { force: true });
     }
   }
-  async readJson(ref: string): Promise<JsonValue> {
-    const value: unknown = JSON.parse(await readFile(this.path(ref), 'utf8'));
+  async readJson(ref: string, maxBytes?: number): Promise<JsonValue> {
+    const file = await open(this.path(ref), 'r');
+    let value: unknown;
+    try {
+      if (maxBytes !== undefined && (await file.stat()).size > maxBytes)
+        throw new Error('Artifact exceeds the dashboard size limit');
+      value = JSON.parse(await file.readFile('utf8'));
+    } finally {
+      await file.close();
+    }
     json(value);
     if (`artifact:${digest(value)}` !== ref)
       throw new Error('Artifact digest mismatch');

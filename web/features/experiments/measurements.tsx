@@ -33,9 +33,11 @@ function metricKey(metric: MetricObservation): string {
 export function Measurements({
   id,
   candidate,
+  policyRef,
   measurement: selected,
 }: {
   id: string;
+  policyRef?: string | null;
   candidate?: string;
   measurement?: string;
 }): React.JSX.Element {
@@ -48,18 +50,7 @@ export function Measurements({
       .evaluation(ref)
       .replace('Baseline evaluation', 'Baseline')
       .split(' · ')[0]!;
-  const stageName = (ref: string): string => {
-    const phase = labels.harness(ref);
-    if (phase) return phase.variant;
-    const label = labels.evaluation(ref);
-    return /Training/.test(label)
-      ? 'Optimization set'
-      : /Validation/.test(label)
-        ? 'Validation set'
-        : /Final test/.test(label)
-          ? 'Final test'
-          : 'Other';
-  };
+  const stageName = (ref: string): string => labels.stage(ref, policyRef);
   const requestedOffset = useRoute().offset ?? 0;
   const setOffset = (offset: number): void => replaceRouteSelection({ offset });
   const { measurements: result } = useCallRecords();

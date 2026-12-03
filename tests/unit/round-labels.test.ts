@@ -69,6 +69,13 @@ test('round labels use creation provenance and evaluation paths independently', 
   assert.match(labels.candidate('old'), /^Round 1 · \d$/);
   assert.notEqual(labels.candidate('old'), labels.candidate('other'));
   assert.match(labels.candidate('unknown'), /^Candidate \d$/);
+  assert.equal(labels.stage('m0', 'policy.wikiskill'), 'Validation set');
+  assert.equal(
+    labels.stage('nested-measurement', 'policy.wikiskill'),
+    'Validation set',
+  );
+  assert.equal(labels.stage('m0', 'policy.other'), 'Other');
+  assert.equal(labels.stage('m8', 'policy.wikiskill'), 'Optimization set');
   assert.equal(labels.evaluation('m0'), 'Baseline evaluation');
   assert.equal(labels.evaluation('m8'), 'Round 8 · Training');
   assert.equal(
@@ -220,6 +227,7 @@ test('Harness2 distinguishes task rounds, branch variants, repeated attempts and
   assert.equal(labels.candidate('candidate-1'), 'Round 1 · Invariant');
   assert.equal(labels.candidate('candidate-2'), 'Round 1 · Domain');
   assert.equal(labels.candidate('candidate-3'), 'Round 1 · Composed');
+  assert.equal(labels.stage('m0'), 'Base');
   assert.equal(labels.evaluation('m0'), 'Round 1 · Base');
   assert.equal(labels.evaluation('m4'), 'Round 2 · Base');
   assert.equal(labels.evaluation('m1'), 'Round 1 · Invariant · 1');

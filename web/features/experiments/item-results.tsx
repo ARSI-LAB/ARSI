@@ -48,8 +48,7 @@ export function ItemResults({
     aggregate.status === 'succeeded' &&
     single?.item?.subjectKind === 'workload-point' &&
     single.status === 'succeeded' &&
-    aggregate.comparisonKey &&
-    aggregate.comparisonKey === single.comparisonKey;
+    single.item.metricsPromoted === true;
   return (
     <div className="measurement-items">
       {items.map(({ item, status, coverage, metrics, comparisonKey }) => {

@@ -16,7 +16,18 @@ test('native observations use the measurement’s own run, preserve zero and exp
   const query = new ObservationQueries(facts, artifacts, root);
   await facts.write('experiments', 'mine', { id: 'mine' });
   await facts.write('experiments', 'other', { id: 'other' });
-  const profile = await artifacts.putJson({ run: { runId: 'saved' } });
+  const key = { runId: 'saved', taskId: 'task', attemptId: 'first' };
+  const record = { key };
+  const run = {
+    runId: 'saved',
+    resultLayout: { points: { task: 2, other: 4 } },
+  };
+  const other = { key: { ...key, taskId: 'other' } };
+  const snapshotRef = await artifacts.putJson({
+    run,
+    records: [record, other],
+  });
+  const profile = await artifacts.putJson({ run, snapshotRef });
   await facts.write('measurements', 'm', {
     experimentId: 'mine',
     ref: 'm',
@@ -79,6 +90,17 @@ test('native observations use the measurement’s own run, preserve zero and exp
       values: { active: 0 },
     }),
   };
+  await writeFile(
+    join(dir, 'measurement.json'),
+    JSON.stringify({ key, record }),
+  );
+  const sibling = join(dir, '..', 'c4');
+  await mkdir(sibling);
+  await writeFile(
+    join(sibling, 'measurement.json'),
+    JSON.stringify({ key: other.key, record: other }),
+  );
+  await writeFile(join(sibling, 'files.json'), '{');
   const files = [];
   for (const [path, content] of Object.entries(values)) {
     await writeFile(join(dir, path), content);
@@ -93,15 +115,60 @@ test('native observations use the measurement’s own run, preserve zero and exp
   assert.deepEqual(detail.distribution.rows, [
     ['TTFT', 'total', '0 ms', '5 ms', '1'],
   ]);
-  assert.deepEqual(detail.timings, [
+  assert.deepEqual(detail.timings, []);
+  assert.deepEqual(detail.requests.rows, []);
+  assert.match(
+    (await query.aisbench('mine', 'm'))![1]!.notes.join(' '),
+    /c4.*Malformed/,
+  );
+  const section = async (name: 'engine' | 'requests') =>
+    parseAisbench(
+      await query.aisbench('mine', 'm', name, 'c2', detail.reportId),
+    )![0]!;
+  const requests = await section('requests'),
+    engine = await section('engine');
+  assert.deepEqual(requests.timings, [
     { index: 3, start: 0, firstToken: 0.5, end: 2 },
   ]);
-  assert.deepEqual(detail.requests.rows, [['0', 'Failed', '4', '0']]);
-  assert.deepEqual(detail.samples.rows, [['0', '0']]);
-  assert.deepEqual(detail.engine.rows, [['active', '', '0', '0', '0', '1']]);
+  assert.deepEqual(requests.requests.rows, [['0', 'Failed', '4', '0']]);
+  assert.deepEqual(engine.samples.rows, [['0', '0']]);
+  assert.deepEqual(engine.engine.rows, [['active', '', '0', '0', '0', '1']]);
   assert.deepEqual(detail.notes, []);
-  assert.ok(!JSON.stringify(detail).includes('private-payload'));
+  assert.ok(!JSON.stringify(requests).includes('private-payload'));
   await assert.rejects(query.aisbench('other', 'm'), /not found/);
+  const manySamples = Array.from({ length: 300 }, (_, i) =>
+    JSON.stringify({ time: i, values: { ['counter' + i]: i } }),
+  ).join('\n');
+  const samplePath = 'performance/engine-series.jsonl';
+  await writeFile(join(dir, samplePath), manySamples);
+  await writeFile(
+    join(dir, 'files.json'),
+    JSON.stringify({
+      files: files.map((f) =>
+        f.path === samplePath
+          ? {
+              ...f,
+              sha256: createHash('sha256').update(manySamples).digest('hex'),
+            }
+          : f,
+      ),
+    }),
+  );
+  assert.deepEqual((await query.aisbench('mine', 'm'))![0]!.notes, []);
+  const limited = await section('engine');
+  assert.match(limited.notes.join(' '), /display limit/);
+  assert.deepEqual(limited.samples.rows, []);
+  assert.equal(limited.engine.rows.length, 1);
+  await rm(join(sibling, 'files.json'));
+  assert.match(
+    (await query.aisbench('mine', 'm'))![1]!.notes.join(' '),
+    /c4.*Missing/,
+  );
+  await writeFile(join(sibling, 'files.json'), ' '.repeat(1024 * 1024 + 1));
+  assert.match(
+    (await query.aisbench('mine', 'm'))![1]!.notes.join(' '),
+    /c4.*limit/,
+  );
   await writeFile(join(dir, report + '.json'), '{}');
   await rm(join(dir, report + '.csv'));
   await symlink(join(dir, 'files.json'), join(dir, report + '.csv'));
@@ -109,7 +176,45 @@ test('native observations use the measurement’s own run, preserve zero and exp
   assert.deepEqual(changed.totals, {});
   assert.deepEqual(changed.distribution.rows, []);
   assert.equal(changed.notes.length, 2);
-  assert.deepEqual(changed.requests.rows, detail.requests.rows);
+  await writeFile(
+    join(dir, 'files.json'),
+    JSON.stringify({
+      files: files.filter((f) => f.path.endsWith('_plot.html')),
+    }),
+  );
+  assert.equal((await section('requests')).timings.length, 1);
+  await writeFile(
+    join(dir, 'measurement.json'),
+    JSON.stringify({ key: other.key, record: other }),
+  );
+  assert.equal((await query.aisbench('mine', 'm'))![0]!.report, '');
+  await writeFile(
+    join(dir, report + '.json'),
+    JSON.stringify({ 'Total Token Throughput': { total: '8 token/s' } }),
+  );
+  await rm(join(dir, report + '.csv'));
+  const archive = await artifacts.capture(join(dir, 'performance'));
+  const m = await facts.read('measurements', 'm');
+  await facts.write('measurements', 'm', {
+    ...m,
+    evidenceIndexRef: await artifacts.putJson({
+      entries: [
+        {
+          id: 'task/first/performance',
+          itemId: 'task',
+          attemptId: 'first',
+          kind: 'native-result',
+          integrity: 'complete',
+          mediaType: 'application/vnd.rsi.file-tree+json',
+          artifactRef: archive,
+        },
+      ],
+    }),
+  });
+  await writeFile(join(dir, report + '.json'), '{}');
+  const archived = (await query.aisbench('mine', 'm'))![0]!;
+  assert.equal(archived.source, 'archive');
+  assert.equal(archived.totals['Total Token Throughput'], '8 token/s');
 });
 
 test('an unmatched plot index cannot attach decode latency to another request', async () => {

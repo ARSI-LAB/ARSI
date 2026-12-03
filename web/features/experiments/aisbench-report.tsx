@@ -353,21 +353,45 @@ function RequestOutcomes({
 
 const sections = ['Overview', 'Distributions', 'Requests', 'Engine'] as const;
 function ReportDetail({
-  report: r,
+  report: overview,
+  path,
 }: {
+  path: string;
   report: AisbenchObservation;
 }): React.JSX.Element {
   const [section, setSection] = useState<(typeof sections)[number]>('Overview');
+  const detailSection = section === 'Requests' || section === 'Engine';
+  const query = useObservation(
+    detailSection
+      ? path +
+          '&' +
+          new URLSearchParams({
+            section: section.toLowerCase(),
+            workload: overview.workload,
+            report: overview.reportId ?? '',
+          }).toString()
+      : null,
+    parseAisbench,
+    null,
+  );
+  const detail = query.data?.[0];
+  const r = detailSection && detail ? detail : overview;
   return (
     <section className="native-report">
       <header>
         <div>
           <h3>AISBench performance</h3>
           <p>
-            {r.report.split('/').at(-1)} · Concurrency target{' '}
+            {overview.report.split('/').at(-1)} · Concurrency target{' '}
             {r.workload.slice(1)}
           </p>
         </div>
+        {overview.source === 'local' && (
+          <p className="muted">
+            Local SDK copy · matched to the saved attempt and checked against
+            the local manifest. No archived report checksum is available.
+          </p>
+        )}
       </header>
       <div className="native-sections" role="group" aria-label="Report section">
         {sections.map((name) => (
@@ -399,14 +423,15 @@ function ReportDetail({
           />
         </>
       )}
-      {section === 'Requests' && (
+      {detailSection && <Feedback {...query} />}
+      {section === 'Requests' && detail?.report && (
         <>
           <RequestTimeline timings={r.timings} />
           <h4>Request outcomes</h4>
           <RequestOutcomes data={r.requests} />
         </>
       )}
-      {section === 'Engine' && (
+      {section === 'Engine' && detail?.report && (
         <>
           <h4>Engine load during the benchmark</h4>
           {r.engineStatus && (
@@ -448,7 +473,8 @@ export function MeasurementReport({
     encodeURIComponent(id) +
     '/aisbench?measurement=' +
     encodeURIComponent(measurement.ref);
-  const query = useObservation(path, parseAisbench, null);
+  const enabled = measurement.profileSchemaId === 'measurement.aisbench/v1';
+  const query = useObservation(enabled ? path : null, parseAisbench, null);
   const reports = query.data ?? [];
   const unique = reports.length === 1 ? reports[0] : undefined;
   const remaining = [];
@@ -460,18 +486,25 @@ export function MeasurementReport({
   }
   return (
     <>
-      <Feedback {...query} />
-      {query.data?.length === 0 && (
+      {enabled && <Feedback {...query} />}
+      {enabled && query.data?.length === 0 && (
         <p className="muted">
           The native AISBench report is unavailable for this measurement.
         </p>
       )}
-      {reports.map((r) => (
-        <ReportDetail
-          key={JSON.stringify([r.measurementRef, r.workload, r.report])}
-          report={r}
-        />
-      ))}
+      {reports.map((r) =>
+        !r.report ? (
+          <p role="status" key={r.workload}>
+            {r.notes.join(' ')}
+          </p>
+        ) : (
+          <ReportDetail
+            path={path}
+            key={JSON.stringify([r.measurementRef, r.workload, r.report])}
+            report={r}
+          />
+        ),
+      )}
       {measurement.status !== 'succeeded' ? (
         <p className="muted">No valid score recorded.</p>
       ) : (

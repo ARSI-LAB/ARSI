@@ -185,6 +185,7 @@ function parseMetric(raw: unknown): MetricObservation {
 function parseMeasurement(raw: unknown): MeasurementSummary {
   const data = record(raw);
   return {
+    profileSchemaId: nullable(data.profileSchemaId ?? null),
     diagnosticsRef:
       data.diagnosticsRef === undefined ? null : nullable(data.diagnosticsRef),
     ref: text(data.ref),
@@ -206,6 +207,7 @@ export const parseMetricRecords = parsePage((raw: unknown): MetricRecord => {
     item: item
       ? {
           id: text(item.id),
+          metricsPromoted: item.metricsPromoted === true,
           subjectKind: text(item.subjectKind),
           subjectId: text(item.subjectId),
           parametersRef: nullable(item.parametersRef),
@@ -234,9 +236,15 @@ export const parseAisbench = (raw: unknown): AisbenchObservation[] | null =>
     : array(raw, (value) => {
         const data = record(value);
         return {
+          source:
+            data.source === 'local' || data.source === 'archive'
+              ? data.source
+              : undefined,
           measurementRef: text(data.measurementRef),
           workload: text(data.workload),
           report: text(data.report),
+          reportId:
+            typeof data.reportId === 'string' ? data.reportId : undefined,
           totals: Object.fromEntries(
             Object.entries(record(data.totals)).map(([k, v]) => [k, text(v)]),
           ),

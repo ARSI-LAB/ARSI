@@ -1,6 +1,7 @@
 import { readAisbenchReports } from './aisbench-observation.js';
 import type {
   AisbenchObservation,
+  AisbenchSection,
   NativeDataTable,
 } from '../../contracts/aisbench-observation.js';
 import {
@@ -1126,6 +1127,26 @@ export class ObservationQueries {
                     id: string(item.id),
                     subjectKind: string(subject.kind),
                     subjectId: string(subject.id),
+                    metricsPromoted:
+                      object(measurement.profile ?? {}).schemaId ===
+                        'measurement.aisbench/v1' &&
+                      Object.entries(object(item.metrics)).length > 0 &&
+                      Object.entries(object(item.metrics)).every(
+                        ([name, raw]) => {
+                          const metric = object(raw);
+                          const parent = object(
+                            object(measurement.metrics)[name] ?? {},
+                          );
+                          const a = object(metric.source ?? {});
+                          const b = object(parent.source ?? {});
+                          return (
+                            typeof a.artifactRef === 'string' &&
+                            typeof a.pointer === 'string' &&
+                            a.artifactRef === b.artifactRef &&
+                            a.pointer === b.pointer
+                          );
+                        },
+                      ),
                     parametersRef:
                       subject.parameters === null
                         ? null
@@ -1142,6 +1163,9 @@ export class ObservationQueries {
   async aisbench(
     id: string,
     ref: string,
+    section: AisbenchSection = 'summary',
+    workload?: string,
+    reportId?: string,
   ): Promise<AisbenchObservation[] | null> {
     const record = await this.facts.read('measurements', safeId(ref));
     if (record.experimentId !== id)
@@ -1154,16 +1178,38 @@ export class ObservationQueries {
     )
       return null;
     const profile = object(
-      await this.artifacts.readJson(string(object(record.profile).artifactRef)),
+      await this.artifacts.readJson(
+        string(object(record.profile).artifactRef),
+        1024 * 1024,
+      ),
     );
     const runId = profile.run && object(profile.run).runId;
-    if (!this.directory || typeof runId !== 'string') return [];
+    if (typeof runId !== 'string' || typeof profile.snapshotRef !== 'string')
+      return [];
+    const snapshot = object(
+      await this.artifacts.readJson(profile.snapshotRef, 16 * 1024 * 1024),
+    );
+    const evidence =
+      typeof record.evidenceIndexRef === 'string'
+        ? object(
+            await this.artifacts.readJson(
+              record.evidenceIndexRef,
+              4 * 1024 * 1024,
+            ),
+          )
+        : {};
     const reports = await readAisbenchReports(
       this.directory,
       id,
       string(record.callId),
       runId,
       ref,
+      this.artifacts,
+      snapshot,
+      evidence,
+      section,
+      workload,
+      reportId,
     );
     const secrets = await this.secrets(id);
     const clean = (s: string): string => redactText(s, secrets);
@@ -1206,6 +1252,7 @@ export class ObservationQueries {
       selected.items.map(async (entry): Promise<MeasurementSummary> => {
         const metrics = await this.metrics(entry.metrics!, secrets);
         return {
+          profileSchemaId: optionalText(object(entry.profile ?? {}).schemaId),
           diagnosticsRef: optionalText(entry.diagnosticsRef),
           ref: string(entry.ref),
           candidateRef: string(entry.candidateRef),

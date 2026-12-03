@@ -7,7 +7,7 @@ import type {} from './context.js';
 
 export interface ArtifactStore {
   putJson(value: unknown): Promise<string>;
-  readJson(ref: string): Promise<JsonValue>;
+  readJson(ref: string, maxBytes?: number): Promise<JsonValue>;
   capture(directory: string): Promise<string>;
   materialize(ref: string, directory: string): Promise<void>;
 }

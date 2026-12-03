@@ -4,9 +4,11 @@ import { open, readdir, realpath } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import type {
   AisbenchObservation,
+  AisbenchSection,
   NativeDataTable,
 } from '../../contracts/aisbench-observation.js';
-import { object } from '../../shared/json.js';
+import type { ArtifactStore, JsonObject } from '../../contracts/index.js';
+import { canonical, object } from '../../shared/json.js';
 import { requestTimings } from './aisbench-timeline.js';
 import { safeId } from '../storage/index.js';
 
@@ -27,6 +29,7 @@ const isMissing = (error: unknown): boolean =>
 async function readFileAt(
   path: string,
   maxBytes: number,
+  budget: { bytes: number },
   digest?: string,
 ): Promise<string> {
   if ((await realpath(path)) !== path) throw new Error('Linked report file');
@@ -36,9 +39,21 @@ async function readFileAt(
   );
   try {
     const stat = await file.stat();
-    if (!stat.isFile() || stat.size > maxBytes)
-      throw new Error('Unsupported report file size');
-    const bytes = await file.readFile();
+    if (!stat.isFile()) throw new Error('Unsupported report file');
+    limit(stat.size, Math.min(maxBytes, budget.bytes));
+    budget.bytes -= stat.size;
+    const bytes = Buffer.alloc(stat.size);
+    let offset = 0;
+    while (offset < bytes.length) {
+      const { bytesRead } = await file.read(
+        bytes,
+        offset,
+        bytes.length - offset,
+        offset,
+      );
+      if (!bytesRead) throw new Error('Report changed during read');
+      offset += bytesRead;
+    }
     if (digest && createHash('sha256').update(bytes).digest('hex') !== digest)
       throw new Error('Report checksum mismatch');
     return bytes.toString('utf8');
@@ -73,6 +88,8 @@ function distribution(csv: string): NativeDataTable {
     !columns.slice(2).every((s) => /^(Average|Min|Max|Median|P\d+|N)$/.test(s))
   )
     throw new Error('Unrecognized distribution columns');
+  limit(columns.length, 64);
+  limit(lines.length, 512);
   return {
     columns,
     rows: lines.filter(Boolean).map((line) => {
@@ -85,25 +102,22 @@ function distribution(csv: string): NativeDataTable {
 }
 
 function requestRows(text: string): NativeDataTable {
+  const lines = boundedLines(text);
   return {
     columns: ['Request ID', 'Outcome', 'Input tokens', 'Output tokens'],
-    rows: text
-      .trim()
-      .split(/\r?\n/)
-      .filter(Boolean)
-      .map((line) => {
-        const row = object(JSON.parse(line));
-        return [
-          numberText(row.id) || (typeof row.id === 'string' ? row.id : ''),
-          row.success === true
-            ? 'Succeeded'
-            : row.success === false
-              ? 'Failed'
-              : 'Unknown',
-          numberText(row.input_tokens),
-          numberText(row.output_tokens),
-        ];
-      }),
+    rows: lines.map((line) => {
+      const row = object(JSON.parse(line));
+      return [
+        numberText(row.id) || (typeof row.id === 'string' ? row.id : ''),
+        row.success === true
+          ? 'Succeeded'
+          : row.success === false
+            ? 'Failed'
+            : 'Unknown',
+        numberText(row.input_tokens),
+        numberText(row.output_tokens),
+      ];
+    }),
   };
 }
 
@@ -123,6 +137,7 @@ function engineWindow(text: string, report: AisbenchObservation): void {
       (name): name is string => typeof name === 'string',
     ),
   ]);
+  limit(names.size, 128);
   report.engine = {
     columns: ['Series', 'Before', 'After', 'Mean', 'Peak', 'Samples'],
     rows: [...names].map((name) => {
@@ -138,14 +153,12 @@ function engineWindow(text: string, report: AisbenchObservation): void {
   };
 }
 function engineSeries(text: string): NativeDataTable {
-  const records = text
-    .trim()
-    .split(/\r?\n/)
-    .filter(Boolean)
-    .map((line) => object(JSON.parse(line)));
+  const records = boundedLines(text).map((line) => object(JSON.parse(line)));
   const columns = [
     ...new Set(records.flatMap((row) => Object.keys(object(row.values ?? {})))),
   ];
+  limit(columns.length, 128);
+  limit(records.length * (columns.length + 1), 65536);
   return {
     columns: ['Unix time (s)', ...columns],
     rows: records.map((row) => {
@@ -158,126 +171,338 @@ function engineSeries(text: string): NativeDataTable {
   };
 }
 
-async function pointReports(
-  dir: string,
+const MiB = 1024 * 1024;
+class EvidenceError extends Error {}
+class DisplayLimit extends Error {
+  constructor() {
+    super('Dashboard display limit exceeded');
+  }
+}
+function limit(count: number, maximum: number): void {
+  if (count > maximum) throw new DisplayLimit();
+}
+function boundedLines(text: string): string[] {
+  const lines = text.trim().split(/\r?\n/, 4097);
+  limit(lines.length, 4096);
+  return lines.filter(Boolean);
+}
+function emptyReport(
   measurementRef: string,
   workload: string,
-): Promise<AisbenchObservation[]> {
+): AisbenchObservation {
+  return {
+    measurementRef,
+    workload,
+    report: '',
+    totals: {},
+    distribution: emptyTable(),
+    requests: emptyTable(),
+    timings: [],
+    engine: emptyTable(),
+    samples: emptyTable(),
+    engineStatus: '',
+    notes: [],
+  };
+}
+const suffixes = {
+  totals: '.json',
+  distribution: '.csv',
+  timings: '_plot.html',
+  requests: '_details.jsonl',
+};
+interface ReportFiles {
+  paths: Iterable<string>;
+  read(path: string, maxBytes: number): Promise<string>;
+  source: 'archive' | 'local';
+}
+
+async function archivedFiles(
+  artifacts: Pick<ArtifactStore, 'readJson'>,
+  ref: string,
+  budget: { bytes: number },
+): Promise<ReportFiles> {
+  const tree = object(
+    await artifacts.readJson(ref, Math.min(16 * MiB, budget.bytes)),
+  );
+  if (tree.kind !== 'file-tree' || !Array.isArray(tree.files))
+    throw new Error('Invalid performance archive');
+  limit(tree.files.length, 4096);
+  const files = new Map<string, string>();
+  for (const raw of tree.files) {
+    const f = object(raw);
+    if (typeof f.path !== 'string' || typeof f.base64 !== 'string')
+      throw new Error('Invalid archive entry');
+    budget.bytes -= Buffer.byteLength(f.base64) + Buffer.byteLength(f.path);
+    files.set('performance/' + f.path, f.base64);
+  }
+  return {
+    source: 'archive',
+    paths: files.keys(),
+    async read(path, maxBytes) {
+      const encoded = files.get(path)!;
+      limit(encoded.length, 4 * Math.ceil(maxBytes / 3));
+      return Buffer.from(encoded, 'base64').toString('utf8');
+    },
+  };
+}
+
+async function localFiles(
+  roots: string[],
+  point: string,
+  record: JsonObject,
+  budget: { bytes: number },
+): Promise<ReportFiles> {
+  const matched: string[] = [];
+  for (const root of roots) {
+    const dir = join(root, point);
+    try {
+      const identity = object(
+        JSON.parse(
+          await readFileAt(join(dir, 'measurement.json'), MiB, budget),
+        ),
+      );
+      if (
+        canonical(identity.key) === canonical(record.key) &&
+        canonical(identity.record) === canonical(record)
+      )
+        matched.push(dir);
+    } catch (error) {
+      if (error instanceof DisplayLimit) throw error;
+      if (!isMissing(error))
+        throw new EvidenceError('Cannot verify the saved point identity');
+    }
+  }
+  if (matched.length !== 1)
+    throw new EvidenceError(
+      'No unique local copy matches the recorded run, task and attempt',
+    );
+  const dir = matched[0]!;
   const manifest = object(
-    JSON.parse(await readFileAt(join(dir, 'files.json'), 8 * 1024 * 1024)),
+    JSON.parse(await readFileAt(join(dir, 'files.json'), MiB, budget)),
   );
   if (!Array.isArray(manifest.files))
-    throw new Error('Missing report manifest entries');
+    throw new EvidenceError('Invalid manifest');
+  limit(manifest.files.length, 4096);
   const files = new Map<string, string>();
-  const datasets = new Map<string, string>();
   for (const raw of manifest.files) {
     const f = object(raw);
     if (
       typeof f.path !== 'string' ||
       typeof f.sha256 !== 'string' ||
-      !/^[a-f0-9]{64}$/.test(f.sha256)
+      !/^[a-f0-9]{64}$/.test(f.sha256) ||
+      files.has(f.path)
     )
-      continue;
-    const match =
-      /^(performance\/outputs\/[\w.-]+\/performances\/([\w.-]+))\/([\w.-]+)\.(json|csv|jsonl)$/.exec(
-        f.path,
-      );
-    if (
-      match &&
-      !f.path.split('/').some((part) => part === '.' || part === '..') &&
-      (match[3] === match[2] || match[3] === match[2] + '_details')
-    )
-      datasets.set(match[1]!, match[2]!);
+      throw new EvidenceError('Invalid manifest entry');
     files.set(f.path, f.sha256);
   }
+  return {
+    source: 'local',
+    paths: files.keys(),
+    async read(path, maxBytes) {
+      const text = await readFileAt(
+        join(dir, path),
+        maxBytes,
+        budget,
+        files.get(path)!,
+      );
+      return text;
+    },
+  };
+}
+
+async function pointReports(
+  files: ReportFiles,
+  ref: string,
+  point: string,
+  section: AisbenchSection,
+  selected: string | undefined,
+): Promise<AisbenchObservation[]> {
+  const paths = new Set(files.paths);
+  const folders = new Map<string, string>();
+  for (const path of paths) {
+    const match =
+      /^performance\/outputs\/([\w.-]+\/performances\/([\w.-]+))\/([^/]+)$/.exec(
+        path,
+      );
+    if (
+      !match ||
+      path.length > 512 ||
+      path.split('/').some((part) => part === '.' || part === '..')
+    )
+      continue;
+    const [, folder, name, file] = match;
+    if (Object.values(suffixes).some((suffix) => file === name + suffix))
+      folders.set(folder!, name!);
+  }
+  limit(folders.size, 16);
   const reports: AisbenchObservation[] = [];
-  for (const [folder, name] of datasets) {
-    const report: AisbenchObservation = {
-      measurementRef,
-      workload,
-      report: folder.replace('performance/outputs/', ''),
-      totals: {},
-      distribution: emptyTable(),
-      requests: emptyTable(),
-      engine: emptyTable(),
-      samples: emptyTable(),
-      timings: [],
-      engineStatus: '',
-      notes: [],
-    };
+  for (const [folder, name] of folders) {
+    const reportId = createHash('sha256').update(folder).digest('hex');
+    if (section !== 'summary' && selected !== reportId) continue;
+    const r = emptyReport(ref, point);
+    r.report = folder;
+    r.reportId = reportId;
+    r.source = files.source;
+    const prefix = 'performance/outputs/' + folder + '/' + name;
     async function consume(
       path: string,
-      parse: (s: string) => void,
+      maxBytes: number,
+      parse: (text: string) => void,
     ): Promise<void> {
-      const digest = files.get(path);
-      if (!digest) {
-        report.notes.push(path + ' was not collected.');
+      if (!paths.has(path)) {
+        r.notes.push(path + ' was not collected.');
         return;
       }
       try {
-        parse(await readFileAt(join(dir, path), 64 * 1024 * 1024, digest));
-      } catch {
-        report.notes.push(path + ' could not be verified or read.');
+        parse(await files.read(path, maxBytes));
+      } catch (error) {
+        r.notes.push(
+          path +
+            (error instanceof DisplayLimit
+              ? ' exceeds the dashboard display limit.'
+              : ' could not be verified or read.'),
+        );
       }
     }
-    await consume(folder + '/' + name + '.json', (text) => {
-      const entries = Object.entries(object(JSON.parse(text))).map(
-        ([key, raw]) => [key, quantity(object(raw).total)],
+    if (section === 'summary') {
+      await consume(prefix + suffixes.totals, 32 * 1024, (text) => {
+        const entries = Object.entries(object(JSON.parse(text)));
+        limit(entries.length, 128);
+        r.totals = Object.fromEntries(
+          entries.map(([key, v]) => [key, quantity(object(v).total)]),
+        );
+      });
+      await consume(prefix + suffixes.distribution, 64 * 1024, (text) => {
+        r.distribution = distribution(text);
+      });
+    } else if (section === 'requests') {
+      await consume(prefix + suffixes.timings, 4 * MiB, (text) => {
+        const rows = requestTimings(text);
+        limit(rows.length, 4096);
+        r.timings = rows;
+      });
+      await consume(prefix + suffixes.requests, 4 * MiB, (text) => {
+        r.requests = requestRows(text);
+      });
+    } else {
+      await consume('performance/engine-window.json', 128 * 1024, (text) =>
+        engineWindow(text, r),
       );
-      report.totals = Object.fromEntries(entries);
-    });
-    await consume(folder + '/' + name + '.csv', (text) => {
-      report.distribution = distribution(text);
-    });
-    await consume(folder + '/' + name + '_plot.html', (text) => {
-      report.timings = requestTimings(text);
-    });
-    await consume(folder + '/' + name + '_details.jsonl', (text) => {
-      report.requests = requestRows(text);
-    });
-    await consume('performance/engine-window.json', (text) =>
-      engineWindow(text, report),
-    );
-    await consume('performance/engine-series.jsonl', (text) => {
-      report.samples = engineSeries(text);
-    });
-    reports.push(report);
+      await consume('performance/engine-series.jsonl', 4 * MiB, (text) => {
+        r.samples = engineSeries(text);
+      });
+    }
+    reports.push(r);
   }
   return reports;
 }
 
 export async function readAisbenchReports(
-  directory: string,
+  directory: string | undefined,
   experiment: string,
   callId: string,
   run: string,
   ref: string,
+  artifacts: Pick<ArtifactStore, 'readJson'>,
+  snapshot: JsonObject,
+  evidence: JsonObject,
+  section: AisbenchSection,
+  workload?: string,
+  reportId?: string,
 ): Promise<AisbenchObservation[]> {
-  const base = join(
-    await realpath(resolve(directory)),
-    'experiments',
-    safeId(experiment),
-    'calls',
-    safeId(callId),
+  const savedRun = object(snapshot.run);
+  if (savedRun.runId !== run) return [];
+  const points = object(object(savedRun.resultLayout ?? {}).points ?? {});
+  const records = new Map(
+    (Array.isArray(snapshot.records) ? snapshot.records : []).map((raw) => {
+      const record = object(raw);
+      return [object(record.key).taskId, record] as const;
+    }),
   );
-  const attempts = join(base, 'attempts');
-  const locations = [
-    base,
-    ...(await directories(attempts)).map((a) => join(attempts, a)),
-  ];
+  const entries = (Array.isArray(evidence.entries) ? evidence.entries : []).map(
+    (e) => object(e),
+  );
   const reports: AisbenchObservation[] = [];
-  for (const location of locations) {
-    const root = join(location, 'sdk', safeId(run));
-    for (const point of (await directories(root)).filter((d) =>
-      /^c\d+$/.test(d),
-    )) {
-      try {
-        reports.push(...(await pointReports(join(root, point), ref, point)));
-      } catch (error) {
-        if (!isMissing(error))
-          throw new Error('Unable to read AISBench file manifest');
+  let roots: string[] | undefined;
+  let remaining = 2 * MiB;
+  const budget = { bytes: 32 * MiB };
+  const candidates = Object.entries(points)
+    .filter(([, n]) => section === 'summary' || 'c' + n === workload)
+    .sort(([, a], [, b]) => Number(a) - Number(b));
+  for (const [task, concurrency] of candidates.slice(0, 32)) {
+    if (
+      typeof concurrency !== 'number' ||
+      !Number.isSafeInteger(concurrency) ||
+      concurrency < 0
+    )
+      continue;
+    const point = 'c' + concurrency;
+    try {
+      const record = records.get(task);
+      if (
+        !record ||
+        object(record.key).runId !== run ||
+        typeof object(record.key).attemptId !== 'string'
+      )
+        throw new EvidenceError('Missing recorded attempt');
+      const attempt = object(record.key).attemptId;
+      const archive = entries.find(
+        (e) =>
+          e.itemId === task &&
+          e.attemptId === attempt &&
+          e.id === task + '/' + attempt + '/performance' &&
+          e.kind === 'native-result' &&
+          e.mediaType === 'application/vnd.rsi.file-tree+json' &&
+          e.integrity === 'complete',
+      );
+      let files: ReportFiles;
+      if (archive && typeof archive.artifactRef === 'string')
+        files = await archivedFiles(artifacts, archive.artifactRef, budget);
+      else {
+        if (!directory)
+          throw new EvidenceError('Local SDK directory unavailable');
+        if (!roots) {
+          const base = join(
+            await realpath(resolve(directory)),
+            'experiments',
+            safeId(experiment),
+            'calls',
+            safeId(callId),
+          );
+          const attempts = await directories(join(base, 'attempts'));
+          limit(attempts.length, 64);
+          roots = [base, ...attempts.map((a) => join(base, 'attempts', a))].map(
+            (p) => join(p, 'sdk', safeId(run)),
+          );
+        }
+        files = await localFiles(roots, point, record, budget);
       }
+      const found = await pointReports(files, ref, point, section, reportId);
+      if (!found.length) throw new EvidenceError('No matching dataset files');
+      const bytes = Buffer.byteLength(JSON.stringify(found));
+      limit(bytes, remaining);
+      remaining -= bytes;
+      reports.push(...found);
+    } catch (error) {
+      const r = emptyReport(ref, point);
+      const reason = isMissing(error)
+        ? 'Missing evidence file or manifest'
+        : error instanceof SyntaxError
+          ? 'Malformed manifest or evidence JSON'
+          : error instanceof DisplayLimit ||
+              (error instanceof Error && error.message.includes('size limit'))
+            ? 'Dashboard display limit exceeded'
+            : error instanceof EvidenceError
+              ? error.message
+              : 'Unable to verify or read report evidence';
+      r.notes.push(point + ': ' + reason + '.');
+      reports.push(r);
     }
+  }
+  if (candidates.length > 32) {
+    const r = emptyReport(ref, '');
+    r.notes.push('Only the first 32 workload points can be displayed.');
+    reports.push(r);
   }
   return reports;
 }

@@ -103,9 +103,10 @@ test('a recorded unavailable metric exposes its reason without a numeric result'
 test('promoted single-workload metrics appear once while independent or different scores remain visible', () => {
   const work = {
     ...item('succeeded', 'complete', 0),
-    comparisonKey: 'conditions',
+    comparisonKey: null,
   };
   work.item.subjectKind = 'workload-point';
+  work.item.metricsPromoted = true;
   const aggregate = { ...work, item: null };
   const renderWithAggregate = (records) =>
     renderToStaticMarkup(
@@ -125,7 +126,9 @@ test('promoted single-workload metrics appear once while independent or differen
   };
   assert.match(renderWithAggregate([changed]), />1<\/dd>/);
   assert.match(
-    renderWithAggregate([{ ...work, comparisonKey: 'another scope' }]),
+    renderWithAggregate([
+      { ...work, item: { ...work.item, metricsPromoted: false } },
+    ]),
     />0<\/dd>/,
   );
   assert.match(

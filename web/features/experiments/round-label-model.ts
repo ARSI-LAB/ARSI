@@ -40,6 +40,7 @@ export function buildRoundLabels(
 ): {
   candidate(ref: string): string;
   evaluation(ref: string): string;
+  stage(ref: string, policyRef?: string | null): string;
   harness(ref: string): HarnessStage | null;
   task(ref: string): string | null;
   evaluationGroup(refs: string[]): string | null;
@@ -165,6 +166,19 @@ export function buildRoundLabels(
       (candidates.some((c) => c.ref === ref)
         ? `Candidate ${[...candidates].sort((a, b) => a.ref.localeCompare(b.ref)).findIndex((c) => c.ref === ref) + 1}`
         : 'Candidate'),
+    stage: (ref, policyRef) => {
+      const variant = harness.get(ref)?.variant;
+      if (variant) return variant;
+      const label = evaluations.get(ref);
+      if (
+        label?.endsWith('Validation') ||
+        (label === 'Baseline evaluation' && policyRef === 'policy.wikiskill')
+      )
+        return 'Validation set';
+      if (label?.endsWith('Training')) return 'Optimization set';
+      if (label?.endsWith('Final test')) return 'Final test';
+      return 'Other';
+    },
     evaluation: (ref) => {
       const label = evaluations.get(ref);
       if (label && harness.has(ref)) {

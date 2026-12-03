@@ -1,3 +1,4 @@
+import { QueryError } from '../components/observation-feedback';
 import { usePolling } from '../hooks/use-polling';
 import { useResponsiveSidebar } from '../hooks/use-responsive-sidebar';
 import { useRevealSelection } from '../hooks/use-reveal-selection';
@@ -35,13 +36,11 @@ export function WorkspaceLayout({
     setSidebarOpen,
   } = useResponsiveSidebar();
   const main = useRevealSelection(routeKey, { focus: true });
-  const { data: source, error: sourceError } = usePolling(
-    'source',
-    readObservationSource,
-    null,
-    null,
-    0,
-  );
+  const {
+    data: source,
+    error: sourceError,
+    refresh: retrySource,
+  } = usePolling('source', readObservationSource, null, null, 0);
   return (
     <div className={`studio-shell ${sidebarOpen ? '' : 'sidebar-collapsed'}`}>
       <a
@@ -190,6 +189,11 @@ export function WorkspaceLayout({
               {source?.directory ??
                 (sourceError ? 'Unavailable' : 'Not provided')}
             </code>
+            <QueryError
+              error={sourceError}
+              refresh={retrySource}
+              retryLabel="Retry data source"
+            />
           </details>
         </header>
         <main id="main" ref={main} tabIndex={-1} className="studio-main">

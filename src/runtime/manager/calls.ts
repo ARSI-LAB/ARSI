@@ -1,5 +1,9 @@
 import { persistFact } from '../storage/persistence-error.js';
-import { OperationRejectedError } from '../../contracts/runtime/errors.js';
+import {
+  AgentOutputError,
+  isRetryableAgentOutputError,
+  OperationRejectedError,
+} from '../../contracts/runtime/errors.js';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { getLogger } from '@logtape/logtape';
@@ -31,8 +35,8 @@ import {
   selectionLogDetails,
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
-import { agentReplayKey } from './retry.js';
 import { readEditSnapshot } from '../services/agent-execution/edit-snapshot.js';
+import { createAgentReplayLookup } from './retry.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
@@ -65,12 +69,17 @@ export interface CallExecutor {
     input: JsonValue,
     context: RuntimeContext,
     path?: string,
-    metadata?: JsonObject,
+    options?: AgentCallOptions,
   ): Promise<JsonValue>;
   readonly pending: number;
   close(): void;
   idle(): Promise<void>;
   unconfirmed(): Promise<void>;
+}
+
+interface AgentCallOptions {
+  metadata?: JsonObject;
+  outputRecovery?: 'first' | 'retry' | 'final';
 }
 
 /** Validate the final decision from potentially untyped plugin listeners. */
@@ -128,13 +137,14 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
   const uncertain = new Map<string, () => Promise<void>>();
   const childFailures = new Map<string, unknown>();
   const optionalCalls = new Set<string>();
+  const findAgentReceipt = createAgentReplayLookup(options.retryCalls);
   let accepting = true;
   const invoke = async (
     bindingId: string,
     input: JsonValue,
     caller: RuntimeContext,
     path?: string,
-    metadata?: JsonObject,
+    { metadata, outputRecovery }: AgentCallOptions = {},
   ): Promise<JsonValue> => {
     // Admission and registration run without an await, including for old contexts.
     if (!accepting)
@@ -189,24 +199,25 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       options.onFailure(error, caller);
       throw error;
     }
-    const preparedAgent =
+    const preparedProjectRef =
       agentInput !== undefined &&
       project !== undefined &&
       caller.agentProject === undefined &&
       agentInput.role === undefined
-        ? agentReplayKey(
-            bindingId,
-            caller.callId,
-            path ?? caller.callId,
-            agentInput,
-            `artifact:${basename(dirname(project))}`,
-          )
+        ? `artifact:${basename(dirname(project))}`
         : undefined;
     const policyReceipt =
-      caller.callId === 'root' && path !== undefined
+      caller.callId === 'root' && path !== undefined && !outputRecovery
         ? options.retryCalls?.get(path)
-        : preparedAgent
-          ? options.retryCalls?.get(preparedAgent)
+        : preparedProjectRef && agentInput
+          ? findAgentReceipt(
+              bindingId,
+              caller.callId,
+              path ?? caller.callId,
+              agentInput,
+              preparedProjectRef,
+              outputRecovery === 'first',
+            )
           : undefined;
     const callId =
       typeof policyReceipt?.callId === 'string'
@@ -295,6 +306,15 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           'Cannot resume an unfinished JSON edit as a workspace edit. Use the original experiment version to resume.',
         );
       ctx.signal.throwIfAborted();
+      // A later correction can already have succeeded before its parent checkpointed.
+      if (
+        outputRecovery &&
+        outputRecovery !== 'final' &&
+        options.retryRef &&
+        prior?.status === 'failed' &&
+        typeof prior.agentOutputError === 'string'
+      )
+        throw new AgentOutputError(prior.agentOutputError);
       // Receipt recovery does not reserve a version; pin it together with its lease.
       const binding = options.binding(bindingId);
       if (!binding) throw new Error(`Unknown binding ${bindingId}`);
@@ -360,7 +380,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(metadata === undefined ? {} : { metadata }),
           ...(projectArtifactRef === undefined
             ? {}
-            : { agentProjectArtifactRef: projectArtifactRef }),
+            : {
+                agentProjectArtifactRef: projectArtifactRef,
+                agentOutputRecovery: outputRecovery !== undefined,
+              }),
           startedAt: new Date().toISOString(),
           ...(recoveredFrom ? { recoveredFrom } : {}),
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
@@ -482,6 +505,12 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             await commit({
               status,
               error: errorText(error),
+              ...(outputRecovery &&
+              outputRecovery !== 'final' &&
+              status === 'failed' &&
+              error instanceof AgentOutputError
+                ? { agentOutputError: errorText(error.message) }
+                : {}),
               measurementRef:
                 error && typeof error === 'object' && 'measurementRef' in error
                   ? String(error.measurementRef)
@@ -606,10 +635,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       }
     })();
     const supervised = job.catch((error) => {
-      if (
-        !optionalCalls.has(callId) &&
-        !(error instanceof OperationRejectedError && active.has(caller.callId))
-      )
+      const callerCanHandle =
+        active.has(caller.callId) &&
+        (error instanceof OperationRejectedError ||
+          (outputRecovery !== undefined &&
+            agentInput !== undefined &&
+            isRetryableAgentOutputError(error)));
+      if (!optionalCalls.has(callId) && !callerCanHandle)
         options.onFailure(error, caller);
       throw error;
     });

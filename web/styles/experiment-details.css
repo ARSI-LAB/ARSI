@@ -1946,3 +1946,338 @@ td .measurement-metrics {
   color: var(--foreground);
   font-weight: 600;
 }
+
+.measurement-page {
+  min-width: 0;
+}
+.measurement-filters {
+  align-items: end;
+  padding: 16px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.metric-switch {
+  margin-inline-start: auto;
+  min-width: 0;
+}
+.metric-switch legend {
+  color: var(--muted-foreground);
+  font-size: 13px;
+  margin-bottom: 4px;
+}
+.metric-switch > div {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--muted);
+  border: 1px solid var(--border);
+}
+.metric-switch button {
+  padding: 6px 12px;
+  min-height: 36px;
+  font-size: 13px;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+}
+.metric-switch button[aria-pressed='true'] {
+  background: var(--card);
+  color: var(--primary);
+  border-color: var(--input);
+  font-weight: 600;
+}
+.measurement-comparison {
+  background: var(--card);
+}
+.measurement-comparison th {
+  background: var(--muted);
+  vertical-align: bottom;
+}
+.measurement-comparison .metric-column {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  min-width: 7.5rem;
+  white-space: normal;
+}
+.measurement-comparison th small {
+  display: block;
+}
+.measurement-comparison :is(td, th):first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  min-width: 9rem;
+  max-width: 13rem;
+  border-inline-end: 1px solid var(--border);
+}
+.measurement-comparison td:first-child {
+  background: var(--card);
+}
+.measurement-context {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 11rem), 1fr));
+  gap: 12px 24px;
+  margin: 12px 0;
+}
+.measurement-context dt,
+.measurement-item header p {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.measurement-context dd {
+  margin: 2px 0 0;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+.measurement-identifiers summary {
+  color: var(--primary);
+  font-size: 13px;
+  cursor: pointer;
+  padding-block: 5px;
+}
+.measurement-identifiers dd {
+  overflow-wrap: anywhere;
+}
+.measurement-detail .measurement-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10.5rem), 1fr));
+  gap: 1px;
+  overflow: hidden;
+  border: 1px solid var(--border);
+  background: var(--border);
+  border-radius: 8px;
+  margin: 10px 0 24px;
+}
+.measurement-detail .measurement-metrics > div {
+  background: var(--card);
+  padding: 12px 16px;
+  align-content: start;
+  overflow-wrap: anywhere;
+}
+.measurement-detail .measurement-metrics dd {
+  font-size: 18px;
+}
+.measurement-items {
+  display: grid;
+  gap: 12px;
+  margin-top: 10px;
+}
+.measurement-item {
+  padding: 16px;
+  background: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  min-width: 0;
+}
+.measurement-item header {
+  display: flex;
+  align-items: start;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.measurement-item h4 {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.measurement-item .measurement-metrics {
+  margin-bottom: 8px;
+}
+@media (max-width: 760px) {
+  .measurement-filters {
+    align-items: stretch;
+  }
+  .metric-switch {
+    margin-inline-start: 0;
+  }
+  .measurement-comparison :is(td, th):first-child {
+    min-width: 7rem;
+  }
+}
+
+.measurement-detail .metric-unavailable {
+  display: grid;
+  gap: 4px;
+  color: var(--muted-foreground);
+  font-size: 14px;
+}
+.metric-unavailable small {
+  font-size: 12px;
+  font-weight: 400;
+}
+
+.native-report {
+  min-width: 0;
+  margin: 0 0 16px;
+  padding: var(--card-padding);
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+.native-report > header,
+.native-paging {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.native-report header p,
+.native-report header label,
+.native-paging {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.native-report header p {
+  overflow-wrap: anywhere;
+}
+.native-report h3 {
+  font-weight: 650;
+  font-size: 17px;
+}
+.native-report h4 {
+  margin-top: 12px;
+  font-weight: 600;
+}
+.native-report select {
+  display: block;
+  background: var(--card);
+  padding: 8px;
+  border: 1px solid var(--input);
+  border-radius: 6px;
+  max-width: 100%;
+  color: var(--foreground);
+}
+.native-report table {
+  margin-top: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.native-report th {
+  background: var(--muted);
+  white-space: normal;
+  min-width: 5rem;
+}
+.native-grid :is(th, td):not(:first-child) {
+  text-align: right;
+}
+.native-grid td {
+  max-width: 23rem;
+  overflow-wrap: anywhere;
+}
+.native-sections {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+  border-bottom: 1px solid var(--border);
+}
+.native-sections button {
+  min-height: 40px;
+  padding: 6px 12px;
+  color: var(--muted-foreground);
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+}
+.native-sections button[aria-pressed='true'] {
+  color: var(--primary);
+  border-color: var(--primary);
+  font-weight: 600;
+}
+.native-totals {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
+  gap: 12px;
+}
+.native-totals div {
+  background: var(--muted);
+  border-radius: 6px;
+  padding: 10px;
+}
+.native-totals dt {
+  font-size: 12px;
+  color: var(--muted-foreground);
+}
+.native-totals dd {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+.native-paging {
+  justify-content: flex-end;
+  margin-top: 8px;
+}
+
+.native-series-select {
+  display: block;
+  margin: 12px 0;
+  font-size: 13px;
+}
+.native-report .native-sample-chart {
+  height: 225px;
+  width: 100%;
+  aspect-ratio: auto;
+}
+.native-report summary {
+  cursor: pointer;
+  color: var(--primary);
+  padding: 8px 0;
+}
+.run-overview {
+  display: grid;
+  gap: 18px;
+}
+.run-overview h4,
+.native-report h4 {
+  margin-bottom: 8px;
+}
+.native-timeline-heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.native-timeline-heading label,
+.native-waterfall {
+  font-size: 13px;
+}
+.native-waterfall {
+  margin: 16px 0;
+  font-variant-numeric: tabular-nums;
+}
+.native-legend {
+  margin-bottom: 8px;
+}
+.native-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-right: 4px;
+  border-radius: 2px;
+  background: var(--primary);
+}
+.native-legend span:last-child::before,
+.native-track i:last-child {
+  background: #368881;
+}
+.native-track {
+  position: relative;
+  height: 10px;
+  border-radius: 2px;
+  background: var(--muted);
+  overflow: hidden;
+}
+.native-track i {
+  position: absolute;
+  height: 100%;
+  top: 0;
+  background: var(--primary);
+}
+.native-waterfall .native-track {
+  min-width: 7rem;
+}
+.native-request-ids {
+  overflow-wrap: anywhere;
+}

@@ -106,7 +106,6 @@ export function HarnessCandidates({
                                     aria-current={
                                       isSelected ? 'true' : undefined
                                     }
-                                    aria-label={`Inspect ${round} ${variant}${refs.length > 1 ? ` ${index + 1}` : ''}`}
                                     href={route(
                                       id,
                                       'candidates',
@@ -131,6 +130,10 @@ export function HarnessCandidates({
                                         })
                                         .join(' / ') || 'Not evaluated'}
                                     </strong>
+                                    <span className="sr-only">
+                                      {' '}
+                                      {round} {variant}
+                                    </span>
                                   </a>
                                 );
                               })

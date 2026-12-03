@@ -1,4 +1,5 @@
 import {
+  open,
   mkdir,
   mkdtemp,
   readFile,
@@ -22,6 +23,12 @@ import type {
 } from '../../contracts/index.js';
 import { parseFileTree } from '../../contracts/index.js';
 import { canonical, digest, object, string, json } from '../../shared/json.js';
+import {
+  fileTreeIndex,
+  readMember,
+  scanFileTree,
+  type FileTreeMember,
+} from './file-tree-index.js';
 import { renameFileWithRetry } from './rename-file.js';
 
 export const excludedArtifactEntries: readonly string[] = [
@@ -92,14 +99,22 @@ export class FileArtifacts implements ArtifactStore {
       await rm(temp, { force: true });
     }
   }
-  async readJson(ref: string): Promise<JsonValue> {
-    const value: unknown = JSON.parse(await readFile(this.path(ref), 'utf8'));
+  async readJson(ref: string, maxBytes?: number): Promise<JsonValue> {
+    const file = await open(this.path(ref), 'r');
+    let value: unknown;
+    try {
+      if (maxBytes !== undefined && (await file.stat()).size > maxBytes)
+        throw new Error('Artifact exceeds the dashboard size limit');
+      value = JSON.parse(await file.readFile('utf8'));
+    } finally {
+      await file.close();
+    }
     json(value);
     if (`artifact:${digest(value)}` !== ref)
       throw new Error('Artifact digest mismatch');
     return value;
   }
-  async capture(directory: string): Promise<string> {
+  private async captureFiles(directory: string): Promise<FileTreeFile[]> {
     const files: FileTreeFile[] = [];
     const walk = async (root: string): Promise<void> => {
       const names = await readdir(root);
@@ -126,7 +141,13 @@ export class FileArtifacts implements ArtifactStore {
       }
     };
     await walk(directory);
-    const tree = { kind: 'file-tree', files };
+    return files;
+  }
+  async capture(directory: string): Promise<string> {
+    const tree = {
+      kind: 'file-tree',
+      files: await this.captureFiles(directory),
+    };
     try {
       parseFileTree(tree);
     } catch (error) {
@@ -134,6 +155,49 @@ export class FileArtifacts implements ArtifactStore {
       throw new ArtifactEntryError(error.message, { cause: error });
     }
     return this.putJson(tree);
+  }
+  async captureIndexed(
+    directory: string,
+  ): Promise<{ treeRef: string; indexRef: string }> {
+    const files = await this.captureFiles(directory);
+    const treeRef = await this.putJson({ kind: 'file-tree', files });
+    return {
+      treeRef,
+      indexRef: await this.putJson(fileTreeIndex(treeRef, files)),
+    };
+  }
+  private readonly legacyTreeIndexes = new Map<string, FileTreeMember[]>();
+  async scanFileTree(
+    ref: string,
+    reserve: (bytes: number) => void,
+  ): Promise<FileTreeMember[]> {
+    const cached = this.legacyTreeIndexes.get(ref);
+    if (cached) return cached;
+    const members = await scanFileTree(this.path(ref), ref, reserve);
+    // A small per-store cache avoids scanning the same legacy archive again when switching sections.
+    if (this.legacyTreeIndexes.size >= 8) {
+      const oldest = this.legacyTreeIndexes.keys().next();
+      if (!oldest.done) this.legacyTreeIndexes.delete(oldest.value);
+    }
+    this.legacyTreeIndexes.set(ref, members);
+    return members;
+  }
+  async readFileTreeMember(
+    ref: string,
+    member: FileTreeMember,
+    maxBytes: number,
+  ): Promise<Buffer> {
+    if (member.length > 4 * Math.ceil(maxBytes / 3))
+      throw new Error('Archived member exceeds the dashboard size limit');
+    const file = await open(this.path(ref), 'r');
+    try {
+      const bytes = await readMember(file, member);
+      if (bytes.length > maxBytes)
+        throw new Error('Archived member exceeds the dashboard size limit');
+      return bytes;
+    } finally {
+      await file.close();
+    }
   }
   async materialize(ref: string, directory: string): Promise<void> {
     const tree = parseFileTree(await this.readJson(ref));

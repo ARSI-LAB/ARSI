@@ -13,6 +13,7 @@ import {
   parseCalls,
   parseCallDetail,
   parseCandidates,
+  parseMeasurement,
   parseMeasurements,
   parseMetricRecords,
   readObservation,
@@ -92,6 +93,18 @@ test('observation HTTP projects existing facts, isolates experiments and never m
   assert.equal(parseOverview(await get('/run-other')).usage, null);
   const calls = parseCalls(await get('/run-alpha/calls?limit=1'));
   assert.equal(calls.total, 2);
+  assert.equal(
+    parseCalls(await get('/run-alpha/calls?limit=500')).items.length,
+    2,
+  );
+  assert.equal(
+    (
+      await server.inject(
+        '/api/observation/experiments/run-alpha/calls?limit=501',
+      )
+    ).statusCode,
+    400,
+  );
   assert.equal(calls.items[0]?.pluginId, 'unfamiliar.plugin');
   assert.equal(
     parseCalls(await get('/run-alpha/calls?offset=1')).items[0]?.status,
@@ -106,6 +119,27 @@ test('observation HTTP projects existing facts, isolates experiments and never m
     'candidate-root',
   );
   const measurements = parseMeasurements(await get('/run-alpha/measurements'));
+  assert.deepEqual(
+    parseMeasurement(await get('/run-alpha/measurements/measurement-first')),
+    measurements.items[0],
+  );
+  assert.equal(
+    parseMetricRecords(
+      await get('/run-alpha/measurements/measurement-first/items'),
+    ).total,
+    0,
+  );
+  for (const suffix of ['', '/items']) {
+    assert.equal(
+      (
+        await server.inject(
+          '/api/observation/experiments/run-other/measurements/measurement-first' +
+            suffix,
+        )
+      ).statusCode,
+      404,
+    );
+  }
   assert.equal(measurements.items[0]?.metrics[0]?.values.value, 0);
   assert.equal(measurements.items[0]?.metrics[0]?.unit, 'ratio');
   assert.deepEqual(measurements.items[1]?.metrics[0]?.values, {});
@@ -245,7 +279,7 @@ test('observation client rejects invalid payloads and propagates failures and ca
   );
   await assert.rejects(
     readObservation('', parseExperiments),
-    /Connection unavailable/,
+    /Data temporarily unavailable \(HTTP 503\)/,
   );
   t.mock.restoreAll();
   const controller = new AbortController();
@@ -314,6 +348,28 @@ test('item observations paginate, preserve item conditions and failures, and iso
     ...first,
     itemsRef,
   });
+  const direct = new ObservationQueries(
+    {
+      read: facts.read.bind(facts),
+      list: async () => {
+        throw new Error('Unrelated collection unavailable');
+      },
+    },
+    artifacts,
+  );
+  assert.equal(
+    (await direct.measurement('run-alpha', 'measurement-first')).ref,
+    'measurement-first',
+  );
+  const itemPage = await direct.metricRecords(
+    'run-alpha',
+    1,
+    1,
+    'measurement-first',
+  );
+  assert.equal(itemPage.total, 2);
+  assert.equal(itemPage.items.length, 1);
+  assert.ok(itemPage.items[0]!.item);
   const second = await facts.read('measurements', 'measurement-second');
   await facts.write('measurements', 'measurement-second', {
     ...second,
@@ -322,9 +378,6 @@ test('item observations paginate, preserve item conditions and failures, and iso
       items: [],
     }),
   });
-  const { ObservationQueries } = await import(
-    '../../src/runtime/services/observation.js'
-  );
   const queries = new ObservationQueries(facts, artifacts);
   const page = parseMetricRecords(
     await queries.metricRecords('run-alpha', 1, 1),

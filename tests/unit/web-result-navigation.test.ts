@@ -1,12 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { route, parseRoute } from '../../web/app/routing.js';
-test('Recipe and existing Configuration links resolve to the same saved Recipe', () => {
+test('experiment routes normalize unknown views and existing Configuration links', () => {
   assert.equal(
     parseRoute('#experiment=example&view=configuration').view,
     'recipe',
   );
   assert.equal(parseRoute(route('example', 'recipe')).view, 'recipe');
+  assert.equal(parseRoute('#experiment=example&view=unknown').view, 'overview');
 });
 
 test('browser filters and file selection round-trip without injecting extra routes or invalid offsets', () => {

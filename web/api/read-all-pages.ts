@@ -1,3 +1,4 @@
+import { callSummaryPageLimit } from '../../src/shared/observation/pagination.js';
 import { readObservation, type Page } from './observation-client.js';
 /** Assemble a complete bounded collection. Never publish the first page as a full chart. */
 export async function readAllObservationPages<T>(
@@ -5,6 +6,7 @@ export async function readAllObservationPages<T>(
   parse: (raw: unknown) => Page<T>,
   signal?: AbortSignal,
 ): Promise<Page<T>> {
+  const limit = path.endsWith('/calls') ? callSummaryPageLimit : 100;
   const items: T[] = [];
   let offset = 0;
   let total: number | undefined;
@@ -12,7 +14,7 @@ export async function readAllObservationPages<T>(
     signal?.throwIfAborted();
     const separator = path.includes('?') ? '&' : '?';
     const page = await readObservation(
-      `${path}${separator}offset=${offset}&limit=100`,
+      `${path}${separator}offset=${offset}&limit=${limit}`,
       parse,
       signal,
     );

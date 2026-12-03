@@ -25,6 +25,40 @@ export function agentReplayKey(
   );
 }
 
+type AgentReplayLookup = (
+  binding: string,
+  parent: string,
+  path: string,
+  input: JsonObject,
+  project: string,
+  firstAttempt: boolean,
+) => JsonObject | undefined;
+
+export function createAgentReplayLookup(
+  receipts?: ReadonlyMap<string, JsonObject>,
+): AgentReplayLookup {
+  const usedLegacy = new Set<string>();
+  return (binding, parent, path, input, project, firstAttempt) => {
+    if (!receipts) return undefined;
+    const lookup = (at: string) =>
+      receipts.get(agentReplayKey(binding, parent, at, input, project));
+    let receipt = lookup(path);
+    if (!receipt && firstAttempt) {
+      // Before format-retry paths existed, a confirmed first response was saved under its parent.
+      const legacy = lookup(parent);
+      if (
+        legacy?.status === 'succeeded' &&
+        legacy.agentOutputRecovery === undefined &&
+        !usedLegacy.has(string(legacy.callId))
+      )
+        receipt = legacy;
+    }
+    if (receipt && receipt.agentOutputRecovery === undefined)
+      usedLegacy.add(string(receipt.callId));
+    return receipt;
+  };
+}
+
 function stepShape(value: JsonValue, requirements: JsonObject): JsonValue {
   if (!Array.isArray(value)) throw new Error('Invalid locked Policy steps');
   return value.map((raw) => {

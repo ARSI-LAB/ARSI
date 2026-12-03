@@ -1,3 +1,5 @@
+import type { AisbenchSection } from '../../contracts/aisbench-observation.js';
+import { callSummaryPageLimit } from '../../shared/observation/pagination.js';
 import type { FastifyInstance } from 'fastify';
 import type { ObservationQueries } from '../../runtime/services/observation.js';
 
@@ -99,10 +101,77 @@ export function registerObservationRoutes(
         request.query.limit,
       ),
   );
+  app.get<{
+    Params: { id: string };
+    Querystring: {
+      measurement: string;
+      section?: AisbenchSection;
+      workload?: string;
+      report?: string;
+    };
+  }>(
+    '/api/observation/experiments/:id/aisbench',
+    {
+      schema: {
+        params,
+        querystring: {
+          type: 'object',
+          properties: {
+            measurement: id,
+            section: { enum: ['summary', 'requests', 'engine'] },
+            workload: { type: 'string', pattern: '^c[0-9]+$', maxLength: 32 },
+            report: {
+              type: 'string',
+              pattern: '^[a-f0-9]{64}$',
+              maxLength: 64,
+            },
+          },
+          allOf: [
+            {
+              if: {
+                required: ['section'],
+                properties: { section: { enum: ['requests', 'engine'] } },
+              },
+              then: { required: ['workload'], properties: { workload: {} } },
+            },
+            {
+              if: {
+                required: ['section'],
+                properties: { section: { const: 'requests' } },
+              },
+              then: { required: ['report'], properties: { report: {} } },
+            },
+          ],
+          required: ['measurement'],
+          additionalProperties: false,
+        },
+      },
+    },
+    ({ params, query }) =>
+      queries.aisbench(
+        params.id,
+        query.measurement,
+        query.section,
+        query.workload,
+        query.report,
+      ),
+  );
+  const callPagination = {
+    ...pagination,
+    properties: {
+      ...pagination.properties,
+      limit: { ...pagination.properties.limit, maximum: callSummaryPageLimit },
+    },
+  };
   for (const resource of ['calls', 'candidates'] as const) {
     app.get<{ Params: { id: string }; Querystring: Window }>(
       `/api/observation/experiments/:id/${resource}`,
-      { schema: { params, querystring: pagination } },
+      {
+        schema: {
+          params,
+          querystring: resource === 'calls' ? callPagination : pagination,
+        },
+      },
       (request) =>
         queries[resource](
           request.params.id,
@@ -142,6 +211,22 @@ export function registerObservationRoutes(
         request.query.limit,
         request.query.candidate,
       ),
+  );
+  const measurementParams = {
+    ...params,
+    properties: { id, ref: id },
+    required: ['id', 'ref'],
+  };
+  app.get<{ Params: { id: string; ref: string } }>(
+    '/api/observation/experiments/:id/measurements/:ref',
+    { schema: { params: measurementParams } },
+    ({ params }) => queries.measurement(params.id, params.ref),
+  );
+  app.get<{ Params: { id: string; ref: string }; Querystring: Window }>(
+    '/api/observation/experiments/:id/measurements/:ref/items',
+    { schema: { params: measurementParams, querystring: pagination } },
+    ({ params, query }) =>
+      queries.metricRecords(params.id, query.offset, query.limit, params.ref),
   );
   app.get<{ Params: { id: string; callId: string } }>(
     '/api/observation/experiments/:id/calls/:callId',

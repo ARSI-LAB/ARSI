@@ -1,0 +1,178 @@
+import { createHash } from 'node:crypto';
+import { open, type FileHandle } from 'node:fs/promises';
+import type { FileTreeFile, JsonObject } from '../../contracts/index.js';
+import { canonical, object } from '../../shared/json.js';
+
+// FileArtifacts writes canonical JSON (sorted keys). Offsets are bytes into the
+// unchanged artifact, so an index never duplicates an archived report.
+const treePrefix = '{"files":[';
+const memberPrefix = '{"base64":"';
+export interface FileTreeMember {
+  path: string;
+  offset: number;
+  length: number;
+  sha256: string;
+}
+export function fileTreeIndex(
+  treeRef: string,
+  files: FileTreeFile[],
+): JsonObject {
+  let offset = treePrefix.length;
+  const entries = files.map(({ path, mode, base64 }) => {
+    const start = offset + memberPrefix.length;
+    const entry = {
+      path,
+      offset: start,
+      length: base64.length,
+      sha256: createHash('sha256').update(base64, 'ascii').digest('hex'),
+    };
+    offset +=
+      Buffer.byteLength(canonical({ base64: '', mode, path })) +
+      base64.length +
+      1;
+    return entry;
+  });
+  return { kind: 'file-tree-index', treeRef, entries };
+}
+
+export function storedMembers(raw: unknown, treeRef: string): FileTreeMember[] {
+  const index = object(raw);
+  if (
+    index.kind !== 'file-tree-index' ||
+    index.treeRef !== treeRef ||
+    !Array.isArray(index.entries) ||
+    index.entries.length > 4096
+  )
+    throw new Error('Invalid archived file index');
+  return index.entries.map((value) => {
+    const { path, offset, length, sha256 } = object(value);
+    if (
+      typeof path !== 'string' ||
+      typeof offset !== 'number' ||
+      !Number.isSafeInteger(offset) ||
+      offset < 0 ||
+      typeof length !== 'number' ||
+      !Number.isSafeInteger(length) ||
+      length < 0 ||
+      length % 4 !== 0 ||
+      typeof sha256 !== 'string' ||
+      !/^[a-f0-9]{64}$/.test(sha256)
+    )
+      throw new Error('Invalid archived member');
+    return { path, offset, length, sha256 };
+  });
+}
+
+// Older measurements have no companion index. Verify the canonical archive in
+// chunks, retaining only the JSON metadata and the digest of each encoded value.
+export async function scanFileTree(
+  path: string,
+  treeRef: string,
+  reserve: (bytes: number) => void,
+): Promise<FileTreeMember[]> {
+  const file = await open(path, 'r');
+  try {
+    const { size } = await file.stat();
+    reserve(size);
+    const hash = createHash('sha256');
+    const metadata: Buffer[] = [];
+    const members: Omit<FileTreeMember, 'path'>[] = [];
+    const prefix = Buffer.from(memberPrefix);
+    let metadataBytes = 0,
+      position = 0,
+      start = 0;
+    let memberHash: ReturnType<typeof createHash> | undefined;
+    let carry = Buffer.alloc(0);
+    function keep(bytes: Buffer): void {
+      metadataBytes += bytes.length;
+      if (metadataBytes > 1024 * 1024)
+        throw new Error('Archive metadata exceeds the dashboard size limit');
+      if (bytes.length) metadata.push(Buffer.from(bytes));
+    }
+    for await (const chunk of file.createReadStream({
+      autoClose: false,
+      end: Math.max(0, size - 1),
+    })) {
+      const bytes: Buffer = chunk;
+      hash.update(bytes);
+      const data = carry.length ? Buffer.concat([carry, bytes]) : bytes;
+      const base = position - carry.length;
+      position += bytes.length;
+      carry = Buffer.alloc(0);
+      let cursor = 0;
+      while (cursor < data.length) {
+        if (memberHash) {
+          const end = data.indexOf(34, cursor);
+          memberHash.update(
+            data.subarray(cursor, end === -1 ? data.length : end),
+          );
+          if (end === -1) break;
+          members.push({
+            offset: start,
+            length: base + end - start,
+            sha256: memberHash.digest('hex'),
+          });
+          if (members.length > 4096)
+            throw new Error(
+              'Archive member count exceeds the dashboard size limit',
+            );
+          memberHash = undefined;
+          cursor = end;
+        } else {
+          const next = data.indexOf(prefix, cursor);
+          if (next === -1) {
+            const end = Math.max(cursor, data.length - prefix.length + 1);
+            keep(data.subarray(cursor, end));
+            carry = Buffer.from(data.subarray(end));
+            break;
+          }
+          keep(data.subarray(cursor, next));
+          cursor = next + prefix.length;
+          // The original JSON remains parseable with an empty base64 string.
+          keep(data.subarray(next, cursor));
+          start = base + cursor;
+          memberHash = createHash('sha256');
+        }
+      }
+    }
+    keep(carry);
+    if (memberHash || 'artifact:' + hash.digest('hex') !== treeRef)
+      throw new Error('Archive digest mismatch');
+    const tree = object(JSON.parse(Buffer.concat(metadata).toString('utf8')));
+    if (
+      tree.kind !== 'file-tree' ||
+      !Array.isArray(tree.files) ||
+      tree.files.length !== members.length
+    )
+      throw new Error('Invalid performance archive');
+    return tree.files.map((raw, i) => {
+      const file = object(raw);
+      if (typeof file.path !== 'string' || file.base64 !== '')
+        throw new Error('Invalid archived member');
+      return { path: file.path, ...members[i]! };
+    });
+  } finally {
+    await file.close();
+  }
+}
+
+export async function readMember(
+  file: FileHandle,
+  member: FileTreeMember,
+): Promise<Buffer> {
+  const encoded = Buffer.alloc(member.length);
+  let offset = 0;
+  while (offset < encoded.length) {
+    const { bytesRead } = await file.read(
+      encoded,
+      offset,
+      encoded.length - offset,
+      member.offset + offset,
+    );
+    if (!bytesRead) throw new Error('Incomplete archived member');
+    offset += bytesRead;
+  }
+  if (createHash('sha256').update(encoded).digest('hex') !== member.sha256)
+    throw new Error('Archived member checksum mismatch');
+  return Buffer.from(encoded.toString('ascii'), 'base64');
+}

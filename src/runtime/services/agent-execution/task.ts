@@ -12,8 +12,8 @@ import {
 } from '../../../contracts/plugin-types/agent.js';
 import { agentObservationSchema } from '../../../contracts/models/agent-record.js';
 import {
+  compileSchema,
   parseConfig,
-  validate,
   validateSchemaDefinition,
 } from '../../../shared/schema.js';
 import { object } from '../../../shared/json.js';
@@ -46,6 +46,10 @@ export function managedAgentOperation(operation: Operation): Operation {
         const saved = await savedEditSnapshot(context);
         if (saved) return saved;
       }
+      const validateOutput =
+        request.outputSchema === undefined
+          ? undefined
+          : compileSchema(request.outputSchema, 'Agent output');
       const controller = new AbortController();
       const signal = AbortSignal.any([context.signal, controller.signal]);
       const execution = (async (): Promise<JsonObject> => {
@@ -126,10 +130,9 @@ export function managedAgentOperation(operation: Operation): Operation {
           signal.throwIfAborted();
           let result: JsonObject;
           try {
+            validateOutput?.(output);
             result = object(output);
-            if (request.outputSchema)
-              validate(request.outputSchema, result, 'Agent output');
-            else if (typeof result.text !== 'string')
+            if (!validateOutput && typeof result.text !== 'string')
               throw new Error('Agent reply text must be a string');
           } catch (error) {
             throw new AgentOutputError(

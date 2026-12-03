@@ -15,6 +15,12 @@ function parserCache<T>(parse: (raw: unknown) => T): QueryCache<T> {
   // A parser's identity owns exactly its return type.
   return cache as QueryCache<T>;
 }
+export function cachedObservation<T>(
+  key: string,
+  parse: (raw: unknown) => T,
+): T | undefined {
+  return parserCache(parse).peek(key);
+}
 export function useObservation<T>(
   path: string | null,
   parse: (raw: unknown) => T,

@@ -1,3 +1,13 @@
+export const experimentViews = [
+  'overview',
+  'calls',
+  'candidates',
+  'measurements',
+  'evolution',
+  'policy',
+  'recipe',
+  'results',
+] as const;
 export interface RouteSelection {
   candidateCell?: string;
   evolution?: string;
@@ -23,7 +33,7 @@ export interface RouteSelection {
 }
 export interface RouteState extends RouteSelection {
   id: string | null;
-  view: string;
+  view: (typeof experimentViews)[number];
   candidate?: string;
   artifact?: string;
 }
@@ -71,12 +81,13 @@ export function route(
 }
 export function parseRoute(hash: string): RouteState {
   const params = new URLSearchParams(hash.slice(1));
+  const view = params.get('view');
   const state: RouteState = {
     id: params.get('experiment'),
     view:
-      params.get('view') === 'configuration'
+      view === 'configuration'
         ? 'recipe'
-        : (params.get('view') ?? 'overview'),
+        : (experimentViews.find((item) => item === view) ?? 'overview'),
     candidate: params.get('candidate') ?? undefined,
     artifact: params.get('artifact') ?? undefined,
   };

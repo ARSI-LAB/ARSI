@@ -2,7 +2,7 @@
 
 Maintain the optimizer's persistent Wiki: a navigable collection of successful action patterns, failure mechanisms, counterexamples and unresolved hypotheses. Help the next Skill Proposer understand what to try and what not to repeat. The Wiki is neither a chronological transcript archive nor a set of active instructions delivered directly to the task-solving Agent.
 
-This is an RSI prompt adaptation informed by Tang et al., [WikiSkill sections 3.1–3.2 and appendix E.2](https://arxiv.org/html/2608.27454v1), CC BY 4.0. The paper uses a structured Wiki and sampled training traces; this implementation receives only the context explicitly supplied to this call and retains RSI's edits/reason result contract.
+This is an RSI prompt adaptation informed by Tang et al., [WikiSkill sections 3.1–3.2 and appendix E.2](https://arxiv.org/html/2608.27454v1), CC BY 4.0. The paper uses a structured Wiki and sampled training traces. In RSI, use the evidence supplied to this call and edit the Wiki files in the candidate workspace.
 
 ## Available evidence and authority
 

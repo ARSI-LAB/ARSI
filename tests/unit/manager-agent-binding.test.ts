@@ -119,7 +119,7 @@ test('Agent invocation listeners cannot change the caller or the forwarded reque
       const expected = structuredClone(request);
       ctx.event.on('rsi/before-agent-invoke', (event, next) => {
         Reflect.set(event.input, 'message', 'changed');
-        const required = event.input.outputSchema.required;
+        const required = event.input.outputSchema?.required;
         assert.ok(Array.isArray(required));
         Reflect.set(required, 0, 'cwd');
         return next();
@@ -436,6 +436,62 @@ test('an unknown outcome cannot replace its conversation without an explicit res
   try {
     await fixture.run();
     assert.equal(executions, 1);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('Agent calls without a schema preserve text and trace the submitted task', async () => {
+  const agent: OperationDefinition = {
+    id: 'test.text-agent',
+    contract: agentContract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute(input, context) {
+          const message = string(object(input).message);
+          context.event.emit('rsi/agent-observation', {
+            runId: 'main',
+            event: { type: 'task.submitted', text: message },
+          });
+          return { text: 'First line\nSecond line\n' };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    async (ctx) => {
+      const result = await ctx.invokeAgent('agent', {
+        message: 'Answer in your own words',
+        cwd: await prepareAgentProject(ctx, 'test', {}, [], []),
+      });
+      assert.deepEqual(result, { text: 'First line\nSecond line\n' });
+      return {};
+    },
+    { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
+  );
+  try {
+    await fixture.run();
+    const receipt = (await fixture.manager.facts.list('calls')).find(
+      (call) => call.bindingId === 'agent',
+    )!;
+    assert.equal(receipt.status, 'succeeded');
+    assert.deepEqual(receipt.output, { text: 'First line\nSecond line\n' });
+    const directory = join(
+      fixture.manager.directory,
+      'experiments',
+      string(receipt.experimentId),
+      'calls',
+      string(receipt.callId),
+    );
+    const { items } = await readAgentRecords(directory, 0, 100, true);
+    assert.ok(
+      items.some(
+        ({ event }) =>
+          event.type === 'task.submitted' && !('outputSchema' in event),
+      ),
+    );
   } finally {
     await fixture.dispose();
   }

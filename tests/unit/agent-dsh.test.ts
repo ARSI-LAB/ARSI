@@ -139,3 +139,44 @@ test('DSH reuses the prepared execution cwd for another message in the same sess
   );
   assert.equal(projects.length, 2);
 });
+
+test('DSH returns free-form text and edits the provided project without a schema', async (t) => {
+  let final = '  Updated the candidate.\n';
+  const f = await agentFixture(async (spec, consume, context) => {
+    assert.equal(context.agentProject, f.directory);
+    assert.equal(spec.input, f.request.message);
+    assert.equal(
+      await readFile(join(f.directory, 'AGENTS.md'), 'utf8'),
+      'Read context and edit candidate only when authorized.\n',
+    );
+    await writeFile(join(f.directory, 'candidate/input.txt'), 'edited');
+    for (const event of [
+      { type: 'session', sessionId: 's1' },
+      {
+        type: 'final',
+        sessionId: 's1',
+        reason: { kind: 'completed' },
+        text: final,
+      },
+    ])
+      await consume(JSON.stringify(event), () => {});
+  });
+  t.after(() => f.close());
+  const agent = await createAgentDsh(
+    { executable: process.execPath },
+    f.context,
+  );
+  const input = { cwd: f.directory, message: f.request.message };
+  assert.deepEqual(await f.execute(agent, input), { text: final });
+  assert.equal(
+    await readFile(join(f.directory, 'candidate/input.txt'), 'utf8'),
+    'edited',
+  );
+  final = '';
+  assert.deepEqual(await f.execute(agent, input), { text: '' });
+  const records = await readAgentRecords(f.context.directory, 0, 100, true);
+  assert.deepEqual(records.submitted?.event, {
+    type: 'task.submitted',
+    text: input.message,
+  });
+});

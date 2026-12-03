@@ -338,6 +338,8 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
+Supply `outputSchema` when the caller needs a JSON object with known fields. Omit it to receive `{ text }` with the Agent’s final reply. The built-in backends support both forms.
+
 ### Calls and resource cleanup
 
 - Loading a Recipe only assembles definitions. Execution calls `create` to create instances and `execute` to perform business work. Runtime validates input/output and records calls.

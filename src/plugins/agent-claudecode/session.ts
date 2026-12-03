@@ -38,8 +38,9 @@ export async function runSession(options: {
     '--verbose',
     '--no-session-persistence',
     '--forward-subagent-text',
-    '--json-schema',
-    JSON.stringify(request.outputSchema),
+    ...(request.outputSchema
+      ? ['--json-schema', JSON.stringify(request.outputSchema)]
+      : []),
     ...(config.options ?? []),
   ];
   // Submit the fully composed user message without native slash-command routing.
@@ -72,6 +73,12 @@ export async function runSession(options: {
           throw new Error(
             `Claude Code task failed (${typeof event.subtype === 'string' ? redact(event.subtype) : 'unknown status'})`,
           );
+        if (!request.outputSchema) {
+          if (event.result !== undefined && typeof event.result !== 'string')
+            throw new AgentOutputError('Claude Code result must contain text');
+          result = { text: event.result ?? '' };
+          return;
+        }
         const output = event.structured_output;
         if (output === undefined)
           throw new AgentOutputError(
@@ -91,7 +98,7 @@ export async function runSession(options: {
     options.launch,
     {
       record,
-      outputSchema: request.outputSchema,
+      ...(request.outputSchema ? { outputSchema: request.outputSchema } : {}),
       taskMessage: request.message,
     },
   );

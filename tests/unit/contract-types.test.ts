@@ -703,7 +703,7 @@ test('contract Schemas retain required fields, discriminated branches and collec
   const cases = [
     {
       schema: contracts.agentContract.input_schema,
-      value: { message: 'Improve', cwd: '/tmp/project' },
+      value: { cwd: '/tmp/project' },
     },
     {
       schema: contracts.applicationContract.input_schema,

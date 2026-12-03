@@ -29,7 +29,8 @@ export function managedAgentOperation(operation: Operation): Operation {
         input,
         'Agent input',
       );
-      validateSchemaDefinition(request.outputSchema, 'Agent outputSchema');
+      if (request.outputSchema)
+        validateSchemaDefinition(request.outputSchema, 'Agent outputSchema');
       context.signal.throwIfAborted();
       const directory = request.cwd;
       const controller = new AbortController();
@@ -100,8 +101,11 @@ export function managedAgentOperation(operation: Operation): Operation {
           signal.throwIfAborted();
           let result: JsonObject;
           try {
-            validate(request.outputSchema, output, 'Agent output');
             result = object(output);
+            if (request.outputSchema)
+              validate(request.outputSchema, result, 'Agent output');
+            else if (typeof result.text !== 'string')
+              throw new Error('Agent reply text must be a string');
           } catch (error) {
             throw new AgentOutputError(
               error instanceof Error ? error.message : String(error),

@@ -51,6 +51,10 @@ export const createAgentOpenCode: OperationDefinition<
           ...nativeDiagnostics(scope, diagnosticValues),
         });
       };
+      const { outputSchema } = request;
+      if (outputSchema === undefined)
+        return run(request.cwd, launchEnvironment(request.cwd));
+
       const projectConfigDisabled = /^(?:1|true)$/i.test(
         process.env.OPENCODE_DISABLE_PROJECT_CONFIG ?? '',
       );
@@ -60,7 +64,7 @@ export const createAgentOpenCode: OperationDefinition<
       const temporary = await mkdtemp(join(context.directory, 'opencode-'));
       try {
         const instructionPath = join(temporary, 'output-instructions.md');
-        await writeFile(instructionPath, taskInstructions(request), {
+        await writeFile(instructionPath, taskInstructions(outputSchema), {
           mode: 0o600,
           flag: 'wx',
         });

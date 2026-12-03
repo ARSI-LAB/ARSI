@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getShellConfig } from '@earendil-works/pi-coding-agent';
 import { createServer, type ServerResponse } from 'node:http';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
@@ -19,6 +19,7 @@ interface Reply {
   contextTokens?: number;
   status?: number;
   content?: string;
+  finishReason?: string;
   read?: boolean;
   tool?: { name: string; arguments: string };
   delayMs?: number;
@@ -56,7 +57,12 @@ function respond(response: ServerResponse, reply: Reply): void {
         : { role: 'assistant', content: reply.content ?? '{"ok":true}' },
       null,
     ) +
-      chunk({}, reply.read || reply.tool ? 'tool_calls' : 'stop') +
+      chunk(
+        {},
+        reply.read || reply.tool
+          ? 'tool_calls'
+          : (reply.finishReason ?? 'stop'),
+      ) +
       (reply.contextTokens === undefined
         ? ''
         : `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [], usage: { prompt_tokens: reply.contextTokens, completion_tokens: 1, total_tokens: reply.contextTokens + 1 } })}\n\n`) +
@@ -209,6 +215,8 @@ async function modelFixture(
     },
     chargeAttempts: () => chargeAttempts,
     definition: registry.get(piDefinition.id),
+    runFreeForm: (message: string) =>
+      operation.execute({ cwd, message }, callContext()),
     run: () =>
       operation.execute(
         {
@@ -268,6 +276,71 @@ test('Agent uses SDK model fields and resolves environment references without pe
   assert.throws(
     () => resolved({}, { ...env, MODEL_API_KEY: '  ' }),
     /api_key.*empty/,
+  );
+});
+
+test('Pi edits the task directory and returns text when no Schema is supplied', async () => {
+  const f = await modelFixture([
+    {
+      tool: {
+        name: 'write',
+        arguments: '{"path":"sample","content":"updated evidence"}',
+      },
+    },
+    { content: 'Updated the sample.\n' },
+    { content: '' },
+  ]);
+  try {
+    const workspace = join(f.directory, 'workspace');
+    await writeFile(
+      join(workspace, 'AGENTS.md'),
+      'Keep other workspace files as they are.',
+    );
+    const message = 'Update the sample and report what changed.';
+    assert.deepEqual(await f.runFreeForm(message), {
+      text: 'Updated the sample.\n',
+    });
+    assert.equal(
+      await readFile(join(workspace, 'sample'), 'utf8'),
+      'updated evidence',
+    );
+    assert.doesNotMatch(
+      JSON.stringify(f.requests[0]),
+      /as your final response, without a result envelope or prose/,
+    );
+    const records = await readAgentRecords(
+      join(f.directory, 'call-0'),
+      0,
+      100,
+      true,
+    );
+    assert.deepEqual(records.submitted?.event, {
+      type: 'task.submitted',
+      text: message,
+    });
+    assert.deepEqual(await f.runFreeForm('Finish without a summary.'), {
+      text: '',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test('Pi rejects a truncated free-form reply', async (t) => {
+  const f = await modelFixture(
+    [
+      {
+        content: 'Truncated summary',
+        finishReason: 'length',
+        contextTokens: 10,
+      },
+    ],
+    { maxTokens: 1 },
+  );
+  t.after(() => f.close());
+  await assert.rejects(
+    f.runFreeForm('Stop within the output limit.'),
+    /Pi task did not complete.*length/,
   );
 });
 

@@ -34,10 +34,13 @@ export const createAgentDsh: OperationDefinition<
         configSchema.properties.options,
         'agent.dsh config.options',
       );
-      const { directory, instructionBytes } = await prepareNativeOutputProject(
-        request,
-        context,
-      );
+      const { outputSchema } = request;
+      const { directory, instructionBytes } = outputSchema
+        ? await prepareNativeOutputProject(
+            { ...request, outputSchema },
+            context,
+          )
+        : { directory: request.cwd, instructionBytes: 0 };
       const scope = context.extend({ agentProject: directory });
       const { launch, record, redact } = nativeDiagnostics(
         scope,
@@ -124,15 +127,18 @@ export const createAgentDsh: OperationDefinition<
               });
               if (reason !== 'completed')
                 throw new Error('DSH task did not complete');
-              finalText = string(event.text);
+              finalText =
+                outputSchema === undefined && typeof event.text === 'string'
+                  ? event.text
+                  : string(event.text);
             }
           },
           launch,
-          { record, outputSchema: request.outputSchema },
+          { record, outputSchema },
         );
         if (finalText === undefined)
           throw new Error('DSH returned no final result');
-        return parseAgentResult(finalText);
+        return outputSchema ? parseAgentResult(finalText) : { text: finalText };
       } finally {
         await rm(patch, { force: true });
       }

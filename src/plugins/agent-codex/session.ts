@@ -87,6 +87,9 @@ async function runSessionAttempt(
   let threadId = '';
   let response = '';
   let result: JsonObject | undefined;
+  const replyFormat: JsonObject = request.outputSchema
+    ? { outputSchema: request.outputSchema }
+    : {};
   const platform = process.platform;
   const launchConfig = [
     'approval_policy="never"',
@@ -212,7 +215,7 @@ async function runSessionAttempt(
           event: {
             type: 'task.submitted',
             text: request.message,
-            outputSchema: request.outputSchema,
+            ...replyFormat,
           },
         });
         send({
@@ -221,7 +224,7 @@ async function runSessionAttempt(
           params: {
             threadId,
             input: [{ type: 'text', text: request.message }],
-            outputSchema: request.outputSchema,
+            ...replyFormat,
             cwd: options.directory,
           },
         });
@@ -244,7 +247,9 @@ async function runSessionAttempt(
           throw new Error(
             `Codex turn ${string(turn.status)}${redact(nativeError(turn.error))}`,
           );
-        result = parseAgentResult(response);
+        result = request.outputSchema
+          ? parseAgentResult(response)
+          : { text: response };
         return true;
       } else if (message.method && message.id !== undefined) {
         throw new Error(

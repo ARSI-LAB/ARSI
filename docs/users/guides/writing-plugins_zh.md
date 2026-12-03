@@ -338,6 +338,8 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
+调用方需要读取固定字段时，请传入 `outputSchema`。省略该字段可通过 `{ text }` 获取 Agent 的最终回复。内置后端均支持这两种调用。
+
 ### 调用与资源清理
 
 - 加载 Recipe 时只装配定义；运行时再调用 `create` 创建实例、调用 `execute` 执行业务。Runtime 负责校验输入输出并记录调用。

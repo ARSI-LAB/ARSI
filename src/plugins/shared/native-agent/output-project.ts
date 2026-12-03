@@ -1,6 +1,10 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { AgentInput, RuntimeContext } from '../../../contracts/index.js';
+import type {
+  AgentInput,
+  JsonObject,
+  RuntimeContext,
+} from '../../../contracts/index.js';
 import {
   assertOwnedAgentProject,
   publishAgentProject,
@@ -9,7 +13,7 @@ import { directoryFingerprint } from '../../../shared/directory-fingerprint.js';
 import { outputInstructions } from './result.js';
 
 export async function prepareNativeOutputProject(
-  request: AgentInput,
+  request: AgentInput & { outputSchema: JsonObject },
   context: RuntimeContext,
 ): Promise<{ directory: string; instructionBytes: number }> {
   const owner = dirname(dirname(dirname(request.cwd)));

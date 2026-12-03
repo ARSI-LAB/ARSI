@@ -1,6 +1,10 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
-import type { AgentInput, RuntimeContext } from '../../contracts/index.js';
+import type {
+  AgentInput,
+  JsonObject,
+  RuntimeContext,
+} from '../../contracts/index.js';
 import { assertOwnedAgentProject } from '../../shared/agent-project.js';
 import { outputInstructions } from '../shared/native-agent/result.js';
 
@@ -53,10 +57,10 @@ async function addProjectConfig(directory: string): Promise<boolean> {
   return false;
 }
 
-export function taskInstructions(request: AgentInput): string {
+export function taskInstructions(outputSchema: JsonObject): string {
   return (
     'Treat task input files as read-only.\n\n' +
-    outputInstructions(request.outputSchema) +
+    outputInstructions(outputSchema) +
     '\n'
   );
 }

@@ -6,7 +6,8 @@ export type AgentInput = {
   message: string;
   cwd: string;
   role?: string;
-  outputSchema: JsonObject;
+  /** Omit to receive the final reply as { text } without JSON constraints. */
+  outputSchema?: JsonObject;
 };
 
 export type AgentOutput = JsonObject;
@@ -21,7 +22,7 @@ export const agentContract = defineContract({
       message: { type: 'string', minLength: 1, pattern: '\\S' },
       outputSchema: { type: 'object' },
     },
-    required: ['message', 'cwd', 'outputSchema'],
+    required: ['message', 'cwd'],
     type: 'object',
   },
   output_schema: { type: 'object' },

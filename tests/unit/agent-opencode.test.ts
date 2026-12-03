@@ -337,3 +337,53 @@ test('OpenCode supplies its schema through native global config when needed', as
     );
   }
 });
+
+test('OpenCode returns free-form text from the editable project without a schema', async (t) => {
+  mockAgentEnvironment(t, {
+    OPENCODE_CONFIG: undefined,
+    OPENCODE_CONFIG_CONTENT: undefined,
+    OPENCODE_DISABLE_PROJECT_CONFIG: undefined,
+  });
+  let final: string | undefined = '  Updated the candidate.\n';
+  const f = await agentFixture(async (spec, consume, context) => {
+    assert.equal(context.agentProject, f.directory);
+    assert.equal(spec.env?.PWD, f.directory);
+    assert.equal(spec.input, f.request.message);
+    await writeFile(join(f.directory, 'candidate/input.txt'), 'edited');
+    if (final !== undefined)
+      await consume(
+        JSON.stringify({
+          type: 'text',
+          sessionID: 's1',
+          part: { messageID: 'm1', text: final },
+        }),
+        () => {},
+      );
+    await consume(
+      JSON.stringify({
+        type: 'step_finish',
+        sessionID: 's1',
+        part: { messageID: 'm1', reason: 'stop' },
+      }),
+      () => {},
+    );
+  });
+  t.after(() => f.close());
+  const agent = await createAgentOpenCode(
+    { executable: process.execPath },
+    f.context,
+  );
+  const input = { cwd: f.directory, message: f.request.message };
+  assert.deepEqual(await f.execute(agent, input), { text: final });
+  assert.equal(
+    await readFile(join(f.directory, 'candidate/input.txt'), 'utf8'),
+    'edited',
+  );
+  final = undefined;
+  assert.deepEqual(await f.execute(agent, input), { text: '' });
+  const records = await readAgentRecords(f.context.directory, 0, 100, true);
+  assert.deepEqual(records.submitted?.event, {
+    type: 'task.submitted',
+    text: input.message,
+  });
+});

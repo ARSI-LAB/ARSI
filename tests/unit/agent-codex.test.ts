@@ -245,6 +245,68 @@ test('Codex drives app-server, records commentary and tools, and validates the t
   assert(records.items.some((r) => r.event?.type === 'tool.completed'));
 });
 
+test('Codex omits the schema and returns the main turn text verbatim', async (t) => {
+  const answers = ['  Changed the filename.\r\nChecks passed.  ', ''];
+  let launches = 0;
+  const f = await agentFixture(async (spec, consume) => {
+    assert(spec.interactive);
+    const text = answers[launches++];
+    const sent: JsonValue[] = [];
+    const send = (message: JsonValue) => sent.push(message);
+    for (const reply of [
+      { id: 1, result: {} },
+      { id: 4, result: { config: { windows: {} }, origins: {} } },
+      { id: 2, result: { thread: { id: 'main' } } },
+      {
+        method: 'item/completed',
+        params: {
+          threadId: 'main',
+          item: { type: 'agentMessage', phase: 'commentary', text: 'Working' },
+        },
+      },
+      ...(text
+        ? [
+            {
+              method: 'item/completed',
+              params: {
+                threadId: 'main',
+                item: { type: 'agentMessage', phase: 'final_answer', text },
+              },
+            },
+          ]
+        : []),
+      {
+        method: 'item/completed',
+        params: {
+          threadId: 'child',
+          item: { type: 'agentMessage', phase: 'final_answer', text: 'Child' },
+        },
+      },
+      {
+        method: 'turn/completed',
+        params: { threadId: 'main', turn: { status: 'completed' } },
+      },
+    ])
+      await consume(JSON.stringify(reply), send);
+    const turn = object(sent.at(-1));
+    assert.equal(turn.method, 'turn/start');
+    assert(!Object.hasOwn(object(turn.params), 'outputSchema'));
+  });
+  t.after(() => f.close());
+  const agent = await createAgentCodex(
+    { executable: process.execPath },
+    f.context,
+  );
+  const { cwd, message } = f.request;
+  for (const text of answers)
+    assert.deepEqual(await f.execute(agent, { cwd, message }), { text });
+  const records = await readAgentRecords(f.context.directory, 0, 100, true);
+  assert.deepEqual(records.submitted?.event, {
+    type: 'task.submitted',
+    text: message,
+  });
+});
+
 test('native agents reject an unenforceable modelCalls budget before launch', async (t) => {
   const f = await agentFixture(async () => {
     assert.fail('must not launch');

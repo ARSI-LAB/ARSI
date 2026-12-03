@@ -193,6 +193,44 @@ test('Claude translates text, thinking and correlated tool results while returni
   assert.match(finals[1].messageId, /^main-answer:/);
 });
 
+test('Claude omits the schema and returns successful terminal text verbatim', async (t) => {
+  const answers = ['  Updated the workspace.\r\nDone.  ', ''];
+  let launches = 0;
+  const f = await claudeAgentFixture(async (spec, consume) => {
+    assert(!spec.args.includes('--json-schema'));
+    assert.deepEqual(
+      JSON.parse(spec.input),
+      claudeUserFrame(f.request.message),
+    );
+    for (const reply of [
+      {
+        type: 'result',
+        is_error: false,
+        subtype: 'success',
+        parent_tool_use_id: 'child',
+        result: 'Child',
+      },
+      {
+        type: 'result',
+        is_error: false,
+        subtype: 'success',
+        result: answers[launches++],
+      },
+    ])
+      await consume(JSON.stringify(reply), () => {});
+  });
+  t.after(() => f.close());
+  const agent = await createAgentClaudeCode({ executable }, f.context);
+  const { cwd, message } = f.request;
+  for (const text of answers)
+    assert.deepEqual(await f.execute(agent, { cwd, message }), { text });
+  const records = await readAgentRecords(f.context.directory, 0, 100, true);
+  assert.deepEqual(records.submitted?.event, {
+    type: 'task.submitted',
+    text: message,
+  });
+});
+
 for (const output of [undefined, null, [], 'text', { wrong: true }]) {
   test(`Claude classifies invalid output ${JSON.stringify(output)} without a second launch`, async (t) => {
     let launches = 0;

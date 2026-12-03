@@ -13,7 +13,7 @@ export async function runNativeJsonProcess(
   launch: AgentProcessLauncher,
   options: {
     record: (event: AgentObservation) => void;
-    outputSchema: JsonObject;
+    outputSchema?: JsonObject;
     taskMessage?: string;
     env?: NodeJS.ProcessEnv;
   },
@@ -24,7 +24,7 @@ export async function runNativeJsonProcess(
     event: {
       type: 'task.submitted',
       text: options.taskMessage ?? input,
-      outputSchema: options.outputSchema,
+      ...(options.outputSchema ? { outputSchema: options.outputSchema } : {}),
     },
   });
   await launch(

@@ -150,7 +150,7 @@ export async function createPiSession(
         const model = runtime.getModel('rsi', modelName);
         if (!model) throw new Error('Configured Pi model unavailable');
         const schema = request.outputSchema;
-        if (request.parentRunId !== null)
+        if (request.parentRunId !== null && schema !== undefined)
           validateSchemaDefinition(schema, 'Pi child outputSchema');
         const settingsManager = SettingsManager.inMemory({
           cacheWarming: 'off',
@@ -191,7 +191,8 @@ export async function createPiSession(
           additionalSkillPaths: hasSkills ? [skills] : [],
           agentsFilesOverride: () => ({ agentsFiles }),
           appendSystemPrompt: [],
-          systemPrompt: outputInstructions(schema),
+          systemPrompt:
+            schema === undefined ? undefined : outputInstructions(schema),
         });
         await resourceLoader.reload();
         const tools = projectTools(cwd);
@@ -320,7 +321,7 @@ export async function createPiSession(
             event: {
               type: 'task.submitted',
               text: request.message,
-              outputSchema: schema,
+              ...(schema === undefined ? {} : { outputSchema: schema }),
             },
           });
           await session.prompt(request.message, {
@@ -340,6 +341,14 @@ export async function createPiSession(
             throw new Error(
               message.errorMessage ?? `Agent response ${message.stopReason}`,
             );
+          if (schema === undefined) {
+            if (message?.role !== 'assistant')
+              throw new Error('Pi returned no final assistant message');
+            if (message.stopReason !== 'stop')
+              throw new Error(
+                `Pi task did not complete (${message.stopReason})`,
+              );
+          }
           const response =
             message?.role === 'assistant'
               ? message.content
@@ -359,6 +368,7 @@ export async function createPiSession(
             },
           });
           executionFinished = true;
+          if (schema === undefined) return { text: response };
           const result = parseAgentResult(response);
           if (request.parentRunId !== null)
             validate(schema, result, 'Pi child output');

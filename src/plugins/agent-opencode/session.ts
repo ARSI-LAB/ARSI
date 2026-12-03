@@ -142,5 +142,6 @@ export async function runSession(options: {
     throw new Error(
       'OpenCode returned no successfully completed final answer.',
     );
-  return parseAgentResult(messages.get(finalMessage) ?? '');
+  const text = messages.get(finalMessage) ?? '';
+  return request.outputSchema ? parseAgentResult(text) : { text };
 }

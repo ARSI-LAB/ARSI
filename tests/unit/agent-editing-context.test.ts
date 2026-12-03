@@ -40,7 +40,7 @@ test('selector sends the rendered natural-language body and keeps candidate evid
         ),
         [{ label: 0, delivery: { delivery: 'artifact text' } }],
       );
-      assert.deepEqual(request.outputSchema.required, [
+      assert.deepEqual(request.outputSchema?.required, [
         'selectedIndex',
         'reason',
       ]);

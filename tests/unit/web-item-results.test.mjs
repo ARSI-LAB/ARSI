@@ -53,10 +53,11 @@ test('item results preserve zero, individual failure status and incomplete cover
   for (const status of ['succeeded', 'failed', 'cancelled', 'unknown'])
     assert.ok(html.includes(`data-status="${status}"`));
   for (const coverage of ['complete', 'partial', 'none'])
-    assert.ok(html.includes(`>${coverage}</td>`));
+    assert.ok(html.includes(`>${coverage}</dd>`));
   assert.equal((html.match(/No valid score recorded\./g) ?? []).length, 3);
   assert.doesNotMatch(html, /0\.98|0\.87|0\.76/);
   assert.match(html, /benchmark\/succeeded/);
+  assert.match(html, /Item identifiers/);
 });
 
 test('item results exclude aggregate and other measurements and show missing evidence explicitly', () => {
@@ -66,7 +67,7 @@ test('item results exclude aggregate and other measurements and show missing evi
     { ...record, ref: 'other' },
   ];
   assert.match(render(records), /No item results recorded\./);
-  assert.doesNotMatch(render(records), /<table/);
+  assert.doesNotMatch(render(records), /Item identifiers/);
   assert.match(render([{ ...record, metrics: [] }]), /No metrics recorded\./);
 });
 
@@ -83,4 +84,58 @@ test('metrics that share a display label retain their distinct recorded names', 
   assert.match(html, /Score<span[^>]*> · reward\.reward<\/span>/);
   assert.match(html, /Score<span[^>]*> · reward\.overall<\/span>/);
   assert.match(renderMetrics([metric]), /<dt>Score<\/dt>/);
+});
+
+test('a recorded unavailable metric exposes its reason without a numeric result', () => {
+  const record = item('succeeded', 'complete', 0);
+  record.metrics[0] = {
+    ...record.metrics[0],
+    status: 'unavailable',
+    values: {},
+    reason: 'Statistic missing',
+  };
+  const html = render([record]);
+  assert.match(html, /Unavailable/);
+  assert.match(html, /Statistic missing/);
+  assert.doesNotMatch(html, />0<\/dd>/);
+});
+
+test('promoted single-workload metrics appear once while independent or different scores remain visible', () => {
+  const work = {
+    ...item('succeeded', 'complete', 0),
+    comparisonKey: null,
+  };
+  work.item.subjectKind = 'workload-point';
+  work.item.metricsPromoted = true;
+  const aggregate = { ...work, item: null };
+  const renderWithAggregate = (records) =>
+    renderToStaticMarkup(
+      React.createElement(ItemResults, {
+        measurementRef: work.ref,
+        records,
+        aggregate,
+      }),
+    );
+  assert.doesNotMatch(
+    renderWithAggregate([work]),
+    /class="measurement-metrics"/,
+  );
+  const changed = {
+    ...work,
+    metrics: [{ ...work.metrics[0], values: { value: 1 } }],
+  };
+  assert.match(renderWithAggregate([changed]), />1<\/dd>/);
+  assert.match(
+    renderWithAggregate([
+      { ...work, item: { ...work.item, metricsPromoted: false } },
+    ]),
+    />0<\/dd>/,
+  );
+  assert.match(
+    renderWithAggregate([
+      work,
+      { ...work, item: { ...work.item, id: 'second' } },
+    ]),
+    />0<\/dd>/,
+  );
 });

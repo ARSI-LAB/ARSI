@@ -4,6 +4,29 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { MeasurementDiagnostics } from '../../web/features/experiments/measurement-diagnostics.tsx';
 
+import { MeasurementReport } from '../../web/features/experiments/aisbench-report.tsx';
+
+test('only AISBench measurements start a native report request in detail view', () => {
+  const render = (profileSchemaId) =>
+    renderToStaticMarkup(
+      React.createElement(MeasurementReport, {
+        id: 'run',
+        measurement: {
+          ref: 'm',
+          status: 'succeeded',
+          metrics: [],
+          profileSchemaId,
+        },
+      }),
+    );
+  assert.match(render('measurement.aisbench/v1'), /Loading recorded facts/);
+  for (const profile of [null, 'measurement.agentx/v1']) {
+    const html = render(profile);
+    assert.doesNotMatch(html, /Loading recorded facts|AISBench/);
+    assert.match(html, /ARSI aggregate metrics/);
+  }
+});
+
 test('saved diagnostics are optional and only loaded after opening the evaluation evidence', () => {
   const render = (diagnosticsRef) =>
     renderToStaticMarkup(

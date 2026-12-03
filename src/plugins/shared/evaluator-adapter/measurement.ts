@@ -113,6 +113,7 @@ async function archiveAttemptFiles(
   itemId: string,
   attemptId: string,
   entries: JsonValue[],
+  indexPerformance: boolean,
 ): Promise<boolean> {
   if (typeof result.runDirectory !== 'string') return false;
   const run = plain(plain(result.snapshot).run);
@@ -148,6 +149,7 @@ async function archiveAttemptFiles(
       attemptId,
       entries,
       true,
+      indexPerformance,
     );
     return true;
   }
@@ -211,6 +213,7 @@ async function captureAttemptDirectories(
   attemptId: string,
   entries: JsonValue[],
   point: boolean,
+  indexPerformance = false,
 ): Promise<void> {
   for (const [sub, kind, access] of [
     ['agent', 'trajectory', 'execution'],
@@ -229,7 +232,26 @@ async function captureAttemptDirectories(
       if (stat.isSymbolicLink())
         throw new Error('Symbolic evidence directory rejected');
       if (!stat.isDirectory()) continue;
-      const artifactRef = await services.artifacts.capture(target);
+      const indexed =
+        indexPerformance &&
+        sub === 'performance' &&
+        services.artifacts.captureIndexed
+          ? await services.artifacts.captureIndexed(target)
+          : undefined;
+      const artifactRef =
+        indexed?.treeRef ?? (await services.artifacts.capture(target));
+      if (indexed)
+        entries.push({
+          id: `${itemId}/${attemptId}/performance-index`,
+          kind,
+          artifactRef: indexed.indexRef,
+          mediaType: 'application/vnd.rsi.file-tree-index+json',
+          sizeBytes: null,
+          itemId,
+          attemptId,
+          access,
+          integrity: 'complete',
+        });
       entries.push({
         id: `${itemId}/${attemptId}/${sub}`,
         kind,
@@ -320,6 +342,7 @@ export async function archiveItemExecution(
   attemptId: string | null,
   solve: JsonObject | null,
   task: JsonObject | null,
+  indexPerformance = false,
 ): Promise<{ entries: JsonValue[]; pointManifestVerified: boolean }> {
   const entries: JsonValue[] = [];
   if (task) {
@@ -358,7 +381,14 @@ export async function archiveItemExecution(
   }
   const pointManifestVerified =
     attemptId !== null &&
-    (await archiveAttemptFiles(context, result, id, attemptId, entries));
+    (await archiveAttemptFiles(
+      context,
+      result,
+      id,
+      attemptId,
+      entries,
+      indexPerformance,
+    ));
   return { entries, pointManifestVerified };
 }
 

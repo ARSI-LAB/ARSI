@@ -199,7 +199,25 @@ export function InferenceReport({
               </span>
             </div>
           </CardHeader>
-          <CardContent>
+          <CardContent
+            role="region"
+            aria-label="Throughput trajectory"
+            tabIndex={0}
+            onKeyDown={(event) => {
+              const chart = event.currentTarget;
+              if (
+                event.altKey ||
+                event.ctrlKey ||
+                event.metaKey ||
+                chart.scrollWidth <= chart.clientWidth
+              )
+                return;
+              if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+                event.preventDefault();
+                chart.scrollLeft += event.key === 'ArrowLeft' ? -48 : 48;
+              }
+            }}
+          >
             <svg
               className="inference-chart"
               viewBox="0 0 860 270"

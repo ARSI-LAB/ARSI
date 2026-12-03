@@ -65,6 +65,7 @@ export interface MetricObservation {
   values: Record<string, number | null>;
 }
 export interface MeasurementSummary {
+  profileSchemaId?: string | null;
   /** Immutable diagnostics for this evaluation, even if its call later resumes. */
   diagnosticsRef?: string | null;
   ref: string;
@@ -84,6 +85,7 @@ export interface MetricRecord extends MeasurementSummary {
     id: string;
     subjectKind: string;
     subjectId: string;
+    metricsPromoted?: boolean;
     parametersRef: string | null;
   } | null;
 }

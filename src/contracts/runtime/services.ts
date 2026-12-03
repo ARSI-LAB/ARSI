@@ -7,8 +7,12 @@ import type {} from './context.js';
 
 export interface ArtifactStore {
   putJson(value: unknown): Promise<string>;
-  readJson(ref: string): Promise<JsonValue>;
+  readJson(ref: string, maxBytes?: number): Promise<JsonValue>;
   capture(directory: string): Promise<string>;
+  /** Capture the same immutable tree and a separately verifiable index for member reads. */
+  captureIndexed?(
+    directory: string,
+  ): Promise<{ treeRef: string; indexRef: string }>;
   materialize(ref: string, directory: string): Promise<void>;
 }
 export interface FactStore {

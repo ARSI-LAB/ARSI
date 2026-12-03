@@ -1,3 +1,7 @@
+import type {
+  AisbenchObservation,
+  NativeDataTable,
+} from '../../src/contracts/aisbench-observation.js';
 import { connectionError, setDisconnected } from './connection-state.js';
 import type { JsonValue } from '../../src/contracts/json.js';
 import { isStructureRangePreviewBounds } from '../../src/shared/observation/policy-range-preview.js';
@@ -178,9 +182,10 @@ function parseMetric(raw: unknown): MetricObservation {
     ),
   };
 }
-function parseMeasurement(raw: unknown): MeasurementSummary {
+export function parseMeasurement(raw: unknown): MeasurementSummary {
   const data = record(raw);
   return {
+    profileSchemaId: nullable(data.profileSchemaId ?? null),
     diagnosticsRef:
       data.diagnosticsRef === undefined ? null : nullable(data.diagnosticsRef),
     ref: text(data.ref),
@@ -202,6 +207,7 @@ export const parseMetricRecords = parsePage((raw: unknown): MetricRecord => {
     item: item
       ? {
           id: text(item.id),
+          metricsPromoted: item.metricsPromoted === true,
           subjectKind: text(item.subjectKind),
           subjectId: text(item.subjectId),
           parametersRef: nullable(item.parametersRef),
@@ -217,6 +223,49 @@ export function parseExperiments(raw: unknown): ExperimentPage {
 }
 export const parseCalls = parsePage(parseCall);
 export const parseCandidates = parsePage(parseCandidate);
+function nativeTable(raw: unknown): NativeDataTable {
+  const data = record(raw);
+  return {
+    columns: array(data.columns, text),
+    rows: array(data.rows, (row) => array(row, text)),
+  };
+}
+export const parseAisbench = (raw: unknown): AisbenchObservation[] | null =>
+  raw === null
+    ? null
+    : array(raw, (value) => {
+        const data = record(value);
+        return {
+          source:
+            data.source === 'local' || data.source === 'archive'
+              ? data.source
+              : undefined,
+          hasEngine: data.hasEngine === true,
+          measurementRef: text(data.measurementRef),
+          workload: text(data.workload),
+          report: text(data.report),
+          reportId:
+            typeof data.reportId === 'string' ? data.reportId : undefined,
+          totals: Object.fromEntries(
+            Object.entries(record(data.totals)).map(([k, v]) => [k, text(v)]),
+          ),
+          notes: array(data.notes, text),
+          engineStatus: text(data.engineStatus),
+          distribution: nativeTable(data.distribution),
+          requests: nativeTable(data.requests),
+          timings: array(data.timings, (raw) => {
+            const row = record(raw);
+            return {
+              index: number(row.index),
+              start: number(row.start),
+              firstToken: number(row.firstToken),
+              end: number(row.end),
+            };
+          }),
+          engine: nativeTable(data.engine),
+          samples: nativeTable(data.samples),
+        };
+      });
 export const parseMeasurements = parsePage(parseMeasurement);
 
 /** This client has no mutation methods. Validate network data before rendering. */
@@ -247,24 +296,22 @@ async function readProjection<T>(
   parse: (raw: unknown) => T,
   signal?: AbortSignal,
 ): Promise<T> {
+  const timeout = AbortSignal.timeout(15000);
   let response: Response;
   try {
     response = await fetch(url, {
       method: 'GET',
-      signal: signal
-        ? AbortSignal.any([signal, AbortSignal.timeout(15000)])
-        : AbortSignal.timeout(15000),
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
     });
   } catch (error) {
     if (signal?.aborted) throw error;
-    setDisconnected(true);
-    throw new Error(connectionError);
-  }
-  if ([502, 503, 504].includes(response.status)) {
+    if (timeout.aborted) throw new Error('The data request timed out.');
     setDisconnected(true);
     throw new Error(connectionError);
   }
   setDisconnected(false);
+  if ([502, 503, 504].includes(response.status))
+    throw new Error(`Data temporarily unavailable (HTTP ${response.status}).`);
   const value: unknown = await response.json();
   if (!response.ok)
     throw new Error(

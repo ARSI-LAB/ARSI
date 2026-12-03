@@ -56,9 +56,9 @@ test('network failures share one connection state, retry all subscribers and rec
   globalThis.fetch = async () => new Response('Unavailable', { status: 503 });
   await assert.rejects(
     readObservation('/a', (value) => value),
-    { message: connectionError },
+    { message: 'Data temporarily unavailable (HTTP 503).' },
   );
-  assert.equal(connectionSnapshot(), true);
+  assert.equal(connectionSnapshot(), false);
   globalThis.fetch = async () =>
     new Response('{"error":"Not found"}', { status: 404 });
   await assert.rejects(

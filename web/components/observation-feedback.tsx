@@ -1,5 +1,9 @@
-import { connectionError } from '../api/connection-state';
-import React from 'react';
+import {
+  connectionError,
+  connectionSnapshot,
+  subscribeConnection,
+} from '../api/connection-state';
+import React, { useSyncExternalStore } from 'react';
 import type { JsonPreview, Page } from '../api/observation-client';
 export function Status({ value }: { value: string }): React.JSX.Element {
   return (
@@ -36,6 +40,31 @@ export function Preview({
     </section>
   );
 }
+export function QueryError({
+  error,
+  refresh,
+  retryLabel = 'Retry',
+}: {
+  error: string;
+  refresh: () => void;
+  retryLabel?: string;
+}): React.JSX.Element | null {
+  const disconnected = useSyncExternalStore(
+    subscribeConnection,
+    connectionSnapshot,
+    () => false,
+  );
+  if (!error || (error === connectionError && disconnected)) return null;
+  return (
+    <div role="alert" className="error-notice">
+      <span>{error} · Displayed data may be stale.</span>
+      <button className="quiet-button" onClick={refresh}>
+        {retryLabel}
+      </button>
+    </div>
+  );
+}
+
 export function Feedback({
   loading,
   error,
@@ -57,14 +86,7 @@ export function Feedback({
           </div>
         </div>
       ) : null}
-      {error && error !== connectionError ? (
-        <div role="alert" className="error-notice">
-          <span>{error} · Displayed data may be stale.</span>
-          <button className="quiet-button" onClick={refresh}>
-            Retry
-          </button>
-        </div>
-      ) : null}
+      <QueryError error={error} refresh={refresh} />
     </>
   );
 }

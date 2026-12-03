@@ -6,6 +6,8 @@ const ajv = new Ajv.default({
   strict: false,
   useDefaults: true,
 });
+/** A valid Schema rejected a value. Schema compilation errors propagate separately. */
+export class SchemaValidationError extends Error {}
 export function validateSchemaDefinition(
   schema: JsonSchema,
   label: string,
@@ -13,11 +15,10 @@ export function validateSchemaDefinition(
   if (!ajv.validateSchema(schema))
     throw new Error(`${label}: invalid JSON Schema: ${ajv.errorsText()}`);
 }
-export function validate(
+export function compileSchema(
   schema: JsonSchema,
-  value: unknown,
-  label = 'value',
-): void {
+  label: string,
+): (value: unknown) => void {
   const existing =
     typeof schema === 'object' && typeof schema.$id === 'string'
       ? ajv.getSchema(schema.$id)
@@ -27,7 +28,8 @@ export function validate(
       `Conflicting Schema identity: ${typeof schema === 'object' ? schema.$id : ''}`,
     );
   const check = existing ?? ajv.compile(schema);
-  if (!check(value)) {
+  return (value) => {
+    if (check(value)) return;
     const errors = check.errors?.map((error) =>
       error.keyword === 'additionalProperties'
         ? {
@@ -36,8 +38,15 @@ export function validate(
           }
         : error,
     );
-    throw new Error(`${label}: ${ajv.errorsText(errors)}`);
-  }
+    throw new SchemaValidationError(`${label}: ${ajv.errorsText(errors)}`);
+  };
+}
+export function validate(
+  schema: JsonSchema,
+  value: unknown,
+  label = 'value',
+): void {
+  compileSchema(schema, label)(value);
 }
 
 /** The caller owns the Schema/type pairing; validation fills defaults on an owned copy. */

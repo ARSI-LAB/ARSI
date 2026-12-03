@@ -226,6 +226,8 @@ With `application.inference.config.remote.discoverParameters: true`, the launche
 
 `proposer.agent` uses one Agent output schema for file edits. Each entry in `edits` has a path and an `op`. Use `replace` or `create` with full `content`, `patch` with exact `oldText` and `newText` in `changes`, or `delete` with only the path. A proposal can combine operations on different paths. The Proposer and Application enforce the edit constraints and Target permissions.
 
+When a proposal Agent returns malformed JSON or violates its output schema, `requestEdit` sends the validation error back with the original task and retries up to three times (four attempts total). Each attempt uses the same prepared project, has its own Agent call receipt, and consumes the normal experiment budget. If all four responses are invalid, `proposer.agent` returns `no-change` and keeps the parent. Extensions that require a `proposals` array receive an empty batch when their schema permits one. Cancellation, budget exhaustion, and backend failures propagate immediately.
+
 A `patch` must be the only operation for its path. Duplicate whole-file edits use the existing merge and conflict handling.
 
 To migrate a custom Proposer prompt, remove `editProtocol` from the binding and give every edit an `op`. For whole-file edits, use `replace` for an existing file, `create` for a new file, and `delete` for a deletion. Existing tagged patch operations keep their fields.

@@ -11,6 +11,7 @@ import { parseFileTree } from '../../../contracts/index.js';
 import { inside } from '../../../runtime/storage/index.js';
 import { canonical, object, string, strings } from '../../../shared/json.js';
 import { prepareAgentProject, type AgentRole } from './project.js';
+import { requestProposalOutput } from './proposal-output.js';
 import type { AgentEditingConfig } from './schema.js';
 export { agentConfigSchema, type AgentEditingConfig } from './schema.js';
 export const agentInputPath = 'context/input.json';
@@ -37,7 +38,7 @@ export const editOutputSchema = {
 } satisfies JsonSchema;
 export interface ReadOnlyEditContext {
   files: JsonObject;
-  evidence: JsonValue;
+  evidence?: JsonValue;
   input: JsonObject;
 }
 /** Include source executions when an editor composes other proposals. */
@@ -81,16 +82,29 @@ function projectJson(value: JsonValue): string {
   return JSON.stringify(JSON.parse(canonical(value)), null, 2);
 }
 
+type EditContextArgs = [
+  readOnly?: ReadOnlyEditContext,
+  outputSchema?: JsonSchema,
+  roles?: readonly AgentRole[],
+];
+type EditArgs = EditContextArgs | [message: string, ...EditContextArgs];
+
+function hasTaskMessage(args: EditArgs): args is [string, ...EditContextArgs] {
+  return typeof args[0] === 'string';
+}
+
+/** Extensions using the earlier goal-based signature take the message from input.goal. */
 export async function requestEdit(
   config: AgentEditingConfig,
   input: JsonObject,
   ref: string | null,
   context: RuntimeContext,
-  message: string,
-  readOnly?: ReadOnlyEditContext,
-  outputSchema: JsonSchema = editOutputSchema,
-  roles: readonly AgentRole[] = [],
+  ...args: EditArgs
 ): Promise<JsonObject> {
+  const [message, readOnly, outputSchema = editOutputSchema, roles = []] =
+    hasTaskMessage(args)
+      ? args
+      : ([string(input.goal, 'requestEdit input.goal'), ...args] as const);
   const files = await resourceFiles(ref, context);
   if (readOnly)
     for (const [path, content] of Object.entries(readOnly.files)) {
@@ -166,7 +180,10 @@ Read context/input.json for the target, edit constraints, observations and sourc
     outputSchema: object(outputSchema),
   };
   const agentRef = config.agentRef ?? 'agent.default';
-  const result = await context.invokeAgent(agentRef, request);
+  const result =
+    typeof input.parent === 'string'
+      ? await requestProposalOutput(context, agentRef, request)
+      : await context.invokeAgent(agentRef, request);
   const plans = Array.isArray(result.proposals)
     ? result.proposals.map((plan) => object(plan))
     : [result];

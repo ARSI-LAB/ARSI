@@ -338,6 +338,8 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
+编辑文件的 Proposer 可以从 `arsi` 导入 `requestEdit` 并调用 `requestEdit(config, input, artifactRef, context, message, readOnly, outputSchema, roles)`。传入含有 `parent` 引用的 Proposer 输入即可启用输出纠错。使用旧版调用方式的扩展可以省略消息参数，框架会用 `input.goal` 作为任务。详见 [Proposer 文件编辑](configuration_zh.md#proposer-文件编辑)。
+
 ### 调用与资源清理
 
 - 加载 Recipe 时只装配定义；运行时再调用 `create` 创建实例、调用 `execute` 执行业务。Runtime 负责校验输入输出并记录调用。

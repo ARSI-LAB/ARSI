@@ -776,7 +776,7 @@ for (const entry of constraintCases) {
   });
 }
 
-test('malformed reflective outputs fail before committing or evaluating a proposal', async () => {
+test('GEPA retains the parent after malformed proposal retries without committing or evaluating a new candidate', async (t) => {
   const malformedOutputs: JsonObject[] = [
     {
       edits: [{ op: 'replace', path: 'a.md', content: 42 }],
@@ -785,22 +785,27 @@ test('malformed reflective outputs fail before committing or evaluating a propos
     { edits: [{ op: 'replace', path: 'a.md', content: 'A1' }] },
   ];
   for (const agentOutput of malformedOutputs) {
-    await expectRunFailure(
-      {
-        seed: 6,
-        maxRounds: 1,
-        maxRollouts: 20,
-        feedbackTasks: ['task-a'],
-        selectionTasks: ['task-a'],
-        scoreTable: {
-          'A0|B0': { scores: { 'task-a': 0.2 } },
-          'A1|B0': { scores: { 'task-a': 0.9 } },
-        },
-        proposals: {},
-        agentOutput,
-      },
-      /Agent output/,
-    );
+    const run = await runGepa({
+      seed: 6,
+      maxRounds: 1,
+      maxRollouts: 20,
+      feedbackTasks: ['task-a'],
+      selectionTasks: ['task-a'],
+      scoreTable: { 'A0|B0': { scores: { 'task-a': 0.2 } } },
+      proposals: {},
+      agentOutput,
+    });
+    t.after(async () => {
+      await run.manager.dispose();
+      await rm(run.root, { recursive: true, force: true });
+    });
+    const [round] = run.output.rounds as JsonObject[];
+    assert.equal(round!.status, 'no-change');
+    assert.match(string(round!.reason), /Agent output/);
+    assert.equal(run.agentCalls.length, 4);
+    assert.equal(run.evaluationCalls.length, 2);
+    assert.equal(run.output.bestCandidateRef, run.output.baselineCandidateRef);
+    assert.equal((await run.manager.facts.list('candidates')).length, 1);
   }
 });
 

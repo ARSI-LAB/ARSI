@@ -6,6 +6,7 @@ import type {
   ProposerInput,
   ProposerOutput,
 } from '../../contracts/index.js';
+import { AgentOutputError } from '../../contracts/runtime/errors.js';
 import { object, string } from '../../shared/json.js';
 import {
   agentEvidencePath,
@@ -77,26 +78,40 @@ export const createProposerAgent: OperationDefinition<
                 },
               },
             };
-      const response = await requestEdit(
-        config,
-        { ...input, target: metadata.target },
-        parent.artifactRef,
+      const message = await renderTaskMessage(
         context,
-        await renderTaskMessage(
-          context,
-          config.messageTemplates,
-          `Propose candidate improvements for the following objective:\n\n${input.goal}`,
-          {
-            goal: input.goal,
-            inputPath: agentInputPath,
-            evidencePath: agentEvidencePath,
-            proposalLimit: input.maxCandidates ?? 1,
-          },
-        ),
-        evidenceContext,
-        batchSchema ?? proposerEditOutputSchema,
-        config.subagents ?? [],
+        config.messageTemplates,
+        `Propose candidate improvements for the following objective:\n\n${input.goal}`,
+        {
+          goal: input.goal,
+          inputPath: agentInputPath,
+          evidencePath: agentEvidencePath,
+          proposalLimit: input.maxCandidates ?? 1,
+        },
       );
+      let response: JsonObject;
+      try {
+        response = await requestEdit(
+          config,
+          { ...input, target: metadata.target },
+          parent.artifactRef,
+          context,
+          message,
+          evidenceContext,
+          batchSchema ?? proposerEditOutputSchema,
+          config.subagents ?? [],
+        );
+      } catch (error) {
+        if (!(error instanceof AgentOutputError)) throw error;
+        context.signal.throwIfAborted();
+        context.scope?.signal.throwIfAborted();
+        return {
+          status: 'no-change',
+          candidateRef: parent.ref,
+          diffRef: null,
+          rationale: error.message,
+        };
+      }
       if (!batchSchema) return commitProposal(response);
 
       const candidates: Extract<

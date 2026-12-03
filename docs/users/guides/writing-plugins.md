@@ -338,6 +338,8 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
+File-based Proposers can import `requestEdit` from `arsi` and call `requestEdit(config, input, artifactRef, context, message, readOnly, outputSchema, roles)`. Pass the Proposer input with its `parent` reference to enable output corrections. Extensions using the earlier signature can omit the message argument and use `input.goal` as the task. See [Proposer file edits](configuration.md#proposer-file-edits).
+
 ### Calls and resource cleanup
 
 - Loading a Recipe only assembles definitions. Execution calls `create` to create instances and `execute` to perform business work. Runtime validates input/output and records calls.

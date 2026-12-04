@@ -313,3 +313,53 @@ test('a missing capture directory is rejected without losing another candidate',
     await fixture.dispose();
   }
 });
+
+test('Manager resumes a returned candidate at preflight after a local failure', async (t) => {
+  let launches = 0,
+    checks = 0;
+  const agent: OperationDefinition = {
+    id: 'test.returned-edit',
+    contract: agentContract,
+    configSchema: {},
+    async create() {
+      return {
+        async execute(input) {
+          launches++;
+          await writeFile(
+            join(string(object(input).cwd), 'candidate/file'),
+            'ready',
+          );
+          return { text: 'Ready.' };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const f = await managerFixture(
+    async (ctx) => {
+      const cwd = await prepareAgentProject(ctx, 'Edit candidate', {}, [], [], {
+        candidate: null,
+      });
+      return ctx.invokeAgent(
+        'agent',
+        { cwd, message: 'Edit', capture: ['candidate'] },
+        {
+          async validateFile() {
+            if (++checks === 1)
+              throw new Error('Application temporarily offline');
+          },
+        },
+      );
+    },
+    { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
+  );
+  t.after(f.dispose);
+  await assert.rejects(f.run(), /Application temporarily offline/);
+  const resumed = await f.manager.run(
+    join(f.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.equal(resumed.status, 'succeeded');
+  assert.equal(launches, 1);
+  assert.equal(checks, 2);
+});

@@ -14,7 +14,6 @@ import {
   type JsonObject,
   type RuntimeContext,
 } from '../../../contracts/index.js';
-import { OperationRejectedError } from '../../../contracts/runtime/errors.js';
 import { digest, object, string } from '../../../shared/json.js';
 import { ArtifactEntryError } from '../../storage/index.js';
 
@@ -201,14 +200,13 @@ async function readNote(
   }
 }
 
-export async function captureEditSnapshot(
+export async function captureEditItems(
   context: RuntimeContext,
   directory: string,
   paths: string[],
   text: string,
-  inputProjectRef: string,
   fixed?: EditSnapshotItem[],
-): Promise<JsonObject & { items: EditSnapshotItem[] }> {
+): Promise<EditSnapshotItem[]> {
   let root: string | undefined;
   try {
     root = await verifiedRoot(directory);
@@ -267,27 +265,9 @@ export async function captureEditSnapshot(
       items.push({ error: error.message });
       continue;
     }
-    try {
-      await context.agentDelivery?.validateFile?.(
-        relativePath,
-        item.artifactRef,
-        context.signal,
-      );
-      items.push(item);
-    } catch (error) {
-      if (!(error instanceof OperationRejectedError)) throw error;
-      items.push({ error: error.message });
-    }
+    items.push(item);
   }
-  return {
-    kind: 'agent-edit-snapshot',
-    inputProjectRef,
-    paths,
-    experimentId: context.experimentId,
-    callId: context.callId,
-    text,
-    items,
-  };
+  return items;
 }
 
 export async function restoreAcceptedEdits(

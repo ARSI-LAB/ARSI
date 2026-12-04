@@ -143,7 +143,12 @@ async function assertAgentSettled(
         { status: 'unknown' },
       );
   }
-  if (journal && journal.phase !== 'sealed' && journal.phase !== 'settled') {
+  if (
+    journal &&
+    journal.phase !== 'sealed' &&
+    journal.phase !== 'settled' &&
+    journal.phase !== 'returned'
+  ) {
     throw Object.assign(
       new Error(
         'Previous Agent round did not settle; outcome remains unconfirmed',

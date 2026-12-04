@@ -1,0 +1,62 @@
+import type {
+  AgentInput,
+  AgentToolCall,
+  JsonObject,
+  JsonValue,
+  Operation,
+  RuntimeContext,
+} from '../../../contracts/index.js';
+import { object } from '../../../shared/json.js';
+
+/** Only accept tools submitted by this execution, in submission order. */
+export async function executeAgentRound(
+  operation: Operation,
+  request: AgentInput,
+  context: RuntimeContext,
+  tools: ReadonlyMap<string, (input: unknown) => void>,
+  accepted: AgentToolCall[],
+): Promise<JsonObject> {
+  const { signal, agentDelivery } = context;
+  let accepting = true;
+  let pending = Promise.resolve();
+  const callAgentTool = (
+    name: string,
+    input: JsonObject,
+  ): Promise<JsonValue> => {
+    if (!accepting) return Promise.reject(new Error('Agent round has settled'));
+    const previous = pending;
+    const delivery = (async () => {
+      const data = object(structuredClone(input), 'Agent tool input');
+      await previous;
+      signal.throwIfAborted();
+      const validate = tools.get(name);
+      if (!validate) throw new Error(`Unknown Agent tool ${name}`);
+      validate(data);
+      const outcome = await agentDelivery?.validateTool?.(
+        name,
+        structuredClone(data),
+        structuredClone(accepted),
+      );
+      signal.throwIfAborted();
+      if (outcome !== 'already-accepted') accepted.push({ name, input: data });
+      return { accepted: true };
+    })();
+    pending = delivery.then(
+      () => undefined,
+      () => undefined,
+    );
+    return delivery;
+  };
+  try {
+    return object(
+      await operation.execute(
+        structuredClone(request),
+        context.extend({ callAgentTool }),
+      ),
+      'Agent reply',
+    );
+  } finally {
+    accepting = false;
+    await pending;
+  }
+}

@@ -388,7 +388,7 @@ test('Runtime resumes a settled checkpoint after interruption before a supplemen
   ]);
 });
 
-test('a confirmed snapshot failure permits a clean resume', async (t) => {
+test('a confirmed reply survives a capture failure and resumes without another model call', async (t) => {
   const fixture = await agentFixture(t);
   const request: AgentInput = {
     cwd: fixture.directory,
@@ -425,15 +425,14 @@ test('a confirmed snapshot failure permits a clean resume', async (t) => {
     /Could not persist/,
   );
   const failed = await facts.read('agent-delivery', 'agent');
-  assert.equal(failed.phase, 'settled');
-  assert.equal(failed.checkpoint, null);
-  assert.equal(failed.result, undefined);
+  assert.equal(failed.phase, 'returned');
+  assert.equal(failed.nextRound, 0);
   const result = await fixture.execute(operation, request);
   assert.equal(typeof result.snapshotRef, 'string');
   assert.deepEqual(result.toolCalls, [
-    { name: 'submit_result', input: { value: 'attempt-2' } },
+    { name: 'submit_result', input: { value: 'attempt-1' } },
   ]);
-  assert.equal(runs, 2);
+  assert.equal(runs, 1);
 });
 
 test('file supplements restore accepted content and notes while repairing rejected paths', async (t) => {
@@ -660,8 +659,8 @@ for (const cancellation of [false, true]) {
     );
     assert.equal(runs, 1);
     const journal = await fixture.context.facts.read('agent-delivery', 'agent');
-    assert.equal(journal.phase, 'settled');
-    assert.equal(journal.result, undefined);
+    assert.equal(journal.phase, 'returned');
+    assert.equal(journal.nextRound, 0);
   });
 }
 
@@ -675,7 +674,7 @@ test('a tool-only supplement needs only the original project and accepted tools'
   let runs = 0;
   const result = await fixture.execute(
     {
-      async execute(raw, context) {
+      async execute(raw, context): Promise<JsonObject> {
         const cwd = string(object(raw).cwd);
         if (++runs === 1) {
           await context.callAgentTool('submit_result', { value: 'choice' });
@@ -711,4 +710,66 @@ test('a tool-only supplement needs only the original project and accepted tools'
   assert.deepEqual(result.toolCalls, [
     { name: 'submit_result', input: { value: 'choice' } },
   ]);
+});
+
+test('resume verifies the final corrected candidate without launching a fifth round', async (t) => {
+  const { context, directory, execute } = await agentFixture(t);
+  const request = {
+    cwd: directory,
+    message: 'Edit two candidates.',
+    capture: ['candidate', 'second'],
+  };
+  const failure = new Error('Preflight storage is unavailable');
+  let launches = 0,
+    firstChecks = 0,
+    secondChecks = 0;
+  const operation: Operation = {
+    async execute(input) {
+      launches++;
+      await writeFile(
+        join(string(object(input).cwd), 'second/result'),
+        launches === 4 ? 'fixed' : 'invalid',
+      );
+      return { text: 'Edited both candidates.' };
+    },
+    async dispose() {},
+  };
+  const scope = context.extend({
+    agentDelivery: {
+      async validateFile(path, ref) {
+        if (path === 'candidate') {
+          firstChecks++;
+          return;
+        }
+        secondChecks++;
+        const files = parseFileTree(
+          await context.artifacts.readJson(ref),
+        ).files;
+        if (Buffer.from(files[0]!.base64, 'base64').toString() !== 'fixed')
+          throw new OperationRejectedError('Invalid second candidate');
+        if (secondChecks === 4) throw failure;
+      },
+    },
+  });
+  await assert.rejects(execute(operation, request, scope), failure);
+  const receipt = await context.facts.read('agent-delivery', 'agent');
+  assert.equal(receipt.phase, 'returned');
+  // Once captured, validation and publication use the immutable files on disk.
+  await rm(join(context.dataDirectory, 'agent-delivery'), {
+    recursive: true,
+    force: true,
+  });
+  const output = await execute(operation, request, scope);
+  const manifest = object(
+    await context.artifacts.readJson(string(output.snapshotRef)),
+  );
+  assert.ok(Array.isArray(manifest.items));
+  assert.ok(
+    manifest.items.every(
+      (item) => typeof object(item).artifactRef === 'string',
+    ),
+  );
+  assert.equal(launches, 4);
+  assert.equal(firstChecks, 1);
+  assert.equal(secondChecks, 5);
 });

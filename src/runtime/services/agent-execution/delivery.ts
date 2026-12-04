@@ -1,8 +1,7 @@
 import { rm } from 'node:fs/promises';
-import { basename, dirname } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type {
   JsonObject,
-  JsonValue,
   Operation,
   RuntimeContext,
 } from '../../../contracts/index.js';
@@ -13,6 +12,7 @@ import type {
 import {
   AgentDeliveryIncompleteError,
   AgentSessionUnavailableError,
+  OperationRejectedError,
 } from '../../../contracts/runtime/errors.js';
 import { digest, object, string, strings } from '../../../shared/json.js';
 import {
@@ -20,10 +20,11 @@ import {
   validateSchemaDefinition,
 } from '../../../shared/schema.js';
 import { persistFact } from '../../storage/persistence-error.js';
+import { executeAgentRound } from './execute-round.js';
 import { agentDeliveryKey } from './delivery-key.js';
 import {
   captureAgentDirectory,
-  captureEditSnapshot,
+  captureEditItems,
   parseEditSnapshotItems,
   prepareAgentDeliveryDirectory,
   prepareEditAttempt,
@@ -52,10 +53,44 @@ function unconfirmed(error: unknown): boolean {
   );
 }
 
+type ReturnedRound = {
+  text: string;
+  workspace: string;
+  accepted: AgentToolCall[];
+  sessionId?: string;
+  captured?: EditSnapshotItem[];
+};
+
+function readAccepted(value: unknown): AgentToolCall[] {
+  if (!Array.isArray(value)) throw new Error('Expected accepted Agent tools');
+  return value.map((entry) => {
+    const call = object(entry);
+    return { name: string(call.name), input: object(call.input) };
+  });
+}
+
+function readReturned(value: unknown): ReturnedRound {
+  const data = object(value, 'Returned Agent round');
+  const workspace = string(data.workspace);
+  if (!/^agent-task-[a-zA-Z0-9]{6}$/.test(workspace))
+    throw new Error('Invalid returned Agent workspace');
+  if (typeof data.text !== 'string')
+    throw new Error('Expected returned Agent text');
+  return {
+    text: data.text,
+    workspace,
+    accepted: readAccepted(data.accepted),
+    ...(data.sessionId === undefined
+      ? {}
+      : { sessionId: string(data.sessionId) }),
+    ...(data.captured === undefined
+      ? {}
+      : { captured: parseEditSnapshotItems(data.captured) }),
+  };
+}
+
 function readCheckpoint(value: unknown): Checkpoint {
   const checkpoint = object(value, 'Agent checkpoint');
-  if (!Array.isArray(checkpoint.accepted))
-    throw new Error('Agent checkpoint: expected accepted tool calls');
   const session =
     checkpoint.session === undefined
       ? undefined
@@ -63,10 +98,7 @@ function readCheckpoint(value: unknown): Checkpoint {
   return {
     workspaceRef: string(checkpoint.workspaceRef),
     directories: strings(checkpoint.directories),
-    accepted: checkpoint.accepted.map((value) => {
-      const call = object(value);
-      return { name: string(call.name), input: object(call.input) };
-    }),
+    accepted: readAccepted(checkpoint.accepted),
     missing: string(checkpoint.missing),
     ...(checkpoint.files === undefined
       ? {}
@@ -162,15 +194,17 @@ export async function deliverAgentTask(
     signal.throwIfAborted();
     return result;
   }
+  let returned =
+    saved?.phase === 'returned' ? readReturned(saved.returned) : undefined;
   let round = 0;
   let checkpoint: Checkpoint | undefined;
   if (saved) {
     if (
-      saved.phase !== 'settled' ||
+      (!returned && saved.phase !== 'settled') ||
       typeof saved.nextRound !== 'number' ||
       !Number.isInteger(saved.nextRound) ||
       saved.nextRound < 0 ||
-      saved.nextRound > maxSupplements + 1
+      saved.nextRound > maxSupplements + (returned ? 0 : 1)
     )
       throw new Error('Invalid Agent delivery state');
     round = saved.nextRound;
@@ -190,6 +224,13 @@ export async function deliverAgentTask(
       nextRound,
       checkpoint: checkpoint ?? null,
     });
+  const saveReturned = (reply: ReturnedRound): Promise<void> =>
+    save({
+      phase: 'returned',
+      nextRound: round,
+      checkpoint: checkpoint ?? null,
+      returned: reply,
+    });
   if (round > maxSupplements)
     throw new AgentDeliveryIncompleteError(
       `Agent delivery incomplete after ${maxSupplements} supplements. ${checkpoint!.missing}`,
@@ -198,212 +239,180 @@ export async function deliverAgentTask(
     context,
     journalKey,
   );
-  let directory: string | undefined;
+  let directory = returned
+    ? join(agentSessionDirectory, returned.workspace)
+    : undefined;
   let sessionId: string | undefined;
   let preserveWorkspace = false;
   try {
     while (round <= maxSupplements) {
       signal.throwIfAborted();
-      if (!directory || !sessionId || checkpoint?.files || !capture.length) {
-        const session = checkpoint?.session;
-        const projectRef = checkpoint?.workspaceRef ?? inputProjectRef;
-        const paths = checkpoint?.directories ?? capture;
-        if (directory && !session)
-          await rm(directory, { recursive: true, force: true });
-        directory = session
-          ? await prepareEditAttempt(
+      if (!returned) {
+        if (!directory || !sessionId || checkpoint?.files || !capture.length) {
+          const session = checkpoint?.session;
+          const projectRef = checkpoint?.workspaceRef ?? inputProjectRef;
+          const paths = checkpoint?.directories ?? capture;
+          if (directory && !session)
+            await rm(directory, { recursive: true, force: true });
+          directory = session
+            ? await prepareEditAttempt(
+                projectRef,
+                paths,
+                context,
+                agentSessionDirectory,
+                session.workspace,
+              )
+            : undefined;
+          if (!directory) {
+            if (checkpoint) delete checkpoint.session;
+            directory = await prepareEditAttempt(
               projectRef,
               paths,
               context,
               agentSessionDirectory,
-              session.workspace,
-            )
-          : undefined;
-        if (!directory) {
-          if (checkpoint) delete checkpoint.session;
-          directory = await prepareEditAttempt(
-            projectRef,
-            paths,
-            context,
-            agentSessionDirectory,
-          );
+            );
+          }
+          sessionId = checkpoint?.session?.id;
+          if (checkpoint?.files)
+            await restoreAcceptedEdits(
+              context,
+              directory,
+              capture,
+              checkpoint.files,
+            );
         }
-        sessionId = checkpoint?.session?.id;
-        if (checkpoint?.files)
-          await restoreAcceptedEdits(
-            context,
-            directory,
-            capture,
-            checkpoint.files,
+        let message = task.message;
+        if (checkpoint) {
+          const fixed = checkpoint.files?.flatMap((item, index) =>
+            'artifactRef' in item ? [capture[index]!] : [],
           );
-      }
-      let message = task.message;
-      if (checkpoint) {
-        const fixed = checkpoint.files?.flatMap((item, index) =>
-          'artifactRef' in item ? [capture[index]!] : [],
+          const workspaceInstructions = fixed
+            ? `\n\nThe working copy was restored from the original task files. Rejected paths need a fresh repair. Accepted paths and notes are fixed${fixed.length ? ` (${fixed.join(', ')})` : ''}. Leave accepted paths untouched.`
+            : '';
+          const supplement = `Delivery supplement ${round} of ${maxSupplements}. ${checkpoint.missing}${workspaceInstructions}`;
+          message = sessionId
+            ? supplement
+            : `${task.message}\n\nContinue from the verified workspace checkpoint. Accepted tool calls: ${JSON.stringify(checkpoint.accepted)}.\n\n${supplement}`;
+        }
+        const accepted: AgentToolCall[] = structuredClone(
+          checkpoint?.accepted ?? [],
         );
-        const workspaceInstructions = fixed
-          ? `\n\nThe working copy was restored from the original task files. Rejected paths need a fresh repair. Accepted paths and notes are fixed${fixed.length ? ` (${fixed.join(', ')})` : ''}. Leave accepted paths untouched.`
-          : '';
-        const supplement = `Delivery supplement ${round} of ${maxSupplements}. ${checkpoint.missing}${workspaceInstructions}`;
-        message = sessionId
-          ? supplement
-          : `${task.message}\n\nContinue from the verified workspace checkpoint. Accepted tool calls: ${JSON.stringify(checkpoint.accepted)}.\n\n${supplement}`;
-      }
-      const accepted: AgentToolCall[] = structuredClone(
-        checkpoint?.accepted ?? [],
-      );
-      let accepting = true;
-      let pending = Promise.resolve();
-      const callAgentTool = (
-        name: string,
-        input: JsonObject,
-      ): Promise<JsonValue> => {
-        if (!accepting)
-          return Promise.reject(new Error('Agent round has settled'));
-        const previous = pending;
-        const delivery = (async () => {
-          const data = object(structuredClone(input), 'Agent tool input');
-          await previous;
-          signal.throwIfAborted();
-          const validate = tools.get(name);
-          if (!validate) throw new Error(`Unknown Agent tool ${name}`);
-          validate(data);
-          const outcome = await agentDelivery?.validateTool?.(
-            name,
-            structuredClone(data),
-            structuredClone(accepted),
-          );
-          signal.throwIfAborted();
-          if (outcome !== 'already-accepted')
-            accepted.push({ name, input: data });
-          return { accepted: true };
-        })();
-        pending = delivery.then(
-          () => undefined,
-          () => undefined,
-        );
-        return delivery;
-      };
-      const scope = context.extend({
-        agentProject: directory,
-        agentSessionDirectory,
-        callAgentTool,
-      });
-      signal.throwIfAborted();
-      await save({
-        phase: 'running',
-        round,
-        workspace: basename(directory),
-        checkpoint: checkpoint ?? null,
-      });
-      let launched = false;
-      let result: JsonObject;
-      try {
+        signal.throwIfAborted();
+        await save({
+          phase: 'running',
+          round,
+          workspace: basename(directory),
+          checkpoint: checkpoint ?? null,
+        });
+        let launched = false;
+        let result: JsonObject;
         try {
           signal.throwIfAborted();
           launched = true;
-          result = object(
-            await operation.execute(
-              structuredClone({
-                ...task,
-                cwd: directory,
-                message,
-                ...(capture.length ? { capture } : {}),
-                ...(sessionId ? { sessionId } : {}),
-              }),
-              scope,
-            ),
-            'Agent reply',
+          result = await executeAgentRound(
+            operation,
+            {
+              ...task,
+              cwd: directory,
+              message,
+              ...(capture.length ? { capture } : {}),
+              ...(sessionId ? { sessionId } : {}),
+            },
+            context.extend({ agentProject: directory, agentSessionDirectory }),
+            tools,
+            accepted,
           );
-        } finally {
-          accepting = false;
-          await pending;
+          if (typeof result.text !== 'string')
+            throw new Error('Agent reply text must be a string');
+        } catch (error) {
+          if (unconfirmed(error)) {
+            preserveWorkspace = true;
+            throw error;
+          }
+          const deadSession =
+            sessionId !== undefined &&
+            error instanceof AgentSessionUnavailableError;
+          if (launched && checkpoint) delete checkpoint.session;
+          await settle(
+            launched && round > 0 && !deadSession ? round + 1 : round,
+          );
+          signal.throwIfAborted();
+          if (!deadSession) throw error;
+          sessionId = undefined;
+          continue;
         }
-        signal.throwIfAborted();
-        if (typeof result.text !== 'string')
-          throw new Error('Agent reply text must be a string');
-      } catch (error) {
-        if (unconfirmed(error)) {
-          preserveWorkspace = true;
-          throw error;
-        }
-        const deadSession =
-          sessionId !== undefined &&
-          error instanceof AgentSessionUnavailableError;
-        if (launched && checkpoint) delete checkpoint.session;
-        await settle(launched && round > 0 && !deadSession ? round + 1 : round);
-        signal.throwIfAborted();
-        if (!deadSession) throw error;
-        sessionId = undefined;
-        continue;
+        returned = {
+          text: result.text,
+          workspace: basename(directory),
+          accepted,
+          ...(typeof result.sessionId === 'string' && result.sessionId
+            ? { sessionId: result.sessionId }
+            : {}),
+        };
+        await saveReturned(returned);
       }
-      let snapshot: Awaited<ReturnType<typeof captureEditSnapshot>> | undefined;
-      let missing: string | undefined;
-      let nextCheckpoint: Checkpoint | undefined;
-      try {
-        missing = agentDelivery?.missingDelivery?.(
-          structuredClone(accepted),
-          result.text,
-        );
-        if (validateFiles || checkpoint?.files) {
-          snapshot = await captureEditSnapshot(
-            scope,
-            directory,
+
+      signal.throwIfAborted();
+      const { text, accepted } = returned;
+      const workspace = join(agentSessionDirectory, returned.workspace);
+      let missing = agentDelivery?.missingDelivery?.(
+        structuredClone(accepted),
+        text,
+      );
+      let items: EditSnapshotItem[] | undefined;
+      if (
+        capture.length &&
+        (validateFiles || checkpoint?.files || missing === undefined)
+      ) {
+        if (!returned.captured) {
+          returned.captured = await captureEditItems(
+            context,
+            workspace,
             capture,
-            result.text,
-            inputProjectRef,
+            text,
             checkpoint?.files,
           );
-          const rejected = snapshot.items.flatMap((item, index) =>
-            'error' in item ? [`${capture[index]}: ${item.error}`] : [],
-          );
-          if (rejected.length && round < maxSupplements)
-            missing = [missing, ...rejected].filter(Boolean).join('\n');
+          // Domain preflight may require an unavailable Application or store. Freeze its inputs first.
+          await saveReturned(returned);
         }
-        if (missing !== undefined) {
-          const resumed =
-            typeof result.sessionId === 'string' && result.sessionId;
-          nextCheckpoint = {
-            ...(snapshot
-              ? {
-                  workspaceRef: inputProjectRef,
-                  directories: capture,
-                  files: snapshot.items,
-                }
-              : capture.length
-                ? await captureAgentDirectory(scope, directory, capture)
-                : { workspaceRef: inputProjectRef, directories: [] }),
-            accepted,
-            missing: missing || 'Required delivery is missing.',
-            ...(resumed
-              ? { session: { id: resumed, workspace: basename(directory) } }
-              : {}),
-          };
-        } else if (capture.length && !snapshot) {
-          snapshot = await captureEditSnapshot(
-            scope,
-            directory,
-            capture,
-            result.text,
-            inputProjectRef,
-          );
+        if (returned.captured.length !== capture.length)
+          throw new Error('Invalid returned Agent capture');
+        items = [...returned.captured];
+        const rejected: string[] = [];
+        for (const [index, captured] of items.entries()) {
+          const path = capture[index]!;
+          const prior = checkpoint?.files?.[index];
+          if (prior && 'artifactRef' in prior) continue;
+          let item = captured;
+          if ('artifactRef' in item && agentDelivery?.validateFile) {
+            try {
+              await agentDelivery.validateFile(path, item.artifactRef, signal);
+            } catch (error) {
+              signal.throwIfAborted();
+              if (!(error instanceof OperationRejectedError)) throw error;
+              item = { error: error.message };
+              items[index] = item;
+            }
+          }
+          if ('error' in item) rejected.push(path + ': ' + item.error);
         }
-        signal.throwIfAborted();
-      } catch (error) {
-        if (checkpoint) delete checkpoint.session;
-        await settle(round > 0 ? round + 1 : round);
-        signal.throwIfAborted();
-        throw error;
+        if (validateFiles && rejected.length && round < maxSupplements)
+          missing = [missing, ...rejected].filter(Boolean).join('\n');
       }
+      signal.throwIfAborted();
       if (missing === undefined) {
         const output = {
-          text: result.text,
+          text,
           ...(tools.size ? { toolCalls: accepted } : {}),
         };
-        const manifest = snapshot && {
-          ...snapshot,
-          items: snapshot.items.map((item) =>
+        const manifest = items && {
+          kind: 'agent-edit-snapshot',
+          inputProjectRef,
+          paths: capture,
+          experimentId: context.experimentId,
+          callId: context.callId,
+          text,
+          items: items.map((item) =>
             'artifactRef' in item
               ? { artifactRef: item.artifactRef, reason: item.reason }
               : item,
@@ -416,21 +425,41 @@ export async function deliverAgentTask(
           ...(manifest ? { snapshot: manifest } : {}),
         });
         checkpoint = undefined;
+        returned = undefined;
         const snapshotRef = manifest
           ? await context.artifacts.putJson(manifest)
           : undefined;
         signal.throwIfAborted();
         return snapshotRef ? { ...output, snapshotRef } : output;
       }
-      checkpoint = nextCheckpoint;
+      checkpoint = {
+        ...(!capture.length || items
+          ? {
+              workspaceRef: inputProjectRef,
+              directories: capture,
+              ...(items ? { files: items } : {}),
+            }
+          : await captureAgentDirectory(context, workspace, capture)),
+        accepted,
+        missing: missing || 'Required delivery is missing.',
+        ...(returned.sessionId
+          ? {
+              session: {
+                id: returned.sessionId,
+                workspace: returned.workspace,
+              },
+            }
+          : {}),
+      };
       await settle(++round);
+      returned = undefined;
       sessionId = checkpoint?.session?.id;
     }
     throw new AgentDeliveryIncompleteError(
       `Agent delivery incomplete after ${maxSupplements} supplements. ${checkpoint!.missing}`,
     );
   } finally {
-    if (!preserveWorkspace) {
+    if (!preserveWorkspace && !returned) {
       if (directory) await rm(directory, { recursive: true, force: true });
       if (!checkpoint?.session || round > maxSupplements)
         await rm(agentSessionDirectory, { recursive: true, force: true });

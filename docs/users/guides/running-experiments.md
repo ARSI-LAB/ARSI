@@ -126,7 +126,7 @@ If `--resume` reports a changed locked runtime evolution implementation, use the
 - Retry keeps recorded usage and the original start time. Update the Recipe budget if the experiment exhausted it.
 - Once the previous execution releases the experiment lock or the lock expires after a crash, the Runtime can retry incomplete calls and archives the previous receipt and any unresolved cleanup record. For Agent calls it first checks the delivery journal. A confirmed delivery is replayed, a settled round can continue, and a round that may still be executing blocks a second launch. Other external operations may repeat on retry if their previous outcome is unknown.
 
-An unresolved native Agent run blocks new model calls from the same business step across resume, including when its prompt or prepared files change.
+An unresolved native Agent run blocks new model calls from the same business step across resume, including when its prompt or prepared files change. After the backend returns, the Runtime records its reply and tool calls and captures the authorized files. If local validation or publication fails, resume retries that work using the saved delivery, including on the final supplement.
 
 ## Clean up experiment resources
 

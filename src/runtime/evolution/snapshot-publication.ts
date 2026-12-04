@@ -4,8 +4,6 @@ import {
   lstat,
   mkdir,
   readFile,
-  readdir,
-  rm,
   rmdir,
   unlink,
   writeFile,
@@ -14,7 +12,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import type { FileTreeFile } from '../../contracts/index.js';
 import { object, string, strings } from '../../shared/json.js';
-import { atomic } from '../storage/index.js';
+import { atomic, removePrivateTree } from '../storage/index.js';
 import { directoryFingerprint } from '../../shared/directory-fingerprint.js';
 import { renameFileWithRetry } from '../storage/rename-file.js';
 import type { ResourceGate } from './exclusion.js';
@@ -157,26 +155,6 @@ async function stage(target: SnapshotTarget, next: string): Promise<void> {
   }
 }
 
-async function removeStaging(path: string): Promise<void> {
-  try {
-    await rm(path, { recursive: true, force: true, maxRetries: 2 });
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'EACCES'))
-      throw error;
-    // A replaced source can contain read-only directories. Reclaim permissions
-    // only on directories already moved inside the transaction's private area.
-    const release = async (directory: string): Promise<void> => {
-      const info = await stat(directory);
-      if (!info?.isDirectory() || info.isSymbolicLink()) return;
-      await chmod(directory, (info.mode & 0o777) | 0o700);
-      for (const name of await readdir(directory))
-        await release(join(directory, name));
-    };
-    await release(path);
-    await rm(path, { recursive: true, force: true });
-  }
-}
-
 /** The experiment gate serializes recovery, publication, and reading a Recipe's sources. */
 export async function recoverSnapshotPublication(
   directory: string,
@@ -242,7 +220,7 @@ export async function recoverSnapshotPublication(
       }
     }
     gate.assertOwned();
-    await removeStaging(temp);
+    await removePrivateTree(temp);
   }
   if (journal.phase !== 'committed')
     for (const path of [...journal.parents].reverse()) {

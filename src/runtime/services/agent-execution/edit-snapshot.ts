@@ -15,7 +15,11 @@ import {
   type RuntimeContext,
 } from '../../../contracts/index.js';
 import { digest, object, string } from '../../../shared/json.js';
-import { ArtifactEntryError } from '../../storage/index.js';
+import {
+  ArtifactEntryError,
+  artifactSourceError,
+  removePrivateTree,
+} from '../../storage/index.js';
 
 export type EditSnapshotItem =
   | { artifactRef: string; reason: string; note?: string }
@@ -127,7 +131,7 @@ export async function prepareEditAttempt(
         (await realpath(directory)) !== directory
       )
         return;
-      await rm(directory, { recursive: true });
+      await removePrivateTree(directory);
     } catch (error) {
       if (!isMissing(error)) throw error;
     }
@@ -139,7 +143,7 @@ export async function prepareEditAttempt(
       await mkdir(join(directory, path), { recursive: true });
     return directory;
   } catch (error) {
-    await rm(directory, { recursive: true, force: true });
+    await removePrivateTree(directory);
     throw error;
   }
 }
@@ -251,16 +255,14 @@ export async function captureEditItems(
       const artifactRef = await context.artifacts.capture(path);
       const reply =
         paths.length === 1 && relativePath === 'candidate' ? text.trim() : '';
-      const note =
-        context.agentDelivery?.validateFile || !reply
-          ? await readNote(root, index)
-          : undefined;
+      const note = reply ? undefined : await readNote(root, index);
       item = {
         artifactRef,
         reason: reply || note?.trim() || '',
         ...(note === undefined ? {} : { note }),
       };
-    } catch (error) {
+    } catch (cause) {
+      const error = await artifactSourceError(root, cause);
       if (!(error instanceof ArtifactEntryError)) throw error;
       items.push({ error: error.message });
       continue;
@@ -281,7 +283,7 @@ export async function restoreAcceptedEdits(
     const item = items[index];
     if (!item || !('artifactRef' in item)) continue;
     const destination = join(directory, path);
-    await rm(destination, { recursive: true, force: true });
+    await removePrivateTree(destination);
     await context.artifacts.materialize(item.artifactRef, destination);
   }
   const notes = items.flatMap((item, index) =>

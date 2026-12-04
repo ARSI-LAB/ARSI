@@ -63,7 +63,76 @@ export async function atomic(path: string, value: unknown): Promise<void> {
   }
 }
 
+/** Remove a private work tree after its writer has finished, including read-only directories. */
+export async function removePrivateTree(path: string): Promise<void> {
+  try {
+    await rm(path, { recursive: true, force: true, maxRetries: 2 });
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EACCES'))
+      throw error;
+    const release = async (directory: string): Promise<void> => {
+      const info = await lstat(directory).catch((error: unknown) => {
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          error.code === 'ENOENT'
+        )
+          return undefined;
+        throw error;
+      });
+      // A link is itself removable. Its destination never belongs to this cleanup.
+      if (!info?.isDirectory()) return;
+      if ((info.mode & 0o700) !== 0o700)
+        await chmod(directory, (info.mode & 0o777) | 0o700);
+      for (const name of await readdir(directory))
+        await release(join(directory, name));
+    };
+    await release(path);
+    await rm(path, { recursive: true, force: true });
+  }
+}
+
 export class ArtifactEntryError extends Error {}
+
+/** Classify an OS read failure only when an entry in the Agent's own work tree explains it. */
+export async function artifactSourceError(
+  directory: string,
+  error: unknown,
+): Promise<unknown> {
+  if (
+    !(
+      error instanceof Error &&
+      'code' in error &&
+      (error.code === 'EACCES' || error.code === 'ELOOP') &&
+      'path' in error &&
+      typeof error.path === 'string'
+    )
+  )
+    return error;
+  const local = relative(directory, error.path);
+  if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep))
+    return error;
+  let path = directory;
+  for (const part of ['', ...local.split(sep)]) {
+    path = join(path, part);
+    const entry = await lstat(path);
+    const name = relative(directory, path) || '.';
+    if (entry.isSymbolicLink())
+      return new ArtifactEntryError(`Symbolic link rejected: ${name}`, {
+        cause: error,
+      });
+    const required = entry.isDirectory() ? 0o500 : 0o400;
+    if (
+      error.code === 'EACCES' &&
+      entry.uid === process.geteuid?.() &&
+      (entry.mode & required) !== required
+    )
+      return new ArtifactEntryError(`Unreadable artifact entry: ${name}`, {
+        cause: error,
+      });
+  }
+  return error;
+}
 
 export class FileArtifacts implements ArtifactStore {
   constructor(readonly directory: string) {}

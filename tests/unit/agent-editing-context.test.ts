@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext } from '../../src/contracts/index.js';
@@ -13,7 +22,11 @@ import {
 import { prepareAgentProject } from '../../src/index.js';
 import { createArtifactSelector } from '../../src/plugins/selector-artifacts/service.js';
 import { runResourceEditor } from '../fixtures/resource-editing.js';
-import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
+import {
+  FileArtifacts,
+  FileFacts,
+  removePrivateTree,
+} from '../../src/runtime/storage/index.js';
 import { string } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
 
@@ -252,3 +265,119 @@ test('resource editors receive the path and validation error until their files a
     'notes.md': 'corrected',
   });
 });
+
+for (const failure of [
+  'unreadable file',
+  'unreadable directory',
+  'unreadable note',
+  'storage permission',
+  'unused note',
+  'invalid note directory',
+] as const) {
+  test(
+    `resource delivery handles ${failure} at its source`,
+    {
+      skip:
+        failure.startsWith('unreadable') &&
+        (process.platform === 'win32' || process.geteuid?.() === 0),
+    },
+    async (t) => {
+      const root = await mkdtemp(join(tmpdir(), 'rsi-resource-capture-'));
+      t.after(() => removePrivateTree(root));
+      const prompt = join(root, 'prompt.md');
+      await writeFile(prompt, 'Edit the resource.');
+      const artifacts = new FileArtifacts(join(root, 'artifacts'));
+      const unavailable = Object.assign(
+        new Error('Cannot write the artifact store'),
+        { code: 'EACCES', path: join(root, 'artifacts', 'blocked') },
+      );
+      let attempts = 0;
+      const context: RuntimeContext = new RuntimeContext().extend({
+        directory: root,
+        experimentId: 'capture',
+        signal: new AbortController().signal,
+        artifacts,
+        facts: new FileFacts(join(root, 'facts')),
+        readEvidence: async () => ({}),
+        invokeAgent: (_binding, request, delivery) =>
+          runResourceEditor(
+            context.extend({ agentDelivery: delivery }),
+            request,
+            async (cwd, message) => {
+              attempts++;
+              const candidate = join(cwd, 'candidate');
+              if (attempts === 1 && failure.startsWith('unreadable')) {
+                const locked = join(candidate, 'locked');
+                if (failure === 'unreadable note') {
+                  await mkdir(join(cwd, 'notes'));
+                  const note = join(cwd, 'notes/01.md');
+                  await writeFile(note, 'Unreadable note');
+                  await chmod(note, 0);
+                  return '';
+                }
+                if (failure === 'unreadable directory') {
+                  await mkdir(locked);
+                  await writeFile(join(locked, 'entry.md'), 'unreadable');
+                  const external = join(root, 'outside');
+                  await mkdir(external, { mode: 0o500 });
+                  await symlink(external, join(locked, 'linked-dir'), 'dir');
+                } else await writeFile(locked, 'unreadable');
+                await chmod(locked, 0);
+              } else {
+                if (failure.startsWith('unreadable'))
+                  assert.match(
+                    message,
+                    failure === 'unreadable note'
+                      ? /unreadable.*01\.md/i
+                      : /unreadable.*locked/i,
+                  );
+                await writeFile(join(candidate, 'notes.md'), 'corrected');
+                if (failure === 'unused note') {
+                  await mkdir(join(cwd, 'notes'));
+                  await symlink(
+                    candidate,
+                    join(cwd, 'notes/01.md'),
+                    process.platform === 'win32' ? 'junction' : 'dir',
+                  );
+                }
+                if (failure === 'invalid note directory' && attempts === 1) {
+                  await symlink(
+                    'notes',
+                    join(cwd, 'notes'),
+                    process.platform === 'win32' ? 'junction' : 'dir',
+                  );
+                  return '';
+                }
+                if (failure === 'invalid note directory')
+                  assert.match(message, /link.*notes/i);
+                if (failure === 'storage permission')
+                  artifacts.putJson = async () => {
+                    throw unavailable;
+                  };
+              }
+              return 'Use the final reply.';
+            },
+          ),
+      });
+      const result = editResource(
+        { prompt },
+        { goal: 'Improve' },
+        null,
+        context,
+        'Update notes',
+      );
+      if (failure === 'storage permission') {
+        await assert.rejects(result, (error) => error === unavailable);
+        assert.equal(attempts, 1);
+      } else {
+        assert.deepEqual(
+          await resourceFiles((await result).resourceRef, context),
+          { 'notes.md': 'corrected' },
+        );
+        assert.equal(attempts, failure === 'unused note' ? 1 : 2);
+        if (failure === 'unreadable directory')
+          assert.equal((await stat(join(root, 'outside'))).mode & 0o777, 0o500);
+      }
+    },
+  );
+}

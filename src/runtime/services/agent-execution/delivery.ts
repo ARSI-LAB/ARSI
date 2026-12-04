@@ -204,7 +204,7 @@ export async function deliverAgentTask(
   try {
     while (round <= maxSupplements) {
       signal.throwIfAborted();
-      if (!directory || !sessionId || checkpoint?.files) {
+      if (!directory || !sessionId || checkpoint?.files || !capture.length) {
         const session = checkpoint?.session;
         const projectRef = checkpoint?.workspaceRef ?? inputProjectRef;
         const paths = checkpoint?.directories ?? capture;
@@ -371,7 +371,9 @@ export async function deliverAgentTask(
                   directories: capture,
                   files: snapshot.items,
                 }
-              : await captureAgentDirectory(scope, directory, capture)),
+              : capture.length
+                ? await captureAgentDirectory(scope, directory, capture)
+                : { workspaceRef: inputProjectRef, directories: [] }),
             accepted,
             missing: missing || 'Required delivery is missing.',
             ...(resumed

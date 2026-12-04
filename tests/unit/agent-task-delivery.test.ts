@@ -664,3 +664,51 @@ for (const cancellation of [false, true]) {
     assert.equal(journal.result, undefined);
   });
 }
+
+test('a tool-only supplement needs only the original project and accepted tools', async (t) => {
+  const fixture = await agentFixture(t);
+  const request = {
+    cwd: fixture.directory,
+    message: 'Select and explain.',
+    tools: [deliveryTool],
+  };
+  let runs = 0;
+  const result = await fixture.execute(
+    {
+      async execute(raw, context) {
+        const cwd = string(object(raw).cwd);
+        if (++runs === 1) {
+          await context.callAgentTool('submit_result', { value: 'choice' });
+          await writeFile(
+            join(cwd, 'candidate/input.txt'),
+            'unrequested change',
+          );
+          await symlink(
+            cwd,
+            join(cwd, 'scratch-link'),
+            process.platform === 'win32' ? 'junction' : 'dir',
+          );
+          return { text: '', sessionId: 'choice-session' };
+        }
+        assert.equal(object(raw).sessionId, 'choice-session');
+        assert.equal(
+          await readFile(join(cwd, 'candidate/input.txt'), 'utf8'),
+          'original',
+        );
+        return { text: 'The recorded choice fits the rubric.' };
+      },
+      async dispose() {},
+    },
+    request,
+    fixture.context.extend({
+      agentDelivery: {
+        missingDelivery: (calls, text) =>
+          calls.length && text.trim() ? undefined : 'Explain the choice.',
+      },
+    }),
+  );
+  assert.equal(runs, 2);
+  assert.deepEqual(result.toolCalls, [
+    { name: 'submit_result', input: { value: 'choice' } },
+  ]);
+});

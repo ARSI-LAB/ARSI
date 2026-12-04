@@ -30,7 +30,9 @@ A custom Application initializes with `const artifactRef = await context.artifac
 
 The complete [proposer](../assets/minimal/extension/operations.mjs) demonstrates the regular edit flow: read parent → `workspaces.create(parent.artifactRef, input.parent)` → write permitted files → `application({ action: 'commit', parentCandidateRef, editRef: workspace.ref })` → release workspace in finally. `editRef` is a workspace reference, not an artifact reference or path. Preserve `created` vs `no-change` and nullable diffRef.
 
-Application contract actions are initialize, commit, acquire (`candidateRef`, `instanceId`, `capability`) and release (`instanceId`). Acquire returns `execution`; release returns `{ action: 'release', instanceId, status: 'released' }`. Prefer `withInstance` in evaluators to manual lease management.
+An Application supports `initialize`, `validate-edit`, `commit`, `acquire`, and `release`. For Agent workspace delivery, call `context.application({ action: 'validate-edit', parentCandidateRef, artifactRef, editConstraints })` with the immutable candidate snapshot. The Application applies the same Target and backend checks as commit. Success returns `{ action: 'validate-edit' }`. The check runs within the caller's budget and publishes no candidate or diff. A subsequent `commit` validates the submitted workspace and publishes the resulting candidate when files changed.
+
+Acquire takes `candidateRef`, `instanceId`, and `capability` and returns `execution`. Release takes `instanceId` and returns `{ action: 'release', instanceId, status: 'released' }`. Use `withInstance` in evaluators for managed leases.
 
 ## Measurement and evidence
 

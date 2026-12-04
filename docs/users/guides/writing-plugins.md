@@ -340,6 +340,8 @@ const result = await context.invokeAgent('agent', {
 
 The Agent’s final reply is available in `result.text`. For file delivery, declare the authorized relative directories in `capture`. After success, read the immutable manifest at `result.snapshotRef`. Its items follow the declared directory order. Use `requestFileEdit` to prepare candidate copies and read their snapshots.
 
+For file delivery, pass `validateFile(path, artifactRef, signal)` in the same options. Check the captured directory without publishing changes. Throw `OperationRejectedError` with the path and reason when the Agent can correct the files. Propagate cancellation and infrastructure errors. An Application used for candidate edits must implement `validate-edit` with `parentCandidateRef`, `artifactRef`, and optional `editConstraints`. Apply the same checks as `commit`, then return `{ action: 'validate-edit' }`. Only `commit` publishes a candidate and diff. For a custom Memory or Reflection editor, call the evolution context’s `validateResourceEdit(artifactRef)` in the file validator to apply the Runtime’s resource checks during delivery.
+
 For a business action, declare its name, description and argument schema in `tools`. The third argument to `invokeAgent` accepts `validateTool(name, input, accepted)` to reject invalid or duplicate submissions and `missingDelivery(accepted, text)` to report any outstanding requirement. Return `'already-accepted'` from `validateTool` to acknowledge a repeat without adding another entry to `result.toolCalls`. Keep both checks free of business side effects. After success, the plugin reads the confirmed actions from `result.toolCalls` and publishes its result.
 
 ### Calls and resource cleanup

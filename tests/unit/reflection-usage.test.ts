@@ -31,6 +31,8 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
       return {
         async execute(raw, context): Promise<JsonObject> {
           const input = object(raw);
+          if (input.action === 'validate-edit')
+            return { action: 'validate-edit' };
           if (input.action === 'commit')
             return {
               action: 'commit',
@@ -245,6 +247,8 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
             initialCandidateRef: await context.recordCandidate(ref, null),
           };
         }
+        if (input.action === 'validate-edit')
+          return { action: 'validate-edit' };
         assert.equal(input.action, 'commit');
         const workspace = await context.workspaces.read(string(input.editRef));
         const ref = await context.artifacts.capture(workspace.directory);

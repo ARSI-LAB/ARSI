@@ -1,13 +1,44 @@
 import { constants } from 'node:fs';
-import { lstat, mkdir, mkdtemp, open, realpath, rm } from 'node:fs/promises';
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  open,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import {
   parseFileTree,
   type JsonObject,
   type RuntimeContext,
 } from '../../../contracts/index.js';
+import { OperationRejectedError } from '../../../contracts/runtime/errors.js';
 import { digest, object, string } from '../../../shared/json.js';
 import { ArtifactEntryError } from '../../storage/index.js';
+
+export type EditSnapshotItem =
+  | { artifactRef: string; reason: string; note?: string }
+  | { error: string };
+
+export function parseEditSnapshotItems(value: unknown): EditSnapshotItem[] {
+  if (!Array.isArray(value))
+    throw new Error('Expected Agent edit snapshot items');
+  return value.map((entry) => {
+    const item = object(entry);
+    if (typeof item.error === 'string') return { error: item.error };
+    if (typeof item.reason !== 'string')
+      throw new Error('Expected Agent edit rationale');
+    if (item.note !== undefined && typeof item.note !== 'string')
+      throw new Error('Expected Agent edit note');
+    return {
+      artifactRef: string(item.artifactRef),
+      reason: item.reason,
+      ...(item.note === undefined ? {} : { note: item.note }),
+    };
+  });
+}
 
 function isMissing(error: unknown, includeInvalidParent = false): boolean {
   return (
@@ -31,11 +62,9 @@ export async function readEditSnapshot(
     !Array.isArray(manifest.items)
   )
     throw new Error(`Invalid Agent edit snapshot ${ref}`);
-  for (const item of manifest.items) {
-    const data = object(item);
-    if (typeof data.error !== 'string')
-      parseFileTree(await context.artifacts.readJson(string(data.artifactRef)));
-  }
+  for (const item of parseEditSnapshotItems(manifest.items))
+    if ('artifactRef' in item)
+      parseFileTree(await context.artifacts.readJson(item.artifactRef));
   return { text: manifest.text, snapshotRef: ref };
 }
 
@@ -141,19 +170,22 @@ export async function captureAgentDirectory(
   return { workspaceRef, directories };
 }
 
-async function readNote(directory: string, index: number): Promise<string> {
-  const path = join(
-    directory,
-    'notes',
-    String(index + 1).padStart(2, '0') + '.md',
-  );
+function noteName(index: number): string {
+  return String(index + 1).padStart(2, '0') + '.md';
+}
+
+async function readNote(
+  directory: string,
+  index: number,
+): Promise<string | undefined> {
+  const path = join(directory, 'notes', noteName(index));
   try {
     if (!(await lstat(path)).isFile() || (await realpath(path)) !== path)
       throw new ArtifactEntryError(
         'Expected a regular candidate note inside the task project',
       );
   } catch (error) {
-    if (isMissing(error, true)) return '';
+    if (isMissing(error, true)) return;
     throw error;
   }
   const file = await open(
@@ -163,7 +195,7 @@ async function readNote(directory: string, index: number): Promise<string> {
   try {
     if (!(await file.stat()).isFile())
       throw new ArtifactEntryError('Expected a regular candidate note');
-    return (await file.readFile('utf8')).trim();
+    return await file.readFile('utf8');
   } finally {
     await file.close();
   }
@@ -175,12 +207,34 @@ export async function captureEditSnapshot(
   paths: string[],
   text: string,
   inputProjectRef: string,
-): Promise<JsonObject> {
-  const root = await verifiedRoot(directory);
-  const items: JsonObject[] = [];
+  fixed?: EditSnapshotItem[],
+): Promise<JsonObject & { items: EditSnapshotItem[] }> {
+  let root: string | undefined;
+  try {
+    root = await verifiedRoot(directory);
+  } catch (error) {
+    if (
+      !context.agentDelivery?.validateFile ||
+      !(error instanceof ArtifactEntryError || isMissing(error, true))
+    )
+      throw error;
+  }
+  const items: EditSnapshotItem[] = [];
   for (const [index, relativePath] of paths.entries()) {
     context.signal.throwIfAborted();
+    const prior = fixed?.[index];
+    if (prior && 'artifactRef' in prior) {
+      items.push(prior);
+      continue;
+    }
+    if (!root) {
+      items.push({
+        error: 'Agent task project directory is missing or invalid',
+      });
+      continue;
+    }
     const path = join(root, relativePath);
+    let item: Extract<EditSnapshotItem, { artifactRef: string }>;
     try {
       try {
         if (
@@ -197,13 +251,31 @@ export async function captureEditSnapshot(
         );
       }
       const artifactRef = await context.artifacts.capture(path);
-      const reason =
-        paths.length === 1 && relativePath === 'candidate'
-          ? text.trim() || (await readNote(root, index))
-          : await readNote(root, index);
-      items.push({ artifactRef, reason });
+      const reply =
+        paths.length === 1 && relativePath === 'candidate' ? text.trim() : '';
+      const note =
+        context.agentDelivery?.validateFile || !reply
+          ? await readNote(root, index)
+          : undefined;
+      item = {
+        artifactRef,
+        reason: reply || note?.trim() || '',
+        ...(note === undefined ? {} : { note }),
+      };
     } catch (error) {
       if (!(error instanceof ArtifactEntryError)) throw error;
+      items.push({ error: error.message });
+      continue;
+    }
+    try {
+      await context.agentDelivery?.validateFile?.(
+        relativePath,
+        item.artifactRef,
+        context.signal,
+      );
+      items.push(item);
+    } catch (error) {
+      if (!(error instanceof OperationRejectedError)) throw error;
       items.push({ error: error.message });
     }
   }
@@ -216,4 +288,46 @@ export async function captureEditSnapshot(
     text,
     items,
   };
+}
+
+export async function restoreAcceptedEdits(
+  context: RuntimeContext,
+  directory: string,
+  paths: string[],
+  items: EditSnapshotItem[],
+): Promise<void> {
+  for (const [index, path] of paths.entries()) {
+    context.signal.throwIfAborted();
+    const item = items[index];
+    if (!item || !('artifactRef' in item)) continue;
+    const destination = join(directory, path);
+    await rm(destination, { recursive: true, force: true });
+    await context.artifacts.materialize(item.artifactRef, destination);
+  }
+  const notes = items.flatMap((item, index) =>
+    'note' in item && item.note !== undefined
+      ? [{ name: noteName(index), content: item.note }]
+      : [],
+  );
+  if (!notes.length) return;
+  const notesDirectory = join(directory, 'notes');
+  try {
+    await mkdir(notesDirectory, { recursive: true });
+  } catch (error) {
+    if (
+      !(
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'EEXIST' &&
+        (await lstat(notesDirectory)).isFile()
+      )
+    )
+      throw error;
+    await rm(notesDirectory);
+    await mkdir(notesDirectory);
+  }
+  for (const { name, content } of notes) {
+    context.signal.throwIfAborted();
+    await writeFile(join(notesDirectory, name), content);
+  }
 }

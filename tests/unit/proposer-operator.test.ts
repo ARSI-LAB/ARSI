@@ -1725,7 +1725,12 @@ test('asynchronous invalid generation retains error evidence and history for the
       );
       assert.deepEqual(
         requests.map((request) => object(request.input).stage),
-        ['diagnose', 'generate', 'summarize', 'generate'],
+        [
+          'diagnose',
+          ...Array(4).fill('generate'),
+          'summarize',
+          ...Array(4).fill('generate'),
+        ],
       );
       assert.match(
         JSON.stringify(object(requests.at(-1)!.input).history),
@@ -1749,7 +1754,7 @@ test('asynchronous invalid generation retains error evidence and history for the
 
 test('asynchronous invalid repair retains the failed source and repair error without losing the measured history', async (t) => {
   const fixture = await setup(
-    async (context) => {
+    async (context, requests) => {
       const { entry, baselineRef } = await baseline(context);
       const first = object(
         await context.invoke('proposer', {
@@ -1782,6 +1787,10 @@ test('asynchronous invalid repair retains the failed source and repair error wit
           repairIndex: 1,
           goal: 'Repair',
         }),
+      );
+      assert.equal(
+        requests.filter(({ input }) => input.stage === 'repair').length,
+        4,
       );
       assert.equal(repair.status, 'failed');
       assert.equal(repair.reasonCode, 'invalid-model-output');

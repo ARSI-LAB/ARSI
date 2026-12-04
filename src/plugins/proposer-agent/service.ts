@@ -15,7 +15,10 @@ import {
   requestFileEdit,
   type ReadOnlyEditContext,
 } from '../shared/agent-editing/index.js';
-import { commitEdit } from '../shared/agent-editing/commit.js';
+import {
+  candidateEditDelivery,
+  commitEdit,
+} from '../shared/agent-editing/commit.js';
 import { renderTaskMessage } from '../shared/agent-editing/task-message.js';
 import { proposerExecutionContext } from './execution-context.js';
 import { metricEvidence } from './metric-evidence.js';
@@ -77,6 +80,7 @@ export const createProposerAgent: OperationDefinition<
         ),
         evidenceContext,
         config.subagents ?? [],
+        candidateEditDelivery(context, parent, input.editConstraints),
       );
       const candidates: Extract<
         ProposerOutput,

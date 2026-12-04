@@ -2,6 +2,7 @@ import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import {
   parseFileTree,
+  OperationRejectedError,
   type Binding,
   type FileTreeFile,
   type JsonObject,
@@ -241,11 +242,13 @@ function checkMembers(
     for (const member of root.members) {
       const path = memberPath(root, member);
       if (member.kind === 'file' && !files.has(path))
-        throw new Error(
+        throw new OperationRejectedError(
           'Reflection delete denied: required file member ' + path,
         );
       if (member.kind === 'directory' && files.has(path))
-        throw new Error('Reflection replaced directory member ' + path);
+        throw new OperationRejectedError(
+          'Reflection replaced directory member ' + path,
+        );
     }
 }
 function changedOwners(
@@ -264,13 +267,26 @@ function changedOwners(
         path === root.artifactPath ||
         (root.kind === 'directory' && path.startsWith(root.artifactPath + '/')),
     );
-    if (!root) throw new Error('Reflection edit outside authorized resource');
-    if (!after) throw new Error('Reflection delete denied');
+    if (!root)
+      throw new OperationRejectedError(
+        'Reflection edit outside authorized resource: ' + path,
+      );
+    if (!after)
+      throw new OperationRejectedError('Reflection delete denied: ' + path);
     if ((after.mode & 0o111) !== 0 || (before && after.mode !== before.mode))
-      throw new Error('Reflection resource mode change denied');
-    new TextDecoder('utf-8', { fatal: true }).decode(
-      Buffer.from(after.base64, 'base64'),
-    );
+      throw new OperationRejectedError(
+        'Reflection resource mode change denied: ' + path,
+      );
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(
+        Buffer.from(after.base64, 'base64'),
+      );
+    } catch (cause) {
+      throw new OperationRejectedError(
+        'Invalid UTF-8 Reflection resource: ' + path,
+        { cause },
+      );
+    }
     for (const member of root.members)
       if (covers(root, member, path)) changed.add(member.binding);
   }
@@ -416,7 +432,20 @@ async function reviseResources(
       evidenceViewRef: collected.ref,
     });
   assertScope();
-  const result = object(await cycle.invoke(input));
+  const artifacts = options.context.artifacts;
+  const oldFiles = parseFiles(await artifacts.readJson(before));
+  async function owners(artifactRef: string): Promise<string[]> {
+    return changedOwners(
+      roots,
+      oldFiles,
+      parseFiles(await artifacts.readJson(artifactRef)),
+    );
+  }
+  const result = object(
+    await cycle.invoke(input, async (artifactRef) => {
+      await owners(artifactRef);
+    }),
+  );
   assertScope();
   const reason =
     typeof result.reason === 'string' ? result.reason : 'no resource changes';
@@ -428,12 +457,7 @@ async function reviseResources(
   if (canonical(proposal.parentRevisionRefs) !== canonical(parents))
     throw new Error('Reflection parent revisions differ');
   const after = string(proposal.resourceRef);
-  const artifacts = options.context.artifacts;
-  const changedBindings = changedOwners(
-    roots,
-    parseFiles(await artifacts.readJson(before)),
-    parseFiles(await artifacts.readJson(after)),
-  );
+  const changedBindings = await owners(after);
   if (!changedBindings.length) return finish('no-change', { parents, reason });
   const revision =
     'revision-' + digest({ parentRef, after, evolutionId: identity });

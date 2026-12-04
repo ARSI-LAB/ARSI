@@ -1,6 +1,7 @@
 import { persistFact } from '../storage/persistence-error.js';
 import {
   parseFileTree,
+  OperationRejectedError,
   type ArtifactStore,
   type FactStore,
   type FileTreeFile,
@@ -37,21 +38,28 @@ export function memoryFiles(raw: unknown): FileTreeFile[] {
         .split('/')
         .some((part) => excludedArtifactEntries.includes(part))
     )
-      throw new Error('Unsupported Memory snapshot entry: ' + file.path);
+      throw new OperationRejectedError(
+        'Unsupported Memory snapshot entry: ' + file.path,
+      );
     if (file.mode & 0o111)
-      throw new Error('Executable Memory file: ' + file.path);
+      throw new OperationRejectedError('Executable Memory file: ' + file.path);
     const content = Buffer.from(file.base64, 'base64');
     if (content.includes(0))
-      throw new Error('Binary Memory resource: ' + file.path);
+      throw new OperationRejectedError('Binary Memory resource: ' + file.path);
     try {
       new TextDecoder('utf-8', { fatal: true }).decode(content);
     } catch (cause) {
-      throw new Error('Invalid UTF-8 Memory resource: ' + file.path, { cause });
+      throw new OperationRejectedError(
+        'Invalid UTF-8 Memory resource: ' + file.path,
+        { cause },
+      );
     }
     const parts = file.path.split('/');
     for (let count = 1; count < parts.length; count++)
       if (paths.has(parts.slice(0, count).join('/')))
-        throw new Error('Memory file is also a directory: ' + file.path);
+        throw new OperationRejectedError(
+          'Memory file is also a directory: ' + file.path,
+        );
   }
   return tree.files;
 }
@@ -162,7 +170,30 @@ export async function remember(
         parentArtifactRef: parent?.artifactRef ?? null,
       };
       await cycle.save('prepared', { ...parents, input });
-      const result = object(await cycle.invoke(input));
+      const before = parent
+        ? memoryFiles(await context.artifacts.readJson(parent.artifactRef))
+        : [];
+      const previous = new Map(before.map((file) => [file.path, file]));
+      async function hasChanges(artifactRef: string): Promise<boolean> {
+        const raw = await context.artifacts.readJson(artifactRef);
+        const after = memoryFiles(raw);
+        for (const file of after) {
+          const original = previous.get(file.path);
+          if (original && original.mode !== file.mode)
+            throw new OperationRejectedError(
+              'Memory resource mode change denied: ' + file.path,
+            );
+        }
+        return (
+          before.length !== after.length ||
+          after.some((file) => previous.get(file.path)?.base64 !== file.base64)
+        );
+      }
+      const result = object(
+        await cycle.invoke(input, async (artifactRef) => {
+          await hasChanges(artifactRef);
+        }),
+      );
       const reason = result.reason;
       if (typeof reason !== 'string')
         throw new Error('Memory proposal reason must be a string');
@@ -173,23 +204,7 @@ export async function remember(
       const artifactRef = string(result.resourceRef),
         changeRef = string(result.changeRef);
       await context.artifacts.readJson(changeRef);
-      const before = parent
-        ? memoryFiles(await context.artifacts.readJson(parent.artifactRef))
-        : [];
-      const after = memoryFiles(await context.artifacts.readJson(artifactRef));
-      const previous = new Map(before.map((file) => [file.path, file]));
-      if (
-        after.some(
-          (file) =>
-            previous.has(file.path) &&
-            previous.get(file.path)!.mode !== file.mode,
-        )
-      )
-        throw new Error('Memory resource mode change denied');
-      if (
-        before.length === after.length &&
-        after.every((file) => previous.get(file.path)?.base64 === file.base64)
-      )
+      if (!(await hasChanges(artifactRef)))
         return cycle.finish('no-change', { reason, ...parents });
       const ref =
         'memory-' +

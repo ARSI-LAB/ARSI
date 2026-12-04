@@ -1,6 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, readdir, readFile, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  rm,
+  readdir,
+  readFile,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext, type Candidate } from '../../src/contracts/index.js';
@@ -11,11 +18,12 @@ import {
 } from '../../src/runtime/storage/index.js';
 import { createFileApplication } from '../../src/plugins/shared/file-application/files.js';
 import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
-import { object } from '../../src/shared/json.js';
+import { managedAgentOperation } from '../../src/runtime/services/agent-execution/task.js';
+import { object, string, strings } from '../../src/shared/json.js';
 import { resourceFiles } from '../../src/plugins/shared/agent-editing/index.js';
 
 async function fixture(
-  edit: (cwd: string, slots: string[]) => Promise<string>,
+  edit: (cwd: string, slots: string[], message: string) => Promise<string>,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'rsi-proposer-recovery-'));
   const artifacts = new FileArtifacts(join(root, 'artifacts'));
@@ -54,7 +62,22 @@ async function fixture(
   };
   const controller = new AbortController();
   let requests = 0;
-  const context = new RuntimeContext().extend({
+  const managed = managedAgentOperation({
+    async execute(raw) {
+      const input = object(raw);
+      requests++;
+      assert.equal(input.tools, undefined);
+      return {
+        text: await edit(
+          string(input.cwd),
+          strings(input.capture),
+          string(input.message),
+        ),
+      };
+    },
+    async dispose() {},
+  });
+  const context: RuntimeContext = new RuntimeContext().extend({
     experimentId: 'exp',
     callId: 'call',
     bindingId: 'composer',
@@ -79,18 +102,17 @@ async function fixture(
     },
     applicationMetadata: async () => ({ target }),
     readEvidence: async () => ({}),
-    invokeAgent: async (_binding, input) => {
-      requests++;
-      assert.equal(input.tools, undefined);
-      assert.ok(input.capture);
-      const text = await edit(input.cwd, input.capture);
-      const items = await Promise.all(
-        input.capture.map(async (path, index) => ({
-          artifactRef: await artifacts.capture(join(input.cwd, path)),
-          reason: index === 0 ? text : '',
-        })),
+    invokeAgent: async (_binding, input, options) => {
+      const result = object(
+        await managed.execute(
+          input,
+          context.extend({ agentDelivery: options }),
+        ),
       );
-      return { text, snapshotRef: await artifacts.putJson({ text, items }) };
+      return {
+        text: string(result.text),
+        snapshotRef: string(result.snapshotRef),
+      };
     },
   });
   const unused = async (): Promise<never> => {
@@ -112,6 +134,19 @@ async function fixture(
   );
   const execution = context.extend({
     application: async (input) => {
+      if (input.action === 'validate-edit') {
+        return application.execute(
+          {
+            action: 'validate-edit',
+            parentCandidateRef: string(input.parentCandidateRef),
+            artifactRef: string(input.artifactRef),
+            ...(input.editConstraints
+              ? { editConstraints: object(input.editConstraints) }
+              : {}),
+          },
+          context,
+        );
+      }
       assert.equal(input.action, 'commit');
       return application.execute(
         {
@@ -151,6 +186,7 @@ async function fixture(
         execution,
       ),
     close: async () => {
+      await managed.dispose();
       await proposer.dispose();
       await application.dispose();
       await rm(root, { recursive: true, force: true });
@@ -195,12 +231,14 @@ test('a ranked batch keeps valid edits in order when one candidate is rejected',
     await writeFile(join(cwd, slots[0]!, 'skill.md'), 'First valid candidate');
     await writeFile(join(cwd, slots[1]!, 'notes.md'), 'Unauthorized');
     await writeFile(join(cwd, slots[2]!, 'skill.md'), 'Third valid candidate');
+    await mkdir(join(cwd, 'notes'), { recursive: true });
+    await writeFile(join(cwd, 'notes/01.md'), 'Prefer the first candidate.');
     return 'Prefer the first candidate.';
   });
   t.after(f.close);
   const result = await f.execute(3);
   assert.equal(result.status, 'batch');
-  assert.equal(f.requests(), 1);
+  assert.equal(f.requests(), 4);
   assert.equal(f.candidateCount(), 3);
   assert.deepEqual(
     result.candidates.map((entry) => entry.rationale),
@@ -228,4 +266,41 @@ test('a rejected edit and unchanged siblings fail with the original slot number'
   t.after(f.close);
   await assert.rejects(f.execute(2), /Candidate 02: protected path: notes\.md/);
   assert.equal(f.candidateCount(), 1);
+});
+
+test('a corrected file delivery publishes each accepted candidate exactly once', async (t) => {
+  let rounds = 0;
+  const f = await fixture(async (cwd, slots, message) => {
+    rounds++;
+    assert.equal(f.candidateCount(), 1);
+    const [first, second] = slots;
+    if (rounds === 1) {
+      await writeFile(join(cwd, first!, 'skill.md'), 'Accepted first version');
+      await writeFile(join(cwd, second!, 'notes.md'), 'Unauthorized');
+    } else {
+      assert.match(message, /candidates\/02/);
+      assert.match(message, /protected path: notes\.md/);
+      await writeFile(join(cwd, first!, 'skill.md'), 'Unexpected later edit');
+      await writeFile(
+        join(cwd, second!, 'skill.md'),
+        'Corrected second version',
+      );
+    }
+    return 'Improve the candidates.';
+  });
+  t.after(f.close);
+  const result = await f.execute(2);
+  assert.equal(result.status, 'batch');
+  assert.equal(rounds, 2);
+  assert.equal(f.candidateCount(), 3);
+  const skills = await Promise.all(
+    result.candidates.map(async ({ candidateRef }) => {
+      const { artifactRef } = await f.execution.readCandidate(candidateRef);
+      return (await resourceFiles(artifactRef, f.execution))['skill.md'];
+    }),
+  );
+  assert.deepEqual(skills, [
+    'Accepted first version',
+    'Corrected second version',
+  ]);
 });

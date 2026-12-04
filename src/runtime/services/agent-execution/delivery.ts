@@ -24,9 +24,12 @@ import { agentDeliveryKey } from './delivery-key.js';
 import {
   captureAgentDirectory,
   captureEditSnapshot,
+  parseEditSnapshotItems,
   prepareAgentDeliveryDirectory,
   prepareEditAttempt,
   readEditSnapshot,
+  restoreAcceptedEdits,
+  type EditSnapshotItem,
 } from './edit-snapshot.js';
 
 const maxSupplements = 3;
@@ -36,6 +39,7 @@ type Checkpoint = {
   directories: string[];
   accepted: AgentToolCall[];
   missing: string;
+  files?: EditSnapshotItem[];
   session?: { id: string; workspace: string };
 };
 
@@ -64,6 +68,9 @@ function readCheckpoint(value: unknown): Checkpoint {
       return { name: string(call.name), input: object(call.input) };
     }),
     missing: string(checkpoint.missing),
+    ...(checkpoint.files === undefined
+      ? {}
+      : { files: parseEditSnapshotItems(checkpoint.files) }),
     ...(session
       ? {
           session: {
@@ -88,6 +95,8 @@ export async function deliverAgentTask(
       ? context.callId
       : string(configuredKey, 'Agent delivery journal key');
   const { cwd, capture = [], sessionId: requestedSession, ...task } = request;
+  const validateFiles =
+    capture.length > 0 && agentDelivery?.validateFile !== undefined;
   if (requestedSession !== undefined)
     throw new Error('Agent sessions can only be resumed by the Runtime');
   if (
@@ -169,6 +178,8 @@ export async function deliverAgentTask(
       checkpoint = readCheckpoint(saved.checkpoint);
       if (checkpoint.directories.some((path) => !capture.includes(path)))
         throw new Error('Unauthorized Agent capture directory in checkpoint');
+      if (checkpoint.files && checkpoint.files.length !== capture.length)
+        throw new Error('Invalid Agent file checkpoint');
     }
     if (round > 0 && !checkpoint)
       throw new Error('Missing Agent delivery checkpoint');
@@ -191,31 +202,50 @@ export async function deliverAgentTask(
   let sessionId: string | undefined;
   let preserveWorkspace = false;
   try {
-    if (checkpoint?.session) {
-      directory = await prepareEditAttempt(
-        checkpoint.workspaceRef,
-        checkpoint.directories,
-        context,
-        agentSessionDirectory,
-        checkpoint.session.workspace,
-      );
-      if (directory) sessionId = checkpoint.session.id;
-      else delete checkpoint.session;
-    }
     while (round <= maxSupplements) {
       signal.throwIfAborted();
-      if (!directory || !sessionId) {
-        if (directory) await rm(directory, { recursive: true, force: true });
-        directory = await prepareEditAttempt(
-          checkpoint?.workspaceRef ?? inputProjectRef,
-          checkpoint?.directories ?? capture,
-          context,
-          agentSessionDirectory,
-        );
+      if (!directory || !sessionId || checkpoint?.files) {
+        const session = checkpoint?.session;
+        const projectRef = checkpoint?.workspaceRef ?? inputProjectRef;
+        const paths = checkpoint?.directories ?? capture;
+        if (directory && !session)
+          await rm(directory, { recursive: true, force: true });
+        directory = session
+          ? await prepareEditAttempt(
+              projectRef,
+              paths,
+              context,
+              agentSessionDirectory,
+              session.workspace,
+            )
+          : undefined;
+        if (!directory) {
+          if (checkpoint) delete checkpoint.session;
+          directory = await prepareEditAttempt(
+            projectRef,
+            paths,
+            context,
+            agentSessionDirectory,
+          );
+        }
+        sessionId = checkpoint?.session?.id;
+        if (checkpoint?.files)
+          await restoreAcceptedEdits(
+            context,
+            directory,
+            capture,
+            checkpoint.files,
+          );
       }
       let message = task.message;
       if (checkpoint) {
-        const supplement = `Delivery supplement ${round} of ${maxSupplements}. ${checkpoint.missing}`;
+        const fixed = checkpoint.files?.flatMap((item, index) =>
+          'artifactRef' in item ? [capture[index]!] : [],
+        );
+        const workspaceInstructions = fixed
+          ? `\n\nThe working copy was restored from the original task files. Rejected paths need a fresh repair. Accepted paths and notes are fixed${fixed.length ? ` (${fixed.join(', ')})` : ''}. Leave accepted paths untouched.`
+          : '';
+        const supplement = `Delivery supplement ${round} of ${maxSupplements}. ${checkpoint.missing}${workspaceInstructions}`;
         message = sessionId
           ? supplement
           : `${task.message}\n\nContinue from the verified workspace checkpoint. Accepted tool calls: ${JSON.stringify(checkpoint.accepted)}.\n\n${supplement}`;
@@ -308,7 +338,7 @@ export async function deliverAgentTask(
         sessionId = undefined;
         continue;
       }
-      let snapshot: JsonObject | undefined;
+      let snapshot: Awaited<ReturnType<typeof captureEditSnapshot>> | undefined;
       let missing: string | undefined;
       let nextCheckpoint: Checkpoint | undefined;
       try {
@@ -316,18 +346,39 @@ export async function deliverAgentTask(
           structuredClone(accepted),
           result.text,
         );
+        if (validateFiles || checkpoint?.files) {
+          snapshot = await captureEditSnapshot(
+            scope,
+            directory,
+            capture,
+            result.text,
+            inputProjectRef,
+            checkpoint?.files,
+          );
+          const rejected = snapshot.items.flatMap((item, index) =>
+            'error' in item ? [`${capture[index]}: ${item.error}`] : [],
+          );
+          if (rejected.length && round < maxSupplements)
+            missing = [missing, ...rejected].filter(Boolean).join('\n');
+        }
         if (missing !== undefined) {
           const resumed =
             typeof result.sessionId === 'string' && result.sessionId;
           nextCheckpoint = {
-            ...(await captureAgentDirectory(scope, directory, capture)),
+            ...(snapshot
+              ? {
+                  workspaceRef: inputProjectRef,
+                  directories: capture,
+                  files: snapshot.items,
+                }
+              : await captureAgentDirectory(scope, directory, capture)),
             accepted,
             missing: missing || 'Required delivery is missing.',
             ...(resumed
               ? { session: { id: resumed, workspace: basename(directory) } }
               : {}),
           };
-        } else if (capture.length) {
+        } else if (capture.length && !snapshot) {
           snapshot = await captureEditSnapshot(
             scope,
             directory,
@@ -348,15 +399,23 @@ export async function deliverAgentTask(
           text: result.text,
           ...(tools.size ? { toolCalls: accepted } : {}),
         };
+        const manifest = snapshot && {
+          ...snapshot,
+          items: snapshot.items.map((item) =>
+            'artifactRef' in item
+              ? { artifactRef: item.artifactRef, reason: item.reason }
+              : item,
+          ),
+        };
         // Record the complete delivery before publishing its content-addressed manifest.
         await save({
           phase: 'sealed',
           result: output,
-          ...(snapshot ? { snapshot } : {}),
+          ...(manifest ? { snapshot: manifest } : {}),
         });
         checkpoint = undefined;
-        const snapshotRef = snapshot
-          ? await context.artifacts.putJson(snapshot)
+        const snapshotRef = manifest
+          ? await context.artifacts.putJson(manifest)
           : undefined;
         signal.throwIfAborted();
         return snapshotRef ? { ...output, snapshotRef } : output;

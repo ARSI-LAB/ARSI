@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -10,8 +17,12 @@ import {
   type JsonObject,
   type Operation,
 } from '../../src/contracts/index.js';
-import { AgentSessionUnavailableError } from '../../src/contracts/runtime/errors.js';
+import {
+  AgentSessionUnavailableError,
+  OperationRejectedError,
+} from '../../src/contracts/runtime/errors.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+import { shouldRetainAgentSession } from '../../src/plugins/shared/native-agent/session.js';
 import { deliverAgentTask } from '../../src/runtime/services/agent-execution/delivery.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { object, string } from '../../src/shared/json.js';
@@ -424,3 +435,232 @@ test('a confirmed snapshot failure permits a clean resume', async (t) => {
   ]);
   assert.equal(runs, 2);
 });
+
+test('file supplements restore accepted content and notes while repairing rejected paths', async (t) => {
+  const fixture = await agentFixture(t);
+  const request: AgentInput = {
+    cwd: fixture.directory,
+    message: 'Deliver all candidates.',
+    capture: ['candidate', 'backup', 'damaged'],
+  };
+  const validated: string[] = [];
+  const scope = fixture.context.extend({
+    agentDelivery: {
+      async validateFile(path: string, artifactRef: string) {
+        validated.push(path);
+        const tree = parseFileTree(
+          await fixture.context.artifacts.readJson(artifactRef),
+        );
+        if (
+          path === 'backup' &&
+          tree.files[0]?.base64 !== Buffer.from('valid').toString('base64')
+        )
+          throw new OperationRejectedError('Expected valid content');
+      },
+    },
+  });
+  const outside = join(fixture.context.directory, 'private.txt');
+  await writeFile(outside, 'private');
+  let runs = 0;
+  let originalCwd = '';
+  const operation: Operation = {
+    async execute(input, context): Promise<JsonObject> {
+      const task = object(input);
+      const cwd = string(task.cwd);
+      runs++;
+      if (runs === 1) {
+        originalCwd = cwd;
+        await mkdir(join(cwd, 'notes'));
+        await writeFile(
+          join(cwd, 'notes', '01.md'),
+          'Accepted unchanged candidate.',
+        );
+        await writeFile(join(cwd, 'backup', 'result.txt'), 'invalid');
+        if (process.platform === 'win32')
+          await rm(join(cwd, 'damaged'), { recursive: true });
+        else await symlink(outside, join(cwd, 'damaged', 'external.txt'));
+        return {
+          text: 'First round.',
+          ...(shouldRetainAgentSession(request, context)
+            ? { sessionId: 'file-session' }
+            : {}),
+        };
+      }
+      assert.equal(task.sessionId, 'file-session');
+      assert.equal(cwd, originalCwd);
+      assert.match(string(task.message), /backup.*Expected valid content/);
+      assert.match(
+        string(task.message),
+        /damaged.*(Symbolic link rejected|Missing candidate directory)/,
+      );
+      await assert.rejects(readFile(join(cwd, 'damaged', 'external.txt')), {
+        code: 'ENOENT',
+      });
+      assert.equal(
+        await readFile(join(cwd, 'candidate', 'input.txt'), 'utf8'),
+        'original',
+      );
+      assert.equal(
+        await readFile(join(cwd, 'notes', '01.md'), 'utf8'),
+        'Accepted unchanged candidate.',
+      );
+      await writeFile(
+        join(cwd, 'candidate', 'input.txt'),
+        'try to overwrite accepted',
+      );
+      await mkdir(join(cwd, 'notes'), { recursive: true });
+      await writeFile(join(cwd, 'notes', '01.md'), 'try to overwrite note');
+      await writeFile(join(cwd, 'backup', 'result.txt'), 'valid');
+      await writeFile(join(cwd, 'damaged', 'result.txt'), 'repaired');
+      return { text: 'Done.' };
+    },
+    async dispose() {},
+  };
+  const write = fixture.context.facts.write.bind(fixture.context.facts);
+  let interrupt = true;
+  fixture.context.facts.write = async (kind, id, value) => {
+    if (
+      interrupt &&
+      kind === 'agent-delivery' &&
+      value.phase === 'running' &&
+      value.round === 1
+    ) {
+      interrupt = false;
+      throw new Error('Interrupted before file supplement');
+    }
+    return write(kind, id, value);
+  };
+  await assert.rejects(
+    fixture.execute(operation, request, scope),
+    /Interrupted before file supplement/,
+  );
+  const result = await fixture.execute(
+    operation,
+    request,
+    scope.extend({ directory: join(scope.directory, 'resume') }),
+  );
+  assert.equal(runs, 2);
+  assert.deepEqual(validated, ['candidate', 'backup', 'backup', 'damaged']);
+  const manifest = object(
+    await fixture.context.artifacts.readJson(string(result.snapshotRef)),
+  );
+  assert.ok(Array.isArray(manifest.items));
+  const original = object(manifest.items[0]);
+  assert.equal(original.reason, 'Accepted unchanged candidate.');
+  const tree = parseFileTree(
+    await fixture.context.artifacts.readJson(string(original.artifactRef)),
+  );
+  assert.equal(
+    Buffer.from(tree.files[0]!.base64, 'base64').toString(),
+    'original',
+  );
+  const repaired = parseFileTree(
+    await fixture.context.artifacts.readJson(
+      string(object(manifest.items[2]).artifactRef),
+    ),
+  );
+  assert.deepEqual(
+    repaired.files.map(({ path }) => path),
+    ['result.txt'],
+  );
+  assert.equal(await readFile(outside, 'utf8'), 'private');
+});
+
+for (const toolRequired of [false, true]) {
+  test(`exhausted file repair ${toolRequired ? 'still rejects a missing tool' : 'seals successful and rejected slots'}`, async (t) => {
+    const fixture = await agentFixture(t);
+    const request: AgentInput = {
+      cwd: fixture.directory,
+      message: 'Deliver candidates.',
+      capture: ['candidate', 'missing'],
+      ...(toolRequired ? { tools: [deliveryTool] } : {}),
+    };
+    const scope = fixture.context.extend({
+      agentDelivery: {
+        validateFile() {},
+        ...(toolRequired
+          ? { missingDelivery: () => 'Submit required result.' }
+          : {}),
+      },
+    });
+    let runs = 0;
+    const operation: Operation = {
+      async execute(input) {
+        runs++;
+        const task = object(input);
+        if (runs > 1)
+          assert.match(
+            string(task.message),
+            /missing.*Missing candidate directory/,
+          );
+        await rm(join(string(task.cwd), 'missing'), { recursive: true });
+        return { text: 'Status only.' };
+      },
+      async dispose() {},
+    };
+    const result = fixture.execute(operation, request, scope);
+    if (toolRequired) await assert.rejects(result, /Submit required result/);
+    else {
+      const delivery = await result;
+      const manifest = object(
+        await fixture.context.artifacts.readJson(string(delivery.snapshotRef)),
+      );
+      assert.ok(Array.isArray(manifest.items));
+      assert.equal(typeof object(manifest.items[0]).artifactRef, 'string');
+      assert.match(
+        string(object(manifest.items[1]).error),
+        /Missing candidate directory: missing/,
+      );
+      assert.deepEqual(
+        await fixture.execute(operation, request, scope),
+        delivery,
+      );
+    }
+    assert.equal(runs, 4);
+  });
+}
+
+for (const cancellation of [false, true]) {
+  test(`file validation ${cancellation ? 'cancellation' : 'infrastructure failure'} does not trigger a supplement`, async (t) => {
+    const fixture = await agentFixture(t);
+    const request: AgentInput = {
+      cwd: fixture.directory,
+      message: 'Deliver a candidate.',
+      capture: ['candidate'],
+    };
+    const controller = new AbortController();
+    const error = new Error('Validation storage unavailable');
+    const scope = fixture.context.extend({
+      signal: controller.signal,
+      agentDelivery: {
+        validateFile(_path: string, _ref: string, signal: AbortSignal) {
+          assert.equal(signal, controller.signal);
+          if (cancellation) {
+            controller.abort(error);
+            throw new OperationRejectedError('The file is invalid');
+          }
+          throw error;
+        },
+      },
+    });
+    let runs = 0;
+    await assert.rejects(
+      fixture.execute(
+        {
+          async execute() {
+            runs++;
+            return { text: 'Done.' };
+          },
+          async dispose() {},
+        },
+        request,
+        scope,
+      ),
+      error,
+    );
+    assert.equal(runs, 1);
+    const journal = await fixture.context.facts.read('agent-delivery', 'agent');
+    assert.equal(journal.phase, 'settled');
+    assert.equal(journal.result, undefined);
+  });
+}

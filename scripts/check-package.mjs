@@ -623,7 +623,8 @@ export function register(registry){
   async create(_config,factoryCtx){
    factoryCtx.event.on('rsi/experiment-started',event=>lifecycle.push(['started',event.recipeId]));
    factoryCtx.event.on('rsi/experiment-finished',event=>{lifecycle.push(['finished',event.recipeId]);});
-   return {async execute(_input,ctx){
+   return {async execute(input,ctx){
+    if(input.action!=='initialize')throw Error('The consumer fixture only initializes a baseline');
     const artifact=await ctx.artifacts.putJson({kind:'file-tree',files:[]});
     return {action:'initialize',target:{},capabilities:[],initialCandidateRef:await ctx.recordCandidate(artifact,null)};
    },async dispose(){}};

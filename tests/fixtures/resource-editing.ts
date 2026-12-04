@@ -12,14 +12,19 @@ import { object, string } from '../../src/shared/json.js';
 export async function runResourceEditor(
   context: RuntimeContext,
   request: AgentInput,
-  edit: (cwd: string) => Promise<string>,
+  edit: (cwd: string, message: string) => Promise<string>,
 ): Promise<AgentOutput> {
   assert.deepEqual(request.capture, ['candidate']);
   assert.equal(request.tools, undefined);
   const directory = await mkdtemp(join(context.directory, 'fixture-editor-'));
   const operation = managedAgentOperation({
     async execute(input) {
-      return { text: await edit(string(object(input).cwd)) };
+      return {
+        text: await edit(
+          string(object(input).cwd),
+          string(object(input).message),
+        ),
+      };
     },
     async dispose() {},
   });

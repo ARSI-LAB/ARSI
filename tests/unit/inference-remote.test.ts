@@ -1,5 +1,8 @@
 import test from 'node:test';
-import { RuntimeContext } from '../../src/contracts/index.js';
+import {
+  OperationRejectedError,
+  RuntimeContext,
+} from '../../src/contracts/index.js';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -1025,6 +1028,17 @@ test('remote Application rejects malformed tuning content as a candidate error',
     );
     try {
       await writeFile(join(edit.directory, 'tuning.json'), '{invalid');
+      await assert.rejects(
+        app.execute(
+          {
+            action: 'validate-edit',
+            parentCandidateRef: parent.ref,
+            artifactRef: await services.artifacts.capture(edit.directory),
+          },
+          context,
+        ),
+        OperationRejectedError,
+      );
       await assert.rejects(
         app.execute(
           {

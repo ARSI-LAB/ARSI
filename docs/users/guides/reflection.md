@@ -131,6 +131,8 @@ To let Reflection revise a custom plugin's resources:
 
 Built-in `reflection.agent` edits the authorized resource copies under `candidate/`. The Agent can explain its decision in plain text. RSI saves the edited files and verifies resource ownership and the revised binding configuration before activation.
 
+The built-in Reflection Agent checks each proposed resource tree against its selected targets before sealing its delivery. It can correct unauthorized changes, deletions, mode changes, and invalid UTF-8 within the same call budget.
+
 | Status | Meaning |
 | --- | --- |
 | `activated` | Validated edits were saved as a joint revision, materialized under `.rsi/experiments/<experiment-id>/revisions/<revision-id>/resources/`, and activated for all affected bindings (`changedBindings`). |

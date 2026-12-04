@@ -236,7 +236,9 @@ Update custom Proposer prompts to direct file edits to these workspace copies an
 
 Agents can reply in free text. Proposer, Memory and Reflection collect changes from authorized directories. A single call can edit multiple candidate copies. The selector records a choice through its tool. Operator diagnosis and summary tools register reports and individual insights. A rejected tool argument gets immediate feedback within the current round.
 
-When a completed round is missing a required business action, Runtime reports what is missing and allows up to three additional rounds under the existing budget. It prefers the original session. If that session is confirmed unavailable, it can continue from the last settled workspace and accepted tool calls. An unknown execution outcome prevents a concurrent restart. Exhaustion fails the delivery. Unchanged files and a complete summary with zero insights are valid results.
+A rejected file tree or a missing business action gets up to three supplemental rounds in the same Agent call, sharing its budget and deadline. Feedback identifies the rejected directory and the reason. The next round starts from the original task files with accepted candidate copies and their reasons restored. Runtime prefers the original session and can continue from the settled checkpoint if that session is confirmed unavailable. An unknown outcome stops automatic restart.
+
+After the third supplement, a batch Proposer can still publish its valid changes in order. A rejected slot with no valid changes elsewhere fails the proposal. Missing required tool submissions fail the delivery. An unchanged workspace and a complete summary with zero insights are valid results.
 
 Successful receipts retain immutable snapshots and tool results for replay.
 

@@ -981,12 +981,16 @@ export class Manager {
             ? prior.callId
             : callIdentity(id, binding, path, input);
         },
-        invoke: (binding, input, path, scope) =>
+        invoke: (binding, input, path, scope, validateResourceEdit) =>
           businessWait(
             calls.invoke(
               binding,
               input,
-              root.extend({ scope, signal: scope.signal }),
+              root.extend({
+                scope,
+                signal: scope.signal,
+                validateResourceEdit,
+              }),
               path,
             ),
             scope.signal,

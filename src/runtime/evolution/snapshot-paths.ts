@@ -1,6 +1,7 @@
 import { lstat } from 'node:fs/promises';
 import { realpathSync } from 'node:fs';
 import type { Stats } from 'node:fs';
+import { OperationRejectedError } from '../../contracts/index.js';
 import { findPackageJSON } from 'node:module';
 import {
   dirname,
@@ -50,7 +51,7 @@ export function validateSnapshotEntry(path: string, destination = true): void {
           (destination && protectedNames.has(part.toLowerCase())),
       )
   )
-    throw new Error(`Unsafe resource entry ${path}`);
+    throw new OperationRejectedError(`Unsafe resource entry ${path}`);
 }
 /** lstat every existing component so neither junctions nor symbolic links are followed. */
 export async function inspectPath(

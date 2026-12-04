@@ -49,7 +49,15 @@ test('Manager runs the Agent Policy with direct evaluation, bounded search, and 
           const config = object(JSON.parse(contents));
           if (context.experimentId === 'recover-batch') {
             recoveredVerifications.push(Number(config.max_num_seqs));
-            if (interruptSecondCommit && contents.startsWith('{ ')) {
+            if (
+              interruptSecondCommit &&
+              contents.startsWith('{ ') &&
+              (await context.facts.list('calls')).some(
+                (receipt) =>
+                  receipt.callId === context.callId &&
+                  object(receipt.input).action === 'commit',
+              )
+            ) {
               interruptSecondCommit = false;
               throw new Error('interrupted while verifying candidate 02');
             }
@@ -292,8 +300,11 @@ test('Manager runs the Agent Policy with direct evaluation, bounded search, and 
     const restored = object(resumed.output).trials;
     assert.ok(Array.isArray(restored));
     assert.equal(object(restored[0]).candidateRef, reusedCandidate);
-    // Baseline initialization and each acquisition also verify their snapshots.
-    assert.deepEqual(recoveredVerifications, [8, 8, 16, 8, 8, 12, 16, 8, 12]);
+    // Initialization, baseline acquisition, preflight, commits (including one retry), and candidate acquisitions.
+    assert.deepEqual(
+      recoveredVerifications,
+      [8, 8, 16, 8, 12, 16, 8, 8, 12, 16, 8, 12],
+    );
     assert.deepEqual(benchmarks.slice(-4), [8, 16, 8, 12]);
     assert.equal(modelCalls, 2);
 

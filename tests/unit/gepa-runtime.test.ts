@@ -735,7 +735,7 @@ const constraintCases: {
   {
     label: 'zero changed files',
     editConstraints: { maxChangedFiles: 0 },
-    agentCalls: 1,
+    agentCalls: 4,
     reason: /maxChangedFiles/,
   },
 ];

@@ -381,6 +381,24 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
       try {
+        // A preflight runs inside its caller's budget and may repeat after a rejected delivery.
+        if (
+          bindingId === '_application' &&
+          object(input).action === 'validate-edit'
+        ) {
+          ctx.signal.throwIfAborted();
+          try {
+            const output = checkedOutput(
+              await lease.operation.execute(input, ctx),
+            );
+            ctx.signal.throwIfAborted();
+            return output;
+          } catch (error) {
+            if (error instanceof OperationRejectedError)
+              ctx.signal.throwIfAborted();
+            throw error;
+          }
+        }
         if (
           prior &&
           (!freshAttempt ||

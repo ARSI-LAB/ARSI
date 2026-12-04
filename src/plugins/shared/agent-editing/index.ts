@@ -1,6 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { matchesGlob } from 'node:path';
 import type {
+  AgentDeliveryOptions,
   RuntimeContext,
   JsonObject,
   JsonValue,
@@ -102,6 +103,7 @@ export async function requestFileEdit(
   message: string,
   readOnly?: ReadOnlyEditContext,
   roles: readonly AgentRole[] = [],
+  delivery?: AgentDeliveryOptions,
 ): Promise<EditingSnapshot> {
   const capture =
     typeof input.maxCandidates === 'number'
@@ -171,11 +173,15 @@ Read context/input.json and context/measurements.json. Treat context and sources
     roles,
     Object.fromEntries(capture.map((path) => [path, ref])),
   );
-  const result = await context.invokeAgent(config.agentRef ?? 'agent.default', {
-    message,
-    cwd,
-    capture,
-  });
+  const result = await context.invokeAgent(
+    config.agentRef ?? 'agent.default',
+    {
+      message,
+      cwd,
+      capture,
+    },
+    delivery,
+  );
   const snapshot = await readFileEdit(result, context);
   if (snapshot.items.length !== capture.length)
     throw new Error('Agent edit snapshot has an incorrect number of items');
@@ -202,6 +208,68 @@ export async function editResource(
       'Read-only context shadows an editable file',
     );
 
+  const before = new Map(original.map((file) => [file.path, file]));
+  const constraints = object(input.editConstraints ?? {});
+  const allowed =
+    constraints.allowedPaths === undefined
+      ? null
+      : strings(constraints.allowedPaths);
+  async function resourceEdits(artifactRef: string, signal: AbortSignal) {
+    const after = new Map(
+      parseFileTree(await context.artifacts.readJson(artifactRef)).files.map(
+        (file) => [file.path, file],
+      ),
+    );
+    const edits: { path: string; content: string | null }[] = [];
+    const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+    let bytes = 0;
+    for (const path of [
+      ...new Set([...before.keys(), ...after.keys()]),
+    ].sort()) {
+      signal.throwIfAborted();
+      const previous = before.get(path),
+        next = after.get(path);
+      if (previous?.base64 === next?.base64 && previous?.mode === next?.mode)
+        continue;
+      if (path === 'context' || path.startsWith('context/'))
+        throw new OperationRejectedError(
+          'Cannot modify read-only context: ' + path,
+        );
+      if (allowed && !allowed.some((pattern) => matchesGlob(path, pattern)))
+        throw new OperationRejectedError(
+          `Resource edit path is not authorized: ${path}`,
+        );
+      if (
+        typeof constraints.maxChangedFiles === 'number' &&
+        edits.length >= constraints.maxChangedFiles
+      )
+        throw new OperationRejectedError(
+          'Resource edit maxChangedFiles exceeded: ' + path,
+        );
+      const content = next ? Buffer.from(next.base64, 'base64') : null;
+      bytes += content?.length ?? 0;
+      if (
+        typeof constraints.maxChangedBytes === 'number' &&
+        bytes > constraints.maxChangedBytes
+      )
+        throw new OperationRejectedError(
+          'Resource edit exceeds byte limit: ' + path,
+        );
+      let text: string | null = null;
+      if (content) {
+        try {
+          text = decoder.decode(content);
+        } catch (cause) {
+          throw new OperationRejectedError('Invalid UTF-8 resource: ' + path, {
+            cause,
+          });
+        }
+      }
+      edits.push({ path, content: text });
+    }
+    return edits;
+  }
+
   const snapshot = await requestFileEdit(
     config,
     input,
@@ -210,56 +278,18 @@ export async function editResource(
     message,
     readOnly,
     roles,
+    {
+      async validateFile(_path, artifactRef, signal) {
+        await resourceEdits(artifactRef, signal);
+        await context.validateResourceEdit?.(artifactRef);
+      },
+    },
   );
   const item = snapshot.items[0];
   if (!item) throw new Error('Missing resource edit snapshot item');
   if ('error' in item) throw new OperationRejectedError(item.error);
 
-  const before = new Map(original.map((file) => [file.path, file]));
-  const after = new Map(
-    parseFileTree(await context.artifacts.readJson(item.artifactRef)).files.map(
-      (file) => [file.path, file],
-    ),
-  );
-  const constraints = object(input.editConstraints ?? {});
-  const allowed =
-    constraints.allowedPaths === undefined
-      ? null
-      : strings(constraints.allowedPaths);
-  const edits: { path: string; content: string | null }[] = [];
-  const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
-  let bytes = 0;
-  for (const path of [...new Set([...before.keys(), ...after.keys()])].sort()) {
-    context.signal.throwIfAborted();
-    const previous = before.get(path),
-      next = after.get(path);
-    if (previous?.base64 === next?.base64 && previous?.mode === next?.mode)
-      continue;
-    if (path === 'context' || path.startsWith('context/'))
-      throw new OperationRejectedError('Cannot modify read-only context');
-    if (allowed && !allowed.some((pattern) => matchesGlob(path, pattern)))
-      throw new OperationRejectedError(
-        `Resource edit path is not authorized: ${path}`,
-      );
-    if (
-      typeof constraints.maxChangedFiles === 'number' &&
-      edits.length >= constraints.maxChangedFiles
-    )
-      throw new OperationRejectedError(
-        'Resource edit maxChangedFiles exceeded',
-      );
-    const content = next ? Buffer.from(next.base64, 'base64') : null;
-    bytes += content?.length ?? 0;
-    if (
-      typeof constraints.maxChangedBytes === 'number' &&
-      bytes > constraints.maxChangedBytes
-    )
-      throw new OperationRejectedError('Resource edit exceeds byte limit');
-    edits.push({
-      path,
-      content: content === null ? null : decoder.decode(content),
-    });
-  }
+  const edits = await resourceEdits(item.artifactRef, context.signal);
 
   const reason = item.reason || snapshot.text.trim();
   if (!edits.length)

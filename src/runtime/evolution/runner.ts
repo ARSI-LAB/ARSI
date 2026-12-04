@@ -44,6 +44,7 @@ export interface CycleOptions {
     input: JsonValue,
     key: string,
     scope: BudgetScope,
+    validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
   ): Promise<JsonValue>;
 }
 export async function optionalFact(
@@ -69,7 +70,10 @@ export interface EvolutionCycle {
     data?: JsonObject,
   ): Promise<RuntimeEvolutionResult>;
   evidence(): Promise<EvolutionEvidence>;
-  invoke(input: JsonObject): Promise<JsonValue>;
+  invoke(
+    input: JsonObject,
+    validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
+  ): Promise<JsonValue>;
 }
 interface EvolutionHandler {
   includes(record: JsonObject): Promise<boolean>;
@@ -238,13 +242,19 @@ export async function runEvolutionCycle(
         });
       return evidence;
     },
-    async invoke(input) {
+    async invoke(input, validateResourceEdit) {
       assertScope();
       const key = 'evolution/' + identity,
         binding = '_' + kind;
       if (options.callId)
         await save('prepared', { callId: options.callId(binding, input, key) });
-      const output = await options.invoke(binding, input, key, scope);
+      const output = await options.invoke(
+        binding,
+        input,
+        key,
+        scope,
+        validateResourceEdit,
+      );
       assertScope();
       return output;
     },

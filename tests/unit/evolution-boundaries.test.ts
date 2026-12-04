@@ -1,6 +1,6 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   defineContract,
@@ -15,13 +15,41 @@ import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
-test('unchanged Memory and Reflection workspaces preserve their active resources and the following Policy step runs', async (t) => {
+test('unchanged Memory and Reflection workspaces preserve their active resources and the following Policy step runs', (t) =>
+  runResourceEdits(t, false));
+test('Memory and Reflection return structural rejection reasons before sealing the Agent call', (t) =>
+  runResourceEdits(t, true));
+
+async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
+  const attempts = { memory: 0, reflection: 0 };
   const agent: OperationDefinition = {
     id: 'agent.invalid-learning',
     contract: agentContract,
     configSchema: {},
     create: async () => ({
-      async execute() {
+      async execute(raw) {
+        const input = object(raw);
+        const cwd = String(input.cwd);
+        const metadata = JSON.parse(
+          await readFile(join(cwd, 'context/input.json'), 'utf8'),
+        );
+        const path = metadata.editConstraints?.allowedPaths?.[0];
+        const role = path ? 'reflection' : 'memory';
+        attempts[role]++;
+        if (correctInvalid && attempts[role] === 1) {
+          if (path) await rm(join(cwd, 'candidate', path));
+          else
+            await writeFile(join(cwd, 'candidate/note.md'), Buffer.from([0]));
+          return { text: 'Submitted changes.' };
+        }
+        if (correctInvalid) {
+          assert.match(
+            String(input.message),
+            role === 'memory'
+              ? /Binary Memory resource: note\.md/
+              : /Reflection delete denied.*prompt/,
+          );
+        }
         return { text: 'No edits needed.' };
       },
       async dispose() {},
@@ -91,6 +119,12 @@ test('unchanged Memory and Reflection workspaces preserve their active resources
   const result = await f.run();
   assert.equal(result.status, 'succeeded');
   assert.deepEqual(result.output, { visited: 2 });
+  assert.deepEqual(
+    attempts,
+    correctInvalid
+      ? { memory: 2, reflection: 2 }
+      : { memory: 1, reflection: 1 },
+  );
   const runs = await f.manager.facts.list('evolution-runs');
   assert.deepEqual(runs.map((r) => r.kind).sort(), ['memory', 'reflection']);
   for (const r of runs) {
@@ -119,7 +153,7 @@ test('unchanged Memory and Reflection workspaces preserve their active resources
     await readFile(join(root, 'guidance.md'), 'utf8'),
     'Original guidance',
   );
-});
+}
 
 test('independent trigger counters survive a failure between Memory and Reflection on the same boundary', async (t) => {
   const order: string[] = [];

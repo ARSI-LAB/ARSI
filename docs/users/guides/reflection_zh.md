@@ -131,6 +131,8 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 内置 `reflection.agent` 直接编辑 `candidate/` 下获授权的资源副本，并可在最终回复中用自然语言解释修改理由。RSI 保存编辑后的文件，在激活前验证资源归属和修订后的绑定配置。
 
+内置 Reflection Agent 在交付前对照本次选中的目标校验资源文件。越权修改、删除、权限变更或非法 UTF-8 都会反馈给 Agent，可在同一次调用的预算内补交。
+
 | 状态 | 含义 |
 | --- | --- |
 | `activated` | 校验通过的修改已保存为联合修订、物化到 `.rsi/experiments/<experiment-id>/revisions/<revision-id>/resources/`，并为所有受影响的绑定（`changedBindings`）激活。 |

@@ -36,7 +36,6 @@ import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import {
   checkTarget,
   parseTarget,
-  scanTree,
 } from '../../src/plugins/shared/file-application/target.js';
 
 interface EvaluationCall {
@@ -98,6 +97,12 @@ const fakeApplication: OperationDefinition<
       })),
     };
     const target = parseTarget(rawTarget);
+    const readTree = async (ref: string) =>
+      Object.fromEntries(
+        parseFileTree(await services.artifacts.readJson(ref)).files.map(
+          ({ path, mode, base64 }) => [path, { mode, content: base64 }],
+        ),
+      );
     return {
       async execute(input, context) {
         if (input.action === 'initialize') {
@@ -122,42 +127,23 @@ const fakeApplication: OperationDefinition<
             capabilities: [],
           };
         }
-        if (input.action === 'commit') {
+        if (input.action === 'commit' || input.action === 'validate-edit') {
           const parent = await context.readCandidate(input.parentCandidateRef);
-          const workspace = await services.workspaces.read(input.editRef);
-          const after = await scanTree(workspace.directory);
-          const parentSpace = await services.workspaces.create(
-            parent.artifactRef,
+          const artifactRef =
+            input.action === 'validate-edit'
+              ? input.artifactRef
+              : await services.artifacts.capture(
+                  (await services.workspaces.read(input.editRef)).directory,
+                );
+          const changes = checkTarget(
+            await readTree(parent.artifactRef),
+            await readTree(artifactRef),
+            target,
+            input.editConstraints ?? {},
           );
-          let changed: boolean;
-          try {
-            changed =
-              checkTarget(
-                await scanTree(parentSpace.directory),
-                after,
-                target,
-                input.editConstraints ?? {},
-              ).length > 0;
-          } finally {
-            await services.workspaces.release(parentSpace.ref);
-          }
-          if (!changed)
-            return {
-              action: 'commit',
-              status: 'no-change',
-              candidateRef: parent.ref,
-              diffRef: null,
-            };
-          const tree = fileTree(
-            Object.fromEntries(
-              Object.entries(after).map(([path, file]) => [
-                path,
-                Buffer.from(file.content, 'base64').toString('utf8'),
-              ]),
-            ),
-          );
-          const artifactRef = await services.artifacts.putJson(tree);
-          if (artifactRef === parent.artifactRef)
+          if (input.action === 'validate-edit')
+            return { action: 'validate-edit' };
+          if (!changes.length)
             return {
               action: 'commit',
               status: 'no-change',

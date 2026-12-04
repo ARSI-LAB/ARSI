@@ -1,10 +1,30 @@
 import {
   OperationRejectedError,
+  type AgentDeliveryOptions,
   type ApplicationOutput,
+  type Candidate,
   type JsonObject,
   type RuntimeContext,
 } from '../../../contracts/index.js';
 import { digest } from '../../../shared/json.js';
+
+export function candidateEditDelivery(
+  context: RuntimeContext,
+  parent: Candidate,
+  editConstraints?: JsonObject,
+): AgentDeliveryOptions {
+  return {
+    async validateFile(_path, artifactRef, signal) {
+      if (artifactRef === parent.artifactRef) return;
+      await context.extend({ signal }).application({
+        action: 'validate-edit',
+        parentCandidateRef: parent.ref,
+        artifactRef,
+        ...(editConstraints && { editConstraints }),
+      });
+    },
+  };
+}
 
 export async function commitEdit(
   context: RuntimeContext,

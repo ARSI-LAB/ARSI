@@ -72,6 +72,8 @@ declare module './context.js' {
     readMeasurement(this: RuntimeContext, ref: string): Promise<JsonObject>;
     application(this: RuntimeContext, input: JsonObject): Promise<JsonObject>;
     applicationMetadata(this: RuntimeContext): Promise<JsonObject>;
+    /** During an evolution call, preflight a proposed resource tree before publishing it. */
+    readonly validateResourceEdit?: (artifactRef: string) => Promise<void>;
     /** Business validation scoped to an admitted Agent invocation. */
     readonly agentDelivery?: AgentDeliveryOptions;
     /** Available to the executing backend. Rejects invalid tool submissions immediately. */

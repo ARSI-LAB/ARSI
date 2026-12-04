@@ -205,3 +205,50 @@ test('the editor reads text resources and the current prompt for each request', 
     assert.ok(response.text.startsWith(instructions + '\n'));
   }
 });
+
+test('resource editors receive the path and validation error until their files are valid', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-resource-correction-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const prompt = join(root, 'prompt.md');
+  await writeFile(prompt, 'Edit notes.md');
+  let rounds = 0;
+  const context: RuntimeContext = new RuntimeContext().extend({
+    directory: root,
+    experimentId: 'resource-correction',
+    signal: new AbortController().signal,
+    artifacts: new FileArtifacts(join(root, 'artifacts')),
+    facts: new FileFacts(join(root, 'facts')),
+    readEvidence: async () => ({}),
+    invokeAgent: (_binding, request, options) =>
+      runResourceEditor(
+        context.extend({ agentDelivery: options }),
+        request,
+        async (cwd, message) => {
+          rounds++;
+          const candidate = join(cwd, 'candidate');
+          if (rounds === 1) {
+            await writeFile(join(candidate, 'private.md'), 'unauthorized');
+          } else if (rounds === 2) {
+            assert.match(message, /private\.md/);
+            await writeFile(join(candidate, 'notes.md'), Buffer.from([0xff]));
+          } else {
+            assert.match(message, /notes\.md/);
+            assert.match(message, /UTF-8/i);
+            await writeFile(join(candidate, 'notes.md'), 'corrected');
+          }
+          return 'Revise notes';
+        },
+      ),
+  });
+  const result = await editResource(
+    { prompt },
+    { goal: 'Improve', editConstraints: { allowedPaths: ['notes.md'] } },
+    null,
+    context,
+    'Revise notes',
+  );
+  assert.equal(rounds, 3);
+  assert.deepEqual(await resourceFiles(result.resourceRef, context), {
+    'notes.md': 'corrected',
+  });
+});

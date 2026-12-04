@@ -9,7 +9,10 @@ import {
 } from '../../contracts/index.js';
 import { literalPathPattern } from '../shared/file-application/target.js';
 import { readFileEdit } from '../shared/agent-editing/index.js';
-import { commitEdit } from '../shared/agent-editing/commit.js';
+import {
+  candidateEditDelivery,
+  commitEdit,
+} from '../shared/agent-editing/commit.js';
 import type { OperatorProposerConfig, AnalysisReceipt } from './schema.js';
 import {
   readOperatorCandidate,
@@ -258,6 +261,8 @@ export const createOperatorProposer: OperationDefinition<
           },
           context,
           config.modelRequestTimeoutMs,
+          undefined,
+          candidateEditDelivery(context, parent, editConstraints),
         );
         return await commitOperatorEdits(
           response,

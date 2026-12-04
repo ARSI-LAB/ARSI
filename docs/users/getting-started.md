@@ -85,7 +85,7 @@ To prepare your own Baseline, put the original Agent Bundle's manifest, entry co
 
 The Target defines the scope of changes allowed during optimization: which files or directories can change, which files can be created, modified, or deleted, and the limits on file size and total changes. The example below creates `my-experiment/target.yaml`:
 
-- The Application validates the rules when committing a candidate and rejects changes that violate them.
+- The Application checks the actual files before it records a candidate. A rejected edit leaves the parent candidate available for the next proposal.
 
 ```yaml
 schemaVersion: rsi.target/v1

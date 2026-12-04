@@ -342,6 +342,46 @@ The Agent’s final reply is available in `result.text`. For file delivery, decl
 
 For file delivery, pass `validateFile(path, artifactRef, signal)` in the same options. Check the captured directory without publishing changes. Throw `OperationRejectedError` with the path and reason when the Agent can correct the files. Propagate cancellation and infrastructure errors. An Application used for candidate edits must implement `validate-edit` with `parentCandidateRef`, `artifactRef`, and optional `editConstraints`. Apply the same checks as `commit`, then return `{ action: 'validate-edit' }`. Only `commit` publishes a candidate and diff. For a custom Memory or Reflection editor, call the evolution context’s `validateResourceEdit(artifactRef)` in the file validator to apply the Runtime’s resource checks during delivery.
 
+For example, `maxCandidates: 2` makes `requestFileEdit` copy the parent’s file tree into both `candidates/01` and `candidates/02`. If the second directory still fails validation after the supplements, the first directory’s accepted snapshot remains available at index 0. An unchanged copy has the parent’s artifact reference.
+
+```ts
+import { requestFileEdit, type RuntimeContext } from 'arsi';
+
+declare const context: RuntimeContext;
+declare const parentRef: string;
+declare const promptPath: string;
+
+const parent = await context.readCandidate(parentRef);
+const snapshot = await requestFileEdit(
+  { agentRef: 'agent', prompt: promptPath },
+  { parent: parentRef, maxCandidates: 2 },
+  parent.artifactRef,
+  context,
+  'Edit candidates/01 and candidates/02 with two improvements.',
+  undefined,
+  [],
+  {
+    async validateFile(_path, artifactRef, signal) {
+      if (artifactRef === parent.artifactRef) return;
+      await context.extend({ signal }).application({
+        action: 'validate-edit',
+        parentCandidateRef: parentRef,
+        artifactRef,
+      });
+    },
+  },
+);
+
+for (const [index, item] of snapshot.items.entries()) {
+  const slot = index + 1;
+  if ('error' in item) {
+    console.warn('Rejected candidate', slot, item.error);
+  } else if (item.artifactRef !== parent.artifactRef) {
+    console.log('Ready to commit', slot, item.artifactRef);
+  }
+}
+```
+
 For a business action, declare its name, description and argument schema in `tools`. The third argument to `invokeAgent` accepts `validateTool(name, input, accepted, signal)` to reject invalid or duplicate submissions and `missingDelivery(accepted, text)` to report any outstanding requirement. Return `'already-accepted'` from `validateTool` to acknowledge a repeat without adding another entry to `result.toolCalls`. Pass the invocation signal to asynchronous tool checks. Cancellation stops the wait and discards late results. Keep both checks free of business side effects. After success, the plugin reads the confirmed actions from `result.toolCalls` and publishes its result. A tool-only supplement restores the original project and the accepted tool calls. Temporary files from the preceding round can be discarded.
 
 ### Calls and resource cleanup

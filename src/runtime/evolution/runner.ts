@@ -240,8 +240,6 @@ export async function runEvolutionCycle(
     },
     async invoke(input) {
       assertScope();
-      if (config.plugin === kind + '.agent' && scope.limits.modelCalls === 0)
-        throw new Error(kind + ' local model-call budget exhausted');
       const key = 'evolution/' + identity,
         binding = '_' + kind;
       if (options.callId)

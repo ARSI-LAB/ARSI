@@ -245,31 +245,6 @@ test('Codex drives app-server, records commentary and tools, and validates the t
   assert(records.items.some((r) => r.event?.type === 'tool.completed'));
 });
 
-test('native agents reject an unenforceable modelCalls budget before launch', async (t) => {
-  const f = await agentFixture(async () => {
-    assert.fail('must not launch');
-  });
-  t.after(() => f.close());
-  const agent = await createAgentCodex(
-    { executable: process.execPath },
-    f.context,
-  );
-  await assert.rejects(
-    f.execute(
-      agent,
-      f.request,
-      f.context.extend({
-        scope: {
-          id: 'test',
-          signal: f.context.signal,
-          limits: { modelCalls: 1 },
-        },
-      }),
-    ),
-    /cannot enforce/,
-  );
-});
-
 for (const model of [undefined, 'explicit model']) {
   test(`Codex forwards CLI options and schema with model ${model ?? 'default'}`, async (t) => {
     const sent: Array<JsonObject> = [];

@@ -53,7 +53,6 @@ const valid = { proposals: [{ knowledge: ['one observation'] }] };
 async function fixture(
   drive: (ctx: RuntimeContext) => Promise<JsonObject>,
   respond: (request: AgentInput, ctx: RuntimeContext) => Promise<JsonObject>,
-  budget?: Record<string, number>,
 ) {
   const agent: OperationDefinition<AgentInput, JsonObject> = {
     id: 'test.proposal-agent',
@@ -76,11 +75,10 @@ async function fixture(
         },
       },
     },
-    budget,
   });
 }
 
-test('a proposer corrects the same project on the third retry and all four calls are charged and recorded', async (t) => {
+test('a proposer corrects the same project on the third retry and all four calls are recorded', async (t) => {
   const messages: string[] = [];
   const projects = new Set<string>();
   const run = await fixture(
@@ -101,8 +99,7 @@ test('a proposer corrects the same project on the third retry and all four calls
       assert.deepEqual(result, valid);
       return result;
     },
-    async (request, ctx) => {
-      await ctx.charge('modelCalls', 1);
+    async (request) => {
       messages.push(request.message);
       projects.add(request.cwd);
       assert.deepEqual(request.outputSchema, schema);
@@ -131,7 +128,6 @@ test('a proposer corrects the same project on the third retry and all four calls
     'failed',
     'succeeded',
   ]);
-  assert.equal((await run.manager.facts.read('budgets', 'test')).modelCalls, 4);
 });
 
 test('four invalid responses produce an empty permitted batch and an identical new request succeeds immediately', async (t) => {
@@ -554,7 +550,7 @@ test('an invalid caller schema is fatal while a resource editor recovers after f
 });
 
 for (const legacy of [false, true])
-  test(`resuming after the fourth rejection reuses all four charged attempts (legacy receipt: ${legacy})`, async (t) => {
+  test(`resuming after the fourth rejection reuses all four attempted calls (legacy receipt: ${legacy})`, async (t) => {
     let interrupted = true;
     let attempts = 0;
     const run = await fixture(
@@ -579,12 +575,10 @@ for (const legacy of [false, true])
         if (interrupted) throw new Error('interrupted after fallback');
         return {};
       },
-      async (_request, ctx) => {
-        await ctx.charge('modelCalls', 1);
+      async () => {
         attempts++;
         return invalid;
       },
-      { modelCalls: 4 },
     );
     t.after(run.dispose);
     await assert.rejects(run.run(), /interrupted after fallback/);
@@ -606,7 +600,6 @@ for (const legacy of [false, true])
       resume: true,
     });
     assert.equal(resumed.status, 'succeeded');
-    assert.equal(object(resumed.usage).modelCalls, 4);
     assert.equal(attempts, 4);
   });
 
@@ -789,8 +782,7 @@ for (const outcome of ['success', 'four rejections'] as const) {
         contract: agentContract,
         configSchema: {},
         create: async () => ({
-          async execute(input, ctx): Promise<JsonObject> {
-            await ctx.charge('modelCalls', 1);
+          async execute(input): Promise<JsonObject> {
             attempts++;
             return outcome === 'success' || interrupt.signal.aborted
               ? { answer: id, message: object(input).message! }
@@ -894,7 +886,6 @@ for (const outcome of ['success', 'four rejections'] as const) {
         initialAttempts + Number(change !== 'none'),
         change,
       );
-      assert.equal(object(resumed.usage).modelCalls, attempts);
       const receipts = (await run.manager.facts.list('calls')).filter(
         (call) => call.bindingId === 'agent',
       );
@@ -1019,23 +1010,6 @@ test('managed Agent cancellation preserves an explicitly unknown cleanup receipt
   );
   assert.match(String(calls[0]!.error), /worker cleanup unconfirmed/);
   assert.deepEqual(events, ['unknown']);
-});
-
-test('proposal corrections respect the remaining model-call budget', async (t) => {
-  let responses = 0;
-  const run = await fixture(
-    (ctx) =>
-      requestEdit(config, input, null, ctx, 'Propose', undefined, schema),
-    async (_request, ctx) => {
-      await ctx.charge('modelCalls', 1);
-      responses++;
-      return invalid;
-    },
-    { modelCalls: 1 },
-  );
-  t.after(run.dispose);
-  await assert.rejects(run.run(), /budget.*modelCalls|modelCalls.*budget/i);
-  assert.equal(responses, 1);
 });
 
 test('a cancelled proposal and a backend failure each stop after the first attempt', async (t) => {

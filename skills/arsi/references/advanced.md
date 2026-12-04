@@ -11,7 +11,7 @@ For installation and the shared baseline, see [quickstart](quickstart.md). The c
 | Reflection               | [reflection-recipe.yaml](../assets/evolution/reflection-recipe.yaml), reflection-policy.yaml | Proposer + Reflection, two rounds          |
 | Memory and Reflection    | evolution-recipe.yaml, evolution.yaml                                                         | Proposer + Memory + Reflection, two rounds |
 
-Copy the base `assets/minimal/` as in quickstart, then copy the contents of `assets/evolution/` into the same destination. The overlay supplies its own `evolution-extension/`; pass both extension directories to the host. The model-only, Memory-only, Reflection-only and combined Recipes are alternatives, not a required sequence. The Memory-only and Reflection-only Recipes each cap total modelCalls at 20. These templates allow no-change; they do not guarantee that a stochastic model writes or activates a revision. To verify actual use, preserve the evidence chain described below and distinguish delivery from a subsequent observable effect.
+Copy the base `assets/minimal/` as in quickstart, then copy the contents of `assets/evolution/` into the same destination. The overlay supplies its own `evolution-extension/`; pass both extension directories to the host. The model-only, Memory-only, Reflection-only and combined Recipes are alternatives, not a required sequence. These templates allow no-change; they do not guarantee that a stochastic model writes or activates a revision. To verify actual use, preserve the evidence chain described below and distinguish delivery from a subsequent observable effect.
 
 ## Model execution
 
@@ -23,7 +23,7 @@ arsi run .rsi/skill-demo/evolution-recipe.yaml --plugin-dir .rsi/skill-demo/exte
 arsi show evolution-01
 ```
 
-This variant permits at most 36 total model calls, 3 evaluations, 150 operations and 600000 ms, with 5000 ms cleanup reserve. Memory allows six model calls per update. Reflection allows six calls and 90 seconds per update. These are bounds, not expected usage. A model can return no-change or time out; do not increase budgets or retry indefinitely to force a demo to pass.
+This variant permits at most 3 evaluations and 150 operations within 600000 ms, with 5000 ms cleanup reserve. Reflection allows 90 seconds per update. These are bounds, not expected usage. A model can return no-change or time out; do not increase budgets or retry indefinitely to force a demo to pass.
 
 For proposer-only use, run the complete [model-recipe.yaml](../assets/evolution/model-recipe.yaml) and [model-policy.yaml](../assets/evolution/model-policy.yaml) variant. It declares `agent: { contract: contract.agent }`, binds that key to `agent.pi`, and gives `proposer.agent` `agentRef: agent`. Every Recipe binding must appear in the owning Policy’s `require`, even if called indirectly through a proposer. The default name `agent.default` is not an implicit registration or an exemption from this rule. Do not add an Agent binding to the unchanged deterministic `policy.skill-search`.
 
@@ -42,7 +42,7 @@ Every YAML configuration file rejects unknown fields (`additionalProperties: fal
 | `targets` | Reflection | **Yes** | `{ include, exclude? }` (`include` required, nonempty map). Keys are Policy binding names; values are `'*'`, `['*']` (all configured local `x-rsi-path` resources), or nonempty unique field names / `/` JSON pointers (e.g. `[prompt]`, `[promptsDirectory]`, `['/subagents/0/prompt']`). Targets must be regular local files or directories (no URLs or symlinks); at least one editable resource must remain after `exclude`. |
 | `goal` | Both | No | Nonempty UTF-8 text file path (defaults to built-in Memory or generic Reflection goal). |
 | `implementation` | Both | No | `{ contract?, ref?, config? }`. `contract`: `'contract.memory'` or `'contract.reflection'`. `ref`: registered plugin ID (default `'memory.agent'` / `'reflection.agent'`). Built-in `config` accepts `agentRef` (declared `contract.agent` binding; omitted reuses sole Policy Agent binding or creates internal `_evolutionAgent` via `agent.pi`), `prompt` (file path), and `skills` (array of local skill directory paths, default `[]`). |
-| `budget` | Both | No | `{ modelCalls?, timeoutSeconds?, evidenceBytes? }`. `modelCalls`: integer `>= 0` (`0` blocks new model calls). `timeoutSeconds`: integer `1`–`2147483`. `evidenceBytes`: integer `>= 1`. |
+| `budget` | Both | No | `{ timeoutSeconds?, evidenceBytes? }`. `timeoutSeconds`: integer `1`–`2147483`. `evidenceBytes`: integer `>= 1`. |
 
 - Memory mounts its pinned nonempty UTF-8 snapshot read-only under `context/memory/` in derived Agent projects of eligible callers and records `metadata.memoryVersionRef` on the call receipt.
 - Reflection edits shared/nested resource roots once and produces one joint revision covering all affected bindings (`changedBindings`). Both `training` and `execution` views expose an observed Memory snapshot when available; `training-summary` exposes only the Memory update receipt.
@@ -65,7 +65,7 @@ Paths are relative to the supplied editable file tree. Treat the `context/` and 
 
 ## Budgeting real editing calls
 
-One editor invocation is not one model request: `agent.pi` can request a file, receive it, and then produce its structured result over multiple requests. Reserve headroom for those turns; a three-request editor cap may run out even on a small task. Count baseline and all per-round proposer/Memory/Reflection invocations before choosing the experiment budget. Prefer the smallest mode needed: model-only, Memory-only, Reflection-only, or the combined example. Do not enable Memory merely to test Reflection.
+A single `agent.pi` invocation can request a file, receive it, and then produce its structured result over multiple requests. Include baseline and per-round Proposer, Memory, and Reflection operations when setting `budget.operations`. Prefer the smallest mode needed: model-only, Memory-only, Reflection-only, or the combined example. Do not enable Memory merely to test Reflection.
 
 A model can return malformed edits, no-change, or time out. Follow [bounded recovery](validation-and-troubleshooting.md#bounded-recovery), retaining task-level attempt limits across experiment IDs. Do not claim activation or online use from a successful overall experiment alone: Reflection can be skipped/rejected while the Policy continues. Verify the module's status and later effect explicitly. A custom single-request Agent may be appropriate for a small fully inline structured-output task, but report that as a different backend; it does not establish `agent.pi` reliability.
 

@@ -78,8 +78,6 @@ export async function agentFixture(
       spec: AgentProcessSpec,
       onLine: AgentLineHandler,
     ) {
-      if (this.scope?.limits.modelCalls !== undefined)
-        throw new Error('Native CLI cannot enforce modelCalls');
       if (onLaunch) await onLaunch(spec, onLine, this);
       else throw new Error('Unexpected CLI launch');
     },

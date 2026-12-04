@@ -17,7 +17,7 @@ import { configDefaults, type AgentPiConfig } from './schema.js';
 import { createPiSession, type PiTask } from './session.js';
 export { resolveModelConfig } from './session.js';
 
-/** Pi uses its SDK in process; observations and budget charges are explicit calls. */
+/** Pi runs its SDK in process and publishes observations through the runtime. */
 export const createAgentPi: OperationDefinition<
   AgentInput,
   AgentOutput,

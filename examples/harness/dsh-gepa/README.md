@@ -194,7 +194,7 @@ from Runtime Reflection, which revises the Proposer’s own instructions and ski
 The example opts into the SDK's `includeTaskAnswer` recording option to retain
 the public task prompt. The evaluator adapter publishes only that prompt as an
 initial execution event; any reference answer remains in private native records.
-The Recipe and Policy leave model-call and output-token limits unset. The
+The Recipe and Policy leave output-token limits unset. The
 Recipe-wide budget limits only elapsed wall time. Evidence uses the existing
 Runtime summary limits. The Office target edits
 only `plugins/office-base/prompts/office-discipline.md`; model weights and all

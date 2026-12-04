@@ -101,7 +101,7 @@ selection. `finalValidity` records the independent final assessment, and
 `finalTimingStable` checks whether selected and reassessed latency differ by at
 most 5% of their mean. Treat these as observations under the recorded protocol.
 Repeated real-device measurements are required to establish reliable speedups.
-Manager enforces the Recipe's operation, model-call, evaluation, and time budgets.
+Manager enforces the Recipe's operation, evaluation, and time budgets.
 Budget exhaustion stops execution through the standard failure/recovery path.
 
 ## Search modes and limits
@@ -150,7 +150,7 @@ bans on future experiments. A no-change round has no candidate timing evidence.
 | `bindings.evaluator.config.benchmark.config.warmup` / `repeat` | `5` / `20`    | Evaluation warmup and timed repetitions.                                                                                                                   |
 | `bindings.selector.config.minRelativeImprovement`              | `0.02`        | Required relative reduction in eligible candidate mean latency.                                                                                            |
 
-The Manager budget allows 4,096 operations, 65 evaluations, 2,048 model calls and 12 hours of elapsed time, with a 60-second cleanup reserve. Evaluations include both `evaluate` and `profile`. Model calls include requests following tool calls and requests by delegated agents. Adjust these limits to the available device time and model quota.
+The Manager budget allows 4,096 operations, 65 evaluations and 12 hours of elapsed time, with a 60-second cleanup reserve. Evaluations include both `evaluate` and `profile`. Adjust these limits to the available device time.
 
 The proposer stage and retrieval timeouts accept integer milliseconds from 0 to 2147483647. Omitted retrieval byte limits leave those dimensions unrestricted.
 The Application [Target](./target.yaml) controls source and changed-byte limits;

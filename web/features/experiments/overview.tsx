@@ -94,14 +94,6 @@ export function Overview({
             {usage?.evaluationRuns ?? measurements.data?.total ?? '—'}
           </strong>
         </div>
-        <div>
-          <span>Model calls</span>
-          <strong>
-            {usage?.modelCalls?.toLocaleString(undefined, {
-              maximumFractionDigits: 2,
-            }) ?? 'Not recorded'}
-          </strong>
-        </div>
       </div>
       <Feedback {...candidates} loading={false} />
       <Feedback {...measurements} loading={false} />
@@ -127,7 +119,6 @@ export function Overview({
                       {(
                         {
                           evaluationRuns: 'Evaluations',
-                          modelCalls: 'Model calls',
                           operations: 'Operations',
                         } as Record<string, string>
                       )[key] ?? key}

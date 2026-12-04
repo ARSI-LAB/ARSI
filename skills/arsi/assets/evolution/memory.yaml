@@ -1,4 +1,3 @@
 targets: { include: [proposer] }
 implementation:
   config: { prompt: ./memory.md }
-budget: { modelCalls: 6 }

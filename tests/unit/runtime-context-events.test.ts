@@ -52,7 +52,7 @@ test('Manager carries extensions through concurrent calls and independent listen
           await Promise.resolve();
           assert.equal(context.testTrace, context[annotation]);
           assert.equal(context.bindingId, 'worker');
-          await context.charge('modelCalls', 1);
+          await context.charge('customUnits', 1);
           return input;
         },
         async dispose() {},
@@ -65,7 +65,7 @@ test('Manager carries extensions through concurrent calls and independent listen
       const scope = {
         id: 'test-local',
         signal: context.signal,
-        limits: { modelCalls: 2, elapsedWallMs: 1000, evidenceBytes: 1000 },
+        limits: { elapsedWallMs: 1000, evidenceBytes: 1000 },
       };
       await Promise.all(
         ['a', 'b'].map((branch) =>
@@ -90,7 +90,7 @@ test('Manager carries extensions through concurrent calls and independent listen
       context: base,
       plugins: [worker],
       bindings: { worker: { plugin: worker.id, config: {} } },
-      budget: { modelCalls: 4 },
+      budget: { customUnits: 4 },
     },
   );
   try {
@@ -105,9 +105,9 @@ test('Manager carries extensions through concurrent calls and independent listen
     assert.equal(new Set(notices.map((context) => context.callId)).size, 2);
     assert.equal(base.testTrace, 'experiment');
     const budget = await fixture.manager.facts.read('budgets', 'test');
-    assert.equal(budget.modelCalls, 4);
+    assert.equal(budget.customUnits, 4);
     assert.deepEqual(budget.scopes, {
-      'test-local': { operations: 2, modelCalls: 2 },
+      'test-local': { operations: 2, customUnits: 2 },
     });
     const receipts = await fixture.manager.facts.list('calls');
     for (const context of notices) {

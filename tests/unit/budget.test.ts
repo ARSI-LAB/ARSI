@@ -36,3 +36,37 @@ test('a failed budget fact write does not consume a charge before a successful r
   assert.equal(ledger.usage.operations, 1);
   assert.equal(saved.operations, 1);
 });
+
+test('cleanup operations can be charged after the business scope expires', async () => {
+  let saved: JsonObject = {};
+  const facts: FactStore = {
+    async read() {
+      return saved;
+    },
+    async list() {
+      return [saved];
+    },
+    async write(_kind, _id, value) {
+      saved = structuredClone(value);
+    },
+  };
+  const ledger = new BudgetLedger('test', facts, { operations: 1 }, () => {});
+  const signal = AbortSignal.abort(new Error('Evolution deadline expired'));
+  const context = new RuntimeContext().extend({
+    signal,
+    cleanup: new AbortController().signal,
+    scope: { id: 'evolution', signal, limits: {} },
+  });
+
+  await ledger.charge(
+    'operations',
+    1,
+    context.extend({ signal: context.cleanup }),
+  );
+
+  assert.deepEqual(ledger.usage, { operations: 1 });
+  assert.deepEqual(saved, {
+    operations: 1,
+    scopes: { evolution: { operations: 1 } },
+  });
+});

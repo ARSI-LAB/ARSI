@@ -548,16 +548,10 @@ test('eight controlled evidence reads plus a final response fit the reflective s
     },
     proposals: { a: 'A1' },
     reads: 8,
-    modelCallBudget: 12,
   });
   try {
     assert.equal(run.output.completedRounds, 1);
     assert.equal(run.agentCalls.length, 1);
-    assert.equal(run.agentCalls[0]!.modelCalls, 9);
-    assert.equal(
-      object((await run.manager.get('gepa-runtime')).usage).modelCalls,
-      9,
-    );
   } finally {
     await run.manager.dispose();
     await rm(run.root, { recursive: true, force: true });

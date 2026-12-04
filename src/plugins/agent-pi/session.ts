@@ -233,18 +233,8 @@ export async function createPiSession(
           )
             observe(event);
         });
-        let callFailure: Error | undefined;
         const original = session.agent.streamFunction;
         session.agent.streamFunction = async (m, c, o) => {
-          signal.throwIfAborted();
-          try {
-            await context.charge('modelCalls', 1);
-          } catch (error) {
-            callFailure =
-              error instanceof Error ? error : new Error(String(error));
-            session?.setAutoRetryEnabled(false);
-            throw error;
-          }
           signal.throwIfAborted();
           const controller = new AbortController();
           const requestSignal = AbortSignal.any([
@@ -333,7 +323,6 @@ export async function createPiSession(
           });
           await session.waitForIdle();
           signal.throwIfAborted();
-          if (callFailure) throw callFailure;
           const message = session.messages
             .slice(start)
             .reverse()

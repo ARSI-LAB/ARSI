@@ -32,7 +32,6 @@ bindings:
 memory: { configFile: ./memory.yaml }
 reflection: false
 budget:
-  modelCalls: 20
   evaluationRuns: 3
   operations: 150
   elapsedWallMs: 600000

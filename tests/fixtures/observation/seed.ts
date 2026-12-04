@@ -17,7 +17,7 @@ export async function seedObservation(
     startedAt: '2026-10-29T01:00:00.000Z',
     recipe: {
       policy: { ref: 'policy.harness2' },
-      budget: { operations: 100, modelCalls: 20 },
+      budget: { operations: 100 },
       bindings: { custom: { config: { apiKey: 'fixture-private-value' } } },
     },
     output: {
@@ -34,7 +34,6 @@ export async function seedObservation(
   });
   await facts.write('budgets', 'run-alpha', {
     operations: 12,
-    modelCalls: 3,
     scopes: {},
   });
   await facts.write('calls', 'call-first', {

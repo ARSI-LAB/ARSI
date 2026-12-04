@@ -322,6 +322,7 @@ for (const failure of [
               if (attempts === 1 && failure.startsWith('unreadable')) {
                 const locked = join(candidate, 'locked');
                 if (failure === 'unreadable note') {
+                  await writeFile(join(candidate, 'notes.md'), 'corrected');
                   await mkdir(join(cwd, 'notes'));
                   const note = join(cwd, 'notes/01.md');
                   await writeFile(note, 'Unreadable note');
@@ -338,12 +339,7 @@ for (const failure of [
                 await chmod(locked, 0);
               } else {
                 if (failure.startsWith('unreadable'))
-                  assert.match(
-                    message,
-                    failure === 'unreadable note'
-                      ? /unreadable.*01\.md/i
-                      : /unreadable.*locked/i,
-                  );
+                  assert.match(message, /unreadable.*locked/i);
                 await writeFile(join(candidate, 'notes.md'), 'corrected');
                 if (failure === 'unused note') {
                   await mkdir(join(cwd, 'notes'));
@@ -361,8 +357,6 @@ for (const failure of [
                   );
                   return '';
                 }
-                if (failure === 'invalid note directory')
-                  assert.match(message, /link.*notes/i);
                 if (failure === 'storage permission')
                   artifacts.putJson = async () => {
                     throw unavailable;
@@ -387,7 +381,9 @@ for (const failure of [
           await resourceFiles((await result).resourceRef, context),
           { 'notes.md': 'corrected' },
         );
-        assert.equal(attempts, failure === 'unused note' ? 1 : 2);
+        const invalidSource =
+          failure === 'unreadable directory' || failure === 'unreadable file';
+        assert.equal(attempts, invalidSource ? 2 : 1);
         if (failure === 'unreadable directory')
           assert.equal((await stat(join(root, 'outside'))).mode & 0o777, 0o500);
       }

@@ -228,7 +228,7 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 RSI 为 `proposer.agent` 准备父候选副本。Agent 直接编辑副本，可以在最终回复中解释修改。RSI 保存修改后的文件，再由 Application 检查 Target 和当前的 `editConstraints`。
 
-单候选使用 `candidate/`。当 Policy 请求一批候选时，一个 Agent 按推荐顺序编辑 `candidates/01/`、`candidates/02/` 等副本，并可在对应的 `notes/01.md`、`notes/02.md` 中说明理由。未使用的副本保持原样。RSI 按顺序提交通过校验的修改，并记录其他候选的拒绝原因。所有副本均无改动时，Proposer 返回 `no-change`。
+单候选使用 `candidate/`。当 Policy 请求一批候选时，一个 Agent 按推荐顺序编辑 `candidates/01/`、`candidates/02/` 等副本，并可在对应的 `notes/01.md`、`notes/02.md` 中说明理由。说明文件缺失或无效时，Proposer 使用文件改动摘要作为理由。快照会单独记录无效说明。未使用的副本保持原样。RSI 按顺序提交通过校验的修改，并记录其他候选的拒绝原因。所有副本均无改动时，Proposer 返回 `no-change`。
 
 迁移自定义 Proposer 提示词时，请指示 Agent 直接编辑这些工作区副本，并用自然语言回复。
 

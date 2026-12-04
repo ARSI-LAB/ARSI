@@ -420,7 +420,11 @@ export async function deliverAgentTask(
           text,
           items: items.map((item) =>
             'artifactRef' in item
-              ? { artifactRef: item.artifactRef, reason: item.reason }
+              ? {
+                  artifactRef: item.artifactRef,
+                  reason: item.reason,
+                  ...(item.noteError ? { noteError: item.noteError } : {}),
+                }
               : item,
           ),
         };

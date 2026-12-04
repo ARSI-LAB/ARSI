@@ -34,14 +34,11 @@ async function fixture(
     'other.md': 'original',
     'notes.md': 'original notes',
   };
-  const base = await artifacts.putJson({
-    kind: 'file-tree',
-    files: Object.entries(initial).map(([path, content]) => ({
-      path,
-      mode: 420,
-      base64: Buffer.from(content).toString('base64'),
-    })),
-  });
+  const baseline = join(root, 'baseline');
+  await mkdir(baseline);
+  for (const [path, content] of Object.entries(initial))
+    await writeFile(join(baseline, path), content);
+  const base = await artifacts.capture(baseline);
   const candidates = new Map<string, Candidate>([
     [
       'base',
@@ -303,4 +300,24 @@ test('a corrected file delivery publishes each accepted candidate exactly once',
     'Accepted first version',
     'Corrected second version',
   ]);
+});
+
+test('a valid ranked edit with an invalid optional note publishes on the first round', async (t) => {
+  const f = await fixture(async (cwd, slots) => {
+    await writeFile(join(cwd, slots[0]!, 'skill.md'), 'Correct source');
+    await mkdir(join(cwd, 'notes/01.md'), { recursive: true });
+    return 'Ranked delivery';
+  });
+  t.after(f.close);
+  const result = await f.execute(2);
+  assert.equal(result.status, 'batch');
+  assert.equal(f.requests(), 1);
+  assert.deepEqual(
+    result.candidates.map((entry) => entry.rationale),
+    ['Changed skill.md.'],
+  );
+  const [saved] = await f.execution.facts.list('agent-delivery');
+  const items = object(saved!.snapshot).items;
+  assert(Array.isArray(items));
+  assert.match(string(object(items[0]).noteError), /regular candidate note/);
 });

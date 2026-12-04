@@ -22,7 +22,7 @@ import {
 } from '../../storage/index.js';
 
 export type EditSnapshotItem =
-  | { artifactRef: string; reason: string; note?: string }
+  | { artifactRef: string; reason: string; note?: string; noteError?: string }
   | { error: string };
 
 export function parseEditSnapshotItems(value: unknown): EditSnapshotItem[] {
@@ -39,6 +39,9 @@ export function parseEditSnapshotItems(value: unknown): EditSnapshotItem[] {
       artifactRef: string(item.artifactRef),
       reason: item.reason,
       ...(item.note === undefined ? {} : { note: item.note }),
+      ...(item.noteError === undefined
+        ? {}
+        : { noteError: string(item.noteError) }),
     };
   });
 }
@@ -181,8 +184,14 @@ async function readNote(
   directory: string,
   index: number,
 ): Promise<string | undefined> {
-  const path = join(directory, 'notes', noteName(index));
+  const notes = join(directory, 'notes');
+  const path = join(notes, noteName(index));
   try {
+    if (!(await lstat(notes)).isDirectory())
+      throw new ArtifactEntryError(
+        'Expected a regular candidate notes directory',
+      );
+
     if (!(await lstat(path)).isFile() || (await realpath(path)) !== path)
       throw new ArtifactEntryError(
         'Expected a regular candidate note inside the task project',
@@ -201,6 +210,20 @@ async function readNote(
     return await file.readFile('utf8');
   } finally {
     await file.close();
+  }
+}
+
+async function captureNote(
+  root: string,
+  index: number,
+): Promise<{ note?: string; noteError?: string }> {
+  try {
+    const note = await readNote(root, index);
+    return note === undefined ? {} : { note };
+  } catch (cause) {
+    const error = await artifactSourceError(root, cause);
+    if (!(error instanceof ArtifactEntryError)) throw error;
+    return { noteError: error.message };
   }
 }
 
@@ -255,11 +278,11 @@ export async function captureEditItems(
       const artifactRef = await context.artifacts.capture(path);
       const reply =
         paths.length === 1 && relativePath === 'candidate' ? text.trim() : '';
-      const note = reply ? undefined : await readNote(root, index);
+      const rationale = reply ? {} : await captureNote(root, index);
       item = {
         artifactRef,
-        reason: reply || note?.trim() || '',
-        ...(note === undefined ? {} : { note }),
+        reason: reply || rationale.note?.trim() || '',
+        ...rationale,
       };
     } catch (cause) {
       const error = await artifactSourceError(root, cause);

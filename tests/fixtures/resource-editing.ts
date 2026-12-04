@@ -39,8 +39,9 @@ export async function runResourceEditor(
         }),
       ),
     );
+    assert(typeof result.text === 'string');
     return {
-      text: string(result.text),
+      text: result.text,
       snapshotRef: string(result.snapshotRef),
     };
   } finally {

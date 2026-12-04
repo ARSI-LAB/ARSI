@@ -233,7 +233,7 @@ With `application.inference.config.remote.discoverParameters: true`, the launche
 
 RSI prepares a copy of the parent candidate for `proposer.agent`. The Agent edits that copy directly and can explain its changes in the final reply. RSI captures the edited files before Application checks the Target and the active `editConstraints`.
 
-A single candidate uses `candidate/`. When the Policy requests a batch, one Agent edits numbered copies such as `candidates/01/` and `candidates/02/`, ordered by priority. It can give each candidate a reason in the corresponding `notes/01.md` or `notes/02.md`. Leave unused copies unchanged. RSI submits valid changes in order and records why other copies were rejected. If every copy is unchanged, the Proposer reports `no-change`.
+A single candidate uses `candidate/`. When the Policy requests a batch, one Agent edits numbered copies such as `candidates/01/` and `candidates/02/`, ordered by priority. It can give each candidate a reason in the corresponding `notes/01.md` or `notes/02.md`. If a note is missing or invalid, the Proposer uses a description of the changed files. The snapshot records invalid notes separately. Leave unused copies unchanged. RSI submits valid changes in order and records why other copies were rejected. If every copy is unchanged, the Proposer reports `no-change`.
 
 Update custom Proposer prompts to direct file edits to these workspace copies and allow a final reply in plain text.
 

@@ -174,7 +174,7 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 | DSH | `--profile`, `--from-default-profile`, `--patch`, `--json`, `--dump-config`, `--dump-config-schema`, `--dump-default-config`. |
 | OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles. |
 
-RSI keeps native model and authentication settings and validates proposed edits before applying them. Claude Code Hooks and MCP are disabled for RSI calls.
+RSI keeps native model and authentication settings and validates proposed edits before applying them. Claude Code uses its native settings for Hooks and user-configured MCP servers. When a request declares business tools, RSI also supplies an authenticated loopback MCP server for that invocation and allows the named tools.
 
 Codex can retry startup before submitting a turn. An unavailable executable or an RPC rejection for an invalid request, method, or parameters ends the call immediately.
 

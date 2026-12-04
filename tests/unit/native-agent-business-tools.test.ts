@@ -25,7 +25,8 @@ const tool = {
 
 for (const backend of ['claude', 'opencode', 'dsh'] as const) {
   test(
-    backend + ' discovers and calls a scoped MCP tool and resumes its session',
+    backend +
+      ' supplies MCP configuration and session arguments to a fixture client',
     async (t) => {
       mockAgentEnvironment(t, {
         OPENCODE_CONFIG: undefined,

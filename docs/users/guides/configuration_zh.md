@@ -174,7 +174,7 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 | DSH | `--profile`、`--from-default-profile`、`--patch`、`--json`、`--dump-config`、`--dump-config-schema`、`--dump-default-config`。 |
 | OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。 |
 
-RSI 保留原生模型和认证配置，在应用提案前会校验所提交的编辑。Claude Code 的 Hooks 和 MCP 在 RSI 调用中禁用。
+RSI 保留原生模型和认证配置，在应用提案前会校验所提交的编辑。Claude Code 按原生设置加载 Hooks 和用户配置的 MCP 服务。当请求声明了业务工具时，RSI 还会为本次调用提供一个需要认证的本机回环 MCP 服务，并允许调用这些具名工具。
 
 Codex 可在提交任务轮次前重新启动。可执行文件不可用，或 RPC 明确拒绝请求、方法或参数时，调用立即结束。
 

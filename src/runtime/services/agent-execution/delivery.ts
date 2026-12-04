@@ -1,4 +1,3 @@
-import { rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type {
   JsonObject,
@@ -19,6 +18,8 @@ import {
   compileSchema,
   validateSchemaDefinition,
 } from '../../../shared/schema.js';
+import { deliverySupplement } from '../../../shared/agent-delivery.js';
+import { removePrivateTree } from '../../storage/index.js';
 import { persistFact } from '../../storage/persistence-error.js';
 import { executeAgentRound } from './execute-round.js';
 import { agentDeliveryKey } from './delivery-key.js';
@@ -252,8 +253,7 @@ export async function deliverAgentTask(
           const session = checkpoint?.session;
           const projectRef = checkpoint?.workspaceRef ?? inputProjectRef;
           const paths = checkpoint?.directories ?? capture;
-          if (directory && !session)
-            await rm(directory, { recursive: true, force: true });
+          if (directory && !session) await removePrivateTree(directory);
           directory = session
             ? await prepareEditAttempt(
                 projectRef,
@@ -318,7 +318,11 @@ export async function deliverAgentTask(
               ...(capture.length ? { capture } : {}),
               ...(sessionId ? { sessionId } : {}),
             },
-            context.extend({ agentProject: directory, agentSessionDirectory }),
+            context.extend({
+              agentProject: directory,
+              agentSessionDirectory,
+              [deliverySupplement]: round > 0,
+            }),
             tools,
             accepted,
           );
@@ -460,9 +464,9 @@ export async function deliverAgentTask(
     );
   } finally {
     if (!preserveWorkspace && !returned) {
-      if (directory) await rm(directory, { recursive: true, force: true });
+      if (directory) await removePrivateTree(directory);
       if (!checkpoint?.session || round > maxSupplements)
-        await rm(agentSessionDirectory, { recursive: true, force: true });
+        await removePrivateTree(agentSessionDirectory);
     }
   }
 }

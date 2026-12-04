@@ -26,6 +26,7 @@ import { shouldRetainAgentSession } from '../../src/plugins/shared/native-agent/
 import { deliverAgentTask } from '../../src/runtime/services/agent-execution/delivery.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { object, string } from '../../src/shared/json.js';
+import { deliverySupplement } from '../../src/shared/agent-delivery.js';
 
 const deliveryTool = {
   name: 'submit_result',
@@ -93,6 +94,10 @@ test('Runtime validates tool deliveries and restores verified changes after a de
       const cwd = string(task.cwd);
       const candidate = join(cwd, 'candidate', 'input.txt');
       rounds.push({ cwd, sessionId: task.sessionId });
+      assert.equal(
+        deliverySupplement in context && context[deliverySupplement],
+        rounds.length > 1,
+      );
       if (rounds.length === 1) {
         assert.equal(task.message, request.message);
         assert.notEqual(cwd, fixture.directory);

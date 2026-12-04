@@ -175,6 +175,8 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 
 RSI 保留原生模型和认证配置，在应用提案前会校验所提交的编辑。Claude Code 的 Hooks 和 MCP 在 RSI 调用中禁用。
 
+Codex 可在提交任务轮次前重新启动。可执行文件不可用，或 RPC 明确拒绝请求、方法或参数时，调用立即结束。
+
 RSI 使用 `approval_policy = "never"` 启动 Codex。沙箱拒绝命令时，Codex 会将失败结果返回给 Agent，无需交互式审批。
 
 在 Windows 上，如果 Codex 的生效配置显式将 `windows.sandbox` 设置为 `"elevated"` 或 `"unelevated"`，RSI 会使用 `workspace-write` 模式并开启网络。未显式配置原生沙箱的 Windows，以及 Linux，使用 `danger-full-access`。命令可以访问运行 RSI 的账户可用的文件和资源。其他平台使用只读工作区权限。

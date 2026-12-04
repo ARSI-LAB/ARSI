@@ -34,9 +34,11 @@ function nativeError(value: unknown): string {
   return message || code ? `: ${message}${code}` : '';
 }
 
+class CodexRequestRejectedError extends Error {}
+
 /** Codex owns native tools, configuration and recovery. */
 interface SessionOptions {
-  executable: string;
+  command: { executable: string; args: string[] };
   directory: string;
   options: string[];
   request: AgentInput;
@@ -71,8 +73,13 @@ export async function runSession(
       if (
         submitted ||
         error instanceof AgentSessionUnavailableError ||
-        wait === undefined ||
-        !(error instanceof Error)
+        error instanceof CodexRequestRejectedError ||
+        !(error instanceof Error) ||
+        ('code' in error &&
+          ['ENOENT', 'EACCES', 'ENOEXEC', 'ENOTDIR'].includes(
+            String(error.code),
+          )) ||
+        wait === undefined
       )
         throw error;
       options.record({
@@ -163,7 +170,7 @@ async function runSessionAttempt(
   if (hasRoles)
     launchConfig.push('agents.max_depth=1', 'features.multi_agent=true');
   await runCodexProcess(
-    options.executable,
+    options.command,
     JSON.stringify({
       id: 1,
       method: 'initialize',
@@ -186,10 +193,13 @@ async function runSessionAttempt(
           'no rollout found for thread id ' + request.sessionId
       )
         throw new AgentSessionUnavailableError('Codex session is unavailable');
-      if (message.error)
-        throw new Error(
-          `Codex app-server request failed${redact(nativeError(message.error))}`,
-        );
+      if (message.error) {
+        const reason = `Codex app-server request failed${redact(nativeError(message.error))}`;
+        const code = object(message.error).code;
+        if (code === -32600 || code === -32601 || code === -32602)
+          throw new CodexRequestRejectedError(reason);
+        throw new Error(reason);
+      }
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
         if (platform === 'win32') {

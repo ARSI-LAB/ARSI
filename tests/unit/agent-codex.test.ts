@@ -645,7 +645,7 @@ test('Codex preserves an unconfirmed process cleanup when cancellation happens d
   );
   await assert.rejects(
     runSession({
-      executable: process.execPath,
+      command: { executable: process.execPath, args: [] },
       directory: f.directory,
       options: [],
       request: f.request,
@@ -660,4 +660,40 @@ test('Codex preserves an unconfirmed process cleanup when cancellation happens d
     }),
     (e) => e === unknown,
   );
+});
+
+test('Codex fails permanent startup errors without relaunching', async (t) => {
+  for (const failure of ['missing executable', -32600, -32601, -32602]) {
+    let launches = 0;
+    const f = await agentFixture(async (_spec, consume) => {
+      launches++;
+      await consume(
+        JSON.stringify({
+          id: 2,
+          error: { code: failure, message: 'Permanent startup rejection' },
+        }),
+        () => {},
+      );
+    });
+    t.after(f.close);
+    const agent = await createAgentCodex(
+      {
+        executable:
+          typeof failure === 'string'
+            ? f.root + '/uninstalled-codex'
+            : process.execPath,
+      },
+      f.context,
+    );
+    await assert.rejects(
+      f.execute(agent),
+      typeof failure === 'string' ? /ENOENT/ : /Permanent startup rejection/,
+    );
+    const records = await readAgentRecords(f.context.directory, 0, 100, true);
+    assert.equal(
+      records.items.filter((x) => x.event?.type === 'startup.retrying').length,
+      0,
+    );
+    assert.equal(launches, typeof failure === 'string' ? 0 : 1);
+  }
 });

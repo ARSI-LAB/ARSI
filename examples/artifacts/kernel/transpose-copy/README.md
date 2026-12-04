@@ -114,8 +114,10 @@ Static search first assesses the baseline, then diagnoses the frozen source and
 retrieves external guidance. Each new attempt starts from the entry candidate;
 repairs start from the failed candidate. A valid but slower candidate is
 summarized without promotion. An accepted improvement ends static search; an
-empty static diagnosis skips candidate generation. Both paths can proceed to
-the optional metrics stage.
+empty static diagnosis skips candidate generation. If the initial diagnosis
+remains unavailable after supplements, static search records one failed attempt
+and stops with `diagnosis-unavailable`. All three outcomes can proceed to the
+optional metrics stage.
 
 The metrics stage profiles the current best candidate, analyzes its measured
 bottlenecks, retrieves guidance, and generates a candidate from that incumbent.
@@ -123,8 +125,11 @@ It profiles each accepted improvement before the next round; without promotion,
 the unchanged incumbent's diagnostic evidence is reused. Unavailable profiling
 stops the metrics stage. Diagnosis may return `no-new-hypothesis` to stop without
 retrieval or generation. Three consecutive empty metric proposals also stop by
-default; any candidate resets that separate count. Both modes independently reassess the selected source
-at the end.
+default; any candidate resets that separate count. Both modes require a completed
+summary and recorded history before promoting a candidate. If summary delivery
+remains incomplete, the experiment stops with the delivery error and keeps the
+previous incumbent, completed measurements, and call receipts. Both modes
+independently reassess the selected source after a completed search.
 
 Generation submits a plausible testable candidate without first proving a speedup;
 formal evaluation and selection decide its outcome. History guidance items contain

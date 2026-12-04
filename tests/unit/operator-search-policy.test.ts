@@ -35,6 +35,7 @@ async function setup(
     budget?: JsonObject;
     failSummary?: boolean;
     summarize?: (context: RuntimeContext) => Promise<AgentOutput>;
+    diagnose?: (context: RuntimeContext) => Promise<AgentOutput>;
     diagnoseMetrics?: (
       context: RuntimeContext,
       input: JsonObject,
@@ -125,6 +126,7 @@ async function setup(
           if (stage === 'diagnose-metrics' && options.diagnoseMetrics)
             return options.diagnoseMetrics(context, input);
           if (stage === 'diagnose') {
+            if (options.diagnose) return options.diagnose(context);
             await context.callAgentTool('submit_diagnosis', {
               issues: options.noIssues
                 ? []
@@ -512,6 +514,115 @@ test('summary failure prevents adoption and retry repeats the unfinished summary
       call,
     );
   assert.ok((await f.manager.facts.list('call-attempts')).length > 0);
+});
+
+for (const phase of ['static', 'metrics'] as const)
+  test(`${phase} summary exhaustion leaves the incumbent and measured work intact`, async (t) => {
+    const f = await setup(t, {
+      markers: ['fixture:latency=8'],
+      noIssues: phase === 'metrics',
+      ...(phase === 'metrics'
+        ? {
+            async diagnoseMetrics(context, input) {
+              await context.callAgentTool('submit_diagnosis', {
+                status: 'hypothesis',
+                category: 'vector',
+                summary: 'Measured vector activity',
+                reasoning: 'The profile identifies a vector metric',
+                rootCause: 'A hypothesis about vector work',
+                recommendedFix: 'Test vector work hoisting',
+                evidence: [object(input.evidenceGuide).example],
+              });
+              return { text: '' };
+            },
+          }
+        : {}),
+      async summarize() {
+        return { text: '  ' };
+      },
+    });
+    await assert.rejects(
+      f.manager.run(f.recipePath, { id: `missing-${phase}-summary` }),
+      /Agent delivery incomplete.*Write the attempt summary/,
+    );
+    const record = await f.manager.get(`missing-${phase}-summary`);
+    assert.equal(record.status, 'failed');
+    const partial = object(record.partialOutput);
+    assert.equal(
+      partial.bestCandidateRef,
+      object(record.application).initialCandidateRef,
+    );
+    assert.equal(partial.finalMeasurementRef, null);
+    const calls = await f.manager.facts.list('calls');
+    const generation = calls.find(
+      (call) =>
+        call.bindingId === 'proposer' &&
+        object(call.output ?? {}).status === 'created',
+    );
+    assert.ok(generation);
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.bindingId === 'evaluator' &&
+          call.status === 'succeeded' &&
+          object(call.input).action === 'evaluate' &&
+          object(call.input).candidateRef ===
+            object(generation.output).candidateRef,
+      ),
+    );
+    assert.equal(
+      f.requests.filter(({ input }) => input.stage === 'summarize').length,
+      4,
+    );
+    const requestCount = f.requests.length;
+    await assert.rejects(
+      f.manager.run(f.recipePath, {
+        id: `missing-${phase}-summary`,
+        resume: true,
+      }),
+      /Agent delivery incomplete.*Write the attempt summary/,
+    );
+    assert.equal(f.requests.length, requestCount);
+  });
+
+test('initial static diagnosis exhaustion records one failed attempt and retains the baseline', async (t) => {
+  const f = await setup(t, {
+    async diagnose(context) {
+      await assert.rejects(
+        context.callAgentTool('submit_diagnosis', {
+          issues: [
+            {
+              issue_type: 'loop_invariant_hoisting',
+              issue_summary: 'A claimed invariant',
+              problematic_code: ['not in the source'],
+              evidence: ['The claim is unsupported'],
+            },
+          ],
+        }),
+        /does not occur/,
+      );
+      return { text: 'No valid diagnosis.' };
+    },
+  });
+  const result = await f.manager.run(f.recipePath, {
+    id: 'unavailable-diagnosis',
+  });
+  assert.equal(result.status, 'succeeded');
+  const output = object(result.output);
+  assert.equal(output.stopReason, 'diagnosis-unavailable');
+  assert.equal(
+    output.bestCandidateRef,
+    object(result.application).initialCandidateRef,
+  );
+  assert.ok(Array.isArray(output.attempts));
+  assert.deepEqual(
+    output.attempts.map((attempt) => object(attempt).outcome),
+    ['proposal-failed'],
+  );
+  assert.deepEqual(
+    f.requests.map(({ input }) => input.stage),
+    ['diagnose', 'diagnose', 'diagnose', 'diagnose', 'summarize'],
+  );
 });
 
 test('a blank metric diagnosis reason is rejected and a supplement can supply one', async (t) => {

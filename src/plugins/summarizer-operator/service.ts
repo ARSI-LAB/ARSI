@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import {
+  AgentDeliveryIncompleteError,
+  OperationRejectedError,
   type JsonObject,
   type OperationDefinition,
   type OperatorSummarizerInput,
@@ -123,7 +125,15 @@ async function summaryExplanation(
           ? undefined
           : 'Write the attempt summary in your final reply.',
     },
-  );
+  ).catch((error: unknown) => {
+    if (!(error instanceof AgentDeliveryIncompleteError)) throw error;
+    throw new OperationRejectedError(
+      `Operator summary unavailable. ${error.message}`,
+      {
+        cause: error,
+      },
+    );
+  });
   const insights: Record<'lesson' | 'avoid' | 'try', OperatorInsight[]> = {
     lesson: [],
     avoid: [],

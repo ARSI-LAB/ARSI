@@ -263,4 +263,7 @@ export type PreparedAttempt = {
   } | null;
 };
 
-export type AnalysisReceipt = { analysisRef: string | null };
+export type AnalysisReceipt = {
+  analysisRef: string | null;
+  diagnosisIncomplete?: boolean;
+};

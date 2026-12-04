@@ -109,6 +109,10 @@ async function proposalFailure(
   parentRef: string,
   analysisRef: string,
   error: Error,
+  reasonCode: Extract<
+    OperatorProposerOutput,
+    { status: 'failed' }
+  >['reasonCode'],
   context: RuntimeContext,
 ): Promise<OperatorProposerOutput> {
   const errorRef = await context.artifacts.putJson({
@@ -128,7 +132,7 @@ async function proposalFailure(
     diffRef: null,
     analysisRef,
     errorRef,
-    reasonCode: 'invalid-model-output',
+    reasonCode,
     rationale: error.message,
   };
 }
@@ -290,6 +294,9 @@ export const createOperatorProposer: OperationDefinition<
               : input.parentCandidateRef,
           receipt.analysisRef,
           error,
+          receipt.diagnosisIncomplete
+            ? 'diagnosis-unavailable'
+            : 'invalid-model-output',
           context,
         );
       }

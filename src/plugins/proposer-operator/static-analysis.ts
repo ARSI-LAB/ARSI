@@ -150,6 +150,7 @@ export async function prepareStatic(
       context,
     );
     const snapshot = await operatorSnapshot(entry, config, baseline, context);
+    receipt.diagnosisIncomplete = true;
     const issues = await requestOperatorDiagnosis(
       'diagnose',
       config.agentRef,
@@ -180,6 +181,7 @@ export async function prepareStatic(
           snapshot.files[sourceSnapshot + snapshot.sourcePath]!,
         ),
     );
+    receipt.diagnosisIncomplete = false;
     analysis = { ...base, diagnosisComplete: true, issues };
     if (issues.length) {
       const retrieved = await retrieveStaticKnowledge(
@@ -219,10 +221,12 @@ export async function prepareStatic(
     input.attempt,
     context,
   );
-  if (input.action === 'propose' && !analysis.diagnosisComplete)
+  if (input.action === 'propose' && !analysis.diagnosisComplete) {
+    receipt.diagnosisIncomplete = true;
     throw new OperatorModelOutputError(
       'Static diagnosis did not produce a valid result; no empty-diagnosis claim is available',
     );
+  }
   return {
     parent: await readOperatorCandidate(identity.entryCandidateRef, context),
     baseline: await readAssessment(

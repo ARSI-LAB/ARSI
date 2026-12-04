@@ -78,7 +78,7 @@ The table lists common rule fields used when writing `configSchema`:
 | `oneOf`                              | Define structures where exactly one must match.                                  | An array of Schemas, often used to distinguish inputs and outputs by `action`.     |
 | `x-rsi-path`                         | Mark a configuration field as a file or directory path.                          | Set `'x-rsi-path': 'file'` or `'directory'` on a string field.                     |
 | `x-rsi-binding`                      | Declare the contract required by a binding reference.                            | Set `'x-rsi-binding': 'contract.agent'` on a field that names an Agent binding.    |
-| `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
+| `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). The Manager and standalone Registry calls apply it across delivery rounds and tool validation. | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
 
 Runtime merges Policy and Recipe configuration, fills defaults, validates it, and passes the result to `create`.
 

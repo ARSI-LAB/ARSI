@@ -1,4 +1,4 @@
-import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
+import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import { randomUUID } from 'node:crypto';
 import type {
   AgentInput,

@@ -1,6 +1,6 @@
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
-import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
+import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import {

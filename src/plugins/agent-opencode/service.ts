@@ -1,5 +1,5 @@
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
-import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
+import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import type {
   AgentInput,
   AgentOutput,

@@ -1,6 +1,6 @@
 import { nativeAgentCommand } from '../shared/native-agent/executable.js';
 import { codexCommand } from './executable.js';
-import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
+import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import type {
   AgentInput,
   AgentOutput,

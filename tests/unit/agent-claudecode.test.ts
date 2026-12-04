@@ -348,6 +348,7 @@ test('Claude retries a confirmed missing native conversation from its workspace 
   let runs = 0;
   const f = await claudeAgentFixture(async (spec, consume) => {
     runs++;
+    assert.equal(spec.args.includes('--session-id'), runs === 1);
     if (runs === 2) {
       assert.equal(spec.args[spec.args.indexOf('--resume') + 1], 's1');
       await consume(
@@ -375,7 +376,10 @@ test('Claude retries a confirmed missing native conversation from its workspace 
     );
   });
   t.after(f.close);
-  const agent = await createAgentClaudeCode({ executable }, f.context);
+  const agent = await createAgentClaudeCode(
+    { executable, options: ['--session-id', 's1'] },
+    f.context,
+  );
   const result = await f.execute(
     agent,
     {

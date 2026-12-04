@@ -7,7 +7,10 @@ import type {
   Operation,
 } from '../../contracts/index.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
-import { resolveNativeOptions } from '../shared/native-agent/options.js';
+import {
+  resolveNativeOptions,
+  nativeSessionOptions,
+} from '../shared/native-agent/options.js';
 import { checkOpenCodeAgent } from './doctor.js';
 import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
 import { argvOptionsSchema, type AgentOpenCodeConfig } from './schema.js';
@@ -25,10 +28,16 @@ export const createAgentOpenCode: OperationDefinition<
         throw new Error(
           'OpenCode role dispatch is not supported by this adapter; use native delegation',
         );
-      const { args: options, diagnosticValues } = resolveNativeOptions(
+      const { args, diagnosticValues } = resolveNativeOptions(
         config.options,
         argvOptionsSchema,
         'agent.opencode config.options',
+      );
+      const options = nativeSessionOptions(
+        args,
+        'opencode',
+        context,
+        request.sessionId,
       );
       const continuingSession = options.some((option) =>
         /^(?:--(?:continue|session)(?:=|$)|-[^-][^=]*[cs]|-[cs])/.test(option),

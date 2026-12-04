@@ -1,4 +1,3 @@
-import { continuationOptions } from '../shared/native-agent/options.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import {
   AgentOutputError,
@@ -101,9 +100,7 @@ export async function runSession(options: {
     '--archived',
     // --session alone silently creates a blank session for an expired ID. A fork requires the recorded history.
     ...(request.sessionId ? ['--session', request.sessionId, '--fork'] : []),
-    ...(request.sessionId
-      ? continuationOptions(config.options ?? [], 'opencode')
-      : (config.options ?? [])),
+    ...(config.options ?? []),
   ];
   const messages = new Map<string, string>();
   let sessionId: string | undefined;

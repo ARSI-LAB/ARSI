@@ -163,7 +163,11 @@ test('DSH falls back to the workspace when the headless profile cannot persist a
     let launches = 0;
     const f = await agentFixture(async (spec, consume) => {
       launches++;
-      if (spec.args.includes('--session-id')) {
+      assert.equal(
+        spec.args.filter((arg) => arg === '--session-id').length,
+        launches < 3 ? 1 : 0,
+      );
+      if (launches === 2) {
         if (started)
           await consume(
             JSON.stringify({ type: 'session', sessionId: 's1' }),
@@ -197,7 +201,7 @@ test('DSH falls back to the workspace when the headless profile cannot persist a
     });
     t.after(f.close);
     const agent = await createAgentDsh(
-      { executable: process.execPath },
+      { executable: process.execPath, options: ['--session-id', 's1'] },
       f.context,
     );
     const run = f.execute(

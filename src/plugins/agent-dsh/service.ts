@@ -3,7 +3,10 @@ import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
 import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { observeNative } from '../shared/native-agent/observe.js';
-import { resolveNativeOptions } from '../shared/native-agent/options.js';
+import {
+  resolveNativeOptions,
+  nativeSessionOptions,
+} from '../shared/native-agent/options.js';
 import {
   AgentOutputError,
   AgentSessionUnavailableError,
@@ -33,10 +36,16 @@ export const createAgentDsh: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For DSH role delegation, use native subagents');
-      const { args: options, diagnosticValues } = resolveNativeOptions(
+      const { args, diagnosticValues } = resolveNativeOptions(
         config.options,
         configSchema.properties.options,
         'agent.dsh config.options',
+      );
+      const options = nativeSessionOptions(
+        args,
+        'dsh',
+        context,
+        request.sessionId,
       );
       if (
         request.capture &&

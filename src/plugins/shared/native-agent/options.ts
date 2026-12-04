@@ -1,4 +1,5 @@
-import type { JsonObject } from '../../../contracts/index.js';
+import { deliverySupplement } from '../../../shared/agent-delivery.js';
+import type { JsonObject, RuntimeContext } from '../../../contracts/index.js';
 import { validate } from '../../../shared/schema.js';
 
 export const nativeOptionEnvironmentReference =
@@ -54,30 +55,40 @@ export function resolveNativeOptions(
   };
 }
 
-/** Replace the first round's conversation selection while retaining other native arguments. */
-export function continuationOptions(
-  options: readonly string[],
-  backend: 'claude' | 'opencode',
+/** Recipe session selection applies only to the first round of a delivery. */
+export function nativeSessionOptions(
+  options: string[],
+  backend: 'claude' | 'opencode' | 'dsh',
+  context: RuntimeContext,
+  sessionId?: string,
 ): string[] {
-  const selection =
-    backend === 'claude'
-      ? /^(?:--session-id|--resume|--from-pr|-r)(?:=|$)/
-      : /^(?:--session|-s)(?:=|$)/;
-  const short = backend === 'claude' ? '-r' : '-s';
-  const fork = backend === 'claude' ? '--fork-session' : '--fork';
+  if (
+    !sessionId &&
+    !(deliverySupplement in context && context[deliverySupplement] === true)
+  )
+    return options;
+  const selectors = {
+    claude: ['--session-id', '--resume', '--from-pr', '-r'],
+    opencode: ['--session', '-s'],
+    dsh: ['--session-id'],
+  }[backend];
+  const short = selectors.find((flag) => flag.length === 2);
+  const switches: string[] = {
+    claude: ['--continue', '--fork-session'],
+    opencode: ['--continue', '--fork'],
+    dsh: [],
+  }[backend];
   const result: string[] = [];
   for (let i = 0; i < options.length; i++) {
-    // Both CLIs accept the boolean -c in short-option groups, e.g. -cs <id>.
-    const arg = options[i]!.replace(/^-c+/, '-');
-    if (arg === '-' || arg === '--continue' || arg === fork) continue;
-    if (selection.test(arg)) {
-      if (
-        !arg.includes('=') &&
-        options[i + 1] &&
-        !options[i + 1]!.startsWith('-')
-      )
+    // Claude and OpenCode also accept -c in short-option groups, e.g. -cs <id>.
+    const raw = options[i]!;
+    const arg = backend === 'dsh' ? raw : raw.replace(/^-c+/, '-');
+    const name = arg.split('=', 1)[0]!;
+    if (arg === '-' || switches.includes(name)) continue;
+    if (selectors.includes(name)) {
+      if (arg === name && options[i + 1] && !options[i + 1]!.startsWith('-'))
         i++;
-    } else if (!arg.startsWith(short)) {
+    } else if (!short || !arg.startsWith(short)) {
       result.push(arg);
     }
   }

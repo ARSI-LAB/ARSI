@@ -10,7 +10,10 @@ import type {
   Operation,
 } from '../../contracts/index.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
-import { resolveNativeOptions } from '../shared/native-agent/options.js';
+import {
+  resolveNativeOptions,
+  nativeSessionOptions,
+} from '../shared/native-agent/options.js';
 import { checkClaudeCodeAgent } from './doctor.js';
 
 import { configSchema, type AgentClaudeCodeConfig } from './schema.js';
@@ -27,10 +30,16 @@ export const createAgentClaudeCode: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For Claude Code role delegation, use native Agent');
-      const { args: options, diagnosticValues } = resolveNativeOptions(
+      const { args, diagnosticValues } = resolveNativeOptions(
         config.options,
         configSchema.properties.options,
         'agent.claudecode config.options',
+      );
+      const options = nativeSessionOptions(
+        args,
+        'claude',
+        context,
+        request.sessionId,
       );
       if (
         request.capture &&

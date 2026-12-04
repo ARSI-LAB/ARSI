@@ -255,6 +255,17 @@ test('OpenCode forks the delivered session without replaying its initial session
     const calls: string[][] = [];
     const f = await agentFixture(async (spec, consume) => {
       calls.push(spec.args.slice(spec.args.indexOf('--archived') + 1));
+      if (calls.length === 2) {
+        await consume(
+          JSON.stringify({
+            type: 'error',
+            sessionID: '',
+            error: { message: 'Session not found' },
+          }),
+          () => {},
+        );
+        return;
+      }
       const text = calls.length === 1 ? 'Partial' : 'Done';
       await consume(
         JSON.stringify({
@@ -293,6 +304,7 @@ test('OpenCode forks the delivered session without replaying its initial session
     assert.deepEqual(calls, [
       [...selector, ...unrelated],
       ['--session', 's1', '--fork', ...unrelated],
+      unrelated,
     ]);
   }
 });

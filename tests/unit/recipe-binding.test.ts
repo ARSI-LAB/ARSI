@@ -269,7 +269,7 @@ async function recipeFixture(t: test.TestContext): Promise<{
         input: { candidate: '${{ application.initialCandidate }}' },
       },
       bindings: { worker: { config: { nested: { overridden: './new' } } } },
-      budget: { modelCalls: 0, operations: 10 },
+      budget: { operations: 10, customUnits: 0.5 },
     },
   };
 }
@@ -295,7 +295,7 @@ test('Recipe assembles registered definitions, prepares paths/defaults and prese
     },
   });
   assert.equal(recipe.description, 'Assembly test');
-  assert.deepEqual(recipe.budget, { modelCalls: 0, operations: 10 });
+  assert.deepEqual(recipe.budget, { operations: 10, customUnits: 0.5 });
   assert.deepEqual(recipe.toJSON().policy, {
     id: 'policy.test',
     config: recipe.policyConfig,
@@ -536,7 +536,7 @@ test('Harness虏 uses the generic Reflection goal and limits evolution to its in
   });
 });
 
-test('bundled Recipes preserve time budgets without injecting call or token limits', async (t) => {
+test('bundled Recipes preserve time budgets and optional token limits', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
@@ -567,7 +567,6 @@ test('bundled Recipes preserve time budgets without injecting call or token limi
     delete agentConfig.timeoutMs;
     delete agentConfig.executionTimeoutMs;
     const recipe = await Recipe.fromJSON(raw, registry, { sourcePath });
-    assert.equal(recipe.budget.modelCalls, undefined);
     assert.equal(recipe.bindings.agent!.config.maxTokens, undefined);
     for (const service of Object.values(
       object(recipe.bindings.evaluator!.config.services),
@@ -575,7 +574,6 @@ test('bundled Recipes preserve time budgets without injecting call or token limi
       assert.equal(object(service).maxTokens, undefined);
     assert.equal(recipe.bindings.agent!.config.timeoutMs, undefined);
     assert.equal(recipe.bindings.agent!.config.executionTimeoutMs, undefined);
-    assert.equal(recipe.reflection?.budget.modelCalls, undefined);
     assert.equal(recipe.reflection?.config.maxModelCalls, undefined);
     const editors = Object.entries(recipe.bindings).filter(([, binding]) =>
       ['proposer.agent', 'memory.agent', 'selector.artifact'].includes(
@@ -597,13 +595,11 @@ test('bundled Recipes preserve time budgets without injecting call or token limi
       if (original === undefined) delete overrides[bindingName];
       else overrides[bindingName] = original;
     }
-    object(raw.budget).modelCalls = 17;
     agentConfig.maxTokens = 32768;
     object(evaluatorServices.default).maxTokens = 65536;
     agentConfig.timeoutMs = 1800000;
     agentConfig.executionTimeoutMs = 3600000;
     const limited = await Recipe.fromJSON(raw, registry, { sourcePath });
-    assert.equal(limited.budget.modelCalls, 17);
     assert.equal(limited.bindings.agent!.config.maxTokens, 32768);
     assert.equal(
       object(object(limited.bindings.evaluator!.config.services).default)
@@ -711,7 +707,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
       targets: { include: { worker: ['nested'] } },
       implementation: { ref: 'reflection.test' },
       goal: './goal.md',
-      budget: { modelCalls: 0 },
+      budget: { timeoutSeconds: 5 },
     }),
   );
   await writeFile(policyPath, stringify(policy));
@@ -736,6 +732,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
   });
   assert.equal(recipe.reflection?.goal, 'Improve the selected resources.');
   assert.deepEqual(recipe.reflection?.config, { mode: 'safe' });
+  assert.deepEqual(recipe.reflection?.budget, { elapsedWallMs: 5000 });
   assert.equal(
     object(recipe.toJSON().reflection).configFile,
     './reflection.yaml',
@@ -751,6 +748,28 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
   assert.deepEqual(restored.reflection, recipe.reflection);
   assert.notEqual(restored.reflection, recipe.reflection);
   await assert.rejects(Recipe.load(recipePath, registry));
+});
+
+test('Recipe rejects model call limits in Memory and Reflection config files', async (t) => {
+  const { registry, directory, recipe } = await recipeFixture(t);
+  for (const kind of ['memory', 'reflection'] as const) {
+    const configFile = './' + kind + '.yaml';
+    await writeFile(
+      join(directory, configFile),
+      stringify({
+        ...(kind === 'reflection'
+          ? { targets: { include: { worker: '*' } } }
+          : {}),
+        budget: { modelCalls: 1 },
+      }),
+    );
+    await assert.rejects(
+      Recipe.fromJSON({ ...recipe, [kind]: { configFile } }, registry, {
+        sourcePath: join(directory, 'recipe.yaml'),
+      }),
+      /budget.*additional properties.*modelCalls/,
+    );
+  }
 });
 
 test('Recipe rejects missing bindings and unavailable input roots during assembly', async (t) => {

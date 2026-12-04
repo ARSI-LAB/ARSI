@@ -20,7 +20,7 @@ After writing the Recipe, follow the [validation, concurrency analysis, diagnost
 
 Copy the base [starter](quickstart.md), then copy the contents of `assets/terminalbench/` into the same destination, including [terminalbench-recipe.yaml](../assets/terminalbench/terminalbench-recipe.yaml) and [terminalbench-policy.yaml](../assets/terminalbench/terminalbench-policy.yaml). This variant uses the real SDK evaluator, the bundled AgentBundle, a real model proposer and metric selection. It measures the baseline, proposes at most one changed candidate, evaluates it on the same task and retains the selected candidate/measurement pair. A no-change proposal retains the baseline. It does not use the synthetic text evaluator.
 
-The default task is `terminal-bench/html-js-filter`, TerminalBench 4.0, one concurrent task, at most two evaluator calls and eight RSI model requests. The candidate editor may change only `prompt.md`. `successRate` is the intended metric for the supported adapter; verify its actual definition, availability, coverage and comparisonKey in results. Do not rename an unrelated metric to satisfy selection.
+The template uses `terminal-bench/html-js-filter` on TerminalBench 4.0 with one concurrent task and at most two evaluator calls. The candidate editor may change only `prompt.md`. `successRate` is the intended metric for the supported adapter; verify its actual definition, availability, coverage and comparisonKey in results. Do not rename an unrelated metric to satisfy selection.
 
 Follow [TerminalBench runtime preparation](terminalbench-runtime.md) and the bundled `terminalbench-preflight.mjs` for task assets, image identities, Docker context and solver gateway connectivity. These provide the public preparation path without repository source. Before launch, confirm:
 
@@ -28,7 +28,7 @@ Follow [TerminalBench runtime preparation](terminalbench-runtime.md) and the bun
 - The selected task and its benchmark assets are available; changing task IDs requires supported installed tasks, not invented IDs.
 - Docker and the required images work in the actual executor environment. On ARM, `linux/amd64` requires working emulation; a successful schema check does not establish this.
 - `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY` are securely provided. The solver must reach the endpoint from its execution environment; host localhost does not imply container reachability.
-- The user authorizes the benchmark cost. The recipe limits each evaluator run to 300 seconds and the RSI stage to 900000 ms with cleanup reserve. RSI `modelCalls` counts editor calls, **not all benchmark solver requests**. Establish a separate solver/gateway spending limit before real execution; if unavailable, stop at prepared configuration.
+- The user authorizes the benchmark cost. The recipe limits each evaluator run to 300 seconds and the RSI stage to 900000 ms with cleanup reserve. Establish a separate solver/gateway spending limit before real execution; if unavailable, stop at prepared configuration.
 
 ```sh
 # Analyze execution/preparation concurrency, then diagnose on the execution host.

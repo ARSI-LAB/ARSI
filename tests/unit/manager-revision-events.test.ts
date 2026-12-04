@@ -204,7 +204,7 @@ test('Manager activates committed revisions before notifying, retains the old ch
       targets: { include: { worker: ['prompt'], unused: ['prompt'] } },
       goal: './reflection-goal.md',
       implementation: { ref: 'revision.reflector', config: {} },
-      budget: { modelCalls: 1, timeoutSeconds: 5 },
+      budget: { timeoutSeconds: 5 },
     }),
   );
   await writeFile(

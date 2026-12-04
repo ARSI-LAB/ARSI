@@ -28,7 +28,6 @@ try {
   );
   assert.equal(selected.candidateRef, record.output.candidateRef);
   assert.equal(selected.metrics.checkPhrase.value.value, 1);
-  assert.equal(record.usage.modelCalls ?? 0, 0);
   const candidates = (await runtime.manager.facts.list('candidates')).filter(
     (c) => c.experimentId === id,
   );

@@ -29,7 +29,6 @@ test('operator stages derive separate scopes, preserve cancellation and reject a
     signal: new AbortController().signal,
     async invokeAgent(this: RuntimeContext, binding, request) {
       assert.equal(binding, 'agent');
-      assert.equal(this.scope?.limits.modelCalls, undefined);
       assert.ok(typeof request.cwd === 'string');
       assert.deepEqual(Object.keys(request).sort(), [
         'cwd',
@@ -87,7 +86,7 @@ test('operator stages derive separate scopes, preserve cancellation and reject a
         scope: {
           id: 'outer',
           signal: context.signal,
-          limits: { modelCalls: 100, evidenceBytes: 100 },
+          limits: { evidenceBytes: 100 },
         },
       }),
     ),
@@ -240,7 +239,7 @@ test('operator stage timeout can be disabled while parent cancellation still pro
 
 type Reply = { read: true } | { delegate: true } | { result: JsonObject };
 
-async function modelFixture(replies: Reply[], modelCalls = 64) {
+async function modelFixture(replies: Reply[]) {
   let requests = 0;
   const server = createServer(async (request, response) => {
     for await (const _chunk of request) {
@@ -327,7 +326,7 @@ async function modelFixture(replies: Reply[], modelCalls = 64) {
           30000,
         ),
       {
-        budget: { modelCalls, elapsedWallMs: 30000 },
+        budget: { elapsedWallMs: 30000 },
         plugins: [piDefinition],
         bindings: {
           agent: {
@@ -358,15 +357,6 @@ async function modelFixture(replies: Reply[], modelCalls = 64) {
   };
 }
 
-const continuedProposal: Reply[] = [
-  { read: true },
-  { read: true },
-  { delegate: true },
-  { read: true },
-  { result: { findings: 'reviewed source' } },
-  { result: { accepted: true } },
-];
-
 test('operator stage completes tool continuations and delegated review beyond 24 model calls', async (t) => {
   const fixture = await modelFixture([
     { delegate: true },
@@ -380,10 +370,9 @@ test('operator stage completes tool continuations and delegated review beyond 24
   assert.deepEqual(result.output, { accepted: true });
   assert.equal(fixture.requestCount(), 27);
   const budget = await fixture.manager.facts.read('budgets', 'test');
-  assert.equal(budget.modelCalls, 27);
   const scopes = object(budget.scopes);
   assert.equal(Object.keys(scopes).length, 1);
-  assert.equal(object(Object.values(scopes)[0]).modelCalls, 27);
+  assert.equal(object(Object.values(scopes)[0]).operations, 1);
   const calls = (await fixture.manager.facts.list('calls')).filter(
     (call) => call.bindingId === 'agent',
   );
@@ -417,16 +406,6 @@ test('operator stage completes tool continuations and delegated review beyond 24
         item.event.text === 'Review the authorized source',
     ),
   );
-});
-
-test('lower Manager model budget stops an operator stage before its next external request', async (t) => {
-  const fixture = await modelFixture(continuedProposal, 4);
-  t.after(() => fixture.close());
-  await assert.rejects(fixture.run(), /Budget exceeded: modelCalls/);
-  assert.equal(fixture.requestCount(), 4);
-  const budget = await fixture.manager.facts.read('budgets', 'test');
-  assert.equal(budget.modelCalls, 4);
-  assert.equal(object(Object.values(object(budget.scopes))[0]).modelCalls, 4);
 });
 
 test('operator model stage bounds all calls with one propagated timeout without cancelling its parent', async (t) => {

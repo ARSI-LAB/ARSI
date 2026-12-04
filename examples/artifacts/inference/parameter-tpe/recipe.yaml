@@ -122,8 +122,6 @@ budget:
   # Allow one baseline evaluation plus up to four candidate evaluations.
   operations: 100
   evaluationRuns: 5
-  # TPE search makes no RSI evolution-model calls; AgentX requests are separate.
-  modelCalls: 0
   # Total experiment wall time (24h) and reserved cleanup time (1min), ms.
   elapsedWallMs: 86400000
   cleanupReserveMs: 60000

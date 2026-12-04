@@ -88,7 +88,7 @@ test('observation HTTP projects existing facts, isolates experiments and never m
   );
   const overview = parseOverview(await get('/run-alpha'));
   assert.equal(overview.usage?.operations, 12);
-  assert.equal(overview.limits.modelCalls, 20);
+  assert.equal(overview.limits.operations, 100);
   assert.match(overview.output!.text, /REDACTED/);
   assert.equal(parseOverview(await get('/run-other')).usage, null);
   const calls = parseCalls(await get('/run-alpha/calls?limit=1'));

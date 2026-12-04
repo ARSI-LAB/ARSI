@@ -47,7 +47,6 @@ interface EvaluationCall {
 
 interface AgentCall {
   moduleId: string;
-  modelCalls: number;
   request: AgentInput;
   metadata: JsonObject;
   evidence: JsonObject;
@@ -513,9 +512,6 @@ function fakeAgentPlugin(
               ]),
           );
           const paths = Object.keys(files).sort();
-          const modelCalls = reads + 1;
-          for (let index = 0; index < modelCalls; index++)
-            await context.charge('modelCalls', 1);
           for (let index = 0; index < reads; index++) {
             const path = paths[index % paths.length];
             if (path === undefined || typeof files[path] !== 'string')
@@ -523,7 +519,6 @@ function fakeAgentPlugin(
           }
           calls.push({
             moduleId,
-            modelCalls,
             request: input,
             metadata,
             evidence,
@@ -558,7 +553,6 @@ export async function runGepa(options: {
   selectionTasks: string[];
   scoreTable: Record<string, ScoreEntry>;
   proposals: Record<string, string | null>;
-  modelCallBudget?: number;
   reads?: number;
   agentOutput?: JsonObject;
   baselineFiles?: Record<string, string>;
@@ -826,7 +820,6 @@ export async function runGepa(options: {
       budget: {
         operations: 1000,
         evaluationRuns: 100,
-        modelCalls: options.modelCallBudget ?? 1000,
         elapsedWallMs: 60000,
       },
     }),

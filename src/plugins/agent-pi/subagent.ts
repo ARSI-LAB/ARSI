@@ -18,7 +18,7 @@ export async function readProjectRole(
   return { path, content: await readFile(path, 'utf8') };
 }
 
-/** Native Pi delegation stays inside the SDK call and its shared model budget. */
+/** Native Pi delegation runs within the parent Agent invocation. */
 export async function createProjectSubagentTool(
   cwd: string,
   invoke: (

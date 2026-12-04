@@ -86,7 +86,7 @@ pnpm arsi show transpose-copy-search-001
 Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录独立最终评测，
 `finalTimingStable` 检查选中结果与复测结果的延迟差是否不超过二者均值的 5%。
 这些结论只适用于所记录的协议；可靠加速需要在真实设备上重复测量。
-Manager 执行 Recipe 的操作数、模型调用数、评测次数和时间预算限制。
+Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 预算耗尽后，通过标准失败与恢复路径停止执行。
 
 ## 搜索模式与限制
@@ -131,7 +131,7 @@ Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`�
 | `bindings.evaluator.config.benchmark.config.warmup` / `repeat` | `5` / `20` | 评测预热次数与计时重复次数。                                                         |
 | `bindings.selector.config.minRelativeImprovement`              | `0.02`     | 合格候选平均延迟所需的相对降低比例。                                                 |
 
-Manager 的预算为 4,096 次操作、65 次评测、2,048 次模型调用、12 小时总时长，另设 60 秒清理预留。评测次数包含 `evaluate` 和 `profile`，模型调用数包含工具调用后的后续请求和委派请求。可按设备可用时间和模型配额调整这些上限。
+Manager 的预算为 4,096 次操作、65 次评测、12 小时总时长，另设 60 秒清理预留。评测次数包含 `evaluate` 和 `profile`。可按设备可用时间调整这些上限。
 
 Proposer 的阶段和检索超时均接受 0 到 2147483647 的整数毫秒数。省略检索字节上限时，不限制对应维度。
 Application 的 [Target](./target.yaml) 控制源码大小与修改字节数上限；

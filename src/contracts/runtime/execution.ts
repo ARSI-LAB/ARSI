@@ -4,7 +4,6 @@ export interface BudgetScope {
   id: string;
   signal: AbortSignal;
   limits: {
-    modelCalls?: number;
     elapsedWallMs?: number;
     evidenceBytes?: number;
   };

@@ -47,7 +47,7 @@ export type OperatorStageInput = {
   outputSchema: JsonObject;
 };
 
-/** A request and all delegated sessions share Manager-owned accounting. */
+/** The Agent and its delegated work share the configured stage deadline. */
 export async function requestOperatorAgent(
   stage: OperatorAgentStage,
   agentRef: string,

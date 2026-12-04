@@ -114,7 +114,7 @@ function partialForEachStep(items: ItemResult[]): JsonObject {
         },
       });
   }
-  return { output };
+  return { status: 'partial', output };
 }
 
 type PolicyInvocation = (
@@ -220,7 +220,9 @@ export function partialPolicyOutput(
   const projection = policy.partialOutput;
   // Only checkpoint templates can explicitly guard an unfinished top-level step.
   const steps: JsonObject = projection
-    ? Object.fromEntries(policy.steps.map(({ id }) => [id, { output: null }]))
+    ? Object.fromEntries(
+        policy.steps.map(({ id }) => [id, { status: 'pending', output: null }]),
+      )
     : {};
   for (const [path, raw] of Object.entries(journal)) {
     const record = object(raw);
@@ -228,12 +230,13 @@ export function partialPolicyOutput(
     const [, id, child] = path.split('/');
     if (child === undefined && id !== undefined) {
       const result = readStepResult(record.result);
-      if (result.kind === 'completed') steps[id] = { output: result.output };
+      if (result.kind === 'completed')
+        steps[id] = { status: 'completed', output: result.output };
       if (result.kind === 'partial')
         steps[id] = partialForEachStep(result.items);
       if (result.kind === 'unavailable')
         steps[id] = projection
-          ? { output: null }
+          ? { status: 'unavailable', reason: result.reason, output: null }
           : unavailableStep(result.reason);
     }
   }
@@ -552,6 +555,7 @@ export async function runPolicy(
       }
       if (result.kind !== 'completed') return result;
       frame.outputs[step.id] = freezeSnapshot({
+        status: 'completed',
         output: structuredClone(result.output),
       });
     }

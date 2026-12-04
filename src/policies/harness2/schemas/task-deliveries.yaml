@@ -22,7 +22,23 @@ properties:
         - measurementRef
         - decisionRef
       additionalProperties: false
+  missingDeliveries:
+    type: array
+    items:
+      type: object
+      properties:
+        taskId:
+          type: string
+          minLength: 1
+        reason:
+          type: string
+          minLength: 1
+      required:
+        - taskId
+        - reason
+      additionalProperties: false
 required:
   - baseline
   - deliveries
+  - missingDeliveries
 additionalProperties: false

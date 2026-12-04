@@ -29,6 +29,7 @@ import {
   parseSteps,
   type Step,
 } from '../policy/steps.js';
+import { isStepResultPath } from './scope.js';
 
 /** Explicit rejection limits; graphs are never silently truncated. */
 export const policyStructureLimits = {
@@ -479,7 +480,7 @@ class Projection {
   ): { nodeId: string; path: string[] } | null {
     const [root, ...path] = reference.parts;
     if (root === 'steps') {
-      if (path.length < 2 || path[1] !== 'output') return null;
+      if (!isStepResultPath(reference.parts)) return null;
       const name = path[0]!;
       const frame = [...context.frames]
         .reverse()
@@ -678,14 +679,16 @@ class Projection {
         continue;
       }
       const node = this.nodes.get(resolved.nodeId)!;
-      const collection = this.records.get(node.id)?.step instanceof ForEachStep;
+      const collection =
+        resolved.path[0] === 'output' &&
+        this.records.get(node.id)?.step instanceof ForEachStep;
       const sourcePath = collection ? ['output'] : resolved.path;
       const source = this.port(
         node.id,
         node.kind === 'step' ? 'output' : 'field',
         sourcePath,
         node.kind === 'step'
-          ? `${this.records.get(node.id)!.model.location}/output`
+          ? `${this.records.get(node.id)!.model.location}/${sourcePath[0]}`
           : node.id.slice(this.input.definitionDigest.length + 1),
         collection ? 'output (collection)' : undefined,
       );

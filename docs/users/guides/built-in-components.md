@@ -27,6 +27,8 @@ Choose a built-in Policy for your optimization needs; see its README for configu
 | `policy.operator-search`                                       | Optimize Triton-Ascend kernels using correctness checks and performance feedback.                               | [README](../../../examples/artifacts/kernel/transpose-copy/README.md)    |
 | `policy.gym-rsi`                                               | Run Gym training search, then gate the frozen candidate with Gym's locked holdout.                            | [README](../../../examples/harness/dsh-gym-gaia/README.md)              |
 
+Harness² preserves successful task selections in `deliveries`. When selection remains unavailable after the Agent's delivery rounds, Harness² records the task ID and reason in `missingDeliveries` and continues with the other tasks.
+
 Agent, Grid, and Optuna each evaluate the initial configuration once before search. Supply a configuration that can start the service and reserve one evaluation run for the baseline. A baseline evaluation failure stops the experiment.
 
 `policy.parameter-agent` invokes `evaluator.inferencebench` directly for each candidate, serially. A confirmed, cleaned startup failure records a failed Measurement and rejects that candidate. SDK measurement failures, cancellation, incomplete collection or unconfirmed cleanup stop the experiment. A failed baseline cannot seed the search. With its default `selector.inference`, the Policy can retain an improved candidate before all performance targets are met. Its output keeps the incumbent `candidateRef` and `measurementRef`; `candidateFeasible` reports whether it satisfies the configured constraints, including when `status` is `no-feasible-configuration`.

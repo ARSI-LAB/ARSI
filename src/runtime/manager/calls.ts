@@ -120,6 +120,39 @@ export function callIdentity(
   );
 }
 
+async function assertAgentSettled(
+  facts: FactStore,
+  prior: JsonObject,
+): Promise<void> {
+  let journal: JsonObject | undefined;
+  try {
+    journal = await facts.read(
+      'agent-delivery',
+      string(prior.agentDeliveryKey, 'Agent delivery key'),
+    );
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+      throw error;
+    // A running receipt can precede the journal write that starts execution.
+    if (prior.status === 'unknown')
+      throw Object.assign(
+        new Error(
+          'Cannot resume an Agent call with an unconfirmed execution outcome',
+          { cause: error },
+        ),
+        { status: 'unknown' },
+      );
+  }
+  if (journal && journal.phase !== 'sealed' && journal.phase !== 'settled') {
+    throw Object.assign(
+      new Error(
+        'Previous Agent round did not settle; outcome remains unconfirmed',
+      ),
+      { status: 'unknown' },
+    );
+  }
+}
+
 export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
   const { id, context, charge } = options;
   const facts = options.facts;
@@ -135,6 +168,18 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       await persistFact(facts, kind, key, value);
     },
   };
+  // A changed request has a different replay key, but still belongs to the same business call.
+  const unfinishedAgentCalls = new Map<
+    string,
+    { receipts: JsonObject[]; settled?: Promise<void> }
+  >();
+  for (const [path, receipt] of options.retryCalls ?? []) {
+    if (!path.startsWith('agent/') || receipt.status === 'succeeded') continue;
+    const parent = string(receipt.parentCallId);
+    const siblings = unfinishedAgentCalls.get(parent) ?? { receipts: [] };
+    siblings.receipts.push(receipt);
+    unfinishedAgentCalls.set(parent, siblings);
+  }
   const active = new Map<string, Promise<JsonValue>>();
   const uncertain = new Map<string, () => Promise<void>>();
   const childFailures = new Map<string, unknown>();
@@ -306,41 +351,19 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         agentInput && prior
           ? string(prior.agentDeliveryKey, 'Agent delivery key')
           : callId;
-      if (agentInput && prior) {
-        let journal: JsonObject | undefined;
-        try {
-          journal = await facts.read('agent-delivery', priorDeliveryKey);
-        } catch (error) {
-          if (
-            !(
-              error instanceof Error &&
-              'code' in error &&
-              error.code === 'ENOENT'
-            )
-          )
-            throw error;
-          // A running receipt can precede the journal write that starts execution.
-          if (prior.status === 'unknown')
-            throw Object.assign(
-              new Error(
-                'Cannot resume an Agent call with an unconfirmed execution outcome',
-                { cause: error },
-              ),
-              { status: 'unknown' },
-            );
+      if (agentInput) {
+        const siblings = unfinishedAgentCalls.get(caller.callId);
+        if (siblings) {
+          siblings.settled ??= Promise.all(
+            siblings.receipts.map((call) => assertAgentSettled(facts, call)),
+          ).then(() => {});
+          await siblings.settled;
         }
         if (
-          journal &&
-          journal.phase !== 'sealed' &&
-          journal.phase !== 'settled'
-        ) {
-          throw Object.assign(
-            new Error(
-              'Previous Agent round did not settle; outcome remains unconfirmed',
-            ),
-            { status: 'unknown' },
-          );
-        }
+          prior &&
+          !siblings?.receipts.some((call) => call.callId === prior.callId)
+        )
+          await assertAgentSettled(facts, prior);
       }
       const deliveryKey = sameRequest
         ? priorDeliveryKey

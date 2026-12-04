@@ -126,6 +126,8 @@ If `--resume` reports a changed locked runtime evolution implementation, use the
 - Retry keeps recorded usage and the original start time. Update the Recipe budget if the experiment exhausted it.
 - Once the previous execution releases the experiment lock or the lock expires after a crash, the Runtime can retry incomplete calls and archives the previous receipt and any unresolved cleanup record. For Agent calls it first checks the delivery journal. A confirmed delivery is replayed, a settled round can continue, and a round that may still be executing blocks a second launch. Other external operations may repeat on retry if their previous outcome is unknown.
 
+An unresolved native Agent run blocks new model calls from the same business step across resume, including when its prompt or prepared files change.
+
 ## Clean up experiment resources
 
 RSI retains reusable resources after every run. When you request cleanup, RSI collects bindings from the current and archived Recipes and creates a temporary instance for each distinct `(bindingId, pluginId)` using its most recently saved configuration. Bindings skipped during execution are included. AgentBench and OperatorBench can release eligible SDK resources.

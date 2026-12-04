@@ -44,7 +44,8 @@ export function createAgentInvoker(
         request,
         'artifact:' + basename(dirname(request.cwd)),
       );
-    if (unconfirmed.has(key)) throw unconfirmed.get(key);
+    const owner = policyPath ?? this.callId;
+    if (unconfirmed.has(owner)) throw unconfirmed.get(owner);
     let path = policyPath;
     if (!path) {
       const occurrence = (occurrences.get(key) ?? 0) + 1;
@@ -74,7 +75,7 @@ export function createAgentInvoker(
       throw new Error(
         'Agent admission cannot change the business tools or capture directories',
       );
-    if (unconfirmed.has(key)) throw unconfirmed.get(key);
+    if (unconfirmed.has(owner)) throw unconfirmed.get(owner);
     const output = await calls
       .invoke(
         agentRef,
@@ -93,7 +94,7 @@ export function createAgentInvoker(
           'status' in error &&
           error.status === 'unknown'
         )
-          unconfirmed.set(key, error);
+          unconfirmed.set(owner, error);
         throw error;
       });
     deadline?.signal.throwIfAborted();

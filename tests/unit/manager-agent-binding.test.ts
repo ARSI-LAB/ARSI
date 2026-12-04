@@ -500,6 +500,10 @@ test('an unknown outcome stops further Agent calls and retains its original rece
         scope.invokeAgent('agent', request),
         /unconfirmed fixture/,
       );
+      await assert.rejects(
+        scope.invokeAgent('agent', { ...request, message: 'Updated task' }),
+        /unconfirmed fixture/,
+      );
       assert.deepEqual(await readAgentRecords(directory, 0, 100, true), before);
       assert.deepEqual(await context.facts.list('call-attempts'), []);
       return {};

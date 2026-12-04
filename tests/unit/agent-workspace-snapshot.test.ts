@@ -87,6 +87,7 @@ for (const outcome of ['unknown', 'succeeded'] as const) {
     const firstMessage = 'Run. First admission.';
     const secondMessage = 'Run. Second admission.';
     let admittedMessage = firstMessage;
+    let projectPrompt = 'work';
     let finish = false;
     const agent: OperationDefinition = {
       id: 'test.rewritten-agent',
@@ -109,7 +110,7 @@ for (const outcome of ['unknown', 'succeeded'] as const) {
     };
     const fixture = await managerFixture(
       async (ctx) => {
-        const cwd = await prepareAgentProject(ctx, 'work', {}, [], []);
+        const cwd = await prepareAgentProject(ctx, projectPrompt, {}, [], []);
         ctx.event.on('rsi/before-agent-invoke', async (_event, next) => {
           const decision = await next();
           if (decision.kind === 'proceed')
@@ -145,6 +146,8 @@ for (const outcome of ['unknown', 'succeeded'] as const) {
       });
     if (outcome === 'unknown') {
       admittedMessage = secondMessage;
+      await assert.rejects(resume(), /outcome remains unconfirmed/);
+      projectPrompt = 'Revised business prompt';
       await assert.rejects(resume(), /outcome remains unconfirmed/);
       assert.deepEqual(submitted, [firstMessage]);
     } else {

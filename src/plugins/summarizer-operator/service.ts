@@ -104,9 +104,19 @@ async function summaryExplanation(
       },
     ],
     {
-      validateTool(name, input) {
-        if (name === 'register_insight')
-          assertInsightEvidence(input.basis, refs);
+      validateTool(name, input, accepted) {
+        if (name !== 'register_insight') return;
+        assertInsightEvidence(input.basis, refs);
+        if (
+          accepted.some(
+            (call) =>
+              call.name === name &&
+              call.input.category === input.category &&
+              call.input.text === input.text &&
+              call.input.basis === input.basis,
+          )
+        )
+          return 'already-accepted';
       },
       missingDelivery: (_accepted, text) =>
         text.trim()

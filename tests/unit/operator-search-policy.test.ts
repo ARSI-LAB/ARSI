@@ -12,6 +12,7 @@ import {
   type AgentOutput,
   type JsonObject,
   type OperationDefinition,
+  type RuntimeContext,
 } from '../../src/contracts/index.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { object, string } from '../../src/shared/json.js';
@@ -33,6 +34,7 @@ async function setup(
     repairLimit?: number;
     budget?: JsonObject;
     failSummary?: boolean;
+    summarize?: (context: RuntimeContext) => Promise<AgentOutput>;
   } = {},
 ) {
   const fixture = await prepareOperatorProposerFixture();
@@ -112,6 +114,7 @@ async function setup(
           }
           if (stage === 'summarize') {
             if (options.failSummary) throw new Error('Fixture summary failure');
+            if (options.summarize) return options.summarize(context);
             for (const [category, text] of [
               ['lesson', 'Measured fixture feedback'],
               ['avoid', 'Repeat failed changes'],
@@ -316,6 +319,72 @@ test('three unchanged attempts each receive a real summary while SDK only evalua
   );
   assert.equal(object(result.usage).evaluationRuns, 2);
   assert.equal(f.requests.length, 7);
+});
+
+test('repeated insight registrations are acknowledged and recorded once across a summary supplement', async (t) => {
+  const lesson = {
+    category: 'lesson',
+    text: 'Compare the evaluated source first.',
+    basis: 'hypothesis',
+  };
+  const otherBasis = { ...lesson, basis: 'agent-report' };
+  const otherCategory = { ...lesson, category: 'try' };
+  const otherText = { ...lesson, text: 'Compare the kernel inputs.' };
+  let rounds = 0;
+  const f = await setup(t, {
+    maxAttempts: 1,
+    async summarize(context) {
+      const register = (insight: JsonObject) =>
+        context.callAgentTool('register_insight', insight);
+      if (++rounds === 1) {
+        assert.deepEqual(
+          await Promise.all([register(lesson), register(lesson)]),
+          [{ accepted: true }, { accepted: true }],
+        );
+        return { text: '' };
+      }
+      for (const insight of [lesson, otherBasis, otherCategory, otherText])
+        assert.deepEqual(await register(insight), { accepted: true });
+      return { text: 'The attempt kept the original candidate.' };
+    },
+  });
+  const experiment = await f.manager.run(f.recipePath, {
+    id: 'unique-insights',
+  });
+  assert.equal(experiment.status, 'succeeded');
+  assert.equal(rounds, 2);
+  const history = object(
+    await f.manager.artifacts.readJson(
+      string(object(experiment.output).historyRef),
+    ),
+  );
+  assert.ok(Array.isArray(history.summaryRefs));
+  const summary = object(
+    await f.manager.artifacts.readJson(string(history.summaryRefs[0])),
+  );
+  assert.deepEqual(summary.lessons, [
+    { text: lesson.text, basis: lesson.basis },
+    { text: otherBasis.text, basis: otherBasis.basis },
+    { text: otherText.text, basis: otherText.basis },
+  ]);
+  assert.deepEqual(summary.tryPatterns, [
+    { text: otherCategory.text, basis: otherCategory.basis },
+  ]);
+  const calls = await f.manager.facts.list('calls');
+  const summaryCall = calls.find((call) => call.bindingId === 'summarizer');
+  assert.ok(summaryCall);
+  const summaryAgent = calls.find(
+    (call) =>
+      call.bindingId === 'agent' && call.parentCallId === summaryCall.callId,
+  );
+  assert.ok(summaryAgent);
+  assert.deepEqual(
+    object(summaryAgent.output).toolCalls,
+    [lesson, otherBasis, otherCategory, otherText].map((input) => ({
+      name: 'register_insight',
+      input,
+    })),
+  );
 });
 
 test('three attempts with three repairs stay within fourteen SDK runs and restart from entry source', async (t) => {

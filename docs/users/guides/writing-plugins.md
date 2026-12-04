@@ -340,7 +340,7 @@ const result = await context.invokeAgent('agent', {
 
 The Agent’s final reply is available in `result.text`. For file delivery, declare the authorized relative directories in `capture`. After success, read the immutable manifest at `result.snapshotRef`. Its items follow the declared directory order. Use `requestFileEdit` to prepare candidate copies and read their snapshots.
 
-For a business action, declare its name, description and argument schema in `tools`. The third argument to `invokeAgent` accepts `validateTool(name, input, accepted)` to reject invalid or duplicate submissions and `missingDelivery(accepted, text)` to report any outstanding requirement. Keep both checks free of business side effects. After success, the plugin reads the confirmed actions from `result.toolCalls` and publishes its result.
+For a business action, declare its name, description and argument schema in `tools`. The third argument to `invokeAgent` accepts `validateTool(name, input, accepted)` to reject invalid or duplicate submissions and `missingDelivery(accepted, text)` to report any outstanding requirement. Return `'already-accepted'` from `validateTool` to acknowledge a repeat without adding another entry to `result.toolCalls`. Keep both checks free of business side effects. After success, the plugin reads the confirmed actions from `result.toolCalls` and publishes its result.
 
 ### Calls and resource cleanup
 

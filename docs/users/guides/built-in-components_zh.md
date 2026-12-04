@@ -63,6 +63,8 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 `selector.artifact` 要求通过 `select` 工具提交胜出的标签，并在最终回复中提供非空的选择理由。标签已接收但缺少理由时，选择器保留该标签，仅要求补充理由。
 
+`summarizer.operator` 会确认类别、文本和证据依据相同的重复 `register_insight` 提交。同一份总结只记录一次，补交轮次也遵循这项规则。
+
 ## Application
 
 Application 根据初始内容创建候选版本，检查并提交修改，并为评测准备和释放运行实例。`application.agentbundle` 管理 Agent Bundle，`application.inference` 管理推理服务配置与实例，`application.kernel` 管理 Triton-Ascend 算子源码与评测工作目录。算子基线中由 `entryFile` 指定的入口文件需要提供可调用的 `kernel_function`，环境与配置见[算子优化示例](../../../examples/artifacts/kernel/transpose-copy/README.zh-CN.md)。

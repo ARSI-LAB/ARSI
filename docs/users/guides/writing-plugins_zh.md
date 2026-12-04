@@ -340,7 +340,7 @@ const result = await context.invokeAgent('agent', {
 
 Agent 的最终回复在 `result.text` 中。需要文件时，用 `capture` 指定本次任务中获准交付的相对目录。调用成功后，通过 `result.snapshotRef` 读取不可变清单，各条目与指定的目录顺序一致。使用 `requestFileEdit` 可为候选准备工作副本并读取快照。
 
-需要明确的业务操作时，通过 `tools` 声明工具名称、说明和参数的 JSON Schema。在 `invokeAgent` 的第三个参数中，`validateTool(name, input, accepted)` 可以拒绝非法参数或重复登记；`missingDelivery(accepted, text)` 可以指出本轮仍缺少的交付物。两个回调均不得发布业务副作用。调用成功后，插件从 `result.toolCalls` 读取已确认的业务操作并发布结果。
+需要明确的业务操作时，通过 `tools` 声明工具名称、说明和参数的 JSON Schema。在 `invokeAgent` 的第三个参数中，`validateTool(name, input, accepted)` 可以拒绝非法参数或重复登记；`missingDelivery(accepted, text)` 可以指出本轮仍缺少的交付物。`validateTool` 可返回 `'already-accepted'` 来确认重复提交，`result.toolCalls` 中只保留原条目。两个回调均不得发布业务副作用。调用成功后，插件从 `result.toolCalls` 读取已确认的业务操作并发布结果。
 
 ### 调用与资源清理
 

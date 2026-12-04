@@ -14,11 +14,12 @@ export type AgentToolCall = {
 
 /** Business checks run inside one Agent call. They may reject input but must not publish effects. */
 export interface AgentDeliveryOptions {
+  /** Return 'already-accepted' to acknowledge a repeat without recording another delivery. */
   validateTool?(
     name: string,
     input: JsonObject,
     accepted: AgentToolCall[],
-  ): void | Promise<void>;
+  ): void | 'already-accepted' | Promise<void | 'already-accepted'>;
   missingDelivery?(accepted: AgentToolCall[], text: string): string | undefined;
 }
 

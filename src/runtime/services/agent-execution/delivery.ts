@@ -239,13 +239,14 @@ export async function deliverAgentTask(
           const validate = tools.get(name);
           if (!validate) throw new Error(`Unknown Agent tool ${name}`);
           validate(data);
-          await agentDelivery?.validateTool?.(
+          const outcome = await agentDelivery?.validateTool?.(
             name,
             structuredClone(data),
             structuredClone(accepted),
           );
           signal.throwIfAborted();
-          accepted.push({ name, input: data });
+          if (outcome !== 'already-accepted')
+            accepted.push({ name, input: data });
           return { accepted: true };
         })();
         pending = delivery.then(

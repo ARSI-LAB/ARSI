@@ -37,7 +37,10 @@ import {
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
 import { matchesAgentAttempt } from './retry.js';
-import { agentDeliveryKey } from '../services/agent-execution/delivery-key.js';
+import {
+  agentDeliveryKey,
+  sealedAgentReplay,
+} from '../services/agent-execution/delivery-key.js';
 import { readEditSnapshot } from '../services/agent-execution/edit-snapshot.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
@@ -120,10 +123,11 @@ export function callIdentity(
   );
 }
 
-async function assertAgentSettled(
+/** Refuse ambiguous launches and identify deliveries whose original operation already completed. */
+async function hasSealedAgentDelivery(
   facts: FactStore,
   prior: JsonObject,
-): Promise<void> {
+): Promise<boolean> {
   let journal: JsonObject | undefined;
   try {
     journal = await facts.read(
@@ -156,6 +160,7 @@ async function assertAgentSettled(
       { status: 'unknown' },
     );
   }
+  return journal?.phase === 'sealed';
 }
 
 export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
@@ -176,7 +181,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
   // A changed request has a different replay key, but still belongs to the same business call.
   const unfinishedAgentCalls = new Map<
     string,
-    { receipts: JsonObject[]; settled?: Promise<void> }
+    {
+      receipts: JsonObject[];
+      settled?: Promise<Map<string, boolean>>;
+    }
   >();
   for (const [path, receipt] of options.retryCalls ?? []) {
     if (!path.startsWith('agent/') || receipt.status === 'succeeded') continue;
@@ -356,19 +364,27 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         agentInput && prior
           ? string(prior.agentDeliveryKey, 'Agent delivery key')
           : callId;
+      let sealedReplay = false;
       if (agentInput) {
         const siblings = unfinishedAgentCalls.get(caller.callId);
         if (siblings) {
           siblings.settled ??= Promise.all(
-            siblings.receipts.map((call) => assertAgentSettled(facts, call)),
-          ).then(() => {});
-          await siblings.settled;
+            siblings.receipts.map(
+              async (call) =>
+                [
+                  string(call.callId),
+                  await hasSealedAgentDelivery(facts, call),
+                ] as const,
+            ),
+          ).then((entries) => new Map(entries));
         }
-        if (
-          prior &&
-          !siblings?.receipts.some((call) => call.callId === prior.callId)
-        )
-          await assertAgentSettled(facts, prior);
+        const sealedCalls = siblings ? await siblings.settled : undefined;
+        if (prior) {
+          const sealed =
+            sealedCalls?.get(callId) ??
+            (await hasSealedAgentDelivery(facts, prior));
+          sealedReplay = sameRequest && sealed;
+        }
       }
       const deliveryKey = sameRequest
         ? priorDeliveryKey
@@ -382,7 +398,11 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             binding,
             revision: revisionRef ?? null,
           });
-      if (agentInput) ctx = ctx.extend({ [agentDeliveryKey]: deliveryKey });
+      if (agentInput)
+        ctx = ctx.extend({
+          [agentDeliveryKey]: deliveryKey,
+          [sealedAgentReplay]: sealedReplay,
+        });
       ctx.signal.throwIfAborted();
       const info: CallEventInfo = {
         experimentId: id,
@@ -446,7 +466,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             directory: join(ctx.directory, 'attempts', attemptId),
           });
         }
-        await charge('operations', 1, ctx);
+        if (!sealedReplay) await charge('operations', 1, ctx);
         await mkdir(ctx.directory, { recursive: true });
         if (prior && recoveredFrom)
           await persistFact(

@@ -22,7 +22,7 @@ import { deliverySupplement } from '../../../shared/agent-delivery.js';
 import { removePrivateTree } from '../../storage/index.js';
 import { persistFact } from '../../storage/persistence-error.js';
 import { executeAgentRound } from './execute-round.js';
-import { agentDeliveryKey } from './delivery-key.js';
+import { agentDeliveryKey, sealedAgentReplay } from './delivery-key.js';
 import {
   captureAgentDirectory,
   captureEditItems,
@@ -195,6 +195,8 @@ export async function deliverAgentTask(
     signal.throwIfAborted();
     return result;
   }
+  if (sealedAgentReplay in context && context[sealedAgentReplay])
+    throw new Error('Sealed Agent delivery is no longer available for replay');
   let returned =
     saved?.phase === 'returned' ? readReturned(saved.returned) : undefined;
   let round = 0;

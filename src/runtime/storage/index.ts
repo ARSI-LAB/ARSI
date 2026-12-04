@@ -334,8 +334,9 @@ export class FileWorkspaces implements WorkspaceService {
   async create(
     artifactRef?: string,
     parentCandidateRef?: string,
-    ref = randomUUID(),
+    requestedRef?: string,
   ): Promise<Workspace> {
+    const ref = requestedRef ?? randomUUID();
     const location = join(this.directory, safeId(ref));
     const directory = join(location, 'files');
     const workspace = {
@@ -343,35 +344,72 @@ export class FileWorkspaces implements WorkspaceService {
       directory,
       parentCandidateRef: parentCandidateRef ?? null,
     };
-    try {
-      const existing = await this.read(ref);
-      if (
-        existing.parentCandidateRef !== workspace.parentCandidateRef ||
-        (artifactRef &&
-          (await this.artifacts.capture(directory)) !== artifactRef)
-      )
-        throw new Error('Workspace recovery identity mismatch');
-      return existing;
-    } catch (error) {
-      if (
-        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      )
+    const reopen = async (): Promise<Workspace | undefined> => {
+      try {
+        return await this.readWorkspace(ref, {
+          parentCandidateRef: workspace.parentCandidateRef,
+          artifactRef: artifactRef ?? null,
+        });
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          error.code === 'ENOENT'
+        )
+          return;
         throw error;
-    }
+      }
+    };
+    const existing = await reopen();
+    if (existing) return existing;
     await mkdir(this.directory, { recursive: true });
     const staging = await mkdtemp(join(this.directory, '.workspace-'));
     try {
       const files = join(staging, 'files');
       await mkdir(files);
       if (artifactRef) await this.artifacts.materialize(artifactRef, files);
-      await atomic(join(staging, 'workspace.json'), workspace);
-      await renameFileWithRetry(staging, location);
+      // Windows cannot represent all source mode bits. Verify future reopens
+      // against both the original request and the snapshot actually written.
+      const materializedRef =
+        requestedRef && artifactRef && process.platform === 'win32'
+          ? await this.artifacts.capture(files)
+          : undefined;
+      await atomic(join(staging, 'workspace.json'), {
+        ...workspace,
+        artifactRef: artifactRef ?? null,
+        ...(materializedRef ? { materializedRef } : {}),
+      });
+      try {
+        await renameFileWithRetry(staging, location);
+      } catch (error) {
+        // Windows may report EPERM or EACCES for an existing directory.
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          ['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(
+            String(error.code),
+          )
+        ) {
+          const winner = await reopen();
+          if (winner) return winner;
+        }
+        throw error;
+      }
       return workspace;
     } finally {
       await rm(staging, { recursive: true, force: true });
     }
   }
-  async read(ref: string): Promise<Workspace> {
+  read(ref: string): Promise<Workspace> {
+    return this.readWorkspace(ref);
+  }
+  private async readWorkspace(
+    ref: string,
+    expected?: {
+      parentCandidateRef: string | null;
+      artifactRef: string | null;
+    },
+  ): Promise<Workspace> {
     const value = object(
       JSON.parse(
         await readFile(
@@ -386,6 +424,15 @@ export class FileWorkspaces implements WorkspaceService {
     const stat = await lstat(directory);
     if (!stat.isDirectory() || stat.isSymbolicLink())
       throw new Error('Workspace is not a real directory');
+    if (
+      expected &&
+      (value.parentCandidateRef !== expected.parentCandidateRef ||
+        value.artifactRef !== expected.artifactRef ||
+        (expected.artifactRef &&
+          (await this.artifacts.capture(directory)) !==
+            (value.materializedRef ?? expected.artifactRef)))
+    )
+      throw new Error('Workspace recovery identity mismatch');
     return {
       ref,
       directory,

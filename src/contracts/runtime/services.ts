@@ -32,7 +32,7 @@ export interface Workspace {
   parentCandidateRef: string | null;
 }
 export interface WorkspaceService {
-  /** A supplied ref reopens an identical workspace across retry attempts. */
+  /** A supplied ref reopens a matching workspace across concurrent creates and retries. */
   create(
     artifactRef?: string,
     parentCandidateRef?: string,

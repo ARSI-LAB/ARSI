@@ -307,7 +307,7 @@ Runtime 将 `context` 传给 `create` 和每次 `execute`。插件通过它读�
 | 登记候选           | `recordCandidate(artifactRef, parentRef)`                | 返回候选引用，通常由 Application 在检查修改范围后调用。                  |
 | 读取或保存测量     | `readMeasurement(ref)`、`recordMeasurement(measurement)` | 读取测量记录；保存时按公共协议校验并返回测量引用。                       |
 | 保存或读取内容     | `artifacts.putJson/readJson`、`capture/materialize`      | 保存和读取 JSON，或保存目录内容并还原到本地目录。                        |
-| 在临时目录中编辑   | `workspaces.create/read/release`                         | 创建或读取工作区，使用其 `directory` 编辑文件，并在结束时释放。          |
+| 在临时目录中编辑   | `workspaces.create/read/release`                         | 创建或读取工作区，使用其 `directory` 编辑文件，并在结束时释放。并发创建使用同一显式引用时，会重新打开匹配的工作区。          |
 | 调用 Application   | `application(input)`、`applicationMetadata()`            | 执行生命周期动作，或读取目标、能力和初始候选等元数据。                   |
 | 使用候选的运行实例 | `withInstance(candidateRef, capability, use)`            | 获取实例、执行 `use(execution)`，并协调实例释放。                        |
 | 调用其他绑定       | `invoke(bindingName, input)`                             | 经过 Runtime 的契约校验、预算检查、调用记录和修订选择。                  |

@@ -39,7 +39,7 @@ export class FileAgentRecorder {
       0o600,
     );
   }
-  record(observation: AgentObservation): void {
+  record(observation: AgentObservation, round = 1): void {
     if (this.descriptor === undefined)
       throw new Error('Agent record is closed');
     const text = JSON.stringify(observation.event);
@@ -81,6 +81,7 @@ export class FileAgentRecorder {
     }
     const record: AgentRecord = {
       sequence: this.sequence + 1,
+      round,
       type: observation.event.type,
       recordedAt: new Date().toISOString(),
       runId: observation.runId,
@@ -200,11 +201,19 @@ export async function readAgentRecords(
           }
           if (event.type === 'tool.started' && event.name === 'spawnAgent') {
             pendingSpawns.set(
-              JSON.stringify([record.runId, event.toolCallId]),
+              JSON.stringify([
+                record.round ?? 1,
+                record.runId,
+                event.toolCallId,
+              ]),
               record,
             );
           } else if (event.type === 'tool.completed') {
-            const key = JSON.stringify([record.runId, event.toolCallId]);
+            const key = JSON.stringify([
+              record.round ?? 1,
+              record.runId,
+              event.toolCallId,
+            ]);
             const start = pendingSpawns.get(key);
             pendingSpawns.delete(key);
             if (

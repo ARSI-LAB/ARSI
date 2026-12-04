@@ -100,6 +100,8 @@ ctx.event.emit('rsi/agent-observation', {
 
 The framework automatically saves the observation to `agent/events.jsonl` under this call's `ctx.directory` for Dashboard queries.
 
+Each saved record includes a one-based `round` that counts backend launches within the call attempt. The Dashboard pairs messages and tool calls within their round and run, including when a supplement reuses a native session. CLI progress starts at turn 1 for each launch. Readers treat records without `round` as round 1.
+
 ### Policy execution
 
 **Common parameters:**

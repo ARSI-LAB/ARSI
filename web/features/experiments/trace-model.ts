@@ -5,6 +5,7 @@ import { readAgentCollaboration } from '../../../src/shared/observation/agent-co
 export interface TraceRow {
   id: string;
   runId: string;
+  nativeFinished: boolean;
   step: number;
   kind: 'model' | 'tool' | 'event';
   title: string;
@@ -114,13 +115,20 @@ export function traceRows(events: CallTrace['items']): TraceRow[] {
   const messages = new Map<string, TraceRow>();
   const tools = new Map<string, TraceRow>();
   const steps = new Map<string, number>();
+  const runRoundKey = (record: CallTrace['items'][number]): string =>
+    JSON.stringify([record.round ?? 1, record.runId]);
+  const finishedRounds = new Set(
+    events.filter((record) => record.type === 'run.finished').map(runRoundKey),
+  );
   for (const record of [...events].sort((a, b) => a.sequence - b.sequence)) {
     const event = eventObject(record.event);
     const native = eventObject(record.native);
     const runId = record.runId;
+    const roundKey = runRoundKey(record);
     const row: TraceRow = {
       id: String(record.sequence),
       runId,
+      nativeFinished: finishedRounds.has(roundKey),
       step: steps.get(runId) ?? 0,
       kind: 'event',
       title: record.type,
@@ -133,7 +141,8 @@ export function traceRows(events: CallTrace['items']): TraceRow[] {
         : {}),
       ...(typeof native.turnId === 'string' ? { turnId: native.turnId } : {}),
     };
-    const key = (id: JsonValue | undefined): string => `${runId}:${String(id)}`;
+    const key = (id: JsonValue | undefined): string =>
+      `${roundKey}:${String(id)}`;
     if (
       event.type === 'message.appended' ||
       event.type === 'message.completed'
@@ -260,15 +269,18 @@ export function traceRows(events: CallTrace['items']): TraceRow[] {
   return rows;
 }
 
-export function traceMessageLabel(
+export function traceActivityLabel(
   row: TraceRow,
   moreEvents: boolean,
   finished: boolean,
 ): { title: string; status: string } {
-  if (row.kind !== 'model' || row.status !== 'Streaming') return row;
-  if (moreEvents)
-    return { title: 'Message preview', status: 'More events not loaded' };
-  if (finished)
-    return { title: 'Message preview', status: 'Completion not observed' };
-  return { title: 'Streaming message', status: 'Streaming' };
+  const streaming = row.kind === 'model' && row.status === 'Streaming';
+  if (!streaming && !(row.kind === 'tool' && row.status === 'Running'))
+    return row;
+  if (moreEvents || finished || row.nativeFinished)
+    return {
+      title: streaming ? 'Message preview' : row.title,
+      status: moreEvents ? 'More events not loaded' : 'Completion not observed',
+    };
+  return streaming ? { title: 'Streaming message', status: 'Streaming' } : row;
 }

@@ -116,7 +116,7 @@ function readCheckpoint(value: unknown): Checkpoint {
 }
 
 export async function deliverAgentTask(
-  operation: Operation,
+  operation: Pick<Operation, 'execute'>,
   request: AgentInput,
   context: RuntimeContext,
 ): Promise<JsonObject> {

@@ -115,6 +115,7 @@ export interface ArtifactPreview {
 export interface CallTrace
   extends Page<{
     sequence: number;
+    round?: number;
     at: string | null;
     type: string;
     runId: string;

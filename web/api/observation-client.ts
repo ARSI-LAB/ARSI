@@ -400,6 +400,7 @@ export function parseCallTrace(raw: unknown): CallTrace {
         throw new Error('Invalid trace sequence');
       return {
         sequence: item.sequence,
+        round: item.round === undefined ? 1 : number(item.round),
         at: nullable(item.at),
         type: text(item.type),
         runId: text(item.runId),

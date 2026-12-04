@@ -11,7 +11,7 @@ import { object } from '../../../shared/json.js';
 
 /** Only accept tools submitted by this execution, in submission order. */
 export async function executeAgentRound(
-  operation: Operation,
+  operation: Pick<Operation, 'execute'>,
   request: AgentInput,
   context: RuntimeContext,
   tools: ReadonlyMap<string, (input: unknown) => void>,

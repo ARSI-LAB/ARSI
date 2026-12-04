@@ -14,6 +14,63 @@ import { FileAgentRecorder } from '../../storage/agent-records.js';
 import { agentProgress } from './progress.js';
 import { deliverAgentTask } from './delivery.js';
 
+function observedRounds(
+  operation: Operation,
+  record: (observation: AgentObservation, round: number) => void,
+): Operation['execute'] {
+  let launches = 0;
+  return async (input, context) => {
+    const round = ++launches;
+    let reportProgress = agentProgress(context);
+    const emit = ((
+      ...args: Parameters<EventPipeline['emit']>
+    ): ReturnType<EventPipeline['emit']> => {
+      const index = typeof args[0] === 'string' ? 0 : 1;
+      if (args[index] === 'rsi/agent-observation') {
+        let observation: AgentObservation;
+        try {
+          observation = parseConfig<AgentObservation>(
+            agentObservationSchema,
+            args[index + 1],
+            'Agent observation',
+          );
+        } catch (error) {
+          record(
+            {
+              runId: 'main',
+              event: {
+                type: 'observation.gap',
+                reason: error instanceof Error ? error.message : String(error),
+              },
+            },
+            round,
+          );
+          return;
+        }
+        record(observation, round);
+        if (!context.signal.aborted) {
+          try {
+            reportProgress?.(observation);
+          } catch {
+            // Presentation cannot change the Agent result.
+            reportProgress = undefined;
+          }
+        }
+        return;
+      }
+      return Reflect.apply(context.event.emit, context.event, args);
+    }) as EventPipeline['emit'];
+    try {
+      return await operation.execute(
+        input,
+        context.extend({ event: { ...context.event, emit } }),
+      );
+    } finally {
+      reportProgress = undefined;
+    }
+  };
+}
+
 /** Installed by the registry for every Agent. Plugins need only execute/dispose. */
 export function managedAgentOperation(operation: Operation): Operation {
   const active = new Map<AbortController, Promise<JsonObject>>();
@@ -35,62 +92,22 @@ export function managedAgentOperation(operation: Operation): Operation {
         } catch {
           recordingFailed = true;
         }
-        const record = (observation: AgentObservation): void => {
+        const record = (observation: AgentObservation, round: number): void => {
           if (recordingFailed || !recorder) return;
           try {
-            recorder.record(observation);
+            recorder.record(observation, round);
           } catch {
             // Optional observation must never cancel or change the Agent result.
             recordingFailed = true;
           }
         };
-        // Native detail is optional call-local telemetry. The framework still records
-        // details when available; the Manager receipt owns input, result and status.
-        let reportProgress = agentProgress(context);
-        const emit = ((
-          ...args: Parameters<EventPipeline['emit']>
-        ): ReturnType<EventPipeline['emit']> => {
-          const index = typeof args[0] === 'string' ? 0 : 1;
-          if (args[index] === 'rsi/agent-observation') {
-            let observation: AgentObservation;
-            try {
-              observation = parseConfig<AgentObservation>(
-                agentObservationSchema,
-                args[index + 1],
-                'Agent observation',
-              );
-            } catch (error) {
-              record({
-                runId: 'main',
-                event: {
-                  type: 'observation.gap',
-                  reason:
-                    error instanceof Error ? error.message : String(error),
-                },
-              });
-              return;
-            }
-            record(observation);
-            if (!signal.aborted) {
-              try {
-                reportProgress?.(observation);
-              } catch {
-                // Presentation cannot change the Agent result.
-                reportProgress = undefined;
-              }
-            }
-            return;
-          }
-          return Reflect.apply(context.event.emit, context.event, args);
-        }) as EventPipeline['emit'];
         try {
           return await deliverAgentTask(
-            operation,
+            { execute: observedRounds(operation, record) },
             request,
-            context.extend({ signal, event: { ...context.event, emit } }),
+            context.extend({ signal }),
           );
         } finally {
-          reportProgress = undefined;
           try {
             await recorder?.close(!recordingFailed);
           } catch {

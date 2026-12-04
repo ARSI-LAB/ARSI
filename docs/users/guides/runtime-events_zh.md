@@ -100,6 +100,8 @@ ctx.event.emit('rsi/agent-observation', {
 
 框架自动将观察数据保存到本次调用的 `ctx.directory` 下的 `agent/events.jsonl`，供 Dashboard 查询。
 
+每条记录的 `round` 表示本次调用尝试中第几次启动后端，从 1 开始。Dashboard 在同一轮次、同一 `runId` 内配对消息和工具调用，即使补充交付复用了原生会话。CLI 的执行进度在每次启动后端时从第 1 个回合开始。读取旧记录时，缺少 `round` 的记录按第 1 轮处理。
+
 ### Policy 执行
 
 **通用参数：**

@@ -70,6 +70,8 @@ export interface AgentPayload {
 }
 export interface AgentRecord {
   sequence: number;
+  /** One-based backend launch within this call attempt. Older recordings omit it. */
+  round?: number;
   type: AgentEvent['type'];
   recordedAt: string;
   runId: string;

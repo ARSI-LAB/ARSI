@@ -838,6 +838,7 @@ export class ObservationQueries {
       return {
         items: records.items.map((item) => ({
           sequence: item.sequence,
+          round: item.round ?? 1,
           at: item.recordedAt,
           type: item.type,
           runId: item.runId,

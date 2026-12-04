@@ -158,7 +158,6 @@ bindings:
 budget:
   operations: 100
   evaluationRuns: 4
-  modelCalls: 100
   elapsedWallMs: 21600000
   cleanupReserveMs: 60000
 ```
@@ -175,13 +174,12 @@ A supported plugin field can use `${NAME}` for an environment reference. That sy
 
 ### Budget
 
-The Recipe lists all five built-in Runtime budget fields.
+The Recipe lists all four built-in Runtime budget fields.
 
 | Field              | What it limits                                                                                                                                                                               | When omitted                |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | `operations`       | Operation calls handled by the Runtime, including Application initialization, plugin calls, and nested calls.<br>One Policy iteration can trigger several operations.                        | No limit for this field     |
 | `evaluationRuns`   | Evaluator runs. A run can cover multiple tasks.<br/>This example allows up to four runs for Baseline validation, training evaluation, validation of a changed candidate, and the final test. | No limit for this field     |
-| `modelCalls`       | Requests charged by accounting-capable Agent backends, including Pi requests for delivery supplements and subagents.<br/>Note: Evaluator Solver requests are accounted separately.                                 | No limit for this field     |
 | `elapsedWallMs`    | Time allowed for experiment execution in milliseconds.<br/>On resume, the Runtime calculates the remaining time from the original start time, including downtime.                            | No Runtime wall-time limit  |
 | `cleanupReserveMs` | Time in milliseconds to wait for cleanup such as releasing instances and shutting down plugins.                                                                                              | No Runtime cleanup deadline |
 

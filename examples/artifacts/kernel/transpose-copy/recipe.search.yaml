@@ -94,6 +94,5 @@ bindings:
 budget:
   operations: 4096
   evaluationRuns: 65
-  modelCalls: 2048
   elapsedWallMs: 43200000
   cleanupReserveMs: 60000

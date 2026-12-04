@@ -28,7 +28,6 @@ type RuntimeEvolutionConfig = {
   trigger: RuntimeEvolutionTrigger;
   evidenceView: RuntimeEvolutionEvidenceView;
   budget: {
-    modelCalls?: number;
     elapsedWallMs?: number;
     evidenceBytes?: number;
   };
@@ -42,7 +41,7 @@ export type ReflectionConfig = RuntimeEvolutionConfig & {
   targets: Record<string, { resources: string[] }>;
 };
 const text = { type: 'string', minLength: 1 };
-const number = { type: 'integer', minimum: 0 };
+const number = { type: 'integer', minimum: 1 };
 export function parseLockedConfig(kind: 'memory', raw: JsonValue): MemoryConfig;
 export function parseLockedConfig(
   kind: 'reflection',
@@ -104,7 +103,6 @@ export function parseLockedConfig(
           type: 'object',
           additionalProperties: false,
           properties: {
-            modelCalls: number,
             elapsedWallMs: number,
             evidenceBytes: number,
           },

@@ -12,7 +12,7 @@ import {
 import { createRuntime } from '../../src/runtime/context.js';
 import { object, string } from '../../src/shared/json.js';
 import { measurementFixture } from '../helpers/manager-fixture.js';
-test('Reflection without a local budget exceeds 50 calls and a subsequent Proposer uses the revised prompt', async (t) => {
+test('a subsequent Proposer uses the prompt activated by Reflection', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'rsi-reflection-use-'));
   const runtime = await createRuntime({ rootDirectory: directory });
   t.after(async () => {
@@ -91,14 +91,12 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
           if (string(request.message).includes('Improve the Proposer prompt')) {
             generated++;
             assert.equal(request.maxModelCalls, undefined);
-            assert.equal(context.scope?.limits.modelCalls, undefined);
             assert.equal(context.scope?.limits.elapsedWallMs, undefined);
             assert.ok(
               (
                 await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8')
               ).trim(),
             );
-            for (let i = 0; i < 51; i++) await context.charge('modelCalls', 1);
             assert.equal(request.tools, undefined);
             await writeFile(
               join(string(request.cwd), 'candidate/resources/proposer/prompt'),
@@ -185,7 +183,7 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
       application: { plugin: 'usage.application', config: {} },
       policy: { id: 'usage.policy', config: {}, input: {} },
       bindings: {},
-      budget: { modelCalls: 60, operations: 20, elapsedWallMs: 30000 },
+      budget: { operations: 20, elapsedWallMs: 30000 },
     }),
   );
   const result = await manager.run(recipePath, { id: 'usage.experiment' });
@@ -206,11 +204,6 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
   assert.ok(proposerCall);
   const revisions = object(object(result.evolution).revisionRefs);
   assert.equal(proposerCall.revisionRef, revisions.proposer);
-  const budgets: JsonObject = await manager.facts.read(
-    'budgets',
-    'usage.experiment',
-  );
-  assert.equal(budgets.modelCalls, 51);
 });
 test('real Proposer calls without Measurements expose linked versions, actual Agent requests, traces and candidate patches', async (t) => {
   const directory = await mkdtemp(
@@ -280,7 +273,6 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
     create: async () => ({
       execute: async (raw, context): Promise<JsonObject> => {
         const request = object(raw);
-        await context.charge('modelCalls', 1);
         if (string(request.message).includes('Inspect proposer changes')) {
           reflections++;
           reflectionCalls.push(context.callId);
@@ -387,7 +379,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
       id: 'comparison',
       application: { plugin: 'comparison.application', config: {} },
       policy: { id: 'comparison.policy', config: {}, input: {} },
-      budget: { operations: 100, modelCalls: 10, elapsedWallMs: 30000 },
+      budget: { operations: 100, elapsedWallMs: 30000 },
     }),
   );
   const result = await manager.run(join(directory, 'recipe.yaml'), {

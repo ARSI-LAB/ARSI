@@ -788,7 +788,7 @@ test('listener business calls have independent contexts, observe nested events a
       return {
         async execute(_input, context) {
           nestedContext = context;
-          await context.charge('modelCalls', 1);
+          await context.charge('customUnits', 1);
           return {};
         },
         async dispose() {},
@@ -803,7 +803,7 @@ test('listener business calls have independent contexts, observe nested events a
           scope: {
             id: 'source-local',
             signal: local.signal,
-            limits: { modelCalls: 0, elapsedWallMs: 1000, evidenceBytes: 1024 },
+            limits: { elapsedWallMs: 1000, evidenceBytes: 1024 },
           },
         })
         .invoke('source', {});
@@ -816,7 +816,7 @@ test('listener business calls have independent contexts, observe nested events a
         source: { plugin: source.id, config: {} },
         nested: { plugin: nested.id, config: {} },
       },
-      budget: { modelCalls: 1 },
+      budget: { customUnits: 1 },
     },
   );
   try {
@@ -831,7 +831,7 @@ test('listener business calls have independent contexts, observe nested events a
     assert.equal(nestedReceipt?.parentCallId, listenerContexts[0].callId);
     assert.equal(nestedReceipt?.status, 'succeeded');
     const budget = await fixture.manager.facts.read('budgets', 'test');
-    assert.equal(budget.modelCalls, 1);
+    assert.equal(budget.customUnits, 1);
     assert.deepEqual(budget.scopes, { 'source-local': { operations: 1 } });
   } finally {
     await fixture.dispose();
@@ -1004,7 +1004,7 @@ test('unknown external effects remain unknown after local cancellation and resul
           scope: {
             id: 'uncertain-local',
             signal: local.signal,
-            limits: { modelCalls: 1, elapsedWallMs: 1000, evidenceBytes: 1024 },
+            limits: { elapsedWallMs: 1000, evidenceBytes: 1024 },
           },
         })
         .invoke('uncertain', {});

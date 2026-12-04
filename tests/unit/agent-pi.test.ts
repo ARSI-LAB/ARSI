@@ -78,19 +78,13 @@ function respond(response: ServerResponse, reply: Reply): void {
   );
 }
 
-async function modelFixture(
-  replies: Reply[],
-  settings: AgentPiConfig = {},
-  chargeLimit = Infinity,
-) {
+async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   const requests: JsonObject[] = [];
   const received = new EventEmitter();
-  const charges: number[] = [];
   const controller = new AbortController();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const responseCloses: Promise<void>[] = [];
   let disconnected = 0;
-  let chargeAttempts = 0;
   const server = createServer(async (request, response) => {
     let body = '';
     for await (const chunk of request) body += String(chunk);
@@ -145,12 +139,7 @@ async function modelFixture(
     readEvidence: unused,
     invoke: unused,
     withInstance: unused,
-    charge: async (metric, amount) => {
-      assert.equal(metric, 'modelCalls');
-      chargeAttempts++;
-      if (charges.length >= chargeLimit) throw new Error('Budget rejected 503');
-      charges.push(amount);
-    },
+    charge: unused,
   });
   const registry = new Registry();
   registry.registerOperation(piDefinition);
@@ -205,7 +194,6 @@ async function modelFixture(
     directory,
     execute: (cwd: string, role?: string) =>
       invoke(cwd, agentTaskMessage, role ? { role } : {}),
-    charges,
     controller,
     services,
     disconnected: () => disconnected,
@@ -231,7 +219,6 @@ async function modelFixture(
         if (timer) clearTimeout(timer);
       }
     },
-    chargeAttempts: () => chargeAttempts,
     definition: registry.get(piDefinition.id),
     runFreeForm: (message: string, capture?: string[]) =>
       invoke(cwd, message, capture ? { capture } : {}),
@@ -483,7 +470,6 @@ test('Pi applies the configured reasoning level and output token limit', async (
       f.requests[0]!.max_completion_tokens ?? f.requests[0]!.max_tokens,
       32768,
     );
-    assert.deepEqual(f.charges, [1]);
   } finally {
     await f.close();
   }
@@ -543,13 +529,12 @@ test('Pi rejects invalid settings at creation before resolving credentials or in
       );
     }
     assert.equal(f.requests.length, 0);
-    assert.deepEqual(f.charges, []);
   } finally {
     await f.close();
   }
 });
 
-test('Pi retries transient failures once per charged attempt', async () => {
+test('Pi retries transient failures once when configured for one retry', async () => {
   for (const status of [429, 503]) {
     const f = await modelFixture([{ status }, {}], {
       retries: 1,
@@ -558,7 +543,6 @@ test('Pi retries transient failures once per charged attempt', async () => {
     try {
       assert.deepEqual(await f.run(), { text: '{"ok":true}' });
       assert.equal(f.requests.length, 2);
-      assert.deepEqual(f.charges, [1, 1]);
     } finally {
       await f.close();
     }
@@ -574,7 +558,6 @@ test('Pi authentication failure is terminal even when provider text suggests ret
     try {
       await assert.rejects(f.run(), new RegExp(String(status)));
       assert.equal(f.requests.length, 1);
-      assert.deepEqual(f.charges, [1]);
     } finally {
       await f.close();
     }
@@ -591,8 +574,6 @@ test('Pi defaults to low reasoning and disables transport or session retries', a
       f.requests[0]!.max_completion_tokens ?? f.requests[0]!.max_tokens,
       undefined,
     );
-    assert.deepEqual(f.charges, [1]);
-    assert.equal(f.chargeAttempts(), 1);
   } finally {
     await f.close();
   }
@@ -613,7 +594,6 @@ test('Pi does not retry permanent HTTP errors containing misleading transient er
     try {
       await assert.rejects(f.run(), new RegExp(String(status)));
       assert.equal(f.requests.length, 1);
-      assert.deepEqual(f.charges, [1]);
     } finally {
       await f.close();
     }
@@ -628,7 +608,6 @@ test('Pi applies timeout independently to tool continuation requests', async () 
   try {
     assert.deepEqual(await f.run(), { text: '{"ok":true}' });
     assert.equal(f.requests.length, 2);
-    assert.deepEqual(f.charges, [1, 1]);
     assert.match(JSON.stringify(f.requests[1]), /authorized evidence/);
   } finally {
     await f.close();
@@ -644,7 +623,6 @@ test('Pi retry backoff does not consume the next request timeout', async () => {
   try {
     assert.deepEqual(await f.run(), { text: '{"ok":true}' });
     assert.equal(f.requests.length, 2);
-    assert.deepEqual(f.charges, [1, 1]);
   } finally {
     await f.close();
   }
@@ -659,7 +637,6 @@ test('Pi timeout closes a stalled request without retry and permits a fresh exec
   try {
     await assert.rejects(f.run(), /timeout|timed out|aborted/i);
     assert.equal(f.requests.length, 1);
-    assert.deepEqual(f.charges, [1]);
     await f.waitForResponseClose(0);
     assert.equal(f.disconnected(), 1);
     assert.deepEqual(await f.run(), { text: '{"ok":true}' });
@@ -669,23 +646,7 @@ test('Pi timeout closes a stalled request without retry and permits a fresh exec
   }
 });
 
-test('Pi budget denial prevents a retry even when its error looks transient', async () => {
-  const f = await modelFixture(
-    [{ status: 503 }],
-    { retries: 2, retryBaseDelayMs: 0 },
-    1,
-  );
-  try {
-    await assert.rejects(f.run(), /Budget rejected 503/);
-    assert.equal(f.requests.length, 1);
-    assert.deepEqual(f.charges, [1]);
-    assert.equal(f.chargeAttempts(), 2);
-  } finally {
-    await f.close();
-  }
-});
-
-test('Pi validates per-request timeouts before charging and accepts the timer maximum', async () => {
+test('Pi validates per-request timeouts before making a request and accepts the timer maximum', async () => {
   const f = await modelFixture([{}], { timeoutMs: 2147483647 });
   try {
     for (const timeoutMs of [0, -1, 1.5, 2147483648])
@@ -693,7 +654,7 @@ test('Pi validates per-request timeouts before charging and accepts the timer ma
         f.definition.create({ timeoutMs }, f.services),
         /timeoutMs/,
       );
-    assert.deepEqual(f.charges, []);
+    assert.equal(f.requests.length, 0);
     assert.deepEqual(await f.run(), { text: '{"ok":true}' });
   } finally {
     await f.close();
@@ -708,7 +669,6 @@ test('Pi exhausts only its configured transient retries', async () => {
   try {
     await assert.rejects(f.run(), /503/);
     assert.equal(f.requests.length, 3);
-    assert.deepEqual(f.charges, [1, 1, 1]);
   } finally {
     await f.close();
   }
@@ -730,7 +690,6 @@ test('Pi cancellation during retry backoff prevents further attempts', async () 
     f.controller.abort(new Error('Fixture cancelled'));
     await assert.rejects(pending, /Fixture cancelled/);
     assert.equal(f.requests.length, 1);
-    assert.deepEqual(f.charges, [1]);
   } finally {
     await f.close();
   }
@@ -741,7 +700,6 @@ test('Pi returns prose without a format correction call', async () => {
   try {
     assert.deepEqual(await f.run(), { text: 'invalid JSON' });
     assert.equal(f.requests.length, 1);
-    assert.deepEqual(f.charges, [1]);
   } finally {
     await f.close();
   }
@@ -759,7 +717,6 @@ test('Pi compacts a completed conversation and preserves its final reply', async
       text: JSON.stringify(result),
     });
     assert.equal(f.requests.length, 3);
-    assert.deepEqual(f.charges, [1, 1, 1]);
     assert.match(
       JSON.stringify(f.requests[2]),
       /context summarization assistant/,
@@ -786,7 +743,6 @@ test('Pi retains recent conversation within the configured compaction token targ
       text: JSON.stringify(result),
     });
     assert.equal(f.requests.length, 2);
-    assert.deepEqual(f.charges, [1, 1]);
   } finally {
     await f.close();
   }
@@ -817,7 +773,6 @@ test('Pi cancellation interrupts a native child model request', async () => {
     f.controller.abort(new Error('Parent cancelled'));
     await assert.rejects(pending, /Parent cancelled/);
     await f.waitForResponseClose(1);
-    assert.deepEqual(f.charges, [1, 1]);
   } finally {
     await f.close();
   }
@@ -902,7 +857,7 @@ test('Pi returns a delegated specialist’s free text to its parent and preserve
   }
 });
 
-test('Pi compaction respects the shared budget and cancellation', async () => {
+test('Pi cancellation interrupts a pending compaction request', async () => {
   const replies: Reply[] = [
     { read: true },
     {
@@ -911,17 +866,6 @@ test('Pi compaction respects the shared budget and cancellation', async () => {
     },
     { stall: true },
   ];
-  const denied = await modelFixture(replies, {}, 2);
-  try {
-    await assert.rejects(
-      denied.execute(join(denied.directory, 'workspace')),
-      /Budget rejected/,
-    );
-    assert.equal(denied.requests.length, 2);
-    assert.deepEqual(denied.charges, [1, 1]);
-  } finally {
-    await denied.close();
-  }
   const cancelled = await modelFixture(replies);
   try {
     const pending = cancelled.execute(join(cancelled.directory, 'workspace'));
@@ -933,7 +877,6 @@ test('Pi compaction respects the shared budget and cancellation', async () => {
     cancelled.controller.abort(new Error('Compaction cancelled'));
     await assert.rejects(pending, /Compaction cancelled/);
     await cancelled.waitForResponseClose(2);
-    assert.deepEqual(cancelled.charges, [1, 1, 1]);
   } finally {
     await cancelled.close();
   }

@@ -42,7 +42,7 @@ test('Manager evidence uses explicit views and byte limits rather than plugin co
           scope: {
             id: 'evidence-test',
             signal: context.signal,
-            limits: { modelCalls: 1, elapsedWallMs: 1000, evidenceBytes: 512 },
+            limits: { elapsedWallMs: 1000, evidenceBytes: 512 },
           },
         })
         .readEvidence([ref], { view: 'execution', maxBytes: 4096 });

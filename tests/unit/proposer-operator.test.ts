@@ -124,10 +124,7 @@ async function setup(
     async create() {
       return {
         async execute(request, context): Promise<AgentOutput> {
-          if (options.fileEditor) {
-            await context.charge('modelCalls', 1);
-            return options.fileEditor(request);
-          }
+          if (options.fileEditor) return options.fileEditor(request);
           const input = object(
             JSON.parse(
               await readFile(join(request.cwd, 'context/input.json'), 'utf8'),
@@ -144,7 +141,6 @@ async function setup(
               'utf8',
             ),
           });
-          await context.charge('modelCalls', 1);
           const stage = input.stage;
           if (stage === 'generate' || stage === 'repair') {
             assert.equal(request.tools, undefined);
@@ -388,7 +384,6 @@ async function setup(
   recipe.budget = {
     operations: 256,
     evaluationRuns: 14,
-    modelCalls: options.invalidMetrics ? 64 : 32,
     elapsedWallMs: 2400000,
     cleanupReserveMs: 60000,
   };
@@ -1001,7 +996,6 @@ test('valid empty static diagnosis skips retrieval and candidate generation', as
     id: 'operator-empty',
   });
   assert.equal(result.status, 'succeeded');
-  assert.equal(object(result.usage).modelCalls, 1);
   assert.equal(object(result.usage).evaluationRuns, 1);
 });
 

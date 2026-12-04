@@ -843,13 +843,6 @@ export class Manager {
         facts: manager.facts,
         workspaces: manager.workspaces,
         runAgentProcess(this: RuntimeContext, spec, onLine) {
-          if (
-            recipe.budget.modelCalls !== undefined ||
-            this.scope?.limits.modelCalls !== undefined
-          )
-            throw new Error(
-              'Native CLI execution cannot enforce the configured modelCalls budget',
-            );
           return agentProcessLauncher({
             project: this.agentProject ?? this.directory,
             signal: this.signal,

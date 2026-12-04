@@ -40,7 +40,6 @@ evidence:
   excludeSteps: [baseline, baseline_score, validate, test]
 targets: { include: [proposer] }
 budget:
-  modelCalls: 12
   timeoutSeconds: 600
 ```
 
@@ -54,7 +53,7 @@ budget:
 | `targets` | 否 | 对象 | 全部 Policy 绑定 | 哪些调用方绑定在调用 `ctx.invokeAgent` 时挂载 Memory 快照。 |
 | `goal` | 否 | 非空路径字符串 | 内置 [`memory-agent/goal.md`](../../../src/plugins/memory-agent/goal.md) | UTF-8 非空文本文件，说明本次需要整理什么经验。 |
 | `implementation` | 否 | 对象 | `memory.agent`（`contract.memory`） | 选择并配置负责更新 Memory 的插件实现。 |
-| `budget` | 否 | 对象 | `{}`（不额外限制） | 单次 Memory 调用的资源上限（`modelCalls`、`timeoutSeconds`、`evidenceBytes`）。 |
+| `budget` | 否 | 对象 | `{}`（不额外限制） | 单次 Memory 调用的资源上限（`timeoutSeconds`、`evidenceBytes`）。 |
 
 ### `trigger` 字段
 
@@ -106,7 +105,6 @@ Runtime 在每个窗口内汇总调用记录、测量投影、候选差异和选
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
-| `budget.modelCalls` | 否 | `>= 0` 的整数 | 无局部上限 | 单次 Memory 调用允许的新增模型请求上限；`0` 阻止新增模型请求。 |
 | `budget.timeoutSeconds` | 否 | `1`–`2147483` 的整数 | 无局部上限 | 单次 Memory 调用的墙钟时长上限（秒）。 |
 | `budget.evidenceBytes` | 否 | `>= 1` 的整数 | 无模块级上限 | 单次证据投影的最大字节数。 |
 

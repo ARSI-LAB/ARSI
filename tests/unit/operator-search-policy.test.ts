@@ -66,7 +66,6 @@ async function setup(
   recipe.budget = {
     operations: 256,
     evaluationRuns: 14,
-    modelCalls: 32,
     elapsedWallMs: 2400000,
     cleanupReserveMs: 60000,
     ...options.budget,
@@ -95,7 +94,6 @@ async function setup(
               'utf8',
             ),
           });
-          await context.charge('modelCalls', 1);
           const stage = input.stage;
           if (stage === 'diagnose') {
             await context.callAgentTool('submit_diagnosis', {
@@ -304,7 +302,6 @@ test('empty diagnosis performs only baseline and final SDK measurements without 
   assert.deepEqual(output.attempts, []);
   assert.equal(output.historyRef, null);
   assert.equal(object(result.usage).evaluationRuns, 2);
-  assert.equal(object(result.usage).modelCalls, 1);
   assert.equal(f.requests.length, 1);
 });
 
@@ -318,7 +315,7 @@ test('three unchanged attempts each receive a real summary while SDK only evalua
     ['no-change', 'no-change', 'no-change'],
   );
   assert.equal(object(result.usage).evaluationRuns, 2);
-  assert.equal(object(result.usage).modelCalls, 7);
+  assert.equal(f.requests.length, 7);
 });
 
 test('three attempts with three repairs stay within fourteen SDK runs and restart from entry source', async (t) => {
@@ -335,7 +332,7 @@ test('three attempts with three repairs stay within fourteen SDK runs and restar
     Array.from({ length: 3 }, () => ['verification-failed', 3]),
   );
   assert.equal(object(result.usage).evaluationRuns, 14);
-  assert.equal(object(result.usage).modelCalls, 16);
+  assert.equal(f.requests.length, 16);
   const fresh = f.requests.filter((r) => object(r.input).stage === 'generate');
   assert.equal(fresh.length, 3);
   assert.ok(fresh.every((r) => r.source === f.entrySource));
@@ -353,7 +350,7 @@ test('configured static attempts and repairs exceed former ceilings and resume r
       { length: 20 },
       (_, i) => `fixture:incorrect # extended-${i}`,
     ),
-    budget: { evaluationRuns: 22, modelCalls: 32 },
+    budget: { evaluationRuns: 22 },
   });
   const result = await f.manager.run(f.recipePath, { id: 'extended-static' });
   const output = object(result.output);
@@ -466,43 +463,53 @@ test('SDK infrastructure failure stops static search without being treated as a 
   );
 });
 
-test('Manager stops operator search at the shared model budget and releases acquired instances', async (t) => {
+test('Manager stops operator search at the shared evaluation budget and releases acquired instances', async (t) => {
   const f = await setup(t, {
     markers: ['fixture:latency=8'],
-    budget: { modelCalls: 1 },
+    budget: { evaluationRuns: 1 },
   });
+  const id = 'evaluation-budget';
   await assert.rejects(
-    f.manager.run(f.recipePath, { id: 'model-budget' }),
-    /budget/i,
+    f.manager.run(f.recipePath, { id }),
+    /Budget exceeded: evaluationRuns/,
   );
-  const experiment = await f.manager.get('model-budget');
+  const experiment = await f.manager.get(id);
   assert.equal(experiment.status, 'failed');
-  assert.equal(object(experiment.usage).modelCalls, 1);
   assert.equal(object(experiment.usage).evaluationRuns, 1);
-  assert.ok(
-    (await f.manager.facts.list('instances')).every(
-      (instance) => instance.status === 'released',
-    ),
-  );
+  const instances = await f.manager.facts.list('instances');
+  assert.ok(instances.length > 0);
+  assert.ok(instances.every((instance) => instance.status === 'released'));
+
   const calls = await f.manager.facts.list('calls');
+  const requests = f.requests.length;
   await assert.rejects(
-    f.manager.run(f.recipePath, { id: 'model-budget', resume: true }),
-    /Budget exceeded: modelCalls/,
+    f.manager.run(f.recipePath, { id, resume: true }),
+    /Budget exceeded: evaluationRuns/,
   );
   for (const call of calls.filter((call) => call.status === 'succeeded'))
     assert.deepEqual(
       await f.manager.facts.read('calls', string(call.callId)),
       call,
     );
+  assert.equal(f.requests.length, requests);
   assert.ok((await f.manager.facts.list('call-attempts')).length > 0);
-  const retried = await f.manager.get('model-budget');
+  const retried = await f.manager.get(id);
   assert.equal(retried.status, 'failed');
-  assert.equal(object(retried.usage).modelCalls, 1);
   assert.equal(object(retried.usage).evaluationRuns, 1);
-  const retryCalls = await f.manager.facts.list('calls');
-  const completedCalls = (records: typeof calls) =>
-    records.filter((call) => call.status === 'succeeded');
-  assert.deepEqual(completedCalls(retryCalls), completedCalls(calls));
+  const previousIds = new Set(calls.map((call) => call.callId));
+  const completed = (await f.manager.facts.list('calls')).filter(
+    (call) => call.status === 'succeeded' && !previousIds.has(call.callId),
+  );
+  assert.equal(completed.length, 2);
+  assert.ok(completed.every((call) => call.bindingId === '_application'));
+  assert.deepEqual(completed.map((call) => call.path).sort(), [
+    'acquire',
+    'release',
+  ]);
+  assert.equal(
+    object(completed[0]!.input).instanceId,
+    object(completed[1]!.input).instanceId,
+  );
   assert.ok(
     (await f.manager.facts.list('instances')).every(
       (instance) => instance.status === 'released',

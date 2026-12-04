@@ -23,7 +23,6 @@ test('Policy receives the selected candidate after a supplement with a free-text
     async create() {
       return {
         async execute(request, context) {
-          await context.charge('modelCalls', 1);
           if (++rounds === 1)
             return { text: 'I have compared the candidates.' };
           assert.match(string(object(request).message), /select/i);

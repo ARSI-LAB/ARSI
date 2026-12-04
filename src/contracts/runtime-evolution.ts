@@ -8,7 +8,6 @@ export type RuntimeEvolutionTrigger = {
   step?: string;
 };
 export type RuntimeEvolutionBudget = {
-  modelCalls?: number;
   timeoutSeconds?: number;
   evidenceBytes?: number;
 };
@@ -94,7 +93,6 @@ const common = {
   budget: {
     type: 'object',
     properties: {
-      modelCalls: { ...positive, minimum: 0 },
       timeoutSeconds: { ...positive, maximum: Math.floor(2147483647 / 1000) },
       evidenceBytes: positive,
     },

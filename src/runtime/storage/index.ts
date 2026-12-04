@@ -368,16 +368,17 @@ export class FileWorkspaces implements WorkspaceService {
       const files = join(staging, 'files');
       await mkdir(files);
       if (artifactRef) await this.artifacts.materialize(artifactRef, files);
-      // Windows cannot represent all source mode bits. Verify future reopens
-      // against both the original request and the snapshot actually written.
+      // Retain the input identity even when entry order or host modes change on capture.
       const materializedRef =
-        requestedRef && artifactRef && process.platform === 'win32'
+        requestedRef && artifactRef
           ? await this.artifacts.capture(files)
           : undefined;
       await atomic(join(staging, 'workspace.json'), {
         ...workspace,
         artifactRef: artifactRef ?? null,
-        ...(materializedRef ? { materializedRef } : {}),
+        ...(materializedRef && materializedRef !== artifactRef
+          ? { materializedRef }
+          : {}),
       });
       try {
         await renameFileWithRetry(staging, location);

@@ -285,12 +285,22 @@ for (const sameInput of [true, false]) {
     t.after(() => rm(root, { recursive: true, force: true }));
     const artifacts = new FileArtifacts(join(root, 'artifacts'));
     const workspaces = new FileWorkspaces(join(root, 'workspaces'), artifacts);
-    const source = join(root, 'source');
-    await mkdir(source);
-    await writeFile(join(source, 'file'), 'first');
-    const first = await artifacts.capture(source);
-    await writeFile(join(source, 'file'), 'second');
-    const second = sameInput ? first : await artifacts.capture(source);
+    const file = (path: string, content: string) => ({
+      path,
+      mode: 0o644,
+      base64: Buffer.from(content).toString('base64'),
+    });
+    // Valid incoming artifacts may use a different entry order and modes than the host capture.
+    const first = await artifacts.putJson({
+      kind: 'file-tree',
+      files: [file('z', 'first'), file('a', 'shared')],
+    });
+    const second = sameInput
+      ? first
+      : await artifacts.putJson({
+          kind: 'file-tree',
+          files: [file('z', 'second')],
+        });
     const materialize = artifacts.materialize.bind(artifacts);
     let bothStaged!: () => void;
     const ready = new Promise<void>((resolve) => {

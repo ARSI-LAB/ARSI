@@ -5,9 +5,14 @@ import {
   parseDetails,
   parseMeasurements,
   parseCandidates,
+  type ExperimentDetails,
 } from '../../api/observation-client';
 import { scoreLabel } from './record-identifiers';
-import { Feedback, Status } from '../../components/observation-feedback';
+import {
+  Feedback,
+  Preview,
+  Status,
+} from '../../components/observation-feedback';
 import { Card, CardContent, CardHeader } from '../../components/ui/card';
 import { finalResults } from './final-results';
 import { comparableBaseline } from './experiment-summary';
@@ -16,6 +21,28 @@ import { InferenceReport } from './inference-report';
 import { inferenceSummary } from './inference-summary';
 import { Measurements } from './measurements';
 import { metricValue, primaryMetric } from './measurement-score';
+
+export function DegradedResult({
+  outputUnavailableReason,
+  partialOutput,
+}: Pick<
+  ExperimentDetails,
+  'outputUnavailableReason' | 'partialOutput'
+>): React.JSX.Element {
+  return (
+    <Card>
+      <CardHeader>
+        <h2>Final result unavailable</h2>
+      </CardHeader>
+      <CardContent className="section-stack">
+        {outputUnavailableReason ? <p>{outputUnavailableReason}</p> : null}
+        {partialOutput ? (
+          <Preview label="Partial result" value={partialOutput} />
+        ) : null}
+      </CardContent>
+    </Card>
+  );
+}
 
 export function Results({
   id,
@@ -46,7 +73,17 @@ export function Results({
     final.scores.flatMap(({ measurement }) => measurement.metrics),
   );
   const activeMetric = preferred ? metricKey(preferred) : undefined;
-  if (!records.calls.data) return <Feedback {...records.calls} />;
+  const degraded =
+    status === 'degraded' && details.data ? (
+      <DegradedResult {...details.data} />
+    ) : null;
+  if (!records.calls.data)
+    return (
+      <>
+        {degraded}
+        <Feedback {...records.calls} />
+      </>
+    );
   if (
     inferenceSummary(
       measurements.data?.items ?? [],
@@ -58,6 +95,7 @@ export function Results({
         <Feedback {...details} />
         <Feedback {...measurements} />
         <Feedback {...candidates} />
+        {degraded}
         <InferenceReport
           id={id}
           measurements={measurements.data!.items}
@@ -72,6 +110,7 @@ export function Results({
       <div className="section-stack">
         <Feedback {...details} />
         <Feedback {...measurements} />
+        {degraded}
         {measurements.data && details.data ? (
           <HarnessResults
             id={id}
@@ -92,12 +131,14 @@ export function Results({
       <Feedback {...details} />
       {details.data ? (
         !details.data.result ? (
-          <p className="empty-state">
-            {['succeeded', 'failed', 'cancelled'].includes(status)
-              ? 'No final result was recorded.'
-              : 'No final result is recorded yet.'}{' '}
-            Recorded evaluations are shown below.
-          </p>
+          (degraded ?? (
+            <p className="empty-state">
+              {['succeeded', 'degraded', 'failed', 'cancelled'].includes(status)
+                ? 'No final result was recorded.'
+                : 'No final result is recorded yet.'}{' '}
+              Recorded evaluations are shown below.
+            </p>
+          ))
         ) : (
           <>
             <Card>

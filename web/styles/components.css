@@ -136,6 +136,7 @@
     background: var(--muted);
   }
   .status-badge[data-status='running'],
+  .status-badge[data-status='degraded'],
   .status-badge[data-status='starting'] {
     color: var(--warning);
     background: var(--warning-soft);

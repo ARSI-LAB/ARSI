@@ -1,21 +1,27 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { parse, stringify } from 'yaml';
 import {
   agentContract,
+  proposerContract,
   type AgentInput,
   type JsonObject,
   type OperationDefinition,
   type RuntimeContext,
 } from '../../src/contracts/index.js';
-import { AgentOutputError } from '../../src/contracts/runtime/errors.js';
+import {
+  AgentOutputError,
+  AgentOutputRetriesExhaustedError,
+} from '../../src/contracts/runtime/errors.js';
 import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import { requestEdit } from '../../src/plugins/shared/agent-editing/index.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { parseAgentResult } from '../../src/plugins/shared/native-agent/result.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
+import { PolicyCheckpoints } from '../../src/runtime/policy/checkpoint.js';
 
 const config = {
   prompt: 'src/policies/harness2/prompts/compose.md',
@@ -250,7 +256,13 @@ test('an empty proposal batch must satisfy the schema admitted for the last atte
     },
   );
   t.after(run.dispose);
-  await assert.rejects(run.run(), /final response must be a JSON object/);
+  const result = await run.run();
+  assert.equal(result.status, 'degraded');
+  assert.equal(result.output, undefined);
+  assert.match(
+    string(result.outputUnavailableReason),
+    /final response must be a JSON object/,
+  );
   assert.equal(attempts, 4);
 });
 
@@ -286,7 +298,13 @@ test('admitted schema defaults cannot add properties forbidden by the proposer s
     },
   );
   t.after(run.dispose);
-  await assert.rejects(run.run(), /knowledge must be array/);
+  const result = await run.run();
+  assert.equal(result.status, 'degraded');
+  assert.equal(result.output, undefined);
+  assert.match(
+    string(result.outputUnavailableReason),
+    /knowledge must be array/,
+  );
   assert.equal(attempts, 4);
 });
 
@@ -335,11 +353,9 @@ test('resume reuses an older successful Agent receipt once and distinguishes new
     );
     assert.equal(calls.length, 1);
     const receipt = calls[0]!;
-    assert.equal(receipt.agentOutputRecovery, false);
-    if (legacy) {
-      delete receipt.agentOutputRecovery;
-      await run.manager.facts.write('calls', string(receipt.callId), receipt);
-    }
+    if (legacy) delete receipt.agentOutputRecovery;
+    else receipt.agentOutputRecovery = false;
+    await run.manager.facts.write('calls', string(receipt.callId), receipt);
     resume = true;
     const experiment = await run.manager.get('test');
     assert.equal(
@@ -355,7 +371,7 @@ test('resume reuses an older successful Agent receipt once and distinguishes new
   }
 });
 
-test('a required Agent format failure stops the experiment even when its caller catches the rejection', async (t) => {
+test('a caller can handle exhausted required Agent output and continue', async (t) => {
   let caught = false;
   const run = await fixture(
     async (ctx) => {
@@ -367,7 +383,7 @@ test('a required Agent format failure stops the experiment even when its caller 
           outputSchema: schema,
         });
       } catch (error) {
-        assert.ok(error instanceof AgentOutputError);
+        assert.ok(error instanceof AgentOutputRetriesExhaustedError);
         caught = true;
       }
       return {};
@@ -375,15 +391,14 @@ test('a required Agent format failure stops the experiment even when its caller 
     async () => invalid,
   );
   t.after(run.dispose);
-  await assert.rejects(run.run(), /knowledge must be array/);
+  assert.equal((await run.run()).status, 'succeeded');
   assert.equal(caught, true);
-  assert.equal((await run.manager.get('test')).status, 'failed');
   const calls = (await run.manager.facts.list('calls')).filter(
     (call) => call.bindingId === 'agent',
   );
   assert.deepEqual(
     calls.map((call) => call.status),
-    ['failed'],
+    ['failed', 'failed', 'failed', 'failed'],
   );
 });
 
@@ -413,27 +428,67 @@ test('unconfirmed or cancelled Agent outcomes propagate without format retries',
   }
 });
 
-test('exhaustion preserves the validation error when a proposal batch must contain an item', async (t) => {
+test('a custom registered proposer with a required nonempty batch retains its real parent', async (t) => {
   let attempts = 0;
   const required = {
     ...schema,
     properties: { proposals: { ...schema.properties.proposals, minItems: 1 } },
   };
-  const run = await fixture(
-    (ctx) =>
-      requestEdit(config, input, null, ctx, 'Propose', undefined, required),
-    async () => {
-      attempts++;
-      if (attempts === 1) return parseAgentResult('malformed JSON');
-      return invalid;
+  const proposer: OperationDefinition = {
+    id: 'test.strict-proposer',
+    contract: proposerContract,
+    configSchema: {},
+    create: async () => ({
+      execute: (value, ctx) =>
+        requestEdit(
+          config,
+          object(value),
+          null,
+          ctx,
+          'Propose',
+          undefined,
+          required,
+        ),
+      async dispose() {},
+    }),
+  };
+  const agent: OperationDefinition = {
+    id: 'test.invalid-agent',
+    contract: agentContract,
+    configSchema: {},
+    create: async () => ({
+      async execute() {
+        attempts++;
+        if (attempts === 1) return parseAgentResult('malformed JSON');
+        return invalid;
+      },
+      async dispose() {},
+    }),
+  };
+  const run = await managerFixture(
+    async (ctx) => {
+      const parent = string(
+        (await ctx.applicationMetadata()).initialCandidateRef,
+      );
+      const result = object(await ctx.invoke('proposer', { ...input, parent }));
+      assert.equal(result.status, 'no-change');
+      assert.equal(result.candidateRef, parent);
+      assert.equal(result.diffRef, null);
+      assert.match(string(result.rationale), /knowledge must be array/);
+      return {};
+    },
+    {
+      plugins: [proposer, agent],
+      bindings: {
+        proposer: { plugin: proposer.id, config: {} },
+        agent: { plugin: agent.id, config: {} },
+      },
     },
   );
   t.after(run.dispose);
-  await assert.rejects(
-    run.run(),
-    /data\/proposals\/0\/knowledge must be array/,
-  );
+  assert.equal((await run.run()).status, 'succeeded');
   assert.equal(attempts, 4);
+  assert.equal((await run.manager.facts.list('candidates')).length, 1);
 });
 
 test('the built-in proposer retains its parent without committing after four invalid single or batch responses', async (t) => {
@@ -472,7 +527,7 @@ test('the built-in proposer retains its parent without committing after four inv
   assert.equal(calls.filter((c) => c.bindingId === '_application').length, 1);
 });
 
-test('an invalid output schema is a caller error and an edit without a parent keeps its single attempt', async (t) => {
+test('an invalid caller schema is fatal while a resource editor recovers after four invalid replies', async (t) => {
   for (const proposal of [true, false]) {
     let attempts = 0;
     const run = await fixture(
@@ -492,12 +547,478 @@ test('an invalid output schema is a caller error and an edit without a parent ke
       },
     );
     t.after(run.dispose);
-    await assert.rejects(
-      run.run(),
-      proposal ? /resolve reference/ : /knowledge must be array/,
-    );
-    assert.equal(attempts, proposal ? 0 : 1);
+    if (proposal) await assert.rejects(run.run(), /resolve reference/);
+    else assert.equal((await run.run()).status, 'degraded');
+    assert.equal(attempts, proposal ? 0 : 4);
   }
+});
+
+for (const legacy of [false, true])
+  test(`resuming after the fourth rejection reuses all four charged attempts (legacy receipt: ${legacy})`, async (t) => {
+    let interrupted = true;
+    let attempts = 0;
+    const run = await fixture(
+      async (ctx) => {
+        const composed = {
+          ...schema,
+          required: [],
+          allOf: [{ required: ['proposals'] }],
+        };
+        assert.deepEqual(
+          await requestEdit(
+            config,
+            input,
+            null,
+            ctx,
+            'Propose',
+            undefined,
+            composed,
+          ),
+          { proposals: [] },
+        );
+        if (interrupted) throw new Error('interrupted after fallback');
+        return {};
+      },
+      async (_request, ctx) => {
+        await ctx.charge('modelCalls', 1);
+        attempts++;
+        return invalid;
+      },
+      { modelCalls: 4 },
+    );
+    t.after(run.dispose);
+    await assert.rejects(run.run(), /interrupted after fallback/);
+    const receipts = (await run.manager.facts.list('calls')).filter(
+      (c) => c.bindingId === 'agent',
+    );
+    assert.equal(receipts.length, 4);
+    for (const c of receipts)
+      assert.match(string(c.agentOutputError), /knowledge must be array/);
+    if (legacy) {
+      const last = receipts.find((c) => string(c.path).endsWith('/attempt-3'))!;
+      delete last.agentOutputError;
+      await run.manager.facts.write('calls', string(last.callId), last);
+    }
+    interrupted = false;
+    const record = await run.manager.get('test');
+    const resumed = await run.manager.run(string(record.recipePath), {
+      id: 'test',
+      resume: true,
+    });
+    assert.equal(resumed.status, 'succeeded');
+    assert.equal(object(resumed.usage).modelCalls, 4);
+    assert.equal(attempts, 4);
+  });
+
+test('direct Agent bindings honor supplied and schema fallback values after confirmed worker rejections', async (t) => {
+  let attempts = 0;
+  const run = await fixture(
+    async (ctx) => {
+      const cwd = await prepareAgentProject(ctx, 'Answer', {}, [], []);
+      const required = {
+        type: 'object',
+        required: ['answer'],
+        properties: { answer: { type: 'string' } },
+      };
+      const first = await ctx.invokeAgent(
+        'agent',
+        { cwd, message: 'First question', outputSchema: required },
+        { fallbackOutput: { answer: 'unavailable' } },
+      );
+      assert.deepEqual(first, { answer: 'unavailable' });
+      const second = await ctx.invoke('agent', {
+        cwd,
+        message: 'Second question',
+        outputSchema: { ...required, default: { answer: 'unknown' } },
+      });
+      assert.deepEqual(second, { answer: 'unknown' });
+      return {};
+    },
+    async () => {
+      attempts++;
+      throw Object.assign(new Error('worker rejected the final reply'), {
+        name: 'AgentOutputError',
+      });
+    },
+  );
+  t.after(run.dispose);
+  assert.equal((await run.run()).status, 'succeeded');
+  assert.equal(attempts, 8);
+});
+
+test('a strict raw Agent step skips only dependent work and checkpoints a completed or degraded run', async (t) => {
+  for (const mode of ['independent', 'declared default', 'unavailable']) {
+    let visits = 0;
+    let attempts = 0;
+    const completed: string[] = [];
+    const agent: OperationDefinition = {
+      id: 'test.strict-agent',
+      contract: agentContract,
+      configSchema: {},
+      create: async () => ({
+        async execute() {
+          attempts++;
+          return {};
+        },
+        async dispose() {},
+      }),
+    };
+    const run = await managerFixture(
+      async (ctx): Promise<JsonObject> => {
+        visits++;
+        if (visits === 1) {
+          const root = ctx.extend({
+            directory: join(dirname(ctx.directory), 'root'),
+          });
+          return {
+            cwd: await prepareAgentProject(root, 'Strict question', {}, [], []),
+          };
+        }
+        return { finished: true };
+      },
+      {
+        plugins: [agent],
+        bindings: { agent: { plugin: agent.id, config: {} } },
+        driverEvents(events) {
+          events.on('rsi/policy-completed', () => {
+            completed.push('policy');
+          });
+          events.on('rsi/experiment-finished', (event) => {
+            completed.push(event.status);
+          });
+        },
+        policy: {
+          steps: [
+            { id: 'prepare', type: 'invoke', use: 'driver' },
+            {
+              id: 'ask',
+              type: 'invoke',
+              use: 'agent',
+              with: {
+                cwd: '${{ steps.prepare.output.cwd }}',
+                message: 'Answer',
+                outputSchema: { type: 'object', required: ['answer'] },
+              },
+            },
+            {
+              id: 'dependent',
+              type: 'invoke',
+              use: 'driver',
+              with: { answer: '${{ steps.ask.output.answer }}' },
+            },
+            { id: 'after', type: 'invoke', use: 'driver' },
+          ],
+          output:
+            mode === 'independent'
+              ? '${{ steps.after.output }}'
+              : '${{ steps.dependent.output }}',
+          output_schema: {
+            type: 'object',
+            ...(mode === 'declared default'
+              ? { default: { available: false } }
+              : {}),
+          },
+          partial_output: {
+            when: true,
+            schema: { type: 'object' },
+            value: '${{ steps.after.output }}',
+          },
+        },
+      },
+    );
+    t.after(run.dispose);
+    const result = await run.run();
+    assert.deepEqual(
+      completed,
+      mode === 'unavailable' ? ['degraded'] : ['policy', 'succeeded'],
+    );
+    assert.equal(visits, 2);
+    assert.equal(attempts, 4);
+    assert.equal(
+      result.status,
+      mode === 'unavailable' ? 'degraded' : 'succeeded',
+    );
+    if (mode === 'unavailable') {
+      assert.equal(result.output, undefined);
+      assert.deepEqual(result.partialOutput, { finished: true });
+      assert.match(string(result.outputUnavailableReason), /3 format retries/);
+    } else
+      assert.deepEqual(
+        result.output,
+        mode === 'independent' ? { finished: true } : { available: false },
+      );
+    const snapshot = await new PolicyCheckpoints(
+      run.manager.facts,
+      'test',
+    ).restore();
+    assert.ok(snapshot);
+    const journal = object(snapshot.journal);
+    for (const id of ['ask', 'dependent'])
+      assert.equal(
+        object(object(journal['steps/' + id]).result).kind,
+        'unavailable',
+      );
+    assert.equal(
+      object(object(journal['steps/after']).result).kind,
+      'completed',
+    );
+    const resumed = await run.manager.run(string(result.recipePath), {
+      id: 'test',
+      resume: true,
+    });
+    assert.equal(resumed.status, result.status);
+    assert.equal(visits, 2);
+    assert.equal(attempts, 4);
+  }
+});
+
+for (const outcome of ['success', 'four rejections'] as const) {
+  test(`an interrupted Policy Agent reuses ${outcome} only for the same admitted request and binding`, async (t) => {
+    for (const change of [
+      'none',
+      'message',
+      'schema',
+      'admission',
+      'plugin',
+      'config',
+    ]) {
+      const interrupt = new AbortController();
+      let attempts = 0;
+      const backend = (id: string): OperationDefinition => ({
+        id,
+        contract: agentContract,
+        configSchema: {},
+        create: async () => ({
+          async execute(input, ctx): Promise<JsonObject> {
+            await ctx.charge('modelCalls', 1);
+            attempts++;
+            return outcome === 'success' || interrupt.signal.aborted
+              ? { answer: id, message: object(input).message! }
+              : {};
+          },
+          async dispose() {},
+        }),
+      });
+      const first = backend('test.first-agent');
+      const second = backend('test.second-agent');
+      const run = await managerFixture(
+        async (ctx) => {
+          const root = ctx.extend({
+            directory: join(dirname(ctx.directory), 'root'),
+          });
+          return { cwd: await prepareAgentProject(root, 'Answer', {}, [], []) };
+        },
+        {
+          plugins: [first, second],
+          bindings: { agent: { plugin: first.id, config: {} } },
+          driverEvents(events) {
+            // The checkpointed driver is not instantiated on resume, so its admission edit disappears.
+            if (change === 'admission')
+              events.on('rsi/before-agent-invoke', async (_event, next) => {
+                const result = await next();
+                return result.kind === 'proceed'
+                  ? {
+                      ...result,
+                      input: { ...result.input, message: 'First admission' },
+                    }
+                  : result;
+              });
+            events.on('rsi/call-succeeded', (event) => {
+              if (outcome === 'success' && event.path === 'steps/ask')
+                interrupt.abort(new Error('interrupted before checkpoint'));
+            });
+            events.on('rsi/call-failed', (event) => {
+              if (event.path === 'steps/ask/attempt-3')
+                interrupt.abort(new Error('interrupted before checkpoint'));
+            });
+          },
+          policy: {
+            steps: [
+              { id: 'prepare', type: 'invoke', use: 'driver' },
+              {
+                id: 'ask',
+                type: 'invoke',
+                use: 'agent',
+                with: {
+                  cwd: '${{ steps.prepare.output.cwd }}',
+                  message: '${{ input.message }}',
+                  outputSchema: '${{ input.schema }}',
+                },
+              },
+            ],
+            output: '${{ steps.ask.output }}',
+          },
+        },
+      );
+      t.after(run.dispose);
+      const file = join(run.manager.rootDirectory, 'recipe.yaml');
+      const recipe = object(parse(await readFile(file, 'utf8')));
+      const policyInput = object(object(recipe.policy).input);
+      policyInput.message = 'Original request';
+      policyInput.schema = { type: 'object', required: ['answer'] };
+      await writeFile(file, stringify(recipe));
+      await assert.rejects(
+        run.manager.run(file, { id: 'test', signal: interrupt.signal }),
+        /interrupted before checkpoint/,
+      );
+      const initialAttempts = outcome === 'success' ? 1 : 4;
+      assert.equal(attempts, initialAttempts);
+      const checkpoint = await new PolicyCheckpoints(
+        run.manager.facts,
+        'test',
+      ).restore();
+      assert.ok(checkpoint);
+      assert.equal(object(checkpoint.journal)['steps/ask'], undefined);
+      const binding = object(object(recipe.bindings).agent);
+      if (change === 'message') policyInput.message = 'Updated request';
+      if (change === 'schema')
+        object(policyInput.schema).required = ['answer', 'message'];
+      if (change === 'plugin') binding.plugin = second.id;
+      if (change === 'config') binding.config = { model: 'updated' };
+      await writeFile(file, stringify(recipe));
+      const resumed = await run.manager.run(file, { id: 'test', resume: true });
+      const unavailable = change === 'none' && outcome === 'four rejections';
+      assert.equal(
+        resumed.status,
+        unavailable ? 'degraded' : 'succeeded',
+        change,
+      );
+      if (!unavailable)
+        assert.deepEqual(
+          resumed.output,
+          { answer: binding.plugin, message: policyInput.message },
+          change,
+        );
+      assert.equal(
+        attempts,
+        initialAttempts + Number(change !== 'none'),
+        change,
+      );
+      assert.equal(object(resumed.usage).modelCalls, attempts);
+      const receipts = (await run.manager.facts.list('calls')).filter(
+        (call) => call.bindingId === 'agent',
+      );
+      assert.equal(
+        new Set(receipts.map((call) => call.path)).size,
+        receipts.length,
+      );
+    }
+  });
+}
+
+test('fallbacks return defaults activated by the admitted schema and reject incompatible shapes', async (t) => {
+  const requested = {
+    type: 'object',
+    required: ['mode'],
+    properties: { source: { type: 'string', default: 'caller' } },
+    if: { required: ['mode'], properties: { mode: { const: 'detailed' } } },
+    then: {
+      required: ['detail'],
+      properties: { detail: { type: 'string', default: 'summary' } },
+    },
+  };
+  let competingDefaults = false;
+  let strict = false;
+  let attempts = 0;
+  const run = await fixture(
+    async (ctx) => {
+      ctx.event.on('rsi/before-agent-invoke', async (_event, next) => {
+        const decision = await next();
+        if (decision.kind === 'reject') return decision;
+        const source: JsonObject = competingDefaults
+          ? { const: 'admission', default: 'admission' }
+          : { type: 'string' };
+        return {
+          ...decision,
+          input: {
+            ...decision.input,
+            outputSchema: {
+              type: 'object',
+              required: ['source', 'mode'],
+              properties: {
+                source,
+                mode: { type: 'string', default: 'detailed' },
+              },
+              additionalProperties: !strict,
+            },
+          },
+        };
+      });
+      const cwd = await prepareAgentProject(ctx, 'Details', {}, [], []);
+      const ask = (message: string) =>
+        ctx.invokeAgent(
+          'agent',
+          { cwd, message, outputSchema: requested },
+          { fallbackOutput: {} },
+        );
+      assert.deepEqual(await ask('Compatible'), {
+        source: 'caller',
+        mode: 'detailed',
+        detail: 'summary',
+      });
+      assert.equal(attempts, 4);
+      competingDefaults = true;
+      assert.deepEqual(await ask('Competing defaults'), {
+        source: 'admission',
+        mode: 'detailed',
+        detail: 'summary',
+      });
+      strict = true;
+      await assert.rejects(
+        ask('Incompatible'),
+        AgentOutputRetriesExhaustedError,
+      );
+      return {};
+    },
+    async () => {
+      attempts++;
+      throw new AgentOutputError('malformed reply');
+    },
+  );
+  t.after(run.dispose);
+  assert.equal((await run.run()).status, 'succeeded');
+  assert.equal(attempts, 12);
+});
+
+test('managed Agent cancellation preserves an explicitly unknown cleanup receipt and event', async (t) => {
+  const local = new AbortController();
+  const events: string[] = [];
+  const run = await fixture(
+    async (ctx) => {
+      ctx.event.on('rsi/call-unknown', (event) => {
+        if (event.bindingId === 'agent') events.push(event.status);
+      });
+      ctx.event.on('rsi/call-cancelled', (event) => {
+        if (event.bindingId === 'agent') events.push(event.status);
+      });
+      return requestEdit(
+        config,
+        input,
+        null,
+        ctx.extend({ signal: AbortSignal.any([ctx.signal, local.signal]) }),
+        'Propose',
+        undefined,
+        schema,
+      );
+    },
+    async () => {
+      local.abort(new Error('cancelled by caller'));
+      throw Object.assign(new Error('worker cleanup unconfirmed'), {
+        status: 'unknown',
+      });
+    },
+  );
+  t.after(run.dispose);
+  await assert.rejects(run.run(), /worker cleanup unconfirmed/);
+  const calls = (await run.manager.facts.list('calls')).filter(
+    (call) => call.bindingId === 'agent',
+  );
+  assert.deepEqual(
+    calls.map((call) => call.status),
+    ['unknown'],
+  );
+  assert.match(String(calls[0]!.error), /worker cleanup unconfirmed/);
+  assert.deepEqual(events, ['unknown']);
 });
 
 test('proposal corrections respect the remaining model-call budget', async (t) => {

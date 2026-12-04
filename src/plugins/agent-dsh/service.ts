@@ -4,6 +4,7 @@ import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { parseAgentResult } from '../shared/native-agent/result.js';
+import { AgentOutputError } from '../../contracts/runtime/errors.js';
 import { writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
@@ -124,7 +125,11 @@ export const createAgentDsh: OperationDefinition<
               });
               if (reason !== 'completed')
                 throw new Error('DSH task did not complete');
-              finalText = string(event.text);
+              if (typeof event.text !== 'string')
+                throw new AgentOutputError(
+                  'DSH completed without a text answer',
+                );
+              finalText = event.text;
             }
           },
           launch,

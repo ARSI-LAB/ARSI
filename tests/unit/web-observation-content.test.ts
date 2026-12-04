@@ -67,6 +67,16 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
     ...(await facts.read('experiments', 'run-alpha')),
     output: { artifactRef: jsonRef, malformedRef, apiKey: 'file-private-key' },
   });
+  await facts.write('experiments', 'run-degraded', {
+    id: 'run-degraded',
+    recipe: (await facts.read('experiments', 'run-alpha')).recipe!,
+    status: 'degraded',
+    outputUnavailableReason: 'steps/ask rejected fixture-private-value',
+    partialOutput: {
+      candidate: 'candidate-root',
+      diagnostic: 'fixture-private-value',
+    },
+  });
   const snapshot = async (): Promise<string> =>
     JSON.stringify(
       await Promise.all(
@@ -128,6 +138,17 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
   const details = parseDetails(response.json());
   assert.match(details.configuration!.text, /REDACTED/);
   assert.ok(!response.body.includes('fixture-private-value'));
+  const degradedResponse = await get('/run-degraded/details');
+  assert.equal(degradedResponse.statusCode, 200);
+  const degraded = parseDetails(degradedResponse.json());
+  assert.equal(degraded.result, null);
+  assert.match(
+    degraded.outputUnavailableReason!,
+    /steps\/ask rejected .*REDACTED/,
+  );
+  assert.match(degraded.partialOutput!.text, /candidate-root/);
+  assert.deepEqual(degraded.resultReferences, []);
+  assert.ok(!degradedResponse.body.includes('fixture-private-value'));
   assert.equal(
     parseDetails((await get('/run-other/details')).json()).configuration,
     null,

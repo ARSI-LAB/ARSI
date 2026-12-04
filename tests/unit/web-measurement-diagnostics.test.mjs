@@ -5,6 +5,23 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { MeasurementDiagnostics } from '../../web/features/experiments/measurement-diagnostics.tsx';
 
 import { MeasurementReport } from '../../web/features/experiments/aisbench-report.tsx';
+import { DegradedResult } from '../../web/features/experiments/results.tsx';
+
+test('the results view identifies the missing final output and displays recorded partial evidence', () => {
+  const render = (partialOutput) =>
+    renderToStaticMarkup(
+      React.createElement(DegradedResult, {
+        outputUnavailableReason: 'steps/ask exhausted its format retries',
+        partialOutput,
+      }),
+    );
+  const html = render({ text: '{"candidate":"retained"}', truncated: false });
+  assert.match(html, /Final result unavailable/);
+  assert.match(html, /steps\/ask exhausted its format retries/);
+  assert.match(html, /aria-label="Partial result"/);
+  assert.match(html, /retained/);
+  assert.doesNotMatch(render(null), /Partial result/);
+});
 
 test('only AISBench measurements start a native report request in detail view', () => {
   const render = (profileSchemaId) =>

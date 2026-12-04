@@ -21,8 +21,12 @@ export type StepType =
   | 'loop'
   | 'foreach'
   | 'control';
-export type StepResult =
+export type ItemResult =
   | { kind: 'completed'; output: JsonValue }
+  | { kind: 'unavailable'; reason: string };
+export type StepResult =
+  | ItemResult
+  | { kind: 'partial'; items: ItemResult[] }
   | { kind: 'break' }
   | { kind: 'continue' };
 export type Template = JsonValue;
@@ -463,7 +467,7 @@ export class ForEachStep implements Step {
         key: string(entry.key),
       };
     });
-    const results: JsonValue[] = Array(entries.length).fill(null);
+    const results: ItemResult[] = new Array(entries.length);
     let next = 0;
     let stopped = false;
     const worker = async (): Promise<void> => {
@@ -478,11 +482,11 @@ export class ForEachStep implements Step {
             parallel,
             output: this.output,
           });
-          if (result.kind !== 'completed')
+          if (result.kind !== 'completed' && result.kind !== 'unavailable')
             throw new Error(
               `${context.stepPath}: control cannot cross foreach boundary`,
             );
-          results[index] = result.output;
+          results[index] = result;
         }
       } catch (error) {
         stopped = true;
@@ -494,7 +498,9 @@ export class ForEachStep implements Step {
     );
     const failure = settled.find((result) => result.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
-    return { kind: 'completed', output: results };
+    return results.every((item) => item.kind === 'completed')
+      ? { kind: 'completed', output: results.map((item) => item.output) }
+      : { kind: 'partial', items: results };
   }
   toJSON(): JsonObject {
     return {

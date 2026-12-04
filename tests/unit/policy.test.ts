@@ -4,6 +4,11 @@ import assert from 'node:assert/strict';
 import { Policy } from '../../src/runtime/policy/index.js';
 import type { PolicyExecutionOptions } from '../../src/runtime/policy/executor.js';
 import type { JsonObject, JsonValue } from '../../src/contracts/index.js';
+import {
+  AgentOutputError,
+  AgentOutputRetriesExhaustedError,
+} from '../../src/contracts/runtime/errors.js';
+import { object } from '../../src/shared/json.js';
 
 const base = {
   schemaVersion: 'rsi.policy/v1',
@@ -31,6 +36,110 @@ function options() {
     checkpoint: async (_value: JsonObject) => {},
   };
 }
+test('an unavailable foreach item leaves other items executable and survives checkpoint replay', async () => {
+  const contract = {
+    id: 'contract.work',
+    input_schema: true,
+    output_schema: true,
+  };
+  const policy = new Policy(
+    {
+      ...base,
+      require: { work: { contract: contract.id } },
+      steps: [
+        {
+          id: 'map',
+          type: 'foreach',
+          foreach: ['a', 'b', 'c'],
+          as: 'entry',
+          key: '${{ entry }}',
+          concurrency: 2,
+          steps: [
+            {
+              id: 'ask',
+              type: 'invoke',
+              use: 'work',
+              with: { entry: '${{ entry }}' },
+            },
+            {
+              id: 'consume',
+              type: 'invoke',
+              use: 'work',
+              with: { value: '${{ steps.ask.output.value }}' },
+            },
+          ],
+          output: '${{ steps.consume.output }}',
+        },
+        {
+          id: 'first',
+          type: 'invoke',
+          use: 'work',
+          with: { checked: '${{ steps.map.output[0].value }}' },
+        },
+        {
+          id: 'missing',
+          type: 'invoke',
+          use: 'work',
+          with: { checked: '${{ steps.map.output[1] }}' },
+        },
+        {
+          id: 'whole',
+          type: 'invoke',
+          use: 'work',
+          with: { checked: '${{ steps.map.output }}' },
+        },
+        { id: 'after', type: 'state', state: { count: 1 } },
+      ],
+      output: {
+        first: '${{ steps.first.output.checked }}',
+        last: '${{ steps.map.output[2].value }}',
+        after: '${{ steps.after.output.count }}',
+      },
+    },
+    { contracts: { contract: () => contract } },
+  );
+  const consumed: JsonValue[] = [];
+  let snapshot: JsonObject | undefined;
+  const settings = {
+    ...options(),
+    checkpoint: async (value: JsonObject) => {
+      snapshot = value;
+    },
+    invoke: async (_name: string, input: JsonValue): Promise<JsonValue> => {
+      const value = object(input);
+      if (value.entry === 'b')
+        throw new AgentOutputRetriesExhaustedError(
+          3,
+          new AgentOutputError('invalid item b'),
+          {},
+        );
+      if (value.entry) return { value: value.entry };
+      if (Object.hasOwn(value, 'checked')) return value;
+      consumed.push(value.value!);
+      return value;
+    },
+  };
+  const expected = { first: 'a', last: 'c', after: 1 };
+  assert.deepEqual(await policy.execute(settings), expected);
+  assert.deepEqual(consumed.sort(), ['a', 'c']);
+  assert.ok(snapshot);
+  const journal = object(snapshot.journal);
+  assert.equal(object(object(journal['steps/map']).result).kind, 'partial');
+  for (const id of ['missing', 'whole'])
+    assert.match(
+      String(object(object(journal['steps/' + id]).result).reason),
+      /invalid item b/,
+    );
+  assert.deepEqual(
+    await policy.execute({
+      ...settings,
+      restore: snapshot,
+      invoke: async () =>
+        assert.fail('checkpointed items should not run twice'),
+    }),
+    expected,
+  );
+});
 test('explicit state, independent execution, lazy input defaults and loop output use the outer scope', async () => {
   const policy = new Policy({
     ...base,

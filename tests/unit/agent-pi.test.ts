@@ -1,14 +1,18 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { EventEmitter, once } from 'node:events';
 import { getShellConfig } from '@earendil-works/pi-coding-agent';
 import { createServer, type ServerResponse } from 'node:http';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { resolveModelConfig } from '../../src/plugins/agent-pi/service.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import type { AgentPiConfig } from '../../src/plugins/agent-pi/schema.js';
+import { parse, stringify } from 'yaml';
+import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
 
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { Registry } from '../../src/runtime/registry/index.js';
@@ -70,6 +74,7 @@ async function modelFixture(
   chargeLimit = Infinity,
 ) {
   const requests: JsonObject[] = [];
+  const received = new EventEmitter();
   const charges: number[] = [];
   const controller = new AbortController();
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -89,6 +94,7 @@ async function modelFixture(
         });
       }),
     );
+    received.emit('request');
     if (reply.stall) return;
     const timer = setTimeout(() => {
       timers.delete(timer);
@@ -143,15 +149,16 @@ async function modelFixture(
   });
   const registry = new Registry();
   registry.registerOperation(piDefinition);
+  const config = {
+    model: 'fixture',
+    base_url: `http://127.0.0.1:${address.port}/v1`,
+    api_key: '${RSI_PI_TEST_KEY}',
+    timeoutMs: 4000,
+    ...settings,
+  };
   const operation = await registry.createManagedOperation(
     piDefinition.id,
-    {
-      model: 'fixture',
-      base_url: `http://127.0.0.1:${address.port}/v1`,
-      api_key: '${RSI_PI_TEST_KEY}',
-      timeoutMs: 4000,
-      ...settings,
-    },
+    config,
     services,
   );
   const context: RuntimeContext = new RuntimeContext().extend({
@@ -169,6 +176,8 @@ async function modelFixture(
       .extend(services)
       .extend({ directory: join(directory, `call-${serial++}`) });
   return {
+    config,
+    received,
     requests,
     directory,
     execute: (cwd: string, role?: string) =>
@@ -747,6 +756,41 @@ test('Pi cancellation interrupts a native child model request', async () => {
   }
 });
 
+test('Pi returns an unavailable specialist result to the parent after three format corrections', async () => {
+  const f = await modelFixture([
+    {
+      tool: {
+        name: 'subagent',
+        arguments: '{"agent":"scout","task":"Inspect"}',
+      },
+    },
+    { content: 'free text' },
+    { content: '{"findings":7}' },
+    { content: 'free text' },
+    { content: '{"findings":7}' },
+    { content: '{"ok":true}' },
+  ]);
+  try {
+    await mkdir(join(f.directory, 'workspace/roles'));
+    await writeFile(
+      join(f.directory, 'workspace/roles/scout.md'),
+      'Inspect evidence.',
+    );
+    assert.deepEqual(await f.run(), { ok: true });
+    assert.equal(f.charges.length, 6);
+    assert.match(
+      JSON.stringify(f.requests[4]?.messages),
+      /Format retry 3 of 3/,
+    );
+    assert.match(
+      JSON.stringify(f.requests[5]?.messages),
+      /No usable specialist findings/,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test('Pi records delegation and final responses for both runs', async () => {
   const f = await modelFixture([
     {
@@ -827,6 +871,77 @@ test('Pi compaction respects the shared budget and cancellation', async () => {
     await cancelled.close();
   }
 });
+
+test(
+  'managed Pi corrections share the original execution deadline with admission',
+  { timeout: 30000 },
+  async (t) => {
+    const model = await modelFixture(
+      [{ content: 'invalid JSON' }, { stall: true }],
+      { executionTimeoutMs: 100, timeoutMs: 5000 },
+    );
+    t.after(model.close);
+    const admissionSignals: AbortSignal[] = [];
+    const fixture = await managerFixture(
+      async (ctx) => {
+        const cwd = await prepareAgentProject(ctx, 'Answer', {}, [], []);
+        return ctx.invoke('agent', {
+          cwd,
+          message: 'Answer',
+          outputSchema: { type: 'object' },
+        });
+      },
+      {
+        plugins: [piDefinition],
+        bindings: { agent: { plugin: piDefinition.id, config: model.config } },
+        driverEvents(events) {
+          events.on('rsi/before-agent-invoke', (_event, next, ctx) => {
+            admissionSignals.push(ctx.signal);
+            if (admissionSignals.length === 1) t.mock.timers.tick(15);
+            return next();
+          });
+        },
+      },
+    );
+    t.after(fixture.dispose);
+    const recipePath = join(fixture.manager.rootDirectory, 'recipe.yaml');
+    const recipe = parse(await readFile(recipePath, 'utf8'));
+    delete recipe.budget.elapsedWallMs;
+    await writeFile(recipePath, stringify(recipe));
+    t.mock.timers.enable({ apis: ['setTimeout'] });
+    const first = once(model.received, 'request');
+    const result = assert.rejects(fixture.run(), /Agent execution timed out/);
+    await first;
+    const correction = once(model.received, 'request');
+    t.mock.timers.tick(60);
+    await correction;
+    t.mock.timers.tick(24);
+    assert.equal(admissionSignals[1]?.aborted, false);
+    t.mock.timers.tick(1);
+    try {
+      assert.deepEqual(
+        admissionSignals.map((signal) => signal.aborted),
+        [true, true],
+      );
+      await result;
+      await model.waitForResponseClose(1);
+    } finally {
+      // Release any renewed timer when testing a regression.
+      t.mock.timers.tick(100);
+      await result;
+    }
+    assert.equal(model.requests.length, 2);
+    assert.equal(
+      (await fixture.manager.facts.read('budgets', 'test')).modelCalls,
+      2,
+    );
+    const calls = (await fixture.manager.facts.list('calls')).filter(
+      (call) => call.bindingId === 'agent',
+    );
+    assert.equal(calls.length, 2);
+    assert.ok(calls.every((call) => call.status === 'failed'));
+  },
+);
 
 test('Pi retains config.executionTimeoutMs separately from the model request timeout', async () => {
   const f = await modelFixture([{ stall: true }], {

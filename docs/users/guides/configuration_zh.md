@@ -225,6 +225,22 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 迁移自定义 Proposer prompt 时，从绑定配置删除 `editProtocol`，并为每条 edit 添加 `op`。整文件编辑中，已有文件用 `replace`，新文件用 `create`，删除用 `delete`。已有的带 `op` 的 patch 操作保留原有字段。
 
+## Agent 回复不可用时
+
+Runtime 先发送原始请求，回复格式有误时最多再给三次纠正机会。纠正消息带上具体校验错误，沿用同一个工作项目和输出 Schema，调用钩子可以调整请求。每次尝试都有独立的调用记录，按原预算计费。只要某次回复通过校验，就立即继续。
+
+| 调用方 | 连续四次回复无效后的处理 |
+| --- | --- |
+| 候选 Proposer | 保留父候选。只有回复 Schema 允许时才使用空批次。 |
+| Memory 和 Reflection | 记录本次更新被拒绝，沿用当前资源，继续执行后续 Policy 步骤。 |
+| 匿名制品选择器 | 保留输入顺序中的第一个候选及其原有测量，在决策记录中注明本次 Agent 比较不可用。 |
+| 算子分析、生成、修复和摘要 | 记录本次提案或修复失败，摘要不可用时保留已确认的事实，搜索可以进入下一轮。 |
+| Pi 子 Agent | 告诉父 Agent 本次没有可用发现，父 Agent 可以继续完成任务。 |
+
+自定义 Policy 步骤缺少合法降级结果时，检查点记为 `unavailable`。需要读取这个结果的步骤会跳过。在并行 `foreach` 中，成功项保留原下标，恢复后仍可按下标读取。读取缺失项或返回整个不完整数组的步骤会得到不可用结果。
+
+若最终输出也依赖缺失结果，Policy 可以通过 `output_schema.default` 提供合法默认值。否则实验以 `degraded` 结束，在 `outputUnavailableReason` 中说明原因，并保留已声明且可计算的 `partialOutput`。恢复已完成的实验会复用原结果和预算。主动取消、实验预算耗尽和无法确认的进程状态仍按各自的机制处理。
+
 ## 限制与预算
 
 实验预算耗尽时，Runtime 会记录 `stopReason: budget-exhausted`，并用 `budgetMetric` 标明触及的上限。使用 `arsi show <experiment-id>` 查看记录。如果能用最近一次已保存的检查点计算并验证 Policy 输出，记录还会包含 `partialOutput`。对于 `policy.parameter-agent`，部分结果会保留已有的当前最优候选和测量，即使 `candidateFeasible` 为 false。实际停止原因以实验记录顶层的 `stopReason` 为准。

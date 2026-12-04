@@ -20,6 +20,46 @@ import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/proj
 import { managerFixture } from '../helpers/manager-fixture.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { string } from '../../src/shared/json.js';
+import { AgentOutputError } from '../../src/contracts/runtime/errors.js';
+
+for (const [name, create, events] of [
+  [
+    'Claude Code',
+    createAgentClaudeCode,
+    [
+      {
+        type: 'result',
+        is_error: true,
+        subtype: 'error_max_structured_output_retries',
+      },
+    ],
+  ],
+  [
+    'DSH',
+    createAgentDsh,
+    [
+      { type: 'session', sessionId: 's' },
+      { type: 'final', sessionId: 's', reason: { kind: 'completed' } },
+    ],
+  ],
+  [
+    'OpenCode',
+    createAgentOpenCode,
+    [{ type: 'step_finish', part: { messageID: 'm', reason: 'length' } }],
+  ],
+] as const) {
+  test(`${name} reports a confirmed unusable reply to managed format recovery`, async (t) => {
+    const f = await (
+      name === 'Claude Code' ? claudeAgentFixture : agentFixture
+    )(async (_spec, consume) => {
+      for (const event of events)
+        await consume(JSON.stringify(event), () => {});
+    });
+    t.after(f.close);
+    const agent = await create({ executable: process.execPath }, f.context);
+    await assert.rejects(f.execute(agent), AgentOutputError);
+  });
+}
 
 for (const [name, create, events, pattern] of [
   [

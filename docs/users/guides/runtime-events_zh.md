@@ -38,7 +38,7 @@
 | ------------------------- | --------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------- |
 | `rsi/before-experiment`   | Application 初始化或恢复执行之前              | `serial`   | `policyId: string`：将要执行的 Policy ID。<br>`resumed: boolean`：本次是否恢复已有实验。     |
 | `rsi/experiment-started`  | 实验的 `running` 记录保存后，根 Policy 执行前 | `emit`     | `policyId: string`：本次执行的 Policy ID。<br>`resumed: boolean`：本次是否恢复已有实验。     |
-| `rsi/experiment-finished` | 关闭新业务调用并保存实验终态后                | `parallel` | `status: 'succeeded' \| 'failed' \| 'cancelled'`：实验的最终状态，分别表示成功、失败或取消。 |
+| `rsi/experiment-finished` | 关闭新业务调用并保存实验终态后                | `parallel` | `status` 可取 `succeeded`、`degraded`、`failed` 或 `cancelled`。`degraded` 表示独立工作已执行完，最终输出依赖的 Agent 结果不可用。 |
 
 ### 插件调用
 
@@ -68,6 +68,8 @@
 ### Agent 调用
 
 插件调用 `ctx.invokeAgent` 时，Manager 先以 `waterfall` 方式分发 `rsi/before-agent-invoke`，再进入 Agent 调用并分发 `rsi/before-call`。监听可以返回调整后的 Agent 输入、为回执添加 JSON 元数据，或拒绝请求。
+
+Agent 准入期间，监听器的 `ctx.signal` 会响应调用方取消和已配置的整次 Agent 调用超时。两个准入钩子中的异步操作都应接收此信号。
 
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |

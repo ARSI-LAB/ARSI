@@ -8,6 +8,7 @@ export type AgentClaudeCodeConfig = {
 };
 
 export const configSchema = {
+  'x-rsi-agent-timeout': 'timeoutMs',
   type: 'object',
   additionalProperties: false,
   properties: {

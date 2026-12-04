@@ -194,11 +194,12 @@ export function createResumeReport(manager: Manager): {
       rows = rows.then(() => render(receipts)).catch(() => {});
     },
     restoreCompleted(experiment) {
-      // An already successful experiment returns before visiting any Policy steps.
+      // A completed experiment returns before visiting any Policy steps on resume.
       const id = experiment.id;
       if (
         notified ||
-        experiment.status !== 'succeeded' ||
+        (experiment.status !== 'succeeded' &&
+          experiment.status !== 'degraded') ||
         typeof id !== 'string'
       )
         return;

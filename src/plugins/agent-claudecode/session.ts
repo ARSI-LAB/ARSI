@@ -68,6 +68,10 @@ export async function runSession(options: {
           throw new Error(
             'Claude Code requires permission for a denied tool; this non-interactive Agent call cannot approve it',
           );
+        if (event.subtype === 'error_max_structured_output_retries')
+          throw new AgentOutputError(
+            'Claude Code exhausted its native structured output retries',
+          );
         if (event.is_error !== false || event.subtype !== 'success')
           throw new Error(
             `Claude Code task failed (${typeof event.subtype === 'string' ? redact(event.subtype) : 'unknown status'})`,

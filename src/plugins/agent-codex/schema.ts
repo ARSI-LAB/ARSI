@@ -21,6 +21,7 @@ const reservedOverrides = [
 ].map((path) => path.split('.').map(overrideKeyPart).join('\\s*\\.\\s*'));
 
 export const configSchema = {
+  'x-rsi-agent-timeout': 'timeoutMs',
   type: 'object',
   additionalProperties: false,
   properties: {

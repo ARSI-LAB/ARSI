@@ -14,8 +14,11 @@ import {
   freezeSnapshot,
 } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
+import { validatedFallback } from '../../shared/agent-output.js';
+import { AgentOutputRetriesExhaustedError } from '../../contracts/runtime/errors.js';
 import { evaluateTemplate } from './expression.js';
 import {
+  type ItemResult,
   type Step,
   type StepContext,
   type StepResult,
@@ -24,6 +27,7 @@ import {
 import {
   checkpointVersion,
   readPolicyCheckpoint,
+  readStepResult,
   type IncrementalPolicyCheckpoint,
   type PolicyCheckpointChange,
 } from './checkpoint.js';
@@ -42,7 +46,7 @@ export interface PolicyOptions {
   restore?: JsonObject;
   recovery?: PolicyRecovery;
   routing?: {
-    committedOutput?(path: string): JsonValue | undefined;
+    committedOutput?(path: string, binding: string): JsonValue | undefined;
   };
   events?: {
     info: {
@@ -84,13 +88,34 @@ function changedFields(
       result[key] = structuredClone(value);
   return result;
 }
-function stepResult(value: JsonValue): StepResult {
-  const result = object(value, 'checkpoint.result');
-  if (result.kind === 'completed')
-    return { kind: 'completed', output: structuredClone(result.output!) };
-  if (result.kind === 'break' || result.kind === 'continue')
-    return { kind: result.kind };
-  throw new Error('checkpoint.result.kind is invalid');
+/** The Policy finished its steps but a confirmed Agent rejection left a required output unavailable. */
+export class PolicyOutputUnavailableError extends Error {}
+
+/** A lazy output lets an unrelated step, or an unselected expression branch, proceed. */
+function unavailableStep(reason: string): JsonObject {
+  return Object.freeze({
+    status: 'unavailable',
+    reason,
+    get output(): never {
+      throw new PolicyOutputUnavailableError(reason);
+    },
+  });
+}
+
+/** Indexing a successful slot is independent of missing siblings. Reading the entire array visits them all. */
+function partialForEachStep(items: ItemResult[]): JsonObject {
+  const output: JsonValue[] = [];
+  for (const [index, item] of items.entries()) {
+    if (item.kind === 'completed') output[index] = structuredClone(item.output);
+    else
+      Object.defineProperty(output, index, {
+        enumerable: true,
+        get() {
+          throw new PolicyOutputUnavailableError(item.reason);
+        },
+      });
+  }
+  return { output };
 }
 
 type PolicyInvocation = (
@@ -203,8 +228,14 @@ export function partialPolicyOutput(
     state = { ...state, ...object(record.patch) };
     const [, id, child] = path.split('/');
     if (child === undefined && id !== undefined) {
-      const result = stepResult(record.result!);
+      const result = readStepResult(record.result);
       if (result.kind === 'completed') steps[id] = { output: result.output };
+      if (result.kind === 'partial')
+        steps[id] = partialForEachStep(result.items);
+      if (result.kind === 'unavailable')
+        steps[id] = projection
+          ? { output: null }
+          : unavailableStep(result.reason);
     }
   }
   validate(policy.stateSchema, state, 'policy.state');
@@ -364,7 +395,7 @@ export async function runPolicy(
       const record = object(journal[stepPath]);
       const patch = object(record.patch);
       if (Object.keys(patch).length) updateState(patch, parallel);
-      result = stepResult(record.result!);
+      result = readStepResult(record.result);
     } else {
       const before = state;
       const context: StepContext = {
@@ -384,7 +415,7 @@ export async function runPolicy(
           const path = `${stepPath}/@${key}`;
           const previous = journal[path];
           if (previous !== undefined) {
-            const saved = stepResult(object(previous).result!);
+            const saved = readStepResult(object(previous).result);
             if (saved.kind !== 'completed')
               throw new Error(`Invalid saved decision ${path}`);
             return saved.output;
@@ -404,7 +435,10 @@ export async function runPolicy(
           const contract = policy.requirements[binding];
           if (!contract)
             throw new Error(`${stepPath}: undeclared dependency ${binding}`);
-          const committed = options.routing?.committedOutput?.(stepPath);
+          const committed = options.routing?.committedOutput?.(
+            stepPath,
+            binding,
+          );
           if (committed !== undefined) return structuredClone(committed);
           const value = await invocation(
             contract,
@@ -442,7 +476,24 @@ export async function runPolicy(
             });
         },
       };
-      result = await step.execute(context);
+      try {
+        result = await step.execute(context);
+      } catch (error) {
+        if (
+          !(
+            error instanceof AgentOutputRetriesExhaustedError ||
+            error instanceof PolicyOutputUnavailableError
+          )
+        )
+          throw error;
+        result = {
+          kind: 'unavailable',
+          reason:
+            error instanceof AgentOutputRetriesExhaustedError
+              ? `${stepPath}: ${error.message}`
+              : error.message,
+        };
+      }
       signal.throwIfAborted();
       journal[stepPath] = {
         result: structuredClone(result),
@@ -481,7 +532,7 @@ export async function runPolicy(
     path: string,
     parallel: boolean,
     output: Template = null,
-  ): Promise<StepResult> {
+  ): Promise<Exclude<StepResult, { kind: 'partial' }>> {
     const frame: Frame = {
       declared: new Set(steps.map((step) => step.id)),
       outputs: {},
@@ -492,6 +543,14 @@ export async function runPolicy(
     };
     for (const step of steps) {
       const result = await runStep(step, scope, path, parallel);
+      if (result.kind === 'partial') {
+        frame.outputs[step.id] = partialForEachStep(result.items);
+        continue;
+      }
+      if (result.kind === 'unavailable') {
+        frame.outputs[step.id] = unavailableStep(result.reason);
+        continue;
+      }
       if (result.kind !== 'completed') return result;
       frame.outputs[step.id] = freezeSnapshot({
         output: structuredClone(result.output),
@@ -500,7 +559,12 @@ export async function runPolicy(
     signal.throwIfAborted();
     if (path === 'steps')
       await boundary('policy-completed', { boundary: 'policy-completed' });
-    return { kind: 'completed', output: evaluate(output, scope) };
+    try {
+      return { kind: 'completed', output: evaluate(output, scope) };
+    } catch (error) {
+      if (!(error instanceof PolicyOutputUnavailableError)) throw error;
+      return { kind: 'unavailable', reason: error.message };
+    }
   }
   if (eventInfo)
     await options.context.event.serial('rsi/policy-started', {
@@ -515,15 +579,29 @@ export async function runPolicy(
     false,
     policy.output,
   );
-  if (result.kind !== 'completed')
+  if (result.kind === 'break' || result.kind === 'continue')
     throw new Error('Policy control escaped its loop');
   signal.throwIfAborted();
+  const completed = () => {
+    if (eventInfo)
+      notify('rsi/policy-completed', () =>
+        options.context.event.emit('rsi/policy-completed', eventInfo),
+      );
+  };
+  if (result.kind === 'unavailable') {
+    const schema = policy.outputSchema;
+    const fallback = validatedFallback(
+      typeof schema === 'object' ? schema.default : undefined,
+      schema,
+    );
+    if (fallback === undefined)
+      throw new PolicyOutputUnavailableError(result.reason);
+    completed();
+    return fallback;
+  }
   const output = structuredClone(result.output);
   validate(policy.outputSchema, output, 'policy.output');
-  if (eventInfo)
-    notify('rsi/policy-completed', () =>
-      options.context.event.emit('rsi/policy-completed', eventInfo),
-    );
+  completed();
   return output;
 }
 

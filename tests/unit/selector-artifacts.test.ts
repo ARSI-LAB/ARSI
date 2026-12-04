@@ -3,7 +3,12 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RuntimeContext } from '../../src/contracts/index.js';
+import {
+  agentContract,
+  RuntimeContext,
+  type JsonObject,
+  type OperationDefinition,
+} from '../../src/contracts/index.js';
 import {
   FileArtifacts,
   FileFacts,
@@ -11,7 +16,98 @@ import {
 } from '../../src/runtime/storage/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { artifactSelectorDefinition } from '../../src/plugins/selector-artifacts/index.js';
-import { string } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
+
+test('four invalid anonymous comparisons retain the first supplied candidate and its measurement', async (t) => {
+  const pairs: { candidateRef: string; measurementRef: string }[] = [];
+  const agent: OperationDefinition = {
+    id: 'test.out-of-range',
+    contract: agentContract,
+    configSchema: {},
+    create: async () => ({
+      execute: async () => ({ selectedIndex: 100, reason: 'Invalid choice' }),
+      async dispose() {},
+    }),
+  };
+  const f = await managerFixture(
+    async (ctx): Promise<JsonObject> => {
+      if (pairs.length < 2) {
+        const parent = string(
+          (await ctx.applicationMetadata()).initialCandidateRef,
+        );
+        const candidateRef =
+          pairs.length === 0
+            ? parent
+            : await ctx.recordCandidate(
+                await ctx.artifacts.putJson({ kind: 'file-tree', files: [] }),
+                parent,
+              );
+        const measurement = {
+          ...(await measurementFixture(ctx)),
+          candidateRef,
+        };
+        pairs.push({
+          candidateRef,
+          measurementRef: await ctx.recordMeasurement(measurement),
+        });
+        return {};
+      }
+      const output = object(
+        await ctx.invoke('selector', { candidates: pairs, rubric: 'Quality' }),
+      );
+      const decision = object(
+        await ctx.artifacts.readJson(string(output.decisionRef)),
+      );
+      assert.equal(output.candidateRef, pairs[0]?.candidateRef);
+      assert.equal(output.measurementRef, pairs[0]?.measurementRef);
+      assert.equal(decision.selectionMethod, 'first-candidate-fallback');
+      assert.ok(Array.isArray(decision.candidates));
+      assert.equal(
+        object(decision.candidates[Number(decision.selectedIndex)])
+          .originalIndex,
+        0,
+      );
+      assert.match(string(decision.reason), /comparison was unavailable/);
+      return { completed: true };
+    },
+    {
+      plugins: [agent, artifactSelectorDefinition],
+      bindings: {
+        agent: { plugin: agent.id, config: {} },
+        selector: {
+          plugin: artifactSelectorDefinition.id,
+          config: { agentRef: 'agent', prompt: './selector.md' },
+        },
+      },
+      policy: {
+        steps: ['first', 'second', 'select'].map((id) => ({
+          id,
+          type: 'invoke',
+          use: 'driver',
+        })),
+        output: '${{ steps.select.output }}',
+      },
+    },
+  );
+  t.after(f.dispose);
+  await writeFile(
+    join(f.manager.rootDirectory, 'selector.md'),
+    'Compare the deliveries.',
+  );
+  const result = await f.run();
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(result.output, { completed: true });
+  assert.equal(
+    (await f.manager.facts.list('calls')).filter(
+      (c) => c.bindingId === 'agent' && c.status === 'failed',
+    ).length,
+    4,
+  );
+});
 
 test('registered artifact selector explicitly requests delivery evidence', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-artifact-selector-'));

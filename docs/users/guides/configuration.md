@@ -230,6 +230,22 @@ A `patch` must be the only operation for its path. Duplicate whole-file edits us
 
 To migrate a custom Proposer prompt, remove `editProtocol` from the binding and give every edit an `op`. For whole-file edits, use `replace` for an existing file, `create` for a new file, and `delete` for a deletion. Existing tagged patch operations keep their fields.
 
+## When an Agent reply is unusable
+
+A managed Agent gets the original request and up to three format corrections. A correction includes the validation error and uses the same project and output schema unless an admission hook changes them. Every attempt has its own call receipt and uses the existing budget. Once a reply is valid, the caller continues immediately.
+
+| Caller | After four invalid replies |
+| --- | --- |
+| Candidate Proposer | Keeps the parent candidate. An empty batch is used only when the response schema permits it. |
+| Memory and Reflection | Record the update as rejected and keep the active resources. The next Policy step runs. |
+| Anonymous artifact selector | Keeps the first candidate in the supplied order and its original measurement. The decision records that the Agent comparison was unavailable. |
+| Operator analysis, generation, repair, and summary | Record an unsuccessful proposal or repair, or retain confirmed facts with the summary marked unavailable. The search can proceed to the next round. |
+| Pi specialist | Tells the parent Agent that no usable findings were available. The parent can finish its task. |
+
+A custom Policy step with no valid fallback is checkpointed as `unavailable`. Steps that need its missing output are skipped. In a parallel `foreach`, successful items keep their original indices, including on resume. A later step can read a successful item directly. Reading a missing item or returning the entire incomplete array propagates the unavailability.
+
+If the final result depends on a missing output, the Policy can supply a valid `output_schema.default`. Otherwise the experiment finishes as `degraded`, with `outputUnavailableReason` and any declared, available `partialOutput`. Resuming a completed experiment reuses its result and budget. Cancellation, exhausted experiment budgets and unconfirmed process outcomes retain their own handling.
+
 ## Limits and budgets
 
 When an experiment budget is exhausted, the Runtime records `stopReason: budget-exhausted` and the limit in `budgetMetric`. Use `arsi show <experiment-id>` to inspect the record. If the Policy output can be evaluated and validated from the last committed checkpoint, the record includes it as `partialOutput`. For `policy.parameter-agent`, this retains the incumbent candidate and its measurement when available, even when `candidateFeasible` is false. Use the experiment record’s top-level `stopReason` to determine why the run ended.

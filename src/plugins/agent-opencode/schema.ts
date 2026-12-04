@@ -34,6 +34,7 @@ export const argvOptionsSchema = nativeOptionsSchema(reservedFlags, [
 ]);
 
 export const configSchema = {
+  'x-rsi-agent-timeout': 'timeoutMs',
   type: 'object',
   additionalProperties: false,
   properties: {

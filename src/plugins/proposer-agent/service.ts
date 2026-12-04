@@ -102,8 +102,7 @@ export const createProposerAgent: OperationDefinition<
           config.subagents ?? [],
         );
       } catch (error) {
-        if (batchSchema || !(error instanceof AgentOutputRetriesExhaustedError))
-          throw error;
+        if (!(error instanceof AgentOutputRetriesExhaustedError)) throw error;
         context.signal.throwIfAborted();
         context.scope?.signal.throwIfAborted();
         return {

@@ -40,7 +40,7 @@ export interface ExperimentEventInfo {
 export interface ExperimentFinishedEvent {
   readonly experimentId: string;
   readonly recipeId: string;
-  readonly status: 'succeeded' | 'failed' | 'cancelled';
+  readonly status: 'succeeded' | 'degraded' | 'failed' | 'cancelled';
 }
 export interface CallEventInfo {
   readonly experimentId: string;

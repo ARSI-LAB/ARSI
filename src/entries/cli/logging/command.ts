@@ -171,7 +171,7 @@ export async function executeWithLogging(
   const durationMs = performance.now() - start;
   const status =
     result.exitCode === 0
-      ? 'succeeded'
+      ? (result.experimentStatus ?? 'succeeded')
       : result.exitCode === 130
         ? 'cancelled'
         : 'failed';

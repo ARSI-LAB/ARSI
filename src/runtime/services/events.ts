@@ -44,6 +44,17 @@ export class EventScope {
 }
 
 type DispatchMode = keyof EventPublisher;
+const eventSignals = new WeakMap<object, AbortSignal>();
+
+/** Keep the caller's cancellation scope out of the serializable event payload. */
+export function withEventSignal<T extends object>(
+  event: T,
+  signal?: AbortSignal,
+): T {
+  if (signal) eventSignals.set(event, signal);
+  return event;
+}
+
 const ordinaryNotifications = new Set<keyof Events>([
   'rsi/experiment-started',
   'rsi/policy-step-completed',
@@ -168,8 +179,19 @@ export class ManagedEvents {
       ...args: Parameters<Events[Name]>
     ) {
       const listenerId = `listener-${service.executionId}-${++service.sequence}`;
+      const event = args[0];
+      const callerSignal =
+        typeof event === 'object' && event !== null
+          ? eventSignals.get(event)
+          : undefined;
       const context = service.options
-        .context(scope.bindingId, listenerId, scope.signal)
+        .context(
+          scope.bindingId,
+          listenerId,
+          callerSignal
+            ? AbortSignal.any([scope.signal, callerSignal])
+            : scope.signal,
+        )
         .extend({ event: scope.event });
       const release = service.retain(scope);
       try {

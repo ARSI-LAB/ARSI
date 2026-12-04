@@ -1,4 +1,8 @@
 import type { JsonValue, Operation } from '../../contracts/index.js';
+import {
+  agentExecutionDeadline,
+  timedAgentCall,
+} from '../../shared/agent-deadline.js';
 
 /** Built-in backends retain their existing timeout configuration fields. */
 export function withAgentExecutionTimeout<
@@ -8,22 +12,18 @@ export function withAgentExecutionTimeout<
   if (timeoutMs === undefined) return operation;
   return {
     async execute(input, context) {
-      const controller = new AbortController();
-      const signal = AbortSignal.any([context.signal, controller.signal]);
-      const timer = setTimeout(
-        () => controller.abort(new Error('Agent execution timed out')),
-        timeoutMs,
+      if (
+        timedAgentCall in context &&
+        context[timedAgentCall] === context.callId
+      )
+        return operation.execute(input, context);
+      using deadline = agentExecutionDeadline(context.signal, timeoutMs);
+      const output = await operation.execute(
+        input,
+        context.extend({ signal: deadline.signal }),
       );
-      try {
-        const output = await operation.execute(
-          input,
-          context.extend({ signal }),
-        );
-        signal.throwIfAborted();
-        return output;
-      } finally {
-        clearTimeout(timer);
-      }
+      deadline.signal.throwIfAborted();
+      return output;
     },
     dispose: () => operation.dispose(),
   };

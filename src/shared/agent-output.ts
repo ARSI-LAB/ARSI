@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type { AgentOutputError } from '../contracts/runtime/errors.js';
 import type { JsonSchema, JsonValue } from '../contracts/json.js';
 import { errorText } from './errors.js';
@@ -17,9 +18,14 @@ export function validatedFallback<T extends JsonValue>(
     validate(requested, fallback);
     if (admitted !== requested) {
       validate(admitted, fallback);
-      validate(requested, structuredClone(fallback));
+      validate(requested, fallback);
     }
-    return fallback;
+    // Ajv only inserts missing defaults. Both schemas must accept the returned
+    // value without inserting anything else during verification.
+    const checked = structuredClone(fallback);
+    validate(requested, checked);
+    if (admitted !== requested) validate(admitted, checked);
+    return isDeepStrictEqual(checked, fallback) ? fallback : undefined;
   } catch (error) {
     if (!(error instanceof SchemaValidationError)) throw error;
     return undefined;

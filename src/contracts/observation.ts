@@ -94,6 +94,8 @@ export interface MetricRecord extends MeasurementSummary {
 export interface ExperimentDetails {
   configuration: JsonPreview | null;
   result: JsonPreview | null;
+  outputUnavailableReason: string | null;
+  partialOutput: JsonPreview | null;
   resultReferences: ResultReference[];
 }
 export interface ResultReference {

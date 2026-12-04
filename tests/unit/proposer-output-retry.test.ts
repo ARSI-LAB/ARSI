@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import test from 'node:test';
+import { parse, stringify } from 'yaml';
 import {
   agentContract,
   proposerContract,
@@ -649,6 +650,7 @@ test('a strict raw Agent step skips only dependent work and checkpoints a comple
   for (const mode of ['independent', 'declared default', 'unavailable']) {
     let visits = 0;
     let attempts = 0;
+    const completed: string[] = [];
     const agent: OperationDefinition = {
       id: 'test.strict-agent',
       contract: agentContract,
@@ -677,6 +679,14 @@ test('a strict raw Agent step skips only dependent work and checkpoints a comple
       {
         plugins: [agent],
         bindings: { agent: { plugin: agent.id, config: {} } },
+        driverEvents(events) {
+          events.on('rsi/policy-completed', () => {
+            completed.push('policy');
+          });
+          events.on('rsi/experiment-finished', (event) => {
+            completed.push(event.status);
+          });
+        },
         policy: {
           steps: [
             { id: 'prepare', type: 'invoke', use: 'driver' },
@@ -718,6 +728,10 @@ test('a strict raw Agent step skips only dependent work and checkpoints a comple
     );
     t.after(run.dispose);
     const result = await run.run();
+    assert.deepEqual(
+      completed,
+      mode === 'unavailable' ? ['degraded'] : ['policy', 'succeeded'],
+    );
     assert.equal(visits, 2);
     assert.equal(attempts, 4);
     assert.equal(
@@ -756,6 +770,191 @@ test('a strict raw Agent step skips only dependent work and checkpoints a comple
     assert.equal(visits, 2);
     assert.equal(attempts, 4);
   }
+});
+
+test('an interrupted Policy Agent reuses rejected attempts only for the same admitted request and binding', async (t) => {
+  for (const change of ['none', 'message', 'plugin', 'config']) {
+    const interrupt = new AbortController();
+    let attempts = 0;
+    const backend = (id: string): OperationDefinition => ({
+      id,
+      contract: agentContract,
+      configSchema: {},
+      create: async () => ({
+        async execute(_input, ctx): Promise<JsonObject> {
+          await ctx.charge('modelCalls', 1);
+          attempts++;
+          return interrupt.signal.aborted ? { answer: id } : {};
+        },
+        async dispose() {},
+      }),
+    });
+    const first = backend('test.first-agent');
+    const second = backend('test.second-agent');
+    const run = await managerFixture(
+      async (ctx) => {
+        const root = ctx.extend({
+          directory: join(dirname(ctx.directory), 'root'),
+        });
+        return { cwd: await prepareAgentProject(root, 'Answer', {}, [], []) };
+      },
+      {
+        plugins: [first, second],
+        bindings: { agent: { plugin: first.id, config: {} } },
+        driverEvents(events) {
+          events.on('rsi/call-failed', (event) => {
+            if (event.path === 'steps/ask/attempt-3')
+              interrupt.abort(new Error('interrupted before checkpoint'));
+          });
+        },
+        policy: {
+          steps: [
+            { id: 'prepare', type: 'invoke', use: 'driver' },
+            {
+              id: 'ask',
+              type: 'invoke',
+              use: 'agent',
+              with: {
+                cwd: '${{ steps.prepare.output.cwd }}',
+                message: '${{ input.message }}',
+                outputSchema: { type: 'object', required: ['answer'] },
+              },
+            },
+          ],
+          output: '${{ steps.ask.output }}',
+        },
+      },
+    );
+    t.after(run.dispose);
+    const file = join(run.manager.rootDirectory, 'recipe.yaml');
+    const recipe = object(parse(await readFile(file, 'utf8')));
+    const policyInput = object(object(recipe.policy).input);
+    policyInput.message = 'Original request';
+    await writeFile(file, stringify(recipe));
+    await assert.rejects(
+      run.manager.run(file, { id: 'test', signal: interrupt.signal }),
+      /interrupted before checkpoint/,
+    );
+    assert.equal(attempts, 4);
+    const checkpoint = await new PolicyCheckpoints(
+      run.manager.facts,
+      'test',
+    ).restore();
+    assert.ok(checkpoint);
+    assert.equal(object(checkpoint.journal)['steps/ask'], undefined);
+    const binding = object(object(recipe.bindings).agent);
+    if (change === 'message') policyInput.message = 'Updated request';
+    if (change === 'plugin') binding.plugin = second.id;
+    if (change === 'config') binding.config = { model: 'updated' };
+    await writeFile(file, stringify(recipe));
+    const resumed = await run.manager.run(file, { id: 'test', resume: true });
+    assert.equal(resumed.status, change === 'none' ? 'degraded' : 'succeeded');
+    if (change !== 'none')
+      assert.deepEqual(resumed.output, { answer: binding.plugin });
+    assert.equal(attempts, change === 'none' ? 4 : 5);
+    assert.equal(object(resumed.usage).modelCalls, attempts);
+    const receipts = (await run.manager.facts.list('calls')).filter(
+      (call) => call.bindingId === 'agent',
+    );
+    assert.equal(
+      new Set(receipts.map((call) => call.path)).size,
+      receipts.length,
+    );
+  }
+});
+
+test('fallbacks return defaults activated by the admitted schema and reject incompatible shapes', async (t) => {
+  const requested = {
+    type: 'object',
+    if: { required: ['mode'], properties: { mode: { const: 'detailed' } } },
+    then: {
+      required: ['detail'],
+      properties: { detail: { type: 'string', default: 'summary' } },
+    },
+  };
+  let strict = false;
+  const run = await fixture(
+    async (ctx) => {
+      ctx.event.on('rsi/before-agent-invoke', async (_event, next) => {
+        const decision = await next();
+        if (decision.kind === 'reject') return decision;
+        return {
+          ...decision,
+          input: {
+            ...decision.input,
+            outputSchema: {
+              type: 'object',
+              properties: { mode: { type: 'string', default: 'detailed' } },
+              additionalProperties: !strict,
+            },
+          },
+        };
+      });
+      const cwd = await prepareAgentProject(ctx, 'Details', {}, [], []);
+      const ask = (message: string) =>
+        ctx.invokeAgent(
+          'agent',
+          { cwd, message, outputSchema: requested },
+          { fallbackOutput: {} },
+        );
+      assert.deepEqual(await ask('Compatible'), {
+        mode: 'detailed',
+        detail: 'summary',
+      });
+      strict = true;
+      await assert.rejects(
+        ask('Incompatible'),
+        AgentOutputRetriesExhaustedError,
+      );
+      return {};
+    },
+    async () => {
+      throw new AgentOutputError('malformed reply');
+    },
+  );
+  t.after(run.dispose);
+  assert.equal((await run.run()).status, 'succeeded');
+});
+
+test('managed Agent cancellation preserves an explicitly unknown cleanup receipt and event', async (t) => {
+  const local = new AbortController();
+  const events: string[] = [];
+  const run = await fixture(
+    async (ctx) => {
+      ctx.event.on('rsi/call-unknown', (event) => {
+        if (event.bindingId === 'agent') events.push(event.status);
+      });
+      ctx.event.on('rsi/call-cancelled', (event) => {
+        if (event.bindingId === 'agent') events.push(event.status);
+      });
+      return requestEdit(
+        config,
+        input,
+        null,
+        ctx.extend({ signal: AbortSignal.any([ctx.signal, local.signal]) }),
+        'Propose',
+        undefined,
+        schema,
+      );
+    },
+    async () => {
+      local.abort(new Error('cancelled by caller'));
+      throw Object.assign(new Error('worker cleanup unconfirmed'), {
+        status: 'unknown',
+      });
+    },
+  );
+  t.after(run.dispose);
+  await assert.rejects(run.run(), /worker cleanup unconfirmed/);
+  const calls = (await run.manager.facts.list('calls')).filter(
+    (call) => call.bindingId === 'agent',
+  );
+  assert.deepEqual(
+    calls.map((call) => call.status),
+    ['unknown'],
+  );
+  assert.match(String(calls[0]!.error), /worker cleanup unconfirmed/);
+  assert.deepEqual(events, ['unknown']);
 });
 
 test('proposal corrections respect the remaining model-call budget', async (t) => {

@@ -42,7 +42,7 @@ import {
   selectionLogDetails,
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
-import { createAgentReplayLookup } from './retry.js';
+import { createAgentReplayLookup, matchesAgentAttempt } from './retry.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
@@ -298,7 +298,24 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         (path === 'initialize' || path?.startsWith('steps/'))
           ? options.onReusedCall
           : undefined;
-      if (prior?.status === 'succeeded') {
+      // Read the active binding after the receipt lookup, in the same turn as lease acquisition.
+      const binding = options.binding(bindingId);
+      if (!binding) throw new Error(`Unknown binding ${bindingId}`);
+      const revisionRef = options.revisionRefs[bindingId];
+      const sameRequest =
+        !prior ||
+        !options.retryRef ||
+        !outputRecovery ||
+        !agentInput ||
+        matchesAgentAttempt(
+          prior,
+          bindingId,
+          binding,
+          revisionRef ?? null,
+          agentInput,
+          projectArtifactRef,
+        );
+      if (sameRequest && prior?.status === 'succeeded') {
         const output = checkedOutput(prior.output);
         reportReuse?.(prior);
         return output;
@@ -306,6 +323,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       ctx.signal.throwIfAborted();
       // A parent may have handled success or exhaustion before it checkpointed.
       if (
+        sameRequest &&
         outputRecovery &&
         prior?.status === 'failed' &&
         typeof prior.agentOutputError === 'string'
@@ -313,6 +331,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         throw new AgentOutputError(prior.agentOutputError);
       // Older receipts marked format recovery but omitted the last rejection's typed field.
       if (
+        sameRequest &&
         options.retryRef &&
         outputRecovery === 'retry' &&
         prior?.status === 'failed' &&
@@ -324,10 +343,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         if (isLegacyAgentOutputMessage(reason))
           throw new AgentOutputError(reason);
       }
-      // Receipt recovery does not reserve a version; pin it together with its lease.
-      const binding = options.binding(bindingId);
-      if (!binding) throw new Error(`Unknown binding ${bindingId}`);
-      const revisionRef = options.revisionRefs[bindingId];
       const info: CallEventInfo = {
         experimentId: id,
         callId,
@@ -356,9 +371,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         if (
           prior &&
           (!freshAttempt ||
-            !['failed', 'cancelled', 'unknown', 'running'].includes(
-              String(prior.status),
-            ))
+            (sameRequest &&
+              !['failed', 'cancelled', 'unknown', 'running'].includes(
+                String(prior.status),
+              )))
         ) {
           throw new Error(`Call ${callId} requires a new resume attempt`);
         }
@@ -386,6 +402,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           contractId: definition.contract.id,
           status: 'running',
           input,
+          ...(agentInput && outputRecovery
+            ? { agentBindingDigest: digest(binding.config) }
+            : {}),
           ...(metadata === undefined ? {} : { metadata }),
           ...(projectArtifactRef === undefined
             ? {}

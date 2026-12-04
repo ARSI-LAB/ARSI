@@ -39,6 +39,7 @@ import type {
 } from '../../src/contracts/observation.js';
 export type {
   ArtifactPreview,
+  ExperimentDetails,
   MetricObservation,
   ResultReference,
   CallDetail,
@@ -327,6 +328,8 @@ export function parseDetails(raw: unknown): ExperimentDetails {
   return {
     configuration: preview(data.configuration),
     result: preview(data.result),
+    outputUnavailableReason: nullable(data.outputUnavailableReason ?? null),
+    partialOutput: preview(data.partialOutput ?? null),
     resultReferences: array(data.resultReferences, (raw) => {
       const reference = record(raw);
       if (reference.kind !== 'candidate' && reference.kind !== 'measurement')

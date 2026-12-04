@@ -455,6 +455,11 @@ export class ObservationQueries {
     return {
       configuration: this.preview(record.recipe, secrets),
       result,
+      outputUnavailableReason:
+        typeof record.outputUnavailableReason === 'string'
+          ? redactText(record.outputUnavailableReason, secrets)
+          : null,
+      partialOutput: this.preview(record.partialOutput, secrets),
       resultReferences,
     };
   }

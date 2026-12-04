@@ -90,6 +90,8 @@ arsi show terminal-skills-01
 
 ## 读取结果与证据
 
+使用 `output` 前，先检查 `arsi run` 或 `arsi show` 返回的 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
+
 事实与痕迹位于 `.rsi/facts/`，不可变制品位于 `.rsi/artifacts/`，实验专属工作资源位于 `.rsi/experiments/<experiment-id>/`。
 
 - 重试时需保留存储，并提供有效的 Recipe 及其引用的资源。
@@ -117,7 +119,7 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 如果 `--resume` 提示定义锁中的运行时演化实现已变更，请使用启动实验时的 RSI 和插件版本，沿用原工作区和实验 ID。
 
-- 续跑已成功的实验会返回已保存的结果和原有用量。
+- 清理完成后，使用 `--resume` 恢复 `succeeded` 或 `degraded` 实验，会返回已保存的记录和原有用量。降级实验会保留原因和已有的部分结果。要重新尝试缺失的工作，请用新 ID 启动实验。
 - Policy 步骤的顺序、ID、类型、嵌套结构和所需的插件 contract ID 需要一致。新的调用按当前注册的输入和输出 schema 校验。
 - Runtime 复用已完成的 Policy 步骤和已提交的结果，用传入的绑定、配置和代码执行未完成的步骤。对于已进入的条件分支、循环迭代和 foreach，会沿用之前选中的分支、迭代或条目。重试的插件调用使用新的尝试目录，并重新获取实例。
 - 重试保留已记录的用量和原始开始时间。如果实验耗尽预算，可以修改 Recipe 中的预算。

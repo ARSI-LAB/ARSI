@@ -1,4 +1,5 @@
 import type {
+  Binding,
   FactStore,
   JsonObject,
   JsonValue,
@@ -22,6 +23,27 @@ export function agentReplayKey(
       path,
       input: { ...input, cwd: projectArtifactRef },
     })
+  );
+}
+
+/** A Policy path routes retries into one receipt. Reuse only the admitted Agent request. */
+export function matchesAgentAttempt(
+  receipt: JsonObject,
+  bindingId: string,
+  binding: Binding,
+  revisionRef: JsonValue,
+  input: JsonObject,
+  projectRef: string | undefined,
+): boolean {
+  const saved = object(receipt.input);
+  return (
+    receipt.bindingId === bindingId &&
+    receipt.pluginId === binding.plugin &&
+    (receipt.revisionRef ?? null) === revisionRef &&
+    (receipt.agentBindingDigest === undefined ||
+      receipt.agentBindingDigest === digest(binding.config)) &&
+    digest({ ...saved, cwd: receipt.agentProjectArtifactRef ?? saved.cwd }) ===
+      digest({ ...input, cwd: projectRef ?? input.cwd })
   );
 }
 

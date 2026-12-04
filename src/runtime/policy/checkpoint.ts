@@ -4,6 +4,7 @@ import type {
   JsonValue,
 } from '../../contracts/index.js';
 import { object, string, unknownKeys } from '../../shared/json.js';
+import type { ItemResult, StepResult } from './steps.js';
 
 export interface PolicyCheckpointChange {
   identity: string;
@@ -47,17 +48,42 @@ export function validateCheckpointStep(path: string, raw: JsonValue): void {
   const record = object(raw, `checkpoint.journal.${path}`);
   unknownKeys(record, ['result', 'patch'], `checkpoint.journal.${path}`);
   object(record.patch, 'checkpoint.patch');
-  const result = object(record.result, 'checkpoint.result');
+  readStepResult(record.result);
+}
+
+function readItemResult(result: JsonObject): ItemResult {
   if (result.kind === 'completed') {
     unknownKeys(result, ['kind', 'output'], 'checkpoint.result');
     if (result.output === undefined)
       throw new Error('checkpoint.result.output is required');
-  } else if (result.kind === 'unavailable') {
+    return { kind: 'completed', output: result.output };
+  }
+  if (result.kind === 'unavailable') {
     unknownKeys(result, ['kind', 'reason'], 'checkpoint.result');
-    string(result.reason, 'checkpoint.result.reason');
-  } else if (result.kind === 'break' || result.kind === 'continue')
+    return {
+      kind: 'unavailable',
+      reason: string(result.reason, 'checkpoint.result.reason'),
+    };
+  }
+  throw new Error('checkpoint.result.kind is invalid');
+}
+
+export function readStepResult(raw: JsonValue | undefined): StepResult {
+  const result = object(raw, 'checkpoint.result');
+  if (result.kind === 'partial') {
+    unknownKeys(result, ['kind', 'items'], 'checkpoint.result');
+    if (!Array.isArray(result.items))
+      throw new Error('checkpoint.result.items must be an array');
+    return {
+      kind: 'partial',
+      items: result.items.map((item) => readItemResult(object(item))),
+    };
+  }
+  if (result.kind === 'break' || result.kind === 'continue') {
     unknownKeys(result, ['kind'], 'checkpoint.result');
-  else throw new Error('checkpoint.result.kind is invalid');
+    return { kind: result.kind };
+  }
+  return readItemResult(result);
 }
 
 export function validateCheckpointBoundary(

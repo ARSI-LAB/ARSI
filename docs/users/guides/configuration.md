@@ -242,7 +242,9 @@ A managed Agent gets the original request and up to three format corrections. A 
 | Operator analysis, generation, repair, and summary | Record an unsuccessful proposal or repair, or retain confirmed facts with the summary marked unavailable. The search can proceed to the next round. |
 | Pi specialist | Tells the parent Agent that no usable findings were available. The parent can finish its task. |
 
-A custom Policy step with no valid fallback is checkpointed as `unavailable`. Steps that need its missing output are skipped. Independent work continues, including other items in a parallel loop. If the final result depends on a missing output, the Policy can supply a valid `output_schema.default`. Otherwise the experiment finishes as `degraded`, with `outputUnavailableReason` and any declared, available `partialOutput`. Resuming a completed experiment reuses its result and budget. Cancellation, exhausted experiment budgets and unconfirmed process outcomes retain their own handling.
+A custom Policy step with no valid fallback is checkpointed as `unavailable`. Steps that need its missing output are skipped. In a parallel `foreach`, successful items keep their original indices, including on resume. A later step can read a successful item directly. Reading a missing item or returning the entire incomplete array propagates the unavailability.
+
+If the final result depends on a missing output, the Policy can supply a valid `output_schema.default`. Otherwise the experiment finishes as `degraded`, with `outputUnavailableReason` and any declared, available `partialOutput`. Resuming a completed experiment reuses its result and budget. Cancellation, exhausted experiment budgets and unconfirmed process outcomes retain their own handling.
 
 ## Limits and budgets
 

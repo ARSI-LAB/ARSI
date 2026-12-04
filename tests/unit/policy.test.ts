@@ -70,9 +70,31 @@ test('an unavailable foreach item leaves other items executable and survives che
           ],
           output: '${{ steps.consume.output }}',
         },
+        {
+          id: 'first',
+          type: 'invoke',
+          use: 'work',
+          with: { checked: '${{ steps.map.output[0].value }}' },
+        },
+        {
+          id: 'missing',
+          type: 'invoke',
+          use: 'work',
+          with: { checked: '${{ steps.map.output[1] }}' },
+        },
+        {
+          id: 'whole',
+          type: 'invoke',
+          use: 'work',
+          with: { checked: '${{ steps.map.output }}' },
+        },
         { id: 'after', type: 'state', state: { count: 1 } },
       ],
-      output: '${{ steps.after.output.count }}',
+      output: {
+        first: '${{ steps.first.output.checked }}',
+        last: '${{ steps.map.output[2].value }}',
+        after: '${{ steps.after.output.count }}',
+      },
     },
     { contracts: { contract: () => contract } },
   );
@@ -92,25 +114,30 @@ test('an unavailable foreach item leaves other items executable and survives che
           {},
         );
       if (value.entry) return { value: value.entry };
+      if (Object.hasOwn(value, 'checked')) return value;
       consumed.push(value.value!);
       return value;
     },
   };
-  assert.equal(await policy.execute(settings), 1);
+  const expected = { first: 'a', last: 'c', after: 1 };
+  assert.deepEqual(await policy.execute(settings), expected);
   assert.deepEqual(consumed.sort(), ['a', 'c']);
   assert.ok(snapshot);
-  assert.equal(
-    object(object(object(snapshot.journal)['steps/map']).result).kind,
-    'unavailable',
-  );
-  assert.equal(
+  const journal = object(snapshot.journal);
+  assert.equal(object(object(journal['steps/map']).result).kind, 'partial');
+  for (const id of ['missing', 'whole'])
+    assert.match(
+      String(object(object(journal['steps/' + id]).result).reason),
+      /invalid item b/,
+    );
+  assert.deepEqual(
     await policy.execute({
       ...settings,
       restore: snapshot,
       invoke: async () =>
         assert.fail('checkpointed items should not run twice'),
     }),
-    1,
+    expected,
   );
 });
 test('explicit state, independent execution, lazy input defaults and loop output use the outer scope', async () => {

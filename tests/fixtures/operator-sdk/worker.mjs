@@ -94,7 +94,38 @@ const result = {
   },
 };
 await mkdir(dirname(output), { recursive: true });
-if (!incorrect && !unavailable) {
+if (request.operation === 'full-call') {
+  const fullMs = Number(
+    /fixture:full-call=(\d+)/u.exec(source)?.[1] ?? latency,
+  );
+  const failed = source.includes('fixture:full-incorrect');
+  const infra = source.includes('fixture:full-unavailable');
+  result.timingScope = 'all-invocations-npu-events';
+  result.status = infra
+    ? 'infrastructure_error'
+    : failed
+      ? 'incorrect'
+      : 'passed';
+  result.error = infra
+    ? 'Fixture replay device unavailable'
+    : failed
+      ? 'Fixture writeback mismatch'
+      : '';
+  result.fullCall = {
+    caseId: request.caseId,
+    seed: request.seeds[0],
+    warmup: request.warmup,
+    repeat: request.repeat,
+    atol: request.atol,
+    rtol: request.rtol,
+    replaySha256: request.hashes[request.replay],
+    invocationIds: ['call-0', 'call-1'],
+    environment: result.assessment.environment,
+    precisionPassed: !failed && !infra,
+    samplesMs: failed || infra ? [] : Array(request.repeat).fill(fullMs),
+    meanMs: failed || infra ? null : fullMs,
+  };
+} else if (!incorrect && !unavailable) {
   const samples = {};
   for (const [name, meanMs] of [
     ['reference', 16],

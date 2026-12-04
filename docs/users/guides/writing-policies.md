@@ -31,6 +31,8 @@ Policies use `rsi.policy/v1` with `rsi.recipe/v1` Recipes. The main fields are:
 
 The projection reads committed state and top-level step outputs. An unfinished step has `output: null` here, so guard it before accessing its fields. A false `when` omits the partial result. The normal `output` and its schema still apply to completed runs.
 
+An inherited resource path in `defaults.bindings` (a plugin configuration field marked `x-rsi-path`) can be a whole-scalar `${{ ... }}` expression. During Recipe assembly, `application.plugin` and `application.config` provide the validated Application binding. The expression must return a path string. Relative defaults resolve from the Policy directory. An explicit Recipe path takes precedence and resolves from the Recipe directory.
+
 In the Reflection file, list the bindings and local resource fields the Policy authorizes under `targets.include`, for example `targets: { include: { proposer: [prompt] } }`. Use the binding names from `require` and fields configured for those bindings. A Recipe can replace this file. See the [Reflection guide](reflection.md).
 
 ## Steps and data flow

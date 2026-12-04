@@ -35,7 +35,7 @@ embedding Python path, model directory, identity file, external knowledge bundle
 and external retrieval script placeholders. Keep the hardware description in
 [hardware-context.md](./hardware-context.md) consistent with the selected device.
 
-The Policy supplies five generic proposer prompts through
+The Policy defaults to ngo-agent’s Triton-Ascend guidance for this operator. It supplies five proposer prompts through
 `bindings.proposer.config.promptsDirectory` and a separate summary prompt
 through `bindings.summarizer.config.promptFile`. The Recipe selects the local
 [prompts directory](./prompts) and its [summary prompt](./prompts/summarize.md).

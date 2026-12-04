@@ -20,9 +20,11 @@ useOperatorSdkTestEnvironment();
 async function prepare(
   unavailable = false,
   collection = 'PipeTimeline,Default',
+  ascendc = false,
 ) {
   const fixture = await prepareOperatorFixture();
   const recipe = object(parse(await readFile(fixture.recipePath, 'utf8')));
+  if (ascendc) object(object(recipe.application).config).format = 'ascendc';
   recipe.policy = {
     id: 'test.operator-diagnostic',
     config: { caseIds: ['fixed'] },
@@ -143,3 +145,33 @@ for (const [collection, unavailable] of [
     );
   });
 }
+
+test('Ascend C independently profiles the linked assessment hotspot', async (t) => {
+  const fixture = await prepare(false, 'Default', true);
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const runtime = await createRuntime({ rootDirectory: fixture.root });
+  t.after(() => runtime.dispose());
+  registerOperatorFixturePolicies(runtime.registry, fixture.root);
+  await runtime.manager.run(fixture.recipePath, { id: 'ascendc' });
+  const experiment = await runtime.manager.get('ascendc');
+  assert.equal(experiment.status, 'succeeded');
+  const measurements = await runtime.manager.facts.list('measurements');
+  const details = await Promise.all(
+    measurements.map(async (m) =>
+      object(
+        await runtime.manager.artifacts.readJson(
+          String(object(m.profile).artifactRef),
+        ),
+      ),
+    ),
+  );
+  const assessment = details.find((d) => d.operation === 'evaluate');
+  const diagnostic = details.find((d) => d.operation === 'profile');
+  assert.deepEqual(object(assessment?.hotspots).kernels, [
+    { name: 'TEST-FIXTURE', launchCount: 20, durationUs: 200000, share: 1 },
+  ]);
+  assert.deepEqual(
+    object(object(diagnostic?.profile).metadata).assessedHotspots,
+    assessment?.hotspots,
+  );
+});

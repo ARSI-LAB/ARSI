@@ -124,3 +124,51 @@ test('operator task identity and SDK manifest honor omitted and explicit input l
   );
   await assert.rejects(prepare(), /symbolic link/);
 });
+
+test('full-call replay bytes belong to the task digest and are staged outside candidate sources', async (t) => {
+  const { load, directory } = await taskFiles(t);
+  const original = await load([fp16]);
+  await writeFile(
+    join(directory, 'task.json'),
+    JSON.stringify({ ...original.definition, replay: 'replay.py' }),
+  );
+  await writeFile(join(directory, 'replay.py'), '# immutable adapter');
+  const task = await loadOperatorTask(directory);
+  const source = 'def kernel_function(): pass';
+  const sourcePath = 'kernel.py';
+  await writeFile(join(directory, sourcePath), source);
+  await prepareOperatorCase({
+    task,
+    selected,
+    operation: 'full-call',
+    editablePaths: [sourcePath],
+    execution: parseKernelExecution({
+      kind: 'kernel-source',
+      format: 'ascendc',
+      entryPoint: 'kernel_function',
+      artifactRef: 'source',
+      sourcePath,
+      directory,
+      sourceFiles: [
+        {
+          path: sourcePath,
+          sha256: createHash('sha256').update(source).digest('hex'),
+        },
+      ],
+    }),
+    manifest: join(directory, 'sdk-input', 'manifest.json'),
+  });
+  const staged = JSON.parse(
+    await readFile(join(directory, 'sdk-input/manifest.json'), 'utf8'),
+  );
+  assert.equal(staged.tasks[0].replay, 'replay.py');
+  assert.equal(
+    await readFile(join(directory, 'sdk-input/replay.py'), 'utf8'),
+    '# immutable adapter',
+  );
+  await writeFile(join(directory, 'replay.py'), '# different');
+  assert.notEqual(
+    task.taskDigest,
+    (await loadOperatorTask(directory)).taskDigest,
+  );
+});

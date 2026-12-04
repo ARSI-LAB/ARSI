@@ -9,6 +9,7 @@ config_schema:
 state_schema:
   $ref: ./schemas/state.yaml
 state:
+  fullCallDelivery: false
   baselineMeasurement: null
   bestCandidateRef: ${{ input.candidateRef }}
   bestMeasurementRef: null
@@ -76,8 +77,12 @@ partial_output:
       finalValidity:
         enum: [valid, invalid, null]
   value:
-    bestCandidateRef: ${{ state.bestCandidateRef }}
-    bestMeasurementRef: ${{ state.bestMeasurementRef }}
+    bestCandidateRef: ${{ if(state.fullCallDelivery,
+      if(steps.check_final.output == null, input.candidateRef, steps.check_final.output.selectedCandidateRef), state.bestCandidateRef) }}
+    bestMeasurementRef: ${{ if(state.fullCallDelivery,
+      if(steps.check_final.output != null, steps.check_final.output.measurementRef,
+      if(steps.full_call_baseline.output != null && steps.full_call_baseline.output.precisionPassed,
+      steps.full_call_baseline.output.measurementRef, state.baselineMeasurement)), state.bestMeasurementRef) }}
     finalMeasurementRef: ${{ if(steps.evaluate_final.output == null, null, steps.evaluate_final.output.measurementRef) }}
     finalDecisionRef: ${{ if(steps.check_final.output == null, null, steps.check_final.output.decisionRef) }}
     finalValidity: ${{ if(steps.check_final.output == null, null, if(steps.check_final.output.candidateFeasible, 'valid', 'invalid')) }}
@@ -92,18 +97,28 @@ require:
     contract: contract.operatorbench
   selector:
     contract: contract.selector-metrics
+  deliverySelector:
+    contract: contract.selector-metrics
 defaults:
   reflection: { configFile: ./reflection.yaml }
   bindings:
+    deliverySelector:
+      plugin: selector.metric
+      config:
+        metric: fullCallMeanMs
+        direction: minimize
+        tieBreak: prefer-candidate
+        constraints:
+          - { metric: candidateValid, prerequisite: true, min: 1 }
     proposer:
       plugin: proposer.operator
       config:
-        promptsDirectory: ./prompts
+        promptsDirectory: ${{ if(application.plugin == 'application.kernel' && application.config.format == 'ascendc', './prompts-ascendc', './prompts') }}
     summarizer:
       plugin: summarizer.operator
       config:
         agentRef: agent
-        promptFile: ./prompts/summarize.md
+        promptFile: ${{ if(application.plugin == 'application.kernel' && application.config.format == 'ascendc', './prompts-ascendc/summarize.md', './prompts/summarize.md') }}
 steps:
   - id: evaluate_baseline
     use: evaluator
@@ -120,6 +135,7 @@ steps:
     type: invoke
   - id: retain_baseline
     state:
+      fullCallDelivery: ${{ get(steps.evaluate_baseline.output, 'format', null) == 'ascendc' }}
       baselineMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
       bestMeasurementRef: ${{ steps.evaluate_baseline.output.measurementRef }}
       currentMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
@@ -663,26 +679,67 @@ steps:
         else:
           steps: []
         type: if
+  - id: full_call_baseline
+    type: if
+    if: ${{ state.fullCallDelivery }}
+    then:
+      steps:
+        - id: replay_initial
+          type: invoke
+          use: evaluator
+          with:
+            action: full-call
+            candidateRef: ${{ input.candidateRef }}
+            caseIds: ${{ config.caseIds }}
+      output: ${{ steps.replay_initial.output }}
   - id: evaluate_final
     use: evaluator
     with:
-      action: evaluate
+      action: ${{ if(state.fullCallDelivery, 'full-call', 'evaluate') }}
       candidateRef: ${{ state.bestCandidateRef }}
       caseIds: ${{ config.caseIds }}
     type: invoke
   - id: check_final
-    use: selector
-    with:
-      incumbentMeasurementRef: ${{ state.bestMeasurementRef }}
-      candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
-    type: invoke
+    type: if
+    if: ${{ state.fullCallDelivery }}
+    then:
+      steps:
+        - id: decide_delivery
+          type: invoke
+          use: deliverySelector
+          with:
+            incumbentMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
+            candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+      output:
+        selectedCandidateRef: ${{ steps.decide_delivery.output.selectedCandidateRef }}
+        measurementRef: ${{ steps.decide_delivery.output.measurementRef }}
+        decisionRef: ${{ steps.decide_delivery.output.decisionRef }}
+        candidateFeasible: ${{ steps.decide_delivery.output.candidateFeasible }}
+        delivery:
+          rankedCandidateRef: ${{ state.bestCandidateRef }}
+          rankedMeasurementRef: ${{ state.bestMeasurementRef }}
+          baselineCandidateRef: ${{ input.candidateRef }}
+          baselineMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
+          candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+          accepted: ${{ steps.decide_delivery.output.accepted }}
+    else:
+      steps:
+        - id: check_retest
+          type: invoke
+          use: selector
+          with:
+            incumbentMeasurementRef: ${{ state.bestMeasurementRef }}
+            candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+      output: ${{ steps.check_retest.output }}
 output:
-  bestCandidateRef: ${{ state.bestCandidateRef }}
-  bestMeasurementRef: ${{ state.bestMeasurementRef }}
+  bestCandidateRef: ${{ if(state.fullCallDelivery, steps.check_final.output.selectedCandidateRef, state.bestCandidateRef) }}
+  bestMeasurementRef: ${{ if(state.fullCallDelivery, steps.check_final.output.measurementRef, state.bestMeasurementRef) }}
+  delivery: ${{ if(state.fullCallDelivery, steps.check_final.output.delivery, null) }}
   finalMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
   finalDecisionRef: ${{ steps.check_final.output.decisionRef }}
   finalValidity: ${{ if(steps.check_final.output.candidateFeasible, 'valid', 'invalid') }}
-  finalTimingStable: ${{ if(steps.check_final.output.candidateFeasible,
+  finalTimingStable:
+    ${{ if(!state.fullCallDelivery && steps.check_final.output.candidateFeasible,
     if(steps.check_final.output.candidateValue >= steps.check_final.output.incumbentValue,
     steps.check_final.output.candidateValue - steps.check_final.output.incumbentValue,
     steps.check_final.output.incumbentValue - steps.check_final.output.candidateValue) /

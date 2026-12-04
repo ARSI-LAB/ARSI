@@ -31,6 +31,8 @@ Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。�
 
 模板可以读取已提交的状态和顶层步骤输出。尚未完成的步骤在这里的 `output` 为 `null`，读取子字段前应先判断。条件为 false 时省略部分结果。正常完成仍使用 `output` 及其 Schema。
 
+在 `defaults.bindings` 中，插件配置里标有 `x-rsi-path` 的资源路径可以用占据整个值的 `${{ ... }}` 表达式。Recipe 组装时，表达式可通过 `application.plugin` 和 `application.config` 读取已校验的 Application 绑定，并须返回路径字符串。默认相对路径以 Policy 目录为基准。Recipe 显式配置的路径优先，并以 Recipe 目录为基准。
+
 在 Reflection 文件的 `targets.include` 中列出 Policy 授权的绑定和本地资源字段，例如 `targets: { include: { proposer: [prompt] } }`。绑定名取自 `require`，字段必须已在对应绑定中配置。Recipe 可以替换整个文件。详见 [Reflection 使用指南](reflection_zh.md)。
 
 ## 步骤与数据传递

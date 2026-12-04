@@ -15,6 +15,8 @@ export type SdkOperatorResult = {
   speedup: number | null;
   native: JsonObject;
   assessment: KernelAssessment | null;
+  hotspots?: JsonObject;
+  fullCall?: JsonObject;
   conditions: JsonObject | null;
   profile: JsonObject | null;
   runId: string | null;
@@ -112,7 +114,11 @@ export function adaptSdkResult(
   if (
     !details ||
     details.protocol !==
-      (profileOperation ? 'kernel-profile/v1' : 'kernel-v1') ||
+      (profileOperation
+        ? 'kernel-profile/v1'
+        : prepared.operation === 'full-call'
+          ? 'kernel-full-call/v1'
+          : 'kernel-v1') ||
     details.candidateSha256 !== prepared.candidateSha256 ||
     object(record.solve).finalText !== prepared.candidateSha256
   )
@@ -157,6 +163,44 @@ export function adaptSdkResult(
       },
     };
   if (record.scoreStatus !== 'valid') return base;
+  if (prepared.operation === 'full-call') {
+    const fullCall = object(details.fullCall);
+    const { samplesMs, meanMs, precisionPassed, ...protocol } = fullCall;
+    const replay = conditions.fixedFiles.filter(
+      (file) => file.path === 'data/replay.py',
+    );
+    if (
+      replay.length !== 1 ||
+      !prepared.replaySha256 ||
+      replay[0]?.sha256 !== prepared.replaySha256 ||
+      protocol.replaySha256 !== prepared.replaySha256 ||
+      protocol.caseId !== prepared.taskId ||
+      protocol.seed !== prepared.seed ||
+      typeof precisionPassed !== 'boolean' ||
+      verdict.passed !== precisionPassed ||
+      !Array.isArray(samplesMs) ||
+      (precisionPassed
+        ? typeof meanMs !== 'number' || meanMs <= 0
+        : meanMs !== null)
+    )
+      throw new Error('SDK full-call measurement or replay identity mismatch');
+    return {
+      ...base,
+      status: 'completed',
+      valid: precisionPassed,
+      fullCall,
+      candidateMs: typeof meanMs === 'number' ? meanMs : null,
+      conditions: { ...conditions, operation: 'full-call', protocol },
+      diagnostics: precisionPassed
+        ? []
+        : [
+            {
+              code: 'FULL_CALL_PRECISION_FAILED',
+              message: string(details.error),
+            },
+          ],
+    };
+  }
   const assessment = parseKernelAssessment(
     details.assessment,
     prepared.contract,
@@ -197,6 +241,9 @@ export function adaptSdkResult(
     status: 'completed',
     valid: true,
     assessment,
+    ...(prepared.format === 'ascendc'
+      ? { hotspots: object(details.hotspots, 'SDK candidate hotspots') }
+      : {}),
     profile,
     candidateMs: number('candidateMs'),
     referenceMs: number('referenceMs'),
@@ -204,6 +251,7 @@ export function adaptSdkResult(
     conditions: {
       ...conditions,
       mode: 'sdk',
+      ...(prepared.format === 'ascendc' && { format: prepared.format }),
       contract: prepared.contract,
       protocol: assessment.effectiveProtocol,
       environment: assessment.environment,

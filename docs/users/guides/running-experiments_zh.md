@@ -138,6 +138,39 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 清理会保留检查点、结果、日志，以及其他实验仍在使用的资源。之后用 `--resume` 续跑或启动同类实验时，如果需要重新拉取或构建镜像，启动时间可能会变长。
 
+## Ascend C 算子交付
+
+`policy.operator-search` 用现有全部设备核计时为候选排名。若测得的源码格式为 `ascendc`，为交付额外预留两次评测。Policy 使用相同的任务、case、seed、适配器、硬件和计时协议，独立回放冻结的初始候选与搜索优胜候选。
+
+在评测器的 `task.directory/task.json` 中添加 `"replay": "replay.py"`，将 `replay.py` 与 `problem.py` 放在同一目录。两份文件都属于任务并计入任务摘要。下例假设 `problem.load_record` 返回已在 NPU 上的录制输入和输出初值，候选暴露原始原地调用接口 `launch(x, out, scale=2)`。请按任务调整入口、参数、输出检查及调用列表。只返回数值正确的新张量、没有写回 `out` 的实现会在此处验证失败。
+
+```python
+import torch
+from replay_contract import bind_candidate_call
+
+
+def prepare_calls(candidate, problem, *, case_id, seed, rtol, atol):
+    x, initial = problem.load_record(case_id, seed)
+    out = initial.clone()
+    expected = initial + 2 * x
+
+    def reset():
+        out.copy_(initial)
+
+    invoke = bind_candidate_call(candidate, "launch", [x, out], {"scale": 2}, invocation_id="call-0")
+
+    def verify(result):
+        torch.testing.assert_close(out, expected, rtol=rtol, atol=atol)
+
+    return [("call-0", reset, invoke, verify)]
+```
+
+在计时前准备全部输入、期望值和输出缓冲区。按录制顺序返回各次调用的 ID 与闭包。SDK 先独立检查精度，再对每一轮的所有复位及调用使用一对 NPU Event 计时，仅将有效轮次计入算术均值。
+
+默认情况下，优胜候选通过精度检查，且完整调用均值小于等于初始基线时即可交付。交付选择器设置 `tieBreak: prefer-candidate`，在要求的改进幅度为零时允许选择满足约束的同分候选。其他指标选择器默认在同分时保留原候选。若要求耗时降低超过 5%，可设 `bindings.deliverySelector.config.minRelativeImprovement: 0.05`。优胜候选变慢或精度失败时，返回初始候选及其本次回放测量。基础设施异常会使实验失败并留下原因及可用证据。产生交付决策前，部分输出指向冻结的初始候选。初稿独立回放通过后，测量指针即更新为该次回放；此前指向初稿的搜索测量。
+
+输出中的 `delivery` 记录排名优胜候选及搜索测量、基线及候选回放测量、是否采纳。`bestCandidateRef` 与 `bestMeasurementRef` 标识实际交付的候选和对应测量。`finalMeasurementRef` 和 `finalValidity` 描述排名优胜候选的回放；精度合格但回放变慢，仍会回退到基线。可在回放测量的详情或原生 SDK 证据中查看 case、有序调用 ID、容差、环境、预热次数、有效样本和完整调用均值。测量的 `fullCallMeanMs` 指标提供同一均值。Triton 搜索沿用独立终测和稳定性结果。
+
 ## 工作台
 
 ```sh

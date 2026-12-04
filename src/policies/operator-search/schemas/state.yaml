@@ -1,5 +1,7 @@
 type: object
 properties:
+  fullCallDelivery:
+    type: boolean
   baselineMeasurement:
     type:
       - string

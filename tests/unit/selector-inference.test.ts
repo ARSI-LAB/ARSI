@@ -274,3 +274,19 @@ test('configurable strict bounds and cleaned failed candidates', async () => {
   assert.equal(rejected.accepted, false);
   assert.equal(rejected.candidateValue, null);
 });
+
+test('the shared tie-break only promotes feasible equal metrics when a Recipe opts in', async () => {
+  const f = await selectionFixture();
+  for (const [ttft, accepted] of [
+    [90, true],
+    [105, false],
+  ] as const) {
+    await f.measured('before', { throughput: 100, ttft });
+    await f.measured('after', { throughput: 100, ttft });
+    const result = await f.select({
+      tieBreak: 'prefer-candidate',
+      minRelativeImprovement: 0,
+    });
+    assert.equal(result.accepted, accepted);
+  }
+});

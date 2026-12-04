@@ -32,12 +32,13 @@ export async function recordSdkMeasurement(
   conditions: JsonObject,
   entries: JsonValue[],
   context: RuntimeContext,
-  operation: 'evaluate' | 'profile',
+  operation: 'evaluate' | 'profile' | 'full-call',
 ): Promise<string> {
   const rawRef = await context.artifacts.putJson(result.native);
   const completed =
     result.status === 'completed' && result.cleanup === 'confirmed';
   const isProfile = operation === 'profile';
+  const isFullCall = operation === 'full-call';
   const valid =
     completed &&
     (isProfile
@@ -61,7 +62,7 @@ export async function recordSdkMeasurement(
       id,
       unit,
       'scalar',
-      `kernel-v1 ${id}`,
+      `${isFullCall ? 'kernel-full-call/v1' : 'kernel-v1'} ${id}`,
       'single fixed case; native mean',
     );
     return value === null
@@ -87,26 +88,38 @@ export async function recordSdkMeasurement(
           'candidateValid',
           'boolean',
           completed && result.valid !== null ? Number(result.valid) : null,
-          pointer + '/assessment/checks',
+          pointer +
+            (isFullCall ? '/fullCall/precisionPassed' : '/assessment/checks'),
         ),
-        latencyMeanMs: await scalar(
-          'latencyMeanMs',
-          'ms',
-          valid ? result.candidateMs : null,
-          pointer + '/candidateMs',
-        ),
-        referenceMeanMs: await scalar(
-          'referenceMeanMs',
-          'ms',
-          valid ? result.referenceMs : null,
-          pointer + '/referenceMs',
-        ),
-        speedupVsReference: await scalar(
-          'speedupVsReference',
-          'ratio',
-          valid ? result.speedup : null,
-          pointer + '/speedup',
-        ),
+        ...(isFullCall
+          ? {
+              fullCallMeanMs: await scalar(
+                'fullCallMeanMs',
+                'ms',
+                valid ? result.candidateMs : null,
+                pointer + '/fullCall/meanMs',
+              ),
+            }
+          : {
+              latencyMeanMs: await scalar(
+                'latencyMeanMs',
+                'ms',
+                valid ? result.candidateMs : null,
+                pointer + '/candidateMs',
+              ),
+              referenceMeanMs: await scalar(
+                'referenceMeanMs',
+                'ms',
+                valid ? result.referenceMs : null,
+                pointer + '/referenceMs',
+              ),
+              speedupVsReference: await scalar(
+                'speedupVsReference',
+                'ratio',
+                valid ? result.speedup : null,
+                pointer + '/speedup',
+              ),
+            }),
       };
   entries.push({
     id: 'native-sdk',
@@ -130,7 +143,11 @@ export async function recordSdkMeasurement(
     executionStatus: result.status,
     scoreStatus: completed ? 'valid' : 'unknown',
     passed: completed ? result.valid : null,
-    primaryReward: isProfile ? null : 'latencyMeanMs',
+    primaryReward: isProfile
+      ? null
+      : isFullCall
+        ? 'fullCallMeanMs'
+        : 'latencyMeanMs',
     passThreshold: null,
     checks: (result.assessment?.checks ?? []).map((c, i) => ({
       id: `${c.id}/seed-${c.seed}/call-${c.call}`,
@@ -158,12 +175,14 @@ export async function recordSdkMeasurement(
   });
   const details = object({
     mode: 'sdk',
-    operation: isProfile ? 'profile' : 'evaluate',
+    operation,
+    ...(result.fullCall && { fullCall: result.fullCall }),
     sourceDigest: source.sourceDigest,
     sourceBundleDigest: source.sourceBundleDigest,
     caseId,
     assessment: result.assessment,
     profile: result.profile,
+    ...(result.hotspots && { hotspots: result.hotspots }),
   });
   const detailRef = await typed(
     context,

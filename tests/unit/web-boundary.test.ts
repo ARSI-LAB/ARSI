@@ -23,12 +23,14 @@ test('Web imports only contract types, observation types, and approved pure util
     'src/shared/observation/agent-collaboration',
   );
   const pagination = resolve(root, 'src/shared/observation/pagination');
+  const agentRound = resolve(root, 'src/shared/observation/agent-round');
   const pureUtilities = new Set([
     resolve(root, 'src/shared/iterations.js'),
     `${policyParser}.js`,
     `${rangePreview}.js`,
     `${pagination}.js`,
     `${agentCollaboration}.js`,
+    `${agentRound}.js`,
   ]);
   const pureSources = [
     policyModel,
@@ -36,6 +38,7 @@ test('Web imports only contract types, observation types, and approved pure util
     rangePreview,
     pagination,
     agentCollaboration,
+    agentRound,
   ].map((path) => `${path}.ts`);
   const verify = (
     filename: string,

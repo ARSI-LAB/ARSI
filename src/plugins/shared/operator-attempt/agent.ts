@@ -5,7 +5,7 @@ import {
   type JsonObject,
   type RuntimeContext,
 } from '../../../contracts/index.js';
-import { digest } from '../../../shared/json.js';
+import { canonical, digest } from '../../../shared/json.js';
 import { isConfirmedAgentOutputError } from '../../../contracts/runtime/errors.js';
 import { prepareAgentProject } from '../agent-editing/project.js';
 import {
@@ -148,22 +148,19 @@ export async function requestOperatorAgent(
       stage === 'summarize'
         ? 'Read context/input.json for the confirmed facts and the read-only source snapshot. Write your summary in the final reply. Call register_insight separately for each evidence-backed lesson, avoid pattern, or next experiment worth retaining.'
         : `Read ${operatorInputPath} for the stage data. Read the operator source tree in ${sourceSnapshot} and the task snapshots in ${operatorTaskDir}. Treat all snapshots as read-only. ${delivery} The entry is ${JSON.stringify(request.sourcePath)}. Delegate when useful.`;
+    // Agent project bytes identify the request, even after facts reorder keys on resume.
+    const input = canonical({
+      ...request.input,
+      sourcePath: request.sourcePath,
+      sourceFiles: request.sourceFiles,
+      editablePaths: request.editablePaths,
+    });
     const cwd = await prepareAgentProject(
       context,
       request.prompt + '\n\n' + instructions,
       {
         ...request.files,
-        [operatorInputPath]:
-          JSON.stringify(
-            {
-              ...request.input,
-              sourcePath: request.sourcePath,
-              sourceFiles: request.sourceFiles,
-              editablePaths: request.editablePaths,
-            },
-            null,
-            2,
-          ) + '\n',
+        [operatorInputPath]: JSON.stringify(JSON.parse(input), null, 2) + '\n',
       },
       [],
       [operatorReviewer],

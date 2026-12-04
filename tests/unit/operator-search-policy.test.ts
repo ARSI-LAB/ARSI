@@ -665,3 +665,61 @@ test('budget failure delivers a materializable incumbent before its final assess
   });
   assert.deepEqual(await f.manager.get(id), running);
 });
+
+for (const unknown of [false, true]) {
+  test(`Operator summary resume ${unknown ? 'blocks an unconfirmed Agent' : 'reuses a completed Agent'}`, async (t) => {
+    let summaries = 0;
+    const f = await setup(t, {
+      markers: ['fixture:latency=8'],
+      maxAttempts: 1,
+      async summarize() {
+        summaries++;
+        if (unknown && summaries === 1)
+          throw Object.assign(
+            new Error('Summary Agent cleanup was unconfirmed'),
+            {
+              status: 'unknown',
+            },
+          );
+        return { text: 'The fixture candidate improved measured latency.' };
+      },
+    });
+    const putJson = f.manager.artifacts.putJson.bind(f.manager.artifacts);
+    let interrupt = !unknown;
+    f.manager.artifacts.putJson = async (value) => {
+      if (
+        interrupt &&
+        value !== null &&
+        typeof value === 'object' &&
+        'schemaVersion' in value &&
+        value.schemaVersion === 'rsi.operator-summary/v1'
+      ) {
+        interrupt = false;
+        throw new Error('Operator summary publication interrupted');
+      }
+      return putJson(value);
+    };
+
+    const id = 'summary-resume';
+    await assert.rejects(
+      f.manager.run(f.recipePath, { id }),
+      unknown ? /cleanup was unconfirmed/ : /summary publication interrupted/,
+    );
+    assert.equal(summaries, 1);
+
+    const resume = f.manager.run(f.recipePath, { id, resume: true });
+    if (unknown) await assert.rejects(resume, /outcome remains unconfirmed/);
+    else {
+      const result = await resume;
+      assert.equal(result.status, 'succeeded');
+      const history = object(
+        await f.manager.artifacts.readJson(
+          string(object(result.output).historyRef),
+        ),
+      );
+      assert.ok(Array.isArray(history.summaryRefs));
+      assert.equal(history.summaryRefs.length, 1);
+    }
+    assert.equal(summaries, 1);
+  });
+}

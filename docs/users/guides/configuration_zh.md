@@ -116,6 +116,7 @@ bindings:
 - `api_key` 必须是环境变量引用，不能直接填写密钥。
 
 - `timeoutMs` 限制每次模型请求，省略 `timeoutMs` 时底层 HTTP 客户端使用十分钟请求超时。两个字段都接受 1 到 2,147,483,647 的整数毫秒。
+- `retries` 大于零时，Pi 可重试远端返回 HTTP 408 或 429 的模型请求。本地请求超过时限即结束。上下文压缩收到 HTTP 401 等永久错误时也会停止请求。
 - `executionTimeoutMs` 限制整个 Agent 调用，包括模型请求、工具、补交、上下文压缩、重试等待和等待中的子 Agent，不会在每次请求后重置。
 
 在 `bindings.agent.config` 下设置 `settings.compaction.keepRecentTokens`，可调整 Pi 压缩上下文时保留的近期内容的近似 token 数。该设置接受非负安全整数，省略时使用 SDK 的默认值 20,000。

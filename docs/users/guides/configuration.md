@@ -116,6 +116,7 @@ bindings:
 - `api_key` must be an environment-variable reference, not a literal key.
 
 - `timeoutMs` limits each model request. The underlying HTTP client uses a ten-minute request timeout when `timeoutMs` is omitted. Both timeout fields accept integer milliseconds from 1 to 2,147,483,647.
+- With `retries` above zero, Pi can retry a model request after a remote HTTP 408 or 429. An expired local request deadline ends that request. Permanent HTTP errors such as 401 also end context summarization without an additional request.
 - `executionTimeoutMs` limits the complete Agent invocation, including model requests, tools, delivery supplements, context compaction, retry waits, and awaited subagents. It does not reset between requests.
 
 Set `settings.compaction.keepRecentTokens` under `bindings.agent.config` to adjust roughly how many recent context tokens Pi retains during compaction. The setting accepts a non-negative safe integer and uses the SDK default of 20,000 when omitted.

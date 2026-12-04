@@ -262,7 +262,10 @@ export async function createPiSession(
           sessionManager,
           settingsManager,
         }));
+        let compacting = false;
         unsubscribe = session.subscribe((event) => {
+          if (event.type === 'compaction_start') compacting = true;
+          if (event.type === 'compaction_end') compacting = false;
           if (
             (event.type === 'message_end' &&
               event.message.role === 'assistant') ||
@@ -322,20 +325,28 @@ export async function createPiSession(
                     }
                   : o?.onPayload,
             });
-            void stream.result().then((message) => {
+            const summaryRequest = compacting;
+            const checked = stream.result().then((message) => {
               release();
-              const statusText = /^(\d{3})\b/.exec(
-                message.errorMessage ?? '',
-              )?.[1];
-              const status =
-                statusText === undefined ? null : Number(statusText);
-              // An explicit permanent HTTP status outranks transient-looking provider text.
-              if (
-                requestSignal.aborted ||
-                (status !== null && status !== 429 && status < 500)
-              )
+              const error = message.errorMessage;
+              const status = Number(/^(\d{3})\b/.exec(error ?? '')?.[1]);
+              // Pi classifies transient errors by provider text, including during compaction.
+              if (status === 408)
+                message.errorMessage = 'Request Timeout: ' + error;
+              const permanent =
+                status >= 400 &&
+                status < 500 &&
+                status !== 408 &&
+                status !== 429;
+              if (permanent && summaryRequest) return new Error(error);
+              if (requestSignal.aborted || permanent)
                 session?.setAutoRetryEnabled(false);
             }, release);
+            if (summaryRequest) {
+              // Summarization consumes only the final response and snapshots its own retry policy.
+              const failure = await checked;
+              if (failure) throw failure;
+            }
             return stream;
           } catch (error) {
             release();

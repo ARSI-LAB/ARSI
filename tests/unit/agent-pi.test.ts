@@ -535,7 +535,7 @@ test('Pi rejects invalid settings at creation before resolving credentials or in
 });
 
 test('Pi retries transient failures once when configured for one retry', async () => {
-  for (const status of [429, 503]) {
+  for (const status of [408, 429, 503]) {
     const f = await modelFixture([{ status }, {}], {
       retries: 1,
       retryBaseDelayMs: 0,
@@ -968,4 +968,26 @@ test('Pi resumes a text-only delivery check with the previous assistant reply', 
     JSON.stringify(model.requests[1]?.messages),
     /The first observation was indigo/,
   );
+});
+
+test('Pi preserves the final answer when compaction reports a permanent HTTP error', async () => {
+  const final = 'x'.repeat(90000);
+  const f = await modelFixture(
+    [
+      { read: true },
+      { content: final, contextTokens: 260000 },
+      { status: 401, content: 'Rate limit reached' },
+    ],
+    { retries: 1, retryBaseDelayMs: 0 },
+  );
+  try {
+    assert.equal((await f.run()).text, final);
+    assert.equal(f.requests.length, 3);
+    assert.match(
+      JSON.stringify(f.requests[2]),
+      /context summarization assistant/,
+    );
+  } finally {
+    await f.close();
+  }
 });

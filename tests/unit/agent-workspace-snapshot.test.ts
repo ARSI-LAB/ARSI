@@ -7,7 +7,7 @@ import {
   type OperationDefinition,
 } from '../../src/contracts/index.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
-import { digest, object, string } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
 for (const status of ['running', 'unknown'] as const) {
@@ -252,62 +252,6 @@ test('a saved edit survives interruption before the Agent success receipt', asyn
       ]),
       [['source.txt', 'after']],
     );
-  } finally {
-    await fixture.dispose();
-  }
-});
-
-test('an unfinished legacy JSON edit is not regenerated during resume', async () => {
-  let runs = 0;
-  const agent: OperationDefinition = {
-    id: 'test.legacy-editor',
-    contract: agentContract,
-    configSchema: { type: 'object' },
-    async create() {
-      return {
-        async execute() {
-          runs++;
-          return { text: 'done' };
-        },
-        async dispose() {},
-      };
-    },
-  };
-  const fixture = await managerFixture(
-    async (ctx) => {
-      const cwd = await prepareAgentProject(
-        ctx,
-        'edit',
-        { 'candidate/source.txt': 'before' },
-        [],
-        [],
-      );
-      await ctx.invokeAgent('agent', {
-        message: 'Edit the candidate.',
-        cwd,
-        capture: ['candidate'],
-      });
-      throw new Error('parent interrupted before acceptance');
-    },
-    { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
-  );
-  try {
-    await assert.rejects(fixture.run(), /parent interrupted before acceptance/);
-    const locked = await fixture.manager.facts.read('definitions', 'test');
-    delete locked.digest;
-    delete locked.agentDeliveryVersion;
-    await fixture.manager.facts.write('definitions', 'test', {
-      ...locked,
-      digest: digest(locked),
-    });
-    await assert.rejects(
-      fixture.manager.run(join(fixture.manager.rootDirectory, 'recipe.yaml'), {
-        id: 'test',
-        resume: true,
-      }),
-      /original project version/,
-    );
-    assert.equal(runs, 1);
   } finally {
     await fixture.dispose();
   }

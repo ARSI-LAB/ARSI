@@ -39,8 +39,7 @@ export function matchesAgentAttempt(
     receipt.bindingId === bindingId &&
     receipt.pluginId === binding.plugin &&
     (receipt.revisionRef ?? null) === revisionRef &&
-    (receipt.agentBindingDigest === undefined ||
-      receipt.agentBindingDigest === digest(binding.config)) &&
+    receipt.agentBindingDigest === digest(binding.config) &&
     digest({ ...saved, cwd: receipt.agentProjectArtifactRef ?? saved.cwd }) ===
       digest({ ...input, cwd: projectRef ?? input.cwd })
   );

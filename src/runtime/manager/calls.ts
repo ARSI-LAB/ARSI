@@ -302,9 +302,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         reportReuse?.(prior);
         return output;
       }
-      const recordedDeliveryKey = prior?.agentDeliveryKey;
-      const journaled = typeof recordedDeliveryKey === 'string';
-      const priorDeliveryKey = journaled ? recordedDeliveryKey : callId;
+      const priorDeliveryKey =
+        agentInput && prior
+          ? string(prior.agentDeliveryKey, 'Agent delivery key')
+          : callId;
       if (agentInput && prior) {
         let journal: JsonObject | undefined;
         try {
@@ -318,11 +319,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             )
           )
             throw error;
-          // A journaled backend writes its running marker before starting work.
-          if (
-            prior.status === 'unknown' ||
-            (prior.status === 'running' && !journaled)
-          )
+          // A running receipt can precede the journal write that starts execution.
+          if (prior.status === 'unknown')
             throw Object.assign(
               new Error(
                 'Cannot resume an Agent call with an unconfirmed execution outcome',

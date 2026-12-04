@@ -238,7 +238,7 @@ Agents can reply in free text. Proposer, Memory and Reflection collect changes f
 
 When a completed round is missing a required business action, Runtime reports what is missing and allows up to three additional rounds under the existing budget. It prefers the original session. If that session is confirmed unavailable, it can continue from the last settled workspace and accepted tool calls. An unknown execution outcome prevents a concurrent restart. Exhaustion fails the delivery. Unchanged files and a complete summary with zero insights are valid results.
 
-Successful receipts retain immutable snapshots and tool results for replay. Existing candidates and measurements remain readable. Resume unfinished experiments using the earlier Agent reply format with their original project version.
+Successful receipts retain immutable snapshots and tool results for replay.
 
 ## Limits and budgets
 

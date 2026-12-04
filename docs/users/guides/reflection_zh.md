@@ -29,6 +29,8 @@ Policy 通过 `defaults.reflection` 设置默认行为，Recipe 通过 `reflecti
 | `policy.operator-search` | 启用（`./reflection.yaml`）：`trigger: { on: loop-iteration }`，`evidence.view: training`，`targets.include: { proposer: [promptsDirectory], summarizer: [promptFile] }`。 |
 | `policy.parameter-grid`、`policy.parameter-optuna` | 默认关闭（`defaults.reflection: false`）。 |
 
+当 Reflection 在两次静态尝试之间修改算子 proposer 提示词时，下一次尝试会重新诊断。如果此前的诊断尚未完成，下一次静态尝试也会重新诊断，包括旧版本保存的未完成诊断。此前的摘要仍关联各自原有的诊断与测量记录。
+
 ## 配置文件字段说明
 
 Reflection YAML 配置文件必须声明 `targets.include`，其余字段均可选，不允许出现未声明字段。文件内的相对路径均相对于该配置文件所在目录解析。完整校验规则见[运行时演进 Schema](../../../src/contracts/runtime-evolution.ts)。

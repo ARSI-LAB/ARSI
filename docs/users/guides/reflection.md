@@ -29,6 +29,8 @@ The six built-in Agent Policies each supply a Reflection configuration; Paramete
 | `policy.operator-search` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `targets.include: { proposer: [promptsDirectory], summarizer: [promptFile] }`. |
 | `policy.parameter-grid`, `policy.parameter-optuna` | Disabled by default (`defaults.reflection: false`). |
 
+When Reflection changes the operator proposer prompts between static attempts, the next attempt runs diagnosis again. A later static attempt also retries an incomplete diagnosis, including a draft saved by an earlier version. Earlier summaries stay linked to the diagnosis and measurements that produced them.
+
 ## Configuration file reference
 
 A Reflection YAML file must declare `targets.include`; all other fields are optional, and unknown fields fail validation. Relative paths inside the file resolve against the configuration file's directory. See the [runtime evolution schema](../../../src/contracts/runtime-evolution.ts) for the exact rules.

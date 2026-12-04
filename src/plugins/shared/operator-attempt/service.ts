@@ -478,6 +478,40 @@ export async function readAnalysis(
   return analysis;
 }
 
+/** Preserve the measured baseline when a later static attempt needs a fresh diagnosis. */
+export function canRefreshAnalysis(
+  previous: OperatorAnalysis,
+  current: OperatorAnalysis,
+): boolean {
+  // Older drafts have no separate resource digest and no completed diagnosis to reuse.
+  const legacyDraft =
+    !previous.diagnosisComplete &&
+    previous.nonPromptResourcesDigest === undefined;
+  return (
+    current.nonPromptResourcesDigest !== undefined &&
+    (legacyDraft ||
+      current.nonPromptResourcesDigest === previous.nonPromptResourcesDigest) &&
+    canonical(previous.identity) ===
+      canonical({
+        ...current.identity,
+        resourcesDigest: previous.identity.resourcesDigest,
+      })
+  );
+}
+
+async function readPreviousAnalysis(
+  ref: string,
+  current: OperatorAnalysis,
+  context: RuntimeContext,
+): Promise<OperatorAnalysis> {
+  if (ref !== current.previousAnalysisRef)
+    throw new Error('Operator history analysis lineage mismatch');
+  const previous = await readAnalysis(ref, null, context);
+  if (!canRefreshAnalysis(previous, current))
+    throw new Error('Operator history analysis identity mismatch');
+  return previous;
+}
+
 /** Read ordered summaries and verify their owned immutable facts before reuse. */
 export async function readHistory(
   ref: string,
@@ -490,21 +524,31 @@ export async function readHistory(
     'Operator history',
   );
   assertOwned(history, context);
-  const analysis = await readAnalysis(history.analysisRef, null, context);
+  let analysisRef = history.analysisRef;
+  let analysis = await readAnalysis(analysisRef, null, context);
   const summaries: OperatorSummary[] = [];
-  for (const summaryRef of history.summaryRefs) {
-    const summary = await readSummary(
-      summaryRef,
-      history.analysisRef,
-      analysis,
-      context,
+  // Walk backwards so each summary is checked against the diagnosis that produced it.
+  for (let i = history.summaryRefs.length - 1; i >= 0; i--) {
+    const summary = parseConfig<OperatorSummary>(
+      summarySchema,
+      await context.artifacts.readJson(history.summaryRefs[i]!),
+      'Operator summary',
     );
-    if (summary.attempt !== summaries.length + 1)
+    if (
+      summaries.length &&
+      summary.analysisRef !== analysisRef &&
+      summary.analysisRef === analysis.previousAnalysisRef
+    ) {
+      analysisRef = summary.analysisRef;
+      analysis = await readPreviousAnalysis(analysisRef, analysis, context);
+    }
+    await validateSummary(summary, analysisRef, analysis, context);
+    if (summary.attempt !== i + 1)
       throw new Error('Operator history attempt order mismatch');
     summaries.push(summary);
   }
   context.signal.throwIfAborted();
-  return { ...history, summaries };
+  return { ...history, summaries: summaries.reverse() };
 }
 
 /** Bind every model evidence value to a measured kernel metric, excluding assumed hardware ratios. */
@@ -543,17 +587,12 @@ export function parseMetricsDiagnosis(
   return result;
 }
 
-async function readSummary(
-  ref: string,
+async function validateSummary(
+  summary: OperatorSummary,
   analysisRef: string,
   analysis: OperatorAnalysis,
   context: RuntimeContext,
-): Promise<OperatorSummary> {
-  const summary = parseConfig<OperatorSummary>(
-    summarySchema,
-    await context.artifacts.readJson(ref),
-    'Operator summary',
-  );
+): Promise<void> {
   assertOwned(summary, context);
   assertSummaryEvidence(summary, summary.measurementRefs);
   if (
@@ -583,7 +622,6 @@ async function readSummary(
     throw new Error(
       'Operator summary facts, correctness or acceptance do not match measurement and decision',
     );
-  return summary;
 }
 
 export function staticFacts(
@@ -782,10 +820,11 @@ export async function readStaticHistory(
     return null;
   }
   const loaded = await readHistory(ref, context);
-  if (
-    loaded.analysisRef !== analysisRef ||
-    loaded.summaries.length !== attempt - 1
-  )
+  if (loaded.summaries.length !== attempt - 1)
     throw new Error('Operator history does not precede this attempt');
+  if (loaded.analysisRef !== analysisRef) {
+    const current = await readAnalysis(analysisRef, null, context);
+    await readPreviousAnalysis(loaded.analysisRef, current, context);
+  }
   return loaded;
 }

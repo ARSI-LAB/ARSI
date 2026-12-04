@@ -4,8 +4,7 @@ import {
   type OperatorProposerInput,
   type RuntimeContext,
 } from '../../contracts/index.js';
-import { digest, object, string } from '../../shared/json.js';
-import { parseConfig } from '../../shared/schema.js';
+import { canonical, digest, object, string } from '../../shared/json.js';
 import { loadOperatorTask } from '../shared/operator-task.js';
 import {
   type OperatorProposerConfig,
@@ -17,7 +16,6 @@ import {
 import {
   type OperatorAnalysis,
   diagnosisResponseSchema,
-  analysisSchema,
 } from '../shared/operator-attempt/schema.js';
 import {
   readOperatorCandidate,
@@ -26,6 +24,7 @@ import {
   readAssessment,
   operatorScalar,
   parseStaticDiagnosis,
+  canRefreshAnalysis,
   readAnalysis,
   readStaticHistory,
 } from '../shared/operator-attempt/service.js';
@@ -74,6 +73,7 @@ async function baseAnalysis(
   return {
     schemaVersion: 'rsi.operator-analysis/v1',
     diagnosisComplete: false,
+    nonPromptResourcesDigest: loaded.nonPromptDigest,
     experimentId: context.experimentId,
     identity: {
       entryCandidateRef: entryRef,
@@ -97,26 +97,6 @@ async function baseAnalysis(
     knowledgeContext: '',
   };
 }
-async function existingAnalysis(
-  config: OperatorProposerConfig,
-  ref: string,
-  context: RuntimeContext,
-  loaded: OperatorResources,
-): Promise<OperatorAnalysis> {
-  const stored = parseConfig<OperatorAnalysis>(
-    analysisSchema,
-    await context.artifacts.readJson(ref),
-    'Operator analysis',
-  );
-  const current = await baseAnalysis(
-    config,
-    stored.identity.entryCandidateRef,
-    stored.identity.baselineMeasurementRef,
-    context,
-    loaded,
-  );
-  return readAnalysis(ref, current.identity, context);
-}
 export async function prepareStatic(
   config: OperatorProposerConfig,
   hardware: HardwareContext | null,
@@ -127,16 +107,53 @@ export async function prepareStatic(
 ): Promise<PreparedAttempt> {
   let analysis: OperatorAnalysis;
   let analysisRef: string;
-  if (input.action === 'propose' && input.analysisRef === null) {
-    if (input.attempt !== 1 || input.historyRef !== null)
-      throw new Error('Initial operator analysis requires the first attempt');
-    const base = await baseAnalysis(
-      config,
-      input.entryCandidateRef,
-      input.baselineMeasurementRef,
-      context,
-      loaded,
-    );
+  const stored =
+    input.analysisRef === null
+      ? null
+      : await readAnalysis(input.analysisRef, null, context);
+  if (
+    !stored &&
+    (input.action !== 'propose' ||
+      input.attempt !== 1 ||
+      input.historyRef !== null)
+  )
+    throw new Error('Initial operator analysis requires the first attempt');
+  const entryRef =
+    input.action === 'propose'
+      ? input.entryCandidateRef
+      : stored!.identity.entryCandidateRef;
+  const baselineRef =
+    input.action === 'propose'
+      ? input.baselineMeasurementRef
+      : stored!.identity.baselineMeasurementRef;
+  const base = await baseAnalysis(
+    config,
+    entryRef,
+    baselineRef,
+    context,
+    loaded,
+  );
+  const sameIdentity =
+    stored !== null && canonical(stored.identity) === canonical(base.identity);
+  const refresh =
+    stored !== null &&
+    input.action === 'propose' &&
+    input.attempt > 1 &&
+    (!sameIdentity || !stored.diagnosisComplete) &&
+    canRefreshAnalysis(stored, base);
+  if (stored && !sameIdentity && !refresh)
+    throw new Error('Operator analysis identity mismatch');
+  const prior =
+    input.analysisRef === null
+      ? null
+      : await readStaticHistory(
+          input.historyRef,
+          input.analysisRef,
+          input.attempt,
+          context,
+        );
+  if (input.action === 'propose' && (!stored || refresh)) {
+    if (refresh) base.previousAnalysisRef = input.analysisRef!;
     analysisRef = await context.artifacts.putJson(base);
     receipt.analysisRef = analysisRef;
     await readAnalysis(analysisRef, base.identity, context);
@@ -206,24 +223,12 @@ export async function prepareStatic(
     await readAnalysis(analysisRef, base.identity, context);
     await saveDiagnostic(context, 'analysis.json', { analysisRef });
   } else {
-    if (input.analysisRef === null)
+    if (!stored || input.analysisRef === null)
       throw new Error('Operator analysis missing');
+    analysis = stored;
     analysisRef = input.analysisRef;
-    analysis = await existingAnalysis(config, analysisRef, context, loaded);
   }
   const identity = analysis.identity;
-  if (
-    input.action === 'propose' &&
-    (identity.entryCandidateRef !== input.entryCandidateRef ||
-      identity.baselineMeasurementRef !== input.baselineMeasurementRef)
-  )
-    throw new Error('Operator proposal entry identity mismatch');
-  const prior = await readStaticHistory(
-    input.historyRef,
-    analysisRef,
-    input.attempt,
-    context,
-  );
   if (input.action === 'propose' && !analysis.diagnosisComplete)
     throw new OperatorModelOutputError(
       'Static diagnosis did not produce a valid result; no empty-diagnosis claim is available',

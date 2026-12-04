@@ -51,6 +51,8 @@ export type StaticKnowledgeMatch = {
   exampleDigest: string;
 };
 export type OperatorAnalysis = {
+  previousAnalysisRef?: string;
+  nonPromptResourcesDigest?: string;
   schemaVersion: 'rsi.operator-analysis/v1';
   diagnosisComplete: boolean;
   experimentId: string;
@@ -149,7 +151,7 @@ export const analysisIdentitySchema = recordSchema({
   embeddingDigest: hash,
   retrievalDigest: hash,
 });
-export const analysisSchema = recordSchema({
+const requiredAnalysis = {
   schemaVersion: { const: 'rsi.operator-analysis/v1' },
   diagnosisComplete: { type: 'boolean' },
   experimentId: ref,
@@ -173,7 +175,15 @@ export const analysisSchema = recordSchema({
     }),
   },
   knowledgeContext: { type: 'string' },
-});
+};
+export const analysisSchema = recordSchema(
+  {
+    ...requiredAnalysis,
+    previousAnalysisRef: ref,
+    nonPromptResourcesDigest: hash,
+  },
+  Object.keys(requiredAnalysis),
+);
 const assessmentFactProperties = {
   outcome: { enum: [...operatorAttemptOutcomes] },
   wasTransformCorrect: { type: ['boolean', 'null'] },

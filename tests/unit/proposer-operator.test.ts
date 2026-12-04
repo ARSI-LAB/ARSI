@@ -76,6 +76,7 @@ async function setup(
     metrics?: boolean;
     hardwareText?: string;
     invalidMetrics?: boolean;
+    invalidFirstDiagnosis?: boolean;
     noMetricsHypothesis?: boolean;
     summaryBasis?: 'evaluation' | 'agent-report' | 'hypothesis';
     historyWindow?: number;
@@ -164,7 +165,11 @@ async function setup(
                     {
                       issue_type: 'loop_invariant_hoisting',
                       issue_summary: 'Invariant expression inside loop',
-                      problematic_code: ['        y = x + 1'],
+                      problematic_code: [
+                        options.invalidFirstDiagnosis && requests.length === 1
+                          ? 'absent source snippet'
+                          : '        y = x + 1',
+                      ],
                       evidence: ['x does not change in the visible loop'],
                     },
                   ],
@@ -713,6 +718,142 @@ test('operator generation receives configured prompts and rejects analysis after
   });
   assert.equal(result.status, 'succeeded');
 });
+
+for (const scenario of [
+  { name: 'revised prompt', revise: true, incomplete: false, legacy: false },
+  {
+    name: 'incomplete diagnosis',
+    revise: false,
+    incomplete: true,
+    legacy: false,
+  },
+  {
+    name: 'legacy incomplete diagnosis with revised prompt',
+    revise: true,
+    incomplete: true,
+    legacy: true,
+  },
+])
+  test(`static search refreshes diagnosis after ${scenario.name} and retains prior evidence`, async (t) => {
+    const promptsDirectory = await mkdtemp(
+      join(tmpdir(), 'operator-revision-'),
+    );
+    t.after(() => rm(promptsDirectory, { recursive: true, force: true }));
+    await cp(
+      new URL('../../src/policies/operator-search/prompts/', import.meta.url),
+      promptsDirectory,
+      { recursive: true },
+    );
+    const fixture = await setup(
+      async (context, requests) => {
+        const { entry, baselineRef } = await baseline(context);
+        const input = {
+          action: 'propose',
+          phase: 'static',
+          entryCandidateRef: entry,
+          baselineMeasurementRef: baselineRef,
+          goal: 'Optimize',
+          attempt: 1,
+          analysisRef: null,
+          historyRef: null,
+        } as const;
+        const first = object(await context.invoke('proposer', input));
+        assert.equal(
+          first.status,
+          scenario.incomplete ? 'failed' : 'no-change',
+        );
+        if (scenario.legacy) {
+          const draft = object(
+            await context.artifacts.readJson(string(first.analysisRef)),
+          );
+          assert.equal(draft.diagnosisComplete, false);
+          delete draft.nonPromptResourcesDigest;
+          first.analysisRef = await context.artifacts.putJson(draft);
+        }
+        const summarize = (
+          proposal: JsonObject,
+          attempt: number,
+          historyRef: string | null,
+        ) =>
+          context.invoke('summarizer', {
+            action: 'summarize',
+            phase: 'static',
+            actions: [proposal],
+            entryCandidateRef: entry,
+            analysisRef: proposal.analysisRef,
+            historyRef,
+            attempt,
+            candidateRefs: [entry],
+            measurementRefs: [],
+            decisionRef: null,
+            outcome:
+              proposal.status === 'failed' ? 'proposal-failed' : 'no-change',
+          });
+        const history = object(await summarize(first, 1, null));
+        const marker = 'Revised diagnosis instructions';
+        if (scenario.revise)
+          await writeFile(join(promptsDirectory, 'diagnose.md'), marker);
+        const configured = await Recipe.load(
+          fixture.recipePath,
+          fixture.runtime.registry,
+        );
+        const proposer = await createOperatorProposer(
+          parseConfig<OperatorProposerConfig>(
+            configSchema,
+            configured.bindings.proposer!.config,
+          ),
+          context,
+        );
+        try {
+          const next = object(
+            await proposer.execute(
+              {
+                ...input,
+                attempt: 2,
+                analysisRef: string(first.analysisRef),
+                historyRef: string(history.historyRef),
+              },
+              context,
+            ),
+          );
+          assert.equal(next.status, 'no-change');
+          assert.notEqual(next.analysisRef, first.analysisRef);
+          const diagnoses = requests.filter(
+            (request) => request.input.stage === 'diagnose',
+          );
+          assert.equal(diagnoses.length, 2);
+          if (scenario.revise)
+            assert.ok(diagnoses[1]!.instructions.startsWith(marker));
+          const final = object(
+            await summarize(next, 2, string(history.historyRef)),
+          );
+          const loaded = await readHistory(string(final.historyRef), context);
+          assert.deepEqual(
+            loaded.summaries.map((s) => s.analysisRef),
+            [first.analysisRef, next.analysisRef],
+          );
+          return final;
+        } finally {
+          await proposer.dispose();
+        }
+      },
+      false,
+      {
+        noChange: true,
+        promptsDirectory,
+        invalidFirstDiagnosis: scenario.incomplete,
+      },
+    );
+    t.after(() => fixture.dispose());
+    assert.equal(
+      (
+        await fixture.runtime.manager.run(fixture.recipePath, {
+          id: 'revised-static-prompts',
+        })
+      ).status,
+      'succeeded',
+    );
+  });
 
 test('operator Proposer repairs a failed multi-file candidate and delivers the measured summary to a fresh entry proposal', async (t) => {
   const fixture = await setup(

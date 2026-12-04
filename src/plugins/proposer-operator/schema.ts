@@ -124,6 +124,7 @@ export const configSchema = recordSchema(
 export type HardwareContext = { text: string; sha256: string };
 export type OperatorResources = {
   digest: string;
+  nonPromptDigest: string;
   knowledgeDigest: string;
   workerDigest: string;
   prompts: Record<Exclude<OperatorAgentStage, 'summarize'>, string>;

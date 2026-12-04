@@ -1,3 +1,4 @@
+import { addAbortListener } from 'node:events';
 import type {
   AgentInput,
   AgentToolCall,
@@ -32,14 +33,29 @@ export async function executeAgentRound(
       const validate = tools.get(name);
       if (!validate) throw new Error(`Unknown Agent tool ${name}`);
       validate(data);
-      const outcome = await agentDelivery?.validateTool?.(
+      const validation = agentDelivery?.validateTool?.(
         name,
         structuredClone(data),
         structuredClone(accepted),
+        signal,
       );
-      signal.throwIfAborted();
-      if (outcome !== 'already-accepted') accepted.push({ name, input: data });
-      return { accepted: true };
+      let subscription: Disposable | undefined;
+      try {
+        const outcome = await Promise.race([
+          validation,
+          new Promise<never>((_, reject) => {
+            subscription = addAbortListener(signal, () =>
+              reject(signal.reason),
+            );
+          }),
+        ]);
+        signal.throwIfAborted();
+        if (outcome !== 'already-accepted')
+          accepted.push({ name, input: data });
+        return { accepted: true };
+      } finally {
+        subscription?.[Symbol.dispose]();
+      }
     })();
     pending = delivery.then(
       () => undefined,

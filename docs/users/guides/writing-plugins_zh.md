@@ -342,7 +342,7 @@ Agent 的最终回复在 `result.text` 中。需要文件时，用 `capture` 指
 
 交付文件时，可在同一个选项对象中提供 `validateFile(path, artifactRef, signal)`，对已捕获的目录做只读校验。对于 Agent 能修正的文件错误，抛出含路径和原因的 `OperationRejectedError`；取消和基础设施错误应直接向上传递。参与候选编辑的 Application 需要实现 `validate-edit`，接收 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`，执行与 `commit` 相同的校验，并返回 `{ action: 'validate-edit' }`。候选和差异由 `commit` 发布。自定义 Memory 或 Reflection 编辑器可在文件校验回调中调用演化上下文的 `validateResourceEdit(artifactRef)`，让 Runtime 在交付时检查资源。
 
-需要明确的业务操作时，通过 `tools` 声明工具名称、说明和参数的 JSON Schema。在 `invokeAgent` 的第三个参数中，`validateTool(name, input, accepted)` 可以拒绝非法参数或重复登记；`missingDelivery(accepted, text)` 可以指出本轮仍缺少的交付物。`validateTool` 可返回 `'already-accepted'` 来确认重复提交，`result.toolCalls` 中只保留原条目。两个回调均不得发布业务副作用。调用成功后，插件从 `result.toolCalls` 读取已确认的业务操作并发布结果。 只交付工具结果时，补交使用原始项目和已接收的工具记录；上一轮产生的临时文件可以丢弃。
+需要明确的业务操作时，通过 `tools` 声明工具名称、说明和参数的 JSON Schema。在 `invokeAgent` 的第三个参数中，`validateTool(name, input, accepted, signal)` 可以拒绝非法参数或重复登记；`missingDelivery(accepted, text)` 可以指出本轮仍缺少的交付物。`validateTool` 可返回 `'already-accepted'` 来确认重复提交，`result.toolCalls` 中只保留原条目。将本次调用的取消信号传给异步工具校验。取消后 Runtime 会结束等待并丢弃迟到的结果。两个回调均不得发布业务副作用。调用成功后，插件从 `result.toolCalls` 读取已确认的业务操作并发布结果。 只交付工具结果时，补交使用原始项目和已接收的工具记录；上一轮产生的临时文件可以丢弃。
 
 ### 调用与资源清理
 

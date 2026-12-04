@@ -778,3 +778,60 @@ test('resume verifies the final corrected candidate without launching a fifth ro
   assert.equal(firstChecks, 1);
   assert.equal(secondChecks, 5);
 });
+
+test('cancellation releases pending business tool validation and ignores its late result', async (t) => {
+  const fixture = await agentFixture(t);
+  const controller = new AbortController();
+  const expired = new Error('Agent execution timed out');
+  let validationSignal: AbortSignal | undefined;
+  let accepted = false;
+  let release!: () => void;
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  let started!: () => void;
+  const validating = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const run = fixture.execute(
+    {
+      async execute(_input, context) {
+        await context.callAgentTool!('submit_result', { value: 'late' });
+        accepted = true;
+        return { text: 'done' };
+      },
+      async dispose() {},
+    },
+    { cwd: fixture.directory, message: 'Submit.', tools: [deliveryTool] },
+    fixture.context.extend({
+      signal: controller.signal,
+      agentDelivery: {
+        async validateTool(_name, _input, _accepted, signal) {
+          validationSignal = signal;
+          started();
+          await gate;
+        },
+      },
+    }),
+  );
+  await validating;
+  controller.abort(expired);
+  let timedOut = false;
+  const watchdog = setTimeout(() => {
+    timedOut = true;
+    release();
+  }, 1500);
+  try {
+    await assert.rejects(run, (error) => error === expired);
+    assert.equal(timedOut, false);
+    assert.equal(validationSignal?.reason, expired);
+    assert.equal(
+      (await fixture.context.facts.read('agent-delivery', 'agent')).phase,
+      'settled',
+    );
+  } finally {
+    clearTimeout(watchdog);
+    release();
+  }
+  assert.equal(accepted, false);
+});

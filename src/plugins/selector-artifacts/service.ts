@@ -92,10 +92,12 @@ export const createArtifactSelector: OperationDefinition<
             if (accepted.some((call) => call.name === 'select'))
               throw new Error('A label has already been selected');
           },
-          missingDelivery: (accepted) =>
-            accepted.some((call) => call.name === 'select')
-              ? undefined
-              : 'Call select with one displayed label.',
+          missingDelivery(accepted, text) {
+            if (!accepted.some((call) => call.name === 'select'))
+              return 'Call select with one displayed label.';
+            if (!text.trim())
+              return 'The selection is recorded. Explain your decision in the final reply.';
+          },
         },
       );
       const selectedIndex = result.toolCalls?.find(

@@ -14,7 +14,7 @@ import {
   measurementFixture,
 } from '../helpers/manager-fixture.js';
 
-test('Policy receives the selected candidate after a supplement with a free-text final reply', async (t) => {
+test('Policy receives the original selection after separate label and reason supplements', async (t) => {
   let rounds = 0;
   const backend: OperationDefinition = {
     id: 'test.selector-backend',
@@ -25,10 +25,20 @@ test('Policy receives the selected candidate after a supplement with a free-text
         async execute(request, context) {
           if (++rounds === 1)
             return { text: 'I have compared the candidates.' };
-          assert.match(string(object(request).message), /select/i);
-          await assert.rejects(context.callAgentTool('select', { label: 9 }));
-          await context.callAgentTool('select', { label: 2 });
-          return { text: 'Finished.' };
+          const message = string(object(request).message);
+          if (rounds === 2) {
+            assert.match(message, /Call select/i);
+            await assert.rejects(context.callAgentTool('select', { label: 9 }));
+            await context.callAgentTool('select', { label: 2 });
+            return { text: ' \n ' };
+          }
+          assert.match(message, /explain/i);
+          assert.doesNotMatch(message, /Call select/i);
+          await assert.rejects(
+            context.callAgentTool('select', { label: 1 }),
+            /already been selected/,
+          );
+          return { text: 'The delivery best meets the rubric.' };
         },
         async dispose() {},
       };
@@ -82,7 +92,7 @@ test('Policy receives the selected candidate after a supplement with a free-text
   );
   const experiment = await fixture.run();
   assert.equal(experiment.status, 'succeeded');
-  assert.equal(rounds, 2);
+  assert.equal(rounds, 3);
   const output = object(experiment.output);
   const decision = object(
     await fixture.manager.artifacts.readJson(string(output.decisionRef)),
@@ -92,5 +102,5 @@ test('Policy receives the selected candidate after a supplement with a free-text
   const selected = object(decision.candidates[2]);
   assert.equal(output.candidateRef, selected.candidateRef);
   assert.equal(output.measurementRef, selected.measurementRef);
-  assert.equal(decision.reason, 'Finished.');
+  assert.equal(decision.reason, 'The delivery best meets the rubric.');
 });

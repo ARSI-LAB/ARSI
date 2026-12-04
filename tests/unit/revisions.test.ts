@@ -433,7 +433,17 @@ test('a nested file member is explicitly owned and cannot be deleted through its
   await f.observe();
   const result = await reflect({
     ...f.options,
-    invoke: async (_key, input) => {
+    invoke: async (_key, input, _path, _scope, validateResourceEdit) => {
+      const constraints = object(object(input).editConstraints);
+      assert.deepEqual(validateResourceEdit.directoryRootsFor?.(constraints), [
+        'resources/a/instructions',
+      ]);
+      assert.deepEqual(
+        validateResourceEdit.directoryRootsFor?.({
+          allowedPaths: ['resources/a/instructions/private/**/*'],
+        }),
+        [],
+      );
       const tree = parseFileTree(
         await f.artifacts.readJson(string(object(input).resourceRef)),
       );

@@ -450,11 +450,23 @@ async function reviseResources(
       parseFiles(await artifacts.readJson(artifactRef)),
     );
   }
-  const result = object(
-    await cycle.invoke(input, async (artifactRef) => {
+  const selectedConstraints = canonical(input.editConstraints);
+  const directories = roots
+    .filter((root) => root.kind === 'directory')
+    .map((root) => root.artifactPath);
+  const validateResourceEdit = Object.assign(
+    async (artifactRef: string) => {
       await owners(artifactRef);
-    }),
+    },
+    {
+      directoryRootsFor(constraints: JsonObject) {
+        return canonical(constraints) === selectedConstraints
+          ? directories
+          : [];
+      },
+    },
   );
+  const result = object(await cycle.invoke(input, validateResourceEdit));
   assertScope();
   const reason =
     typeof result.reason === 'string' ? result.reason : 'no resource changes';

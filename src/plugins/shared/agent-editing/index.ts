@@ -210,12 +210,10 @@ export async function editResource(
 
   const before = new Map(original.map((file) => [file.path, file]));
   const constraints = object(input.editConstraints ?? {});
-  // Managed Reflection authorizes whole resource trees, including hidden descendants.
-  const managedReflection =
-    input.parentRevisionRefs !== undefined &&
-    context.validateResourceEdit !== undefined;
+  const directories =
+    context.validateResourceEdit?.directoryRootsFor?.(constraints) ?? [];
   const allowed =
-    managedReflection || constraints.allowedPaths === undefined
+    constraints.allowedPaths === undefined
       ? null
       : strings(constraints.allowedPaths);
   async function resourceEdits(artifactRef: string, signal: AbortSignal) {
@@ -239,7 +237,11 @@ export async function editResource(
         throw new OperationRejectedError(
           'Cannot modify read-only context: ' + path,
         );
-      if (allowed && !allowed.some((pattern) => matchesGlob(path, pattern)))
+      if (
+        allowed &&
+        !allowed.some((pattern) => matchesGlob(path, pattern)) &&
+        !directories.some((root) => path.startsWith(root + '/'))
+      )
         throw new OperationRejectedError(
           `Resource edit path is not authorized: ${path}`,
         );

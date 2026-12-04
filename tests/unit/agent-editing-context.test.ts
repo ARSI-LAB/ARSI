@@ -219,7 +219,7 @@ test('the editor reads text resources and the current prompt for each request', 
   }
 });
 
-test('resource editors receive the path and validation error until their files are valid', async (t) => {
+test('Reflection preserves explicit allowed paths alongside its Runtime resource validator', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-resource-correction-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const prompt = join(root, 'prompt.md');
@@ -232,6 +232,7 @@ test('resource editors receive the path and validation error until their files a
     artifacts: new FileArtifacts(join(root, 'artifacts')),
     facts: new FileFacts(join(root, 'facts')),
     readEvidence: async () => ({}),
+    validateResourceEdit: async () => {},
     invokeAgent: (_binding, request, options) =>
       runResourceEditor(
         context.extend({ agentDelivery: options }),
@@ -240,9 +241,15 @@ test('resource editors receive the path and validation error until their files a
           rounds++;
           const candidate = join(cwd, 'candidate');
           if (rounds === 1) {
-            await writeFile(join(candidate, 'private.md'), 'unauthorized');
+            await mkdir(join(candidate, 'resources/editable/guidance'), {
+              recursive: true,
+            });
+            await writeFile(
+              join(candidate, 'resources/editable/guidance/.instructions'),
+              'unauthorized',
+            );
           } else if (rounds === 2) {
-            assert.match(message, /private\.md/);
+            assert.match(message, /\.instructions/);
             await writeFile(join(candidate, 'notes.md'), Buffer.from([0xff]));
           } else {
             assert.match(message, /notes\.md/);
@@ -255,8 +262,14 @@ test('resource editors receive the path and validation error until their files a
   });
   const result = await editResource(
     { prompt },
-    { goal: 'Improve', editConstraints: { allowedPaths: ['notes.md'] } },
-    null,
+    {
+      goal: 'Improve',
+      parentRevisionRefs: { proposer: 'revision-1' },
+      editConstraints: {
+        allowedPaths: ['resources/editable/guidance/**/*', 'notes.md'],
+      },
+    },
+    await context.artifacts.putJson({ kind: 'file-tree', files: [] }),
     context,
     'Revise notes',
   );

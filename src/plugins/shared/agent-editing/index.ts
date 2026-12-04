@@ -11,7 +11,6 @@ import { parseFileTree } from '../../../contracts/index.js';
 import { inside } from '../../../runtime/storage/index.js';
 import { canonical, object, string, strings } from '../../../shared/json.js';
 import { prepareAgentProject, type AgentRole } from './project.js';
-import { requestProposalOutput } from './proposal-output.js';
 import type { AgentEditingConfig } from './schema.js';
 export { agentConfigSchema, type AgentEditingConfig } from './schema.js';
 export const agentInputPath = 'context/input.json';
@@ -180,10 +179,13 @@ Read context/input.json for the target, edit constraints, observations and sourc
     outputSchema: object(outputSchema),
   };
   const agentRef = config.agentRef ?? 'agent.default';
-  const result =
+  const result = await context.invokeAgent(
+    agentRef,
+    request,
     typeof input.parent === 'string'
-      ? await requestProposalOutput(context, agentRef, request)
-      : await context.invokeAgent(agentRef, request);
+      ? { retryInvalidOutput: true, fallbackOutput: { proposals: [] } }
+      : undefined,
+  );
   const plans = Array.isArray(result.proposals)
     ? result.proposals.map((plan) => object(plan))
     : [result];

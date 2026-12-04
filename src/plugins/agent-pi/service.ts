@@ -1,5 +1,10 @@
 import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
 import { randomUUID } from 'node:crypto';
+import { isRetryableAgentOutputError } from '../../contracts/runtime/errors.js';
+import {
+  formatCorrection,
+  maxAgentFormatRetries,
+} from '../../shared/agent-output.js';
 import type {
   AgentInput,
   AgentOutput,
@@ -31,33 +36,47 @@ export const createAgentPi: OperationDefinition<
         const session = await createPiSession(
           config,
           async (role, goal, parent, childSignal) => {
-            childSignal.throwIfAborted();
-            const runId = `child-${randomUUID()}`;
-            context.event.emit('rsi/agent-observation', {
-              runId: parent.runId,
-              event: {
-                type: 'subagent.activity',
-                activity: 'started',
-                childRunId: runId,
-                text: goal,
-              },
-            });
-            return runTask(
-              {
-                ...parent,
-                role,
-                message: goal,
-                runId,
-                parentRunId: parent.runId,
-                outputSchema: {
-                  type: 'object',
-                  properties: { findings: { type: 'string' } },
-                  required: ['findings'],
-                  additionalProperties: false,
+            let message = goal;
+            for (let retry = 0; ; retry++) {
+              childSignal.throwIfAborted();
+              const runId = `child-${randomUUID()}`;
+              context.event.emit('rsi/agent-observation', {
+                runId: parent.runId,
+                event: {
+                  type: 'subagent.activity',
+                  activity: 'started',
+                  childRunId: runId,
+                  text: message,
                 },
-              },
-              childSignal,
-            );
+              });
+              try {
+                return await runTask(
+                  {
+                    ...parent,
+                    role,
+                    message,
+                    runId,
+                    parentRunId: parent.runId,
+                    outputSchema: {
+                      type: 'object',
+                      properties: { findings: { type: 'string' } },
+                      required: ['findings'],
+                      additionalProperties: false,
+                    },
+                  },
+                  childSignal,
+                );
+              } catch (error) {
+                childSignal.throwIfAborted();
+                if (!isRetryableAgentOutputError(error)) throw error;
+                if (retry === maxAgentFormatRetries)
+                  return {
+                    findings:
+                      'No usable specialist findings were available after format retries.',
+                  };
+                message = formatCorrection(goal, retry + 1, error);
+              }
+            }
           },
         );
         return session.execute(task, context.extend({ signal }));

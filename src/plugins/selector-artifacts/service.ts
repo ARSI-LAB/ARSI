@@ -1,11 +1,13 @@
 import type { AgentEditingConfig } from './schema.js';
 import type {
   AgentInput,
+  AgentOutput,
   ArtifactSelectorInput,
   ArtifactSelectorOutput,
   OperationDefinition,
 } from '../../contracts/index.js';
 import { digest } from '../../shared/json.js';
+import { AgentOutputRetriesExhaustedError } from '../../contracts/runtime/errors.js';
 import {
   loadAgentPrompt,
   operationSchema,
@@ -79,10 +81,25 @@ export const createArtifactSelector: OperationDefinition<
           ['selectedIndex', 'reason'],
         ),
       };
-      const result = await context.invokeAgent(
-        config.agentRef ?? 'agent.default',
-        request,
-      );
+      let result: AgentOutput;
+      let fallback = false;
+      try {
+        result = await context.invokeAgent(
+          config.agentRef ?? 'agent.default',
+          request,
+        );
+      } catch (error) {
+        if (!(error instanceof AgentOutputRetriesExhaustedError)) throw error;
+        context.signal.throwIfAborted();
+        context.scope?.signal.throwIfAborted();
+        fallback = true;
+        result = {
+          selectedIndex: candidates.findIndex(
+            (candidate) => candidate.originalIndex === 0,
+          ),
+          reason: `Retained the first supplied candidate because the Agent comparison was unavailable. ${error.message}`,
+        };
+      }
       const selected = candidates[Number(result.selectedIndex)];
       if (!selected) throw new Error('Invalid selected index');
       const decisionRef = await services.artifacts.putJson({
@@ -94,6 +111,7 @@ export const createArtifactSelector: OperationDefinition<
         })),
         selectedIndex: result.selectedIndex,
         reason: result.reason,
+        ...(fallback ? { selectionMethod: 'first-candidate-fallback' } : {}),
       });
       return {
         candidateRef: selected.candidateRef,

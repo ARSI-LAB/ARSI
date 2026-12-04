@@ -12,8 +12,13 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
-import { agentContract } from '../../contracts/plugin-types/agent.js';
+import {
+  agentContract,
+  type AgentInput,
+} from '../../contracts/plugin-types/agent.js';
+import { parseConfig } from '../../shared/schema.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
+import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 import { object, string, digest } from '../../shared/json.js';
 import {
   callIdentity,
@@ -70,6 +75,7 @@ import {
 } from '../policy/checkpoint.js';
 import {
   executeControlledPolicy,
+  PolicyOutputUnavailableError,
   partialPolicyOutput,
   recoverPolicy,
   type PolicyRecovery,
@@ -204,6 +210,7 @@ export class Manager {
     if (
       !options.checkpoint ||
       record.status === 'succeeded' ||
+      record.status === 'degraded' ||
       record.partialOutput !== undefined
     )
       return record;
@@ -350,15 +357,19 @@ export class Manager {
           throw new Error('Experiment identity mismatch');
         const locked = await this.facts.read('definitions', id);
         assertDefinitionLock(locked);
-        if (resumedRecord.status === 'succeeded') {
+        if (
+          resumedRecord.status === 'succeeded' ||
+          resumedRecord.status === 'degraded'
+        ) {
           publishLogRedactor(options, locked);
           await assertCleanupResolved(this.facts, id);
           controller.signal.throwIfAborted();
           options.signal?.throwIfAborted();
           await releaseLock();
-          logger.info('{experimentId} already succeeded', {
+          logger.info('{experimentId} already {status}', {
             stage: 'Skipped',
             experimentId: id,
+            status: resumedRecord.status,
           });
           return resumedRecord;
         }
@@ -499,6 +510,25 @@ export class Manager {
       stopping.abort(error);
     });
     let initial: JsonObject = {};
+    const readPartialOutput = async (): Promise<JsonValue | undefined> => {
+      try {
+        const snapshot = await checkpoints.restoreOrdered();
+        if (snapshot)
+          return partialPolicyOutput(
+            recipe.policy,
+            {
+              input: recipe.policyInput,
+              config: recipe.policyConfig,
+              application: { initialCandidate: initial.initialCandidateRef },
+            },
+            snapshot,
+            recovery,
+          );
+      } catch (error) {
+        diagnose('rsi/partial-policy-output', error);
+      }
+      return undefined;
+    };
     let activeEvolution: RuntimeEvolutionActivation | undefined;
     // Definition locking can fail before the call executor is assembled.
     let activeCalls: CallExecutor | undefined;
@@ -506,7 +536,7 @@ export class Manager {
     const cleanupMs = recipe.budget.cleanupReserveMs;
     let acceptingBusiness = true;
     let terminalSaveAttempted = false;
-    let terminal: 'succeeded' | 'failed' | 'cancelled' | undefined;
+    let terminal: ExperimentFinishedEvent['status'] | undefined;
     const assertBusiness = (): void => {
       if (!acceptingBusiness)
         throw new Error('Experiment no longer accepts business calls');
@@ -747,6 +777,39 @@ export class Manager {
       });
       activeCalls = calls;
       const manager = this;
+      const isAgentBinding = (name: string): boolean => {
+        const binding = activation.bindings[name];
+        return (
+          !!binding &&
+          manager.options.registry.get(binding.plugin).contract.id ===
+            agentContract.id
+        );
+      };
+      const invokeAgent = createAgentInvoker(calls, delivery, (name) => {
+        if (!activation.bindings[name])
+          throw new Error(`Unknown Agent ${name}`);
+        if (!isAgentBinding(name))
+          throw new Error(`Binding ${name} does not implement contract.agent`);
+      });
+      const invokeBinding = (
+        binding: string,
+        input: JsonValue,
+        caller: RuntimeContext,
+        path?: string,
+      ): Promise<JsonValue> =>
+        isAgentBinding(binding)
+          ? invokeAgent.call(
+              caller,
+              binding,
+              parseConfig<AgentInput>(
+                agentContract.input_schema,
+                input,
+                `${binding} input`,
+              ),
+              undefined,
+              path,
+            )
+          : calls.invoke(binding, input, caller, path);
       services = (options.context ?? this.context).extend({
         experimentId: id,
         event: events.event,
@@ -840,19 +903,9 @@ export class Manager {
             throw new Error(
               'Runtime evolution modules require a Policy trigger',
             );
-          return calls.invoke(binding, input, this);
+          return invokeBinding(binding, input, this);
         },
-        invokeAgent: createAgentInvoker(calls, delivery, (agentRef) => {
-          const binding = activation.bindings[agentRef];
-          if (!binding) throw new Error(`Unknown Agent ${agentRef}`);
-          if (
-            manager.options.registry.get(binding.plugin).contract.id !==
-            agentContract.id
-          )
-            throw new Error(
-              `Binding ${agentRef} does not implement contract.agent`,
-            );
-        }),
+        invokeAgent,
         async readEvidence(this: RuntimeContext, refs, options) {
           return experimentFacts.readEvidence(refs, options, this);
         },
@@ -1027,10 +1080,19 @@ export class Manager {
             },
             diagnose,
           },
-          invoke: async (binding, value, path) =>
-            calls.invoke(binding, value, root, path),
+          invoke: (binding, value, path) =>
+            invokeBinding(binding, value, root, path),
           incrementalCheckpoint: checkpoints,
-        }),
+        }).then(
+          (output) => ({ status: 'succeeded' as const, output }),
+          (error: unknown) => {
+            if (!(error instanceof PolicyOutputUnavailableError)) throw error;
+            return {
+              status: 'degraded' as const,
+              outputUnavailableReason: error.message,
+            };
+          },
+        ),
       );
       await cleanup.within(drain(true));
       signal.throwIfAborted();
@@ -1038,17 +1100,20 @@ export class Manager {
       closeBusiness();
       const complete: JsonObject = {
         ...(await this.get(id)),
-        status: 'succeeded',
+        ...result,
         evolution: activation.summary,
-        output: result,
         usage: budget.usage,
         durationMs: Date.now() - Date.parse(experimentStartedAt),
         finishedAt: new Date().toISOString(),
       };
+      if (result.status === 'degraded' && policy.partialOutput) {
+        const partial = await readPartialOutput();
+        if (partial !== undefined) complete.partialOutput = partial;
+      }
       await cleanup.markPending();
       terminalSaveAttempted = true;
       await this.facts.write('experiments', id, complete);
-      terminal = 'succeeded';
+      terminal = result.status;
       return complete;
     } catch (error) {
       const wasCancelled = signal.aborted;
@@ -1092,28 +1157,10 @@ export class Manager {
           : wasCancelled
             ? 'cancelled'
             : 'failed';
-      let partialOutput: JsonValue | undefined;
-      if (budgetMetric !== undefined || recipe.policy.partialOutput) {
-        try {
-          const snapshot = await new PolicyCheckpoints(
-            this.facts,
-            id,
-          ).restoreOrdered();
-          if (snapshot)
-            partialOutput = partialPolicyOutput(
-              recipe.policy,
-              {
-                input: recipe.policyInput,
-                config: recipe.policyConfig,
-                application: { initialCandidate: initial.initialCandidateRef },
-              },
-              snapshot,
-              recovery,
-            );
-        } catch (projectionError) {
-          diagnose('rsi/partial-policy-output', projectionError);
-        }
-      }
+      const partialOutput =
+        budgetMetric !== undefined || recipe.policy.partialOutput
+          ? await readPartialOutput()
+          : undefined;
       // A retry may have stopped before it could confirm the prior attempt's projection.
       if (recipe.policy.partialOutput) delete previous.partialOutput;
       await cleanup.markPending();
@@ -1170,7 +1217,7 @@ export class Manager {
         drain,
         finalNotification,
         () => Promise.allSettled([...diagnostics]),
-        terminal !== 'succeeded',
+        terminal !== 'succeeded' && terminal !== 'degraded',
       );
       void cleanupJob.then(
         () => {

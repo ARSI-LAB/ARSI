@@ -9,17 +9,25 @@ export class OperationRejectedError extends Error {
 }
 
 /** A model result failed the caller's requested output contract. */
-export class AgentOutputError extends Error {}
+export class AgentOutputError extends Error {
+  override readonly name: string = 'AgentOutputError';
+}
+
+export function isConfirmedAgentOutputError(
+  error: unknown,
+): error is AgentOutputError {
+  return (
+    error instanceof AgentOutputError &&
+    (!('status' in error) || error.status === 'failed')
+  );
+}
 
 export function isRetryableAgentOutputError(
   error: unknown,
 ): error is AgentOutputError {
   return (
-    error instanceof AgentOutputError &&
-    !(
-      'status' in error &&
-      (error.status === 'unknown' || error.status === 'cancelled')
-    )
+    isConfirmedAgentOutputError(error) &&
+    !(error instanceof AgentOutputRetriesExhaustedError)
   );
 }
 

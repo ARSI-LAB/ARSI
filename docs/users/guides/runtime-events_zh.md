@@ -38,7 +38,7 @@
 | ------------------------- | --------------------------------------------- | ---------- | -------------------------------------------------------------------------------------------- |
 | `rsi/before-experiment`   | Application 初始化或恢复执行之前              | `serial`   | `policyId: string`：将要执行的 Policy ID。<br>`resumed: boolean`：本次是否恢复已有实验。     |
 | `rsi/experiment-started`  | 实验的 `running` 记录保存后，根 Policy 执行前 | `emit`     | `policyId: string`：本次执行的 Policy ID。<br>`resumed: boolean`：本次是否恢复已有实验。     |
-| `rsi/experiment-finished` | 关闭新业务调用并保存实验终态后                | `parallel` | `status: 'succeeded' \| 'failed' \| 'cancelled'`：实验的最终状态，分别表示成功、失败或取消。 |
+| `rsi/experiment-finished` | 关闭新业务调用并保存实验终态后                | `parallel` | `status` 可取 `succeeded`、`degraded`、`failed` 或 `cancelled`。`degraded` 表示独立工作已执行完，最终输出依赖的 Agent 结果不可用。 |
 
 ### 插件调用
 

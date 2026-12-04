@@ -338,6 +338,8 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
+Manager 为 `invokeAgent`、通过 `invoke` 调用的 Agent 绑定以及 Policy 直接调用的 Agent 提供格式纠正。若角色在没有发现时仍能继续，可向 `invokeAgent` 的第三个参数传入 `{ fallbackOutput: { findings: [] } }`，并在请求 Schema 中声明这一结构。也可以在 `outputSchema.default` 中声明默认对象。降级值须同时通过原始 Schema 和最后一次调用获准使用的 Schema。没有合法降级值时，调用方会收到 `AgentOutputRetriesExhaustedError`，可以保留已有结果。外层业务操作也可以在自己的输出契约中声明默认值。
+
 ### 调用与资源清理
 
 - 加载 Recipe 时只装配定义；运行时再调用 `create` 创建实例、调用 `execute` 执行业务。Runtime 负责校验输入输出并记录调用。

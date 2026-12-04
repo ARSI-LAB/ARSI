@@ -747,6 +747,41 @@ test('Pi cancellation interrupts a native child model request', async () => {
   }
 });
 
+test('Pi returns an unavailable specialist result to the parent after three format corrections', async () => {
+  const f = await modelFixture([
+    {
+      tool: {
+        name: 'subagent',
+        arguments: '{"agent":"scout","task":"Inspect"}',
+      },
+    },
+    { content: 'free text' },
+    { content: '{"findings":7}' },
+    { content: 'free text' },
+    { content: '{"findings":7}' },
+    { content: '{"ok":true}' },
+  ]);
+  try {
+    await mkdir(join(f.directory, 'workspace/roles'));
+    await writeFile(
+      join(f.directory, 'workspace/roles/scout.md'),
+      'Inspect evidence.',
+    );
+    assert.deepEqual(await f.run(), { ok: true });
+    assert.equal(f.charges.length, 6);
+    assert.match(
+      JSON.stringify(f.requests[4]?.messages),
+      /Format retry 3 of 3/,
+    );
+    assert.match(
+      JSON.stringify(f.requests[5]?.messages),
+      /No usable specialist findings/,
+    );
+  } finally {
+    await f.close();
+  }
+});
+
 test('Pi records delegation and final responses for both runs', async () => {
   const f = await modelFixture([
     {

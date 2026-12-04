@@ -61,12 +61,13 @@ declare module './context.js' {
     readMeasurement(this: RuntimeContext, ref: string): Promise<JsonObject>;
     application(this: RuntimeContext, input: JsonObject): Promise<JsonObject>;
     applicationMetadata(this: RuntimeContext): Promise<JsonObject>;
-    /** An explicit retry request allows up to three corrections of invalid Agent output. */
+    /** Confirmed invalid replies get up to three corrections. A caller may supply
+     * a neutral output that satisfies both the requested and admitted schemas. */
     invokeAgent(
       this: RuntimeContext,
       agentRef: string,
       input: AgentInput,
-      options?: { retryInvalidOutput: boolean },
+      options?: { retryInvalidOutput?: boolean; fallbackOutput?: AgentOutput },
     ): Promise<AgentOutput>;
     readEvidence(
       this: RuntimeContext,

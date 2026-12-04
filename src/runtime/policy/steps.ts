@@ -23,6 +23,7 @@ export type StepType =
   | 'control';
 export type StepResult =
   | { kind: 'completed'; output: JsonValue }
+  | { kind: 'unavailable'; reason: string }
   | { kind: 'break' }
   | { kind: 'continue' };
 export type Template = JsonValue;
@@ -464,6 +465,7 @@ export class ForEachStep implements Step {
       };
     });
     const results: JsonValue[] = Array(entries.length).fill(null);
+    const unavailable: string[] = [];
     let next = 0;
     let stopped = false;
     const worker = async (): Promise<void> => {
@@ -478,6 +480,10 @@ export class ForEachStep implements Step {
             parallel,
             output: this.output,
           });
+          if (result.kind === 'unavailable') {
+            unavailable[index] = result.reason;
+            continue;
+          }
           if (result.kind !== 'completed')
             throw new Error(
               `${context.stepPath}: control cannot cross foreach boundary`,
@@ -494,6 +500,8 @@ export class ForEachStep implements Step {
     );
     const failure = settled.find((result) => result.status === 'rejected');
     if (failure?.status === 'rejected') throw failure.reason;
+    const reason = unavailable.find((item) => item !== undefined);
+    if (reason !== undefined) return { kind: 'unavailable', reason };
     return { kind: 'completed', output: results };
   }
   toJSON(): JsonObject {

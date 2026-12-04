@@ -1,16 +1,127 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { writeFile } from 'node:fs/promises';
+import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   defineContract,
+  agentContract,
   memoryContract,
   reflectionContract,
   type JsonObject,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
-import { object } from '../../src/shared/json.js';
+import { object, string } from '../../src/shared/json.js';
+import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
+import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
+import { parseAgentResult } from '../../src/plugins/shared/native-agent/result.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
+
+test('exhausted Memory and Reflection edits preserve their active resources and the following Policy step runs', async (t) => {
+  const agent: OperationDefinition = {
+    id: 'agent.invalid-learning',
+    contract: agentContract,
+    configSchema: {},
+    create: async () => ({
+      async execute() {
+        return parseAgentResult('I have no structured edit.');
+      },
+      async dispose() {},
+    }),
+  };
+  const target: OperationDefinition = {
+    id: 'test.editable',
+    contract: defineContract({
+      id: 'contract.editable',
+      input_schema: {},
+      output_schema: {},
+    }),
+    configSchema: {
+      type: 'object',
+      properties: { prompt: { type: 'string', 'x-rsi-path': 'file' } },
+    },
+    create: async () => ({ execute: async () => ({}), async dispose() {} }),
+  };
+  const snapshots: JsonObject[] = [];
+  const f = await managerFixture(
+    async (ctx) => {
+      snapshots.push(await ctx.facts.read('activations', 'test'));
+      return { visited: snapshots.length };
+    },
+    {
+      plugins: [agent, memoryDefinition, reflectionDefinition, target],
+      bindings: {
+        agent: { plugin: agent.id, config: {} },
+        editable: { plugin: target.id, config: { prompt: './guidance.md' } },
+      },
+      policy: {
+        defaults: {
+          memory: { configFile: 'memory.yaml' },
+          reflection: { configFile: 'reflection.yaml' },
+        },
+        steps: [
+          { id: 'work', type: 'invoke', use: 'driver' },
+          { id: 'after', type: 'invoke', use: 'driver' },
+        ],
+        output: '${{ steps.after.output }}',
+      },
+    },
+  );
+  t.after(f.dispose);
+  const root = f.manager.rootDirectory;
+  await mkdir(join(root, 'seed'));
+  await writeFile(join(root, 'seed/note.md'), 'Keep this observation.');
+  await writeFile(join(root, 'guidance.md'), 'Original guidance');
+  const trigger = { on: 'after-step', step: 'work' };
+  for (const [file, definition, fields] of [
+    ['memory.yaml', memoryDefinition.id, { directory: './seed' }],
+    [
+      'reflection.yaml',
+      reflectionDefinition.id,
+      { targets: { include: { editable: ['prompt'] } } },
+    ],
+  ] as const) {
+    await writeFile(
+      join(root, file),
+      JSON.stringify({
+        trigger,
+        ...fields,
+        implementation: { ref: definition, config: { agentRef: 'agent' } },
+      }),
+    );
+  }
+  const result = await f.run();
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(result.output, { visited: 2 });
+  const runs = await f.manager.facts.list('evolution-runs');
+  assert.deepEqual(runs.map((r) => r.kind).sort(), ['memory', 'reflection']);
+  for (const r of runs) {
+    assert.equal(r.status, 'rejected');
+    assert.match(string(r.reason), /3 format retries/);
+  }
+  const calls = await f.manager.facts.list('calls');
+  for (const binding of ['_memory', '_reflection']) {
+    const parent = calls.find((c) => c.bindingId === binding)!;
+    const attempts = calls.filter(
+      (c) => c.bindingId === 'agent' && c.parentCallId === parent.callId,
+    );
+    assert.deepEqual(
+      attempts.map((c) => c.status),
+      Array<string>(4).fill('failed'),
+    );
+  }
+  assert.ok(object(snapshots[0]?.memory).ref);
+  assert.deepEqual(snapshots[1]?.memory, snapshots[0]?.memory);
+  const revisions = await f.manager.facts.list('revisions');
+  assert.deepEqual(
+    revisions.map((r) => r.kind),
+    ['initial'],
+  );
+  assert.equal(snapshots[1]?.reflectionRevisionRef, revisions[0]?.ref);
+  assert.equal(
+    await readFile(join(root, 'guidance.md'), 'utf8'),
+    'Original guidance',
+  );
+});
 
 test('independent trigger counters survive a failure between Memory and Reflection on the same boundary', async (t) => {
   const order: string[] = [];

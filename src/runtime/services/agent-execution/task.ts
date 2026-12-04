@@ -16,8 +16,23 @@ import {
   validateSchemaDefinition,
 } from '../../../shared/schema.js';
 import { object } from '../../../shared/json.js';
+import { isLegacyAgentOutputMessage } from '../../../shared/agent-output.js';
 import { FileAgentRecorder } from '../../storage/agent-records.js';
 import { agentProgress } from './progress.js';
+
+/** Workers can relay a confirmed format failure without preserving its prototype. */
+function backendError(error: unknown): unknown {
+  if (!error || typeof error !== 'object' || error instanceof AgentOutputError)
+    return error;
+  if ('status' in error && error.status !== 'failed') return error;
+  if (!('message' in error) || typeof error.message !== 'string') return error;
+  const name = 'name' in error ? error.name : 'Error';
+  const legacyFormatError =
+    name === 'Error' && isLegacyAgentOutputMessage(error.message);
+  return name === 'AgentOutputError' || legacyFormatError
+    ? new AgentOutputError(error.message, { cause: error })
+    : error;
+}
 
 /** Installed by the registry for every Agent. Plugins need only execute/dispose. */
 export function managedAgentOperation(operation: Operation): Operation {
@@ -100,7 +115,13 @@ export function managedAgentOperation(operation: Operation): Operation {
           event: { ...context.event, emit },
         });
         try {
-          const output = await operation.execute(input, scope);
+          let output;
+          try {
+            output = await operation.execute(input, scope);
+          } catch (error) {
+            signal.throwIfAborted();
+            throw backendError(error);
+          }
           signal.throwIfAborted();
           try {
             validateOutput(output);

@@ -25,10 +25,15 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
+import { AgentOutputError } from '../../contracts/runtime/errors.js';
 import { createProjectSubagentTool, readProjectRole } from './subagent.js';
 import { piObservations } from './observations.js';
 import { projectTools } from './project-tools.js';
-import { validate, validateSchemaDefinition } from '../../shared/schema.js';
+import {
+  SchemaValidationError,
+  validate,
+  validateSchemaDefinition,
+} from '../../shared/schema.js';
 import { configDefaults, type AgentPiConfig } from './schema.js';
 
 /** Resolve only for execution; persisted config keeps environment references. */
@@ -360,8 +365,14 @@ export async function createPiSession(
           });
           executionFinished = true;
           const result = parseAgentResult(response);
-          if (request.parentRunId !== null)
-            validate(schema, result, 'Pi child output');
+          if (request.parentRunId !== null) {
+            try {
+              validate(schema, result, 'Pi child output');
+            } catch (error) {
+              if (!(error instanceof SchemaValidationError)) throw error;
+              throw new AgentOutputError(error.message, { cause: error });
+            }
+          }
           return object(result);
         } finally {
           signal.removeEventListener('abort', cancel);

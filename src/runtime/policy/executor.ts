@@ -14,6 +14,8 @@ import {
   freezeSnapshot,
 } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
+import { validatedFallback } from '../../shared/agent-output.js';
+import { AgentOutputRetriesExhaustedError } from '../../contracts/runtime/errors.js';
 import { evaluateTemplate } from './expression.js';
 import {
   type Step,
@@ -88,9 +90,25 @@ function stepResult(value: JsonValue): StepResult {
   const result = object(value, 'checkpoint.result');
   if (result.kind === 'completed')
     return { kind: 'completed', output: structuredClone(result.output!) };
+  if (result.kind === 'unavailable')
+    return { kind: 'unavailable', reason: string(result.reason) };
   if (result.kind === 'break' || result.kind === 'continue')
     return { kind: result.kind };
   throw new Error('checkpoint.result.kind is invalid');
+}
+
+/** The Policy finished its steps but a confirmed Agent rejection left a required output unavailable. */
+export class PolicyOutputUnavailableError extends Error {}
+
+/** A lazy output lets an unrelated step, or an unselected expression branch, proceed. */
+function unavailableStep(reason: string): JsonObject {
+  return Object.freeze({
+    status: 'unavailable',
+    reason,
+    get output(): never {
+      throw new PolicyOutputUnavailableError(reason);
+    },
+  });
 }
 
 type PolicyInvocation = (
@@ -205,6 +223,10 @@ export function partialPolicyOutput(
     if (child === undefined && id !== undefined) {
       const result = stepResult(record.result!);
       if (result.kind === 'completed') steps[id] = { output: result.output };
+      if (result.kind === 'unavailable')
+        steps[id] = projection
+          ? { output: null }
+          : unavailableStep(result.reason);
     }
   }
   validate(policy.stateSchema, state, 'policy.state');
@@ -442,7 +464,24 @@ export async function runPolicy(
             });
         },
       };
-      result = await step.execute(context);
+      try {
+        result = await step.execute(context);
+      } catch (error) {
+        if (
+          !(
+            error instanceof AgentOutputRetriesExhaustedError ||
+            error instanceof PolicyOutputUnavailableError
+          )
+        )
+          throw error;
+        result = {
+          kind: 'unavailable',
+          reason:
+            error instanceof AgentOutputRetriesExhaustedError
+              ? `${stepPath}: ${error.message}`
+              : error.message,
+        };
+      }
       signal.throwIfAborted();
       journal[stepPath] = {
         result: structuredClone(result),
@@ -492,6 +531,10 @@ export async function runPolicy(
     };
     for (const step of steps) {
       const result = await runStep(step, scope, path, parallel);
+      if (result.kind === 'unavailable') {
+        frame.outputs[step.id] = unavailableStep(result.reason);
+        continue;
+      }
       if (result.kind !== 'completed') return result;
       frame.outputs[step.id] = freezeSnapshot({
         output: structuredClone(result.output),
@@ -500,7 +543,12 @@ export async function runPolicy(
     signal.throwIfAborted();
     if (path === 'steps')
       await boundary('policy-completed', { boundary: 'policy-completed' });
-    return { kind: 'completed', output: evaluate(output, scope) };
+    try {
+      return { kind: 'completed', output: evaluate(output, scope) };
+    } catch (error) {
+      if (!(error instanceof PolicyOutputUnavailableError)) throw error;
+      return { kind: 'unavailable', reason: error.message };
+    }
   }
   if (eventInfo)
     await options.context.event.serial('rsi/policy-started', {
@@ -515,15 +563,29 @@ export async function runPolicy(
     false,
     policy.output,
   );
-  if (result.kind !== 'completed')
+  if (result.kind === 'break' || result.kind === 'continue')
     throw new Error('Policy control escaped its loop');
   signal.throwIfAborted();
+  const completed = () => {
+    if (eventInfo)
+      notify('rsi/policy-completed', () =>
+        options.context.event.emit('rsi/policy-completed', eventInfo),
+      );
+  };
+  if (result.kind === 'unavailable') {
+    const schema = policy.outputSchema;
+    const fallback = validatedFallback(
+      typeof schema === 'object' ? schema.default : undefined,
+      schema,
+    );
+    completed();
+    if (fallback === undefined)
+      throw new PolicyOutputUnavailableError(result.reason);
+    return fallback;
+  }
   const output = structuredClone(result.output);
   validate(policy.outputSchema, output, 'policy.output');
-  if (eventInfo)
-    notify('rsi/policy-completed', () =>
-      options.context.event.emit('rsi/policy-completed', eventInfo),
-    );
+  completed();
   return output;
 }
 

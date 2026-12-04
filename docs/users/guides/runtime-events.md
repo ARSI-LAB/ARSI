@@ -38,7 +38,7 @@ Ordinary listeners receive `(event, ctx)`. The two built-in call admission hooks
 | ------------------------- | -------------------------------------------------------------------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `rsi/before-experiment`   | Before Application initialization or resumed execution.                          | `serial`   | `policyId: string`: ID of the Policy to execute.<br>`resumed: boolean`: Whether this run resumes an existing experiment.     |
 | `rsi/experiment-started`  | After the `running` record is saved, before the root Policy executes.            | `emit`     | `policyId: string`: ID of the Policy being executed.<br>`resumed: boolean`: Whether this run resumes an existing experiment. |
-| `rsi/experiment-finished` | After new business calls are closed and the terminal experiment record is saved. | `parallel` | `status: 'succeeded' \| 'failed' \| 'cancelled'`: Final experiment status: success, failure, or cancellation.                |
+| `rsi/experiment-finished` | After new business calls are closed and the terminal experiment record is saved. | `parallel` | `status` is `succeeded`, `degraded`, `failed`, or `cancelled`. A degraded experiment finished its independent work with a required final Agent result unavailable. |
 
 ### Plugin calls
 

@@ -52,6 +52,9 @@ export function validateCheckpointStep(path: string, raw: JsonValue): void {
     unknownKeys(result, ['kind', 'output'], 'checkpoint.result');
     if (result.output === undefined)
       throw new Error('checkpoint.result.output is required');
+  } else if (result.kind === 'unavailable') {
+    unknownKeys(result, ['kind', 'reason'], 'checkpoint.result');
+    string(result.reason, 'checkpoint.result.reason');
   } else if (result.kind === 'break' || result.kind === 'continue')
     unknownKeys(result, ['kind'], 'checkpoint.result');
   else throw new Error('checkpoint.result.kind is invalid');

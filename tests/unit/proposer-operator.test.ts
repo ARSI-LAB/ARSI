@@ -29,6 +29,7 @@ import {
   type OperatorProposerInput,
 } from '../../src/contracts/index.js';
 import { object, string } from '../../src/shared/json.js';
+import { AgentOutputError } from '../../src/contracts/runtime/errors.js';
 import { parseKernelExecution } from '../../src/plugins/shared/kernel-execution.js';
 import { loadOperatorTask } from '../../src/plugins/shared/operator-task.js';
 import { prepareOperatorCase } from '../../src/plugins/evaluator-operatorbench/kernel-input.js';
@@ -343,7 +344,7 @@ async function setup(
   recipe.budget = {
     operations: 256,
     evaluationRuns: 14,
-    modelCalls: 32,
+    modelCalls: options.invalidMetrics ? 64 : 32,
     elapsedWallMs: 2400000,
     cleanupReserveMs: 60000,
   };
@@ -1305,7 +1306,7 @@ test('invalid metric analysis rereads fact history through twelve rounds beyond 
         requests.filter(
           (request) => object(request.input).stage === 'diagnose-metrics',
         ).length,
-        12,
+        12 * 4,
       );
       for (const request of requests.filter(
         (r) => object(r.input).stage === 'diagnose-metrics',
@@ -1591,7 +1592,12 @@ test('asynchronous invalid generation retains error evidence and history for the
       );
       assert.deepEqual(
         requests.map((request) => object(request.input).stage),
-        ['diagnose', 'generate', 'summarize', 'generate'],
+        [
+          'diagnose',
+          ...Array<string>(4).fill('generate'),
+          'summarize',
+          ...Array<string>(4).fill('generate'),
+        ],
       );
       assert.match(
         JSON.stringify(object(requests.at(-1)!.input).history),
@@ -1693,6 +1699,12 @@ test('asynchronous invalid repair retains the failed source and repair error wit
 
 for (const [label, error] of [
   ['infrastructure', new Error('Fixture model transport failed')],
+  [
+    'unknown',
+    Object.assign(new AgentOutputError('Fixture model outcome unconfirmed'), {
+      status: 'unknown',
+    }),
+  ],
   ['abort', new DOMException('Fixture model request cancelled', 'AbortError')],
 ] as const) {
   test(`asynchronous generation ${label} failure remains fatal`, async (t) => {

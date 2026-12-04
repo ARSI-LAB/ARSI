@@ -93,7 +93,7 @@ export function Results({
       {details.data ? (
         !details.data.result ? (
           <p className="empty-state">
-            {['succeeded', 'failed', 'cancelled'].includes(status)
+            {['succeeded', 'degraded', 'failed', 'cancelled'].includes(status)
               ? 'No final result was recorded.'
               : 'No final result is recorded yet.'}{' '}
             Recorded evaluations are shown below.

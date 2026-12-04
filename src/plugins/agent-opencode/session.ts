@@ -1,5 +1,6 @@
 import { observeNative } from '../shared/native-agent/observe.js';
 import { parseAgentResult } from '../shared/native-agent/result.js';
+import { AgentOutputError } from '../../contracts/runtime/errors.js';
 import { openCodeObservations } from './observations.js';
 import type {
   AgentObservation,
@@ -138,9 +139,15 @@ export async function runSession(options: {
       env: options.env,
     },
   );
-  if (finalMessage === undefined || finalReason !== 'stop')
+  if (finalReason === 'length')
+    throw new AgentOutputError(
+      'OpenCode reached its output limit before completing its answer',
+    );
+  if (finalReason !== 'stop')
     throw new Error(
       'OpenCode returned no successfully completed final answer.',
     );
-  return parseAgentResult(messages.get(finalMessage) ?? '');
+  return parseAgentResult(
+    finalMessage ? (messages.get(finalMessage) ?? '') : '',
+  );
 }

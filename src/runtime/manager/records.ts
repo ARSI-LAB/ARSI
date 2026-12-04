@@ -1,6 +1,7 @@
 import type { FactStore, JsonObject } from '../../contracts/index.js';
+import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 
-export type ExperimentStatus = 'running' | 'succeeded' | 'failed' | 'cancelled';
+export type ExperimentStatus = 'running' | ExperimentFinishedEvent['status'];
 export interface ExperimentRecord extends JsonObject {
   status: ExperimentStatus;
 }
@@ -10,6 +11,7 @@ export function readExperimentRecord(value: JsonObject): ExperimentRecord {
   switch (status) {
     case 'running':
     case 'succeeded':
+    case 'degraded':
     case 'failed':
     case 'cancelled':
       return { ...value, status };

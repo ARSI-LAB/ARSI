@@ -29,8 +29,9 @@ for (const [name, create, events] of [
     [
       {
         type: 'result',
-        is_error: true,
-        subtype: 'error_max_structured_output_retries',
+        is_error: false,
+        subtype: 'success',
+        result: [],
       },
     ],
   ],
@@ -48,7 +49,7 @@ for (const [name, create, events] of [
     [{ type: 'step_finish', part: { messageID: 'm', reason: 'length' } }],
   ],
 ] as const) {
-  test(`${name} reports a confirmed unusable reply to managed format recovery`, async (t) => {
+  test(`${name} reports an unusable terminal reply`, async (t) => {
     const f = await (
       name === 'Claude Code' ? claudeAgentFixture : agentFixture
     )(async (_spec, consume) => {
@@ -85,7 +86,7 @@ for (const [name, create, events, pattern] of [
     'Claude Code',
     createAgentClaudeCode,
     [{ type: 'result', is_error: false, subtype: 'success' }],
-    /no structured output/,
+    /must contain text/,
   ],
   ['DSH', createAgentDsh, [], /no final result/],
   [
@@ -236,7 +237,6 @@ ${failure}
             [],
           ),
           message: 'Return an object.',
-          outputSchema: { type: 'object' },
         }),
       {
         plugins: [definition],

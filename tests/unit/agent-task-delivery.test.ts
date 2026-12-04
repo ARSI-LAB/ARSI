@@ -1,0 +1,426 @@
+import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, join } from 'node:path';
+import test, { type TestContext } from 'node:test';
+import {
+  parseFileTree,
+  RuntimeContext,
+  type AgentInput,
+  type JsonObject,
+  type Operation,
+} from '../../src/contracts/index.js';
+import { AgentSessionUnavailableError } from '../../src/contracts/runtime/errors.js';
+import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+import { deliverAgentTask } from '../../src/runtime/services/agent-execution/delivery.js';
+import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
+import { object, string } from '../../src/shared/json.js';
+
+const deliveryTool = {
+  name: 'submit_result',
+  description: 'Submit a verified result.',
+  inputSchema: {
+    type: 'object',
+    properties: { value: { type: 'string' } },
+    required: ['value'],
+    additionalProperties: false,
+  },
+};
+
+async function agentFixture(t: TestContext) {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-agent-delivery-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const context = new RuntimeContext().extend({
+    experimentId: 'agent-delivery',
+    callId: 'agent',
+    directory: join(root, 'agent'),
+    dataDirectory: join(root, 'data'),
+    signal: new AbortController().signal,
+    artifacts: new FileArtifacts(join(root, 'artifacts')),
+    facts: new FileFacts(join(root, 'facts')),
+  });
+  await mkdir(context.directory);
+  const directory = await prepareAgentProject(
+    context.extend({ directory: join(root, 'owner') }),
+    'Read the input and edit the candidate only when requested.',
+    { 'candidate/input.txt': 'original' },
+    [],
+    [],
+  );
+  return {
+    context,
+    directory,
+    execute: (
+      operation: Operation,
+      request: AgentInput,
+      scope: RuntimeContext = context,
+    ) => deliverAgentTask(operation, request, scope),
+  };
+}
+
+test('Runtime validates tool deliveries and restores verified changes after a dead session', async (t) => {
+  const fixture = await agentFixture(t);
+  const request: AgentInput = {
+    cwd: fixture.directory,
+    message: 'Edit the project and submit two results.',
+    capture: ['candidate'],
+    tools: [deliveryTool],
+  };
+  const scope = fixture.context.extend({
+    agentDelivery: {
+      validateTool(_name: string, input: { value?: unknown }) {
+        if (input.value === 'invalid') throw new Error('Value rejected');
+      },
+      missingDelivery: (accepted: unknown[]) =>
+        accepted.length < 2 ? 'Submit the remaining result.' : undefined,
+    },
+  });
+  const rounds: { cwd: string; sessionId: unknown }[] = [];
+  const operation: Operation = {
+    async execute(input, context): Promise<JsonObject> {
+      const task = object(input);
+      const cwd = string(task.cwd);
+      const candidate = join(cwd, 'candidate', 'input.txt');
+      rounds.push({ cwd, sessionId: task.sessionId });
+      if (rounds.length === 1) {
+        assert.equal(task.message, request.message);
+        assert.notEqual(cwd, fixture.directory);
+        await assert.rejects(
+          context.callAgentTool!('invented', {}),
+          /invented/,
+        );
+        await assert.rejects(
+          context.callAgentTool!('submit_result', {}),
+          /value/,
+        );
+        await assert.rejects(
+          context.callAgentTool!('submit_result', { value: 'invalid' }),
+          /Value rejected/,
+        );
+        await context.callAgentTool!('submit_result', { value: 'first' });
+        await writeFile(candidate, 'verified');
+        return { text: 'First result submitted.', sessionId: 'native-session' };
+      }
+      if (rounds.length === 2) {
+        assert.equal(cwd, rounds[0]!.cwd);
+        assert.equal(task.sessionId, 'native-session');
+        assert.match(string(task.message), /Submit the remaining result/);
+        await writeFile(candidate, 'unconfirmed');
+        throw new AgentSessionUnavailableError('Native session expired');
+      }
+      assert.notEqual(cwd, rounds[0]!.cwd);
+      assert.equal(task.sessionId, undefined);
+      assert.match(string(task.message), /first/);
+      assert.equal(await readFile(candidate, 'utf8'), 'verified');
+      await writeFile(join(cwd, 'private-draft.txt'), 'not a delivered file');
+      await context.callAgentTool!('submit_result', { value: 'second' });
+      return { text: 'Done.', toolCalls: [{ name: 'forged', input: {} }] };
+    },
+    async dispose() {},
+  };
+
+  const result = object(await fixture.execute(operation, request, scope));
+  assert.equal(rounds.length, 3);
+  assert.equal(result.text, 'Done.');
+  assert.deepEqual(result.toolCalls, [
+    { name: 'submit_result', input: { value: 'first' } },
+    { name: 'submit_result', input: { value: 'second' } },
+  ]);
+  assert.equal(
+    await readFile(join(fixture.directory, 'candidate', 'input.txt'), 'utf8'),
+    'original',
+  );
+  const manifest = object(
+    await fixture.context.artifacts.readJson(string(result.snapshotRef)),
+  );
+  assert.ok(Array.isArray(manifest.items));
+  const item = object(manifest.items[0]);
+  const tree = parseFileTree(
+    await fixture.context.artifacts.readJson(string(item.artifactRef)),
+  );
+  assert.deepEqual(
+    tree.files.map(({ path, base64 }) => [
+      path,
+      Buffer.from(base64, 'base64').toString(),
+    ]),
+    [['input.txt', 'verified']],
+  );
+  assert.deepEqual(await fixture.execute(operation, request, scope), result);
+  assert.equal(rounds.length, 3);
+});
+
+test('Runtime stops after three supplements when prose supplies no accepted delivery', async (t) => {
+  const fixture = await agentFixture(t);
+  const request: AgentInput = {
+    cwd: fixture.directory,
+    message: 'Submit the result.',
+    tools: [deliveryTool],
+  };
+  const scope = fixture.context.extend({
+    agentDelivery: {
+      missingDelivery: () => 'A submitted result is required.',
+    },
+  });
+  let rounds = 0;
+  const operation: Operation = {
+    async execute() {
+      rounds++;
+      return { text: '{"value":"this is only prose"}' };
+    },
+    async dispose() {},
+  };
+  await assert.rejects(
+    fixture.execute(operation, request, scope),
+    /A submitted result is required/,
+  );
+  assert.equal(rounds, 4);
+  await assert.rejects(fixture.execute(operation, request, scope));
+  assert.equal(rounds, 4);
+});
+
+test('Runtime never restarts a round with unconfirmed cleanup', async (t) => {
+  const fixture = await agentFixture(t);
+  const request: AgentInput = {
+    cwd: fixture.directory,
+    message: 'Submit two results.',
+    tools: [deliveryTool],
+  };
+  const scope = fixture.context.extend({
+    agentDelivery: {
+      missingDelivery: () => 'Submit the remaining result.',
+    },
+  });
+  let rounds = 0;
+  let unconfirmedDirectory = '';
+  const operation: Operation = {
+    async execute(input, context) {
+      rounds++;
+      if (rounds === 1) {
+        await context.callAgentTool!('submit_result', { value: 'verified' });
+        return { text: 'One result verified.' };
+      }
+      unconfirmedDirectory = string(object(input).cwd);
+      await writeFile(join(unconfirmedDirectory, 'still-running'), 'pending');
+      throw Object.assign(new Error('Work did not settle'), {
+        status: 'unknown',
+      });
+    },
+    async dispose() {},
+  };
+  await assert.rejects(
+    fixture.execute(operation, request, scope),
+    /Work did not settle/,
+  );
+  await assert.rejects(fixture.execute(operation, request, scope), {
+    status: 'unknown',
+  });
+  assert.equal(rounds, 2);
+  const active = await fixture.context.facts.read('agent-delivery', 'agent');
+  assert.equal(active.phase, 'running');
+  assert.deepEqual(object(active.checkpoint).accepted, [
+    { name: 'submit_result', input: { value: 'verified' } },
+  ]);
+  assert.equal(active.workspace, basename(unconfirmedDirectory));
+  assert.equal(
+    await readFile(join(unconfirmedDirectory, 'still-running'), 'utf8'),
+    'pending',
+  );
+});
+
+for (const mode of ['failure', 'cancellation'] as const) {
+  test(`Runtime replays a sealed delivery after snapshot publication ${mode}`, async (t) => {
+    const fixture = await agentFixture(t);
+    const request: AgentInput = {
+      cwd: fixture.directory,
+      message: 'Edit and submit.',
+      capture: ['candidate'],
+      tools: [deliveryTool],
+    };
+    let runs = 0;
+    const operation: Operation = {
+      async execute(input, context) {
+        runs++;
+        await writeFile(
+          join(string(object(input).cwd), 'candidate/output.txt'),
+          'ready',
+        );
+        await context.callAgentTool!('submit_result', { value: 'ready' });
+        return { text: 'Finished.' };
+      },
+      async dispose() {},
+    };
+    const { artifacts, facts } = fixture.context;
+    const putJson = artifacts.putJson.bind(artifacts);
+    const controller = new AbortController();
+    const failure = new Error('Snapshot publication interrupted');
+    let interrupt = true;
+    artifacts.putJson = async (value) => {
+      if (interrupt && object(value).kind === 'agent-edit-snapshot') {
+        interrupt = false;
+        if (mode === 'failure') throw failure;
+        controller.abort(failure);
+      }
+      return putJson(value);
+    };
+    await assert.rejects(
+      fixture.execute(
+        operation,
+        request,
+        fixture.context.extend({ signal: controller.signal }),
+      ),
+      failure,
+    );
+    assert.equal((await facts.read('agent-delivery', 'agent')).phase, 'sealed');
+    const result = await fixture.execute(operation, request);
+    assert.equal(runs, 1);
+    assert.equal(result.text, 'Finished.');
+    assert.deepEqual(result.toolCalls, [
+      { name: 'submit_result', input: { value: 'ready' } },
+    ]);
+    const manifest = object(
+      await artifacts.readJson(string(result.snapshotRef)),
+    );
+    assert.deepEqual(manifest.paths, ['candidate']);
+  });
+}
+
+test('Runtime resumes a settled checkpoint after interruption before a supplement', async (t) => {
+  const fixture = await agentFixture(t);
+  const request: AgentInput = {
+    cwd: fixture.directory,
+    message: 'Edit and submit.',
+    capture: ['candidate'],
+    tools: [deliveryTool],
+  };
+  const scope = fixture.context.extend({
+    agentDelivery: {
+      missingDelivery: (calls: unknown[]) =>
+        calls.length < 2 ? 'Submit the second result.' : undefined,
+    },
+  });
+  let runs = 0;
+  let originalDirectory: string | undefined;
+  let originalSessionDirectory: string | undefined;
+  const operation: Operation = {
+    async execute(input, context): Promise<JsonObject> {
+      runs++;
+      const task = object(input);
+      const cwd = string(task.cwd);
+      const candidate = join(cwd, 'candidate/input.txt');
+      if (runs === 1) {
+        originalDirectory = cwd;
+        originalSessionDirectory = context.agentSessionDirectory;
+        assert(originalSessionDirectory);
+        await writeFile(
+          join(originalSessionDirectory, 'native-token'),
+          'historical-session',
+        );
+        await writeFile(candidate, 'verified');
+        await context.callAgentTool!('submit_result', { value: 'first' });
+        return { text: 'First result.', sessionId: 'historical-session' };
+      }
+      assert.equal(context.agentSessionDirectory, originalSessionDirectory);
+      assert.equal(await readFile(candidate, 'utf8'), 'verified');
+      if (runs === 2) {
+        assert.equal(task.sessionId, 'historical-session');
+        assert.equal(cwd, originalDirectory);
+        assert.equal(
+          await readFile(
+            join(originalSessionDirectory!, 'native-token'),
+            'utf8',
+          ),
+          'historical-session',
+        );
+        await writeFile(candidate, 'unconfirmed');
+        throw new AgentSessionUnavailableError('Native session expired');
+      }
+      assert.equal(task.sessionId, undefined);
+      assert.notEqual(cwd, originalDirectory);
+      assert.match(
+        string(task.message),
+        /supplement 1 of 3.*Submit the second result/,
+      );
+      await context.callAgentTool!('submit_result', { value: 'second' });
+      return { text: 'Done.' };
+    },
+    async dispose() {},
+  };
+  const { facts } = fixture.context;
+  const write = facts.write.bind(facts);
+  let interrupt = true;
+  facts.write = async (kind, id, value) => {
+    if (
+      interrupt &&
+      kind === 'agent-delivery' &&
+      value.phase === 'running' &&
+      value.round === 1
+    ) {
+      interrupt = false;
+      throw new Error('Interrupted before the supplement was launched');
+    }
+    return write(kind, id, value);
+  };
+  await assert.rejects(
+    fixture.execute(operation, request, scope),
+    /Interrupted before the supplement/,
+  );
+  assert.equal(runs, 1);
+  assert.equal((await facts.read('agent-delivery', 'agent')).phase, 'settled');
+  const resumedScope = scope.extend({
+    directory: join(scope.directory, 'resume'),
+  });
+  const result = await fixture.execute(operation, request, resumedScope);
+  assert.equal(runs, 3);
+  assert.deepEqual(result.toolCalls, [
+    { name: 'submit_result', input: { value: 'first' } },
+    { name: 'submit_result', input: { value: 'second' } },
+  ]);
+});
+
+test('a confirmed snapshot failure permits a clean resume', async (t) => {
+  const fixture = await agentFixture(t);
+  const request: AgentInput = {
+    cwd: fixture.directory,
+    message: 'Edit.',
+    capture: ['candidate'],
+    tools: [deliveryTool],
+  };
+  let runs = 0;
+  const operation: Operation = {
+    async execute(input, context) {
+      runs++;
+      const candidate = join(string(object(input).cwd), 'candidate/input.txt');
+      assert.equal(await readFile(candidate, 'utf8'), 'original');
+      await writeFile(candidate, 'after');
+      await context.callAgentTool!('submit_result', {
+        value: `attempt-${runs}`,
+      });
+      return { text: 'Edited.' };
+    },
+    async dispose() {},
+  };
+  const { artifacts, facts } = fixture.context;
+  const capture = artifacts.capture.bind(artifacts);
+  let interrupt = true;
+  artifacts.capture = async (directory) => {
+    if (interrupt) {
+      interrupt = false;
+      throw new Error('Could not persist captured files');
+    }
+    return capture(directory);
+  };
+  await assert.rejects(
+    fixture.execute(operation, request),
+    /Could not persist/,
+  );
+  const failed = await facts.read('agent-delivery', 'agent');
+  assert.equal(failed.phase, 'settled');
+  assert.equal(failed.checkpoint, null);
+  assert.equal(failed.result, undefined);
+  const result = await fixture.execute(operation, request);
+  assert.equal(typeof result.snapshotRef, 'string');
+  assert.deepEqual(result.toolCalls, [
+    { name: 'submit_result', input: { value: 'attempt-2' } },
+  ]);
+  assert.equal(runs, 2);
+});

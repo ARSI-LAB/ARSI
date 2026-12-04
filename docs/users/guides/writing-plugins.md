@@ -335,11 +335,12 @@ const cwd = await prepareAgentProject(
 const result = await context.invokeAgent('agent', {
   cwd,
   message: 'Inspect the target',
-  outputSchema: { type: 'object' },
 });
 ```
 
-The Manager applies format recovery to `invokeAgent`, `invoke` on an Agent binding, and direct Policy invocations. For a role that can proceed with no findings, pass `{ fallbackOutput: { findings: [] } }` as the third argument to `invokeAgent` and declare that shape in the requested schema. You can also declare an object in `outputSchema.default`. Both the original schema and the schema admitted for the final attempt can supply missing defaults. Both must accept the resulting fallback. If no fallback fits, the caller receives `AgentOutputRetriesExhaustedError` and can retain an existing result. An enclosing business operation can supply its own contract output default.
+The Agent’s final reply is available in `result.text`. For file delivery, declare the authorized relative directories in `capture`. After success, read the immutable manifest at `result.snapshotRef`. Its items follow the declared directory order. Use `requestFileEdit` to prepare candidate copies and read their snapshots.
+
+For a business action, declare its name, description and argument schema in `tools`. The third argument to `invokeAgent` accepts `validateTool(name, input, accepted)` to reject invalid or duplicate submissions and `missingDelivery(accepted, text)` to report any outstanding requirement. Keep both checks free of business side effects. After success, the plugin reads the confirmed actions from `result.toolCalls` and publishes its result.
 
 ### Calls and resource cleanup
 

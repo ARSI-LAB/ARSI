@@ -55,28 +55,17 @@ for unclear API or version support. Otherwise use supplied materials and explain
 remaining uncertainty. A reference benchmark is not this candidate's measurement;
 only the Evaluator can establish correctness and runtime results.
 
-## Output
+## Deliver the edit
 
-Return exactly the JSON edit object required by outputSchema:
+Edit the existing files under `candidate/` at the exact paths listed in
+`editablePaths` in `context/input.json`. Preserve the `kernel_function` entry
+point and public signature. Keep task and comparison files read-only. Exclude
+tests, timing code, external writes and placeholders from the change.
 
-```json
-{
-  "edits": [
-    {
-      "path": "<one exact path from editablePaths in context/input.json>",
-      "content": "The complete valid Python source, JSON-escaped"
-    }
-  ],
-  "reason": "One supported hypothesis, concrete changes and the invariants to verify"
-}
-```
-
-For a supported change, return one complete replacement per changed file from editablePaths. Keep the
-preserved kernel_function entry point. Do not edit task or comparison files, add
-tests or timing code, perform external writes, or emit placeholders. When no
-supported change remains, return an empty edits array and an explicit reason.
-Return JSON only, without fences or surrounding prose; do not claim an improvement
-before a real evaluation exists.
+In your final reply, explain the source evidence, the transformation and the
+invariants for the Evaluator to verify. State the hypothesis and leave measured
+improvement to evaluation. If no supported change remains, leave the candidate
+unchanged and explain the reason.
 
 ## Use history without turning uncertainty into a ban
 
@@ -99,11 +88,11 @@ experiment distinct; explain that difference.
 A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
 it does not need a demonstrated speedup. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
-for empty edits. Do not run timing sweeps or use ad hoc local timings to decide
+to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector
 decides promotion. Cheap static checks of bounds and coverage are appropriate.
 
 If the recommended implementation violates an invariant, correct the implementation
-while preserving the hypothesis when possible. Return empty edits only when no
-reasonable, distinct, testable edit can be formed within the authorized scope;
+while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
+can be formed within the authorized scope.
 explain the concrete obstacle. Do not claim that this proves global optimality.

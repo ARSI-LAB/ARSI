@@ -5,6 +5,7 @@ import assert from 'node:assert/strict';
 import { createAgentDsh } from '../../src/plugins/agent-dsh/service.js';
 import {
   agentFixture,
+  capturedFile,
   mockAgentEnvironment,
 } from '../fixtures/agent-execution.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
@@ -19,10 +20,6 @@ test('DSH consumes committed text, thinking, tools, truncation and its native fi
     const instructions = await readFile(
       join(executionProject, 'AGENTS.md'),
       'utf8',
-    );
-    assert.deepEqual(
-      JSON.parse(instructions.split('\n\n')[2]!),
-      f.request.outputSchema,
     );
     assert(
       instructions.includes(
@@ -81,7 +78,7 @@ test('DSH consumes committed text, thinking, tools, truncation and its native fi
     },
     f.context,
   );
-  assert.deepEqual(await f.execute(agent), { answer: 'ok' });
+  assert.deepEqual(await f.execute(agent), { text: '{"answer":"ok"}' });
   assert.notEqual(executionProject, f.directory);
   assert.equal(
     await readFile(join(f.directory, 'AGENTS.md'), 'utf8'),
@@ -91,7 +88,6 @@ test('DSH consumes committed text, thinking, tools, truncation and its native fi
   assert.deepEqual(records.submitted?.event, {
     type: 'task.submitted',
     text: f.request.message,
-    outputSchema: f.request.outputSchema,
   });
   assert.deepEqual(records.items.at(-1)?.event, {
     type: 'run.finished',
@@ -107,35 +103,57 @@ test('DSH consumes committed text, thinking, tools, truncation and its native fi
   assert.equal(final.text, '{"answer":"ok"}');
 });
 
-test('DSH reuses the prepared execution cwd for another message in the same session', async (t) => {
-  const projects: string[] = [];
-  const f = await agentFixture(async (_spec, consume, context) => {
+test('DSH returns free text and captures edits from the task workspace', async (t) => {
+  let final = '  Updated the candidate.\n';
+  const f = await agentFixture(async (spec, consume, context) => {
     assert(context.agentProject);
-    projects.push(context.agentProject);
-    await consume('{"type":"session","sessionId":"s1"}', () => {});
-    await consume(
-      JSON.stringify({
+    assert.notEqual(context.agentProject, f.directory);
+    assert.equal(spec.input, f.request.message);
+    assert.equal(
+      await readFile(join(f.directory, 'AGENTS.md'), 'utf8'),
+      'Read context and edit candidate only when authorized.\n',
+    );
+    await writeFile(
+      join(context.agentProject!, 'candidate/input.txt'),
+      'edited',
+    );
+    for (const event of [
+      { type: 'session', sessionId: 's1' },
+      {
         type: 'final',
         sessionId: 's1',
         reason: { kind: 'completed' },
-        text: '{"answer":"ok"}',
-      }),
-      () => {},
-    );
+        text: final,
+      },
+    ])
+      await consume(JSON.stringify(event), () => {});
   });
   t.after(() => f.close());
   const agent = await createAgentDsh(
-    { executable: process.execPath, options: ['--session-id', 's1'] },
+    { executable: process.execPath },
     f.context,
   );
-  await f.execute(agent);
-  await f.execute(agent, { ...f.request, message: 'Continue the task.' });
-  assert.equal(projects.length, 2);
-  assert.equal(projects[0], projects[1]);
-  await writeFile(join(projects[0]!, 'candidate/input.txt'), 'changed');
-  await assert.rejects(
-    f.execute(agent, { ...f.request, message: 'Continue again.' }),
-    /Native Agent project changed/,
+  const input = {
+    cwd: f.directory,
+    message: f.request.message,
+    capture: ['candidate'],
+  };
+  const result = await f.execute(agent, input);
+  assert.equal(result.text, final);
+  assert.equal(await capturedFile(f.context, result, 'input.txt'), 'edited');
+  assert.equal(
+    await readFile(join(f.directory, 'candidate/input.txt'), 'utf8'),
+    'original',
   );
-  assert.equal(projects.length, 2);
+  final = '';
+  assert.equal(
+    (await f.execute(agent, input, f.context.extend({ callId: 'second' })))
+      .text,
+    '',
+  );
+  const records = await readAgentRecords(f.context.directory, 0, 100, true);
+  assert.deepEqual(records.submitted?.event, {
+    type: 'task.submitted',
+    text: input.message,
+  });
 });

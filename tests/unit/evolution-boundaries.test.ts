@@ -10,20 +10,19 @@ import {
   type JsonObject,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
-import { object, string } from '../../src/shared/json.js';
+import { object } from '../../src/shared/json.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
-import { parseAgentResult } from '../../src/plugins/shared/native-agent/result.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
-test('exhausted Memory and Reflection edits preserve their active resources and the following Policy step runs', async (t) => {
+test('unchanged Memory and Reflection workspaces preserve their active resources and the following Policy step runs', async (t) => {
   const agent: OperationDefinition = {
     id: 'agent.invalid-learning',
     contract: agentContract,
     configSchema: {},
     create: async () => ({
       async execute() {
-        return parseAgentResult('I have no structured edit.');
+        return { text: 'No edits needed.' };
       },
       async dispose() {},
     }),
@@ -95,8 +94,7 @@ test('exhausted Memory and Reflection edits preserve their active resources and 
   const runs = await f.manager.facts.list('evolution-runs');
   assert.deepEqual(runs.map((r) => r.kind).sort(), ['memory', 'reflection']);
   for (const r of runs) {
-    assert.equal(r.status, 'rejected');
-    assert.match(string(r.reason), /3 format retries/);
+    assert.equal(r.status, 'no-change');
   }
   const calls = await f.manager.facts.list('calls');
   for (const binding of ['_memory', '_reflection']) {
@@ -106,7 +104,7 @@ test('exhausted Memory and Reflection edits preserve their active resources and 
     );
     assert.deepEqual(
       attempts.map((c) => c.status),
-      Array<string>(4).fill('failed'),
+      ['succeeded'],
     );
   }
   assert.ok(object(snapshots[0]?.memory).ref);

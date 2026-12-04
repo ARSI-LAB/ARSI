@@ -4,6 +4,7 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
+import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { memoryContract } from '../../contracts/plugin-types/memory.js';
 import { digest, object, string } from '../../shared/json.js';
 import type { Policy } from '../policy/policy.js';
@@ -11,7 +12,6 @@ import type { Policy } from '../policy/policy.js';
 export function agentReplayKey(
   binding: string,
   parentCallId: string,
-  path: string,
   input: JsonObject,
   projectArtifactRef: string,
 ): string {
@@ -20,13 +20,12 @@ export function agentReplayKey(
     digest({
       binding,
       parentCallId,
-      path,
       input: { ...input, cwd: projectArtifactRef },
     })
   );
 }
 
-/** A Policy path routes retries into one receipt. Reuse only the admitted Agent request. */
+/** A stable call path routes retries into one receipt. Reuse only the admitted Agent request. */
 export function matchesAgentAttempt(
   receipt: JsonObject,
   bindingId: string,
@@ -45,40 +44,6 @@ export function matchesAgentAttempt(
     digest({ ...saved, cwd: receipt.agentProjectArtifactRef ?? saved.cwd }) ===
       digest({ ...input, cwd: projectRef ?? input.cwd })
   );
-}
-
-type AgentReplayLookup = (
-  binding: string,
-  parent: string,
-  path: string,
-  input: JsonObject,
-  project: string,
-  firstAttempt: boolean,
-) => JsonObject | undefined;
-
-export function createAgentReplayLookup(
-  receipts?: ReadonlyMap<string, JsonObject>,
-): AgentReplayLookup {
-  const usedLegacy = new Set<string>();
-  return (binding, parent, path, input, project, firstAttempt) => {
-    if (!receipts) return undefined;
-    const lookup = (at: string) =>
-      receipts.get(agentReplayKey(binding, parent, at, input, project));
-    let receipt = lookup(path);
-    if (!receipt && firstAttempt) {
-      // Before format-retry paths existed, a confirmed first response was saved under its parent.
-      const legacy = lookup(parent);
-      if (
-        legacy?.status === 'succeeded' &&
-        legacy.agentOutputRecovery === undefined &&
-        !usedLegacy.has(string(legacy.callId))
-      )
-        receipt = legacy;
-    }
-    if (receipt && receipt.agentOutputRecovery === undefined)
-      usedLegacy.add(string(receipt.callId));
-    return receipt;
-  };
 }
 
 function stepShape(value: JsonValue, requirements: JsonObject): JsonValue {
@@ -112,41 +77,31 @@ export function assertRetryShape(locked: JsonObject, policy: Policy): void {
     );
 }
 
-/** Index Policy invocations that may have committed before their checkpoint. */
+/** Index Policy and Agent invocations by their stable logical paths. */
 export async function readRetryCalls(
   facts: FactStore,
   id: string,
 ): Promise<ReadonlyMap<string, JsonObject>> {
-  const steps = new Map<string, JsonObject>();
+  const receipts = new Map<string, JsonObject>();
   const calls = facts.scan ? facts.scan('calls') : await facts.list('calls');
   for await (const call of calls) {
-    if (call.experimentId !== id) continue;
-    if (typeof call.agentProjectArtifactRef === 'string') {
-      const key = agentReplayKey(
-        string(call.bindingId),
-        string(call.parentCallId),
-        string(call.path),
-        object(call.input),
-        call.agentProjectArtifactRef,
+    const { path } = call;
+    if (call.experimentId !== id || typeof path !== 'string') continue;
+    const nestedAgent =
+      call.contractId === agentContract.id && path.startsWith('agent/');
+    const policy =
+      call.parentCallId === 'root' &&
+      (path.startsWith('steps/') ||
+        path.startsWith('evolution/') ||
+        path === 'initialize');
+    if (!nestedAgent && !policy) continue;
+    if (receipts.has(path))
+      throw new Error(
+        `Multiple call receipts for ${nestedAgent ? 'Agent' : 'Policy'} path ${path}`,
       );
-      const previous = steps.get(key);
-      if (previous?.status !== 'succeeded') steps.set(key, call);
-    }
-    if (
-      call.parentCallId !== 'root' ||
-      typeof call.path !== 'string' ||
-      !(
-        call.path.startsWith('steps/') ||
-        call.path.startsWith('evolution/') ||
-        call.path === 'initialize'
-      )
-    )
-      continue;
-    if (steps.has(call.path))
-      throw new Error(`Multiple call receipts for Policy path ${call.path}`);
-    steps.set(call.path, call);
+    receipts.set(path, call);
   }
-  return steps;
+  return receipts;
 }
 
 export function checkpointedCalls(

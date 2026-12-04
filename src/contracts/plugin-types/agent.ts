@@ -1,15 +1,45 @@
 import type { JsonObject } from '../json.js';
 import { defineContract } from '../contract.js';
 
+export type AgentTool = {
+  name: string;
+  description: string;
+  inputSchema: JsonObject;
+};
+
+export type AgentToolCall = {
+  name: string;
+  input: JsonObject;
+};
+
+/** Business checks run inside one Agent call. They may reject input but must not publish effects. */
+export interface AgentDeliveryOptions {
+  validateTool?(
+    name: string,
+    input: JsonObject,
+    accepted: AgentToolCall[],
+  ): void | Promise<void>;
+  missingDelivery?(accepted: AgentToolCall[], text: string): string | undefined;
+}
+
 export type AgentInput = {
   /** Complete user task text, forwarded verbatim by the backend. */
   message: string;
   cwd: string;
   role?: string;
-  outputSchema: JsonObject;
+  tools?: AgentTool[];
+  /** Supplied to the backend only by Runtime when continuing a confirmed round. */
+  sessionId?: string;
+  /** Ordered relative workspace directories to capture after a successful free-text call. */
+  capture?: string[];
 };
 
-export type AgentOutput = JsonObject;
+export type AgentOutput = JsonObject & {
+  text: string;
+  snapshotRef?: string;
+  sessionId?: string;
+  toolCalls?: AgentToolCall[];
+};
 
 export const agentContract = defineContract({
   id: 'contract.agent',
@@ -19,10 +49,53 @@ export const agentContract = defineContract({
       cwd: { type: 'string', minLength: 1 },
       role: { type: 'string', pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' },
       message: { type: 'string', minLength: 1, pattern: '\\S' },
-      outputSchema: { type: 'object' },
+      tools: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['name', 'description', 'inputSchema'],
+          properties: {
+            name: { type: 'string', pattern: '^[a-zA-Z_][a-zA-Z0-9_-]{0,63}$' },
+            description: { type: 'string', minLength: 1 },
+            inputSchema: {
+              type: 'object',
+              properties: { type: { const: 'object' } },
+              required: ['type'],
+            },
+          },
+        },
+      },
+      capture: {
+        type: 'array',
+        minItems: 1,
+        uniqueItems: true,
+        items: {
+          type: 'string',
+          pattern: '^[a-zA-Z0-9_-]+(?:/[a-zA-Z0-9_-]+)*$',
+        },
+      },
     },
-    required: ['message', 'cwd', 'outputSchema'],
+    required: ['message', 'cwd'],
     type: 'object',
   },
-  output_schema: { type: 'object' },
+  output_schema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['text'],
+    properties: {
+      text: { type: 'string' },
+      snapshotRef: { type: 'string' },
+      sessionId: { type: 'string' },
+      toolCalls: {
+        type: 'array',
+        items: {
+          type: 'object',
+          required: ['name', 'input'],
+          additionalProperties: false,
+          properties: { name: { type: 'string' }, input: { type: 'object' } },
+        },
+      },
+    },
+  },
 });

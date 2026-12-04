@@ -1,7 +1,6 @@
 import type {
   AgentObservation,
   AgentProcessLauncher,
-  JsonObject,
 } from '../../../contracts/index.js';
 import { nativeAgentCommand } from './executable.js';
 
@@ -13,7 +12,6 @@ export async function runNativeJsonProcess(
   launch: AgentProcessLauncher,
   options: {
     record: (event: AgentObservation) => void;
-    outputSchema: JsonObject;
     taskMessage?: string;
     env?: NodeJS.ProcessEnv;
   },
@@ -24,7 +22,6 @@ export async function runNativeJsonProcess(
     event: {
       type: 'task.submitted',
       text: options.taskMessage ?? input,
-      outputSchema: options.outputSchema,
     },
   });
   await launch(

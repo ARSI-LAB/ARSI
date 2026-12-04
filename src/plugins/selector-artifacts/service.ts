@@ -1,17 +1,12 @@
 import type { AgentEditingConfig } from './schema.js';
 import type {
-  AgentInput,
-  AgentOutput,
   ArtifactSelectorInput,
   ArtifactSelectorOutput,
   OperationDefinition,
 } from '../../contracts/index.js';
+import { recordSchema } from '../../contracts/models/measurement.js';
 import { digest } from '../../shared/json.js';
-import { AgentOutputRetriesExhaustedError } from '../../contracts/runtime/errors.js';
-import {
-  loadAgentPrompt,
-  operationSchema,
-} from '../shared/agent-editing/index.js';
+import { loadAgentPrompt } from '../shared/agent-editing/index.js';
 import { prepareAgentProject } from '../shared/agent-editing/project.js';
 import { agentEditorDoctorRules } from '../shared/agent-editing/doctor.js';
 import { renderTaskMessage } from '../shared/agent-editing/task-message.js';
@@ -61,47 +56,55 @@ export const createArtifactSelector: OperationDefinition<
       const prompt = await loadAgentPrompt(config);
       const cwd = await prepareAgentProject(
         context,
-        `${prompt}\n\nRead ${candidatesPath} for the anonymized candidate views. Each entry has a numeric label and its delivery evidence.`,
+        `${prompt}\n\nRead ${candidatesPath} for the anonymized candidate views. Each entry has a numeric label and its delivery evidence. Call select once with the winning label and explain your decision in the final reply.`,
         { [candidatesPath]: JSON.stringify(views, null, 2) },
         config.skills ?? [],
         [],
       );
-      const request: AgentInput = {
-        message,
-        cwd,
-        outputSchema: operationSchema(
-          {
-            selectedIndex: {
-              type: 'integer',
-              minimum: 0,
-              maximum: candidates.length - 1,
+      const result = await context.invokeAgent(
+        config.agentRef ?? 'agent.default',
+        {
+          message,
+          cwd,
+          tools: [
+            {
+              name: 'select',
+              description:
+                'Choose one of the displayed anonymous candidate labels.',
+              inputSchema: recordSchema({
+                label: {
+                  type: 'integer',
+                  minimum: 0,
+                  maximum: candidates.length - 1,
+                },
+              }),
             },
-            reason: { type: 'string' },
+          ],
+        },
+        {
+          validateTool(name, input, accepted) {
+            if (name !== 'select') return;
+            if (
+              !Number.isSafeInteger(input.label) ||
+              !candidates[Number(input.label)]
+            )
+              throw new Error('Select a displayed anonymous candidate label');
+            if (accepted.some((call) => call.name === 'select'))
+              throw new Error('A label has already been selected');
           },
-          ['selectedIndex', 'reason'],
-        ),
-      };
-      let result: AgentOutput;
-      let fallback = false;
-      try {
-        result = await context.invokeAgent(
-          config.agentRef ?? 'agent.default',
-          request,
-        );
-      } catch (error) {
-        if (!(error instanceof AgentOutputRetriesExhaustedError)) throw error;
-        context.signal.throwIfAborted();
-        context.scope?.signal.throwIfAborted();
-        fallback = true;
-        result = {
-          selectedIndex: candidates.findIndex(
-            (candidate) => candidate.originalIndex === 0,
-          ),
-          reason: `Retained the first supplied candidate because the Agent comparison was unavailable. ${error.message}`,
-        };
-      }
-      const selected = candidates[Number(result.selectedIndex)];
-      if (!selected) throw new Error('Invalid selected index');
+          missingDelivery: (accepted) =>
+            accepted.some((call) => call.name === 'select')
+              ? undefined
+              : 'Call select with one displayed label.',
+        },
+      );
+      const selectedIndex = result.toolCalls?.find(
+        (call) => call.name === 'select',
+      )?.input.label;
+      const selected =
+        typeof selectedIndex === 'number' && candidates[selectedIndex];
+      if (!selected)
+        throw new Error('Missing valid anonymous candidate selection');
       const decisionRef = await services.artifacts.putJson({
         kind: 'artifact-decision',
         candidates: candidates.map((candidate) => ({
@@ -109,9 +112,8 @@ export const createArtifactSelector: OperationDefinition<
           measurementRef: candidate.measurementRef,
           originalIndex: candidate.originalIndex,
         })),
-        selectedIndex: result.selectedIndex,
-        reason: result.reason,
-        ...(fallback ? { selectionMethod: 'first-candidate-fallback' } : {}),
+        selectedIndex,
+        reason: result.text,
       });
       return {
         candidateRef: selected.candidateRef,

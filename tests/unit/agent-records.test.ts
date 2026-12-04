@@ -83,11 +83,11 @@ test('an Agent without trace adaptation succeeds when the recording directory ca
     await f.execute({
       async execute(_input, context) {
         assert.equal(context.signal.aborted, false);
-        return { answer: 'accepted' };
+        return { text: 'accepted' };
       },
       async dispose() {},
     }),
-    { answer: 'accepted' },
+    { text: 'accepted' },
   );
 });
 
@@ -118,11 +118,11 @@ test('an append failure disables recording without cancelling execution or chang
           event: { type: 'run.finished', status: 'completed' },
         });
         assert.equal(context.signal.aborted, false);
-        return { answer: 'accepted' };
+        return { text: 'accepted' };
       },
       async dispose() {},
     }),
-    { answer: 'accepted' },
+    { text: 'accepted' },
   );
   const records = await readAgentRecords(f.context.directory, 0, 100, true);
   assert.equal(records.items.length, 1);
@@ -144,11 +144,11 @@ test('a close failure cannot replace a successful result', async (t) => {
   assert.deepEqual(
     await f.execute({
       async execute() {
-        return { answer: 'accepted' };
+        return { text: 'accepted' };
       },
       async dispose() {},
     }),
-    { answer: 'accepted' },
+    { text: 'accepted' },
   );
 });
 
@@ -191,16 +191,16 @@ for (const outcome of ['invalid output', 'cancelled'] as const) {
           async execute(): Promise<JsonObject> {
             if (outcome === 'cancelled')
               controller.abort(new Error('User cancelled'));
-            return outcome === 'invalid output'
-              ? {}
-              : { answer: 'late result' };
+            return outcome === 'invalid output' ? {} : { text: 'late result' };
           },
           async dispose() {},
         },
         f.request,
         f.context.extend({ signal: controller.signal }),
       ),
-      outcome === 'invalid output' ? /Agent output/ : /User cancelled/,
+      outcome === 'invalid output'
+        ? /Agent reply text must be a string/
+        : /User cancelled/,
     );
   });
 }

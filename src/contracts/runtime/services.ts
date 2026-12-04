@@ -1,7 +1,11 @@
 import type { Candidate } from '../models/candidate.js';
 import type { JsonObject, JsonValue } from '../json.js';
 import type { EventPipeline } from './events.js';
-import type { AgentInput, AgentOutput } from '../plugin-types/agent.js';
+import type {
+  AgentDeliveryOptions,
+  AgentInput,
+  AgentOutput,
+} from '../plugin-types/agent.js';
 import type { RuntimeEvolutionEvidenceView } from '../runtime-evolution.js';
 import type {} from './context.js';
 
@@ -28,7 +32,12 @@ export interface Workspace {
   parentCandidateRef: string | null;
 }
 export interface WorkspaceService {
-  create(artifactRef?: string, parentCandidateRef?: string): Promise<Workspace>;
+  /** A supplied ref reopens an identical workspace across retry attempts. */
+  create(
+    artifactRef?: string,
+    parentCandidateRef?: string,
+    ref?: string,
+  ): Promise<Workspace>;
   read(ref: string): Promise<Workspace>;
   release(ref: string): Promise<void>;
 }
@@ -40,6 +49,8 @@ declare module './context.js' {
     dataDirectory: string;
     /** Prepared input project shared with native delegates. */
     agentProject?: string;
+    /** Stable, call-owned location for backend session data across confirmed rounds. */
+    readonly agentSessionDirectory?: string;
     runAgentProcess(
       this: RuntimeContext,
       spec: import('./agent-execution.js').AgentProcessSpec,
@@ -61,13 +72,15 @@ declare module './context.js' {
     readMeasurement(this: RuntimeContext, ref: string): Promise<JsonObject>;
     application(this: RuntimeContext, input: JsonObject): Promise<JsonObject>;
     applicationMetadata(this: RuntimeContext): Promise<JsonObject>;
-    /** Confirmed invalid replies get up to three corrections. A caller may supply
-     * a neutral output that satisfies both the requested and admitted schemas. */
+    /** Business validation scoped to an admitted Agent invocation. */
+    readonly agentDelivery?: AgentDeliveryOptions;
+    /** Available to the executing backend. Rejects invalid tool submissions immediately. */
+    callAgentTool(name: string, input: JsonObject): Promise<JsonValue>;
     invokeAgent(
       this: RuntimeContext,
       agentRef: string,
       input: AgentInput,
-      options?: { retryInvalidOutput?: boolean; fallbackOutput?: AgentOutput },
+      options?: AgentDeliveryOptions,
     ): Promise<AgentOutput>;
     readEvidence(
       this: RuntimeContext,

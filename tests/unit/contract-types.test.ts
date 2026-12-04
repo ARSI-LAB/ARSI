@@ -439,9 +439,8 @@ test('typed inputs and outputs satisfy public contract Schemas', () => {
       input: {
         message: 'Improve',
         cwd: '/tmp/project',
-        outputSchema: {},
       } satisfies AgentInput,
-      output: { answer: 1 } satisfies AgentOutput,
+      output: { text: 'done' } satisfies AgentOutput,
     },
     {
       contract: contracts.applicationContract,
@@ -658,11 +657,12 @@ test('typed inputs and outputs satisfy public contract Schemas', () => {
 });
 
 test('Agent request requires message and rejects goal, routing and model-call limits', () => {
-  const input = { message: 'Inspect', cwd: '/tmp/project', outputSchema: {} };
+  const input = { message: 'Inspect', cwd: '/tmp/project' };
   assert.doesNotThrow(() =>
     validate(contracts.agentContract.input_schema, input, 'Agent'),
   );
   for (const field of [
+    { outputSchema: {} },
     { goal: 'Inspect' },
     { agentRef: 'agent' },
     { maxModelCalls: 2 },
@@ -680,7 +680,7 @@ test('Agent request requires message and rejects goal, routing and model-call li
 });
 
 test('Agent requires a workspace and rejects inline context', () => {
-  const common = { message: 'Inspect', outputSchema: {} };
+  const common = { message: 'Inspect' };
   assert.throws(() =>
     validate(
       contracts.agentContract.input_schema,
@@ -703,7 +703,7 @@ test('contract Schemas retain required fields, discriminated branches and collec
   const cases = [
     {
       schema: contracts.agentContract.input_schema,
-      value: { message: 'Improve', cwd: '/tmp/project' },
+      value: { cwd: '/tmp/project' },
     },
     {
       schema: contracts.applicationContract.input_schema,

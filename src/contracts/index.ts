@@ -44,7 +44,8 @@ export * from './models/file-tree.js';
 export {
   OperationRejectedError,
   AgentOutputError,
-  AgentOutputRetriesExhaustedError,
+  AgentSessionUnavailableError,
+  AgentDeliveryIncompleteError,
 } from './runtime/errors.js';
 export { RuntimeContext } from './runtime/context.js';
 export type { BudgetScope } from './runtime/execution.js';

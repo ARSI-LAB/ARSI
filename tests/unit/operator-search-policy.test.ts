@@ -82,7 +82,7 @@ async function setup(
     configSchema: { type: 'object' },
     async create() {
       return {
-        async execute(request, context): Promise<JsonObject> {
+        async execute(request, context): Promise<AgentOutput> {
           const input = object(
             JSON.parse(
               await readFile(join(request.cwd, 'context/input.json'), 'utf8'),
@@ -97,8 +97,8 @@ async function setup(
           });
           await context.charge('modelCalls', 1);
           const stage = input.stage;
-          if (stage === 'diagnose')
-            return {
+          if (stage === 'diagnose') {
+            await context.callAgentTool('submit_diagnosis', {
               issues: options.noIssues
                 ? []
                 : [
@@ -109,37 +109,33 @@ async function setup(
                       evidence: ['x does not change in the visible loop'],
                     },
                   ],
-            };
+            });
+            return { text: 'Source diagnosis complete.' };
+          }
           if (stage === 'summarize') {
             if (options.failSummary) throw new Error('Fixture summary failure');
-            return {
-              explanation: 'Measured facts guide the next attempt',
-              lessons: [
-                { text: 'Measured fixture feedback', basis: 'hypothesis' },
-              ],
-              avoidPatterns: [
-                { text: 'Repeat failed changes', basis: 'hypothesis' },
-              ],
-              tryPatterns: [
-                {
-                  text: 'Use another source-backed hypothesis',
-                  basis: 'hypothesis',
-                },
-              ],
-            };
+            for (const [category, text] of [
+              ['lesson', 'Measured fixture feedback'],
+              ['avoid', 'Repeat failed changes'],
+              ['try', 'Use another source-backed hypothesis'],
+            ] as const) {
+              await context.callAgentTool('register_insight', {
+                category,
+                text,
+                basis: 'hypothesis',
+              });
+            }
+            return { text: 'Measured facts guide the next attempt' };
           }
           const marker = options.markers?.[generated++];
-          return {
-            edits: marker
-              ? [
-                  {
-                    path: string(input.sourcePath),
-                    content: operatorFixtureSource(marker),
-                  },
-                ]
-              : [],
-            reason: 'Fixture source change',
-          };
+          assert.deepEqual(request.capture, ['candidate']);
+          assert.equal(request.tools, undefined);
+          if (marker)
+            await writeFile(
+              join(request.cwd, 'candidate', string(input.sourcePath)),
+              operatorFixtureSource(marker),
+            );
+          return { text: 'Fixture source change' };
         },
         async dispose() {},
       };

@@ -4,30 +4,34 @@ import type {
   AgentObservation,
   AgentProcessLauncher,
 } from '../../contracts/index.js';
-import type { AgentInput, JsonObject } from '../../contracts/index.js';
-import { AgentOutputError } from '../../contracts/runtime/errors.js';
+import type { AgentInput, AgentOutput } from '../../contracts/index.js';
+import {
+  AgentOutputError,
+  AgentSessionUnavailableError,
+} from '../../contracts/runtime/errors.js';
 import { object } from '../../shared/json.js';
 import type { AgentClaudeCodeConfig } from './schema.js';
 import { runNativeJsonProcess as runClaudeProcess } from '../shared/native-agent/json-process.js';
 
-/** Native CLI owns model access, tools, structured-output generation and retries. */
+/** Native CLI owns model access, tools, session persistence and retries. */
 export async function runSession(options: {
   config: AgentClaudeCodeConfig;
-  directory: string;
   request: AgentInput;
+  retainSession: boolean;
   signal: AbortSignal;
   record: (event: AgentObservation) => void;
   launch: AgentProcessLauncher;
   redact: (message: string) => string;
-}): Promise<JsonObject> {
+}): Promise<AgentOutput> {
   const { config, request, record, redact } = options;
   const observe = observeNative(
     claudeObservations(record),
     record,
     options.signal,
   );
-  let result: JsonObject | undefined;
+  let result: AgentOutput | undefined;
   let completed = false;
+  let sessionStarted = false;
   // Keep native model/auth settings; constrain task tools independently.
   const args = [
     '-p',
@@ -36,10 +40,12 @@ export async function runSession(options: {
     '--output-format',
     'stream-json',
     '--verbose',
-    '--no-session-persistence',
+    ...(request.sessionId
+      ? ['--resume', request.sessionId]
+      : options.retainSession
+        ? []
+        : ['--no-session-persistence']),
     '--forward-subagent-text',
-    '--json-schema',
-    JSON.stringify(request.outputSchema),
     ...(config.options ?? []),
   ];
   // Submit the fully composed user message without native slash-command routing.
@@ -57,6 +63,11 @@ export async function runSession(options: {
     (line) => {
       const event = object(JSON.parse(line));
       observe(event);
+      if (
+        (event.type === 'system' && event.subtype === 'init') ||
+        event.type === 'assistant'
+      )
+        sessionStarted = true;
       if (event.type === 'result' && event.parent_tool_use_id == null) {
         if (completed)
           throw new Error('Claude Code returned multiple terminal results');
@@ -68,37 +79,40 @@ export async function runSession(options: {
           throw new Error(
             'Claude Code requires permission for a denied tool; this non-interactive Agent call cannot approve it',
           );
-        if (event.subtype === 'error_max_structured_output_retries')
-          throw new AgentOutputError(
-            'Claude Code exhausted its native structured output retries',
+        if (
+          request.sessionId &&
+          !sessionStarted &&
+          event.session_id === request.sessionId &&
+          event.subtype === 'error_during_execution' &&
+          event.is_error === true &&
+          Array.isArray(event.errors) &&
+          event.errors.length === 1 &&
+          event.errors[0] ===
+            'No conversation found with session ID: ' + request.sessionId
+        )
+          throw new AgentSessionUnavailableError(
+            'Claude Code session is unavailable',
           );
         if (event.is_error !== false || event.subtype !== 'success')
           throw new Error(
             `Claude Code task failed (${typeof event.subtype === 'string' ? redact(event.subtype) : 'unknown status'})`,
           );
-        const output = event.structured_output;
-        if (output === undefined)
-          throw new AgentOutputError(
-            'Claude Code returned no structured output',
-          );
-        if (
-          output === null ||
-          typeof output !== 'object' ||
-          Array.isArray(output)
-        )
-          throw new AgentOutputError(
-            'Claude Code structured output must be a JSON object',
-          );
-        result = output;
+        if (typeof event.result !== 'string')
+          throw new AgentOutputError('Claude Code result must contain text');
+        result = {
+          text: event.result,
+          ...(options.retainSession && typeof event.session_id === 'string'
+            ? { sessionId: event.session_id }
+            : {}),
+        };
       }
     },
     options.launch,
     {
       record,
-      outputSchema: request.outputSchema,
       taskMessage: request.message,
     },
   );
-  if (!result) throw new Error('Claude Code returned no validated output');
+  if (!result) throw new Error('Claude Code returned no terminal result');
   return result;
 }

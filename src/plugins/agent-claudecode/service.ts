@@ -1,3 +1,7 @@
+import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
 import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
 import type {
   AgentInput,
@@ -28,6 +32,17 @@ export const createAgentClaudeCode: OperationDefinition<
         configSchema.properties.options,
         'agent.claudecode config.options',
       );
+      if (
+        request.capture &&
+        options.some((option) =>
+          /^(?:--(?:worktree|continue|resume|from-pr|bg|background|remote|cloud|environment|teleport)(?:=|$)|-[crw])/.test(
+            option,
+          ),
+        )
+      )
+        throw new Error(
+          'Claude Code workspace editing requires a fresh local session in the supplied directory',
+        );
       const probe = context.extend({
         signal: AbortSignal.any([context.signal, AbortSignal.timeout(5000)]),
       });
@@ -36,12 +51,45 @@ export const createAgentClaudeCode: OperationDefinition<
         (spec, onLine) => probe.runAgentProcess(spec, onLine),
       );
       probe.signal.throwIfAborted();
-      return runSession({
-        config: { ...config, options },
-        directory: request.cwd,
-        request,
-        signal: context.signal,
-        ...nativeDiagnostics(context, diagnosticValues),
+      return withAgentToolServer(request, context, async (endpoint) => {
+        const temporary = endpoint
+          ? await mkdtemp(join(context.directory, 'claude-mcp-'))
+          : undefined;
+        try {
+          let taskOptions: string[] = [];
+          if (temporary && endpoint) {
+            const path = join(temporary, 'mcp.json');
+            await writeFile(
+              path,
+              JSON.stringify({
+                mcpServers: {
+                  arsi: { type: 'http', alwaysLoad: true, ...endpoint },
+                },
+              }),
+              { mode: 0o600 },
+            );
+            taskOptions = [
+              '--mcp-config',
+              path,
+              '--allowedTools',
+              ...request.tools!.map((tool) => 'mcp__arsi__' + tool.name),
+            ];
+          }
+          return await runSession({
+            config: { ...config, options: [...options, ...taskOptions] },
+            request,
+            retainSession: shouldRetainAgentSession(request, context),
+            signal: context.signal,
+            ...nativeDiagnostics(
+              context,
+              endpoint
+                ? [...diagnosticValues, endpoint.headers.Authorization]
+                : diagnosticValues,
+            ),
+          });
+        } finally {
+          if (temporary) await rm(temporary, { recursive: true, force: true });
+        }
       });
     },
     async dispose() {},

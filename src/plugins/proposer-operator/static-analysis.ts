@@ -31,7 +31,8 @@ import {
 } from '../shared/operator-attempt/service.js';
 import {
   OperatorModelOutputError,
-  requestOperatorAgent,
+  requestOperatorDiagnosis,
+  sourceSnapshot,
 } from '../shared/operator-attempt/agent.js';
 import { sha, retrieveStaticKnowledge } from './resources.js';
 import { operatorSnapshot } from './source-snapshot.js';
@@ -148,7 +149,8 @@ export async function prepareStatic(
       input.baselineMeasurementRef,
       context,
     );
-    const response = await requestOperatorAgent(
+    const snapshot = await operatorSnapshot(entry, config, baseline, context);
+    const issues = await requestOperatorDiagnosis(
       'diagnose',
       config.agentRef,
       {
@@ -162,29 +164,22 @@ export async function prepareStatic(
           },
         },
         prompt: loaded.prompts.diagnose,
-        ...(await operatorSnapshot(entry, config, baseline, context)),
+        ...snapshot,
         input: {
           stage: 'diagnose',
           baseline: base,
           task: (await loadOperatorTask(config.task.directory)).definition,
         },
-        outputSchema: diagnosisResponseSchema,
       },
       context,
       config.modelRequestTimeoutMs,
+      diagnosisResponseSchema,
+      (input) =>
+        parseStaticDiagnosis(
+          input.issues,
+          snapshot.files[sourceSnapshot + snapshot.sourcePath]!,
+        ),
     );
-    let issues;
-    try {
-      issues = parseStaticDiagnosis(
-        response.issues,
-        (await readOperatorSource(entry, baseline, context)).source,
-      );
-    } catch (error) {
-      throw new OperatorModelOutputError(
-        error instanceof Error ? error.message : String(error),
-        { cause: error },
-      );
-    }
     analysis = { ...base, diagnosisComplete: true, issues };
     if (issues.length) {
       const retrieved = await retrieveStaticKnowledge(

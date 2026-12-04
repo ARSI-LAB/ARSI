@@ -27,7 +27,7 @@ test('Agent admission composes request transformations and records both waterfal
             outer: true,
             admitted: true,
           });
-          return { message: object(input).message! };
+          return { text: object(input).message! };
         },
         async dispose() {},
       };
@@ -68,14 +68,13 @@ test('Agent admission composes request transformations and records both waterfal
       const request = {
         message: 'test',
         cwd: await prepareAgentProject(ctx, 'test', {}, [], []),
-        outputSchema: { type: 'object' },
       };
       await assert.rejects(
         ctx.invokeAgent('agent', { ...request, message: 'denied' }),
         /fixture veto/,
       );
       assert.deepEqual(await ctx.invokeAgent('agent', request), {
-        message: 'test-inner-outer',
+        text: 'test-inner-outer',
       });
       assert.equal(request.message, 'test');
       return {};
@@ -106,7 +105,10 @@ test('Agent invocation listeners cannot change the caller or the forwarded reque
     contract: agentContract,
     configSchema: { type: 'object' },
     async create() {
-      return { execute: async (input) => input, async dispose() {} };
+      return {
+        execute: async (input) => ({ text: string(object(input).message) }),
+        async dispose() {},
+      };
     },
   };
   const fixture = await managerFixture(
@@ -114,12 +116,18 @@ test('Agent invocation listeners cannot change the caller or the forwarded reque
       const request = {
         message: 'original',
         cwd: await prepareAgentProject(ctx, 'test', {}, [], []),
-        outputSchema: { type: 'object', required: ['message'] },
+        tools: [
+          {
+            name: 'report',
+            description: 'Record a finding',
+            inputSchema: { type: 'object', required: ['message'] },
+          },
+        ],
       };
       const expected = structuredClone(request);
       ctx.event.on('rsi/before-agent-invoke', (event, next) => {
         Reflect.set(event.input, 'message', 'changed');
-        const required = event.input.outputSchema.required;
+        const required = event.input.tools?.[0]?.inputSchema.required;
         assert.ok(Array.isArray(required));
         Reflect.set(required, 0, 'cwd');
         return next();
@@ -128,9 +136,9 @@ test('Agent invocation listeners cannot change the caller or the forwarded reque
       const received = await ctx.invokeAgent('agent', request);
       assert.deepEqual(
         { caller: request, agent: received },
-        { caller: expected, agent: expected },
+        { caller: expected, agent: { text: 'original', toolCalls: [] } },
       );
-      request.outputSchema.required.push('next');
+      request.tools[0]!.inputSchema.required.push('next');
       request.message = 'next';
       return {};
     },
@@ -155,7 +163,7 @@ test('Manager invokes exact Agent bindings and never falls back to an implementa
       return {
         async execute() {
           executions++;
-          return { label };
+          return { text: label };
         },
         async dispose() {},
       };
@@ -166,16 +174,15 @@ test('Manager invokes exact Agent bindings and never falls back to an implementa
       const request = {
         message: 'test routing',
         cwd: await prepareAgentProject(context, 'test', {}, [], []),
-        outputSchema: { type: 'object' },
       };
       assert.deepEqual(await context.invokeAgent('second', request), {
-        label: 'second',
+        text: 'second',
       });
       assert.deepEqual(await context.invokeAgent('first', request), {
-        label: 'first',
+        text: 'first',
       });
       assert.deepEqual(await context.invokeAgent('agent.default', request), {
-        label: 'default',
+        text: 'default',
       });
       const before = await context.facts.read('budgets', context.experimentId);
       await assert.rejects(
@@ -202,7 +209,7 @@ test('Manager invokes exact Agent bindings and never falls back to an implementa
         assert.equal(receipt.contractId, 'contract.agent');
         assert.equal(receipt.status, 'succeeded');
         assert.equal(
-          string(object(receipt.output).label),
+          string(object(receipt.output).text),
           receipt.bindingId === 'agent.default' ? 'default' : receipt.bindingId,
         );
         const records = await readAgentRecords(
@@ -272,7 +279,7 @@ for (const status of ['failed', 'cancelled'] as const) {
               throw Object.assign(new Error('retryable fixture failure'), {
                 status,
               });
-            return { answer: 'ok' };
+            return { text: 'ok' };
           },
           async dispose() {},
         };
@@ -284,7 +291,6 @@ for (const status of ['failed', 'cancelled'] as const) {
         return context.invokeAgent('agent', {
           message: 'retry',
           cwd,
-          outputSchema: { type: 'object' },
         });
       },
       {
@@ -380,7 +386,75 @@ for (const status of ['failed', 'cancelled'] as const) {
   });
 }
 
-test('an unknown outcome cannot replace its conversation without an explicit resume', async () => {
+test('identical nested Agent requests keep caller order across asynchronous admission', async () => {
+  const agent: OperationDefinition = {
+    id: 'test.concurrent-agent',
+    contract: agentContract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute(input) {
+          return { text: object(input).message! };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    async (ctx) => {
+      let admitFirst!: () => void;
+      const firstAdmission = new Promise<void>((resolve) => {
+        admitFirst = resolve;
+      });
+      let releaseFirst!: () => void;
+      const gate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      let order = 0;
+      ctx.event.on('rsi/before-agent-invoke', async (_info, next) => {
+        const sequence = ++order;
+        if (sequence === 1) {
+          admitFirst();
+          await gate;
+        }
+        const decision = await next();
+        if (decision.kind === 'proceed')
+          decision.input.message = String(sequence);
+        return decision;
+      });
+      const request = {
+        message: 'same',
+        cwd: await prepareAgentProject(ctx, 'inspect', {}, [], []),
+      };
+      const first = ctx.invokeAgent('agent', request);
+      await firstAdmission;
+      try {
+        assert.equal((await ctx.invokeAgent('agent', request)).text, '2');
+      } finally {
+        releaseFirst();
+      }
+      assert.equal((await first).text, '1');
+      return {};
+    },
+    { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
+  );
+  try {
+    await fixture.run();
+    const receipts = (await fixture.manager.facts.list('calls')).filter(
+      (call) => call.pluginId === agent.id,
+    );
+    assert.equal(receipts.length, 2);
+    for (const receipt of receipts)
+      assert.equal(
+        string(receipt.path).split('/').at(-1),
+        object(receipt.input).message,
+      );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('an unknown outcome stops further Agent calls and retains its original receipt', async () => {
   let executions = 0;
   const agent: OperationDefinition = {
     id: 'test.unknown-agent',
@@ -406,7 +480,6 @@ test('an unknown outcome cannot replace its conversation without an explicit res
       const request = {
         cwd: await prepareAgentProject(context, 'unknown', {}, [], []),
         message: 'unknown',
-        outputSchema: { type: 'object' },
       };
       await assert.rejects(
         scope.invokeAgent('agent', request),
@@ -425,7 +498,7 @@ test('an unknown outcome cannot replace its conversation without an explicit res
       const before = await readAgentRecords(directory, 0, 100, true);
       await assert.rejects(
         scope.invokeAgent('agent', request),
-        /requires a new resume attempt/,
+        /unconfirmed fixture/,
       );
       assert.deepEqual(await readAgentRecords(directory, 0, 100, true), before);
       assert.deepEqual(await context.facts.list('call-attempts'), []);
@@ -436,6 +509,62 @@ test('an unknown outcome cannot replace its conversation without an explicit res
   try {
     await fixture.run();
     assert.equal(executions, 1);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('Agent calls without a schema preserve text and trace the submitted task', async () => {
+  const agent: OperationDefinition = {
+    id: 'test.text-agent',
+    contract: agentContract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute(input, context) {
+          const message = string(object(input).message);
+          context.event.emit('rsi/agent-observation', {
+            runId: 'main',
+            event: { type: 'task.submitted', text: message },
+          });
+          return { text: 'First line\nSecond line\n' };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    async (ctx) => {
+      const result = await ctx.invokeAgent('agent', {
+        message: 'Answer in your own words',
+        cwd: await prepareAgentProject(ctx, 'test', {}, [], []),
+      });
+      assert.deepEqual(result, { text: 'First line\nSecond line\n' });
+      return {};
+    },
+    { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
+  );
+  try {
+    await fixture.run();
+    const receipt = (await fixture.manager.facts.list('calls')).find(
+      (call) => call.bindingId === 'agent',
+    )!;
+    assert.equal(receipt.status, 'succeeded');
+    assert.deepEqual(receipt.output, { text: 'First line\nSecond line\n' });
+    const directory = join(
+      fixture.manager.directory,
+      'experiments',
+      string(receipt.experimentId),
+      'calls',
+      string(receipt.callId),
+    );
+    const { items } = await readAgentRecords(directory, 0, 100, true);
+    assert.ok(
+      items.some(
+        ({ event }) =>
+          event.type === 'task.submitted' && !('outputSchema' in event),
+      ),
+    );
   } finally {
     await fixture.dispose();
   }

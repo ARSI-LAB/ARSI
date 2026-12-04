@@ -1,28 +1,24 @@
 import type { AgentEditingConfig } from './schema.js';
-import type {
-  JsonObject,
-  JsonSchema,
-  OperationDefinition,
-  ProposerInput,
-  ProposerOutput,
+import {
+  OperationRejectedError,
+  parseFileTree,
+  type OperationDefinition,
+  type ProposerInput,
+  type ProposerOutput,
 } from '../../contracts/index.js';
-import { AgentOutputRetriesExhaustedError } from '../../contracts/runtime/errors.js';
+import type { FileTreeFile } from '../../contracts/models/file-tree.js';
 import { object, string } from '../../shared/json.js';
 import {
   agentEvidencePath,
   agentInputPath,
-  applyEdits,
   editEvidenceRefs,
-  requestEdit,
-  resourceFiles,
-  validateEdits,
+  requestFileEdit,
   type ReadOnlyEditContext,
 } from '../shared/agent-editing/index.js';
+import { commitEdit } from '../shared/agent-editing/commit.js';
 import { renderTaskMessage } from '../shared/agent-editing/task-message.js';
 import { proposerExecutionContext } from './execution-context.js';
-import { mergeEdits } from './merge-edits.js';
 import { metricEvidence } from './metric-evidence.js';
-import { expandEdits, proposerEditOutputSchema } from './edits.js';
 import { checkProposerAgent } from './doctor.js';
 
 export const createProposerAgent: OperationDefinition<
@@ -63,145 +59,105 @@ export const createProposerAgent: OperationDefinition<
         evidenceContext.input.metricEvidenceInstruction =
           'Read actual metric values, units and evaluator-provided environment summaries here before researching options. Missing metrics or environment fields are unknown; resource verification does not prove flag activation.';
       }
-      const batchSchema: JsonSchema | undefined =
-        input.maxCandidates === undefined
-          ? undefined
-          : {
-              type: 'object',
-              additionalProperties: false,
-              required: ['proposals'],
-              properties: {
-                proposals: {
-                  type: 'array',
-                  maxItems: input.maxCandidates,
-                  items: proposerEditOutputSchema,
-                },
-              },
-            };
-      const message = await renderTaskMessage(
+      const snapshot = await requestFileEdit(
+        config,
+        { ...input, target: metadata.target },
+        parent.artifactRef,
         context,
-        config.messageTemplates,
-        `Propose candidate improvements for the following objective:\n\n${input.goal}`,
-        {
-          goal: input.goal,
-          inputPath: agentInputPath,
-          evidencePath: agentEvidencePath,
-          proposalLimit: input.maxCandidates ?? 1,
-        },
-      );
-      let response: JsonObject;
-      try {
-        response = await requestEdit(
-          config,
-          { ...input, target: metadata.target },
-          parent.artifactRef,
+        await renderTaskMessage(
           context,
-          message,
-          evidenceContext,
-          batchSchema ?? proposerEditOutputSchema,
-          config.subagents ?? [],
-        );
-      } catch (error) {
-        if (!(error instanceof AgentOutputRetriesExhaustedError)) throw error;
-        context.signal.throwIfAborted();
-        context.scope?.signal.throwIfAborted();
-        return {
-          status: 'no-change',
-          candidateRef: parent.ref,
-          diffRef: null,
-          rationale: error.message,
-        };
-      }
-      if (!batchSchema) return commitProposal(response);
-
+          config.messageTemplates,
+          `Propose candidate improvements for the following objective:\n\n${input.goal}`,
+          {
+            goal: input.goal,
+            inputPath: agentInputPath,
+            evidencePath: agentEvidencePath,
+            proposalLimit: input.maxCandidates ?? 1,
+          },
+        ),
+        evidenceContext,
+        config.subagents ?? [],
+      );
       const candidates: Extract<
         ProposerOutput,
         { status: 'batch' }
       >['candidates'] = [];
-      const noChangeReasons: string[] = [];
-      for (const proposal of response.proposals as JsonObject[]) {
-        const result = await commitProposal(proposal);
-        if (result.status === 'created') {
-          const { candidateRef, diffRef, rationale } = result;
-          candidates.push({ candidateRef, diffRef, rationale });
-        } else {
-          noChangeReasons.push(result.rationale);
+      const rejected: string[] = [];
+      const unchanged: string[] = [];
+      let parentFiles: Map<string, FileTreeFile> | undefined;
+      for (const [index, item] of snapshot.items.entries()) {
+        context.signal.throwIfAborted();
+        const slot = String(index + 1).padStart(2, '0');
+        if ('error' in item) {
+          rejected.push(`Candidate ${slot}: ${item.error}`);
+          continue;
         }
+        if (item.artifactRef === parent.artifactRef) {
+          if (item.reason) unchanged.push(item.reason);
+          continue;
+        }
+        const committed = await commitEdit(
+          context,
+          parent.ref,
+          snapshot.ref,
+          index,
+          item,
+          input.editConstraints,
+        ).catch((error: unknown) => {
+          if (!(error instanceof OperationRejectedError)) throw error;
+          rejected.push(`Candidate ${slot}: ${error.message}`);
+        });
+        if (!committed) continue;
+        if (committed.status === 'no-change') {
+          if (item.reason) unchanged.push(item.reason);
+          continue;
+        }
+        const { candidateRef, diffRef } = committed;
+        candidates.push({
+          candidateRef,
+          diffRef,
+          rationale: item.reason || (await describeChanges(item.artifactRef)),
+        });
       }
-      if (candidates.length) return { status: 'batch', candidates };
+
+      if (input.maxCandidates !== undefined && candidates.length)
+        return { status: 'batch', candidates };
+      if (candidates[0]) return { status: 'created', ...candidates[0] };
+      if (rejected.length)
+        throw new OperationRejectedError(rejected.join('\n'));
       return {
         status: 'no-change',
         candidateRef: parent.ref,
         diffRef: null,
         rationale:
-          noChangeReasons.join('\n\n') || 'No candidate changes were proposed.',
+          snapshot.text.trim() ||
+          unchanged.join('\n\n') ||
+          'No candidate files changed.',
       };
 
-      async function commitProposal(
-        response: JsonObject,
-      ): Promise<Exclude<ProposerOutput, { status: 'batch' }>> {
-        const expanded = expandEdits(
-          response,
-          await context.artifacts.readJson(parent.artifactRef),
+      async function describeChanges(artifactRef: string): Promise<string> {
+        const beforeFiles = (parentFiles ??= new Map(
+          parseFileTree(
+            await context.artifacts.readJson(parent.artifactRef),
+          ).files.map((file) => [file.path, file]),
+        ));
+        const after = new Map(
+          parseFileTree(
+            await context.artifacts.readJson(artifactRef),
+          ).files.map((file) => [file.path, file]),
         );
-        const edit = await services.workspaces.create(
-          parent.artifactRef,
-          parent.ref,
-        );
-        try {
-          const constraints = input.editConstraints ?? {};
-          let result = expanded.result;
-          if (expanded.hasDuplicates) {
-            // Check scope and raw bounds before a conflict can become a no-change.
-            await validateEdits(
-              edit.directory,
-              result,
-              context,
-              constraints,
-              true,
+        const paths = [...new Set([...beforeFiles.keys(), ...after.keys()])]
+          .filter((path) => {
+            const before = beforeFiles.get(path);
+            const next = after.get(path);
+            return (
+              before?.base64 !== next?.base64 || before?.mode !== next?.mode
             );
-            result = mergeEdits(
-              result,
-              await resourceFiles(parent.artifactRef, context),
-            );
-          }
-          await applyEdits(
-            edit.directory,
-            result,
-            context,
-            constraints,
-            expanded.createOnly,
-          );
-          const committed = await context.application({
-            action: 'commit',
-            parentCandidateRef: parent.ref,
-            editRef: edit.ref,
-            ...(input.editConstraints
-              ? { editConstraints: input.editConstraints }
-              : {}),
-          });
-          if (committed.action !== 'commit')
-            throw new Error('Application did not return a commit result');
-          const candidateRef = string(committed.candidateRef);
-          const rationale = string(result.reason);
-          if (committed.status === 'created')
-            return {
-              status: 'created',
-              candidateRef,
-              diffRef: string(committed.diffRef),
-              rationale,
-            };
-          if (committed.status !== 'no-change' || committed.diffRef !== null)
-            throw new Error('Invalid no-change Application commit output');
-          return {
-            status: 'no-change',
-            candidateRef,
-            diffRef: null,
-            rationale,
-          };
-        } finally {
-          await services.workspaces.release(edit.ref);
-        }
+          })
+          .sort();
+        if (!paths.length) return 'Updated candidate files.';
+        const extra = paths.length > 5 ? ` and ${paths.length - 5} more` : '';
+        return `Changed ${paths.slice(0, 5).join(', ')}${extra}.`;
       }
     },
     async dispose() {},

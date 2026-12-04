@@ -1,20 +1,24 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
-import {
-  FileArtifacts,
-  FileFacts,
-  FileWorkspaces,
-} from '../../src/runtime/storage/index.js';
+import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { Policy } from '../../src/runtime/policy/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
+import { runResourceEditor } from '../fixtures/resource-editing.js';
 
 async function loadWikiPolicy(t: TestContext): Promise<Policy> {
   const registry = new Registry();
@@ -27,7 +31,6 @@ test('memory receives authorized training evidence, persists Wiki and releases i
   const root = await mkdtemp(join(tmpdir(), 'rsi-wiki-memory-'));
   const artifacts = new FileArtifacts(join(root, 'artifacts'));
   const registry = new Registry();
-  const workspaces = new FileWorkspaces(join(root, 'workspaces'), artifacts);
   try {
     const prompt = join(root, 'prompt.md');
     await writeFile(prompt, 'Record observed training feedback.');
@@ -55,29 +58,23 @@ test('memory receives authorized training evidence, persists Wiki and releases i
       rootDirectory: root,
       dataDirectory: root,
       artifacts,
-      workspaces,
       facts,
-      invokeAgent: async (_binding, request) => {
-        const cwd = string(request.cwd);
-        const supplied = object(
-          JSON.parse(await readFile(join(cwd, 'context/input.json'), 'utf8')),
-        );
-        assert.equal(supplied.evidenceIndex, 'context/evolution/index.json');
-        assert.equal(supplied.evidenceView, 'training-summary');
-        assert.equal(await readFile(join(cwd, sourcePath), 'utf8'), summary);
-        calls++;
-        return calls === 1
-          ? {
-              edits: [
-                {
-                  path: 'wiki/index.md',
-                  content: 'Rejected trial; retain existing skill.',
-                },
-              ],
-              reason: 'Recorded feedback.',
-            }
-          : { edits: [], reason: 'Already recorded.' };
-      },
+      invokeAgent: async (_binding, request) =>
+        runResourceEditor(context.extend(services), request, async (cwd) => {
+          const supplied = object(
+            JSON.parse(await readFile(join(cwd, 'context/input.json'), 'utf8')),
+          );
+          assert.equal(supplied.evidenceIndex, 'context/evolution/index.json');
+          assert.equal(supplied.evidenceView, 'training-summary');
+          assert.equal(await readFile(join(cwd, sourcePath), 'utf8'), summary);
+          if (++calls !== 1) return 'Already recorded.';
+          await mkdir(join(cwd, 'candidate/wiki'));
+          await writeFile(
+            join(cwd, 'candidate/wiki/index.md'),
+            'Rejected trial; retain existing skill.',
+          );
+          return 'Recorded feedback.';
+        }),
     });
     const context: RuntimeContext = new RuntimeContext().extend({
       experimentId: 'experiment',
@@ -113,21 +110,48 @@ test('memory receives authorized training evidence, persists Wiki and releases i
       assert.equal(retained.status, 'no-change');
       assert.equal(retained.resourceRef, updated.resourceRef);
       assert.equal(retained.changeRef, null);
-      assert.deepEqual(await readdir(join(root, 'workspaces')), []);
-      for (const content of ['Tampered source.', null]) {
-        services.invokeAgent = async () => ({
-          edits: [{ path: sourcePath, content }],
-          reason: 'Attempt to modify read-only source.',
+      assert.deepEqual(await artifacts.readJson(string(updated.changeRef)), {
+        before: null,
+        after: updated.resourceRef,
+        edits: [
+          {
+            path: 'wiki/index.md',
+            content: 'Rejected trial; retain existing skill.',
+          },
+        ],
+      });
+      services.invokeAgent = async (_binding, request) =>
+        runResourceEditor(context.extend(services), request, async (cwd) => {
+          await writeFile(join(cwd, sourcePath), 'Tampered evidence copy.');
+          return 'Changed only the evidence copy.';
         });
-        await assert.rejects(
-          memory.execute(
-            { ...input, resourceRef: updated.resourceRef! },
-            context.extend(services),
-          ),
-          /read-only/,
-        );
-        assert.deepEqual(await readdir(join(root, 'workspaces')), []);
-      }
+      const ignored = await memory.execute(
+        { ...input, resourceRef: updated.resourceRef! },
+        context.extend(services),
+      );
+      assert.equal(object(ignored).status, 'no-change');
+      assert.equal(
+        await readFile(join(snapshot, 'wiki/index.md'), 'utf8'),
+        'Rejected trial; retain existing skill.',
+      );
+      services.invokeAgent = async (_binding, request) =>
+        runResourceEditor(context.extend(services), request, async (cwd) => {
+          await mkdir(join(cwd, 'candidate/context/evolution'), {
+            recursive: true,
+          });
+          await writeFile(
+            join(cwd, 'candidate', sourcePath),
+            'Tampered evidence.',
+          );
+          return 'Tried to publish a copy of the evidence as Memory.';
+        });
+      await assert.rejects(
+        memory.execute(
+          { ...input, resourceRef: updated.resourceRef! },
+          context.extend(services),
+        ),
+        /read-only/,
+      );
       const shadow = await artifacts.putJson({
         kind: 'file-tree',
         files: [
@@ -145,7 +169,11 @@ test('memory receives authorized training evidence, persists Wiki and releases i
         ),
         /shadows/,
       );
-      assert.deepEqual(await readdir(join(root, 'workspaces')), []);
+      assert.ok(
+        !(await readdir(root)).some((name) =>
+          name.startsWith('fixture-editor-'),
+        ),
+      );
     } finally {
       await memory.dispose();
     }

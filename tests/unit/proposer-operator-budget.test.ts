@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
+import { RuntimeContext } from '../../src/contracts/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
@@ -31,11 +31,17 @@ test('operator stages derive separate scopes, preserve cancellation and reject a
       assert.equal(binding, 'agent');
       assert.equal(this.scope?.limits.modelCalls, undefined);
       assert.ok(typeof request.cwd === 'string');
-      assert.deepEqual(Object.keys(request).sort(), [
-        'cwd',
-        'message',
-        'outputSchema',
-      ]);
+      if (scopes.length) {
+        assert.equal(request.tools, undefined);
+        assert.deepEqual(request.capture, ['candidate']);
+        assert.equal(
+          await readFile(join(request.cwd, 'candidate/kernels/add.py'), 'utf8'),
+          'authorized source',
+        );
+      } else {
+        assert.equal(request.tools?.[0]?.name, 'submit_diagnosis');
+        assert.equal(request.capture, undefined);
+      }
       assert.equal(
         await readFile(
           join(request.cwd, 'context/sources/kernels/add.py'),
@@ -61,7 +67,7 @@ test('operator stages derive separate scopes, preserve cancellation and reject a
       assert.equal(this.scope?.signal, this.signal);
       const id = this.scope!.id;
       scopes.push(id);
-      return {};
+      return { text: 'Source reviewed.' };
     },
   });
   const request = {
@@ -73,16 +79,32 @@ test('operator stages derive separate scopes, preserve cancellation and reject a
     editablePaths: ['kernels/add.py'],
     files: { 'context/sources/kernels/add.py': 'authorized source' },
     input: { hardwareContext: 'authorized hardware context' },
-    outputSchema: { type: 'object' },
   };
-  await requestOperatorAgent('diagnose', 'agent', request, context);
-  await requestOperatorAgent('generate', 'agent', request, context);
+  await requestOperatorAgent('diagnose', 'agent', request, context, undefined, [
+    {
+      name: 'submit_diagnosis',
+      description: 'Record a diagnosis',
+      inputSchema: { type: 'object' },
+    },
+  ]);
+  const artifactRef = await context.artifacts.putJson({
+    kind: 'file-tree',
+    files: [
+      {
+        path: 'kernels/add.py',
+        mode: 0o644,
+        base64: Buffer.from('authorized source').toString('base64'),
+      },
+    ],
+  });
+  const edit = { ...request, candidateArtifactRef: artifactRef };
+  await requestOperatorAgent('generate', 'agent', edit, context);
   assert.notEqual(scopes[0], scopes[1]);
   await assert.rejects(
     requestOperatorAgent(
       'generate',
       'agent',
-      request,
+      edit,
       context.extend({
         scope: {
           id: 'outer',
@@ -122,7 +144,7 @@ test('operator profile snapshots remain readable in chunks by the Agent read too
         text.split('\n').every((line) => Buffer.byteLength(line) < 50 * 1024),
       );
       assert.deepEqual(object(JSON.parse(text)).profile, input.profile);
-      return {};
+      return { text: 'Source reviewed.' };
     },
   });
   const template = join(context.directory, 'diagnose.md');
@@ -146,7 +168,6 @@ test('operator profile snapshots remain readable in chunks by the Agent read too
       sourceFiles: ['input.py'],
       editablePaths: ['input.py'],
       files: {},
-      outputSchema: { type: 'object' },
     },
     context,
   );
@@ -167,7 +188,7 @@ test('operator stages forward authorized snapshots above 2 MiB without an implic
         source,
       );
       assert.equal(this.scope?.limits.evidenceBytes, undefined);
-      return { accepted: true };
+      return { text: 'Source reviewed.' };
     },
   });
   assert.deepEqual(
@@ -180,17 +201,16 @@ test('operator stages forward authorized snapshots above 2 MiB without an implic
           fallback: 'Inspect the complete authorized source',
           stage: { name: 'test', variables: {} },
         },
-        prompt: 'Return JSON',
+        prompt: 'Review the source',
         sourcePath: 'kernels/add.py',
         sourceFiles: ['kernels/add.py'],
         editablePaths: ['kernels/add.py'],
         files: { 'context/sources/kernels/add.py': source },
         input: {},
-        outputSchema: { type: 'object' },
       },
       context,
     ),
-    { accepted: true },
+    { text: 'Source reviewed.' },
   );
 });
 
@@ -223,13 +243,12 @@ test('operator stage timeout can be disabled while parent cancellation still pro
         fallback: 'Test cancellation',
         stage: { name: 'test', variables: {} },
       },
-      prompt: 'Return JSON',
+      prompt: 'Review the source',
       input: {},
       sourcePath: 'kernels/add.py',
       sourceFiles: ['kernels/add.py'],
       editablePaths: ['kernels/add.py'],
       files: {},
-      outputSchema: { type: 'object' },
     },
     context,
     0,
@@ -238,7 +257,7 @@ test('operator stage timeout can be disabled while parent cancellation still pro
   await assert.rejects(pending, (error) => error === cancelled);
 });
 
-type Reply = { read: true } | { delegate: true } | { result: JsonObject };
+type Reply = { read: true } | { delegate: true } | { result: string };
 
 async function modelFixture(replies: Reply[], modelCalls = 64) {
   let requests = 0;
@@ -281,7 +300,7 @@ async function modelFixture(replies: Reply[], modelCalls = 64) {
             },
           ],
         }
-      : { role: 'assistant', content: JSON.stringify(reply.result) };
+      : { role: 'assistant', content: reply.result };
     const chunk = (value: object, reason: string | null): string =>
       `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [{ index: 0, delta: value, finish_reason: reason }] })}\n\n`;
     response.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -315,13 +334,12 @@ async function modelFixture(replies: Reply[], modelCalls = 64) {
               fallback: 'Review and propose a valid edit',
               stage: { name: 'test', variables: {} },
             },
-            prompt: 'Return JSON after inspecting authorized evidence.',
+            prompt: 'Inspect authorized evidence and report your conclusion.',
             sourcePath: 'kernels/add.py',
             sourceFiles: ['kernels/add.py'],
             editablePaths: ['kernels/add.py'],
             files: { 'context/sources/kernels/add.py': 'authorized source' },
             input: {},
-            outputSchema: { type: 'object' },
           },
           context,
           30000,
@@ -363,21 +381,21 @@ const continuedProposal: Reply[] = [
   { read: true },
   { delegate: true },
   { read: true },
-  { result: { findings: 'reviewed source' } },
-  { result: { accepted: true } },
+  { result: 'Reviewed source.' },
+  { result: 'Source reviewed.' },
 ];
 
 test('operator stage completes tool continuations and delegated review beyond 24 model calls', async (t) => {
   const fixture = await modelFixture([
     { delegate: true },
     ...Array.from({ length: 24 }, (): Reply => ({ read: true })),
-    { result: { findings: 'reviewed source' } },
-    { result: { accepted: true } },
+    { result: 'Reviewed source.' },
+    { result: 'Source reviewed.' },
   ]);
   t.after(() => fixture.close());
   const result = await fixture.run();
   assert.equal(result.status, 'succeeded');
-  assert.deepEqual(result.output, { accepted: true });
+  assert.equal(object(result.output).text, 'Source reviewed.');
   assert.equal(fixture.requestCount(), 27);
   const budget = await fixture.manager.facts.read('budgets', 'test');
   assert.equal(budget.modelCalls, 27);
@@ -457,13 +475,12 @@ test('operator model stage bounds all calls with one propagated timeout without 
         fallback: 'Bounded request',
         stage: { name: 'test', variables: {} },
       },
-      prompt: 'Return JSON',
+      prompt: 'Review the source',
       sourcePath: 'kernels/add.py',
       sourceFiles: ['kernels/add.py'],
       editablePaths: ['kernels/add.py'],
       files: {},
       input: {},
-      outputSchema: { type: 'object' },
     },
     context,
     250,

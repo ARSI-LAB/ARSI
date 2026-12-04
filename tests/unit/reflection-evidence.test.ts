@@ -12,11 +12,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
-import {
-  FileArtifacts,
-  FileFacts,
-  FileWorkspaces,
-} from '../../src/runtime/storage/index.js';
+import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { evolutionContext } from '../../src/plugins/shared/agent-editing/evolution-context.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
@@ -25,6 +21,7 @@ import { collectEvolutionEvidence } from '../../src/runtime/evolution/evidence.j
 import { resolveCoveringRoots } from '../../src/runtime/evolution/resources.js';
 import { object, string } from '../../src/shared/json.js';
 import { createReflectionAgent } from '../../src/plugins/reflection-agent/service.js';
+import { runResourceEditor } from '../fixtures/resource-editing.js';
 
 const at = (second: number): string =>
   new Date(Date.UTC(2026, 0, 1, 0, 0, second)).toISOString();
@@ -949,38 +946,31 @@ test('authorized empty execution files remain readable by the Reflection Agent a
   const prompt = join(f.root, 'reflection-prompt.md');
   await writeFile(prompt, 'Inspect authorized execution files.');
   let modelRequests = 0;
-  const context = f.context.extend({
+  const context: RuntimeContext = f.context.extend({
     signal: new AbortController().signal,
-    workspaces: new FileWorkspaces(join(f.root, 'workspaces'), f.artifacts),
-    invokeAgent: async (
-      _binding: string,
-      request: JsonObject,
-    ): Promise<JsonObject> => {
-      modelRequests++;
-      const cwd = string(request.cwd);
-      assert.equal(await readFile(join(cwd, emptyPath), 'utf8'), '');
-      assert.equal(
-        await readFile(join(cwd, 'candidate', resourcePath), 'utf8'),
-        '',
-      );
-      const files = await readdir(join(cwd, 'context'), {
-        recursive: true,
-        withFileTypes: true,
-      });
-      const contents = await Promise.all(
-        files
-          .filter((file) => file.isFile())
-          .map((file) => readFile(join(file.parentPath, file.name), 'utf8')),
-      );
-      assert.equal(
-        contents.filter((content) => content === 'available output').length,
-        1,
-      );
-      return {
-        edits: [],
-        reason: 'Empty captured stderr is readable evidence',
-      };
-    },
+    invokeAgent: async (_binding, request) =>
+      runResourceEditor(context, request, async (cwd) => {
+        modelRequests++;
+        assert.equal(await readFile(join(cwd, emptyPath), 'utf8'), '');
+        assert.equal(
+          await readFile(join(cwd, 'candidate', resourcePath), 'utf8'),
+          '',
+        );
+        const files = await readdir(join(cwd, 'context'), {
+          recursive: true,
+          withFileTypes: true,
+        });
+        const contents = await Promise.all(
+          files
+            .filter((file) => file.isFile())
+            .map((file) => readFile(join(file.parentPath, file.name), 'utf8')),
+        );
+        assert.equal(
+          contents.filter((content) => content === 'available output').length,
+          1,
+        );
+        return 'Empty captured stderr is readable evidence';
+      }),
   });
   const operation = await createReflectionAgent({ prompt }, context);
   try {
@@ -1047,50 +1037,46 @@ test('ASCII PDF delivery reaches the Reflection Agent as page previews through e
   const prompt = join(f.root, 'prompt.md');
   await writeFile(prompt, 'Inspect the delivery.');
   let requests = 0;
-  const context = f.context.extend({
+  const context: RuntimeContext = f.context.extend({
     signal: new AbortController().signal,
-    workspaces: new FileWorkspaces(join(f.root, 'workspaces'), f.artifacts),
-    invokeAgent: async (
-      _binding: string,
-      request: JsonObject,
-    ): Promise<JsonObject> => {
-      requests++;
-      const directory = string(request.cwd);
-      const index = object(
-        JSON.parse(
-          await readFile(
-            join(directory, 'context/evolution/index.json'),
-            'utf8',
+    invokeAgent: async (_binding, request) =>
+      runResourceEditor(context, request, async (directory) => {
+        requests++;
+        const index = object(
+          JSON.parse(
+            await readFile(
+              join(directory, 'context/evolution/index.json'),
+              'utf8',
+            ),
           ),
-        ),
-      );
-      const previews = index.previews as JsonObject[];
-      assert.equal(previews.length, 1);
-      assert.equal(previews[0]!.inspection, 'complete');
-      assert.equal(object(previews[0]!.source).artifactRef, artifactRef);
-      assert.deepEqual(previews[0]!.locations, [
-        { page: 1, extractableText: true },
-        { page: 2, extractableText: true },
-        { page: 3, extractableText: false },
-      ]);
-      const preview = await readFile(
-        join(directory, string(previews[0]!.path)),
-        'utf8',
-      );
-      assert.match(preview, /Page 1\nFirst page/);
-      assert.match(preview, /Page 2\nSecond page/);
-      assert.match(preview, /Page 3\n\[No extractable text/);
-      const files = await readdir(join(directory, 'context'), {
-        recursive: true,
-        withFileTypes: true,
-      });
-      for (const file of files.filter((file) => file.isFile()))
-        assert.doesNotMatch(
-          await readFile(join(file.parentPath, file.name), 'utf8'),
-          /%PDF-/,
         );
-      return { edits: [], reason: 'Read all three pages' };
-    },
+        const previews = index.previews as JsonObject[];
+        assert.equal(previews.length, 1);
+        assert.equal(previews[0]!.inspection, 'complete');
+        assert.equal(object(previews[0]!.source).artifactRef, artifactRef);
+        assert.deepEqual(previews[0]!.locations, [
+          { page: 1, extractableText: true },
+          { page: 2, extractableText: true },
+          { page: 3, extractableText: false },
+        ]);
+        const preview = await readFile(
+          join(directory, string(previews[0]!.path)),
+          'utf8',
+        );
+        assert.match(preview, /Page 1\nFirst page/);
+        assert.match(preview, /Page 2\nSecond page/);
+        assert.match(preview, /Page 3\n\[No extractable text/);
+        const files = await readdir(join(directory, 'context'), {
+          recursive: true,
+          withFileTypes: true,
+        });
+        for (const file of files.filter((file) => file.isFile()))
+          assert.doesNotMatch(
+            await readFile(join(file.parentPath, file.name), 'utf8'),
+            /%PDF-/,
+          );
+        return 'Read all three pages';
+      }),
   });
   const operation = await createReflectionAgent({ prompt }, context);
   try {

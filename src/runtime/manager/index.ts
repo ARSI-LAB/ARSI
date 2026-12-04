@@ -63,6 +63,7 @@ import {
 } from './cleanup.js';
 import { RuntimeEvolutionActivation } from './activation.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
+import { evolutionAgentBinding } from '../evolution/validation.js';
 import { MemoryDelivery } from '../evolution/memory-delivery.js';
 import { initializeMemory } from '../evolution/memory.js';
 import { acquireResourceGate } from '../evolution/exclusion.js';
@@ -374,6 +375,20 @@ export class Manager {
           });
           return resumedRecord;
         }
+        if (
+          locked.agentDeliveryVersion !== 1 &&
+          (Object.hasOwn(
+            object(locked.bindingVersions),
+            evolutionAgentBinding,
+          ) ||
+            Object.values(object(object(locked.policy).require ?? {})).some(
+              (requirement) =>
+                object(requirement).contract === agentContract.id,
+            ))
+        )
+          throw new Error(
+            'This unfinished experiment uses the earlier Agent result format. Resume it with its original project version or start a new experiment.',
+          );
         const readPolicy = (source = locked) =>
           new Policy(source.policy, {
             sourcePath: string(source.policySourcePath),

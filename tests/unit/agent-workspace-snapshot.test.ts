@@ -1,0 +1,368 @@
+import assert from 'node:assert/strict';
+import { mkdir, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import {
+  agentContract,
+  type OperationDefinition,
+} from '../../src/contracts/index.js';
+import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+import { digest, object, string } from '../../src/shared/json.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
+
+for (const status of ['running', 'unknown'] as const) {
+  test(`resume handles ${status} Agent receipts without delivery journals`, async (t) => {
+    let runs = 0;
+    const agent: OperationDefinition = {
+      id: 'test.pre-launch-agent',
+      contract: agentContract,
+      configSchema: { type: 'object' },
+      async create() {
+        return {
+          async execute() {
+            runs++;
+            return { text: 'Done.' };
+          },
+          async dispose() {},
+        };
+      },
+    };
+    const fixture = await managerFixture(
+      async (ctx) => {
+        const cwd = await prepareAgentProject(ctx, 'work', {}, [], []);
+        return ctx.invokeAgent('agent', { message: 'Run.', cwd });
+      },
+      {
+        plugins: [agent],
+        bindings: { agent: { plugin: agent.id, config: {} } },
+      },
+    );
+    t.after(() => fixture.dispose());
+    const { manager } = fixture;
+    const write = manager.facts.write.bind(manager.facts);
+    let interrupted = false;
+    manager.facts.write = async (kind, id, value) => {
+      if (
+        !interrupted &&
+        kind === 'calls' &&
+        value.bindingId === 'agent' &&
+        value.status === 'running'
+      ) {
+        interrupted = true;
+        await write(kind, id, { ...value, status });
+        throw new Error('Interrupted before Agent admission');
+      }
+      await write(kind, id, value);
+    };
+
+    await assert.rejects(fixture.run(), /Interrupted before Agent admission/);
+    assert.equal(runs, 0);
+    const prior = (await manager.facts.list('calls')).find(
+      (call) => call.bindingId === 'agent',
+    )!;
+    assert.equal(prior.status, status);
+    await assert.rejects(
+      manager.facts.read('agent-delivery', string(prior.agentDeliveryKey)),
+      { code: 'ENOENT' },
+    );
+    const resume = manager.run(join(manager.rootDirectory, 'recipe.yaml'), {
+      id: 'test',
+      resume: true,
+    });
+    if (status === 'unknown') {
+      await assert.rejects(resume, /unconfirmed execution outcome/);
+      assert.equal(runs, 0);
+      return;
+    }
+    assert.equal((await resume).status, 'succeeded');
+    assert.equal(runs, 1);
+    const receipt = await manager.facts.read('calls', string(prior.callId));
+    assert.equal(receipt.status, 'succeeded');
+  });
+}
+
+for (const outcome of ['unknown', 'succeeded'] as const) {
+  test(`resume compares changes to Agent admission with the prior ${outcome} call`, async (t) => {
+    const submitted: string[] = [];
+    const firstMessage = 'Run. First admission.';
+    const secondMessage = 'Run. Second admission.';
+    let admittedMessage = firstMessage;
+    let finish = false;
+    const agent: OperationDefinition = {
+      id: 'test.rewritten-agent',
+      contract: agentContract,
+      configSchema: { type: 'object' },
+      async create() {
+        return {
+          async execute(input) {
+            const message = string(object(input).message);
+            submitted.push(message);
+            if (outcome === 'unknown')
+              throw Object.assign(new Error('Agent cleanup was unconfirmed'), {
+                status: 'unknown',
+              });
+            return { text: message };
+          },
+          async dispose() {},
+        };
+      },
+    };
+    const fixture = await managerFixture(
+      async (ctx) => {
+        const cwd = await prepareAgentProject(ctx, 'work', {}, [], []);
+        ctx.event.on('rsi/before-agent-invoke', async (_event, next) => {
+          const decision = await next();
+          if (decision.kind === 'proceed')
+            decision.input.message = admittedMessage;
+          return decision;
+        });
+        const output = await ctx.invokeAgent('agent', { message: 'Run.', cwd });
+        if (!finish) throw new Error('Interrupted after Agent success');
+        return output;
+      },
+      {
+        plugins: [agent],
+        bindings: { agent: { plugin: agent.id, config: {} } },
+      },
+    );
+    t.after(() => fixture.dispose());
+    const { manager } = fixture;
+    await assert.rejects(
+      fixture.run(),
+      outcome === 'unknown'
+        ? /cleanup was unconfirmed/
+        : /Interrupted after Agent success/,
+    );
+    const prior = (await manager.facts.list('calls')).find(
+      (call) => call.bindingId === 'agent',
+    )!;
+    assert.equal(prior.status, outcome);
+    assert.match(string(prior.path), /^agent\/[a-f0-9]{64}\/1$/);
+    const resume = () =>
+      manager.run(join(manager.rootDirectory, 'recipe.yaml'), {
+        id: 'test',
+        resume: true,
+      });
+    if (outcome === 'unknown') {
+      admittedMessage = secondMessage;
+      await assert.rejects(resume(), /outcome remains unconfirmed/);
+      assert.deepEqual(submitted, [firstMessage]);
+    } else {
+      const messages = [secondMessage, firstMessage, secondMessage];
+      const keys = new Set([prior.agentDeliveryKey]);
+      for (const [index, message] of messages.entries()) {
+        admittedMessage = message;
+        finish = index === messages.length - 1;
+        if (finish) assert.equal((await resume()).status, 'succeeded');
+        else await assert.rejects(resume(), /Interrupted after Agent success/);
+        const receipt = await manager.facts.read('calls', string(prior.callId));
+        assert.equal(object(receipt.input).message, message);
+        keys.add(receipt.agentDeliveryKey);
+      }
+      assert.equal(keys.size, 4);
+      assert.deepEqual(submitted, [firstMessage, ...messages]);
+    }
+  });
+}
+
+test('a saved edit survives interruption before the Agent success receipt', async () => {
+  let runs = 0;
+  const agent: OperationDefinition = {
+    id: 'test.snapshot-agent',
+    contract: agentContract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute(input, context) {
+          runs++;
+          const cwd = string(object(input).cwd);
+          await writeFile(join(cwd, 'candidate', 'source.txt'), 'after');
+          await mkdir(join(cwd, 'candidate', 'node_modules'));
+          await writeFile(
+            join(cwd, 'candidate', 'node_modules', 'cache.txt'),
+            'excluded',
+          );
+          assert.equal(context.agentProject, cwd);
+          return { text: 'Modified source.' };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    async (ctx) => {
+      const cwd = await prepareAgentProject(
+        ctx,
+        'edit',
+        { 'candidate/source.txt': 'before' },
+        [],
+        [],
+      );
+      return ctx.invokeAgent('agent', {
+        message: 'Edit the candidate.',
+        cwd,
+        capture: ['candidate'],
+      });
+    },
+    { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
+  );
+  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
+  let interrupted = false;
+  fixture.manager.facts.write = async (kind, id, value) => {
+    if (
+      !interrupted &&
+      kind === 'calls' &&
+      value.bindingId === 'agent' &&
+      value.status === 'succeeded'
+    ) {
+      interrupted = true;
+      throw new Error('lost success receipt');
+    }
+    return write(kind, id, value);
+  };
+  try {
+    await assert.rejects(fixture.run(), /lost success receipt/);
+    assert.equal(runs, 1);
+    const resumed = await fixture.manager.run(
+      join(fixture.manager.rootDirectory, 'recipe.yaml'),
+      { id: 'test', resume: true },
+    );
+    assert.equal(resumed.status, 'succeeded');
+    assert.equal(runs, 1);
+    const call = (await fixture.manager.facts.list('calls')).find(
+      (call) => call.bindingId === 'agent' && call.status === 'succeeded',
+    )!;
+    const manifest = object(
+      await fixture.manager.artifacts.readJson(
+        string(object(call.output).snapshotRef),
+      ),
+    );
+    assert.equal(manifest.text, 'Modified source.');
+    assert.ok(Array.isArray(manifest.items));
+    const fileTree = object(
+      await fixture.manager.artifacts.readJson(
+        string(object(manifest.items[0]).artifactRef),
+      ),
+    );
+    assert.ok(Array.isArray(fileTree.files));
+    assert.deepEqual(
+      fileTree.files.map((file) => [
+        object(file).path,
+        Buffer.from(string(object(file).base64), 'base64').toString(),
+      ]),
+      [['source.txt', 'after']],
+    );
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('an unfinished legacy JSON edit is not regenerated during resume', async () => {
+  let runs = 0;
+  const agent: OperationDefinition = {
+    id: 'test.legacy-editor',
+    contract: agentContract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute() {
+          runs++;
+          return { text: 'done' };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    async (ctx) => {
+      const cwd = await prepareAgentProject(
+        ctx,
+        'edit',
+        { 'candidate/source.txt': 'before' },
+        [],
+        [],
+      );
+      await ctx.invokeAgent('agent', {
+        message: 'Edit the candidate.',
+        cwd,
+        capture: ['candidate'],
+      });
+      throw new Error('parent interrupted before acceptance');
+    },
+    { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
+  );
+  try {
+    await assert.rejects(fixture.run(), /parent interrupted before acceptance/);
+    const locked = await fixture.manager.facts.read('definitions', 'test');
+    delete locked.digest;
+    delete locked.agentDeliveryVersion;
+    await fixture.manager.facts.write('definitions', 'test', {
+      ...locked,
+      digest: digest(locked),
+    });
+    await assert.rejects(
+      fixture.manager.run(join(fixture.manager.rootDirectory, 'recipe.yaml'), {
+        id: 'test',
+        resume: true,
+      }),
+      /original project version/,
+    );
+    assert.equal(runs, 1);
+  } finally {
+    await fixture.dispose();
+  }
+});
+
+test('a missing capture directory is rejected without losing another candidate', async () => {
+  const agent: OperationDefinition = {
+    id: 'test.partial-editor',
+    contract: agentContract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute(input) {
+          const cwd = string(object(input).cwd);
+          await rm(join(cwd, 'candidates', '01'), { recursive: true });
+          await writeFile(join(cwd, 'candidates', '02', 'source.txt'), 'after');
+          await writeFile(
+            join(cwd, 'notes'),
+            'A file where the optional notes directory belongs',
+          );
+          return { text: 'Second candidate completed.' };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    async (ctx) => {
+      const cwd = await prepareAgentProject(ctx, 'edit', {}, [], []);
+      return ctx.invokeAgent('agent', {
+        message: 'Edit the candidates.',
+        cwd,
+        capture: ['candidates/01', 'candidates/02'],
+      });
+    },
+    { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
+  );
+  try {
+    await fixture.run();
+    const call = (await fixture.manager.facts.list('calls')).find(
+      (call) => call.bindingId === 'agent',
+    )!;
+    const manifest = object(
+      await fixture.manager.artifacts.readJson(
+        string(object(call.output).snapshotRef),
+      ),
+    );
+    assert.ok(Array.isArray(manifest.items));
+    assert.match(
+      string(object(manifest.items[0]).error),
+      /candidate.*candidates\/01/i,
+    );
+    assert.equal(object(manifest.items[1]).reason, '');
+    assert.equal(typeof object(manifest.items[1]).artifactRef, 'string');
+  } finally {
+    await fixture.dispose();
+  }
+});

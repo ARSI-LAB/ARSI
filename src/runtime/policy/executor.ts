@@ -13,9 +13,8 @@ import {
   string,
   freezeSnapshot,
 } from '../../shared/json.js';
-import { validate } from '../../shared/schema.js';
-import { validatedFallback } from '../../shared/agent-output.js';
-import { AgentOutputRetriesExhaustedError } from '../../contracts/runtime/errors.js';
+import { SchemaValidationError, validate } from '../../shared/schema.js';
+import { AgentDeliveryIncompleteError } from '../../contracts/runtime/errors.js';
 import { evaluateTemplate } from './expression.js';
 import {
   type ItemResult,
@@ -481,7 +480,7 @@ export async function runPolicy(
       } catch (error) {
         if (
           !(
-            error instanceof AgentOutputRetriesExhaustedError ||
+            error instanceof AgentDeliveryIncompleteError ||
             error instanceof PolicyOutputUnavailableError
           )
         )
@@ -489,7 +488,7 @@ export async function runPolicy(
         result = {
           kind: 'unavailable',
           reason:
-            error instanceof AgentOutputRetriesExhaustedError
+            error instanceof AgentDeliveryIncompleteError
               ? `${stepPath}: ${error.message}`
               : error.message,
         };
@@ -590,12 +589,17 @@ export async function runPolicy(
   };
   if (result.kind === 'unavailable') {
     const schema = policy.outputSchema;
-    const fallback = validatedFallback(
-      typeof schema === 'object' ? schema.default : undefined,
-      schema,
-    );
+    const fallback =
+      typeof schema === 'object' ? structuredClone(schema.default) : undefined;
     if (fallback === undefined)
       throw new PolicyOutputUnavailableError(result.reason);
+    try {
+      validate(schema, fallback, 'policy.output.default');
+    } catch (error) {
+      if (error instanceof SchemaValidationError)
+        throw new PolicyOutputUnavailableError(result.reason, { cause: error });
+      throw error;
+    }
     completed();
     return fallback;
   }

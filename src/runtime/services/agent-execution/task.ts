@@ -4,35 +4,15 @@ import type {
   JsonObject,
   Operation,
 } from '../../../contracts/index.js';
-import { AgentOutputError } from '../../../contracts/runtime/errors.js';
 import {
   agentContract,
   type AgentInput,
 } from '../../../contracts/plugin-types/agent.js';
 import { agentObservationSchema } from '../../../contracts/models/agent-record.js';
-import {
-  compileSchema,
-  parseConfig,
-  validateSchemaDefinition,
-} from '../../../shared/schema.js';
-import { object } from '../../../shared/json.js';
-import { isLegacyAgentOutputMessage } from '../../../shared/agent-output.js';
+import { parseConfig } from '../../../shared/schema.js';
 import { FileAgentRecorder } from '../../storage/agent-records.js';
 import { agentProgress } from './progress.js';
-
-/** Workers can relay a confirmed format failure without preserving its prototype. */
-function backendError(error: unknown): unknown {
-  if (!error || typeof error !== 'object' || error instanceof AgentOutputError)
-    return error;
-  if ('status' in error && error.status !== 'failed') return error;
-  if (!('message' in error) || typeof error.message !== 'string') return error;
-  const name = 'name' in error ? error.name : 'Error';
-  const legacyFormatError =
-    name === 'Error' && isLegacyAgentOutputMessage(error.message);
-  return name === 'AgentOutputError' || legacyFormatError
-    ? new AgentOutputError(error.message, { cause: error })
-    : error;
-}
+import { deliverAgentTask } from './delivery.js';
 
 /** Installed by the registry for every Agent. Plugins need only execute/dispose. */
 export function managedAgentOperation(operation: Operation): Operation {
@@ -44,13 +24,7 @@ export function managedAgentOperation(operation: Operation): Operation {
         input,
         'Agent input',
       );
-      validateSchemaDefinition(request.outputSchema, 'Agent outputSchema');
       context.signal.throwIfAborted();
-      const validateOutput = compileSchema(
-        request.outputSchema,
-        'Agent output',
-      );
-      const directory = request.cwd;
       const controller = new AbortController();
       const signal = AbortSignal.any([context.signal, controller.signal]);
       const execution = (async (): Promise<JsonObject> => {
@@ -109,36 +83,12 @@ export function managedAgentOperation(operation: Operation): Operation {
           }
           return Reflect.apply(context.event.emit, context.event, args);
         }) as EventPipeline['emit'];
-        const scope = context.extend({
-          agentProject: directory,
-          signal,
-          event: { ...context.event, emit },
-        });
         try {
-          let output;
-          try {
-            output = await operation.execute(input, scope);
-          } catch (error) {
-            if (
-              error &&
-              typeof error === 'object' &&
-              'status' in error &&
-              error.status === 'unknown'
-            )
-              throw error;
-            signal.throwIfAborted();
-            throw backendError(error);
-          }
-          signal.throwIfAborted();
-          try {
-            validateOutput(output);
-            return object(output);
-          } catch (error) {
-            throw new AgentOutputError(
-              error instanceof Error ? error.message : String(error),
-              { cause: error },
-            );
-          }
+          return await deliverAgentTask(
+            operation,
+            request,
+            context.extend({ signal, event: { ...context.event, emit } }),
+          );
         } finally {
           reportProgress = undefined;
           try {

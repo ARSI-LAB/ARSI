@@ -102,10 +102,6 @@ test('Memory reaches Agent projects through the pinned caller version and leaves
       return {
         async execute(input) {
           const cwd = string(object(input).cwd);
-          assert.match(
-            cwd.replaceAll('\\', '/'),
-            /agent-projects\/[a-f0-9]{64}\/project$/,
-          );
           for (const instructions of ['AGENTS.md', 'CLAUDE.md']) {
             const path = join(cwd, instructions);
             assert.equal((await lstat(path)).mode & 0o222, 0);
@@ -117,7 +113,7 @@ test('Memory reaches Agent projects through the pinned caller version and leaves
           delivered.push(
             await readFile(join(cwd, 'context/memory/notes.md'), 'utf8'),
           );
-          return {};
+          return { text: 'read' };
         },
         async dispose() {},
       };
@@ -145,7 +141,6 @@ test('Memory reaches Agent projects through the pinned caller version and leaves
         await caller.invokeAgent('reader', {
           cwd,
           message: 'Inspect',
-          outputSchema: {},
         });
         await assert.rejects(readFile(join(cwd, 'context/memory/notes.md')), {
           code: 'ENOENT',
@@ -225,7 +220,7 @@ test('Agent middleware sees the prepared Memory and cached workspaces retain the
               backendCalls++;
               assert.equal(object(input).message, 'checked');
               assert.equal(context.agentProject, object(input).cwd);
-              return { cwd: object(input).cwd! };
+              return { text: 'read' };
             },
             async dispose() {},
           };
@@ -254,12 +249,15 @@ test('Agent middleware sees the prepared Memory and cached workspaces retain the
                   }
                 : decision;
             });
-          const request = { cwd, message: 'inspect', outputSchema: {} };
-          const result = await ctx.invokeAgent('reader', request);
-          const path = join(string(result.cwd), 'context/memory/lesson.md');
+          const request = { cwd, message: 'inspect' };
+          await ctx.invokeAgent('reader', request);
           const receipt = (await ctx.facts.list('calls')).find(
             (c) => c.bindingId === 'reader',
           )!;
+          const path = join(
+            string(object(receipt.input).cwd),
+            'context/memory/lesson.md',
+          );
           const project = parseFileTree(
             await ctx.artifacts.readJson(
               string(receipt.agentProjectArtifactRef),

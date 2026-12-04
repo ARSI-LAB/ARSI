@@ -18,7 +18,7 @@ export type AgentEvent =
       name?: string;
     }
   | { type: 'run.linked'; parentRunId: string; role?: string; name?: string }
-  | { type: 'task.submitted'; text: string; outputSchema: JsonObject }
+  | { type: 'task.submitted'; text: string; outputSchema?: JsonObject }
   | { type: 'startup.retrying'; reason: string }
   | {
       type: 'session.started';
@@ -108,11 +108,14 @@ export const agentObservationSchema = recordSchema(
           },
           ['type', 'parentRunId', 'backend'],
         ),
-        recordSchema({
-          type: { const: 'task.submitted' },
-          text,
-          outputSchema: { type: 'object' },
-        }),
+        recordSchema(
+          {
+            type: { const: 'task.submitted' },
+            text,
+            outputSchema: { type: 'object' },
+          },
+          ['type', 'text'],
+        ),
         recordSchema(
           {
             type: { const: 'run.linked' },

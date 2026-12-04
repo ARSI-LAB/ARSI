@@ -1,8 +1,5 @@
+import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { observeNative } from '../shared/native-agent/observe.js';
-import {
-  outputInstructions,
-  parseAgentResult,
-} from '../shared/native-agent/result.js';
 import {
   createAgentSession,
   DefaultResourceLoader,
@@ -25,15 +22,10 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
-import { AgentOutputError } from '../../contracts/runtime/errors.js';
+import { AgentSessionUnavailableError } from '../../contracts/runtime/errors.js';
 import { createProjectSubagentTool, readProjectRole } from './subagent.js';
 import { piObservations } from './observations.js';
 import { projectTools } from './project-tools.js';
-import {
-  SchemaValidationError,
-  validate,
-  validateSchemaDefinition,
-} from '../../shared/schema.js';
 import { configDefaults, type AgentPiConfig } from './schema.js';
 
 /** Resolve only for execution; persisted config keeps environment references. */
@@ -154,9 +146,6 @@ export async function createPiSession(
         });
         const model = runtime.getModel('rsi', modelName);
         if (!model) throw new Error('Configured Pi model unavailable');
-        const schema = request.outputSchema;
-        if (request.parentRunId !== null)
-          validateSchemaDefinition(schema, 'Pi child outputSchema');
         const settingsManager = SettingsManager.inMemory({
           cacheWarming: 'off',
           compaction: {
@@ -196,7 +185,6 @@ export async function createPiSession(
           additionalSkillPaths: hasSkills ? [skills] : [],
           agentsFilesOverride: () => ({ agentsFiles }),
           appendSystemPrompt: [],
-          systemPrompt: outputInstructions(schema),
         });
         await resourceLoader.reload();
         const tools = projectTools(cwd);
@@ -213,6 +201,56 @@ export async function createPiSession(
           );
           if (tool) tools.push(tool);
         }
+        for (const { name, description, inputSchema } of request.tools ?? []) {
+          if (tools.some((tool) => tool.name === name))
+            throw new Error(
+              `Agent tool name conflicts with a Pi tool: ${name}`,
+            );
+          tools.push({
+            name,
+            label: name,
+            description,
+            parameters: inputSchema,
+            async execute(_id, input, toolSignal) {
+              toolSignal?.throwIfAborted();
+              const result = await context.callAgentTool(name, object(input));
+              return {
+                content: [
+                  {
+                    type: 'text',
+                    text:
+                      typeof result === 'string'
+                        ? result
+                        : JSON.stringify(result),
+                  },
+                ],
+                details: {},
+              };
+            },
+          });
+        }
+        const resumable =
+          request.parentRunId === null &&
+          shouldRetainAgentSession(request, context);
+        const sessions = join(
+          context.agentSessionDirectory ?? context.directory,
+          'pi-sessions',
+        );
+        let sessionManager: SessionManager;
+        if (request.sessionId) {
+          const file = SessionManager.findById(
+            cwd,
+            request.sessionId,
+            sessions,
+          );
+          if (!file)
+            throw new AgentSessionUnavailableError('Pi session is unavailable');
+          sessionManager = SessionManager.open(file, sessions);
+        } else {
+          sessionManager = resumable
+            ? SessionManager.create(cwd, sessions)
+            : SessionManager.inMemory(cwd);
+        }
         ({ session } = await createAgentSession({
           cwd,
           agentDir,
@@ -221,7 +259,7 @@ export async function createPiSession(
           thinkingLevel,
           customTools: tools,
           resourceLoader,
-          sessionManager: SessionManager.inMemory(cwd),
+          sessionManager,
           settingsManager,
         }));
         unsubscribe = session.subscribe((event) => {
@@ -325,7 +363,6 @@ export async function createPiSession(
             event: {
               type: 'task.submitted',
               text: request.message,
-              outputSchema: schema,
             },
           });
           await session.prompt(request.message, {
@@ -345,13 +382,14 @@ export async function createPiSession(
             throw new Error(
               message.errorMessage ?? `Agent response ${message.stopReason}`,
             );
-          const response =
-            message?.role === 'assistant'
-              ? message.content
-                  .filter((item) => item.type === 'text')
-                  .map((item) => item.text)
-                  .join('')
-              : '';
+          if (message?.role !== 'assistant')
+            throw new Error('Pi returned no final assistant message');
+          if (message.stopReason !== 'stop')
+            throw new Error(`Pi task did not complete (${message.stopReason})`);
+          const response = message.content
+            .filter((item) => item.type === 'text')
+            .map((item) => item.text)
+            .join('');
           finishMessage(response);
           publish({
             runId: request.runId,
@@ -364,16 +402,10 @@ export async function createPiSession(
             },
           });
           executionFinished = true;
-          const result = parseAgentResult(response);
-          if (request.parentRunId !== null) {
-            try {
-              validate(schema, result, 'Pi child output');
-            } catch (error) {
-              if (!(error instanceof SchemaValidationError)) throw error;
-              throw new AgentOutputError(error.message, { cause: error });
-            }
-          }
-          return object(result);
+          return {
+            text: response,
+            ...(resumable ? { sessionId: sessionManager.getSessionId() } : {}),
+          };
         } finally {
           signal.removeEventListener('abort', cancel);
         }

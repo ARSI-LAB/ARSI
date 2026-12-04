@@ -68,7 +68,7 @@ arsi（Recursive Self-Improvement）是面向 Agent 和 AI 基础设施的插件
 **Evidence（证据）** 是运行过程中保存的执行轨迹、日志、交付物等材料，为后续分析、学习和选择提供依据。Runtime 为声明不同证据视图的插件提供不同的输入内容：
 
 | 视图 | 执行证据 | 评测反馈 |
-| --- | --- | --- |
+| ------------------ | ---------------------------------------------- | ------------------------------------------ |
 | `training` | 证据预算内的完整脱敏轨迹与文件。 | 授权的测量指标、指标定义、检查结果和诊断。 |
 | `execution` | 完整脱敏轨迹与文件，适合对评判结果盲测。 | 屏蔽评分及判题字段。 |
 | `training-summary` | 有字节上限的 JSON 预览，包括轨迹的开头和结尾。 | 授权的测量指标、指标定义、检查结果和诊断。 |
@@ -119,8 +119,9 @@ sequenceDiagram
   Core-->>Proposer: 候选文件与执行记录
   Proposer->>Core: 使用当前项目调用 Agent
   Core->>Agent: 请求文件修改方案，有可用 Memory 时附上固定版本
-  Agent-->>Proposer: 修改方案
-  Proposer->>Proposer: 校验方案<br/>在临时工作区应用修改
+  Agent->>Agent: 编辑候选副本
+  Agent-->>Core: 完成任务，可附上说明
+  Core-->>Proposer: 已保存的文件快照和说明
   Proposer->>Core: 提交修改（commit）
   Core->>App: commit，校验修改
 

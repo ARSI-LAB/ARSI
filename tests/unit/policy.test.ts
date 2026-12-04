@@ -4,10 +4,7 @@ import assert from 'node:assert/strict';
 import { Policy } from '../../src/runtime/policy/index.js';
 import type { PolicyExecutionOptions } from '../../src/runtime/policy/executor.js';
 import type { JsonObject, JsonValue } from '../../src/contracts/index.js';
-import {
-  AgentOutputError,
-  AgentOutputRetriesExhaustedError,
-} from '../../src/contracts/runtime/errors.js';
+import { AgentDeliveryIncompleteError } from '../../src/contracts/runtime/errors.js';
 import { object } from '../../src/shared/json.js';
 
 const base = {
@@ -108,11 +105,7 @@ test('an unavailable foreach item leaves other items executable and survives che
     invoke: async (_name: string, input: JsonValue): Promise<JsonValue> => {
       const value = object(input);
       if (value.entry === 'b')
-        throw new AgentOutputRetriesExhaustedError(
-          3,
-          new AgentOutputError('invalid item b'),
-          {},
-        );
+        throw new AgentDeliveryIncompleteError('invalid item b');
       if (value.entry) return { value: value.entry };
       if (Object.hasOwn(value, 'checked')) return value;
       consumed.push(value.value!);

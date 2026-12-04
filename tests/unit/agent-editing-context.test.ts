@@ -1,17 +1,19 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext } from '../../src/contracts/index.js';
 import {
   agentConfigSchema,
-  requestEdit,
+  editResource,
+  requestFileEdit,
   resourceFiles,
 } from '../../src/plugins/shared/agent-editing/index.js';
 import { prepareAgentProject } from '../../src/index.js';
 import { createArtifactSelector } from '../../src/plugins/selector-artifacts/service.js';
-import { FileArtifacts } from '../../src/runtime/storage/index.js';
+import { runResourceEditor } from '../fixtures/resource-editing.js';
+import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { string } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
 
@@ -25,8 +27,10 @@ test('selector sends the rendered natural-language body and keeps candidate evid
     template,
     '  Compare {{candidateCount}} candidates in {{candidatesPath}}.\n\n{{rubric}}  \n',
   );
-  const context = new RuntimeContext().extend({
+  const context: RuntimeContext = new RuntimeContext().extend({
     directory: root,
+    experimentId: 'editor-context',
+    signal: new AbortController().signal,
     artifacts: new FileArtifacts(join(root, 'artifacts')),
     readEvidence: async () => ({ delivery: 'artifact text' }),
     invokeAgent: async (_binding, request) => {
@@ -40,11 +44,14 @@ test('selector sends the rendered natural-language body and keeps candidate evid
         ),
         [{ label: 0, delivery: { delivery: 'artifact text' } }],
       );
-      assert.deepEqual(request.outputSchema.required, [
-        'selectedIndex',
-        'reason',
-      ]);
-      return { selectedIndex: 0, reason: 'Correct' };
+      assert.deepEqual(
+        request.tools?.map(({ name }) => name),
+        ['select'],
+      );
+      return {
+        text: 'Correct',
+        toolCalls: [{ name: 'select', input: { label: 0 } }],
+      };
     },
   });
   const operation = await createArtifactSelector(
@@ -78,9 +85,12 @@ test('editor rejects removed context configuration and preserves large instructi
       ),
     );
     let invoked = false;
-    const context = new RuntimeContext().extend({
+    const context: RuntimeContext = new RuntimeContext().extend({
       directory: root,
+      experimentId: 'editor-context',
+      signal: new AbortController().signal,
       artifacts: new FileArtifacts(join(root, 'artifacts')),
+      facts: new FileFacts(join(root, 'facts')),
       readEvidence: async (refs, options) => {
         assert.deepEqual(refs, ['measurement']);
         assert.deepEqual(options, { view: 'execution' });
@@ -102,14 +112,20 @@ test('editor rejects removed context configuration and preserves large instructi
             await readFile(join(cwd, 'context/instructions.md'), 'utf8')
           ).startsWith(`${content}\n\n`),
         );
-        return {
-          edits: [{ path: 'context/notes.md', content: 'Tampered note' }],
-          reason: 'Record a note in the candidate tree',
-        };
+        return runResourceEditor(context, request, async (directory) => {
+          await mkdir(join(directory, 'candidate/context'), {
+            recursive: true,
+          });
+          await writeFile(
+            join(directory, 'candidate/context/notes.md'),
+            'Tampered note',
+          );
+          return 'Record a note in the candidate tree';
+        });
       },
     });
     await assert.rejects(
-      requestEdit(
+      editResource(
         { prompt },
         { goal: 'Improve', evidenceRefs: ['measurement'] },
         null,
@@ -139,14 +155,17 @@ test('the editor reads text resources and the current prompt for each request', 
   t.after(() => rm(root, { recursive: true, force: true }));
   const prompt = join(root, 'prompt.md');
   const artifacts = new FileArtifacts(join(root, 'artifacts'));
-  const context = new RuntimeContext().extend({
+  const context: RuntimeContext = new RuntimeContext().extend({
     directory: root,
+    experimentId: 'editor-context',
+    signal: new AbortController().signal,
     artifacts,
     readEvidence: async () => ({}),
-    invokeAgent: async (_binding, request) => ({
-      edits: [],
-      reason: await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8'),
-    }),
+    facts: new FileFacts(join(root, 'facts')),
+    invokeAgent: async (_binding, request) =>
+      runResourceEditor(context, request, (cwd) =>
+        readFile(join(cwd, 'AGENTS.md'), 'utf8'),
+      ),
   });
   const snapshot = await artifacts.putJson({
     kind: 'file-tree',
@@ -176,13 +195,13 @@ test('the editor reads text resources and the current prompt for each request', 
     'Check the revised evidence.',
   ]) {
     await writeFile(prompt, instructions);
-    const response = await requestEdit(
+    const response = await requestFileEdit(
       { prompt },
       { goal: 'Improve' },
       snapshot,
       context,
       'Improve the supplied files.',
     );
-    assert.ok(string(response.reason).startsWith(instructions + '\n'));
+    assert.ok(response.text.startsWith(instructions + '\n'));
   }
 });

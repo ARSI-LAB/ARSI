@@ -184,20 +184,24 @@ const summaryReferenceProperties = {
   measurementRefs: refs(0),
   decisionRef: { anyOf: [ref, { type: 'null' }] },
 };
+const insightProperties = {
+  text,
+  basis: { enum: ['evaluation', 'agent-report', 'hypothesis'] },
+};
 const insights = {
   type: 'array',
-  items: recordSchema({
-    text,
-    basis: { enum: ['evaluation', 'agent-report', 'hypothesis'] },
-  }),
+  items: recordSchema(insightProperties),
 };
+export const registerInsightSchema = recordSchema({
+  category: { enum: ['lesson', 'avoid', 'try'] },
+  ...insightProperties,
+});
 const summaryResponseProperties: JsonObject = {
   explanation: { type: 'string' },
   lessons: insights,
   avoidPatterns: insights,
   tryPatterns: insights,
 };
-export const summaryResponseSchema = recordSchema(summaryResponseProperties);
 export const summarySchema = recordSchema({
   schemaVersion: { const: 'rsi.operator-summary/v1' },
   summaryStatus: { enum: ['available', 'unavailable'] },
@@ -278,6 +282,7 @@ export type MetricsHistory = {
   summaryRefs: string[];
 };
 export const metricsDiagnosisSchema: JsonObject = {
+  type: 'object',
   oneOf: [
     recordSchema({
       status: { const: 'hypothesis' },

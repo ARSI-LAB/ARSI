@@ -20,6 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import {
   defineContract,
+  parseFileTree,
   agentContract,
   type RuntimeContext,
   type JsonObject,
@@ -36,6 +37,7 @@ import { prepareOperatorCase } from '../../src/plugins/evaluator-operatorbench/k
 import { adaptSdkResult } from '../../src/plugins/evaluator-operatorbench/result.js';
 import {
   readHistory,
+  operatorScalar,
   priorHistory,
 } from '../../src/plugins/shared/operator-attempt/service.js';
 import {
@@ -66,6 +68,7 @@ async function setup(
   ) => Promise<JsonObject>,
   noIssues = false,
   options: {
+    fileEditor?: (request: AgentInput) => Promise<AgentOutput>;
     failSummary?: boolean;
     initialValid?: boolean;
     noChange?: boolean;
@@ -120,7 +123,11 @@ async function setup(
     configSchema: { type: 'object' },
     async create() {
       return {
-        async execute(request, context): Promise<JsonObject> {
+        async execute(request, context): Promise<AgentOutput> {
+          if (options.fileEditor) {
+            await context.charge('modelCalls', 1);
+            return options.fileEditor(request);
+          }
           const input = object(
             JSON.parse(
               await readFile(join(request.cwd, 'context/input.json'), 'utf8'),
@@ -139,14 +146,30 @@ async function setup(
           });
           await context.charge('modelCalls', 1);
           const stage = input.stage;
-          if (stage === 'diagnose-metrics')
-            return options.noMetricsHypothesis
-              ? {
-                  status: 'no-new-hypothesis',
-                  reason: 'No distinct testable transformation remains',
-                }
-              : options.invalidMetrics
-                ? { invalid: true }
+          if (stage === 'generate' || stage === 'repair') {
+            assert.equal(request.tools, undefined);
+            assert.deepEqual(request.capture, ['candidate']);
+          } else {
+            assert.deepEqual(
+              request.tools?.map(({ name }) => name),
+              [stage === 'summarize' ? 'register_insight' : 'submit_diagnosis'],
+            );
+            assert.equal(request.capture, undefined);
+          }
+          if (stage === 'diagnose-metrics') {
+            if (options.invalidMetrics) {
+              await assert.rejects(
+                context.callAgentTool('submit_diagnosis', { invalid: true }),
+              );
+              return { text: 'No diagnosis submitted.' };
+            }
+            await context.callAgentTool(
+              'submit_diagnosis',
+              options.noMetricsHypothesis
+                ? {
+                    status: 'no-new-hypothesis',
+                    reason: 'No distinct testable transformation remains',
+                  }
                 : {
                     status: 'hypothesis',
                     category: 'vector',
@@ -155,9 +178,12 @@ async function setup(
                     rootCause: 'Scalar overhead is a hypothesis',
                     recommendedFix: 'Hoist invariant scalar work',
                     evidence: [object(input.evidenceGuide).example],
-                  };
-          if (stage === 'diagnose')
-            return {
+                  },
+            );
+            return { text: 'Analyzed the measured profile.' };
+          }
+          if (stage === 'diagnose') {
+            await context.callAgentTool('submit_diagnosis', {
               issues: noIssues
                 ? []
                 : [
@@ -168,42 +194,52 @@ async function setup(
                       evidence: ['x does not change in the visible loop'],
                     },
                   ],
-            };
+            });
+            return { text: 'Reviewed the source.' };
+          }
           if (stage === 'summarize' && options.invalidSummary)
-            return { invalid: true };
+            return { text: '' };
           if (stage === 'summarize' && options.failSummary)
             throw new Error('Fixture summary model failed');
-          if (stage === 'summarize')
+          if (stage === 'summarize') {
+            const basis = options.summaryBasis ?? 'hypothesis';
+            const lesson = context.callAgentTool('register_insight', {
+              category: 'lesson',
+              text: 'Use one hypothesis',
+              basis,
+            });
+            if (
+              basis === 'evaluation' &&
+              Array.isArray(input.measurementRefs) &&
+              !input.measurementRefs.length
+            )
+              await assert.rejects(lesson, /evaluation.*measurement/i);
+            else await lesson;
+            await context.callAgentTool('register_insight', {
+              category: 'avoid',
+              text: 'Previously reported change',
+              basis: 'agent-report',
+            });
+            await context.callAgentTool('register_insight', {
+              category: 'try',
+              text: 'Try another source-backed change',
+              basis: 'hypothesis',
+            });
             return {
-              explanation: 'Observed attempt facts; cause remains a hypothesis',
-              lessons: [
-                {
-                  text: 'Use one hypothesis',
-                  basis: options.summaryBasis ?? 'hypothesis',
-                },
-              ],
-              avoidPatterns: [
-                { text: 'Previously reported change', basis: 'agent-report' },
-              ],
-              tryPatterns: [
-                {
-                  text: 'Try another source-backed change',
-                  basis: 'hypothesis',
-                },
-              ],
+              text: 'Observed attempt facts; cause remains a hypothesis',
             };
+          }
           if (stage === options.editRejection?.stage) {
             await Promise.resolve();
             throw options.editRejection.error;
           }
           if (stage === options.invalidEdits) {
             await Promise.resolve();
-            return {
-              edits: [
-                { path: 'input.py', content: 'unauthorized replacement' },
-              ],
-              reason: 'Invalid response',
-            };
+            await writeFile(
+              join(request.cwd, 'candidate/input.py'),
+              'unauthorized replacement',
+            );
+            return { text: 'Attempted an unauthorized source change' };
           }
           const marker =
             options.metrics && options.initialValid
@@ -213,23 +249,19 @@ async function setup(
                 : generation++ === 0 && !options.initialValid
                   ? 'fixture:incorrect'
                   : 'fixture:latency=8';
-          return {
-            edits: options.noChange
-              ? []
-              : [
-                  {
-                    path: options.bundle
-                      ? 'tiling.py'
-                      : string(input.sourcePath),
-                    content:
-                      options.outputSource ??
-                      (options.bundle
-                        ? 'BLOCK = 64\n'
-                        : operatorFixtureSource(marker)),
-                  },
-                ],
-            reason: options.outputReason ?? `Changed ${marker}`,
-          };
+          if (!options.noChange)
+            await writeFile(
+              join(
+                request.cwd,
+                'candidate',
+                options.bundle ? 'tiling.py' : string(input.sourcePath),
+              ),
+              options.outputSource ??
+                (options.bundle
+                  ? 'BLOCK = 64\n'
+                  : operatorFixtureSource(marker)),
+            );
+          return { text: options.outputReason ?? `Changed ${marker}` };
         },
         async dispose() {},
       };
@@ -266,7 +298,11 @@ async function setup(
         driver: { contract: 'contract.operator-driver' },
         evaluator: { contract: 'contract.operatorbench' },
         selector: { contract: 'contract.selector-metrics' },
-        proposer: { contract: 'contract.proposer-operator' },
+        proposer: {
+          contract: options.fileEditor
+            ? 'contract.proposer'
+            : 'contract.proposer-operator',
+        },
         summarizer: { contract: 'contract.summarizer-operator' },
         agent: { contract: 'contract.agent' },
       },
@@ -316,6 +352,14 @@ async function setup(
       },
     },
   };
+  if (options.fileEditor) {
+    const prompt = join(fixture.root, 'file-editor.md');
+    await writeFile(prompt, 'Edit the authorized kernel source directly.');
+    bindings.proposer = {
+      plugin: 'proposer.agent',
+      config: { agentRef: 'agent', prompt },
+    };
+  }
   if (options.historyWindow !== undefined)
     object(object(bindings.proposer).config).historyWindow =
       options.historyWindow;
@@ -373,6 +417,85 @@ async function baseline(context: RuntimeContext) {
   );
   return { entry, baselineRef: string(evaluated.measurementRef) };
 }
+
+test('a generic proposer batch edit reaches the kernel evaluator while the parent retains its original value', async (t) => {
+  const source = (value: number) =>
+    `FIXTURE_LATENCY_MS = ${value}\ndef kernel_function(x):\n    return x\n`;
+  const fixture = await setup(
+    async (context) => {
+      const { entry, baselineRef } = await baseline(context);
+      const proposal = object(
+        await context.invoke('proposer', {
+          parent: entry,
+          goal: 'Change the kernel fixture value.',
+          evidenceRefs: [baselineRef],
+          editConstraints: { allowedPaths: ['kernel.py'] },
+          maxCandidates: 2,
+        }),
+      );
+      assert.equal(proposal.status, 'batch');
+      assert.ok(Array.isArray(proposal.candidates));
+      assert.equal(proposal.candidates.length, 1);
+      const child = await context.readCandidate(
+        string(object(proposal.candidates[0]).candidateRef),
+      );
+      assert.equal(child.parentRef, entry);
+      const parent = await context.readCandidate(entry);
+      assert.notEqual(child.artifactRef, parent.artifactRef);
+      for (const [candidate, value] of [
+        [child, 7],
+        [parent, 13],
+      ] as const) {
+        const files = parseFileTree(
+          await context.artifacts.readJson(candidate.artifactRef),
+        ).files;
+        const kernel = files.find((file) => file.path === 'kernel.py');
+        assert.ok(kernel);
+        assert.equal(
+          Buffer.from(kernel.base64, 'base64').toString('utf8'),
+          source(value),
+        );
+        const evaluation = object(
+          await context.invoke('evaluator', {
+            action: 'evaluate',
+            candidateRef: candidate.ref,
+            caseIds: ['fixed'],
+          }),
+        );
+        const measurement = await context.readMeasurement(
+          string(evaluation.measurementRef),
+        );
+        assert.equal(measurement.candidateRef, candidate.ref);
+        assert.equal(operatorScalar(measurement, 'latencyMeanMs'), value);
+      }
+      assert.equal(
+        operatorScalar(
+          await context.readMeasurement(baselineRef),
+          'latencyMeanMs',
+        ),
+        13,
+      );
+      return proposal;
+    },
+    false,
+    {
+      sourcePath: 'kernel.py',
+      async fileEditor(request) {
+        assert.deepEqual(request.capture, ['candidates/01', 'candidates/02']);
+        const kernel = join(request.cwd, 'candidates/01/kernel.py');
+        assert.equal(await readFile(kernel, 'utf8'), source(13));
+        await writeFile(kernel, source(7));
+        return { text: 'Changed the first candidate.' };
+      },
+    },
+  );
+  t.after(() => fixture.dispose());
+  await writeFile(join(fixture.root, 'example/baseline/kernel.py'), source(13));
+  const result = await fixture.runtime.manager.run(fixture.recipePath, {
+    id: 'kernel-value-delivery',
+  });
+  assert.equal(result.status, 'succeeded');
+});
 
 test('operator reads the declared bundle and edits a helper while the entry stays read-only', async (t) => {
   const fixture = await setup(
@@ -1382,17 +1505,29 @@ test('operator source bytes follow the explicit Application Target rather than a
         outputSource,
       );
     } else {
-      await assert.rejects(
-        fixture.runtime.manager.run(fixture.recipePath, {
-          id: 'large-source-rejected',
-        }),
-        /content|size|bytes/i,
+      const result = await fixture.runtime.manager.run(fixture.recipePath, {
+        id: 'large-source-rejected',
+      });
+      assert.equal(result.status, 'succeeded');
+      const output = object(result.output);
+      assert.equal(output.status, 'failed');
+      assert.equal(output.reasonCode, 'invalid-model-output');
+      assert.equal(output.diffRef, null);
+      const error = object(
+        await fixture.runtime.manager.artifacts.readJson(
+          string(output.errorRef),
+        ),
+      );
+      assert.match(string(error.message), /content size outside bounds/);
+      assert.equal(
+        (await fixture.runtime.manager.facts.list('candidates')).length,
+        1,
       );
     }
   }
 });
 
-test('invalid static summary output preserves a fact-only summary with an explicit unavailable status', async (t) => {
+test('a missing static summary explanation fails after supplemental rounds', async (t) => {
   const fixture = await setup(
     async (context) => {
       const { entry, baselineRef } = await baseline(context);
@@ -1408,8 +1543,8 @@ test('invalid static summary output preserves a fact-only summary with an explic
           historyRef: null,
         }),
       );
-      const summary = object(
-        await context.invoke('summarizer', {
+      await assert.rejects(
+        context.invoke('summarizer', {
           action: 'summarize',
           actions: [proposal],
           phase: 'static',
@@ -1422,14 +1557,9 @@ test('invalid static summary output preserves a fact-only summary with an explic
           decisionRef: null,
           outcome: 'no-change',
         }),
+        /summary|final reply/i,
       );
-      const record = object(
-        await context.artifacts.readJson(string(summary.summaryRef)),
-      );
-      assert.equal(record.summaryStatus, 'unavailable');
-      assert.equal(object(record.facts).accepted, false);
-      assert.deepEqual(record.lessons, []);
-      return summary;
+      return {};
     },
     false,
     { noChange: true, invalidSummary: true },
@@ -1443,6 +1573,15 @@ test('invalid static summary output preserves a fact-only summary with an explic
     ).status,
     'succeeded',
   );
+  assert.equal(
+    fixture.requests.filter(({ input }) => input.stage === 'summarize').length,
+    4,
+  );
+  const summaryCall = (await fixture.runtime.manager.facts.list('calls')).find(
+    (call) => call.bindingId === 'summarizer',
+  );
+  assert.equal(summaryCall?.status, 'failed');
+  assert.equal(summaryCall?.output, undefined);
 });
 
 for (const abortAt of ['summary', 'history'] as const)
@@ -1553,7 +1692,7 @@ test('asynchronous invalid generation retains error evidence and history for the
       assert.equal(error.attempt, 1);
       assert.match(
         string(error.message),
-        /edits\/0\/path must be equal to one of the allowed values/,
+        /change is not authorized: create input\.py/,
       );
       const summary = object(
         await context.invoke('summarizer', {
@@ -1592,12 +1731,7 @@ test('asynchronous invalid generation retains error evidence and history for the
       );
       assert.deepEqual(
         requests.map((request) => object(request.input).stage),
-        [
-          'diagnose',
-          ...Array<string>(4).fill('generate'),
-          'summarize',
-          ...Array<string>(4).fill('generate'),
-        ],
+        ['diagnose', 'generate', 'summarize', 'generate'],
       );
       assert.match(
         JSON.stringify(object(requests.at(-1)!.input).history),
@@ -1886,16 +2020,16 @@ for (const basis of ['evaluation', 'agent-report', 'hypothesis'] as const) {
         const stored = object(
           await context.artifacts.readJson(string(summary.summaryRef)),
         );
+        assert.equal(stored.summaryStatus, 'available');
         assert.equal(
-          stored.summaryStatus,
-          basis === 'evaluation' ? 'unavailable' : 'available',
+          stored.explanation,
+          'Observed attempt facts; cause remains a hypothesis',
         );
         if (basis !== 'evaluation')
           assert.deepEqual(stored.lessons, [
             { text: 'Use one hypothesis', basis },
           ]);
-        else
-          assert.match(string(stored.explanation), /evaluation.*measurement/i);
+        else assert.deepEqual(stored.lessons, []);
         return summary;
       },
       true,

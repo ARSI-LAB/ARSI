@@ -124,7 +124,7 @@ If `--resume` reports a changed locked runtime evolution implementation, use the
 - The Runtime reuses completed Policy steps and committed results. It retries unfinished steps using the supplied bindings, configuration, and code. For an in-progress branch, loop iteration, or foreach, it preserves the previously selected branch, iteration, or items. A retried plugin call uses a fresh attempt directory and acquires fresh instances.
 - If a direct Agent step saved a call receipt before saving its step checkpoint, resume runs admission again. A matching admitted request and Agent binding reuse the receipt and its original charge. A changed request or binding runs a fresh attempt.
 - Retry keeps recorded usage and the original start time. Update the Recipe budget if the experiment exhausted it.
-- Once the previous execution releases the experiment lock or the lock expires after a crash, resume can retry incomplete calls, including receipts marked `unknown` or left as `running`. The Runtime archives the previous receipt and any unresolved cleanup record. A retry can repeat an external operation whose previous outcome is unknown.
+- Once the previous execution releases the experiment lock or the lock expires after a crash, the Runtime can retry incomplete calls and archives the previous receipt and any unresolved cleanup record. For Agent calls it first checks the delivery journal. A confirmed delivery is replayed, a settled round can continue, and a round that may still be executing blocks a second launch. Other external operations may repeat on retry if their previous outcome is unknown.
 
 ## Clean up experiment resources
 

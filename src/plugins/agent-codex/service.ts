@@ -32,6 +32,7 @@ export const createAgentCodex: OperationDefinition<
         options,
         directory: request.cwd,
         request,
+        context,
         signal: context.signal,
         ...nativeDiagnostics(context, diagnosticValues),
       });

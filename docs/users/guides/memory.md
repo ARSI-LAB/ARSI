@@ -118,6 +118,8 @@ When an eligible binding calls `ctx.invokeAgent`, the Runtime mounts its pinned 
 
 ## Execution outcomes and persistence
 
+Built-in `memory.agent` edits a temporary copy of the active Memory under `candidate/`. The Agent can explain its decision in plain text. RSI saves the edited files and compares them to the active version before accepting an update.
+
 | Status | Meaning |
 | --- | --- |
 | `activated` | Validated UTF-8 file changes were persisted as a new immutable version and activated for subsequent calls. |

@@ -128,7 +128,9 @@ at the end.
 
 Generation submits a plausible testable candidate without first proving a speedup;
 formal evaluation and selection decide its outcome. History guidance items contain
-`text` and `basis` (`evaluation`, `agent-report`, or `hypothesis`). Local probe
+`text` and `basis` (`evaluation`, `agent-report`, or `hypothesis`). A metric diagnosis
+requires meaningful text fields, including the reason for `no-new-hypothesis`.
+The tools reject whitespace-only diagnosis fields and insight text. Local probe
 reports and static explanations are advisory, not formal measurements or blanket
 bans on future experiments. A no-change round has no candidate timing evidence.
 

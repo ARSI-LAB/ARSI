@@ -1,7 +1,7 @@
 import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { type TestContext } from 'node:test';
@@ -35,6 +35,10 @@ async function setup(
     budget?: JsonObject;
     failSummary?: boolean;
     summarize?: (context: RuntimeContext) => Promise<AgentOutput>;
+    diagnoseMetrics?: (
+      context: RuntimeContext,
+      input: JsonObject,
+    ) => Promise<AgentOutput>;
   } = {},
 ) {
   const fixture = await prepareOperatorProposerFixture();
@@ -47,6 +51,9 @@ async function setup(
       caseIds: ['fixed'],
       maxAttempts: options.maxAttempts ?? 3,
       repairLimit: options.repairLimit ?? 3,
+      ...(options.diagnoseMetrics
+        ? { metricsEnabled: true, maxRounds: 2 }
+        : {}),
     },
   };
   const bindings = object(recipe.bindings);
@@ -72,6 +79,24 @@ async function setup(
     cleanupReserveMs: 60000,
     ...options.budget,
   };
+  if (options.diagnoseMetrics) {
+    const profiler = join(fixture.root, 'msprof.mjs');
+    await copyFile(
+      new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
+      profiler,
+    );
+    await chmod(profiler, 0o755);
+    const benchmark = object(
+      object(object(bindings.evaluator).config).benchmark,
+    );
+    object(benchmark.config).profiling = {
+      enabled: false,
+      cacheEnabled: false,
+      msprofBin: profiler,
+      maxAttempts: 1,
+      attemptTimeoutSeconds: 10,
+    };
+  }
   await writeFile(fixture.recipePath, stringify(recipe));
   const runtime = await createRuntime({ rootDirectory: fixture.root });
   t.after(() => runtime.dispose());
@@ -97,6 +122,8 @@ async function setup(
             ),
           });
           const stage = input.stage;
+          if (stage === 'diagnose-metrics' && options.diagnoseMetrics)
+            return options.diagnoseMetrics(context, input);
           if (stage === 'diagnose') {
             await context.callAgentTool('submit_diagnosis', {
               issues: options.noIssues
@@ -337,6 +364,7 @@ test('repeated insight registrations are acknowledged and recorded once across a
       const register = (insight: JsonObject) =>
         context.callAgentTool('register_insight', insight);
       if (++rounds === 1) {
+        await assert.rejects(register({ ...lesson, text: '  ' }));
         assert.deepEqual(
           await Promise.all([register(lesson), register(lesson)]),
           [{ accepted: true }, { accepted: true }],
@@ -484,6 +512,46 @@ test('summary failure prevents adoption and retry repeats the unfinished summary
       call,
     );
   assert.ok((await f.manager.facts.list('call-attempts')).length > 0);
+});
+
+test('a blank metric diagnosis reason is rejected and a supplement can supply one', async (t) => {
+  let rounds = 0;
+  const f = await setup(t, {
+    noIssues: true,
+    async diagnoseMetrics(context, input) {
+      if (++rounds === 1) {
+        await assert.rejects(
+          context.callAgentTool('submit_diagnosis', {
+            status: 'no-new-hypothesis',
+            reason: '  ',
+          }),
+        );
+        await assert.rejects(
+          context.callAgentTool('submit_diagnosis', {
+            status: 'hypothesis',
+            category: 'vector',
+            summary: 'Measured vector activity',
+            reasoning: '  ',
+            rootCause: 'Speculative vector overhead',
+            recommendedFix: 'Hoist vector work',
+            evidence: [object(input.evidenceGuide).example],
+          }),
+        );
+        return { text: 'No valid diagnosis yet.' };
+      }
+      await context.callAgentTool('submit_diagnosis', {
+        status: 'no-new-hypothesis',
+        reason: 'The profile offers no supported transformation.',
+      });
+      return { text: '' };
+    },
+  });
+  const result = await f.manager.run(f.recipePath, {
+    id: 'nonblank-diagnosis',
+  });
+  assert.equal(result.status, 'succeeded');
+  assert.equal(object(result.output).stopReason, 'no-new-hypothesis');
+  assert.equal(rounds, 2);
 });
 
 test('independent timing instability retains the generated candidate and completed search; recovery adds no effects', async (t) => {

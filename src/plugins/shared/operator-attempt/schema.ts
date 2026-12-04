@@ -104,6 +104,7 @@ export type OperatorHistory = OperatorHistoryArtifact & {
 const ref: JsonObject = { type: 'string', minLength: 1 };
 const hash: JsonObject = { type: 'string', pattern: '^[a-f0-9]{64}$' };
 const text: JsonObject = { type: 'string', minLength: 1 };
+const submittedText: JsonObject = { ...text, pattern: '\\S' };
 const positive: JsonObject = { type: 'number', exclusiveMinimum: 0 };
 const strings = (): JsonObject => ({
   type: 'array',
@@ -195,6 +196,7 @@ const insights = {
 export const registerInsightSchema = recordSchema({
   category: { enum: ['lesson', 'avoid', 'try'] },
   ...insightProperties,
+  text: submittedText,
 });
 const summaryResponseProperties: JsonObject = {
   explanation: { type: 'string' },
@@ -289,10 +291,10 @@ export const metricsDiagnosisSchema: JsonObject = {
       category: {
         enum: ['scalar', 'vector', 'mte2', 'mte3', 'underutilized', 'tiling'],
       },
-      summary: text,
-      reasoning: text,
-      rootCause: text,
-      recommendedFix: text,
+      summary: submittedText,
+      reasoning: submittedText,
+      rootCause: submittedText,
+      recommendedFix: submittedText,
       evidence: {
         type: 'array',
         minItems: 1,
@@ -301,7 +303,7 @@ export const metricsDiagnosisSchema: JsonObject = {
     }),
     recordSchema({
       status: { const: 'no-new-hypothesis' },
-      reason: text,
+      reason: submittedText,
     }),
   ],
 };

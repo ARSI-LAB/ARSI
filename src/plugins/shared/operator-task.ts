@@ -12,8 +12,9 @@ const shape = {
   items: { type: 'integer', minimum: 1 },
 };
 const dtype = { enum: ['float16', 'bfloat16', 'float32'] };
+const inputDtype = { enum: [...dtype.enum, 'int32', 'int64'] };
 const tensorSchema = recordSchema(
-  { shape, dtype, contiguous: { type: 'boolean', default: true } },
+  { shape, dtype: inputDtype, contiguous: { type: 'boolean', default: true } },
   ['shape', 'dtype'],
 );
 const requiredTask = {

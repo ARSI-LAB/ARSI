@@ -51,11 +51,15 @@ test('operator task loader accepts mixed floating dtypes and scalar shapes', asy
     inputUnmodified: true,
   });
   for (const invalid of [
-    { dtype: 'int32' },
+    { dtype: 'int16' },
     { shape: [0] },
     { contiguous: 'false' },
   ])
     await assert.rejects(load([{ ...fp16, ...invalid }]), /operator task/);
+  await assert.rejects(
+    load([fp16], { ...output, dtype: 'int64' }),
+    /operator task/,
+  );
   await assert.rejects(
     load([fp16], { ...output, dtype: 'float64' }),
     /operator task/,
@@ -72,7 +76,12 @@ test('operator task identity and SDK manifest honor omitted and explicit input l
     (await load([fp16])).taskDigest,
     (await load([{ ...fp16, contiguous: false }])).taskDigest,
   );
-  const task = await load([fp16, { ...fp16, contiguous: false }]);
+  const ids = { shape: [2], dtype: 'int64', contiguous: false };
+  const task = await load([fp16, ids]);
+  assert.notEqual(
+    task.taskDigest,
+    (await load([fp16, { ...ids, dtype: 'int32' }])).taskDigest,
+  );
   const sourcePath = 'kernels/source.py';
   const source = Buffer.from(
     '# λ\r\ndef kernel_function(*args): return args[0]\r\n',
@@ -112,7 +121,7 @@ test('operator task identity and SDK manifest honor omitted and explicit input l
   );
   assert.deepEqual(manifest.tasks[0].contract.inputs, [
     { ...fp16, contiguous: true },
-    { ...fp16, contiguous: false },
+    ids,
   ]);
   const kernels = join(directory, 'kernels');
   const relocated = join(directory, 'relocated-kernels');

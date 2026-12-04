@@ -67,6 +67,8 @@ An Application initializes candidate versions, validates and commits changes, an
 
 For `application.kernel`, set `application.config.format` to `triton-ascend` (default) or `ascendc`. Both formats use the Python `entryFile` in the baseline to expose a callable `kernel_function`. For Ascend C, this adapter builds or loads the implementation and launches the device kernel according to the task's calling convention.
 
+A recorded kernel task accepts `float16`, `bfloat16`, `float32`, `int32`, and `int64` inputs. Declare each input’s recorded dtype. The output contract accepts `float16`, `bfloat16`, and `float32`.
+
 `policy.operator-search` selects the static diagnosis, generation, repair, metrics diagnosis, metrics generation and summary prompts for the configured format. The packaged defaults come from ngo-agent revision `a50b211`. Ascend C uses its RSI harness templates. Triton-Ascend uses its native optimizer’s static diagnosis, optimization, repair, NPU profiling and reflection guidance. Both sets use RSI’s source snapshots and JSON response schemas. To supply your own prompts, set `bindings.proposer.config.promptsDirectory` or `bindings.summarizer.config.promptFile` in the Recipe. Each field independently overrides its default. The Runtime locks the selected files for the experiment. See the [Triton-Ascend example](../../../examples/artifacts/kernel/transpose-copy/README.md).
 
 ### Change scope (Target)

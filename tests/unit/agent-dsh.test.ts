@@ -1,5 +1,12 @@
 import test from 'node:test';
-import { readFile, writeFile } from 'node:fs/promises';
+import {
+  access,
+  chmod,
+  mkdir,
+  readFile,
+  symlink,
+  writeFile,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { createAgentDsh } from '../../src/plugins/agent-dsh/service.js';
@@ -9,6 +16,202 @@ import {
   mockAgentEnvironment,
 } from '../fixtures/agent-execution.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
+import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+import { Manager } from '../../src/runtime/manager/index.js';
+
+test('DSH reopens a saved session from its original cwd with only the new call’s files', async (t) => {
+  let original = '';
+  let started!: () => void;
+  let release!: () => void;
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const f = await agentFixture(async (spec, consume, context) => {
+    const directory = context.agentProject!;
+    const sessionId = spec.input === 'Independent' ? 'other' : 'saved';
+    if (spec.input === 'First') {
+      original = directory;
+      assert(!spec.args.includes('--session-id'));
+      await writeFile(join(directory, 'scratch.txt'), 'private to first call');
+    } else if (spec.input === 'Independent') {
+      assert.notEqual(directory, original);
+      assert.equal(
+        await readFile(join(directory, 'candidate/input.txt'), 'utf8'),
+        'original',
+      );
+    } else {
+      assert.equal(directory, original);
+      assert(spec.args.includes('--session-id=saved'));
+      assert.equal(
+        await readFile(join(directory, 'current.txt'), 'utf8'),
+        'second call',
+      );
+      for (const name of ['scratch.txt', 'candidate/input.txt'])
+        await assert.rejects(access(join(directory, name)), { code: 'ENOENT' });
+      started();
+      await released;
+    }
+    await consume(JSON.stringify({ type: 'session', sessionId }), () => {});
+    await consume(
+      JSON.stringify({
+        type: 'final',
+        sessionId,
+        reason: { kind: 'completed' },
+        text: 'Done',
+      }),
+      () => {},
+    );
+  });
+  t.after(f.close);
+  const otherManager = new Manager({
+    ...f.manager.options,
+    context: f.context,
+  });
+  t.after(() => otherManager.dispose());
+  const current = await prepareAgentProject(
+    f.owner,
+    'New instructions',
+    { 'current.txt': 'second call' },
+    [],
+    [],
+  );
+  async function execute(message: string, cwd: string, resume = false) {
+    const scope = (
+      message === 'First' ? f.context : otherManager.context
+    ).extend({
+      callId: message,
+      directory: join(f.root, message),
+    });
+    const backend = await createAgentDsh(
+      {
+        executable: process.execPath,
+        options: resume ? ['--session-id=saved'] : [],
+      },
+      scope,
+    );
+    return f.execute(backend, { message, cwd }, scope);
+  }
+  await execute('First', f.directory);
+  await assert.rejects(access(original), { code: 'ENOENT' });
+  const second = execute('Second', current, true);
+  try {
+    await Promise.race([running, second]);
+    await assert.rejects(
+      execute('Concurrent', f.directory, true),
+      /session workspace is in use/i,
+    );
+    await execute('Independent', f.directory);
+  } finally {
+    release();
+  }
+  assert.equal((await second).text, 'Done');
+  await assert.rejects(access(original), { code: 'ENOENT' });
+});
+
+test('DSH cleans the private project after a failed launch without following new links', async (t) => {
+  let project = '';
+  const f = await agentFixture(async (_spec, _consume, context) => {
+    project = context.agentProject!;
+    const locked = join(project, 'locked');
+    await mkdir(locked);
+    await symlink(f.directory, join(locked, 'external'), 'junction');
+    await chmod(locked, 0o500);
+    throw new Error('DSH failed');
+  });
+  t.after(f.close);
+  const agent = await createAgentDsh(
+    { executable: process.execPath },
+    f.context,
+  );
+  await assert.rejects(f.execute(agent), /DSH failed/);
+  await assert.rejects(access(project), { code: 'ENOENT' });
+  assert.equal(
+    await readFile(join(f.directory, 'candidate/input.txt'), 'utf8'),
+    'original',
+  );
+});
+
+test('DSH can adopt an announced session after a settled failure and blocks adoption after an unconfirmed failure', async (t) => {
+  for (const unknown of [false, true]) {
+    let original = '';
+    let launches = 0;
+    const f = await agentFixture(async (spec, consume, context) => {
+      launches++;
+      const directory = context.agentProject!;
+      await consume(
+        JSON.stringify({ type: 'session', sessionId: 'announced' }),
+        () => {},
+      );
+      if (launches === 1) {
+        original = directory;
+        assert(!spec.args.includes('--session-id'));
+        await assert.rejects(
+          continueSession('overlap'),
+          /session workspace is in use/i,
+        );
+        throw Object.assign(
+          new Error('Stopped after session creation'),
+          unknown ? { status: 'unknown' } : {},
+        );
+      }
+      assert.equal(directory, original);
+      assert.equal(
+        await readFile(join(directory, 'current.txt'), 'utf8'),
+        'new input',
+      );
+      await assert.rejects(access(join(directory, 'candidate/input.txt')), {
+        code: 'ENOENT',
+      });
+      await consume(
+        JSON.stringify({
+          type: 'final',
+          sessionId: 'announced',
+          reason: { kind: 'completed' },
+          text: 'Resumed',
+        }),
+        () => {},
+      );
+    });
+    t.after(f.close);
+    const first = await createAgentDsh(
+      { executable: process.execPath },
+      f.context,
+    );
+    const cwd = await prepareAgentProject(
+      f.owner,
+      'Read the new input.',
+      { 'current.txt': 'new input' },
+      [],
+      [],
+    );
+    async function continueSession(callId: string) {
+      const scope = f.context.extend({
+        callId,
+        directory: join(f.root, callId),
+      });
+      const next = await createAgentDsh(
+        {
+          executable: process.execPath,
+          options: ['--session-id', 'announced'],
+        },
+        scope,
+      );
+      return f.execute(next, { cwd, message: 'Continue' }, scope);
+    }
+    await assert.rejects(f.execute(first), /Stopped after session creation/);
+    const continued = continueSession('next');
+    if (unknown) {
+      await assert.rejects(continued, /session workspace is in use/i);
+      assert.equal(launches, 1);
+    } else {
+      assert.equal((await continued).text, 'Resumed');
+      await assert.rejects(access(original), { code: 'ENOENT' });
+    }
+  }
+});
 
 test('DSH consumes committed text, thinking, tools, truncation and its native final result', async (t) => {
   mockAgentEnvironment(t, { RSI_TEST_DSH_SESSION: 'existing-session' });

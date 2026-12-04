@@ -1,5 +1,8 @@
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
-import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
+import {
+  withAgentToolServer,
+  type AgentToolEndpoint,
+} from '../shared/native-agent/tool-server.js';
 import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { observeNative } from '../shared/native-agent/observe.js';
@@ -25,6 +28,7 @@ import { checkDshAgent } from './doctor.js';
 import { configSchema, type AgentDshConfig } from './schema.js';
 import { runDshProcess } from './process.js';
 import { dshObservations } from './observations.js';
+import { withDshSessionProject } from './session-project.js';
 
 export const createAgentDsh: OperationDefinition<
   AgentInput,
@@ -54,8 +58,11 @@ export const createAgentDsh: OperationDefinition<
         )
       )
         throw new Error('DSH workspace editing requires a new session');
-      return withAgentToolServer(request, context, async (endpoint) => {
-        const directory = request.cwd;
+      const run = async (
+        directory: string,
+        remember?: (sessionId: string) => Promise<void>,
+        endpoint?: AgentToolEndpoint,
+      ): Promise<AgentOutput> => {
         const scope = context.extend({ agentProject: directory });
         const { launch, record, redact } = nativeDiagnostics(
           scope,
@@ -124,14 +131,16 @@ export const createAgentDsh: OperationDefinition<
               : options,
             patch,
             request.message,
-            (line) => {
+            async (line) => {
               const event = object(JSON.parse(line));
-              observe(event);
               if (event.type === 'session') {
                 if (sessionId !== undefined)
                   throw new Error('DSH emitted duplicate session events');
                 sessionId = string(event.sessionId);
-              } else if (event.type === 'error') {
+                await remember?.(sessionId);
+              }
+              observe(event);
+              if (event.type === 'error') {
                 if (
                   !sessionId &&
                   request.sessionId &&
@@ -198,7 +207,16 @@ export const createAgentDsh: OperationDefinition<
         } finally {
           await rm(patch, { force: true });
         }
-      });
+      };
+      return withDshSessionProject(
+        request,
+        options,
+        context,
+        (directory, remember) =>
+          withAgentToolServer(request, context, (endpoint) =>
+            run(directory, remember, endpoint),
+          ),
+      );
     },
     async dispose() {},
   };

@@ -158,7 +158,7 @@ Codex receives options supported by `codex app-server --help`. Claude Code recei
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH         | Set the model in the native headless profile. For example, `options: ["--session-id", "existing-session-id"]` selects a saved session in that profile for ordinary calls. |
+| DSH         | Set the model in the native headless profile. With native session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes a session from an earlier RSI call without file capture that used the same RSI data directory. RSI restores the current call’s authorized inputs at the original working directory. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
 
 Agent calls that capture file edits start a fresh native session in the prepared workspace. For these calls, remove DSH’s `--session-id` and OpenCode’s `--continue` or `--session` options and their short aliases. Claude Code and OpenCode also reject options such as `--worktree` that move the session away from the supplied directory. Calls without file capture can use native session continuation.

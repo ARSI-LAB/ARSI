@@ -158,7 +158,7 @@ Codex 接收 `codex app-server --help` 列出的参数。RSI 将 Claude Code 参
 | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
 | Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH         | 在原生 headless profile 中设置模型。例如，`options: ["--session-id", "existing-session-id"]` 可在普通调用中选用该 profile 已保存的会话。 |
+| DSH         | 在原生 headless profile 中设置模型。启用原生会话持久化后，`options: ["--session-id", "existing-session-id"]` 可续接此前在同一 RSI 数据目录下、未要求文件交付的 RSI 调用所创建的会话。RSI 会在原工作目录中恢复本次调用获准读取的输入。 |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`，其中 `#variant` 后缀可省略。 |
 
 捕获文件改动的 Agent 调用会在已准备好的工作区启动新会话。此类调用请移除 DSH 的 `--session-id`、OpenCode 的 `--continue` 或 `--session` 及其短参数别名。Claude Code 和 OpenCode 也会拒绝 `--worktree` 等会将会话移出指定目录的选项。无需捕获文件的调用可以续用原生会话。

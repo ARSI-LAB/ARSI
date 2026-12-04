@@ -53,6 +53,13 @@ export function validateSnapshotEntry(path: string, destination = true): void {
   )
     throw new OperationRejectedError(`Unsafe resource entry ${path}`);
 }
+export function validateSnapshotFile(path: string): void {
+  validateSnapshotEntry(path);
+  if (path.toLowerCase() === 'package.json')
+    throw new OperationRejectedError(
+      `Snapshot would create a project directory: ${path}`,
+    );
+}
 /** lstat every existing component so neither junctions nor symbolic links are followed. */
 export async function inspectPath(
   path: string,

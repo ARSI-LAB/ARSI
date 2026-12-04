@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import {
   parseFileTree,
   OperationRejectedError,
@@ -12,6 +12,7 @@ import { canonical, digest, object, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import { persistFact } from '../storage/persistence-error.js';
 import type { RuntimeEvolutionResult } from './records.js';
+import { validateSnapshotFile } from './snapshot-paths.js';
 import {
   assignPointer,
   memberPath,
@@ -245,10 +246,16 @@ function checkMembers(
         throw new OperationRejectedError(
           'Reflection delete denied: required file member ' + path,
         );
-      if (member.kind === 'directory' && files.has(path))
-        throw new OperationRejectedError(
-          'Reflection replaced directory member ' + path,
-        );
+      if (member.kind === 'directory')
+        for (
+          let ancestor = path;
+          ancestor !== '.';
+          ancestor = posix.dirname(ancestor)
+        )
+          if (files.has(ancestor))
+            throw new OperationRejectedError(
+              `Reflection replaced directory member ${path} with a file at ${ancestor}`,
+            );
     }
 }
 function changedOwners(
@@ -273,6 +280,8 @@ function changedOwners(
       );
     if (!after)
       throw new OperationRejectedError('Reflection delete denied: ' + path);
+    if (root.kind === 'directory')
+      validateSnapshotFile(path.slice(root.artifactPath.length + 1));
     if ((after.mode & 0o111) !== 0 || (before && after.mode !== before.mode))
       throw new OperationRejectedError(
         'Reflection resource mode change denied: ' + path,

@@ -29,6 +29,7 @@ import {
   stat,
   absent,
   validateSnapshotEntry,
+  validateSnapshotFile,
   validateSnapshotDestination,
 } from './snapshot-paths.js';
 export {
@@ -412,14 +413,7 @@ class SnapshotApplication {
             : resource.artifactPath
               ? file.path.slice(resource.artifactPath.length + 1)
               : file.path;
-        if (local) validateSnapshotEntry(local);
-        if (
-          resource.kind === 'directory' &&
-          local.toLowerCase() === 'package.json'
-        )
-          throw new Error(
-            'Snapshot would create a project directory: ' + resource.path,
-          );
+        if (local) validateSnapshotFile(local);
         const target = local
           ? resolve(resource.path, ...local.split('/'))
           : resource.path;

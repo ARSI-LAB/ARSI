@@ -155,6 +155,104 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
   );
 }
 
+test('Reflection repairs a blocked directory and an unportable name before exporting a dotfile edit', async (t) => {
+  const messages: string[] = [];
+  const agent: OperationDefinition = {
+    id: 'agent.directory-editor',
+    contract: agentContract,
+    configSchema: {},
+    create: async () => ({
+      async execute(input) {
+        const task = object(input);
+        messages.push(String(task.message));
+        const directory = join(
+          String(task.cwd),
+          'candidate/resources/editable/guidance',
+        );
+        if (messages.length === 1)
+          await writeFile(
+            join(directory, 'sub'),
+            'Blocks the selected directory',
+          );
+        else if (messages.length === 2)
+          await writeFile(join(directory, 'dist'), 'Reserved export path');
+        else if (messages.length === 3)
+          await writeFile(join(directory, 'package.json'), '{}');
+        else
+          await writeFile(
+            join(directory, '.settings', '.instructions'),
+            'Updated',
+          );
+        return { text: 'Updated guidance.' };
+      },
+      async dispose() {},
+    }),
+  };
+  const target: OperationDefinition = {
+    id: 'test.directory-target',
+    contract: defineContract({
+      id: 'contract.directory-target',
+      input_schema: {},
+      output_schema: {},
+    }),
+    configSchema: {
+      type: 'object',
+      properties: {
+        guidance: { type: 'string', 'x-rsi-path': 'directory' },
+        nested: { type: 'string', 'x-rsi-path': 'directory' },
+      },
+    },
+    create: async () => ({ execute: async () => ({}), async dispose() {} }),
+  };
+  const fixture = await managerFixture(async () => ({}), {
+    plugins: [agent, reflectionDefinition, target],
+    bindings: {
+      editor: { plugin: agent.id, config: {} },
+      editable: {
+        plugin: target.id,
+        config: { guidance: './guide', nested: './guide/sub/empty' },
+      },
+    },
+    policy: {
+      defaults: { reflection: { configFile: 'reflection.yaml' } },
+      steps: [{ id: 'work', type: 'invoke', use: 'driver' }],
+      output: '${{ steps.work.output }}',
+    },
+  });
+  t.after(fixture.dispose);
+  const root = fixture.manager.rootDirectory;
+  await mkdir(join(root, 'guide/sub/empty'), { recursive: true });
+  await mkdir(join(root, 'guide/.settings'));
+  await writeFile(join(root, 'guide/.settings/.instructions'), 'Original');
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    JSON.stringify({
+      trigger: { on: 'after-step', step: 'work' },
+      targets: { include: { editable: ['guidance', 'nested'] } },
+      implementation: {
+        ref: reflectionDefinition.id,
+        config: { agentRef: 'editor' },
+      },
+    }),
+  );
+  await fixture.run();
+  const [run] = await fixture.manager.facts.list('evolution-runs');
+  assert.equal(run?.status, 'activated', String(run?.reason));
+  assert.equal(messages.length, 4);
+  assert.match(messages[1]!, /directory.*sub\/empty/);
+  assert.match(messages[2]!, /Unsafe resource entry dist/);
+  assert.match(messages[3]!, /project directory.*package\.json/i);
+  const revision = (await fixture.manager.facts.list('revisions')).find(
+    (r) => r.kind === 'generated',
+  );
+  assert.ok(revision);
+  await fixture.manager.reflection().apply(String(revision.ref));
+  assert.equal(
+    await readFile(join(root, 'guide/.settings/.instructions'), 'utf8'),
+    'Updated',
+  );
+});
+
 test('independent trigger counters survive a failure between Memory and Reflection on the same boundary', async (t) => {
   const order: string[] = [];
   const memory: OperationDefinition = {

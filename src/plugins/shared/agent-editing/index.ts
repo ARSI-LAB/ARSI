@@ -210,8 +210,12 @@ export async function editResource(
 
   const before = new Map(original.map((file) => [file.path, file]));
   const constraints = object(input.editConstraints ?? {});
+  // Managed Reflection authorizes whole resource trees, including hidden descendants.
+  const managedReflection =
+    input.parentRevisionRefs !== undefined &&
+    context.validateResourceEdit !== undefined;
   const allowed =
-    constraints.allowedPaths === undefined
+    managedReflection || constraints.allowedPaths === undefined
       ? null
       : strings(constraints.allowedPaths);
   async function resourceEdits(artifactRef: string, signal: AbortSignal) {

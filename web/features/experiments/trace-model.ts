@@ -116,7 +116,7 @@ export function traceRows(events: CallTrace['items']): TraceRow[] {
   const tools = new Map<string, TraceRow>();
   const steps = new Map<string, number>();
   const runRoundKey = (record: CallTrace['items'][number]): string =>
-    JSON.stringify([record.round ?? 1, record.runId]);
+    JSON.stringify([record.round, record.runId]);
   const finishedRounds = new Set(
     events.filter((record) => record.type === 'run.finished').map(runRoundKey),
   );

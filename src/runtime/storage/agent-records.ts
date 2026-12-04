@@ -14,12 +14,19 @@ import type {
   AgentRecord,
 } from '../../contracts/models/agent-record.js';
 import { readAgentCollaboration } from '../../shared/observation/agent-collaboration.js';
+import { agentRecordRound } from '../../shared/observation/agent-round.js';
 import { atomic } from './index.js';
 
 interface AgentDelegation {
   parentRunId: string;
   sequence: number;
   message: string | null;
+}
+
+function parseRecord(line: string): AgentRecord {
+  const record: AgentRecord = JSON.parse(line);
+  agentRecordRound(record?.round);
+  return record;
 }
 
 /** One call owns one writer, stored separately from the editable project. */
@@ -42,6 +49,7 @@ export class FileAgentRecorder {
   record(observation: AgentObservation, round = 1): void {
     if (this.descriptor === undefined)
       throw new Error('Agent record is closed');
+    agentRecordRound(round);
     const text = JSON.stringify(observation.event);
     const event = { ...observation.event };
     let payload: AgentRecord['payload'] = null;
@@ -163,12 +171,12 @@ export async function readAgentRecords(
         tail = tail.slice(end + 1);
         let record: AgentRecord;
         try {
-          record = JSON.parse(line);
+          record = parseRecord(line);
         } catch {
           interrupted = true;
           break;
         }
-        if (!record || record.sequence !== total + 1) {
+        if (record.sequence !== total + 1) {
           interrupted = true;
           break;
         }
@@ -201,16 +209,12 @@ export async function readAgentRecords(
           }
           if (event.type === 'tool.started' && event.name === 'spawnAgent') {
             pendingSpawns.set(
-              JSON.stringify([
-                record.round ?? 1,
-                record.runId,
-                event.toolCallId,
-              ]),
+              JSON.stringify([record.round, record.runId, event.toolCallId]),
               record,
             );
           } else if (event.type === 'tool.completed') {
             const key = JSON.stringify([
-              record.round ?? 1,
+              record.round,
               record.runId,
               event.toolCallId,
             ]);
@@ -342,7 +346,7 @@ export async function readAgentTrace(callDirectory: string): Promise<string> {
       .filter(Boolean);
     const output: string[] = [];
     for (const line of lines) {
-      const record: AgentRecord = JSON.parse(line);
+      const record = parseRecord(line);
       if (record.payload)
         record.event = JSON.parse(
           (await readAgentPayload(callDirectory, record.payload.ref)).toString(

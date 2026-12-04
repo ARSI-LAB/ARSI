@@ -79,6 +79,12 @@ test('agent records preserve content without redaction and enforce call ownershi
   );
   assert.equal(result.total, 4);
   assert.equal(result.nextOffset, 1);
+  for (const round of [undefined, 0, 1.5])
+    assert.throws(
+      () =>
+        parseCallTrace({ ...result, items: [{ ...result.items[0], round }] }),
+      /round/,
+    );
   assert.equal(traceRows(result.items)[0].body, 'fixture-private-value');
   assert.deepEqual(result.finalResponses, [
     { runId: 'main', sequence: 2 },

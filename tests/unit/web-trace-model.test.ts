@@ -15,6 +15,7 @@ function event(
 ): CallTrace['items'][number] {
   return {
     sequence,
+    round: 1,
     at,
     type: value.type,
     runId,

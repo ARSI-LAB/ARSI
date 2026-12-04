@@ -8,6 +8,7 @@ import {
   FileAgentRecorder,
   readAgentRecords,
   readAgentPayload,
+  readAgentTrace,
 } from '../../src/runtime/storage/agent-records.js';
 import { agentFixture } from '../fixtures/agent-execution.js';
 
@@ -73,6 +74,40 @@ test('an interrupted trailing append exposes only complete records', async (t) =
   const page = await readAgentRecords(root, 0, 100, true);
   assert.equal(page.items.length, 1);
   assert.equal(page.recording, 'interrupted');
+});
+
+test('agent records require a positive integral backend round', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-agent-round-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const writer = new FileAgentRecorder(root);
+  const observation = {
+    runId: 'main',
+    event: { type: 'task.submitted', text: 'Task' },
+  } as const;
+  try {
+    for (const round of [0, 1.5])
+      assert.throws(() => writer.record(observation, round), /round/);
+    writer.record(observation);
+  } finally {
+    await writer.close();
+  }
+  await appendFile(
+    join(root, 'agent', 'events.jsonl'),
+    JSON.stringify({
+      sequence: 2,
+      ...observation,
+      type: observation.event.type,
+      recordedAt: new Date().toISOString(),
+      payload: null,
+    }) + '\n',
+  );
+  const page = await readAgentRecords(root, 0, 100, true);
+  assert.deepEqual(
+    page.items.map((record) => record.round),
+    [1],
+  );
+  assert.equal(page.recording, 'interrupted');
+  await assert.rejects(readAgentTrace(root), /round/);
 });
 
 test('an Agent without trace adaptation succeeds when the recording directory cannot be created', async (t) => {

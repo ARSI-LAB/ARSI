@@ -940,7 +940,6 @@ export class ObservationQueries {
               : null,
           }
         : null,
-      outputSchema: this.preview(event?.outputSchema, secrets),
       workspaceInstructions: instructionPaths.flatMap((path) => {
         const file = files.find((entry) => entry.path === path);
         return file

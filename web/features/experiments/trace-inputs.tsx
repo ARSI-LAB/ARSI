@@ -140,15 +140,6 @@ export function TraceInputs({
               ))}
             </details>
           ) : null}
-          {inputs.outputSchema ? (
-            <details className="trace-input-disclosure">
-              <summary>
-                Output schema
-                {inputs.outputSchema.truncated ? ' · truncated preview' : ''}
-              </summary>
-              <pre tabIndex={0}>{inputs.outputSchema.text}</pre>
-            </details>
-          ) : null}
         </div>
       ) : null}
     </>

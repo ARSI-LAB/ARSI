@@ -254,10 +254,9 @@ test('actual request, workspace, diagnostic trace and patch files are readable a
     input: {
       cwd: join(f.root, 'project'),
       message: 'actual agent task',
-      outputSchema: {},
     },
     agentProjectArtifactRef,
-    output: { edits: [] },
+    output: { text: 'No changes.' },
   });
   const callDirectory = join(f.root, 'experiments/experiment/calls/agent');
   await mkdir(callDirectory, { recursive: true });

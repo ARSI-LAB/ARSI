@@ -559,11 +559,12 @@ test('Agent calls without a schema preserve text and trace the submitted task', 
       string(receipt.callId),
     );
     const { items } = await readAgentRecords(directory, 0, 100, true);
-    assert.ok(
-      items.some(
-        ({ event }) =>
-          event.type === 'task.submitted' && !('outputSchema' in event),
-      ),
+    assert.deepEqual(
+      items.find(({ type }) => type === 'task.submitted')?.event,
+      {
+        type: 'task.submitted',
+        text: 'Answer in your own words',
+      },
     );
   } finally {
     await fixture.dispose();

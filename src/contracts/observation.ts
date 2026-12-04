@@ -140,6 +140,5 @@ export interface CallInstructions {
     sequence: number;
     message: JsonPreview | null;
   } | null;
-  outputSchema: JsonPreview | null;
   workspaceInstructions: { path: string; content: JsonPreview }[];
 }

@@ -78,7 +78,6 @@ export class FileAgentRecorder {
       if ('thinking' in event) event.thinking = '';
       if ('input' in event) event.input = null;
       if ('output' in event) event.output = null;
-      if ('outputSchema' in event) event.outputSchema = {};
     }
     const record: AgentRecord = {
       sequence: this.sequence + 1,

@@ -423,7 +423,6 @@ export function parseCallInstructions(raw: unknown): CallInstructions {
           message: preview(delegation.message),
         }
       : null,
-    outputSchema: preview(data.outputSchema),
     workspaceInstructions: array(data.workspaceInstructions, (entry) => {
       const file = record(entry);
       const content = preview(file.content);

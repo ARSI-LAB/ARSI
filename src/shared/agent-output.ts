@@ -13,23 +13,36 @@ export function validatedFallback<T extends JsonValue>(
   admitted: JsonSchema = requested,
 ): T | undefined {
   if (value === undefined) return undefined;
+  if (requested === admitted) return normalizeFallback(value, [requested]);
+  const fallback = normalizeFallback(value, [requested, admitted]);
+  // If defaults compete for the same field, the admitted default may satisfy both.
+  return fallback !== undefined
+    ? fallback
+    : normalizeFallback(value, [admitted, requested]);
+}
+
+function normalizeFallback<T extends JsonValue>(
+  value: T,
+  schemas: JsonSchema[],
+): T | undefined {
   const fallback = structuredClone(value);
-  try {
-    validate(requested, fallback);
-    if (admitted !== requested) {
-      validate(admitted, fallback);
-      validate(requested, fallback);
+  // Conditional defaults can enable defaults in the other schema. Bound the
+  // number of passes in case recursive schemas keep extending the value.
+  for (let pass = 0; pass < 16; pass++) {
+    const before = structuredClone(fallback);
+    let valid = true;
+    for (const schema of schemas) {
+      try {
+        validate(schema, fallback);
+      } catch (error) {
+        if (!(error instanceof SchemaValidationError)) throw error;
+        valid = false;
+      }
     }
-    // Ajv only inserts missing defaults. Both schemas must accept the returned
-    // value without inserting anything else during verification.
-    const checked = structuredClone(fallback);
-    validate(requested, checked);
-    if (admitted !== requested) validate(admitted, checked);
-    return isDeepStrictEqual(checked, fallback) ? fallback : undefined;
-  } catch (error) {
-    if (!(error instanceof SchemaValidationError)) throw error;
-    return undefined;
+    if (isDeepStrictEqual(fallback, before))
+      return valid ? fallback : undefined;
   }
+  return undefined;
 }
 
 export function formatCorrection(

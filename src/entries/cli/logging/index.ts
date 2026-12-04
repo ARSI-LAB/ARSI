@@ -426,7 +426,8 @@ export function formatCargoLine(
   const color =
     stage === 'Finished' && status === 'failed'
       ? 'red'
-      : stage === 'Finished' && status === 'cancelled'
+      : stage === 'Finished' &&
+          (status === 'cancelled' || status === 'degraded')
         ? 'yellow'
         : stageColors.get(stage)!;
   const depth =

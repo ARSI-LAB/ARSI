@@ -78,6 +78,7 @@ Policy 的 `require` 指定所需契约，绑定时需要选择满足该契约�
 | `oneOf`                              | 定义只能满足其中一种的结构。               | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                  |
 | `x-rsi-path`                         | 标记配置中的文件或目录路径。               | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。          |
 | `x-rsi-binding`                      | 声明绑定引用所需的契约。                   | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。 |
+| `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
 
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
@@ -338,7 +339,7 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-Manager 为 `invokeAgent`、通过 `invoke` 调用的 Agent 绑定以及 Policy 直接调用的 Agent 提供格式纠正。若角色在没有发现时仍能继续，可向 `invokeAgent` 的第三个参数传入 `{ fallbackOutput: { findings: [] } }`，并在请求 Schema 中声明这一结构。也可以在 `outputSchema.default` 中声明默认对象。降级值须同时通过原始 Schema 和最后一次调用获准使用的 Schema。没有合法降级值时，调用方会收到 `AgentOutputRetriesExhaustedError`，可以保留已有结果。外层业务操作也可以在自己的输出契约中声明默认值。
+Manager 为 `invokeAgent`、通过 `invoke` 调用的 Agent 绑定以及 Policy 直接调用的 Agent 提供格式纠正。若角色在没有发现时仍能继续，可向 `invokeAgent` 的第三个参数传入 `{ fallbackOutput: { findings: [] } }`，并在请求 Schema 中声明这一结构。也可以在 `outputSchema.default` 中声明默认对象。原始 Schema 和最后一次调用获准使用的 Schema 都可以补入缺失的默认值，最终降级值须同时通过两者的校验。没有合法降级值时，调用方会收到 `AgentOutputRetriesExhaustedError`，可以保留已有结果。外层业务操作也可以在自己的输出契约中声明默认值。
 
 ### 调用与资源清理
 

@@ -78,6 +78,7 @@ The table lists common rule fields used when writing `configSchema`:
 | `oneOf`                              | Define structures where exactly one must match.                                  | An array of Schemas, often used to distinguish inputs and outputs by `action`.     |
 | `x-rsi-path`                         | Mark a configuration field as a file or directory path.                          | Set `'x-rsi-path': 'file'` or `'directory'` on a string field.                     |
 | `x-rsi-binding`                      | Declare the contract required by a binding reference.                            | Set `'x-rsi-binding': 'contract.agent'` on a field that names an Agent binding.    |
+| `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
 
 Runtime merges Policy and Recipe configuration, fills defaults, validates it, and passes the result to `create`.
 
@@ -338,7 +339,7 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-The Manager applies format recovery to `invokeAgent`, `invoke` on an Agent binding, and direct Policy invocations. For a role that can proceed with no findings, pass `{ fallbackOutput: { findings: [] } }` as the third argument to `invokeAgent` and declare that shape in the requested schema. You can also declare an object in `outputSchema.default`. A fallback must pass both the original schema and the one admitted for the final attempt. If no fallback fits, the caller receives `AgentOutputRetriesExhaustedError` and can retain an existing result. An enclosing business operation can supply its own contract output default.
+The Manager applies format recovery to `invokeAgent`, `invoke` on an Agent binding, and direct Policy invocations. For a role that can proceed with no findings, pass `{ fallbackOutput: { findings: [] } }` as the third argument to `invokeAgent` and declare that shape in the requested schema. You can also declare an object in `outputSchema.default`. Both the original schema and the schema admitted for the final attempt can supply missing defaults. Both must accept the resulting fallback. If no fallback fits, the caller receives `AgentOutputRetriesExhaustedError` and can retain an existing result. An enclosing business operation can supply its own contract output default.
 
 ### Calls and resource cleanup
 

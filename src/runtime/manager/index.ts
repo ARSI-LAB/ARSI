@@ -17,6 +17,7 @@ import {
   type AgentInput,
 } from '../../contracts/plugin-types/agent.js';
 import { parseConfig } from '../../shared/schema.js';
+import { agentExecutionTimeoutMs } from '../../shared/agent-deadline.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 import { object, string, digest } from '../../shared/json.js';
@@ -786,10 +787,12 @@ export class Manager {
         );
       };
       const invokeAgent = createAgentInvoker(calls, delivery, (name) => {
-        if (!activation.bindings[name])
-          throw new Error(`Unknown Agent ${name}`);
-        if (!isAgentBinding(name))
+        const binding = activation.bindings[name];
+        if (!binding) throw new Error(`Unknown Agent ${name}`);
+        const definition = manager.options.registry.get(binding.plugin);
+        if (definition.contract.id !== agentContract.id)
           throw new Error(`Binding ${name} does not implement contract.agent`);
+        return agentExecutionTimeoutMs(definition.configSchema, binding.config);
       });
       const invokeBinding = (
         binding: string,
@@ -1064,7 +1067,9 @@ export class Manager {
           restore,
           recovery,
           routing: {
-            committedOutput(path) {
+            committedOutput(path, binding) {
+              // Uncheckpointed Agent receipts require admission and request matching.
+              if (isAgentBinding(binding)) return undefined;
               const call = retryCalls?.get(path);
               if (call?.status !== 'succeeded' || call.output === undefined)
                 return undefined;

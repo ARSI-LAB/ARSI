@@ -27,6 +27,10 @@ import {
 } from '../../src/contracts/index.js';
 import { metricSelectorContract } from '../../src/contracts/plugin-types/selector-metrics.js';
 import {
+  AgentOutputError,
+  AgentOutputRetriesExhaustedError,
+} from '../../src/contracts/runtime/errors.js';
+import {
   runCommand,
   type CommandOptions,
 } from '../../src/entries/cli/commands.js';
@@ -136,6 +140,37 @@ test('generated experiment IDs route the whole invocation to their own log', asy
   assert.ok(saved.includes(`${context} arsi.cli             : Starting`));
   assert.ok(saved.includes(`${context} arsi.plugin.fixture  : Plugin detail`));
   assert.doesNotMatch(saved, /arsi\.cli\s+: Log /);
+});
+
+test('the terminal and JSON report degraded on run and resume with exit code zero', async (t) => {
+  let calls = 0;
+  const fixture = await managerFixture(async () => {
+    calls++;
+    throw new AgentOutputRetriesExhaustedError(
+      3,
+      new AgentOutputError('invalid reply'),
+      {},
+    );
+  });
+  t.after(fixture.dispose);
+  const terminal: string[] = [];
+  const logging = configureCliLogging(true, (line) => terminal.push(line));
+  t.after(() => logging.dispose());
+  const command = fixtureCommand(fixture, logging);
+  for (const args of [[], ['--resume']]) {
+    terminal.length = 0;
+    const result = await command(
+      'run',
+      join(fixture.manager.rootDirectory, 'recipe.yaml'),
+      '--id',
+      'test',
+      ...args,
+    );
+    assert.equal(result.exitCode, 0);
+    assert.equal(JSON.parse(result.stdout ?? '').status, 'degraded');
+    assert.match(terminal.join(''), /Finished test degraded in /);
+    assert.equal(calls, 1);
+  }
 });
 
 test('Cargo restores saved task scores, handles a receipt ahead of its checkpoint, and summarizes the run', async (t) => {

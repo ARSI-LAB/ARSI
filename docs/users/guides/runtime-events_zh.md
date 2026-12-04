@@ -69,6 +69,8 @@
 
 插件调用 `ctx.invokeAgent` 时，Manager 先以 `waterfall` 方式分发 `rsi/before-agent-invoke`，再进入 Agent 调用并分发 `rsi/before-call`。监听可以返回调整后的 Agent 输入、为回执添加 JSON 元数据，或拒绝请求。
 
+Agent 准入期间，监听器的 `ctx.signal` 会响应调用方取消和已配置的整次 Agent 调用超时。两个准入钩子中的异步操作都应接收此信号。
+
 | 字段 | 类型 | 含义 |
 | --- | --- | --- |
 | `experimentId` | `string` | 当前实验 ID。 |

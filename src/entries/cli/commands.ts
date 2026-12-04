@@ -10,6 +10,7 @@ import {
 } from 'commander';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { Runtime } from '../../runtime/context.js';
+import { string } from '../../shared/json.js';
 import { formatDoctorSummary } from '../../runtime/doctor/report.js';
 import {
   evaluatorTracerUrl,
@@ -47,6 +48,7 @@ export interface CommandContext {
 export interface CommandResult {
   exitCode: number;
   stdout?: string;
+  experimentStatus?: string;
 }
 
 export async function runCommand(
@@ -253,14 +255,20 @@ export async function runCommand(
     command: Command,
   ): Promise<void> {
     if (resume && !id) command.error('--resume requires --id');
-    return runJson(command, async ({ manager }) => {
+    return runAction(command, async () => {
+      const { manager } = await openRuntime();
       const { executeRun } = await import('./run/index.js');
-      return executeRun(manager, resolve(file), {
+      const experiment = await executeRun(manager, resolve(file), {
         id,
         resume,
         signal: context.signal,
         logging: context.dispatch !== undefined,
       });
+      return {
+        exitCode: 0,
+        experimentStatus: string(experiment.status, 'experiment status'),
+        stdout: JSON.stringify(experiment, null, 2) + '\n',
+      };
     });
   }
 

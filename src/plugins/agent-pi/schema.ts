@@ -26,6 +26,7 @@ export const configDefaults = {
 } satisfies Partial<AgentPiConfig>;
 
 export const configSchema: JsonSchema = {
+  'x-rsi-agent-timeout': 'executionTimeoutMs',
   type: 'object',
   properties: {
     model: { type: 'string', minLength: 1, default: configDefaults.model },

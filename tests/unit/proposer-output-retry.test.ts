@@ -772,119 +772,173 @@ test('a strict raw Agent step skips only dependent work and checkpoints a comple
   }
 });
 
-test('an interrupted Policy Agent reuses rejected attempts only for the same admitted request and binding', async (t) => {
-  for (const change of ['none', 'message', 'plugin', 'config']) {
-    const interrupt = new AbortController();
-    let attempts = 0;
-    const backend = (id: string): OperationDefinition => ({
-      id,
-      contract: agentContract,
-      configSchema: {},
-      create: async () => ({
-        async execute(_input, ctx): Promise<JsonObject> {
-          await ctx.charge('modelCalls', 1);
-          attempts++;
-          return interrupt.signal.aborted ? { answer: id } : {};
-        },
-        async dispose() {},
-      }),
-    });
-    const first = backend('test.first-agent');
-    const second = backend('test.second-agent');
-    const run = await managerFixture(
-      async (ctx) => {
-        const root = ctx.extend({
-          directory: join(dirname(ctx.directory), 'root'),
-        });
-        return { cwd: await prepareAgentProject(root, 'Answer', {}, [], []) };
-      },
-      {
-        plugins: [first, second],
-        bindings: { agent: { plugin: first.id, config: {} } },
-        driverEvents(events) {
-          events.on('rsi/call-failed', (event) => {
-            if (event.path === 'steps/ask/attempt-3')
-              interrupt.abort(new Error('interrupted before checkpoint'));
+for (const outcome of ['success', 'four rejections'] as const) {
+  test(`an interrupted Policy Agent reuses ${outcome} only for the same admitted request and binding`, async (t) => {
+    for (const change of [
+      'none',
+      'message',
+      'schema',
+      'admission',
+      'plugin',
+      'config',
+    ]) {
+      const interrupt = new AbortController();
+      let attempts = 0;
+      const backend = (id: string): OperationDefinition => ({
+        id,
+        contract: agentContract,
+        configSchema: {},
+        create: async () => ({
+          async execute(input, ctx): Promise<JsonObject> {
+            await ctx.charge('modelCalls', 1);
+            attempts++;
+            return outcome === 'success' || interrupt.signal.aborted
+              ? { answer: id, message: object(input).message! }
+              : {};
+          },
+          async dispose() {},
+        }),
+      });
+      const first = backend('test.first-agent');
+      const second = backend('test.second-agent');
+      const run = await managerFixture(
+        async (ctx) => {
+          const root = ctx.extend({
+            directory: join(dirname(ctx.directory), 'root'),
           });
+          return { cwd: await prepareAgentProject(root, 'Answer', {}, [], []) };
         },
-        policy: {
-          steps: [
-            { id: 'prepare', type: 'invoke', use: 'driver' },
-            {
-              id: 'ask',
-              type: 'invoke',
-              use: 'agent',
-              with: {
-                cwd: '${{ steps.prepare.output.cwd }}',
-                message: '${{ input.message }}',
-                outputSchema: { type: 'object', required: ['answer'] },
+        {
+          plugins: [first, second],
+          bindings: { agent: { plugin: first.id, config: {} } },
+          driverEvents(events) {
+            // The checkpointed driver is not instantiated on resume, so its admission edit disappears.
+            if (change === 'admission')
+              events.on('rsi/before-agent-invoke', async (_event, next) => {
+                const result = await next();
+                return result.kind === 'proceed'
+                  ? {
+                      ...result,
+                      input: { ...result.input, message: 'First admission' },
+                    }
+                  : result;
+              });
+            events.on('rsi/call-succeeded', (event) => {
+              if (outcome === 'success' && event.path === 'steps/ask')
+                interrupt.abort(new Error('interrupted before checkpoint'));
+            });
+            events.on('rsi/call-failed', (event) => {
+              if (event.path === 'steps/ask/attempt-3')
+                interrupt.abort(new Error('interrupted before checkpoint'));
+            });
+          },
+          policy: {
+            steps: [
+              { id: 'prepare', type: 'invoke', use: 'driver' },
+              {
+                id: 'ask',
+                type: 'invoke',
+                use: 'agent',
+                with: {
+                  cwd: '${{ steps.prepare.output.cwd }}',
+                  message: '${{ input.message }}',
+                  outputSchema: '${{ input.schema }}',
+                },
               },
-            },
-          ],
-          output: '${{ steps.ask.output }}',
+            ],
+            output: '${{ steps.ask.output }}',
+          },
         },
-      },
-    );
-    t.after(run.dispose);
-    const file = join(run.manager.rootDirectory, 'recipe.yaml');
-    const recipe = object(parse(await readFile(file, 'utf8')));
-    const policyInput = object(object(recipe.policy).input);
-    policyInput.message = 'Original request';
-    await writeFile(file, stringify(recipe));
-    await assert.rejects(
-      run.manager.run(file, { id: 'test', signal: interrupt.signal }),
-      /interrupted before checkpoint/,
-    );
-    assert.equal(attempts, 4);
-    const checkpoint = await new PolicyCheckpoints(
-      run.manager.facts,
-      'test',
-    ).restore();
-    assert.ok(checkpoint);
-    assert.equal(object(checkpoint.journal)['steps/ask'], undefined);
-    const binding = object(object(recipe.bindings).agent);
-    if (change === 'message') policyInput.message = 'Updated request';
-    if (change === 'plugin') binding.plugin = second.id;
-    if (change === 'config') binding.config = { model: 'updated' };
-    await writeFile(file, stringify(recipe));
-    const resumed = await run.manager.run(file, { id: 'test', resume: true });
-    assert.equal(resumed.status, change === 'none' ? 'degraded' : 'succeeded');
-    if (change !== 'none')
-      assert.deepEqual(resumed.output, { answer: binding.plugin });
-    assert.equal(attempts, change === 'none' ? 4 : 5);
-    assert.equal(object(resumed.usage).modelCalls, attempts);
-    const receipts = (await run.manager.facts.list('calls')).filter(
-      (call) => call.bindingId === 'agent',
-    );
-    assert.equal(
-      new Set(receipts.map((call) => call.path)).size,
-      receipts.length,
-    );
-  }
-});
+      );
+      t.after(run.dispose);
+      const file = join(run.manager.rootDirectory, 'recipe.yaml');
+      const recipe = object(parse(await readFile(file, 'utf8')));
+      const policyInput = object(object(recipe.policy).input);
+      policyInput.message = 'Original request';
+      policyInput.schema = { type: 'object', required: ['answer'] };
+      await writeFile(file, stringify(recipe));
+      await assert.rejects(
+        run.manager.run(file, { id: 'test', signal: interrupt.signal }),
+        /interrupted before checkpoint/,
+      );
+      const initialAttempts = outcome === 'success' ? 1 : 4;
+      assert.equal(attempts, initialAttempts);
+      const checkpoint = await new PolicyCheckpoints(
+        run.manager.facts,
+        'test',
+      ).restore();
+      assert.ok(checkpoint);
+      assert.equal(object(checkpoint.journal)['steps/ask'], undefined);
+      const binding = object(object(recipe.bindings).agent);
+      if (change === 'message') policyInput.message = 'Updated request';
+      if (change === 'schema')
+        object(policyInput.schema).required = ['answer', 'message'];
+      if (change === 'plugin') binding.plugin = second.id;
+      if (change === 'config') binding.config = { model: 'updated' };
+      await writeFile(file, stringify(recipe));
+      const resumed = await run.manager.run(file, { id: 'test', resume: true });
+      const unavailable = change === 'none' && outcome === 'four rejections';
+      assert.equal(
+        resumed.status,
+        unavailable ? 'degraded' : 'succeeded',
+        change,
+      );
+      if (!unavailable)
+        assert.deepEqual(
+          resumed.output,
+          { answer: binding.plugin, message: policyInput.message },
+          change,
+        );
+      assert.equal(
+        attempts,
+        initialAttempts + Number(change !== 'none'),
+        change,
+      );
+      assert.equal(object(resumed.usage).modelCalls, attempts);
+      const receipts = (await run.manager.facts.list('calls')).filter(
+        (call) => call.bindingId === 'agent',
+      );
+      assert.equal(
+        new Set(receipts.map((call) => call.path)).size,
+        receipts.length,
+      );
+    }
+  });
+}
 
 test('fallbacks return defaults activated by the admitted schema and reject incompatible shapes', async (t) => {
   const requested = {
     type: 'object',
+    required: ['mode'],
+    properties: { source: { type: 'string', default: 'caller' } },
     if: { required: ['mode'], properties: { mode: { const: 'detailed' } } },
     then: {
       required: ['detail'],
       properties: { detail: { type: 'string', default: 'summary' } },
     },
   };
+  let competingDefaults = false;
   let strict = false;
+  let attempts = 0;
   const run = await fixture(
     async (ctx) => {
       ctx.event.on('rsi/before-agent-invoke', async (_event, next) => {
         const decision = await next();
         if (decision.kind === 'reject') return decision;
+        const source: JsonObject = competingDefaults
+          ? { const: 'admission', default: 'admission' }
+          : { type: 'string' };
         return {
           ...decision,
           input: {
             ...decision.input,
             outputSchema: {
               type: 'object',
-              properties: { mode: { type: 'string', default: 'detailed' } },
+              required: ['source', 'mode'],
+              properties: {
+                source,
+                mode: { type: 'string', default: 'detailed' },
+              },
               additionalProperties: !strict,
             },
           },
@@ -898,6 +952,14 @@ test('fallbacks return defaults activated by the admitted schema and reject inco
           { fallbackOutput: {} },
         );
       assert.deepEqual(await ask('Compatible'), {
+        source: 'caller',
+        mode: 'detailed',
+        detail: 'summary',
+      });
+      assert.equal(attempts, 4);
+      competingDefaults = true;
+      assert.deepEqual(await ask('Competing defaults'), {
+        source: 'admission',
         mode: 'detailed',
         detail: 'summary',
       });
@@ -909,11 +971,13 @@ test('fallbacks return defaults activated by the admitted schema and reject inco
       return {};
     },
     async () => {
+      attempts++;
       throw new AgentOutputError('malformed reply');
     },
   );
   t.after(run.dispose);
   assert.equal((await run.run()).status, 'succeeded');
+  assert.equal(attempts, 12);
 });
 
 test('managed Agent cancellation preserves an explicitly unknown cleanup receipt and event', async (t) => {

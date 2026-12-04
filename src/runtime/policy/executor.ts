@@ -46,7 +46,7 @@ export interface PolicyOptions {
   restore?: JsonObject;
   recovery?: PolicyRecovery;
   routing?: {
-    committedOutput?(path: string): JsonValue | undefined;
+    committedOutput?(path: string, binding: string): JsonValue | undefined;
   };
   events?: {
     info: {
@@ -435,7 +435,10 @@ export async function runPolicy(
           const contract = policy.requirements[binding];
           if (!contract)
             throw new Error(`${stepPath}: undeclared dependency ${binding}`);
-          const committed = options.routing?.committedOutput?.(stepPath);
+          const committed = options.routing?.committedOutput?.(
+            stepPath,
+            binding,
+          );
           if (committed !== undefined) return structuredClone(committed);
           const value = await invocation(
             contract,

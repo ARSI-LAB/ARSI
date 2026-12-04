@@ -29,6 +29,8 @@ import type {
 } from '../../contracts/index.js';
 import { object, digest, json, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
+import { timedAgentCall } from '../../shared/agent-deadline.js';
+import { withEventSignal } from '../services/events.js';
 import { errorText } from '../../shared/errors.js';
 import {
   isLegacyAgentOutputMessage,
@@ -85,6 +87,7 @@ export interface CallExecutor {
 
 interface AgentCallOptions {
   metadata?: JsonObject;
+  deadlineSignal?: AbortSignal;
   outputRecovery?: 'first' | 'default' | 'retry';
 }
 
@@ -150,7 +153,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     input: JsonValue,
     caller: RuntimeContext,
     path?: string,
-    { metadata, outputRecovery }: AgentCallOptions = {},
+    { metadata, outputRecovery, deadlineSignal }: AgentCallOptions = {},
   ): Promise<JsonValue> => {
     // Admission and registration run without an await, including for old contexts.
     if (!accepting)
@@ -269,6 +272,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
         [pinnedMemory]: memory,
       });
+      const parentSignal = ctx.signal;
+      if (deadlineSignal)
+        ctx = ctx.extend({ signal: deadlineSignal, [timedAgentCall]: callId });
       let projectArtifactRef: string | undefined;
       if (project !== undefined) {
         if (caller.agentProject === undefined) {
@@ -479,12 +485,14 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             }
           }
         });
-        const parentSignal = ctx.signal;
         let output: JsonValue;
         try {
           const decision = await ctx.event.waterfall(
             'rsi/before-call',
-            { ...info, status: 'running' },
+            withEventSignal(
+              { ...info, status: 'running' as const },
+              agentInput ? ctx.signal : undefined,
+            ),
             async () => ({ kind: 'proceed' }),
           );
           ctx.signal.throwIfAborted();

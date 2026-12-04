@@ -11,6 +11,7 @@ import {
 } from '../../contracts/runtime/errors.js';
 import { freezeSnapshot, object } from '../../shared/json.js';
 import { errorText } from '../../shared/errors.js';
+import { agentExecutionDeadline } from '../../shared/agent-deadline.js';
 import {
   formatCorrection,
   maxAgentFormatRetries,
@@ -19,11 +20,12 @@ import {
 import type { MemoryDelivery } from '../evolution/memory-delivery.js';
 import { assertCallAdmitted, type CallExecutor } from './calls.js';
 import { agentReplayKey } from './retry.js';
+import { withEventSignal } from '../services/events.js';
 
 export function createAgentInvoker(
   calls: CallExecutor,
   delivery: MemoryDelivery | undefined,
-  assertAgentBinding: (agentRef: string) => void,
+  bindingTimeout: (agentRef: string) => number | undefined,
 ): (
   this: RuntimeContext,
   agentRef: string,
@@ -33,7 +35,12 @@ export function createAgentInvoker(
 ) => Promise<AgentOutput> {
   const occurrences = new Map<string, number>();
   return async function (agentRef, input, options, policyPath) {
-    assertAgentBinding(agentRef);
+    const timeoutMs = bindingTimeout(agentRef);
+    using deadline =
+      timeoutMs === undefined
+        ? undefined
+        : agentExecutionDeadline(this.signal, timeoutMs);
+    const signal = deadline?.signal ?? this.signal;
     const request = structuredClone(input);
     const fallbackOutput = structuredClone(
       options?.fallbackOutput ?? request.outputSchema.default,
@@ -60,6 +67,7 @@ export function createAgentInvoker(
     let message = request.message;
     let phase: 'first' | 'default' | 'retry' = explicit ? 'first' : 'default';
     for (let retry = 0; ; retry++) {
+      signal.throwIfAborted();
       const event = freezeSnapshot({
         experimentId: this.experimentId,
         callerBindingId: this.bindingId,
@@ -70,15 +78,15 @@ export function createAgentInvoker(
       delivery?.pin(event, this);
       const decision = await this.event.waterfall(
         'rsi/before-agent-invoke',
-        event,
+        withEventSignal(event, signal),
         async () => ({ kind: 'proceed', input: structuredClone(event.input) }),
       );
-      this.signal.throwIfAborted();
+      signal.throwIfAborted();
       assertCallAdmitted(decision);
       const admitted = structuredClone(decision.input);
       const final = retry === maxAgentFormatRetries;
       try {
-        return object(
+        const output = object(
           await calls.invoke(
             agentRef,
             admitted,
@@ -88,13 +96,16 @@ export function createAgentInvoker(
               : requestPath && `${requestPath}/attempt-${retry}`,
             {
               metadata: decision.metadata,
+              deadlineSignal: deadline?.signal,
               outputRecovery: recovery ? phase : undefined,
             },
           ),
         );
+        deadline?.signal.throwIfAborted();
+        return output;
       } catch (error) {
         if (!recovery || !isRetryableAgentOutputError(error)) throw error;
-        this.signal.throwIfAborted();
+        signal.throwIfAborted();
         this.scope?.signal.throwIfAborted();
         if (final) {
           const fallback = validatedFallback(

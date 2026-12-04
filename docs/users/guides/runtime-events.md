@@ -69,6 +69,8 @@ Ordinary listeners receive `(event, ctx)`. The two built-in call admission hooks
 
 The Manager dispatches `rsi/before-agent-invoke` as a `waterfall` when a plugin calls `ctx.invokeAgent`, before it enters the Agent call and runs `rsi/before-call`. A listener can return a transformed Agent input, attach JSON metadata to the receipt, or reject the request.
 
+During Agent admission, the listener's `ctx.signal` includes the caller's cancellation and any configured deadline for the complete Agent invocation. Pass this signal to asynchronous work in either hook.
+
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `experimentId` | `string` | ID of the current experiment. |

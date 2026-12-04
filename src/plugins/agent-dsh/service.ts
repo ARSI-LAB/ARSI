@@ -126,8 +126,10 @@ export const createAgentDsh: OperationDefinition<
                 if (
                   !sessionId &&
                   request.sessionId &&
-                  event.message ===
-                    `session "${request.sessionId}" does not exist; omit --session-id to start a new Session`
+                  (event.message ===
+                    `session "${request.sessionId}" does not exist; omit --session-id to start a new Session` ||
+                    event.message ===
+                      'headless --session-id requires the sessionPersistence service; the Session would not survive this process')
                 )
                   throw new AgentSessionUnavailableError(
                     'DSH session is unavailable',

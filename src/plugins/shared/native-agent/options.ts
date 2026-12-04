@@ -53,3 +53,33 @@ export function resolveNativeOptions(
     diagnosticValues: [...diagnosticValues],
   };
 }
+
+/** Replace the first round's conversation selection while retaining other native arguments. */
+export function continuationOptions(
+  options: readonly string[],
+  backend: 'claude' | 'opencode',
+): string[] {
+  const selection =
+    backend === 'claude'
+      ? /^(?:--session-id|--resume|--from-pr|-r)(?:=|$)/
+      : /^(?:--session|-s)(?:=|$)/;
+  const short = backend === 'claude' ? '-r' : '-s';
+  const fork = backend === 'claude' ? '--fork-session' : '--fork';
+  const result: string[] = [];
+  for (let i = 0; i < options.length; i++) {
+    // Both CLIs accept the boolean -c in short-option groups, e.g. -cs <id>.
+    const arg = options[i]!.replace(/^-c+/, '-');
+    if (arg === '-' || arg === '--continue' || arg === fork) continue;
+    if (selection.test(arg)) {
+      if (
+        !arg.includes('=') &&
+        options[i + 1] &&
+        !options[i + 1]!.startsWith('-')
+      )
+        i++;
+    } else if (!arg.startsWith(short)) {
+      result.push(arg);
+    }
+  }
+  return result;
+}

@@ -244,3 +244,55 @@ test('OpenCode rejects a native worktree or directory override for a captured ed
     );
   }
 });
+
+test('OpenCode forks the delivered session without replaying its initial session selectors', async (t) => {
+  for (const selector of [
+    ['--session', 'chosen'],
+    ['--session=chosen'],
+    ['-s', 'chosen'],
+    ['-cs', 'chosen', '--fork'],
+  ]) {
+    const calls: string[][] = [];
+    const f = await agentFixture(async (spec, consume) => {
+      calls.push(spec.args.slice(spec.args.indexOf('--archived') + 1));
+      const text = calls.length === 1 ? 'Partial' : 'Done';
+      await consume(
+        JSON.stringify({
+          type: 'text',
+          sessionID: 's1',
+          part: { messageID: 'm', text },
+        }),
+        () => {},
+      );
+      await consume(
+        JSON.stringify({
+          type: 'step_finish',
+          sessionID: 's1',
+          part: { messageID: 'm', reason: 'stop' },
+        }),
+        () => {},
+      );
+    });
+    t.after(f.close);
+    const unrelated = ['--model', 'test/model'];
+    const agent = await createAgentOpenCode(
+      { executable: process.execPath, options: [...selector, ...unrelated] },
+      f.context,
+    );
+    const result = await f.execute(
+      agent,
+      f.request,
+      f.context.extend({
+        agentDelivery: {
+          missingDelivery: (_calls, text) =>
+            text === 'Done' ? undefined : 'Finish.',
+        },
+      }),
+    );
+    assert.equal(result.text, 'Done');
+    assert.deepEqual(calls, [
+      [...selector, ...unrelated],
+      ['--session', 's1', '--fork', ...unrelated],
+    ]);
+  }
+});

@@ -157,3 +157,65 @@ test('DSH returns free text and captures edits from the task workspace', async (
     text: input.message,
   });
 });
+
+test('DSH falls back to the workspace when the headless profile cannot persist a session', async (t) => {
+  for (const started of [false, true]) {
+    let launches = 0;
+    const f = await agentFixture(async (spec, consume) => {
+      launches++;
+      if (spec.args.includes('--session-id')) {
+        if (started)
+          await consume(
+            JSON.stringify({ type: 'session', sessionId: 's1' }),
+            () => {},
+          );
+        await consume(
+          JSON.stringify({
+            type: 'error',
+            message:
+              'headless --session-id requires the sessionPersistence service; the Session would not survive this process',
+          }),
+          () => {},
+        );
+        return;
+      }
+      if (launches > 1)
+        assert.match(spec.input, /verified workspace checkpoint/i);
+      await consume(
+        JSON.stringify({ type: 'session', sessionId: 's1' }),
+        () => {},
+      );
+      await consume(
+        JSON.stringify({
+          type: 'final',
+          sessionId: 's1',
+          reason: { kind: 'completed' },
+          text: launches === 1 ? 'Partial' : 'Done',
+        }),
+        () => {},
+      );
+    });
+    t.after(f.close);
+    const agent = await createAgentDsh(
+      { executable: process.execPath },
+      f.context,
+    );
+    const run = f.execute(
+      agent,
+      f.request,
+      f.context.extend({
+        agentDelivery: {
+          missingDelivery: (_calls, text) =>
+            text === 'Done' ? undefined : 'Finish.',
+        },
+      }),
+    );
+    if (started) {
+      await assert.rejects(run, /DSH execution failed/);
+      assert.equal(launches, 2);
+    } else {
+      assert.equal((await run).text, 'Done');
+      assert.equal(launches, 3);
+    }
+  }
+});

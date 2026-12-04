@@ -1,3 +1,4 @@
+import { continuationOptions } from '../shared/native-agent/options.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import { claudeObservations } from './observations.js';
 import type {
@@ -46,7 +47,9 @@ export async function runSession(options: {
         ? []
         : ['--no-session-persistence']),
     '--forward-subagent-text',
-    ...(config.options ?? []),
+    ...(request.sessionId
+      ? continuationOptions(config.options ?? [], 'claude')
+      : (config.options ?? [])),
   ];
   // Submit the fully composed user message without native slash-command routing.
   const frame = JSON.stringify({

@@ -398,3 +398,51 @@ test('Claude retries a confirmed missing native conversation from its workspace 
   assert.equal(result.text, 'Done');
   assert.equal(runs, 3);
 });
+
+test('Claude reuses the delivered session without replaying its initial session selectors', async (t) => {
+  for (const selector of [
+    ['--session-id', 'chosen'],
+    ['--session-id=chosen'],
+    ['--resume', 'prior', '--fork-session'],
+  ]) {
+    const calls: string[][] = [];
+    const f = await claudeAgentFixture(async (spec, consume) => {
+      calls.push(
+        spec.args.slice(spec.args.indexOf('--forward-subagent-text') + 1),
+      );
+      assert.equal(
+        spec.args.includes('--resume') &&
+          spec.args[spec.args.indexOf('--resume') + 1] === 's1',
+        calls.length === 2,
+      );
+      await consume(
+        JSON.stringify({
+          type: 'result',
+          is_error: false,
+          subtype: 'success',
+          session_id: 's1',
+          result: calls.length === 1 ? 'Partial' : 'Done',
+        }),
+        () => {},
+      );
+    });
+    t.after(f.close);
+    const unrelated = ['--model', 'test-model'];
+    const agent = await createAgentClaudeCode(
+      { executable, options: [...selector, ...unrelated] },
+      f.context,
+    );
+    const result = await f.execute(
+      agent,
+      f.request,
+      f.context.extend({
+        agentDelivery: {
+          missingDelivery: (_calls, text) =>
+            text === 'Done' ? undefined : 'Finish.',
+        },
+      }),
+    );
+    assert.equal(result.text, 'Done');
+    assert.deepEqual(calls, [[...selector, ...unrelated], unrelated]);
+  }
+});

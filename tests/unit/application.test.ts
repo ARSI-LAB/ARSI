@@ -434,7 +434,16 @@ test('owned inference instance is ready, releases idempotently, and cleans cance
       services,
     );
     const controller = new AbortController();
-    setTimeout(() => controller.abort(), 75);
+    const write = services.facts.write.bind(services.facts);
+    services.facts.write = async (kind, id, value) => {
+      await write(kind, id, value);
+      if (
+        kind === 'application-inference-processes' &&
+        id === 'cancelled' &&
+        value.status === 'running'
+      )
+        controller.abort();
+    };
     await assert.rejects(
       cancelledApp.execute(
         {
@@ -445,7 +454,9 @@ test('owned inference instance is ready, releases idempotently, and cleans cance
         },
         context(root, controller.signal).extend(services),
       ),
+      { name: 'AbortError' },
     );
+    services.facts.write = write;
     await cancelledApp.dispose();
     assert.equal(
       (

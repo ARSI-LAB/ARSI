@@ -60,7 +60,7 @@ function fileTree(files: Record<string, string>): JsonObject {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([path, content]) => ({
         path,
-        mode: 0o644,
+        mode: process.platform === 'win32' ? 0o666 : 0o644,
         base64: Buffer.from(content, 'utf8').toString('base64'),
       })),
   };

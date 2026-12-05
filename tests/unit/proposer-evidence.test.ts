@@ -44,7 +44,7 @@ test('Proposer can read every non-thinking event and full arguments while only t
         kind: 'file-tree',
         files: Object.entries(files).map(([path, text]) => ({
           path,
-          mode: 420,
+          mode: process.platform === 'win32' ? 0o666 : 0o644,
           base64: Buffer.from(text).toString('base64'),
         })),
       });

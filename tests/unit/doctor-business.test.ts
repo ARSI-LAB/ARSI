@@ -643,6 +643,27 @@ test('proposer.operator loads task, stage prompts and knowledge without retrieva
     workingResult.checks.map((check) => check.status),
     ['passed', 'passed', 'unchecked'],
   );
+  const skill = join(f.root, 'operator-skill');
+  await mkdir(skill);
+  await writeFile(
+    join(skill, 'SKILL.md'),
+    '---\nname: npu-arch\ndescription: Query architecture.\n---\nUse the task hardware.',
+  );
+  const withSkill = await runDoctor(
+    f.probe('proposer.operator', { ...config, skills: [skill] }),
+  );
+  assert.equal(
+    withSkill.checks.find(({ id }) => id === 'operator-skills')?.status,
+    'passed',
+  );
+  await rm(join(skill, 'SKILL.md'));
+  const missingSkill = await runDoctor(
+    f.probe('proposer.operator', { ...config, skills: [skill] }),
+  );
+  assert.equal(
+    missingSkill.checks.find(({ id }) => id === 'operator-skills')?.status,
+    'failed',
+  );
   await rm(join(prompts, 'repair.md'));
   const missingPrompt = f.probe('proposer.operator', config);
   const missingPromptResult = await runDoctor(missingPrompt);

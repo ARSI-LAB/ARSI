@@ -220,6 +220,7 @@ export const createOperatorProposer: OperationDefinition<
           config.agentRef,
           {
             goal: input.goal,
+            skills: config.skills,
             taskMessage: {
               templates: config.messageTemplates,
               fallback:

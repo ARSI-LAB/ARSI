@@ -45,6 +45,8 @@ These skills are provided with the Baseline Agent Bundle and read by its Agent p
            - ./skills/code-editing
    ```
 
+For `proposer.operator`, the same `skills` list provides local skills to static and performance diagnosis, generation and repair. Select directories that each contain a `SKILL.md`. The Agent project contains each selected directory, including its scripts and references, under `.agents/skills/<skill-name>/`. The operator Summarizer uses its own prompt. For CANNBot, install the query dependencies and make the separate knowledge repository readable to the Agent process through `CANNBOT_KNOWLEDGE_ROOT`.
+
 ### Configure specialist agents
 
 Set `subagents` in the same `proposer.agent` binding. RSI locks role prompts and skills with the Recipe. Parent and child sessions share the project directory. Pi delegates through the RSI `subagent` tool. Codex uses the generated role TOML files and native delegation. The Pi workspace `bash` tool uses `sandbox-exec` on macOS and requires `bubblewrap` on Linux.

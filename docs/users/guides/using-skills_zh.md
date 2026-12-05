@@ -45,6 +45,8 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
            - ./skills/code-editing
    ```
 
+`proposer.operator` 的 `skills` 列表向静态诊断、性能诊断、生成和修复阶段提供本地技能。每个选定目录都要包含 `SKILL.md`。Agent 工作目录下的 `.agents/skills/<技能名>/` 包含该技能的脚本和参考资料。算子 Summarizer 使用自己的提示词。使用 CANNBot 时，需安装查询依赖，并用 `CANNBOT_KNOWLEDGE_ROOT` 指向 Agent 进程可读的独立知识仓。
+
 ### 配置子 Agent
 
 在同一个 `proposer.agent` 绑定中配置 `subagents`。角色指令和 Skill 会随 Recipe 锁定。父子 Agent 共享工作目录，各自使用独立会话。Pi 通过 RSI 的 `subagent` 工具委派，Codex 使用生成的角色 TOML 和原生委派。Pi 的 workspace `bash` 在 macOS 上使用 `sandbox-exec`，在 Linux 上需要安装 `bubblewrap`。

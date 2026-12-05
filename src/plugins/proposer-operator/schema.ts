@@ -29,6 +29,7 @@ export type EmbeddingConfig = {
 export type OperatorProposerConfig = {
   agentRef: string;
   promptsDirectory: string;
+  skills?: string[];
   hardwareContextFile?: string;
   historyWindow?: number;
   modelRequestTimeoutMs?: number;
@@ -54,6 +55,11 @@ export const configSchema = recordSchema(
   {
     agentRef: { ...ref, default: 'agent', 'x-rsi-binding': 'contract.agent' },
     promptsDirectory: { ...ref, 'x-rsi-path': 'directory' },
+    skills: {
+      type: 'array',
+      items: { ...ref, 'x-rsi-path': 'directory' },
+      default: [],
+    },
     messageTemplates: messageTemplatesSchema(...operatorTemplateStages),
     hardwareContextFile: { ...ref, 'x-rsi-path': 'file' },
     historyWindow: { type: 'integer', minimum: 0, default: 5 },

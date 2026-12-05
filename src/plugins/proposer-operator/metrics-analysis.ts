@@ -134,6 +134,7 @@ export async function prepareMetrics(
       config.agentRef,
       {
         goal: input.goal,
+        skills: config.skills,
         taskMessage: {
           templates: config.messageTemplates,
           fallback: `Diagnose the operator performance using the measured profile for this objective:\n\n${input.goal}`,

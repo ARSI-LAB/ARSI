@@ -173,6 +173,7 @@ export async function prepareStatic(
       config.agentRef,
       {
         goal: input.goal,
+        skills: config.skills,
         taskMessage: {
           templates: config.messageTemplates,
           fallback: `Diagnose the operator source for this objective:\n\n${input.goal}`,

@@ -62,7 +62,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # 当前共享状态
 ```
 
 - 表达式须占据整个字段值，`steps` 只能引用当前区块或外层已完成的步骤。
-- 通过 `steps.<id>.status` 检查步骤结果。`completed` 表示可读取本步的 `output`。`foreach` 的 `partial` 表示至少一项结果不可用，可以按索引读取成功项。`unavailable` 步骤通过 `steps.<id>.reason` 提供原因。用条件分支保护对 `output` 的访问，让无依赖的步骤继续执行。
+- 通过 `steps.<id>.status` 判断能否读取步骤输出。`unavailable` 状态会提供 `reason`；`foreach` 的状态为 `partial` 时，可按索引读取成功项。
 - `application.initialCandidate` 和 `loop.index` 是框架提供的固定属性。
 
 在 Memory 和 Reflection 的外部配置文件中引用串行步骤 ID。Runtime 管理活动 Memory 版本，Policy 无需记录 Memory 状态或输出字段。

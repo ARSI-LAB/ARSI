@@ -9,7 +9,7 @@ This guide explains experiment configuration, including Recipe fields, Agent bac
 The following table lists the top-level Recipe fields. For a complete Recipe example, see [Getting started](../getting-started.md#2-write-the-recipe-and-choose-a-built-in-policy).
 
 | Field           | Required | Responsibility                                                          | How to fill it                                                                                                                                                                                                                                            |
-| --------------- | -------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --------------- | -------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schemaVersion` | Yes      | Specify the Recipe format version.                                      | Specify the Recipe protocol version identifier, for example `rsi.recipe/v1` (currently the only supported version).                                                                                                                                       |
 | `id`            | Yes      | Name this experiment configuration.                                     | For example, `my-terminal-skills`; use the CLI's `--id` to specify the experiment ID for a particular run.                                                                                                                                                |
 | `description`   | No       | Explain the purpose of this configuration.                              | Write a short description.                                                                                                                                                                                                                                |
@@ -116,7 +116,7 @@ bindings:
 - `api_key` must be an environment-variable reference, not a literal key.
 
 - `timeoutMs` limits each model request. The underlying HTTP client uses a ten-minute request timeout when `timeoutMs` is omitted. Both timeout fields accept integer milliseconds from 1 to 2,147,483,647.
-- With `retries` above zero, Pi can retry a model request after a remote HTTP 408 or 429. An expired local request deadline ends that request. Permanent HTTP errors such as 401 also end context summarization without an additional request.
+- `retries` allows Pi to retry transient model request failures, including HTTP 408 and 429.
 - `executionTimeoutMs` limits the complete Agent invocation, including model requests, tools, delivery supplements, context compaction, retry waits, and awaited subagents. It does not reset between requests.
 
 Set `settings.compaction.keepRecentTokens` under `bindings.agent.config` to adjust roughly how many recent context tokens Pi retains during compaction. The setting accepts a non-negative safe integer and uses the SDK default of 20,000 when omitted.
@@ -130,10 +130,10 @@ settings:
 ### Native CLI backends
 
 - **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts RSI, then verify the model through the CLI. Reuse existing settings without duplicating API addresses or keys in the Recipe.
-- **RSI handles invocation**: start the CLI, prepare the task workspace, prompt and session, use native tools to read task files, validate the result, and clean up processes and temporary invocation files when the call ends. For file proposals, the Agent edits the candidate copy and RSI checks the captured changes.
+- **RSI** prepares the workspace, prompt and session, runs the CLI, validates the result and cleans up temporary files and processes.
 
 | Backend | Installation and configuration | Sign in or verify | Recipe `plugin` |
-| ---------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------ |
+| --- | --- | --- | --- |
 | Codex | [Official guide](https://developers.openai.com/codex/cli/) | Sign in with `codex login`, check with `codex login status`, then verify the model in `codex` | `agent.codex` |
 | Claude Code 2.1.248 or newer | [Official guide](https://code.claude.com/docs/en/setup) | Sign in with `claude auth login`, check with `claude auth status`, then verify the model in `claude` | `agent.claudecode` |
 | DSH | [Official guide](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | Configure the headless profile, then verify with `dsh --profile headless "Reply with OK."` | `agent.dsh` |
@@ -155,28 +155,24 @@ bindings:
 Codex receives options supported by `codex app-server --help`. Claude Code receives them in print mode, DSH receives them before the stdin task marker `-`, and OpenCode receives them as options to `run` in standalone mode.
 
 | Backend | How to configure model and reasoning |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --- | --- |
 | Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH         | Set the model in the native headless profile. With native session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes a session from an earlier RSI call without file capture that used the same RSI data directory. RSI restores the current call’s authorized inputs at the original working directory. |
+| DSH | Set the model in the headless profile. With session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes an earlier RSI session that used the same data directory without file capture. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
 
-Agent calls that capture file edits start a fresh native session in the prepared workspace. For these calls, remove DSH’s `--session-id` and OpenCode’s `--continue` or `--session` options and their short aliases. Claude Code and OpenCode also reject options such as `--worktree` that move the session away from the supplied directory. Calls without file capture can use native session continuation.
-
-Claude Code, OpenCode and DSH use Recipe session selectors on the initial round. Supplements resume the preceding round’s session or start fresh from a verified checkpoint if that session is unavailable. DSH also uses the checkpoint when its headless profile disables session persistence. Pi, Codex and Claude Code can use ephemeral sessions with optional task tools. Required delivery checks and explicit session selection keep the native session available for resumption.
+File capture starts a fresh session in the prepared workspace. Omit native options that resume a session or switch workspaces, such as DSH’s `--session-id`, OpenCode’s `--session` and Claude Code’s `--worktree`.
 
 RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
 
 | Backend | Reserved protocol options |
-| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --- | --- |
 | Codex | `--listen`, `--stdio`, `--print-startup-config`, `--startup-sign-out` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema`, `generate-internal-json-schema`, and `help` subcommands. Config overrides reserve `approval_policy`, `project_root_markers`, `sandbox_workspace_write.network_access`, `features.multi_agent`, `agents.max_depth`, and `agents.<role>.config_file`, including whole-table assignments to `sandbox_workspace_write`, `features`, or `agents`. The `--enable` and `--disable` switches also reserve `multi_agent`. |
 | Claude Code | `-p` / `--print`, `--input-format`, `--output-format`, `--verbose`, `--no-session-persistence`, `--forward-subagent-text`, `--json-schema`, `-v`. |
 | DSH | `--profile`, `--from-default-profile`, `--patch`, `--json`, `--dump-config`, `--dump-config-schema`, `--dump-default-config`. |
 | OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles. |
 
-RSI keeps native model and authentication settings and validates proposed edits before applying them. Claude Code uses its native settings for Hooks and user-configured MCP servers. When a request declares business tools, RSI also supplies an authenticated loopback MCP server for that invocation and allows the named tools.
-
-Codex can retry startup before submitting a turn. An unavailable executable or an RPC rejection for an invalid request, method, or parameters ends the call immediately.
+Claude Code uses its native Hooks and MCP settings. RSI exposes the task’s declared business tools through an authenticated local MCP server.
 
 RSI launches Codex with `approval_policy = "never"`. Sandbox failures are returned to the agent without an approval prompt.
 
@@ -197,7 +193,7 @@ Resolve Doctor failures before running the experiment. `model-access: unchecked`
 
 When running from the source repository, replace `arsi` with `pnpm arsi`. If the native CLI cannot be found, open a new terminal or set `executable` to its full path under the binding's `config`.
 
-For native CLI backends, add `timeoutMs: 180000` to limit each Agent task to 3 minutes; omitting it leaves that deadline unset. For file proposals, the Agent edits the candidate copy and RSI checks the captured changes. Configure project instructions, task message templates (`messageTemplates`), and Skills in the calling component, such as the Proposer.
+For native CLI backends, add `timeoutMs: 180000` to limit each Agent task to 3 minutes; omitting it leaves that deadline unset. Configure project instructions, task message templates (`messageTemplates`), and Skills in the calling component, such as the Proposer.
 
 ## Inference optimization
 
@@ -231,21 +227,13 @@ With `application.inference.config.remote.discoverParameters: true`, the launche
 
 ## Proposer file edits
 
-RSI prepares a copy of the parent candidate for `proposer.agent`. The Agent edits that copy directly and can explain its changes in the final reply. RSI captures the edited files before Application checks the Target and the active `editConstraints`.
+`proposer.agent` edits a copy of the parent in `candidate/`. The Agent can explain the change in its final reply. The Application validates the captured files against the Target and `editConstraints`.
 
-A single candidate uses `candidate/`. When the Policy requests a batch, one Agent edits numbered copies such as `candidates/01/` and `candidates/02/`, ordered by priority. It can give each candidate a reason in the corresponding `notes/01.md` or `notes/02.md`. If a note is missing or invalid, the Proposer uses a description of the changed files. The snapshot records invalid notes separately. Leave unused copies unchanged. RSI submits valid changes in order and records why other copies were rejected. If every copy is unchanged, the Proposer reports `no-change`.
-
-Update custom Proposer prompts to direct file edits to these workspace copies and allow a final reply in plain text.
+For a ranked batch, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Put optional reasons in `notes/01.md`, `notes/02.md`, and so on. If all copies are unchanged, the Proposer reports `no-change`.
 
 ## Agent delivery and supplements
 
-Agents can reply in free text. Proposer, Memory and Reflection collect changes from authorized directories. A single call can edit multiple candidate copies. The selector records a choice through its tool. Operator diagnosis and summary tools register reports and individual insights. A rejected tool argument gets immediate feedback within the current round.
-
-A rejected file tree or a missing business action gets up to three supplemental rounds in the same Agent call, sharing its budget and deadline. Feedback identifies the rejected directory and the reason. The next round starts from the original task files with accepted candidate copies and their reasons restored. Runtime prefers the original session and can continue from the settled checkpoint if that session is confirmed unavailable. An unknown outcome stops automatic restart.
-
-After the third supplement, a batch Proposer can still publish its valid changes in order. A rejected slot with no valid changes elsewhere fails the proposal. Missing required tool submissions fail the delivery. An unchanged workspace and a complete summary with zero insights are valid results.
-
-Successful receipts retain immutable snapshots and tool results for replay.
+When captured files fail validation or a required submission is missing, the Runtime requests up to three supplements within the same call budget and deadline. Accepted files and tool calls carry over. A batch Proposer publishes accepted changes in priority order. The proposal fails if any copy was rejected and none has accepted changes. Missing required tool submissions also fail the delivery.
 
 ## Limits and budgets
 
@@ -256,7 +244,7 @@ Policies that declare `partial_output` also publish it on handled errors and can
 Omitted Recipe binding settings first inherit Policy defaults. The “When omitted” column describes settings that remain unset; limits at other layers can still apply.
 
 | Location                              | Setting                                            | Meaning                                                                                                                                                               | When omitted                                                                                                      |
-| ------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
+| ------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Recipe                                | `budget.operations`                                | Maximum Runtime operation calls, including nested calls.                                                                                                              | No experiment-wide call limit.                                                                                    |
 | Recipe                                | `budget.evaluationRuns`                            | Maximum evaluation calls; one call can cover several tasks. OperatorBench evaluation and profiling calls both count.                                                  | No experiment-wide evaluation-call limit.                                                                         |
 | Recipe                                | `budget.elapsedWallMs`                             | Maximum elapsed experiment time in milliseconds; resume includes time spent interrupted and does not restart the clock.                                               | No experiment-wide elapsed-time limit.                                                                            |

@@ -85,7 +85,7 @@ lockfile: dependencies.lock
 
 Target 用来划定本次优化的修改范围：哪些文件或目录可以改、允许新建/修改/删除哪些文件，以及文件大小和总改动量的限制。下面以创建 `my-experiment/target.yaml`为例：
 
-- Application 在记录候选前校验实际文件。如果修改被拒绝，下一次提案仍可使用原来的父候选。
+- Application 在记录候选前，按 Target 规则校验修改后的文件。
 
 ```yaml
 schemaVersion: rsi.target/v1

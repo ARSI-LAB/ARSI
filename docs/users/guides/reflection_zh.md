@@ -129,9 +129,7 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 ## 执行结果与持久化
 
-内置 `reflection.agent` 直接编辑 `candidate/` 下获授权的资源副本，并可在最终回复中用自然语言解释修改理由。RSI 保存编辑后的文件，在激活前验证资源归属和修订后的绑定配置。
-
-内置 Reflection Agent 在交付前对照本次选中的目标校验资源文件。Runtime 选中的目录包含其中的隐藏文件和子目录。自定义调用方显式提供的 `allowedPaths` 模式使用 Node.js 的 glob 匹配规则。越权修改、删除、权限变更、非法 UTF-8、文件占用选中目录路径，以及无法导出的名称（如 `aux.md` 或资源目录根部的 `package.json`）都会反馈给 Agent，可在同一次调用的预算内补交。
+`reflection.agent` 编辑 `candidate/` 中选定的资源。Runtime 在激活修订前校验资源归属和修改后的绑定配置。
 
 | 状态 | 含义 |
 | --- | --- |

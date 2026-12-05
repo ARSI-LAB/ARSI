@@ -78,7 +78,7 @@ Policy 的 `require` 指定所需契约，绑定时需要选择满足该契约�
 | `oneOf`                              | 定义只能满足其中一种的结构。               | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                  |
 | `x-rsi-path`                         | 标记配置中的文件或目录路径。               | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。          |
 | `x-rsi-binding`                      | 声明绑定引用所需的契约。                   | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。 |
-| `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。通过 Manager 或独立 Registry 调用时，所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
+| `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
 
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
@@ -307,7 +307,7 @@ Runtime 将 `context` 传给 `create` 和每次 `execute`。插件通过它读�
 | 登记候选           | `recordCandidate(artifactRef, parentRef)`                | 返回候选引用，通常由 Application 在检查修改范围后调用。                  |
 | 读取或保存测量     | `readMeasurement(ref)`、`recordMeasurement(measurement)` | 读取测量记录；保存时按公共协议校验并返回测量引用。                       |
 | 保存或读取内容     | `artifacts.putJson/readJson`、`capture/materialize`      | 保存和读取 JSON，或保存目录内容并还原到本地目录。                        |
-| 在临时目录中编辑   | `workspaces.create/read/release`                         | 创建或读取工作区，使用其 `directory` 编辑文件，并在结束时释放。并发创建使用同一显式引用时，会重新打开匹配的工作区。          |
+| 在临时目录中编辑   | `workspaces.create/read/release`                         | 创建或读取工作区，使用其 `directory` 编辑文件，并在结束时释放。          |
 | 调用 Application   | `application(input)`、`applicationMetadata()`            | 执行生命周期动作，或读取目标、能力和初始候选等元数据。                   |
 | 使用候选的运行实例 | `withInstance(candidateRef, capability, use)`            | 获取实例、执行 `use(execution)`，并协调实例释放。                        |
 | 调用其他绑定       | `invoke(bindingName, input)`                             | 经过 Runtime 的契约校验、预算检查、调用记录和修订选择。                  |
@@ -338,51 +338,11 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-Agent 的最终回复在 `result.text` 中。需要文件时，用 `capture` 指定本次任务中获准交付的相对目录。调用成功后，通过 `result.snapshotRef` 读取不可变清单，各条目与指定的目录顺序一致。通过校验的条目包含 `artifactRef` 和字符串 `reason`，理由可为空串。被拒绝的条目包含 `error`。使用 `requestFileEdit` 可为候选准备工作副本并读取快照。
+从 `result.text` 读取最终回复。交付文件时，在 `capture` 中列出授权目录。`result.snapshotRef` 指向的清单按目录顺序保存条目。通过校验的条目包含 `artifactRef` 和可为空字符串的 `reason`，被拒绝的条目包含 `error`。`requestFileEdit` 可准备候选副本并读取该清单。
 
-交付文件时，可在同一个选项对象中提供 `validateFile(path, artifactRef, signal)`，对已捕获的目录做只读校验。对于 Agent 能修正的文件错误，抛出含路径和原因的 `OperationRejectedError`；取消和基础设施错误应直接向上传递。参与候选编辑的 Application 需要实现 `validate-edit`，接收 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`，执行与 `commit` 相同的校验，并返回 `{ action: 'validate-edit' }`。候选和差异由 `commit` 发布。自定义 Memory 或 Reflection 编辑器可在文件校验回调中调用演化上下文的 `validateResourceEdit(artifactRef)`，让 Runtime 在交付时检查资源。
+通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate-edit` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate-edit' }`。Memory 和 Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
 
-例如，`maxCandidates: 2` 会让 `requestFileEdit` 将父候选的文件树分别复制到 `candidates/01` 和 `candidates/02`。如果补交结束后第二个目录仍未通过校验，第一个目录已通过校验的快照仍可从索引 0 读取。捕获的副本与父候选具有相同的产物引用时，内置候选提议器会跳过该副本的 Application 校验和提交。
-
-```ts
-import { requestFileEdit, type RuntimeContext } from 'arsi';
-
-declare const context: RuntimeContext;
-declare const parentRef: string;
-declare const promptPath: string;
-
-const parent = await context.readCandidate(parentRef);
-const snapshot = await requestFileEdit(
-  { agentRef: 'agent', prompt: promptPath },
-  { parent: parentRef, maxCandidates: 2 },
-  parent.artifactRef,
-  context,
-  'Edit candidates/01 and candidates/02 with two improvements.',
-  undefined,
-  [],
-  {
-    async validateFile(_path, artifactRef, signal) {
-      if (artifactRef === parent.artifactRef) return;
-      await context.extend({ signal }).application({
-        action: 'validate-edit',
-        parentCandidateRef: parentRef,
-        artifactRef,
-      });
-    },
-  },
-);
-
-for (const [index, item] of snapshot.items.entries()) {
-  const slot = index + 1;
-  if ('error' in item) {
-    console.warn('Rejected candidate', slot, item.error);
-  } else if (item.artifactRef !== parent.artifactRef) {
-    console.log('Ready to commit', slot, item.artifactRef);
-  }
-}
-```
-
-需要明确的业务操作时，通过 `tools` 声明工具名称、说明和参数的 JSON Schema。在 `invokeAgent` 的第三个参数中，`validateTool(name, input, accepted, signal)` 可以拒绝非法参数或重复登记；`missingDelivery(accepted, text)` 可以指出本轮仍缺少的交付物。`validateTool` 可返回 `'already-accepted'` 来确认重复提交，`result.toolCalls` 中只保留原条目。将本次调用的取消信号传给异步工具校验。取消后 Runtime 会结束等待并丢弃迟到的结果。两个回调均不得发布业务副作用。调用成功后，插件从 `result.toolCalls` 读取已确认的业务操作并发布结果。 只交付工具结果时，补交使用原始项目和已接收的工具记录；上一轮产生的临时文件可以丢弃。
+在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
 
 ### 调用与资源清理
 

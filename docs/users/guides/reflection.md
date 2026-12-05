@@ -129,9 +129,7 @@ To let Reflection revise a custom plugin's resources:
 
 ## Execution outcomes and persistence
 
-Built-in `reflection.agent` edits the authorized resource copies under `candidate/`. The Agent can explain its decision in plain text. RSI saves the edited files and verifies resource ownership and the revised binding configuration before activation.
-
-The built-in Reflection Agent checks each proposed resource tree against its selected targets before sealing its delivery. A directory selected by the Runtime includes its hidden files and subdirectories. Explicit `allowedPaths` patterns supplied by a custom caller follow Node.js glob matching. The Agent can correct unauthorized changes, deletions, mode changes, invalid UTF-8, files blocking a selected directory, and names that cannot be exported (such as `aux.md` or a top-level `package.json`) within the same call budget.
+`reflection.agent` edits the selected resources under `candidate/`. The Runtime verifies resource ownership and the revised binding configuration before activation.
 
 | Status | Meaning |
 | --- | --- |

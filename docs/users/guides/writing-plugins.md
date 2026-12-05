@@ -78,7 +78,7 @@ The table lists common rule fields used when writing `configSchema`:
 | `oneOf`                              | Define structures where exactly one must match.                                  | An array of Schemas, often used to distinguish inputs and outputs by `action`.     |
 | `x-rsi-path`                         | Mark a configuration field as a file or directory path.                          | Set `'x-rsi-path': 'file'` or `'directory'` on a string field.                     |
 | `x-rsi-binding`                      | Declare the contract required by a binding reference.                            | Set `'x-rsi-binding': 'contract.agent'` on a field that names an Agent binding.    |
-| `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). The Manager and standalone Registry calls apply it across delivery rounds and tool validation. | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
+| `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). The deadline covers all delivery rounds and tool checks. | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
 
 Runtime merges Policy and Recipe configuration, fills defaults, validates it, and passes the result to `create`.
 
@@ -307,7 +307,7 @@ Runtime passes `context` to `create` and every `execute` call. Plugins use it to
 | Record a candidate                   | `recordCandidate(artifactRef, parentRef)`                | Return a candidate reference, typically called by the Application after checking the modification scope.                                 |
 | Read or save a measurement           | `readMeasurement(ref)`, `recordMeasurement(measurement)` | Read a measurement record, or validate it against the public protocol and save it to obtain a reference.                                 |
 | Save or read content                 | `artifacts.putJson/readJson`, `capture/materialize`      | Save and read JSON, or save directory contents and restore them to a local directory.                                                    |
-| Edit in a temporary directory        | `workspaces.create/read/release`                         | Create or read a workspace, edit files in its `directory`, and release it when finished. Concurrent creates with the same explicit reference reopen the matching workspace.                                                 |
+| Edit in a temporary directory        | `workspaces.create/read/release`                         | Create or read a workspace, edit files in its `directory`, and release it when finished.                                                 |
 | Call the Application                 | `application(input)`, `applicationMetadata()`            | Execute lifecycle actions or read metadata such as the target, capabilities, and initial candidate.                                      |
 | Use a candidate's execution instance | `withInstance(candidateRef, capability, use)`            | Acquire an instance, execute `use(execution)`, and coordinate its release.                                                               |
 | Call another binding                 | `invoke(bindingName, input)`                             | Apply Runtime contract validation, budget checks, call recording, and revision selection.                                                |
@@ -338,51 +338,11 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-The Agent’s final reply is available in `result.text`. For file delivery, declare the authorized relative directories in `capture`. After success, read the immutable manifest at `result.snapshotRef`. Its items follow the declared directory order. Each accepted item has an `artifactRef` and a string `reason`, which may be empty. A rejected item has an `error`. Use `requestFileEdit` to prepare candidate copies and read their snapshots.
+Read the final reply from `result.text`. For file edits, list the authorized directories in `capture`. The manifest at `result.snapshotRef` contains one item per directory, in order. An accepted item has an `artifactRef` and a `reason` (possibly empty). A rejected item has an `error`. `requestFileEdit` prepares candidate copies and reads this manifest.
 
-For file delivery, pass `validateFile(path, artifactRef, signal)` in the same options. Check the captured directory without publishing changes. Throw `OperationRejectedError` with the path and reason when the Agent can correct the files. Propagate cancellation and infrastructure errors. An Application used for candidate edits must implement `validate-edit` with `parentCandidateRef`, `artifactRef`, and optional `editConstraints`. Apply the same checks as `commit`, then return `{ action: 'validate-edit' }`. Only `commit` publishes a candidate and diff. For a custom Memory or Reflection editor, call the evolution context’s `validateResourceEdit(artifactRef)` in the file validator to apply the Runtime’s resource checks during delivery.
+Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application’s `validate-edit` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate-edit' }`. For Memory or Reflection, use `validateResourceEdit(artifactRef)`.
 
-For example, `maxCandidates: 2` makes `requestFileEdit` copy the parent’s file tree into both `candidates/01` and `candidates/02`. If the second directory still fails validation after the supplements, the first directory’s accepted snapshot remains available at index 0. When a captured copy has the parent’s artifact reference, the built-in candidate proposers skip both Application validation and commit for that copy.
-
-```ts
-import { requestFileEdit, type RuntimeContext } from 'arsi';
-
-declare const context: RuntimeContext;
-declare const parentRef: string;
-declare const promptPath: string;
-
-const parent = await context.readCandidate(parentRef);
-const snapshot = await requestFileEdit(
-  { agentRef: 'agent', prompt: promptPath },
-  { parent: parentRef, maxCandidates: 2 },
-  parent.artifactRef,
-  context,
-  'Edit candidates/01 and candidates/02 with two improvements.',
-  undefined,
-  [],
-  {
-    async validateFile(_path, artifactRef, signal) {
-      if (artifactRef === parent.artifactRef) return;
-      await context.extend({ signal }).application({
-        action: 'validate-edit',
-        parentCandidateRef: parentRef,
-        artifactRef,
-      });
-    },
-  },
-);
-
-for (const [index, item] of snapshot.items.entries()) {
-  const slot = index + 1;
-  if ('error' in item) {
-    console.warn('Rejected candidate', slot, item.error);
-  } else if (item.artifactRef !== parent.artifactRef) {
-    console.log('Ready to commit', slot, item.artifactRef);
-  }
-}
-```
-
-For a business action, declare its name, description and argument schema in `tools`. The third argument to `invokeAgent` accepts `validateTool(name, input, accepted, signal)` to reject invalid or duplicate submissions and `missingDelivery(accepted, text)` to report any outstanding requirement. Return `'already-accepted'` from `validateTool` to acknowledge a repeat without adding another entry to `result.toolCalls`. Pass the invocation signal to asynchronous tool checks. Cancellation stops the wait and discards late results. Keep both checks free of business side effects. After success, the plugin reads the confirmed actions from `result.toolCalls` and publishes its result. A tool-only supplement restores the original project and the accepted tool calls. Temporary files from the preceding round can be discarded.
+Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
 
 ### Calls and resource cleanup
 

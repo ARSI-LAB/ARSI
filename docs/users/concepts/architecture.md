@@ -68,7 +68,7 @@ For example, `candidateRef` identifies a candidate record, which a plugin reads 
 **Evidence** is material saved during execution, such as traces, logs, and deliverables. It supports later analysis, learning, and selection. The Runtime supplies different input content based on the evidence view a plugin declares:
 
 | View | Execution evidence | Evaluator feedback |
-| ------------------ | ------------------------------------------------------------------- | -------------------------------------------------------------------- |
+| --- | --- | --- |
 | `training` | Full redacted traces and files, subject to the evidence budget. | Authorized measurements, metric definitions, checks and diagnostics. |
 | `execution` | Full redacted traces and files. Use for verifier-blind runs. | Scoring and grading fields are withheld. |
 | `training-summary` | Bounded JSON previews, including the head and tail of trajectories. | Authorized measurements, metric definitions, checks and diagnostics. |

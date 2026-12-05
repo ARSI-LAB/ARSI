@@ -9,7 +9,7 @@
 Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getting-started_zh.md#2-编写-recipe-并选择内置-policy)：
 
 | 字段            | 必填 | 职责                                     | 填写方式                                                                                                                                                                     |
-| --------------- | ---- | ---------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| --------------- | ---- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schemaVersion` | 是   | 指定 Recipe 的格式版本。                 | 填写 Recipe 所使用的协议版本标识，如 `rsi.recipe/v1`（当前仅支持此版本）。                                                                                                   |
 | `id`            | 是   | 为这份实验配置命名。                     | 如 `my-terminal-skills`；某次运行的实验 ID 可通过 CLI 的 `--id` 指定。                                                                                                       |
 | `description`   | 否   | 说明这份配置的用途。                     | 填写一段说明文字。                                                                                                                                                           |
@@ -116,7 +116,7 @@ bindings:
 - `api_key` 必须是环境变量引用，不能直接填写密钥。
 
 - `timeoutMs` 限制每次模型请求，省略 `timeoutMs` 时底层 HTTP 客户端使用十分钟请求超时。两个字段都接受 1 到 2,147,483,647 的整数毫秒。
-- `retries` 大于零时，Pi 可重试远端返回 HTTP 408 或 429 的模型请求。本地请求超过时限即结束。上下文压缩收到 HTTP 401 等永久错误时也会停止请求。
+- `retries` 控制 Pi 对临时模型请求错误的重试次数，例如 HTTP 408 和 429。
 - `executionTimeoutMs` 限制整个 Agent 调用，包括模型请求、工具、补交、上下文压缩、重试等待和等待中的子 Agent，不会在每次请求后重置。
 
 在 `bindings.agent.config` 下设置 `settings.compaction.keepRecentTokens`，可调整 Pi 压缩上下文时保留的近期内容的近似 token 数。该设置接受非负安全整数，省略时使用 SDK 的默认值 20,000。
@@ -130,10 +130,10 @@ settings:
 ### 原生 CLI 后端
 
 - **用户负责准备环境**：安装或更新所选 CLI，并在 Recipe 中选择对应的 Agent 后端。使用启动 RSI 的同一系统用户完成 CLI 登录或模型服务配置，再通过 CLI 确认模型可用。已有配置可直接沿用，无需在 Recipe 中重复填写 API 地址和密钥。
-- **RSI 自动完成调用**：启动对应 CLI，为任务准备工作目录、提示词和会话，调用原生工具读取任务文件，校验返回结果，并在调用结束时清理进程和临时调用文件。生成文件提案时，Agent 编辑候选副本，由 RSI 检查保存下来的改动。
+- **RSI** 准备工作区、提示词和会话，运行 CLI，校验结果，并清理临时文件和进程。
 
 | 后端 | 安装与配置说明 | 登录或验证 | Recipe 的 `plugin` |
-| ------------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------ |
+| --- | --- | --- | --- |
 | Codex | [官方文档](https://developers.openai.com/codex/cli/) | `codex login` 登录，`codex login status` 检查；运行 `codex` 验证模型 | `agent.codex` |
 | Claude Code 2.1.248 或更高版本 | [官方文档](https://code.claude.com/docs/en/setup) | `claude auth login` 登录，`claude auth status` 检查；运行 `claude` 验证模型 | `agent.claudecode` |
 | DSH | [官方文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | 配置 headless profile 后，运行 `dsh --profile headless "Reply with OK."` 验证模型 | `agent.dsh` |
@@ -155,28 +155,24 @@ bindings:
 Codex 接收 `codex app-server --help` 列出的参数。RSI 将 Claude Code 参数用于打印模式，将 DSH 参数放在读取标准输入的任务标记 `-` 前，并将 OpenCode 参数传给独立实例的 `run` 命令。
 
 | 后端 | 模型与推理配置写法 |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
+| --- | --- |
 | Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH         | 在原生 headless profile 中设置模型。启用原生会话持久化后，`options: ["--session-id", "existing-session-id"]` 可续接此前在同一 RSI 数据目录下、未要求文件交付的 RSI 调用所创建的会话。RSI 会在原工作目录中恢复本次调用获准读取的输入。 |
+| DSH | 在 headless profile 中设置模型。启用会话持久化后，`options: ["--session-id", "existing-session-id"]` 可续接同一数据目录中此前未要求文件交付的 RSI 会话。 |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`，其中 `#variant` 后缀可省略。 |
 
-捕获文件改动的 Agent 调用会在已准备好的工作区启动新会话。此类调用请移除 DSH 的 `--session-id`、OpenCode 的 `--continue` 或 `--session` 及其短参数别名。Claude Code 和 OpenCode 也会拒绝 `--worktree` 等会将会话移出指定目录的选项。无需捕获文件的调用可以续用原生会话。
-
-Claude Code、OpenCode 和 DSH 在首轮使用 Recipe 的会话选择参数。补交时会续用上一轮返回的会话，若会话不可用则从已验证的检查点启动新会话。DSH 的 headless profile 关闭会话持久化时也会使用该检查点。Pi、Codex 和 Claude Code 可以在临时会话中使用可选任务工具。需要检查交付结果或显式选择会话时，会保留原生会话以供续用。
+交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
 RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列后端专用参数也由 RSI 管理。无论参数和值分开填写，还是写成 `--flag=value`，Recipe 校验都会拒绝直接填写的保留参数。如果展开后的参数命中保留规则，调用会在 CLI 启动前报错。Claude Code 的保留短参数也不能通过 `-cv` 等组合写法传入。
 
 | 后端 | 保留的协议参数 |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| --- | --- |
 | Codex | `--listen`、`--stdio`、`--print-startup-config`、`--startup-sign-out`，以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema`、`generate-internal-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`project_root_markers`、`sandbox_workspace_write.network_access`、`features.multi_agent`、`agents.max_depth` 和 `agents.<role>.config_file`，也保留对 `sandbox_workspace_write`、`features` 和 `agents` 整张表的赋值。`--enable` 和 `--disable` 也保留 `multi_agent`。 |
 | Claude Code | `-p` / `--print`、`--input-format`、`--output-format`、`--verbose`、`--no-session-persistence`、`--forward-subagent-text`、`--json-schema`、`-v`。 |
 | DSH | `--profile`、`--from-default-profile`、`--patch`、`--json`、`--dump-config`、`--dump-config-schema`、`--dump-default-config`。 |
 | OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。 |
 
-RSI 保留原生模型和认证配置，在应用提案前会校验所提交的编辑。Claude Code 按原生设置加载 Hooks 和用户配置的 MCP 服务。当请求声明了业务工具时，RSI 还会为本次调用提供一个需要认证的本机回环 MCP 服务，并允许调用这些具名工具。
-
-Codex 可在提交任务轮次前重新启动。可执行文件不可用，或 RPC 明确拒绝请求、方法或参数时，调用立即结束。
+Claude Code 使用原生 Hooks 和 MCP 配置。RSI 通过需要认证的本机 MCP 服务提供任务声明的业务工具。
 
 RSI 使用 `approval_policy = "never"` 启动 Codex。沙箱拒绝命令时，Codex 会将失败结果返回给 Agent，无需交互式审批。
 
@@ -197,7 +193,7 @@ arsi run path/to/recipe.yaml
 
 使用源码仓库时，将 `arsi` 换为 `pnpm arsi`。如果找不到原生 CLI，重新打开终端，或在绑定的 `config` 中用 `executable` 指定 CLI 完整路径。
 
-原生 CLI 后端可加 `timeoutMs: 180000`，将每次 Agent 任务限制为 3 分钟；省略则不设此期限。生成文件提案时，Agent 编辑候选副本，由 RSI 检查保存下来的改动。项目指令、任务正文模板（`messageTemplates`）和 Skills 在 Proposer 等调用组件中配置。
+原生 CLI 后端可加 `timeoutMs: 180000`，将每次 Agent 任务限制为 3 分钟；省略则不设此期限。项目指令、任务正文模板（`messageTemplates`）和 Skills 在 Proposer 等调用组件中配置。
 
 ## 推理优化
 
@@ -226,21 +222,13 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 ## Proposer 文件编辑
 
-RSI 为 `proposer.agent` 准备父候选副本。Agent 直接编辑副本，可以在最终回复中解释修改。RSI 保存修改后的文件，再由 Application 检查 Target 和当前的 `editConstraints`。
+`proposer.agent` 在 `candidate/` 中编辑父候选的副本。Agent 可以在最终回复中说明修改理由。Application 根据 Target 和 `editConstraints` 校验捕获的文件。
 
-单候选使用 `candidate/`。当 Policy 请求一批候选时，一个 Agent 按推荐顺序编辑 `candidates/01/`、`candidates/02/` 等副本，并可在对应的 `notes/01.md`、`notes/02.md` 中说明理由。说明文件缺失或无效时，Proposer 使用文件改动摘要作为理由。快照会单独记录无效说明。未使用的副本保持原样。RSI 按顺序提交通过校验的修改，并记录其他候选的拒绝原因。所有副本均无改动时，Proposer 返回 `no-change`。
-
-迁移自定义 Proposer 提示词时，请指示 Agent 直接编辑这些工作区副本，并用自然语言回复。
+批量提案按优先级编辑 `candidates/01/`、`candidates/02/` 等目录，可将各候选的理由写入 `notes/01.md`、`notes/02.md` 等对应文件。所有副本均无变化时，Proposer 返回 `no-change`。
 
 ## Agent 交付与补交
 
-Agent 可以自由回复。Proposer、Memory 和 Reflection 从授权目录的实际变化读取交付物。一次调用可以包含多个候选副本。Selector 通过选择工具交付结果，算子诊断和总结通过业务工具登记诊断或经验。工具参数无效时，后端在本轮立即反馈。
-
-文件校验失败或缺少必需业务动作时，同一次 Agent 调用最多可以补交三轮，共用原预算和截止时间。反馈会指出被拒绝的目录和原因。下一轮从原始任务文件开始，恢复已经通过校验的候选副本及其理由。Runtime 优先续接原会话；确认会话不可用时，可以从最近一次已完成轮次的检查点继续。执行结果未知时不会自动重启。
-
-第三次补交后，批量 Proposer 仍可按原顺序提交合格的改动。如果还有被拒绝的候选，且其余候选均无有效改动，本次提议失败。必需的工具登记仍缺失时，交付失败。文件无变化、总结完整但没有可登记的经验，均是有效结果。
-
-成功记录引用不可变文件快照和已确认的工具结果，恢复后可以继续提交。
+文件校验失败或缺少必需的交付内容时，Runtime 最多要求补交三次，共用本次调用的预算和截止时间。已通过校验的文件和工具调用会保留。批量 Proposer 按优先级提交合格的改动。若有副本被拒绝，且没有任何改动通过校验，则提案失败。缺少必需的工具提交也会导致交付失败。
 
 ## 限制与预算
 
@@ -251,7 +239,7 @@ Agent 可以自由回复。Proposer、Memory 和 Reflection 从授权目录的�
 Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺省时”指对应配置最终仍未设置该项的情况；其他层的限制仍可能生效。
 
 | 位置                                  | 配置项                                             | 含义                                                                                                    | 缺省时                                                                            |
-| ------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| ------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Recipe                                | `budget.operations`                                | Runtime 操作调用总数上限，包含嵌套调用。                                                                | 无实验级次数上限。                                                                |
 | Recipe                                | `budget.evaluationRuns`                            | 评测调用总数上限；一次调用可包含多个任务，OperatorBench 的评测和性能分析调用均计入。                    | 无实验级评测次数上限。                                                            |
 | Recipe                                | `budget.elapsedWallMs`                             | 整个实验的经过时间上限，单位毫秒；恢复时包含中断期间，不会重新计时。                                    | 无实验级运行时长上限。                                                            |

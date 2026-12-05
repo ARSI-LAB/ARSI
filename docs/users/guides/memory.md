@@ -116,9 +116,7 @@ When an eligible binding calls `ctx.invokeAgent`, the Runtime mounts its pinned 
 
 ## Execution outcomes and persistence
 
-Built-in `memory.agent` edits a temporary copy of the active Memory under `candidate/`. The Agent can explain its decision in plain text. RSI saves the edited files and compares them to the active version before accepting an update.
-
-The built-in Memory Agent checks the proposed files before sealing its delivery. It returns path, content, and mode errors to the Agent for correction under the same call budget, including a file or directory made unreadable by the edit. When the Agent supplies a reason in its final reply, that reply completes the single-directory delivery.
+`memory.agent` edits the active Memory’s working copy in `candidate/`. The Runtime validates the changes before activating a new version.
 
 | Status | Meaning |
 | --- | --- |

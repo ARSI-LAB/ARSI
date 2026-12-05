@@ -94,7 +94,6 @@ export async function createPiSession(
         | Awaited<ReturnType<typeof createAgentSession>>['session']
         | undefined;
       let unsubscribe: (() => void) | undefined;
-      let executionFinished = false;
       const publish = (
         event: import('../../contracts/index.js').AgentObservation,
       ): void => {
@@ -262,13 +261,18 @@ export async function createPiSession(
           sessionManager,
           settingsManager,
         }));
-        let compacting = false;
+        let message:
+          | Extract<(typeof session.messages)[number], { role: 'assistant' }>
+          | undefined;
         unsubscribe = session.subscribe((event) => {
-          if (event.type === 'compaction_start') compacting = true;
-          if (event.type === 'compaction_end') compacting = false;
           if (
-            (event.type === 'message_end' &&
-              event.message.role === 'assistant') ||
+            event.type === 'message_end' &&
+            event.message.role === 'assistant'
+          ) {
+            // Compaction can replace the session history before waitForIdle resolves.
+            message = event.message;
+            observe(event);
+          } else if (
             event.type === 'tool_execution_start' ||
             event.type === 'tool_execution_end'
           )
@@ -325,7 +329,7 @@ export async function createPiSession(
                     }
                   : o?.onPayload,
             });
-            const summaryRequest = compacting;
+            const summaryRequest = session?.isCompacting;
             const checked = stream.result().then((message) => {
               release();
               const error = message.errorMessage;
@@ -358,7 +362,6 @@ export async function createPiSession(
         };
         signal.addEventListener('abort', cancel, { once: true });
         try {
-          const start = session.messages.length;
           publish({
             runId: request.runId,
             event: {
@@ -371,56 +374,49 @@ export async function createPiSession(
           });
           await session.waitForIdle();
           signal.throwIfAborted();
-          const message = session.messages
-            .slice(start)
-            .reverse()
-            .find((item) => item.role === 'assistant');
+          if (!message)
+            throw new Error('Pi returned no final assistant message');
           if (
-            message?.role === 'assistant' &&
-            (message.stopReason === 'error' || message.stopReason === 'aborted')
+            message.stopReason === 'error' ||
+            message.stopReason === 'aborted'
           )
             throw new Error(
               message.errorMessage ?? `Agent response ${message.stopReason}`,
             );
-          if (message?.role !== 'assistant')
-            throw new Error('Pi returned no final assistant message');
           if (message.stopReason !== 'stop')
             throw new Error(`Pi task did not complete (${message.stopReason})`);
           const response = message.content
             .filter((item) => item.type === 'text')
             .map((item) => item.text)
             .join('');
+          const result = {
+            text: response,
+            ...(resumable ? { sessionId: sessionManager.getSessionId() } : {}),
+          };
           finishMessage(response);
           publish({
             runId: request.runId,
             event: {
               type: 'run.finished',
-              status: message?.role === 'assistant' ? 'completed' : 'unknown',
-              ...(message?.role === 'assistant'
-                ? { nativeStatus: message.stopReason }
-                : {}),
+              status: 'completed',
+              nativeStatus: message.stopReason,
             },
           });
-          executionFinished = true;
-          return {
-            text: response,
-            ...(resumable ? { sessionId: sessionManager.getSessionId() } : {}),
-          };
+          return result;
         } finally {
           signal.removeEventListener('abort', cancel);
         }
       } catch (error) {
         const cause = signal.aborted ? signal.reason : error;
         const message = cause instanceof Error ? cause.message : String(cause);
-        if (!executionFinished)
-          publish({
-            runId: request.runId,
-            event: {
-              type: 'run.finished',
-              status: signal.aborted ? 'cancelled' : 'failed',
-              error: message,
-            },
-          });
+        publish({
+          runId: request.runId,
+          event: {
+            type: 'run.finished',
+            status: signal.aborted ? 'cancelled' : 'failed',
+            error: message,
+          },
+        });
         throw cause;
       } finally {
         unsubscribe?.();

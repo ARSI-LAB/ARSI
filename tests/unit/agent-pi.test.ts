@@ -1,24 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter } from 'node:events';
 import { getShellConfig } from '@earendil-works/pi-coding-agent';
 import { createServer, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { object } from '../../src/shared/json.js';
-import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
+import type {
+  AgentInput,
+  AgentDeliveryOptions,
+  JsonObject,
+} from '../../src/contracts/index.js';
 import { resolveModelConfig } from '../../src/plugins/agent-pi/service.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import type { AgentPiConfig } from '../../src/plugins/agent-pi/schema.js';
 
-import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
+import { Manager } from '../../src/runtime/manager/index.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { validate } from '../../src/shared/schema.js';
 import {
   mockAgentEnvironment,
-  agentFixture,
   agentTaskMessage,
   capturedFile,
 } from '../fixtures/agent-execution.js';
@@ -80,7 +82,6 @@ function respond(response: ServerResponse, reply: Reply): void {
 
 async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   const requests: JsonObject[] = [];
-  const received = new EventEmitter();
   const controller = new AbortController();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const responseCloses: Promise<void>[] = [];
@@ -98,7 +99,6 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
         });
       }),
     );
-    received.emit('request');
     if (reply.stall) return;
     const timer = setTimeout(() => {
       timers.delete(timer);
@@ -120,28 +120,12 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   await writeFile(join(cwd, 'sample'), 'authorized evidence');
   const previous = process.env.RSI_PI_TEST_KEY;
   process.env.RSI_PI_TEST_KEY = 'fixture-private-key';
-  const unused = async (): Promise<never> => {
-    throw new Error('Unexpected service');
-  };
-  const services: RuntimeContext = new RuntimeContext().extend({
-    rootDirectory: directory,
-    dataDirectory: directory,
-    artifacts: new FileArtifacts(join(directory, 'artifacts')),
-    facts: new FileFacts(join(directory, 'facts')),
-    workspaces: { create: unused, read: unused, release: unused },
-    readCandidate: unused,
-    recordCandidate: unused,
-    recordMeasurement: unused,
-    readMeasurement: unused,
-    application: unused,
-    applicationMetadata: unused,
-    invokeAgent: unused,
-    readEvidence: unused,
-    invoke: unused,
-    withInstance: unused,
-    charge: unused,
-  });
   const registry = new Registry();
+  const manager = new Manager({
+    registry,
+    rootDirectory: directory,
+    directory: join(directory, 'data'),
+  });
   registry.registerOperation(piDefinition);
   const config = {
     model: 'fixture',
@@ -153,9 +137,9 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   const operation = await registry.createManagedOperation(
     piDefinition.id,
     config,
-    services,
+    manager.context,
   );
-  const context: RuntimeContext = new RuntimeContext().extend({
+  const context = manager.context.extend({
     experimentId: 'test',
     callId: 'test',
     bindingId: 'agent',
@@ -168,12 +152,15 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   const invoke = async (
     project: string,
     message: string,
-    extra: { role?: string; capture?: string[] } = {},
+    extra: Pick<AgentInput, 'tools' | 'capture'> = {},
+    agentDelivery?: AgentDeliveryOptions,
   ) => {
     const id = 'call-' + serial++;
-    const scope = context
-      .extend(services)
-      .extend({ directory: join(directory, id), callId: id });
+    const scope = context.extend({
+      directory: join(directory, id),
+      callId: id,
+      agentDelivery,
+    });
     const ref = await scope.artifacts.capture(project);
     const input = join(
       directory,
@@ -188,14 +175,11 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
     );
   };
   return {
-    config,
-    received,
     requests,
     directory,
-    execute: (cwd: string, role?: string) =>
-      invoke(cwd, agentTaskMessage, role ? { role } : {}),
+    execute: (cwd: string) => invoke(cwd, agentTaskMessage),
     controller,
-    services,
+    services: context,
     disconnected: () => disconnected,
     async waitForResponseClose(requestIndex: number): Promise<void> {
       const closed = responseCloses[requestIndex];
@@ -222,10 +206,12 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
     definition: registry.get(piDefinition.id),
     runFreeForm: (message: string, capture?: string[]) =>
       invoke(cwd, message, capture ? { capture } : {}),
-    run: () => invoke(cwd, agentTaskMessage),
+    run: (agentDelivery?: AgentDeliveryOptions, tools?: AgentInput['tools']) =>
+      invoke(cwd, agentTaskMessage, tools ? { tools } : {}, agentDelivery),
     async close() {
       controller.abort();
       await operation.dispose();
+      await manager.dispose();
       await registry.dispose();
       for (const timer of timers) clearTimeout(timer);
       server.closeAllConnections();
@@ -890,9 +876,6 @@ test('Pi registers task tools and resumes the original SDK session for a deliver
     { content: 'Submitted choice A.' },
   ]);
   t.after(model.close);
-  const f = await agentFixture();
-  t.after(f.close);
-  const agent = await piDefinition.create(model.config, f.context);
   const tool = {
     name: 'submit_choice',
     description: 'Record the choice.',
@@ -902,18 +885,15 @@ test('Pi registers task tools and resumes the original SDK session for a deliver
       required: ['choice'],
     },
   };
-  const result = await f.execute(
-    agent,
-    { ...f.request, tools: [tool] },
-    f.context.extend({
-      agentDelivery: {
-        validateTool(_name, input) {
-          if (input.choice !== 'A') throw new Error('Unknown choice');
-        },
-        missingDelivery: (accepted) =>
-          accepted.length ? undefined : 'Submit a choice.',
+  const result = await model.run(
+    {
+      validateTool(_name, input) {
+        if (input.choice !== 'A') throw new Error('Unknown choice');
       },
-    }),
+      missingDelivery: (accepted) =>
+        accepted.length ? undefined : 'Submit a choice.',
+    },
+    [tool],
   );
   assert.deepEqual(result, {
     text: 'Submitted choice A.',
@@ -941,31 +921,28 @@ test('Pi retains config.executionTimeoutMs separately from the model request tim
   }
 });
 
-test('Pi resumes a text-only delivery check with the previous assistant reply', async (t) => {
+test('Pi preserves the resumed text-only answer after compacting the session history', async (t) => {
+  const final = 'Complete. ' + 'x'.repeat(90_000);
   const model = await modelFixture([
+    ...Array<Reply>(5).fill({ read: true }),
     { content: 'The first observation was indigo.' },
-    { content: 'The review is complete.' },
+    { content: final, contextTokens: 260000 },
+    { content: 'Internal compaction summary.' },
   ]);
   t.after(model.close);
-  const f = await agentFixture();
-  t.after(f.close);
-  const agent = await piDefinition.create(model.config, f.context);
-  const result = await f.execute(
-    agent,
-    f.request,
-    f.context.extend({
-      agentDelivery: {
-        missingDelivery: (_calls, text) =>
-          text === 'The review is complete.'
-            ? undefined
-            : 'Provide the final sentence.',
-      },
-    }),
-  );
-  assert.deepEqual(result, { text: 'The review is complete.' });
-  assert.equal(model.requests.length, 2);
+  const result = await model.run({
+    missingDelivery: (_calls, text) =>
+      text === 'The first observation was indigo.'
+        ? 'Provide the final sentence.'
+        : undefined,
+  });
+  assert.equal(result.text, final);
   assert.match(
-    JSON.stringify(model.requests[1]?.messages),
+    JSON.stringify(model.requests.at(-1)),
+    /context summarization assistant/,
+  );
+  assert.match(
+    JSON.stringify(model.requests.at(-2)?.messages),
     /The first observation was indigo/,
   );
 });

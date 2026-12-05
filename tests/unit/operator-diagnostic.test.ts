@@ -1,16 +1,13 @@
-import {
-  sdkProfileArtifactSkip,
-  useOperatorSdkTestEnvironment,
-} from '../fixtures/operator-sdk/environment.js';
-import { prepareNodeFixture } from '../fixtures/operator-sdk/executable.js';
+import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { createRuntime } from '../../src/runtime/context.js';
 import { object } from '../../src/shared/json.js';
 import {
+  prepareFixtureProfiler,
   prepareOperatorFixture,
   registerOperatorFixturePolicies,
 } from '../fixtures/operator-sdk/setup.js';
@@ -34,17 +31,12 @@ async function prepare(
   delete bindings.proposer;
   const evaluator = object(object(bindings.evaluator).config);
   const kernel = object(object(evaluator.benchmark).config);
-  const msprof = join(fixture.root, 'msprof.mjs');
-  await copyFile(
-    new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
-    msprof,
-  );
   kernel.profiling = {
     enabled: false,
     cacheEnabled: false,
     warmup: 25,
     collection,
-    msprofBin: await prepareNodeFixture(msprof),
+    msprofBin: await prepareFixtureProfiler(fixture.root),
     maxAttempts: 1,
     attemptTimeoutSeconds: 10,
   };
@@ -66,7 +58,7 @@ for (const [collection, unavailable] of [
   ['Default', true],
 ] as const) {
   const description = `diagnostic precheck evaluates once then profiles once and resumes without calls (${collection}, ${unavailable ? 'unavailable' : 'completed'})`;
-  test(description, { skip: sdkProfileArtifactSkip }, async (t) => {
+  test(description, async (t) => {
     const fixture = await prepare(unavailable, collection);
     t.after(() => rm(fixture.root, { recursive: true, force: true }));
     const runtime = await createRuntime({ rootDirectory: fixture.root });

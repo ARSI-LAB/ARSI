@@ -12,7 +12,6 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { setTimeout as delay } from 'node:timers/promises';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { Registry } from '../../src/runtime/registry/index.js';
@@ -647,13 +646,13 @@ test('doctor disposes a cancelled application acquisition and leaves no workspac
 test('doctor releases an application lease after its probe deadline while the command remains active', async (t) => {
   const { config, runtime, controller, run } = await fixture(t);
   const create = runtime.workspaces.create.bind(runtime.workspaces);
+  t.mock.timers.enable({ apis: ['setTimeout'] });
   let calls = 0;
   runtime.workspaces.create = async (...args) => {
     const result = await create(...args);
-    if (++calls === 2) await delay(250);
+    if (++calls === 2) t.mock.timers.tick(60_000);
     return result;
   };
-  shortenDoctorDeadline(t, 100);
   const result = await run('application.kernel', {
     ...config,
     entryFile: 'input.py',

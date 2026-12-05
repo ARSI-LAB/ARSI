@@ -1,11 +1,8 @@
-import { prepareNodeFixture } from '../fixtures/operator-sdk/executable.js';
-import {
-  sdkProfileArtifactSkip,
-  useOperatorSdkTestEnvironment,
-} from '../fixtures/operator-sdk/environment.js';
+import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
+import { prepareFixtureProfiler } from '../fixtures/operator-sdk/setup.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, copyFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { type TestContext } from 'node:test';
@@ -85,19 +82,13 @@ async function setup(
     ...options.budget,
   };
   if (options.diagnoseMetrics) {
-    const profiler = join(fixture.root, 'msprof.mjs');
-    await copyFile(
-      new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
-      profiler,
-    );
-    await chmod(profiler, 0o755);
     const benchmark = object(
       object(object(bindings.evaluator).config).benchmark,
     );
     object(benchmark.config).profiling = {
       enabled: false,
       cacheEnabled: false,
-      msprofBin: profiler,
+      msprofBin: await prepareFixtureProfiler(fixture.root),
       maxAttempts: 1,
       attemptTimeoutSeconds: 10,
     };
@@ -282,29 +273,22 @@ for (const [format, directory, generationGuidance] of [
     });
     const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
     object(object(declaration.application).config).format = format;
-    if (!sdkProfileArtifactSkip) {
-      Object.assign(object(object(declaration.policy).config), {
-        metricsEnabled: true,
-        maxRounds: 1,
-      });
-      const msprof = join(f.root, 'msprof.mjs');
-      await copyFile(
-        new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
-        msprof,
-      );
-      const evaluator = object(
-        object(object(declaration.bindings).evaluator).config,
-      );
-      object(object(evaluator.benchmark).config).profiling = {
-        enabled: false,
-        cacheEnabled: false,
-        collection: 'Default',
-        warmup: 25,
-        maxAttempts: 1,
-        attemptTimeoutSeconds: 10,
-        msprofBin: await prepareNodeFixture(msprof),
-      };
-    }
+    Object.assign(object(object(declaration.policy).config), {
+      metricsEnabled: true,
+      maxRounds: 1,
+    });
+    const evaluator = object(
+      object(object(declaration.bindings).evaluator).config,
+    );
+    object(object(evaluator.benchmark).config).profiling = {
+      enabled: false,
+      cacheEnabled: false,
+      collection: 'Default',
+      warmup: 25,
+      maxAttempts: 1,
+      attemptTimeoutSeconds: 10,
+      msprofBin: await prepareFixtureProfiler(f.root),
+    };
     await writeFile(f.recipePath, stringify(declaration));
     const recipe = await Recipe.load(f.recipePath, f.registry);
     const prompts = fileURLToPath(
@@ -374,9 +358,9 @@ for (const [format, directory, generationGuidance] of [
         'generate',
         'repair',
         'summarize',
-        ...(sdkProfileArtifactSkip
-          ? []
-          : ['diagnose-metrics', 'generate-metrics', 'summarize']),
+        'diagnose-metrics',
+        'generate-metrics',
+        'summarize',
       ],
     );
     for (const { stage, instructions } of delivered) {

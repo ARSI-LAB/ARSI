@@ -10,3 +10,6 @@ overrides:
   agent-bundle-core: 'git+https://github.com/ARSI-LAB/agentbundle.git#0.0.2&path:/packages/core'
 nodeLinker: hoisted
 blockExoticSubdeps: false
+# The pinned Ascend C SDK declares version 0.1.0 and ships the compiled profiler.
+patchedDependencies:
+  arsi-evaluator@0.1.0: patches/arsi-evaluator-operator-profiling-paths.patch

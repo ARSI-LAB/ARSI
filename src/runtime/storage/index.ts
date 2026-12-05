@@ -1,6 +1,7 @@
 import {
   open,
   mkdir,
+  mkdtemp,
   readFile,
   writeFile,
   readdir,
@@ -21,6 +22,7 @@ import type {
   FileTreeFile,
 } from '../../contracts/index.js';
 import { parseFileTree } from '../../contracts/index.js';
+import { validateFileTreePath } from '../../contracts/models/file-tree.js';
 import { canonical, digest, object, string, json } from '../../shared/json.js';
 import {
   fileTreeIndex,
@@ -60,6 +62,50 @@ export async function atomic(path: string, value: unknown): Promise<void> {
     // Rename consumes the temporary path; a confirmed publication needs no cleanup.
     if (!published) await rm(temp, { force: true });
   }
+}
+
+export { removePrivateTree } from '../../shared/remove-private-tree.js';
+
+export class ArtifactEntryError extends Error {}
+
+/** Classify an OS read failure only when an entry in the Agent's own work tree explains it. */
+export async function artifactSourceError(
+  directory: string,
+  error: unknown,
+): Promise<unknown> {
+  if (
+    !(
+      error instanceof Error &&
+      'code' in error &&
+      (error.code === 'EACCES' || error.code === 'ELOOP') &&
+      'path' in error &&
+      typeof error.path === 'string'
+    )
+  )
+    return error;
+  const local = relative(directory, error.path);
+  if (isAbsolute(local) || local === '..' || local.startsWith('..' + sep))
+    return error;
+  let path = directory;
+  for (const part of ['', ...local.split(sep)]) {
+    path = join(path, part);
+    const entry = await lstat(path);
+    const name = relative(directory, path) || '.';
+    if (entry.isSymbolicLink())
+      return new ArtifactEntryError(`Symbolic link rejected: ${name}`, {
+        cause: error,
+      });
+    const required = entry.isDirectory() ? 0o500 : 0o400;
+    if (
+      error.code === 'EACCES' &&
+      entry.uid === process.geteuid?.() &&
+      (entry.mode & required) !== required
+    )
+      return new ArtifactEntryError(`Unreadable artifact entry: ${name}`, {
+        cause: error,
+      });
+  }
+  return error;
 }
 
 export class FileArtifacts implements ArtifactStore {
@@ -120,7 +166,10 @@ export class FileArtifacts implements ArtifactStore {
         if (excludedArtifactEntries.includes(name)) continue;
         const path = join(root, name);
         const stat = await lstat(path);
-        if (stat.isSymbolicLink()) throw new Error('Symbolic link rejected');
+        if (stat.isSymbolicLink())
+          throw new ArtifactEntryError(
+            `Symbolic link rejected: ${relative(directory, path)}`,
+          );
         if (stat.isDirectory()) await walk(path);
         else if (stat.isFile()) {
           files.push({
@@ -128,17 +177,25 @@ export class FileArtifacts implements ArtifactStore {
             mode: stat.mode & 0o777,
             base64: (await readFile(path)).toString('base64'),
           });
-        } else throw new Error('Special file rejected');
+        } else
+          throw new ArtifactEntryError(
+            `Special file rejected: ${relative(directory, path)}`,
+          );
       }
     };
     await walk(directory);
     return files;
   }
   async capture(directory: string): Promise<string> {
-    return this.putJson({
-      kind: 'file-tree',
-      files: await this.captureFiles(directory),
-    });
+    const files = await this.captureFiles(directory);
+    const seen = new Set<string>();
+    try {
+      for (const { path } of files) validateFileTreePath(path, seen);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      throw new ArtifactEntryError(error.message, { cause: error });
+    }
+    return this.putJson({ kind: 'file-tree', files });
   }
   async captureIndexed(
     directory: string,
@@ -249,25 +306,83 @@ export class FileWorkspaces implements WorkspaceService {
   async create(
     artifactRef?: string,
     parentCandidateRef?: string,
+    requestedRef?: string,
   ): Promise<Workspace> {
-    const ref = randomUUID();
-    const directory = join(this.directory, ref, 'files');
-    await mkdir(directory, { recursive: true });
+    const ref = requestedRef ?? randomUUID();
+    const location = join(this.directory, safeId(ref));
+    const directory = join(location, 'files');
     const workspace = {
       ref,
       directory,
       parentCandidateRef: parentCandidateRef ?? null,
     };
-    await atomic(join(this.directory, ref, 'workspace.json'), workspace);
+    const reopen = async (): Promise<Workspace | undefined> => {
+      try {
+        return await this.readWorkspace(ref, {
+          parentCandidateRef: workspace.parentCandidateRef,
+          artifactRef: artifactRef ?? null,
+        });
+      } catch (error) {
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          error.code === 'ENOENT'
+        )
+          return;
+        throw error;
+      }
+    };
+    const existing = await reopen();
+    if (existing) return existing;
+    await mkdir(this.directory, { recursive: true });
+    const staging = await mkdtemp(join(this.directory, '.workspace-'));
     try {
-      if (artifactRef) await this.artifacts.materialize(artifactRef, directory);
+      const files = join(staging, 'files');
+      await mkdir(files);
+      if (artifactRef) await this.artifacts.materialize(artifactRef, files);
+      // Retain the input identity even when entry order or host modes change on capture.
+      const materializedRef =
+        requestedRef && artifactRef
+          ? await this.artifacts.capture(files)
+          : undefined;
+      await atomic(join(staging, 'workspace.json'), {
+        ...workspace,
+        artifactRef: artifactRef ?? null,
+        ...(materializedRef && materializedRef !== artifactRef
+          ? { materializedRef }
+          : {}),
+      });
+      try {
+        await renameFileWithRetry(staging, location);
+      } catch (error) {
+        // Windows may report EPERM or EACCES for an existing directory.
+        if (
+          error instanceof Error &&
+          'code' in error &&
+          ['EEXIST', 'ENOTEMPTY', 'EPERM', 'EACCES'].includes(
+            String(error.code),
+          )
+        ) {
+          const winner = await reopen();
+          if (winner) return winner;
+        }
+        throw error;
+      }
       return workspace;
-    } catch (error) {
-      await this.release(ref);
-      throw error;
+    } finally {
+      await rm(staging, { recursive: true, force: true });
     }
   }
-  async read(ref: string): Promise<Workspace> {
+  read(ref: string): Promise<Workspace> {
+    return this.readWorkspace(ref);
+  }
+  private async readWorkspace(
+    ref: string,
+    expected?: {
+      parentCandidateRef: string | null;
+      artifactRef: string | null;
+    },
+  ): Promise<Workspace> {
     const value = object(
       JSON.parse(
         await readFile(
@@ -282,6 +397,15 @@ export class FileWorkspaces implements WorkspaceService {
     const stat = await lstat(directory);
     if (!stat.isDirectory() || stat.isSymbolicLink())
       throw new Error('Workspace is not a real directory');
+    if (
+      expected &&
+      (value.parentCandidateRef !== expected.parentCandidateRef ||
+        value.artifactRef !== expected.artifactRef ||
+        (expected.artifactRef &&
+          (await this.artifacts.capture(directory)) !==
+            (value.materializedRef ?? expected.artifactRef)))
+    )
+      throw new Error('Workspace recovery identity mismatch');
     return {
       ref,
       directory,

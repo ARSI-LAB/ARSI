@@ -1,0 +1,64 @@
+--- a/package.json
++++ b/package.json
+@@ -10,6 +10,7 @@
+   },
+   "files": [
+     "dist",
++    "install-operator-profile.mjs",
+     "playbook"
+   ],
+   "bin": {
+@@ -22,6 +23,7 @@
+     }
+   },
+   "scripts": {
++    "postinstall": "node install-operator-profile.mjs",
+     "prepare": "pnpm run build",
+     "build": "node scripts/build-network-bootstrap.mjs && node scripts/clean-dist.mjs && tsc -p tsconfig.build.json && node scripts/build-plugins.mjs && node scripts/package-runtime.mjs",
+     "dev": "node scripts/dev.mjs",
+diff --git a/install-operator-profile.mjs b/install-operator-profile.mjs
+new file mode 100644
+--- /dev/null
++++ b/install-operator-profile.mjs
+@@ -0,0 +1,41 @@
++import { createHash, randomUUID } from 'node:crypto';
++import { readFile, rename, rm, writeFile } from 'node:fs/promises';
++import { loadPackageDigest } from './dist/infrastructure/provenance/package.js';
++
++const root = new URL('./dist/', import.meta.url);
++const entry = 'plugins/benchmarks/operator/kernel/runtime/profile.js';
++const manifestFile = new URL('package-provenance.json', root);
++const profileFile = new URL(entry, root);
++const hash = (bytes) => 'sha256:' + createHash('sha256').update(bytes).digest('hex');
++
++// Rename over the installed files so pnpm's hard-linked store stays immutable.
++async function replaceFile(file, text) {
++  const temporary = new URL(file.href + '.' + randomUUID());
++  try {
++    await writeFile(temporary, text, { flag: 'wx' });
++    await rename(temporary, file);
++  } finally {
++    await rm(temporary, { force: true });
++  }
++}
++
++const oldCall = 'out.push(resolve(path).replace(`${resolve(root)}/`, ""));';
++const newCall = 'out.push(relative(root, path).split(sep).join("/"));';
++const source = await readFile(profileFile, 'utf8');
++const original = source.replace(newCall, oldCall);
++const fixed = original.replace(oldCall, newCall);
++const { digest, ...manifest } = JSON.parse(await readFile(manifestFile, 'utf8'));
++const recorded = manifest.files[entry];
++if (original === fixed || digest !== hash(JSON.stringify(manifest)) ||
++    (recorded !== hash(original) && !(source === fixed && recorded === hash(fixed)))) {
++  throw new Error('Unexpected Operator SDK profiling source or provenance');
++}
++
++if (source !== fixed) await replaceFile(profileFile, fixed);
++if (recorded !== hash(fixed)) {
++  manifest.files[entry] = hash(fixed);
++  await replaceFile(manifestFile, JSON.stringify({
++    ...manifest, digest: hash(JSON.stringify(manifest)),
++  }, null, 2) + '\n');
++}
++await loadPackageDigest();

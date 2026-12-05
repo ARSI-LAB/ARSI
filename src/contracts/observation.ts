@@ -115,6 +115,7 @@ export interface ArtifactPreview {
 export interface CallTrace
   extends Page<{
     sequence: number;
+    round: number;
     at: string | null;
     type: string;
     runId: string;
@@ -140,6 +141,5 @@ export interface CallInstructions {
     sequence: number;
     message: JsonPreview | null;
   } | null;
-  outputSchema: JsonPreview | null;
   workspaceInstructions: { path: string; content: JsonPreview }[];
 }

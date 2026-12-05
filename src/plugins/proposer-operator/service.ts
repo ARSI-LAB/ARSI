@@ -1,4 +1,5 @@
 import {
+  OperationRejectedError,
   type Candidate,
   type JsonObject,
   type OperationDefinition,
@@ -6,14 +7,13 @@ import {
   type OperatorProposerOutput,
   type RuntimeContext,
 } from '../../contracts/index.js';
-import { string } from '../../shared/json.js';
 import { literalPathPattern } from '../shared/file-application/target.js';
-import { applyEdits } from '../shared/agent-editing/index.js';
+import { readFileEdit } from '../shared/agent-editing/index.js';
 import {
-  operatorEditOutputSchema,
-  type OperatorProposerConfig,
-  type AnalysisReceipt,
-} from './schema.js';
+  candidateEditDelivery,
+  commitEdit,
+} from '../shared/agent-editing/commit.js';
+import type { OperatorProposerConfig, AnalysisReceipt } from './schema.js';
 import {
   readOperatorCandidate,
   readOperatorArtifact,
@@ -38,52 +38,46 @@ async function commitOperatorEdits(
   action: 'propose' | 'repair',
   editConstraints: JsonObject,
   context: RuntimeContext,
-  services: RuntimeContext,
 ): Promise<OperatorProposerOutput> {
-  const workspace = await services.workspaces.create(
-    parent.artifactRef,
-    parent.ref,
+  const snapshot = await readFileEdit(response, context);
+  const [item] = snapshot.items;
+  if (snapshot.items.length !== 1 || !item)
+    throw new Error('Operator edit snapshot must contain exactly one item');
+  if ('error' in item) throw new OperationRejectedError(item.error);
+  const result = await commitEdit(
+    context,
+    parent,
+    snapshot.ref,
+    0,
+    item,
+    editConstraints,
   );
-  try {
-    await applyEdits(workspace.directory, response, context, editConstraints);
-    const result = await context.application({
-      action: 'commit',
-      parentCandidateRef: parent.ref,
-      editRef: workspace.ref,
-      editConstraints,
-    });
-    if (result.action !== 'commit')
-      throw new Error('Operator Application did not commit');
-    const candidateRef = string(result.candidateRef);
-    const rationale = string(response.reason);
-    if (result.status === 'created')
-      return {
-        action,
-        status: 'created',
-        candidateRef,
-        diffRef: string(result.diffRef),
-        rationale,
-        analysisRef,
-        reasonCode: 'created',
-      };
-    if (
-      result.status !== 'no-change' ||
-      result.diffRef !== null ||
-      candidateRef !== parent.ref
-    )
-      throw new Error('Invalid operator no-change commit');
+  const rationale =
+    item.reason ||
+    (result.status === 'created'
+      ? 'Updated operator source.'
+      : 'No operator source changed.');
+  if (result.status === 'created')
     return {
       action,
-      status: 'no-change',
-      candidateRef,
-      diffRef: null,
+      status: 'created',
+      candidateRef: result.candidateRef,
+      diffRef: result.diffRef,
       rationale,
       analysisRef,
-      reasonCode: 'no-supported-change',
+      reasonCode: 'created',
     };
-  } finally {
-    await services.workspaces.release(workspace.ref);
-  }
+  if (result.candidateRef !== parent.ref)
+    throw new Error('Invalid operator no-change commit');
+  return {
+    action,
+    status: 'no-change',
+    candidateRef: result.candidateRef,
+    diffRef: null,
+    rationale,
+    analysisRef,
+    reasonCode: 'no-supported-change',
+  };
 }
 
 async function assertRepair(
@@ -115,6 +109,10 @@ async function proposalFailure(
   parentRef: string,
   analysisRef: string,
   error: Error,
+  reasonCode: Extract<
+    OperatorProposerOutput,
+    { status: 'failed' }
+  >['reasonCode'],
   context: RuntimeContext,
 ): Promise<OperatorProposerOutput> {
   const errorRef = await context.artifacts.putJson({
@@ -134,7 +132,7 @@ async function proposalFailure(
     diffRef: null,
     analysisRef,
     errorRef,
-    reasonCode: 'invalid-model-output',
+    reasonCode,
     rationale: error.message,
   };
 }
@@ -217,7 +215,6 @@ export const createOperatorProposer: OperationDefinition<
           allowedPaths: editablePaths.map(literalPathPattern),
           maxChangedFiles: editablePaths.length,
         };
-        const outputSchema = operatorEditOutputSchema(editablePaths);
         const response = await requestOperatorAgent(
           stage,
           config.agentRef,
@@ -264,10 +261,12 @@ export const createOperatorProposer: OperationDefinition<
               target: (await context.applicationMetadata()).target ?? null,
               editConstraints,
             },
-            outputSchema,
+            candidateArtifactRef: parent.artifactRef,
           },
           context,
           config.modelRequestTimeoutMs,
+          undefined,
+          candidateEditDelivery(context, parent, editConstraints),
         );
         return await commitOperatorEdits(
           response,
@@ -276,11 +275,13 @@ export const createOperatorProposer: OperationDefinition<
           input.action,
           editConstraints,
           context,
-          services,
         );
       } catch (error) {
         if (
-          !(error instanceof OperatorModelOutputError) ||
+          !(
+            error instanceof OperatorModelOutputError ||
+            error instanceof OperationRejectedError
+          ) ||
           receipt.analysisRef === null
         )
           throw error;
@@ -293,6 +294,9 @@ export const createOperatorProposer: OperationDefinition<
               : input.parentCandidateRef,
           receipt.analysisRef,
           error,
+          receipt.diagnosisIncomplete
+            ? 'diagnosis-unavailable'
+            : 'invalid-model-output',
           context,
         );
       }

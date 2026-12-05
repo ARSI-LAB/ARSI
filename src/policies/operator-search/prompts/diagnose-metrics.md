@@ -29,7 +29,7 @@ profile.kernels[*].metrics[block_id]. Use an RFC 6901 JSON pointer starting with
 value exactly. Use the current input’s evidenceGuide as a worked example. End
 each pointer at the numeric field without a trailing slash and resolve it
 against the current profile before submitting. Do not use unavailable hardware-derived fields or invent values
-to satisfy the output Schema.
+to support a diagnosis.
 
 If authorized network tools are available to the bound Agent, official profiling
 or compiler documentation can clarify a field or supported mechanism. Otherwise
@@ -67,7 +67,7 @@ untested mechanism is sufficient; a measured gain is not required. If a previous
 transformation lost, propose a materially different test or explain which changed
 assumption justifies revisiting it. Uncertainty alone does not exhaust search.
 
-Return exactly one of these JSON shapes, matching outputSchema:
+Call `submit_diagnosis` once with one of the following complete arguments.
 
 - A hypothesis: `{"status":"hypothesis","category":"...","summary":"...",`
   `"reasoning":"...","rootCause":"...","recommendedFix":"...","evidence":[...]}`.

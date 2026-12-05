@@ -4,6 +4,12 @@ import { defineContract } from '../contract.js';
 export type ApplicationInput =
   | { action: 'initialize' }
   | {
+      action: 'validate-edit';
+      parentCandidateRef: string;
+      artifactRef: string;
+      editConstraints?: JsonObject;
+    }
+  | {
       action: 'commit';
       parentCandidateRef: string;
       editRef: string;
@@ -18,6 +24,7 @@ export type ApplicationInput =
   | { action: 'release'; instanceId: string };
 
 export type ApplicationOutput =
+  | { action: 'validate-edit' }
   | {
       action: 'initialize';
       initialCandidateRef: string;
@@ -43,6 +50,17 @@ export const applicationContract = defineContract({
           action: { const: 'initialize' },
         },
         required: ['action'],
+        type: 'object',
+      },
+      {
+        additionalProperties: false,
+        properties: {
+          action: { const: 'validate-edit' },
+          artifactRef: { minLength: 1, type: 'string' },
+          editConstraints: { type: 'object' },
+          parentCandidateRef: { minLength: 1, type: 'string' },
+        },
+        required: ['action', 'parentCandidateRef', 'artifactRef'],
         type: 'object',
       },
       {
@@ -80,6 +98,12 @@ export const applicationContract = defineContract({
   },
   output_schema: {
     oneOf: [
+      {
+        additionalProperties: false,
+        properties: { action: { const: 'validate-edit' } },
+        required: ['action'],
+        type: 'object',
+      },
       {
         additionalProperties: false,
         properties: {

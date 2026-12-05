@@ -49,8 +49,7 @@ force a technique onto an incompatible operator structure.
 
 ## Output
 
-Return one JSON object matching outputSchema, with exactly the field `issues`.
-Each issue uses the following diagnostic fields:
+Call `submit_diagnosis` once with the full list of issues. Example tool arguments:
 
 ```json
 {
@@ -70,9 +69,4 @@ Each issue uses the following diagnostic fields:
 Use a separate range for genuinely distant code. Never reword, trim, invent or
 replace a problematic_code excerpt; it must occur literally in the supplied
 source. A technique ID must be one of the four identifiers above. If there are no
-issues, return {"issues":[]}.
-
-Return JSON only, without a Markdown fence or surrounding prose. Do not return
-edits, code replacements, measurements, or optimization claims. The JSON object
-wrapper is required by the RSI Agent contract; the issues array is the static
-diagnosis consumed by the Proposer.
+issues, submit `{"issues":[]}`.

@@ -95,7 +95,7 @@ export type OperatorProposerOutput =
       rationale: string;
       diffRef: null;
       errorRef: string;
-      reasonCode: 'invalid-model-output';
+      reasonCode: 'invalid-model-output' | 'diagnosis-unavailable';
     };
 
 export const operatorProposerContract = defineContract({
@@ -306,7 +306,9 @@ export const operatorProposerContract = defineContract({
           status: { const: 'failed' },
           diffRef: { type: 'null' },
           errorRef: { type: 'string', minLength: 1 },
-          reasonCode: { const: 'invalid-model-output' },
+          reasonCode: {
+            enum: ['invalid-model-output', 'diagnosis-unavailable'],
+          },
         },
         required: [
           'candidateRef',

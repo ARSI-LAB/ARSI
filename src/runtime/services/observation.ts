@@ -838,6 +838,7 @@ export class ObservationQueries {
       return {
         items: records.items.map((item) => ({
           sequence: item.sequence,
+          round: item.round,
           at: item.recordedAt,
           type: item.type,
           runId: item.runId,
@@ -940,7 +941,6 @@ export class ObservationQueries {
               : null,
           }
         : null,
-      outputSchema: this.preview(event?.outputSchema, secrets),
       workspaceInstructions: instructionPaths.flatMap((path) => {
         const file = files.find((entry) => entry.path === path);
         return file

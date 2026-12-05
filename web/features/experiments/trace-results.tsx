@@ -11,12 +11,14 @@ import { useObservation } from './use-observation';
 export function TraceResults({
   callPath,
   sequence,
-  finished,
+  callFinished,
+  responseFinished,
   main,
 }: {
   callPath: string;
   sequence: number | undefined;
-  finished: boolean;
+  callFinished: boolean;
+  responseFinished: boolean;
   main: boolean;
 }): JSX.Element {
   const [finalOpen, setFinalOpen] = useState(false);
@@ -44,8 +46,8 @@ export function TraceResults({
   const result = useObservation(
     main && resultOpen ? callPath : null,
     parseCallDetail,
-    finished ? null : 4000,
-    finished,
+    callFinished ? null : 4000,
+    callFinished,
   );
   return (
     <>
@@ -65,7 +67,7 @@ export function TraceResults({
               !response.error &&
               !payload.error ? (
               <p className="muted">
-                {finished
+                {responseFinished
                   ? 'No final response was recorded.'
                   : 'Waiting for a final response.'}
               </p>
@@ -89,7 +91,7 @@ export function TraceResults({
                 <>
                   <pre tabIndex={0}>
                     {result.data.output?.text ??
-                      (finished
+                      (callFinished
                         ? 'No structured result was saved.'
                         : 'Waiting for the structured result.')}
                   </pre>

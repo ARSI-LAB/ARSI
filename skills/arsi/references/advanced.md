@@ -56,18 +56,13 @@ For Memory: identify the new memory artifact, the subsequent Agent call receiptâ
 
 The default two-round examples trigger each enabled module after each round. Later Agent receipts show which resources the second round acquired.
 
-For custom Agents serving these editors, honor each request's `outputSchema`. The response contains `edits` and `reason`.
-
-- For `proposer.agent`, every edit has an `op` and a path. Use `replace` or `create` with complete `content`, `patch` with `changes` containing exact `oldText` and `newText`, or `delete` with just the operation and path.
-- For Memory and Reflection, edits have `path` and `content`. Use string content to write; Memory also accepts `null` to delete a file, whereas Reflection rejects file deletions and file-mode changes.
-
-Paths are relative to the supplied editable file tree. Treat the `context/` and `sources/` projections as read-only. Submit edits for the Application to validate and apply.
+Edit authorized files under `candidate/`. For ranked Proposer batches, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Each copy can have a matching note such as `notes/01.md`. For a single edit, explain the decision in the final reply. Treat `context/` and `sources/` as read-only. Memory may delete authorized files. Reflection preserves existing files and file modes.
 
 ## Budgeting real editing calls
 
-A single `agent.pi` invocation can request a file, receive it, and then produce its structured result over multiple requests. Include baseline and per-round Proposer, Memory, and Reflection operations when setting `budget.operations`. Prefer the smallest mode needed: model-only, Memory-only, Reflection-only, or the combined example. Do not enable Memory merely to test Reflection.
+A single `agent.pi` invocation can read files, edit a candidate, and reply over multiple model requests. Include baseline and per-round Proposer, Memory, and Reflection operations when setting `budget.operations`. Prefer the smallest mode needed: model-only, Memory-only, Reflection-only, or the combined example. Do not enable Memory merely to test Reflection.
 
-A model can return malformed edits, no-change, or time out. Follow [bounded recovery](validation-and-troubleshooting.md#bounded-recovery), retaining task-level attempt limits across experiment IDs. Do not claim activation or online use from a successful overall experiment alone: Reflection can be skipped/rejected while the Policy continues. Verify the module's status and later effect explicitly. A custom single-request Agent may be appropriate for a small fully inline structured-output task, but report that as a different backend; it does not establish `agent.pi` reliability.
+An edit can fail validation, leave files unchanged, or time out. Follow [bounded recovery](validation-and-troubleshooting.md#bounded-recovery) and retain task-level attempt limits across experiment IDs.
 
 ## Observe the right Reflection layer
 

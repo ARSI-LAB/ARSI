@@ -78,7 +78,7 @@ Policy 的 `require` 指定所需契约，绑定时需要选择满足该契约�
 | `oneOf`                              | 定义只能满足其中一种的结构。               | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                  |
 | `x-rsi-path`                         | 标记配置中的文件或目录路径。               | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。          |
 | `x-rsi-binding`                      | 声明绑定引用所需的契约。                   | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。 |
-| `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
+| `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
 
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
@@ -335,11 +335,14 @@ const cwd = await prepareAgentProject(
 const result = await context.invokeAgent('agent', {
   cwd,
   message: 'Inspect the target',
-  outputSchema: { type: 'object' },
 });
 ```
 
-Manager 为 `invokeAgent`、通过 `invoke` 调用的 Agent 绑定以及 Policy 直接调用的 Agent 提供格式纠正。若角色在没有发现时仍能继续，可向 `invokeAgent` 的第三个参数传入 `{ fallbackOutput: { findings: [] } }`，并在请求 Schema 中声明这一结构。也可以在 `outputSchema.default` 中声明默认对象。原始 Schema 和最后一次调用获准使用的 Schema 都可以补入缺失的默认值，最终降级值须同时通过两者的校验。没有合法降级值时，调用方会收到 `AgentOutputRetriesExhaustedError`，可以保留已有结果。外层业务操作也可以在自己的输出契约中声明默认值。
+从 `result.text` 读取最终回复。交付文件时，在 `capture` 中列出授权目录。`result.snapshotRef` 指向的清单按目录顺序保存条目。通过校验的条目包含 `artifactRef` 和可为空字符串的 `reason`，被拒绝的条目包含 `error`。`requestFileEdit` 可准备候选副本并读取该清单。
+
+通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate-edit` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate-edit' }`。Memory 和 Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
+
+在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
 
 ### 调用与资源清理
 

@@ -1,4 +1,6 @@
-import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
+import { nativeAgentCommand } from '../shared/native-agent/executable.js';
+import { codexCommand } from './executable.js';
+import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import type {
   AgentInput,
   AgentOutput,
@@ -27,11 +29,18 @@ export const createAgentCodex: OperationDefinition<
         configSchema.properties.options,
         'agent.codex config.options',
       );
+      context.signal.throwIfAborted();
+      const command = codexCommand(config.executable ?? 'codex');
+      const native = await nativeAgentCommand(command.executable);
       return runSession({
-        executable: config.executable ?? 'codex',
+        command: {
+          executable: native.command,
+          args: [...native.args, ...command.args],
+        },
         options,
         directory: request.cwd,
         request,
+        context,
         signal: context.signal,
         ...nativeDiagnostics(context, diagnosticValues),
       });

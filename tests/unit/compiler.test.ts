@@ -30,6 +30,29 @@ const contract = {
 };
 const resolver = { contract: () => contract };
 const required = { work: { contract: contract.id } };
+
+test('step status and reason follow lexical output scope', () => {
+  for (const field of ['status', 'reason']) {
+    const useOutcome = {
+      ...invoke,
+      id: 'read',
+      with: '${{ steps.call.' + field + ' }}',
+    };
+    new Policy(
+      { ...base, require: required, steps: [invoke, useOutcome] },
+      { contracts: resolver },
+    );
+    assert.throws(
+      () =>
+        new Policy(
+          { ...base, require: required, steps: [useOutcome, invoke] },
+          { contracts: resolver },
+        ),
+      /unavailable output steps.call/,
+    );
+  }
+});
+
 test('Policy builds immutable typed Steps and serializes reconstructable normalized declarations', () => {
   const value = {
     ...base,

@@ -77,7 +77,7 @@ During Agent admission, the listener's `ctx.signal` includes the caller's cancel
 | `callerBindingId` | `string` | Binding requesting Agent execution. |
 | `callerDirectory` | `string` | Execution directory owned by the caller. |
 | `agentRef` | `string` | Selected Agent binding. |
-| `input` | `Readonly<AgentInput>` | Deeply frozen request snapshot with `message`, `cwd`, `outputSchema`, and optional `role`. |
+| `input`           | `Readonly<AgentInput>` | Deeply frozen request snapshot with `message` and `cwd`. Optional fields include `tools` for business actions, `role` for delegation, and `capture` for direct file edits. |
 
 ### Agent conversation observation
 
@@ -98,7 +98,7 @@ ctx.event.emit('rsi/agent-observation', {
 });
 ```
 
-The framework automatically saves the observation to `agent/events.jsonl` under this call's `ctx.directory` for Dashboard queries.
+The framework saves observations to `agent/events.jsonl` under the call’s `ctx.directory`. Each record’s `round` counts backend launches within that call attempt, starting at 1.
 
 ### Policy execution
 

@@ -91,6 +91,7 @@ properties:
       - max-attempts
       - accepted
       - no-static-issues
+      - diagnosis-unavailable
       - max-rounds
       - no-improvement
       - no-new-hypothesis

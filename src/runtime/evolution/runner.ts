@@ -2,7 +2,6 @@ import { persistFact, PersistenceError } from '../storage/persistence-error.js';
 import type {
   Binding,
   BudgetScope,
-  FactStore,
   JsonObject,
   JsonValue,
   OperationDefinition,
@@ -10,6 +9,7 @@ import type {
 } from '../../contracts/index.js';
 import { digest, string } from '../../shared/json.js';
 import { errorText } from '../../shared/errors.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import {
   collectEvolutionEvidence,
   type EvolutionEvidence,
@@ -44,20 +44,8 @@ export interface CycleOptions {
     input: JsonValue,
     key: string,
     scope: BudgetScope,
+    validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
   ): Promise<JsonValue>;
-}
-export async function optionalFact(
-  facts: FactStore,
-  kind: string,
-  id: string,
-): Promise<JsonObject | null> {
-  try {
-    return await facts.read(kind, id);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return null;
-    throw error;
-  }
 }
 export interface EvolutionCycle {
   identity: string;
@@ -69,7 +57,10 @@ export interface EvolutionCycle {
     data?: JsonObject,
   ): Promise<RuntimeEvolutionResult>;
   evidence(): Promise<EvolutionEvidence>;
-  invoke(input: JsonObject): Promise<JsonValue>;
+  invoke(
+    input: JsonObject,
+    validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
+  ): Promise<JsonValue>;
 }
 interface EvolutionHandler {
   includes(record: JsonObject): Promise<boolean>;
@@ -238,13 +229,19 @@ export async function runEvolutionCycle(
         });
       return evidence;
     },
-    async invoke(input) {
+    async invoke(input, validateResourceEdit) {
       assertScope();
       const key = 'evolution/' + identity,
         binding = '_' + kind;
       if (options.callId)
         await save('prepared', { callId: options.callId(binding, input, key) });
-      const output = await options.invoke(binding, input, key, scope);
+      const output = await options.invoke(
+        binding,
+        input,
+        key,
+        scope,
+        validateResourceEdit,
+      );
       assertScope();
       return output;
     },

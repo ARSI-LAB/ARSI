@@ -29,7 +29,7 @@ Policies use `rsi.policy/v1` with `rsi.recipe/v1` Recipes. The main fields are:
 | `output`              | Select return values from step outputs or shared state.                                                                         |
 | `partial_output` | Optional checkpoint projection. Declare `schema`, a `value` template and an optional boolean `when` (default true). |
 
-The projection reads committed state and top-level step outputs. An unfinished step has `output: null` here, so guard it before accessing its fields. A false `when` omits the partial result. The normal `output` and its schema still apply to completed runs.
+The projection reads committed state and top-level step results. An unfinished step has `status: pending` and `output: null` here. A step with `status: unavailable` also has `output: null` and retains its `reason`. A false `when` omits the partial result. The normal `output` and its schema still apply to completed runs.
 
 In the Reflection file, list the bindings and local resource fields the Policy authorizes under `targets.include`, for example `targets: { include: { proposer: [prompt] } }`. Use the binding names from `require` and fields configured for those bindings. A Recipe can replace this file. See the [Reflection guide](reflection.md).
 
@@ -62,6 +62,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # Current shared state
 ```
 
 - Expressions occupy the entire field value. `steps` can reference completed steps in the current or enclosing block.
+- Use `steps.<id>.status` to guard access to step output. `unavailable` exposes a `reason`. For a `partial` `foreach`, read successful items by index.
 - `application.initialCandidate` and `loop.index` are fixed framework properties.
 
 Use serial step IDs in external Memory and Reflection configuration files. The Runtime owns the active Memory version and the Policy needs no Memory state or output field.

@@ -113,6 +113,14 @@ export function registerOperatorFixturePolicies(
     );
 }
 
+export async function prepareFixtureProfiler(
+  directory: string,
+): Promise<string> {
+  const script = join(directory, 'msprof.mjs');
+  await cp(new URL('./msprof.mjs', import.meta.url), script);
+  return prepareNodeFixture(script);
+}
+
 export async function prepareOperatorFixture(): Promise<{
   root: string;
   recipePath: string;

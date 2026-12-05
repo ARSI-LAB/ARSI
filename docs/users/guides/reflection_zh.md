@@ -129,6 +129,8 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 ## 执行结果与持久化
 
+`reflection.agent` 编辑 `candidate/` 中选定的资源。Runtime 在激活修订前校验资源归属和修改后的绑定配置。
+
 | 状态 | 含义 |
 | --- | --- |
 | `activated` | 校验通过的修改已保存为联合修订、物化到 `.rsi/experiments/<experiment-id>/revisions/<revision-id>/resources/`，并为所有受影响的绑定（`changedBindings`）激活。 |

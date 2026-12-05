@@ -1,6 +1,7 @@
+import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeNative } from '../shared/native-agent/observe.js';
-import { parseAgentResult } from '../shared/native-agent/result.js';
+import { AgentSessionUnavailableError } from '../../contracts/runtime/errors.js';
 import { codexObservations } from './observations.js';
 import type {
   AgentObservation,
@@ -14,10 +15,13 @@ import {
 } from '../shared/agent-editing/project.js';
 import type {
   AgentInput,
+  AgentOutput,
+  RuntimeContext,
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
+import { isUnknownOutcome } from '../../shared/errors.js';
 import { runCodexProcess } from './process.js';
 
 function nativeError(value: unknown): string {
@@ -31,18 +35,23 @@ function nativeError(value: unknown): string {
   return message || code ? `: ${message}${code}` : '';
 }
 
+class CodexRequestRejectedError extends Error {}
+
 /** Codex owns native tools, configuration and recovery. */
 interface SessionOptions {
-  executable: string;
+  command: { executable: string; args: string[] };
   directory: string;
   options: string[];
   request: AgentInput;
+  context: RuntimeContext;
   signal: AbortSignal;
   record: (event: AgentObservation) => void;
   launch: AgentProcessLauncher;
   redact: (message: string) => string;
 }
-export async function runSession(options: SessionOptions): Promise<JsonObject> {
+export async function runSession(
+  options: SessionOptions,
+): Promise<AgentOutput> {
   const { signal } = options;
   const backoffMs = [250, 500];
   for (let attempt = 0; ; attempt++) {
@@ -53,13 +62,19 @@ export async function runSession(options: SessionOptions): Promise<JsonObject> {
         submitted = true;
       });
     } catch (error) {
+      if (isUnknownOutcome(error)) throw error;
       signal.throwIfAborted();
       const wait = backoffMs[attempt];
       if (
         submitted ||
-        wait === undefined ||
+        error instanceof AgentSessionUnavailableError ||
+        error instanceof CodexRequestRejectedError ||
         !(error instanceof Error) ||
-        ('status' in error && error.status === 'unknown')
+        ('code' in error &&
+          ['ENOENT', 'EACCES', 'ENOEXEC', 'ENOTDIR'].includes(
+            String(error.code),
+          )) ||
+        wait === undefined
       )
         throw error;
       options.record({
@@ -77,7 +92,7 @@ export async function runSession(options: SessionOptions): Promise<JsonObject> {
 async function runSessionAttempt(
   options: SessionOptions,
   markSubmitted: () => void,
-): Promise<JsonObject> {
+): Promise<AgentOutput> {
   const { request, record, redact } = options;
   const observe = observeNative(
     codexObservations(record),
@@ -86,7 +101,8 @@ async function runSessionAttempt(
   );
   let threadId = '';
   let response = '';
-  let result: JsonObject | undefined;
+  let result: AgentOutput | undefined;
+  const resumable = shouldRetainAgentSession(request, options.context);
   const platform = process.platform;
   const launchConfig = [
     'approval_policy="never"',
@@ -100,10 +116,22 @@ async function runSessionAttempt(
   ): void => {
     send({
       id: 2,
-      method: 'thread/start',
+      method: request.sessionId ? 'thread/resume' : 'thread/start',
       params: {
         cwd: options.directory,
-        ephemeral: !hasRoles,
+        ...(request.sessionId
+          ? { threadId: request.sessionId }
+          : {
+              ephemeral: !hasRoles && !resumable,
+              ...(request.tools?.length
+                ? {
+                    dynamicTools: request.tools.map((tool) => ({
+                      type: 'function',
+                      ...tool,
+                    })),
+                  }
+                : {}),
+            }),
         ...policy,
       },
     });
@@ -137,7 +165,7 @@ async function runSessionAttempt(
   if (hasRoles)
     launchConfig.push('agents.max_depth=1', 'features.multi_agent=true');
   await runCodexProcess(
-    options.executable,
+    options.command,
     JSON.stringify({
       id: 1,
       method: 'initialize',
@@ -146,13 +174,27 @@ async function runSessionAttempt(
         capabilities: { experimentalApi: true },
       },
     }) + '\n',
-    (line, send) => {
+    async (line, send) => {
       const message = object(JSON.parse(line));
       observe(message, threadId);
-      if (message.error)
-        throw new Error(
-          `Codex app-server request failed${redact(nativeError(message.error))}`,
-        );
+      if (
+        request.sessionId &&
+        !threadId &&
+        message.method === undefined &&
+        message.id === 2 &&
+        message.error &&
+        object(message.error).code === -32600 &&
+        object(message.error).message ===
+          'no rollout found for thread id ' + request.sessionId
+      )
+        throw new AgentSessionUnavailableError('Codex session is unavailable');
+      if (message.error) {
+        const reason = `Codex app-server request failed${redact(nativeError(message.error))}`;
+        const code = object(message.error).code;
+        if (code === -32600 || code === -32601 || code === -32602)
+          throw new CodexRequestRejectedError(reason);
+        throw new Error(reason);
+      }
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
         if (platform === 'win32') {
@@ -212,7 +254,6 @@ async function runSessionAttempt(
           event: {
             type: 'task.submitted',
             text: request.message,
-            outputSchema: request.outputSchema,
           },
         });
         send({
@@ -221,9 +262,32 @@ async function runSessionAttempt(
           params: {
             threadId,
             input: [{ type: 'text', text: request.message }],
-            outputSchema: request.outputSchema,
             cwd: options.directory,
           },
+        });
+      } else if (
+        message.method === 'item/tool/call' &&
+        message.id !== undefined
+      ) {
+        const params = object(message.params);
+        let text: string;
+        let success = false;
+        try {
+          if (params.threadId !== threadId || params.namespace != null)
+            throw new Error('Task tool call belongs to a different scope');
+          const value = await options.context.callAgentTool(
+            string(params.tool),
+            object(params.arguments),
+          );
+          text = typeof value === 'string' ? value : JSON.stringify(value);
+          success = true;
+        } catch (error) {
+          options.signal.throwIfAborted();
+          text = error instanceof Error ? error.message : String(error);
+        }
+        send({
+          id: message.id,
+          result: { success, contentItems: [{ type: 'inputText', text }] },
         });
       } else if (message.method === 'item/completed') {
         const params = object(message.params);
@@ -244,7 +308,10 @@ async function runSessionAttempt(
           throw new Error(
             `Codex turn ${string(turn.status)}${redact(nativeError(turn.error))}`,
           );
-        result = parseAgentResult(response);
+        result = {
+          text: response,
+          ...(resumable ? { sessionId: threadId } : {}),
+        };
         return true;
       } else if (message.method && message.id !== undefined) {
         throw new Error(
@@ -256,6 +323,6 @@ async function runSessionAttempt(
     launchConfig,
     options.options,
   );
-  if (!result) throw new Error('Codex returned no validated output');
+  if (!result) throw new Error('Codex returned no completed turn');
   return result;
 }

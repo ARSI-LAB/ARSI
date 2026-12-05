@@ -1,13 +1,13 @@
+import assert from 'node:assert/strict';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { resolve, join, matchesGlob } from 'node:path';
+import { dirname, resolve, join, matchesGlob } from 'node:path';
 import { stringify } from 'yaml';
 import type {
   AgentInput,
-  AgentOutput,
   AgentbenchInput,
   AgentbenchOutput,
   ApplicationInput,
@@ -36,7 +36,6 @@ import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import {
   checkTarget,
   parseTarget,
-  scanTree,
 } from '../../src/plugins/shared/file-application/target.js';
 
 interface EvaluationCall {
@@ -61,7 +60,7 @@ function fileTree(files: Record<string, string>): JsonObject {
       .sort(([a], [b]) => a.localeCompare(b))
       .map(([path, content]) => ({
         path,
-        mode: 0o644,
+        mode: process.platform === 'win32' ? 0o666 : 0o644,
         base64: Buffer.from(content, 'utf8').toString('base64'),
       })),
   };
@@ -98,6 +97,12 @@ const fakeApplication: OperationDefinition<
       })),
     };
     const target = parseTarget(rawTarget);
+    const readTree = async (ref: string) =>
+      Object.fromEntries(
+        parseFileTree(await services.artifacts.readJson(ref)).files.map(
+          ({ path, mode, base64 }) => [path, { mode, content: base64 }],
+        ),
+      );
     return {
       async execute(input, context) {
         if (input.action === 'initialize') {
@@ -122,42 +127,23 @@ const fakeApplication: OperationDefinition<
             capabilities: [],
           };
         }
-        if (input.action === 'commit') {
+        if (input.action === 'commit' || input.action === 'validate-edit') {
           const parent = await context.readCandidate(input.parentCandidateRef);
-          const workspace = await services.workspaces.read(input.editRef);
-          const after = await scanTree(workspace.directory);
-          const parentSpace = await services.workspaces.create(
-            parent.artifactRef,
+          const artifactRef =
+            input.action === 'validate-edit'
+              ? input.artifactRef
+              : await services.artifacts.capture(
+                  (await services.workspaces.read(input.editRef)).directory,
+                );
+          const changes = checkTarget(
+            await readTree(parent.artifactRef),
+            await readTree(artifactRef),
+            target,
+            input.editConstraints ?? {},
           );
-          let changed: boolean;
-          try {
-            changed =
-              checkTarget(
-                await scanTree(parentSpace.directory),
-                after,
-                target,
-                input.editConstraints ?? {},
-              ).length > 0;
-          } finally {
-            await services.workspaces.release(parentSpace.ref);
-          }
-          if (!changed)
-            return {
-              action: 'commit',
-              status: 'no-change',
-              candidateRef: parent.ref,
-              diffRef: null,
-            };
-          const tree = fileTree(
-            Object.fromEntries(
-              Object.entries(after).map(([path, file]) => [
-                path,
-                Buffer.from(file.content, 'base64').toString('utf8'),
-              ]),
-            ),
-          );
-          const artifactRef = await services.artifacts.putJson(tree);
-          if (artifactRef === parent.artifactRef)
+          if (input.action === 'validate-edit')
+            return { action: 'validate-edit' };
+          if (!changes.length)
             return {
               action: 'commit',
               status: 'no-change',
@@ -457,7 +443,8 @@ function fakeAgentPlugin(
   modules: { id: string; path: string }[],
   reads: number,
   output?: JsonObject,
-): OperationDefinition<AgentInput, AgentOutput, JsonObject> {
+  edits?: Readonly<Record<string, string | null>>,
+): OperationDefinition<AgentInput, JsonObject, JsonObject> {
   return {
     id: 'test.gepa-agent',
     contract: agentContract,
@@ -476,18 +463,15 @@ function fakeAgentPlugin(
             JSON.parse(string(projectFiles['context/input.json'])),
           );
           if (metadata.evidenceIndex === 'context/evolution/index.json') {
-            if (!Object.hasOwn(projectFiles, 'candidate/manifest.json'))
-              return {
-                edits: [
-                  {
-                    path: 'lesson.md',
-                    content:
-                      'Inspect the training examples before proposing changes.',
-                  },
-                ],
-                reason: 'Record a training lesson',
-              };
-            return { edits: [], reason: 'No evolution edit for this window' };
+            assert.deepEqual(input.capture, ['candidate']);
+            if (!Object.hasOwn(projectFiles, 'candidate/manifest.json')) {
+              await writeFile(
+                join(input.cwd, 'candidate', 'lesson.md'),
+                'Inspect the training examples before proposing changes.',
+              );
+              return { text: 'Record a training lesson' };
+            }
+            return { text: 'No evolution edit for this window' };
           }
           const evidence = object(
             JSON.parse(string(projectFiles['context/measurements.json'])),
@@ -525,15 +509,18 @@ function fakeAgentPlugin(
             projectFiles,
             candidateFiles: files,
           });
-          return (
-            output ?? {
-              edits:
-                typeof proposals[moduleId] === 'string'
-                  ? [{ op: 'replace', path, content: proposals[moduleId] }]
-                  : [],
-              reason: 'controlled proposal',
+          const proposed = proposals[moduleId];
+          for (const [changedPath, content] of Object.entries(
+            edits ?? (typeof proposed === 'string' ? { [path]: proposed } : {}),
+          )) {
+            const destination = join(input.cwd, 'candidate', changedPath);
+            if (content === null) await rm(destination);
+            else {
+              await mkdir(dirname(destination), { recursive: true });
+              await writeFile(destination, content);
             }
-          );
+          }
+          return output ?? { text: 'controlled proposal' };
         },
         async dispose() {},
       };
@@ -555,6 +542,7 @@ export async function runGepa(options: {
   proposals: Record<string, string | null>;
   reads?: number;
   agentOutput?: JsonObject;
+  agentEdits?: Readonly<Record<string, string | null>>;
   baselineFiles?: Record<string, string>;
   editConstraints?: JsonObject;
   modules?: { id: string; path: string }[];
@@ -632,6 +620,7 @@ export async function runGepa(options: {
         modules,
         options.reads ?? 0,
         options.agentOutput,
+        options.agentEdits,
       ),
     );
   registry.registerOperation(paretoEvolutionProposerDefinition);

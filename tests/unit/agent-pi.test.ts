@@ -1,28 +1,35 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { EventEmitter, once } from 'node:events';
 import { getShellConfig } from '@earendil-works/pi-coding-agent';
 import { createServer, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
+import { object } from '../../src/shared/json.js';
+import type {
+  AgentInput,
+  AgentDeliveryOptions,
+  JsonObject,
+} from '../../src/contracts/index.js';
 import { resolveModelConfig } from '../../src/plugins/agent-pi/service.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import type { AgentPiConfig } from '../../src/plugins/agent-pi/schema.js';
-import { parse, stringify } from 'yaml';
-import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
-import { managerFixture } from '../helpers/manager-fixture.js';
 
+import { Manager } from '../../src/runtime/manager/index.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { validate } from '../../src/shared/schema.js';
-import { agentTaskMessage } from '../fixtures/agent-execution.js';
+import {
+  mockAgentEnvironment,
+  agentTaskMessage,
+  capturedFile,
+} from '../fixtures/agent-execution.js';
 
 interface Reply {
   contextTokens?: number;
   status?: number;
   content?: string;
+  finishReason?: string;
   read?: boolean;
   tool?: { name: string; arguments: string };
   delayMs?: number;
@@ -60,7 +67,12 @@ function respond(response: ServerResponse, reply: Reply): void {
         : { role: 'assistant', content: reply.content ?? '{"ok":true}' },
       null,
     ) +
-      chunk({}, reply.read || reply.tool ? 'tool_calls' : 'stop') +
+      chunk(
+        {},
+        reply.read || reply.tool
+          ? 'tool_calls'
+          : (reply.finishReason ?? 'stop'),
+      ) +
       (reply.contextTokens === undefined
         ? ''
         : `data: ${JSON.stringify({ id: 'fixture', object: 'chat.completion.chunk', created: 1, model: 'fixture', choices: [], usage: { prompt_tokens: reply.contextTokens, completion_tokens: 1, total_tokens: reply.contextTokens + 1 } })}\n\n`) +
@@ -70,7 +82,6 @@ function respond(response: ServerResponse, reply: Reply): void {
 
 async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   const requests: JsonObject[] = [];
-  const received = new EventEmitter();
   const controller = new AbortController();
   const timers = new Set<ReturnType<typeof setTimeout>>();
   const responseCloses: Promise<void>[] = [];
@@ -88,7 +99,6 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
         });
       }),
     );
-    received.emit('request');
     if (reply.stall) return;
     const timer = setTimeout(() => {
       timers.delete(timer);
@@ -110,33 +120,12 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   await writeFile(join(cwd, 'sample'), 'authorized evidence');
   const previous = process.env.RSI_PI_TEST_KEY;
   process.env.RSI_PI_TEST_KEY = 'fixture-private-key';
-  const unused = async (): Promise<never> => {
-    throw new Error('Unexpected service');
-  };
-  const services: RuntimeContext = new RuntimeContext().extend({
-    rootDirectory: directory,
-    dataDirectory: directory,
-    artifacts: {
-      putJson: unused,
-      readJson: unused,
-      capture: unused,
-      materialize: unused,
-    },
-    facts: { read: unused, write: unused, list: unused },
-    workspaces: { create: unused, read: unused, release: unused },
-    readCandidate: unused,
-    recordCandidate: unused,
-    recordMeasurement: unused,
-    readMeasurement: unused,
-    application: unused,
-    applicationMetadata: unused,
-    invokeAgent: unused,
-    readEvidence: unused,
-    invoke: unused,
-    withInstance: unused,
-    charge: unused,
-  });
   const registry = new Registry();
+  const manager = new Manager({
+    registry,
+    rootDirectory: directory,
+    directory: join(directory, 'data'),
+  });
   registry.registerOperation(piDefinition);
   const config = {
     model: 'fixture',
@@ -148,9 +137,9 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   const operation = await registry.createManagedOperation(
     piDefinition.id,
     config,
-    services,
+    manager.context,
   );
-  const context: RuntimeContext = new RuntimeContext().extend({
+  const context = manager.context.extend({
     experimentId: 'test',
     callId: 'test',
     bindingId: 'agent',
@@ -160,27 +149,37 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
     cleanup: new AbortController().signal,
   });
   let serial = 0;
-  const callContext = () =>
-    context
-      .extend(services)
-      .extend({ directory: join(directory, `call-${serial++}`) });
+  const invoke = async (
+    project: string,
+    message: string,
+    extra: Pick<AgentInput, 'tools' | 'capture'> = {},
+    agentDelivery?: AgentDeliveryOptions,
+  ) => {
+    const id = 'call-' + serial++;
+    const scope = context.extend({
+      directory: join(directory, id),
+      callId: id,
+      agentDelivery,
+    });
+    const ref = await scope.artifacts.capture(project);
+    const input = join(
+      directory,
+      id,
+      'agent-projects',
+      ref.slice('artifact:'.length),
+      'project',
+    );
+    await scope.artifacts.materialize(ref, input);
+    return object(
+      await operation.execute({ cwd: input, message, ...extra }, scope),
+    );
+  };
   return {
-    config,
-    received,
     requests,
     directory,
-    execute: (cwd: string, role?: string) =>
-      operation.execute(
-        {
-          cwd,
-          message: agentTaskMessage,
-          outputSchema: { type: 'object' },
-          ...(role === undefined ? {} : { role }),
-        },
-        callContext(),
-      ),
+    execute: (cwd: string) => invoke(cwd, agentTaskMessage),
     controller,
-    services,
+    services: context,
     disconnected: () => disconnected,
     async waitForResponseClose(requestIndex: number): Promise<void> {
       const closed = responseCloses[requestIndex];
@@ -205,23 +204,14 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
       }
     },
     definition: registry.get(piDefinition.id),
-    run: () =>
-      operation.execute(
-        {
-          cwd,
-          message: agentTaskMessage,
-          outputSchema: {
-            type: 'object',
-            properties: { ok: { const: true } },
-            required: ['ok'],
-            additionalProperties: false,
-          },
-        },
-        callContext(),
-      ),
+    runFreeForm: (message: string, capture?: string[]) =>
+      invoke(cwd, message, capture ? { capture } : {}),
+    run: (agentDelivery?: AgentDeliveryOptions, tools?: AgentInput['tools']) =>
+      invoke(cwd, agentTaskMessage, tools ? { tools } : {}, agentDelivery),
     async close() {
       controller.abort();
       await operation.dispose();
+      await manager.dispose();
       await registry.dispose();
       for (const timer of timers) clearTimeout(timer);
       server.closeAllConnections();
@@ -267,6 +257,75 @@ test('Agent uses SDK model fields and resolves environment references without pe
   );
 });
 
+test('Pi captures edits from the task workspace and preserves its final text', async () => {
+  const f = await modelFixture([
+    {
+      tool: {
+        name: 'write',
+        arguments: '{"path":"candidate/sample","content":"updated evidence"}',
+      },
+    },
+    { content: 'Updated the sample.\n' },
+    { content: '' },
+  ]);
+  try {
+    const workspace = join(f.directory, 'workspace');
+    await writeFile(
+      join(workspace, 'AGENTS.md'),
+      'Keep other workspace files as they are.',
+    );
+    const message = 'Update the sample and report what changed.';
+    await mkdir(join(workspace, 'candidate'));
+    const result = await f.runFreeForm(message, ['candidate']);
+    assert.equal(result.text, 'Updated the sample.\n');
+    assert.equal(
+      await capturedFile(f.services, result, 'sample'),
+      'updated evidence',
+    );
+    assert.equal(
+      await readFile(join(workspace, 'sample'), 'utf8'),
+      'authorized evidence',
+    );
+    assert.doesNotMatch(
+      JSON.stringify(f.requests[0]),
+      /as your final response, without a result envelope or prose/,
+    );
+    const records = await readAgentRecords(
+      join(f.directory, 'call-0'),
+      0,
+      100,
+      true,
+    );
+    assert.deepEqual(records.submitted?.event, {
+      type: 'task.submitted',
+      text: message,
+    });
+    assert.deepEqual(await f.runFreeForm('Finish without a summary.'), {
+      text: '',
+    });
+  } finally {
+    await f.close();
+  }
+});
+
+test('Pi rejects a truncated free-form reply', async (t) => {
+  const f = await modelFixture(
+    [
+      {
+        content: 'Truncated summary',
+        finishReason: 'length',
+        contextTokens: 10,
+      },
+    ],
+    { maxTokens: 1 },
+  );
+  t.after(() => f.close());
+  await assert.rejects(
+    f.runFreeForm('Stop within the output limit.'),
+    /Pi task did not complete.*length/,
+  );
+});
+
 test('Pi uses the workspace instructions, default tools, and on-demand skill contents', async () => {
   const fixture = await modelFixture([
     {
@@ -286,7 +345,7 @@ test('Pi uses the workspace instructions, default tools, and on-demand skill con
       join(skill, 'SKILL.md'),
       '---\nname: probe\ndescription: WORKSPACE_SKILL_DESCRIPTION\n---\nWORKSPACE_SKILL_BODY',
     );
-    assert.deepEqual(await fixture.execute(project), { ok: true });
+    assert.deepEqual(await fixture.execute(project), { text: '{"ok":true}' });
     const records = await readAgentRecords(
       join(fixture.directory, 'call-0'),
       0,
@@ -296,7 +355,6 @@ test('Pi uses the workspace instructions, default tools, and on-demand skill con
     assert.deepEqual(records.submitted?.event, {
       type: 'task.submitted',
       text: agentTaskMessage,
-      outputSchema: { type: 'object' },
     });
     assert.deepEqual(records.items.at(-1)?.event, {
       type: 'run.finished',
@@ -323,14 +381,6 @@ test('Pi uses the workspace instructions, default tools, and on-demand skill con
     assert.deepEqual(
       messages.find((message) => message.role === 'user')?.content,
       [{ type: 'text', text: agentTaskMessage }],
-    );
-    assert(
-      messages.some(
-        (message) =>
-          ['system', 'developer'].includes(message.role) &&
-          typeof message.content === 'string' &&
-          message.content.includes('{"type":"object"}'),
-      ),
     );
     const first = JSON.stringify(fixture.requests[0]);
     assert.match(first, /WORKSPACE_INSTRUCTIONS/);
@@ -370,23 +420,22 @@ test('Pi direct bash uses the project cwd and host account permissions when avai
       tool: {
         name: 'bash',
         arguments: JSON.stringify({
-          command: 'pwd; cat sample; cat ../sibling.txt',
+          command: 'pwd; cat sample; cat "$RSI_PI_TEST_SIBLING_FILE"',
         }),
       },
     },
     { content: '{"ok":true}' },
   ]);
   try {
-    await writeFile(
-      join(f.directory, 'sibling.txt'),
-      'DIRECT_HOST_READ_MARKER',
-    );
-    assert.deepEqual(await f.run(), { ok: true });
+    const sibling = join(f.directory, 'sibling.txt');
+    await writeFile(sibling, 'DIRECT_HOST_READ_MARKER');
+    mockAgentEnvironment(t, { RSI_PI_TEST_SIBLING_FILE: sibling });
+    assert.deepEqual(await f.run(), { text: '{"ok":true}' });
     const messages = f.requests[1]!.messages as JsonObject[];
     const result = JSON.stringify(
       messages.find((message) => message.role === 'tool'),
     );
-    assert.match(result, /workspace/);
+    assert.match(result, /agent-task-/);
     assert.match(result, /authorized evidence/);
     assert.match(result, /DIRECT_HOST_READ_MARKER/);
   } finally {
@@ -394,14 +443,14 @@ test('Pi direct bash uses the project cwd and host account permissions when avai
   }
 });
 
-test('Pi sends configured reasoning and output limits with final JSON', async () => {
+test('Pi applies the configured reasoning level and output token limit', async () => {
   const f = await modelFixture([{}], {
     contextWindow: 262144,
     maxTokens: 32768,
     thinkingLevel: 'low',
   });
   try {
-    assert.deepEqual(await f.run(), { ok: true });
+    assert.deepEqual(await f.run(), { text: '{"ok":true}' });
     assert.equal(f.requests[0]!.reasoning_effort, 'low');
     assert.equal(
       f.requests[0]!.max_completion_tokens ?? f.requests[0]!.max_tokens,
@@ -423,7 +472,7 @@ test('Pi preserves every configured reasoning level including xhigh', async () =
   ] as const) {
     const f = await modelFixture([{}], { thinkingLevel });
     try {
-      assert.deepEqual(await f.run(), { ok: true });
+      assert.deepEqual(await f.run(), { text: '{"ok":true}' });
       assert.equal(
         f.requests[0]!.reasoning_effort,
         thinkingLevel === 'off' ? undefined : thinkingLevel,
@@ -472,13 +521,13 @@ test('Pi rejects invalid settings at creation before resolving credentials or in
 });
 
 test('Pi retries transient failures once when configured for one retry', async () => {
-  for (const status of [429, 503]) {
+  for (const status of [408, 429, 503]) {
     const f = await modelFixture([{ status }, {}], {
       retries: 1,
       retryBaseDelayMs: 0,
     });
     try {
-      assert.deepEqual(await f.run(), { ok: true });
+      assert.deepEqual(await f.run(), { text: '{"ok":true}' });
       assert.equal(f.requests.length, 2);
     } finally {
       await f.close();
@@ -543,7 +592,7 @@ test('Pi applies timeout independently to tool continuation requests', async () 
     { timeoutMs: 1000 },
   );
   try {
-    assert.deepEqual(await f.run(), { ok: true });
+    assert.deepEqual(await f.run(), { text: '{"ok":true}' });
     assert.equal(f.requests.length, 2);
     assert.match(JSON.stringify(f.requests[1]), /authorized evidence/);
   } finally {
@@ -558,7 +607,7 @@ test('Pi retry backoff does not consume the next request timeout', async () => {
     timeoutMs: 200,
   });
   try {
-    assert.deepEqual(await f.run(), { ok: true });
+    assert.deepEqual(await f.run(), { text: '{"ok":true}' });
     assert.equal(f.requests.length, 2);
   } finally {
     await f.close();
@@ -576,7 +625,7 @@ test('Pi timeout closes a stalled request without retry and permits a fresh exec
     assert.equal(f.requests.length, 1);
     await f.waitForResponseClose(0);
     assert.equal(f.disconnected(), 1);
-    assert.deepEqual(await f.run(), { ok: true });
+    assert.deepEqual(await f.run(), { text: '{"ok":true}' });
     assert.equal(f.requests.length, 2);
   } finally {
     await f.close();
@@ -592,7 +641,7 @@ test('Pi validates per-request timeouts before making a request and accepts the 
         /timeoutMs/,
       );
     assert.equal(f.requests.length, 0);
-    assert.deepEqual(await f.run(), { ok: true });
+    assert.deepEqual(await f.run(), { text: '{"ok":true}' });
   } finally {
     await f.close();
   }
@@ -632,17 +681,17 @@ test('Pi cancellation during retry backoff prevents further attempts', async () 
   }
 });
 
-test('Pi rejects invalid final JSON without an RSI correction call', async () => {
+test('Pi returns prose without a format correction call', async () => {
   const f = await modelFixture([{ content: 'invalid JSON' }, {}]);
   try {
-    await assert.rejects(f.run(), /JSON/);
+    assert.deepEqual(await f.run(), { text: 'invalid JSON' });
     assert.equal(f.requests.length, 1);
   } finally {
     await f.close();
   }
 });
 
-test('Pi compacts a completed conversation without an RSI correction call', async () => {
+test('Pi compacts a completed conversation and preserves its final reply', async () => {
   const result = { ok: true, findings: 'x'.repeat(90000) };
   const f = await modelFixture([
     { read: true },
@@ -650,7 +699,9 @@ test('Pi compacts a completed conversation without an RSI correction call', asyn
     { content: 'Compacted task: return the requested JSON.' },
   ]);
   try {
-    assert.deepEqual(await f.execute(join(f.directory, 'workspace')), result);
+    assert.deepEqual(await f.execute(join(f.directory, 'workspace')), {
+      text: JSON.stringify(result),
+    });
     assert.equal(f.requests.length, 3);
     assert.match(
       JSON.stringify(f.requests[2]),
@@ -674,7 +725,9 @@ test('Pi retains recent conversation within the configured compaction token targ
     config,
   );
   try {
-    assert.deepEqual(await f.execute(join(f.directory, 'workspace')), result);
+    assert.deepEqual(await f.execute(join(f.directory, 'workspace')), {
+      text: JSON.stringify(result),
+    });
     assert.equal(f.requests.length, 2);
   } finally {
     await f.close();
@@ -711,41 +764,6 @@ test('Pi cancellation interrupts a native child model request', async () => {
   }
 });
 
-test('Pi returns an unavailable specialist result to the parent after three format corrections', async () => {
-  const f = await modelFixture([
-    {
-      tool: {
-        name: 'subagent',
-        arguments: '{"agent":"scout","task":"Inspect"}',
-      },
-    },
-    { content: 'free text' },
-    { content: '{"findings":7}' },
-    { content: 'free text' },
-    { content: '{"findings":7}' },
-    { content: '{"ok":true}' },
-  ]);
-  try {
-    await mkdir(join(f.directory, 'workspace/roles'));
-    await writeFile(
-      join(f.directory, 'workspace/roles/scout.md'),
-      'Inspect evidence.',
-    );
-    assert.deepEqual(await f.run(), { ok: true });
-    assert.equal(f.requests.length, 6);
-    assert.match(
-      JSON.stringify(f.requests[4]?.messages),
-      /Format retry 3 of 3/,
-    );
-    assert.match(
-      JSON.stringify(f.requests[5]?.messages),
-      /No usable specialist findings/,
-    );
-  } finally {
-    await f.close();
-  }
-});
-
 test('Pi records delegation and final responses for both runs', async () => {
   const f = await modelFixture([
     {
@@ -754,7 +772,7 @@ test('Pi records delegation and final responses for both runs', async () => {
         arguments: '{"agent":"scout","task":"Inspect"}',
       },
     },
-    { content: '{"findings":"Observed"}' },
+    { content: 'Observed' },
     { content: '{"ok":true}' },
   ]);
   try {
@@ -763,7 +781,7 @@ test('Pi records delegation and final responses for both runs', async () => {
       join(f.directory, 'workspace/roles/scout.md'),
       'Inspect evidence.',
     );
-    assert.deepEqual(await f.run(), { ok: true });
+    assert.deepEqual(await f.run(), { text: '{"ok":true}' });
     const directory = join(f.directory, 'call-0');
     const records = await readAgentRecords(directory, 0, 100, true);
     const delegation = records.items.find(
@@ -785,6 +803,41 @@ test('Pi records delegation and final responses for both runs', async () => {
       child.finalResponses.map(({ runId }) => runId),
       [delegation.childRunId, 'main'],
     );
+  } finally {
+    await f.close();
+  }
+});
+
+test('Pi returns a delegated specialist’s free text to its parent and preserves the role prompt', async () => {
+  const f = await modelFixture([
+    {
+      tool: {
+        name: 'subagent',
+        arguments: '{"agent":"scout","task":"Inspect"}',
+      },
+    },
+    { content: 'Observed' },
+    { content: 'Finished the review.' },
+  ]);
+  try {
+    const cwd = join(f.directory, 'workspace');
+    await writeFile(
+      join(cwd, 'AGENTS.md'),
+      'Read only the supplied evidence. Explain the main task result in prose.',
+    );
+    await mkdir(join(cwd, 'roles'));
+    await writeFile(join(cwd, 'roles/scout.md'), 'Inspect relevant evidence.');
+
+    assert.deepEqual(await f.runFreeForm('Review the candidate.'), {
+      text: 'Finished the review.',
+    });
+    const mainPrompt = JSON.stringify(f.requests[0]?.messages);
+    const childPrompt = JSON.stringify(f.requests[1]?.messages);
+    assert.doesNotMatch(mainPrompt, /Return only a JSON object/);
+    assert.doesNotMatch(childPrompt, /Return only a JSON object/);
+    assert.match(childPrompt, /Read only the supplied evidence/);
+    assert.match(childPrompt, /Inspect relevant evidence/);
+    assert.match(JSON.stringify(f.requests[2]?.messages), /Observed/);
   } finally {
     await f.close();
   }
@@ -815,72 +868,45 @@ test('Pi cancellation interrupts a pending compaction request', async () => {
   }
 });
 
-test(
-  'managed Pi corrections share the original execution deadline with admission',
-  { timeout: 30000 },
-  async (t) => {
-    const model = await modelFixture(
-      [{ content: 'invalid JSON' }, { stall: true }],
-      { executionTimeoutMs: 100, timeoutMs: 5000 },
-    );
-    t.after(model.close);
-    const admissionSignals: AbortSignal[] = [];
-    const fixture = await managerFixture(
-      async (ctx) => {
-        const cwd = await prepareAgentProject(ctx, 'Answer', {}, [], []);
-        return ctx.invoke('agent', {
-          cwd,
-          message: 'Answer',
-          outputSchema: { type: 'object' },
-        });
+test('Pi registers task tools and resumes the original SDK session for a delivery supplement', async (t) => {
+  const model = await modelFixture([
+    { content: 'Need to finish this submission.' },
+    { tool: { name: 'submit_choice', arguments: '{"choice":"invalid"}' } },
+    { tool: { name: 'submit_choice', arguments: '{"choice":"A"}' } },
+    { content: 'Submitted choice A.' },
+  ]);
+  t.after(model.close);
+  const tool = {
+    name: 'submit_choice',
+    description: 'Record the choice.',
+    inputSchema: {
+      type: 'object',
+      properties: { choice: { type: 'string' } },
+      required: ['choice'],
+    },
+  };
+  const result = await model.run(
+    {
+      validateTool(_name, input) {
+        if (input.choice !== 'A') throw new Error('Unknown choice');
       },
-      {
-        plugins: [piDefinition],
-        bindings: { agent: { plugin: piDefinition.id, config: model.config } },
-        driverEvents(events) {
-          events.on('rsi/before-agent-invoke', (_event, next, ctx) => {
-            admissionSignals.push(ctx.signal);
-            if (admissionSignals.length === 1) t.mock.timers.tick(15);
-            return next();
-          });
-        },
-      },
-    );
-    t.after(fixture.dispose);
-    const recipePath = join(fixture.manager.rootDirectory, 'recipe.yaml');
-    const recipe = parse(await readFile(recipePath, 'utf8'));
-    delete recipe.budget.elapsedWallMs;
-    await writeFile(recipePath, stringify(recipe));
-    t.mock.timers.enable({ apis: ['setTimeout'] });
-    const first = once(model.received, 'request');
-    const result = assert.rejects(fixture.run(), /Agent execution timed out/);
-    await first;
-    const correction = once(model.received, 'request');
-    t.mock.timers.tick(60);
-    await correction;
-    t.mock.timers.tick(24);
-    assert.equal(admissionSignals[1]?.aborted, false);
-    t.mock.timers.tick(1);
-    try {
-      assert.deepEqual(
-        admissionSignals.map((signal) => signal.aborted),
-        [true, true],
-      );
-      await result;
-      await model.waitForResponseClose(1);
-    } finally {
-      // Release any renewed timer when testing a regression.
-      t.mock.timers.tick(100);
-      await result;
-    }
-    assert.equal(model.requests.length, 2);
-    const calls = (await fixture.manager.facts.list('calls')).filter(
-      (call) => call.bindingId === 'agent',
-    );
-    assert.equal(calls.length, 2);
-    assert.ok(calls.every((call) => call.status === 'failed'));
-  },
-);
+      missingDelivery: (accepted) =>
+        accepted.length ? undefined : 'Submit a choice.',
+    },
+    [tool],
+  );
+  assert.deepEqual(result, {
+    text: 'Submitted choice A.',
+    toolCalls: [{ name: 'submit_choice', input: { choice: 'A' } }],
+  });
+  assert.equal(model.requests.length, 4);
+  assert.match(
+    JSON.stringify(model.requests[1]?.messages),
+    /Need to finish this submission/,
+  );
+  assert.match(JSON.stringify(model.requests[2]?.messages), /Unknown choice/);
+  assert.match(JSON.stringify(model.requests[3]?.messages), /accepted/);
+});
 
 test('Pi retains config.executionTimeoutMs separately from the model request timeout', async () => {
   const f = await modelFixture([{ stall: true }], {
@@ -890,6 +916,54 @@ test('Pi retains config.executionTimeoutMs separately from the model request tim
   try {
     await assert.rejects(f.run(), /execution timed out/);
     assert.equal(f.controller.signal.aborted, false);
+  } finally {
+    await f.close();
+  }
+});
+
+test('Pi preserves the resumed text-only answer after compacting the session history', async (t) => {
+  const final = 'Complete. ' + 'x'.repeat(90_000);
+  const model = await modelFixture([
+    ...Array<Reply>(5).fill({ read: true }),
+    { content: 'The first observation was indigo.' },
+    { content: final, contextTokens: 260000 },
+    { content: 'Internal compaction summary.' },
+  ]);
+  t.after(model.close);
+  const result = await model.run({
+    missingDelivery: (_calls, text) =>
+      text === 'The first observation was indigo.'
+        ? 'Provide the final sentence.'
+        : undefined,
+  });
+  assert.equal(result.text, final);
+  assert.match(
+    JSON.stringify(model.requests.at(-1)),
+    /context summarization assistant/,
+  );
+  assert.match(
+    JSON.stringify(model.requests.at(-2)?.messages),
+    /The first observation was indigo/,
+  );
+});
+
+test('Pi preserves the final answer when compaction reports a permanent HTTP error', async () => {
+  const final = 'x'.repeat(90000);
+  const f = await modelFixture(
+    [
+      { read: true },
+      { content: final, contextTokens: 260000 },
+      { status: 401, content: 'Rate limit reached' },
+    ],
+    { retries: 1, retryBaseDelayMs: 0 },
+  );
+  try {
+    assert.equal((await f.run()).text, final);
+    assert.equal(f.requests.length, 3);
+    assert.match(
+      JSON.stringify(f.requests[2]),
+      /context summarization assistant/,
+    );
   } finally {
     await f.close();
   }

@@ -78,7 +78,7 @@ The table lists common rule fields used when writing `configSchema`:
 | `oneOf`                              | Define structures where exactly one must match.                                  | An array of Schemas, often used to distinguish inputs and outputs by `action`.     |
 | `x-rsi-path`                         | Mark a configuration field as a file or directory path.                          | Set `'x-rsi-path': 'file'` or `'directory'` on a string field.                     |
 | `x-rsi-binding`                      | Declare the contract required by a binding reference.                            | Set `'x-rsi-binding': 'contract.agent'` on a field that names an Agent binding.    |
-| `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
+| `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). The deadline covers all delivery rounds and tool checks. | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
 
 Runtime merges Policy and Recipe configuration, fills defaults, validates it, and passes the result to `create`.
 
@@ -335,11 +335,14 @@ const cwd = await prepareAgentProject(
 const result = await context.invokeAgent('agent', {
   cwd,
   message: 'Inspect the target',
-  outputSchema: { type: 'object' },
 });
 ```
 
-The Manager applies format recovery to `invokeAgent`, `invoke` on an Agent binding, and direct Policy invocations. For a role that can proceed with no findings, pass `{ fallbackOutput: { findings: [] } }` as the third argument to `invokeAgent` and declare that shape in the requested schema. You can also declare an object in `outputSchema.default`. Both the original schema and the schema admitted for the final attempt can supply missing defaults. Both must accept the resulting fallback. If no fallback fits, the caller receives `AgentOutputRetriesExhaustedError` and can retain an existing result. An enclosing business operation can supply its own contract output default.
+Read the final reply from `result.text`. For file edits, list the authorized directories in `capture`. The manifest at `result.snapshotRef` contains one item per directory, in order. An accepted item has an `artifactRef` and a `reason` (possibly empty). A rejected item has an `error`. `requestFileEdit` prepares candidate copies and reads this manifest.
+
+Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application’s `validate-edit` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate-edit' }`. For Memory or Reflection, use `validateResourceEdit(artifactRef)`.
+
+Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
 
 ### Calls and resource cleanup
 

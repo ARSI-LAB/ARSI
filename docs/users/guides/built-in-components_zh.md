@@ -71,7 +71,7 @@ Application 根据初始内容创建候选版本，检查并提交修改，并�
 
 实录算子任务的输入支持 `float16`、`bfloat16`、`float32`、`int32` 和 `int64`。每个输入按录制时的 dtype 声明，输出契约支持 `float16`、`bfloat16` 和 `float32`。
 
-`policy.operator-search` 按配置的格式选择静态诊断、候选生成、修复、指标诊断、指标引导生成和总结六个阶段的提示词。内置默认值取自 ngo-agent 的 `a50b211` 版本。Ascend C 使用其 RSI harness 模板；Triton-Ascend 使用其原生优化器的静态诊断、优化、修复、NPU 性能分析和复盘指导。两套提示词都通过 RSI 的源码快照读取上下文，按 RSI 的 JSON 格式返回结果。若要使用自己的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`，两个字段可分别覆盖各自的默认值。Runtime 会锁定本次实验选用的文件。参见 [Triton-Ascend 示例](../../../examples/artifacts/kernel/transpose-copy/README.zh-CN.md)。
+`policy.operator-search` 按配置的格式选择静态诊断、候选生成、修复、指标诊断、指标引导生成和总结六个阶段的提示词。内置默认值取自 ngo-agent 的 `a50b211` 版本。Ascend C 使用其 RSI harness 模板；Triton-Ascend 使用其原生优化器的静态诊断、优化、修复、NPU 性能分析和复盘指导。两套提示词都读取 RSI 的源码快照。Agent 通过 `submit_diagnosis` 提交诊断，直接编辑候选文件，在最终回复中给出总结，并可调用 `register_insight` 登记经验。若要使用自己的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`，两个字段可分别覆盖各自的默认值。Runtime 会锁定本次实验选用的文件。参见 [Triton-Ascend 示例](../../../examples/artifacts/kernel/transpose-copy/README.zh-CN.md)。
 
 ### 修改范围（Target）
 

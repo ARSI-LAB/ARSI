@@ -3,7 +3,7 @@ Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 Copyright (c) Meta Platforms, Inc. and affiliates.
 SPDX-License-Identifier: Apache-2.0
 Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, triton_kernel_agent/templates/kernel_ascend_optimization.j2.
-RSI supplies the workspace, experiment budget and response schema.
+RSI supplies the workspace, experiment budget and delivery instructions.
 -->
 
 # Optimize a measured Triton-Ascend kernel
@@ -168,7 +168,7 @@ Use the current best source, the measured bottleneck, retrieved examples, previo
 Before outputting code, verify privately:
 
 1. `kernel_function` exists and has the same public signature.
-2. Each edited Python file is syntactically valid. The JSON response contains complete file contents.
+2. Each edited Python file under `candidate/` is syntactically valid.
 3. All Triton kernels use `@triton.jit`; no `@tl.jit`, no `tl.tanh`, no CUDA APIs.
 4. Wrapper code uses no `tl.*` calls and adds no new `.ndim`/`.shape` runtime assertions.
 5. Every launch kwarg is either a kernel constexpr/runtime argument or a recognized compiler option.

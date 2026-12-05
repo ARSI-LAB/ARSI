@@ -4,7 +4,7 @@ Copyright (c) 2026 NVIDIA CORPORATION & AFFILIATES. All rights reserved.
 Copyright (c) Meta Platforms, Inc. and affiliates.
 SPDX-License-Identifier: Apache-2.0
 Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, triton_kernel_agent/templates/static_reflexion_prompt.j2 and reflexion_ascend_prompt.j2.
-RSI supplies the workspace, experiment budget and response schema.
+RSI supplies the workspace, experiment budget and delivery instructions.
 -->
 
 # Summarize the Triton-Ascend attempt

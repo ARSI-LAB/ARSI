@@ -3,7 +3,7 @@ Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 Copyright (c) Meta Platforms, Inc. and affiliates.
 SPDX-License-Identifier: Apache-2.0
 Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, triton_kernel_agent/opt_worker_component/prescribing/npu_bottleneck_analyzer.py.
-RSI supplies the workspace, experiment budget and response schema.
+RSI supplies the workspace, experiment budget and delivery instructions.
 -->
 
 # Diagnose one Triton-Ascend msprof bottleneck

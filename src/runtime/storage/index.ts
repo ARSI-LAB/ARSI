@@ -22,7 +22,7 @@ import type {
   FileTreeFile,
 } from '../../contracts/index.js';
 import { parseFileTree } from '../../contracts/index.js';
-import { isFileTreePath } from '../../contracts/models/file-tree.js';
+import { validateFileTreePath } from '../../contracts/models/file-tree.js';
 import { canonical, digest, object, string, json } from '../../shared/json.js';
 import {
   fileTreeIndex,
@@ -188,11 +188,13 @@ export class FileArtifacts implements ArtifactStore {
   }
   async capture(directory: string): Promise<string> {
     const files = await this.captureFiles(directory);
-    const invalid = files.find((file) => !isFileTreePath(file.path));
-    if (invalid)
-      throw new ArtifactEntryError(
-        `Invalid artifact file path: ${invalid.path}`,
-      );
+    const seen = new Set<string>();
+    try {
+      for (const { path } of files) validateFileTreePath(path, seen);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      throw new ArtifactEntryError(error.message, { cause: error });
+    }
     return this.putJson({ kind: 'file-tree', files });
   }
   async captureIndexed(

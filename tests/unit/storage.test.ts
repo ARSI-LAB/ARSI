@@ -16,6 +16,7 @@ import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  ArtifactEntryError,
   FileArtifacts,
   FileFacts,
   FileWorkspaces,
@@ -43,6 +44,32 @@ test('immutable artifacts round-trip and reject symlinks', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+test(
+  'capture rejects distinct Linux filenames decoded to the same path',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'rsi-capture-'));
+    const input = join(root, 'input');
+    const invalidName = Buffer.concat([
+      Buffer.from(input + '/'),
+      Buffer.from([0xff]),
+    ]);
+    t.after(async () => {
+      await rm(invalidName, { force: true });
+      await rm(root, { recursive: true, force: true });
+    });
+    await mkdir(input);
+    await writeFile(invalidName, 'one');
+    await writeFile(join(input, '\uFFFD'), 'two');
+    const store = new FileArtifacts(join(root, 'store'));
+    await assert.rejects(
+      store.capture(input),
+      (error) =>
+        error instanceof ArtifactEntryError &&
+        /Duplicate artifact file path/.test(error.message),
+    );
+  },
+);
 test('facts write only their records and reject unsafe identifiers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-facts-'));
   try {

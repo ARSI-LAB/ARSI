@@ -1,7 +1,8 @@
 import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
+import { prepareFixtureProfiler } from '../fixtures/operator-sdk/setup.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { chmod, copyFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { type TestContext } from 'node:test';
@@ -81,19 +82,13 @@ async function setup(
     ...options.budget,
   };
   if (options.diagnoseMetrics) {
-    const profiler = join(fixture.root, 'msprof.mjs');
-    await copyFile(
-      new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
-      profiler,
-    );
-    await chmod(profiler, 0o755);
     const benchmark = object(
       object(object(bindings.evaluator).config).benchmark,
     );
     object(benchmark.config).profiling = {
       enabled: false,
       cacheEnabled: false,
-      msprofBin: profiler,
+      msprofBin: await prepareFixtureProfiler(fixture.root),
       maxAttempts: 1,
       attemptTimeoutSeconds: 10,
     };

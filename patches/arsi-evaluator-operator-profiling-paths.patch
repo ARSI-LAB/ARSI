@@ -1,0 +1,29 @@
+--- a/dist/plugins/benchmarks/operator/kernel/runtime/profile.js
++++ b/dist/plugins/benchmarks/operator/kernel/runtime/profile.js
+@@ -129,7 +129,7 @@
+             if (entry.isDirectory())
+                 await walk(path);
+             else
+-                out.push(resolve(path).replace(`${resolve(root)}/`, ""));
++                out.push(relative(root, path).split(sep).join("/"));
+         }
+     };
+     await walk(directory);
+--- a/dist/package-provenance.json
++++ b/dist/package-provenance.json
+@@ -432,7 +432,7 @@
+     "plugins/benchmarks/operator/kernel/runtime/msprof_replay.py": "sha256:1f6506cce1d2abd4d0da2f03c8ac1779e3a48c129671f157394efc08368985dc",
+     "plugins/benchmarks/operator/kernel/runtime/npu.js": "sha256:cc4b453eae061eaae69dc55317a8fea8bb83848213528668093415374ff4113a",
+     "plugins/benchmarks/operator/kernel/runtime/precision.py": "sha256:c6a65f0971d7fda503747aa7b7662d52c777cbcbcca0faf9a88de6116ccd9d5c",
+-    "plugins/benchmarks/operator/kernel/runtime/profile.js": "sha256:a9f912b706ad4a0e2b1adc82bff838739852a0ecb87f1f44c1d7e659d9ae3f94",
++    "plugins/benchmarks/operator/kernel/runtime/profile.js": "sha256:a7514544a1f9ae3398382874234aae65a4f3847696a648087a27a96caaf1c005",
+     "plugins/benchmarks/operator/kernel/runtime/request.js": "sha256:4bf84c83718b300abdaf091fcb6ea68fe10ff8b235f1fe616d2784c2e8590a46",
+     "plugins/benchmarks/operator/kernel/runtime/seeds.js": "sha256:fd7d13cb0d77f5855e64cb380873e896098ce7e0075197ffc758ee0647455ca6",
+     "plugins/benchmarks/operator/kernel/runtime/strict.py": "sha256:e8b4536a5b1c89be85b74078fced82e8f8f2bdb9b874ea9ead82ce1aa7be9c3e",
+@@ -719,5 +719,5 @@
+     "runtimes/zcode/runtime.js": "sha256:3190c968a8a3c9798608c528a797f4ee6ab6fae2600cb98d1bec1d1ae08f2c02",
+     "source-provenance.json": "sha256:6d64f4ff8caa535c1451913a946b90346002cde448e124277f5da123ce7094d5"
+   },
+-  "digest": "sha256:6672770939c80103779015a278699068d32651ec0d357553faa41b91ac1a086e"
++  "digest": "sha256:3ef595c4a26512243beaf7895f5dd4e9d0caf49e4e02844ca5afa106922363f0"
+ }

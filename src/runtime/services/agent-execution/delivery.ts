@@ -1,3 +1,7 @@
+import {
+  parseEditSnapshotItems,
+  type EditSnapshotItem,
+} from '../../../contracts/models/agent-edit-snapshot.js';
 import { basename, dirname, join } from 'node:path';
 import type {
   JsonObject,
@@ -26,12 +30,10 @@ import { agentDeliveryKey, sealedAgentReplay } from './delivery-key.js';
 import {
   captureAgentDirectory,
   captureEditItems,
-  parseEditSnapshotItems,
   prepareAgentDeliveryDirectory,
   prepareEditAttempt,
-  readEditSnapshot,
+  verifyEditSnapshot,
   restoreAcceptedEdits,
-  type EditSnapshotItem,
 } from './edit-snapshot.js';
 
 const maxSupplements = 3;
@@ -189,7 +191,7 @@ export async function deliverAgentTask(
       const snapshotRef = await context.artifacts.putJson(
         object(saved.snapshot, 'Sealed Agent edit snapshot'),
       );
-      await readEditSnapshot(context, snapshotRef);
+      await verifyEditSnapshot(context, snapshotRef);
       result.snapshotRef = snapshotRef;
     }
     signal.throwIfAborted();

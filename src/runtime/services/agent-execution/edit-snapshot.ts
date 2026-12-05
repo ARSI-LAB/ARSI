@@ -11,40 +11,18 @@ import {
 import { basename, dirname, join } from 'node:path';
 import {
   parseFileTree,
-  type JsonObject,
   type RuntimeContext,
 } from '../../../contracts/index.js';
-import { digest, object, string } from '../../../shared/json.js';
+import {
+  parseEditSnapshotItems,
+  type EditSnapshotItem,
+} from '../../../contracts/models/agent-edit-snapshot.js';
+import { digest, object } from '../../../shared/json.js';
 import {
   ArtifactEntryError,
   artifactSourceError,
   removePrivateTree,
 } from '../../storage/index.js';
-
-export type EditSnapshotItem =
-  | { artifactRef: string; reason: string; note?: string; noteError?: string }
-  | { error: string };
-
-export function parseEditSnapshotItems(value: unknown): EditSnapshotItem[] {
-  if (!Array.isArray(value))
-    throw new Error('Expected Agent edit snapshot items');
-  return value.map((entry) => {
-    const item = object(entry);
-    if (typeof item.error === 'string') return { error: item.error };
-    if (typeof item.reason !== 'string')
-      throw new Error('Expected Agent edit rationale');
-    if (item.note !== undefined && typeof item.note !== 'string')
-      throw new Error('Expected Agent edit note');
-    return {
-      artifactRef: string(item.artifactRef),
-      reason: item.reason,
-      ...(item.note === undefined ? {} : { note: item.note }),
-      ...(item.noteError === undefined
-        ? {}
-        : { noteError: string(item.noteError) }),
-    };
-  });
-}
 
 function isMissing(error: unknown, includeInvalidParent = false): boolean {
   return (
@@ -55,23 +33,21 @@ function isMissing(error: unknown, includeInvalidParent = false): boolean {
   );
 }
 
-export async function readEditSnapshot(
+export async function verifyEditSnapshot(
   context: RuntimeContext,
   ref: string,
-): Promise<JsonObject> {
+): Promise<void> {
   const manifest = object(await context.artifacts.readJson(ref));
   if (
     manifest.kind !== 'agent-edit-snapshot' ||
     manifest.experimentId !== context.experimentId ||
     manifest.callId !== context.callId ||
-    typeof manifest.text !== 'string' ||
-    !Array.isArray(manifest.items)
+    typeof manifest.text !== 'string'
   )
     throw new Error(`Invalid Agent edit snapshot ${ref}`);
   for (const item of parseEditSnapshotItems(manifest.items))
     if ('artifactRef' in item)
       parseFileTree(await context.artifacts.readJson(item.artifactRef));
-  return { text: manifest.text, snapshotRef: ref };
 }
 
 export async function prepareAgentDeliveryDirectory(

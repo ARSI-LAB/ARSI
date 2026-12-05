@@ -338,11 +338,11 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-The Agent’s final reply is available in `result.text`. For file delivery, declare the authorized relative directories in `capture`. After success, read the immutable manifest at `result.snapshotRef`. Its items follow the declared directory order. Use `requestFileEdit` to prepare candidate copies and read their snapshots.
+The Agent’s final reply is available in `result.text`. For file delivery, declare the authorized relative directories in `capture`. After success, read the immutable manifest at `result.snapshotRef`. Its items follow the declared directory order. Each accepted item has an `artifactRef` and a string `reason`, which may be empty. A rejected item has an `error`. Use `requestFileEdit` to prepare candidate copies and read their snapshots.
 
 For file delivery, pass `validateFile(path, artifactRef, signal)` in the same options. Check the captured directory without publishing changes. Throw `OperationRejectedError` with the path and reason when the Agent can correct the files. Propagate cancellation and infrastructure errors. An Application used for candidate edits must implement `validate-edit` with `parentCandidateRef`, `artifactRef`, and optional `editConstraints`. Apply the same checks as `commit`, then return `{ action: 'validate-edit' }`. Only `commit` publishes a candidate and diff. For a custom Memory or Reflection editor, call the evolution context’s `validateResourceEdit(artifactRef)` in the file validator to apply the Runtime’s resource checks during delivery.
 
-For example, `maxCandidates: 2` makes `requestFileEdit` copy the parent’s file tree into both `candidates/01` and `candidates/02`. If the second directory still fails validation after the supplements, the first directory’s accepted snapshot remains available at index 0. An unchanged copy has the parent’s artifact reference.
+For example, `maxCandidates: 2` makes `requestFileEdit` copy the parent’s file tree into both `candidates/01` and `candidates/02`. If the second directory still fails validation after the supplements, the first directory’s accepted snapshot remains available at index 0. When a captured copy has the parent’s artifact reference, the built-in candidate proposers skip both Application validation and commit for that copy.
 
 ```ts
 import { requestFileEdit, type RuntimeContext } from 'arsi';

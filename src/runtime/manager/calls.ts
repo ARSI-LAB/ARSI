@@ -41,7 +41,7 @@ import {
   agentDeliveryKey,
   sealedAgentReplay,
 } from '../services/agent-execution/delivery-key.js';
-import { readEditSnapshot } from '../services/agent-execution/edit-snapshot.js';
+import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
@@ -356,7 +356,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       if (sameRequest && prior?.status === 'succeeded') {
         const output = checkedOutput(prior.output);
         if (agentInput?.capture)
-          await readEditSnapshot(ctx, string(object(output).snapshotRef));
+          await verifyEditSnapshot(ctx, string(object(output).snapshotRef));
         reportReuse?.(prior);
         return output;
       }

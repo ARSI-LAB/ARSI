@@ -338,11 +338,11 @@ const result = await context.invokeAgent('agent', {
 });
 ```
 
-Agent 的最终回复在 `result.text` 中。需要文件时，用 `capture` 指定本次任务中获准交付的相对目录。调用成功后，通过 `result.snapshotRef` 读取不可变清单，各条目与指定的目录顺序一致。使用 `requestFileEdit` 可为候选准备工作副本并读取快照。
+Agent 的最终回复在 `result.text` 中。需要文件时，用 `capture` 指定本次任务中获准交付的相对目录。调用成功后，通过 `result.snapshotRef` 读取不可变清单，各条目与指定的目录顺序一致。通过校验的条目包含 `artifactRef` 和字符串 `reason`，理由可为空串。被拒绝的条目包含 `error`。使用 `requestFileEdit` 可为候选准备工作副本并读取快照。
 
 交付文件时，可在同一个选项对象中提供 `validateFile(path, artifactRef, signal)`，对已捕获的目录做只读校验。对于 Agent 能修正的文件错误，抛出含路径和原因的 `OperationRejectedError`；取消和基础设施错误应直接向上传递。参与候选编辑的 Application 需要实现 `validate-edit`，接收 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`，执行与 `commit` 相同的校验，并返回 `{ action: 'validate-edit' }`。候选和差异由 `commit` 发布。自定义 Memory 或 Reflection 编辑器可在文件校验回调中调用演化上下文的 `validateResourceEdit(artifactRef)`，让 Runtime 在交付时检查资源。
 
-例如，`maxCandidates: 2` 会让 `requestFileEdit` 将父候选的文件树分别复制到 `candidates/01` 和 `candidates/02`。如果补交结束后第二个目录仍未通过校验，第一个目录已通过校验的快照仍可从索引 0 读取。未修改的副本与父候选具有相同的产物引用。
+例如，`maxCandidates: 2` 会让 `requestFileEdit` 将父候选的文件树分别复制到 `candidates/01` 和 `candidates/02`。如果补交结束后第二个目录仍未通过校验，第一个目录已通过校验的快照仍可从索引 0 读取。捕获的副本与父候选具有相同的产物引用时，内置候选提议器会跳过该副本的 Application 校验和提交。
 
 ```ts
 import { requestFileEdit, type RuntimeContext } from 'arsi';

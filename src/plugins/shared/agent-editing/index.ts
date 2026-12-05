@@ -10,6 +10,10 @@ import {
   OperationRejectedError,
   parseFileTree,
 } from '../../../contracts/index.js';
+import {
+  parseEditSnapshotItems,
+  type EditSnapshotItem,
+} from '../../../contracts/models/agent-edit-snapshot.js';
 import { canonical, object, string, strings } from '../../../shared/json.js';
 import { prepareAgentProject, type AgentRole } from './project.js';
 import type { AgentEditingConfig } from './schema.js';
@@ -62,10 +66,6 @@ function projectJson(value: JsonValue): string {
   return JSON.stringify(JSON.parse(canonical(value)), null, 2);
 }
 
-export type EditSnapshotItem =
-  | { artifactRef: string; reason: string }
-  | { error: string };
-
 export interface EditingSnapshot {
   ref: string;
   text: string;
@@ -78,20 +78,12 @@ export async function readFileEdit(
 ): Promise<EditingSnapshot> {
   const ref = string(result.snapshotRef, 'Agent edit snapshot reference');
   const snapshot = object(await context.artifacts.readJson(ref));
-  if (!Array.isArray(snapshot.items) || typeof snapshot.text !== 'string')
+  if (typeof snapshot.text !== 'string')
     throw new Error(`Invalid Agent edit snapshot ${ref}`);
   return {
     ref,
     text: snapshot.text,
-    items: snapshot.items.map((item) => {
-      const data = object(item);
-      return typeof data.error === 'string'
-        ? { error: data.error }
-        : {
-            artifactRef: string(data.artifactRef),
-            reason: typeof data.reason === 'string' ? data.reason : '',
-          };
-    }),
+    items: parseEditSnapshotItems(snapshot.items),
   };
 }
 

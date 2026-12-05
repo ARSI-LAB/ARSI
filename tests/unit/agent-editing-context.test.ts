@@ -16,6 +16,7 @@ import { RuntimeContext } from '../../src/contracts/index.js';
 import {
   agentConfigSchema,
   editResource,
+  readFileEdit,
   requestFileEdit,
   resourceFiles,
 } from '../../src/plugins/shared/agent-editing/index.js';
@@ -29,6 +30,18 @@ import {
 } from '../../src/runtime/storage/index.js';
 import { string } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
+
+test('file edit snapshots require a reason on accepted entries', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-edit-manifest-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const artifacts = new FileArtifacts(root);
+  const context = new RuntimeContext().extend({ artifacts });
+  const snapshotRef = await artifacts.putJson({
+    text: 'Updated.',
+    items: [{ artifactRef: 'artifact:example' }],
+  });
+  await assert.rejects(readFileEdit({ snapshotRef }, context), /rationale/);
+});
 
 test('selector sends the rendered natural-language body and keeps candidate evidence in its project', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-selector-message-'));

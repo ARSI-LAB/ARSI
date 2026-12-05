@@ -4,12 +4,12 @@ For installation and the shared baseline, see [quickstart](quickstart.md). The c
 
 ## Choose the smallest complete workflow
 
-| Need                  | Recipe and Policy                                                                            | Model-backed operations                    |
-| --------------------- | -------------------------------------------------------------------------------------------- | ------------------------------------------ |
-| Proposal only         | [model-recipe.yaml](../assets/evolution/model-recipe.yaml), model-policy.yaml                | Proposer, one round                        |
-| Memory                | [memory-recipe.yaml](../assets/evolution/memory-recipe.yaml), memory-policy.yaml             | Proposer + Memory, two rounds              |
-| Reflection            | [reflection-recipe.yaml](../assets/evolution/reflection-recipe.yaml), reflection-policy.yaml | Proposer + Reflection, two rounds          |
-| Memory and Reflection | evolution-recipe.yaml, evolution.yaml                                                        | Proposer + Memory + Reflection, two rounds |
+| Need                     | Recipe and Policy                                                                           | Model-backed operations                    |
+| ------------------------ | ------------------------------------------------------------------------------------------- | ------------------------------------------ |
+| Proposal only            | [model-recipe.yaml](../assets/evolution/model-recipe.yaml), model-policy.yaml                | Proposer, one round                        |
+| Memory                   | [memory-recipe.yaml](../assets/evolution/memory-recipe.yaml), memory-policy.yaml             | Proposer + Memory, two rounds              |
+| Reflection               | [reflection-recipe.yaml](../assets/evolution/reflection-recipe.yaml), reflection-policy.yaml | Proposer + Reflection, two rounds          |
+| Memory and Reflection    | evolution-recipe.yaml, evolution.yaml                                                         | Proposer + Memory + Reflection, two rounds |
 
 Copy the base `assets/minimal/` as in quickstart, then copy the contents of `assets/evolution/` into the same destination. The overlay supplies its own `evolution-extension/`; pass both extension directories to the host. The model-only, Memory-only, Reflection-only and combined Recipes are alternatives, not a required sequence. These templates allow no-change; they do not guarantee that a stochastic model writes or activates a revision. To verify actual use, preserve the evidence chain described below and distinguish delivery from a subsequent observable effect.
 
@@ -56,15 +56,13 @@ For Memory: identify the new memory artifact, the subsequent Agent call receiptâ
 
 The default two-round examples trigger each enabled module after each round. Later Agent receipts show which resources the second round acquired.
 
-For `proposer.agent`, edit authorized files directly under `candidate/` for one proposal, or numbered copies such as `candidates/01/` for a ranked batch. Return a short explanation for a single candidate. Use matching files such as `notes/01.md` for batch reasons. The Runtime captures the edited files and Application validates the proposal.
-
-For Memory and Reflection, edit authorized resource files under `candidate/` and explain the evidence and intended change in your final reply. Memory may remove authorized files. Reflection preserves existing files and file modes. The Runtime compares the captured files with the active version before activation.
+Edit authorized files under `candidate/`. For ranked Proposer batches, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Each copy can have a matching note such as `notes/01.md`. For a single edit, explain the decision in the final reply. Treat `context/` and `sources/` as read-only. Memory may delete authorized files. Reflection preserves existing files and file modes.
 
 ## Budgeting real editing calls
 
 A single `agent.pi` invocation can read files, edit a candidate, and reply over multiple model requests. Include baseline and per-round Proposer, Memory, and Reflection operations when setting `budget.operations`. Prefer the smallest mode needed: model-only, Memory-only, Reflection-only, or the combined example. Do not enable Memory merely to test Reflection.
 
-An edit can fail validation, leave files as they are, or time out. Follow [bounded recovery](validation-and-troubleshooting.md#bounded-recovery), retaining task-level attempt limits across experiment IDs. Do not claim activation or online use from a successful overall experiment alone: Reflection can be skipped/rejected while the Policy continues. Verify the module's status and later effect explicitly. A custom single-request Agent may be appropriate for a small fully inline structured-output task, but report that as a different backend; it does not establish `agent.pi` reliability.
+An edit can fail validation, leave files unchanged, or time out. Follow [bounded recovery](validation-and-troubleshooting.md#bounded-recovery) and retain task-level attempt limits across experiment IDs.
 
 ## Observe the right Reflection layer
 

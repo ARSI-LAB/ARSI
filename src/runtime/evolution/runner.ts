@@ -2,7 +2,6 @@ import { persistFact, PersistenceError } from '../storage/persistence-error.js';
 import type {
   Binding,
   BudgetScope,
-  FactStore,
   JsonObject,
   JsonValue,
   OperationDefinition,
@@ -10,6 +9,7 @@ import type {
 } from '../../contracts/index.js';
 import { digest, string } from '../../shared/json.js';
 import { errorText } from '../../shared/errors.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import {
   collectEvolutionEvidence,
   type EvolutionEvidence,
@@ -46,19 +46,6 @@ export interface CycleOptions {
     scope: BudgetScope,
     validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
   ): Promise<JsonValue>;
-}
-export async function optionalFact(
-  facts: FactStore,
-  kind: string,
-  id: string,
-): Promise<JsonObject | null> {
-  try {
-    return await facts.read(kind, id);
-  } catch (error) {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return null;
-    throw error;
-  }
 }
 export interface EvolutionCycle {
   identity: string;

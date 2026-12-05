@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import {
+  access,
   mkdir,
   mkdtemp,
   readFile,
@@ -8,7 +9,7 @@ import {
   writeFile,
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import {
   parseFileTree,
@@ -24,6 +25,7 @@ import {
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { shouldRetainAgentSession } from '../../src/plugins/shared/native-agent/session.js';
 import { deliverAgentTask } from '../../src/runtime/services/agent-execution/delivery.js';
+import { managedAgentOperation } from '../../src/runtime/services/agent-execution/task.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { deliverySupplement } from '../../src/shared/agent-delivery.js';
@@ -69,6 +71,75 @@ async function agentFixture(t: TestContext) {
     ) => deliverAgentTask(operation, request, scope),
   };
 }
+
+for (const fails of [false, true]) {
+  test(`a redirected checkpoint workspace cleans up after fallback ${fails ? 'failure' : 'success'}`, async (t) => {
+    const { context, directory, execute } = await agentFixture(t);
+    let redirected: string | undefined;
+    const result = execute(
+      {
+        async execute(raw): Promise<JsonObject> {
+          const { cwd, sessionId } = object(raw);
+          if (!redirected) {
+            redirected = string(cwd);
+            await rm(redirected, { recursive: true });
+            await symlink(
+              directory,
+              redirected,
+              process.platform === 'win32' ? 'junction' : 'dir',
+            );
+            if (fails)
+              context.artifacts.materialize = async () => {
+                throw new Error('Artifact unavailable');
+              };
+            return { text: '', sessionId: 'stale-session' };
+          }
+          assert.notEqual(cwd, redirected);
+          assert.equal(sessionId, undefined);
+          return {
+            text: await readFile(
+              join(string(cwd), 'candidate/input.txt'),
+              'utf8',
+            ),
+          };
+        },
+        async dispose() {},
+      },
+      { cwd: directory, message: 'Read the candidate.' },
+      context.extend({
+        agentDelivery: {
+          missingDelivery: (_calls, text) => (text ? undefined : 'Explain.'),
+        },
+      }),
+    );
+    if (fails) await assert.rejects(result, /Artifact unavailable/);
+    else assert.equal((await result).text, 'original');
+    assert.ok(redirected);
+    await assert.rejects(access(dirname(redirected)), { code: 'ENOENT' });
+    assert.equal(
+      await readFile(join(directory, 'candidate/input.txt'), 'utf8'),
+      'original',
+    );
+  });
+}
+
+test('managed Agent admission rejects a caller-supplied session before execution', async (t) => {
+  const { context, directory } = await agentFixture(t);
+  const operation = managedAgentOperation({
+    async execute() {
+      assert.fail('Unexpected Agent launch');
+    },
+    async dispose() {},
+  });
+  t.after(() => operation.dispose());
+  await assert.rejects(
+    operation.execute(
+      { cwd: directory, message: 'Read.', sessionId: 'caller-session' },
+      context,
+    ),
+    /sessionId/,
+  );
+});
 
 test('Runtime validates tool deliveries and restores verified changes after a dead session', async (t) => {
   const fixture = await agentFixture(t);

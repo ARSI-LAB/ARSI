@@ -5,6 +5,7 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { freezeSnapshot, digest } from '../../shared/json.js';
+import { isUnknownOutcome } from '../../shared/errors.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { parseConfig } from '../../shared/schema.js';
 import { agentExecutionDeadline } from '../../shared/agent-deadline.js';
@@ -88,13 +89,7 @@ export function createAgentInvoker(
         },
       )
       .catch((error: unknown) => {
-        if (
-          error &&
-          typeof error === 'object' &&
-          'status' in error &&
-          error.status === 'unknown'
-        )
-          unconfirmed.set(owner, error);
+        if (isUnknownOutcome(error)) unconfirmed.set(owner, error);
         throw error;
       });
     deadline?.signal.throwIfAborted();

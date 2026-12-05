@@ -4,15 +4,12 @@ import type {
   JsonObject,
   Operation,
 } from '../../../contracts/index.js';
-import {
-  agentContract,
-  type AgentInput,
-} from '../../../contracts/plugin-types/agent.js';
+import { agentContract } from '../../../contracts/plugin-types/agent.js';
 import { agentObservationSchema } from '../../../contracts/models/agent-record.js';
 import { parseConfig } from '../../../shared/schema.js';
 import { FileAgentRecorder } from '../../storage/agent-records.js';
 import { agentProgress } from './progress.js';
-import { deliverAgentTask } from './delivery.js';
+import { deliverAgentTask, type AdmittedAgentInput } from './delivery.js';
 
 function observedRounds(
   operation: Operation,
@@ -76,7 +73,7 @@ export function managedAgentOperation(operation: Operation): Operation {
   const active = new Map<AbortController, Promise<JsonObject>>();
   return {
     async execute(input, context) {
-      const request = parseConfig<AgentInput>(
+      const request = parseConfig<AdmittedAgentInput>(
         agentContract.input_schema,
         input,
         'Agent input',

@@ -7,6 +7,7 @@ import {
   type RuntimeContext,
 } from '../../../contracts/index.js';
 import { digest } from '../../../shared/json.js';
+import { optionalFact } from '../../../shared/optional-fact.js';
 
 export function candidateEditDelivery(
   context: RuntimeContext,
@@ -57,13 +58,7 @@ export async function commitEdit(
       parentCandidateRef,
       editConstraints: editConstraints ?? {},
     });
-  let outcome: JsonObject | undefined;
-  try {
-    outcome = await context.facts.read('edit-acceptance', ref);
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-      throw error;
-  }
+  const outcome = await optionalFact(context.facts, 'edit-acceptance', ref);
   if (typeof outcome?.error === 'string')
     throw new OperationRejectedError(outcome.error);
   const workspace = await context.workspaces.create(

@@ -7,6 +7,8 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { digest } from '../../shared/json.js';
+import { isUnknownOutcome } from '../../shared/errors.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { removePrivateTree } from '../../shared/remove-private-tree.js';
 
 function selectedSession(options: string[]): string | undefined {
@@ -32,20 +34,16 @@ export async function withDshSessionProject(
   const selected = request.sessionId ?? selectedSession(options);
   let recordedKey: string | undefined;
   if (selected) {
-    try {
-      const saved = await context.facts.read(
-        'dsh-session-projects',
-        digest(selected),
-      );
+    // Forward unindexed Recipe selectors so DSH can report native adoption errors.
+    const saved = await optionalFact(
+      context.facts,
+      'dsh-session-projects',
+      digest(selected),
+    );
+    if (saved) {
       if (typeof saved.key !== 'string' || !/^[a-f0-9]{64}$/.test(saved.key))
         throw new Error('Invalid DSH session project key');
       recordedKey = saved.key;
-    } catch (error) {
-      // Forward unindexed Recipe selectors so DSH can report native adoption errors.
-      if (
-        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      )
-        throw error;
     }
   }
   const key = recordedKey ?? digest(selected ?? randomUUID());
@@ -78,12 +76,7 @@ export async function withDshSessionProject(
       : (id: string) =>
           context.facts.write('dsh-session-projects', digest(id), { key });
     return await run(directory, remember).catch((error: unknown) => {
-      unconfirmed = Boolean(
-        error &&
-          typeof error === 'object' &&
-          'status' in error &&
-          error.status === 'unknown',
-      );
+      unconfirmed = isUnknownOutcome(error);
       throw error;
     });
   } finally {

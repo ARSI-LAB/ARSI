@@ -29,6 +29,7 @@ import { validate } from '../../shared/schema.js';
 import { timedAgentCall } from '../../shared/agent-deadline.js';
 import { withEventSignal } from '../services/events.js';
 import { errorText } from '../../shared/errors.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import {
   callLabel,
   formatDuration,
@@ -318,19 +319,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         ctx = ctx.extend({ agentProject: project });
       }
 
-      let prior: JsonObject | undefined;
-      try {
-        prior = await options.facts.read('calls', callId);
-      } catch (error) {
-        if (
-          !(
-            error instanceof Error &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-        )
-          throw error;
-      }
+      const prior = await optionalFact(facts, 'calls', callId);
       const reportReuse =
         options.onReusedCall &&
         caller.callId === 'root' &&
@@ -360,12 +349,12 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         reportReuse?.(prior);
         return output;
       }
-      const priorDeliveryKey =
-        agentInput && prior
-          ? string(prior.agentDeliveryKey, 'Agent delivery key')
-          : callId;
+      let deliveryKey: string | undefined;
       let sealedReplay = false;
       if (agentInput) {
+        const priorDeliveryKey = prior
+          ? string(prior.agentDeliveryKey, 'Agent delivery key')
+          : callId;
         const siblings = unfinishedAgentCalls.get(caller.callId);
         if (siblings) {
           siblings.settled ??= Promise.all(
@@ -385,24 +374,24 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             (await hasSealedAgentDelivery(facts, prior));
           sealedReplay = sameRequest && sealed;
         }
-      }
-      const deliveryKey = sameRequest
-        ? priorDeliveryKey
-        : callId +
-          '-' +
-          digest({
-            previousJournal: priorDeliveryKey,
-            input: agentInput
-              ? { ...agentInput, cwd: projectArtifactRef ?? agentInput.cwd }
-              : input,
-            binding,
-            revision: revisionRef ?? null,
-          });
-      if (agentInput)
+        deliveryKey = sameRequest
+          ? priorDeliveryKey
+          : callId +
+            '-' +
+            digest({
+              previousJournal: priorDeliveryKey,
+              input: {
+                ...agentInput,
+                cwd: projectArtifactRef ?? agentInput.cwd,
+              },
+              binding,
+              revision: revisionRef ?? null,
+            });
         ctx = ctx.extend({
           [agentDeliveryKey]: deliveryKey,
           [sealedAgentReplay]: sealedReplay,
         });
+      }
       ctx.signal.throwIfAborted();
       const info: CallEventInfo = {
         experimentId: id,
@@ -481,7 +470,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           contractId: definition.contract.id,
           status: 'running',
           input,
-          ...(agentInput
+          ...(deliveryKey
             ? {
                 agentBindingDigest: digest(binding.config),
                 agentDeliveryKey: deliveryKey,

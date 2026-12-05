@@ -21,6 +21,7 @@ import type {
   JsonValue,
 } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
+import { isUnknownOutcome } from '../../shared/errors.js';
 import { runCodexProcess } from './process.js';
 
 function nativeError(value: unknown): string {
@@ -61,13 +62,7 @@ export async function runSession(
         submitted = true;
       });
     } catch (error) {
-      if (
-        error &&
-        typeof error === 'object' &&
-        'status' in error &&
-        error.status === 'unknown'
-      )
-        throw error;
+      if (isUnknownOutcome(error)) throw error;
       signal.throwIfAborted();
       const wait = backoffMs[attempt];
       if (

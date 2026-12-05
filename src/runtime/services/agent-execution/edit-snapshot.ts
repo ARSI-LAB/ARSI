@@ -77,45 +77,36 @@ export async function prepareAgentDeliveryDirectory(
   return directory;
 }
 
-export function prepareEditAttempt(
-  projectRef: string,
-  paths: string[],
-  context: RuntimeContext,
+export async function reopenEditDirectory(
   owner: string,
-): Promise<string>;
-export function prepareEditAttempt(
-  projectRef: string,
-  paths: string[],
-  context: RuntimeContext,
-  owner: string,
-  workspace: string,
-): Promise<string | undefined>;
+  workspace?: string,
+): Promise<string | undefined> {
+  if (workspace === undefined) return;
+  if (!/^agent-task-[a-zA-Z0-9]{6}$/.test(workspace))
+    throw new Error('Invalid Agent checkpoint workspace name');
+  const directory = join(owner, workspace);
+  try {
+    if (
+      !(await lstat(directory)).isDirectory() ||
+      (await realpath(directory)) !== directory
+    )
+      return;
+    await removePrivateTree(directory);
+  } catch (error) {
+    if (!isMissing(error)) throw error;
+  }
+  await mkdir(directory);
+  return directory;
+}
+
 export async function prepareEditAttempt(
   projectRef: string,
   paths: string[],
   context: RuntimeContext,
   owner: string,
-  workspace?: string,
-): Promise<string | undefined> {
-  let directory: string;
-  if (workspace === undefined) {
-    directory = await mkdtemp(join(owner, 'agent-task-'));
-  } else {
-    if (!/^agent-task-[a-zA-Z0-9]{6}$/.test(workspace))
-      throw new Error('Invalid Agent checkpoint workspace name');
-    directory = join(owner, workspace);
-    try {
-      if (
-        !(await lstat(directory)).isDirectory() ||
-        (await realpath(directory)) !== directory
-      )
-        return;
-      await removePrivateTree(directory);
-    } catch (error) {
-      if (!isMissing(error)) throw error;
-    }
-    await mkdir(directory);
-  }
+  directory?: string,
+): Promise<string> {
+  directory ??= await mkdtemp(join(owner, 'agent-task-'));
   try {
     await context.artifacts.materialize(projectRef, directory);
     for (const path of paths)

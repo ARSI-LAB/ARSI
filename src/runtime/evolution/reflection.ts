@@ -10,6 +10,7 @@ import {
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { persistFact } from '../storage/persistence-error.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { validateSnapshotFile } from './snapshot-paths.js';
@@ -25,7 +26,6 @@ import {
   type ResourceMember,
 } from './resources.js';
 import {
-  optionalFact,
   runEvolutionCycle,
   type CycleOptions,
   type EvolutionCycle,

@@ -1477,6 +1477,33 @@ test('metric repairs use the failed candidate and deliver the complete user hard
       assert.ok(next && Array.isArray(next.input.history));
       const record = object(next.input.history[0]);
       assert.equal(object(record.facts).selectedCandidateRef, entry);
+      const incumbent = await context.readMeasurement(baselineRef);
+      assert.deepEqual(record.experience, {
+        condition: {
+          comparisonKey: incumbent.comparisonKey,
+          parentCandidateRef: entry,
+          incumbentMeasurementRef: baselineRef,
+          diagnosticMeasurementRef: diagnostic.measurementRef,
+        },
+        action: {
+          basis: 'agent-report',
+          description: `propose: created; ${proposed.rationale}\nrepair: created; ${repaired.rationale}`,
+          candidateRefs: [proposed.candidateRef, repaired.candidateRef],
+        },
+        result: {
+          outcome: 'verified-no-gain',
+          wasTransformCorrect: true,
+          accepted: false,
+          baselineMs: 10,
+          candidateMs: 12,
+          improvement: -0.2,
+          selectedCandidateRef: entry,
+        },
+        evidence: {
+          measurementRefs: [failed.measurementRef, assessed.measurementRef],
+          decisionRef: selection.decisionRef,
+        },
+      });
       assert.equal(
         record.candidateDiagnosticMeasurementRef,
         rejectedProfile.measurementRef,
@@ -1484,6 +1511,47 @@ test('metric repairs use the failed candidate and deliver the complete user hard
       const feedback = object(record.candidateProfileFeedback);
       assert.equal(feedback.status, 'completed');
       assert.match(JSON.stringify(feedback), /aiv_vec_ratio/);
+      const savedHistory = object(
+        await context.artifacts.readJson(string(summary.historyRef)),
+      );
+      const stored = object(
+        await context.artifacts.readJson(string(summary.summaryRef)),
+      );
+      const { experience, ...legacySummary } = stored;
+      const historyWith = async (replacement: JsonObject) =>
+        context.artifacts.putJson({
+          ...savedHistory,
+          summaryRefs: [await context.artifacts.putJson(replacement)],
+        });
+      const alteredResult = { ...object(stored.facts), accepted: true };
+      const alteredExperience = {
+        ...object(experience),
+        result: alteredResult,
+      };
+      const tampered = await historyWith({
+        ...stored,
+        experience: alteredExperience,
+      });
+      await assert.rejects(
+        priorHistory(tampered, 2, entry, context),
+        /experience differs from verified facts/,
+      );
+      const tamperedFacts = await historyWith({
+        ...stored,
+        experience: alteredExperience,
+        facts: alteredResult,
+      });
+      await assert.rejects(
+        priorHistory(tamperedFacts, 2, entry, context),
+        /history facts mismatch/,
+      );
+      const legacy = await priorHistory(
+        await historyWith(legacySummary),
+        2,
+        entry,
+        context,
+      );
+      assert.deepEqual(legacy.summaries, [legacySummary]);
       return summary;
     },
     false,
@@ -2085,6 +2153,11 @@ for (const repair of [false, true]) {
           );
           assert.equal(object(stored.facts).candidateMs, null);
           assert.equal(object(stored.facts).accepted, false);
+          assert.deepEqual(object(stored.experience).result, stored.facts);
+          assert.deepEqual(object(stored.experience).evidence, {
+            measurementRefs: [],
+            decisionRef: null,
+          });
           const history = await priorHistory(
             string(summary.historyRef),
             2,

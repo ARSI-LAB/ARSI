@@ -4,6 +4,7 @@ import {
   type Candidate,
   type JsonObject,
   type JsonValue,
+  type OperatorSummarizerInput,
   type RuntimeContext,
 } from '../../../contracts/index.js';
 import { parseFileTree } from '../../../contracts/models/file-tree.js';
@@ -30,6 +31,9 @@ import {
   type MetricsDiagnosis,
   type MetricsAnalysis,
   type MetricsSummary,
+  type MetricsExperience,
+  type OperatorActionReport,
+  operatorActionReportSchema,
   type MetricsHistory,
   metricsDiagnosisSchema,
   metricsAnalysisSchema,
@@ -248,6 +252,15 @@ export async function readAttemptFacts(
     before <= 0
   )
     throw new Error('Operator baseline requires correct, positive timing');
+  const beforeConditions = await readOperatorArtifact(
+    baseline,
+    'conditions',
+    context,
+  );
+  if (baseline.comparisonKey !== digest(beforeConditions))
+    throw new Error(
+      'Operator baseline comparison key does not match its conditions',
+    );
   const facts: MetricsSummary['facts'] = {
     outcome: attempt.outcome,
     wasTransformCorrect: null,
@@ -276,11 +289,6 @@ export async function readAttemptFacts(
     attempt.candidateRefs.length !== attempt.measurementRefs.length
   )
     throw new Error('Operator candidate assessment coverage mismatch');
-  const beforeConditions = await readOperatorArtifact(
-    baseline,
-    'conditions',
-    context,
-  );
   let parentRef = attempt.rootCandidateRef;
   for (let index = 0; index < attempt.candidateRefs.length; index++) {
     const candidate = await readOperatorCandidate(
@@ -313,7 +321,6 @@ export async function readAttemptFacts(
       (measured.coverage !== 'complete' ||
         latency === null ||
         latency <= 0 ||
-        typeof baseline.comparisonKey !== 'string' ||
         measured.comparisonKey !== baseline.comparisonKey ||
         measured.comparisonKey !== digest(conditions))
     )
@@ -740,6 +747,74 @@ export async function readMetricsAnalysis(
   return { analysis, parent, baseline, diagnostic };
 }
 
+export function describeAttemptActions(
+  input: Pick<
+    OperatorSummarizerInput,
+    'actions' | 'analysisRef' | 'candidateRefs' | 'outcome' | 'phase'
+  >,
+  parentRef: string,
+): string {
+  let current = parentRef;
+  const created: string[] = [];
+  for (const [index, action] of input.actions.entries()) {
+    if (
+      action.analysisRef !== input.analysisRef ||
+      action.action !== (index === 0 ? 'propose' : 'repair')
+    )
+      throw new Error('Operator summary action order or analysis mismatch');
+    if (action.status === 'created') {
+      current = action.candidateRef;
+      created.push(current);
+    } else if (
+      index !== input.actions.length - 1 ||
+      action.candidateRef !== current
+    )
+      throw new Error('Operator summary terminal action mismatch');
+  }
+  const first = input.actions[0]!;
+  if (
+    (first.status === 'failed') !== (input.outcome === 'proposal-failed') ||
+    (first.status === 'no-change') !== (input.outcome === 'no-change') ||
+    (created.length && canonical(created) !== canonical(input.candidateRefs))
+  )
+    throw new Error('Operator summary action results differ from attempt');
+  return input.actions
+    .map((action) =>
+      input.phase === 'static'
+        ? action.rationale
+        : `${action.action}: ${action.status}; ${action.rationale}`,
+    )
+    .join('\n');
+}
+
+export function operatorExperience(
+  summary: MetricsSummary,
+  baseline: JsonObject,
+  diagnosticMeasurementRef: string,
+): MetricsExperience {
+  return {
+    condition: {
+      comparisonKey: string(
+        baseline.comparisonKey,
+        'Operator incumbent comparisonKey',
+      ),
+      parentCandidateRef: summary.parentCandidateRef,
+      incumbentMeasurementRef: summary.incumbentMeasurementRef,
+      diagnosticMeasurementRef,
+    },
+    action: {
+      basis: 'agent-report',
+      description: summary.actionSummary,
+      candidateRefs: summary.candidateRefs,
+    },
+    result: summary.facts,
+    evidence: {
+      measurementRefs: summary.measurementRefs,
+      decisionRef: summary.decisionRef,
+    },
+  };
+}
+
 export async function priorHistory(
   ref: string | null,
   round: number,
@@ -789,7 +864,7 @@ export async function priorHistory(
         )
     )
       throw new Error('Metric history facts mismatch');
-    const { analysis } = await readMetricsAnalysis(
+    const { analysis, baseline } = await readMetricsAnalysis(
       stored.analysisRef,
       stored.round,
       context,
@@ -804,6 +879,33 @@ export async function priorHistory(
       stored.parentCandidateRef !== summaries.at(-1)!.facts.selectedCandidateRef
     )
       throw new Error('Metric history parent chain mismatch');
+    if (
+      stored.experience !== undefined &&
+      canonical(stored.experience) !==
+        canonical(
+          operatorExperience(
+            stored,
+            baseline,
+            analysis.diagnosticMeasurementRef,
+          ),
+        )
+    )
+      throw new Error('Metric history experience differs from verified facts');
+    if (stored.actionReportRef !== undefined) {
+      const { actions } = parseConfig<OperatorActionReport>(
+        operatorActionReportSchema,
+        await context.artifacts.readJson(stored.actionReportRef),
+        'Metric action report',
+      );
+      const description = describeAttemptActions(
+        { ...stored, phase: 'metrics', actions, outcome: stored.facts.outcome },
+        stored.parentCandidateRef,
+      );
+      if (description !== stored.actionSummary)
+        throw new Error(
+          'Metric history action summary differs from its original action report',
+        );
+    }
     summaries.push(stored);
   }
   if (

@@ -63,6 +63,8 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 
 `summarizer.operator` records distinct insights submitted through `register_insight` and reads the summary from the final reply.
 
+Each metrics-round summary also records an `experience`. Its `condition` identifies the starting candidate, incumbent measurement, comparison key and diagnostic measurement. Its `action` records the model’s account of the edits and the candidate references. Its `result` records correctness, measured latencies, relative improvement, and which candidate the selector retained. The `evidence` section links to the attempt’s measurements and decision. A proposal that produced no measurement has unknown correctness and candidate latency. The summary’s `actionReportRef` points to the original proposal and repair outputs, including each rationale and candidate reference. Before delivering the history to the next Proposer, the reader checks the reported changes against these outputs and the measured results against the assessment conditions, measurements and selector decision. For earlier summaries without an action report, the stored action description supplies the model’s account. Summaries without `experience` remain readable.
+
 ## Application
 
 An Application initializes candidate versions, validates and commits changes, and acquires and releases instances for evaluation. `application.agentbundle` manages Agent Bundles, `application.inference` manages inference service configurations and instances, and `application.kernel` manages kernel source code and evaluation workspaces.

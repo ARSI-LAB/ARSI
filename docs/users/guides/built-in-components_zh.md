@@ -63,6 +63,8 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 `summarizer.operator` 通过 `register_insight` 记录去重后的经验，并从最终回复中读取总结。
 
+每轮指标优化的摘要还会记录一条 `experience`。`condition` 标明起始候选、基准测量、比较键和诊断测量。`action` 保存模型对修改的描述以及对应的候选引用。`result` 记录正确性、实测耗时、相对改善幅度和最终保留的候选。`evidence` 列出本次尝试的测量和选择决定引用。提案没有产生测量时，正确性和候选耗时均为未知。摘要中的 `actionReportRef` 指向原始提案和修复输出，包含每次修改的理由与候选引用。历史读取器会用这些原始输出核对模型报告的改动，并用评测条件、测量与选择决定核对实测结果，再将历史交给下一轮 Proposer。没有原始动作报告的旧摘要使用摘要中保存的模型描述。缺少 `experience` 的旧摘要也可读取。
+
 ## Application
 
 Application 根据初始内容创建候选版本，检查并提交修改，并为评测准备和释放运行实例。`application.agentbundle` 管理 Agent Bundle，`application.inference` 管理推理服务配置与实例，`application.kernel` 管理算子源码与评测工作目录。

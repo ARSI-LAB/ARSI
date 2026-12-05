@@ -10,7 +10,12 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { RuntimeContext, type Candidate } from '../../src/contracts/index.js';
+import {
+  RuntimeContext,
+  applicationContract,
+  type ApplicationInput,
+  type Candidate,
+} from '../../src/contracts/index.js';
 import {
   FileArtifacts,
   FileFacts,
@@ -20,6 +25,7 @@ import { createFileApplication } from '../../src/plugins/shared/file-application
 import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
 import { managedAgentOperation } from '../../src/runtime/services/agent-execution/task.js';
 import { object, string, strings } from '../../src/shared/json.js';
+import { parseConfig } from '../../src/shared/schema.js';
 import { resourceFiles } from '../../src/plugins/shared/agent-editing/index.js';
 
 async function fixture(
@@ -130,33 +136,11 @@ async function fixture(
     },
   );
   const execution = context.extend({
-    application: async (input) => {
-      if (input.action === 'validate-edit') {
-        return application.execute(
-          {
-            action: 'validate-edit',
-            parentCandidateRef: string(input.parentCandidateRef),
-            artifactRef: string(input.artifactRef),
-            ...(input.editConstraints
-              ? { editConstraints: object(input.editConstraints) }
-              : {}),
-          },
-          context,
-        );
-      }
-      assert.equal(input.action, 'commit');
-      return application.execute(
-        {
-          action: 'commit',
-          parentCandidateRef: String(input.parentCandidateRef),
-          editRef: String(input.editRef),
-          ...(input.editConstraints
-            ? { editConstraints: object(input.editConstraints) }
-            : {}),
-        },
+    application: (input) =>
+      application.execute(
+        parseConfig<ApplicationInput>(applicationContract.input_schema, input),
         context,
-      );
-    },
+      ),
   });
   const proposer = await createProposerAgent(
     {

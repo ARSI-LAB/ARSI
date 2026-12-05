@@ -46,7 +46,7 @@ async function commitOperatorEdits(
   if ('error' in item) throw new OperationRejectedError(item.error);
   const result = await commitEdit(
     context,
-    parent.ref,
+    parent,
     snapshot.ref,
     0,
     item,

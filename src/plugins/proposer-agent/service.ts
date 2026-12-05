@@ -96,13 +96,9 @@ export const createProposerAgent: OperationDefinition<
           rejected.push(`Candidate ${slot}: ${item.error}`);
           continue;
         }
-        if (item.artifactRef === parent.artifactRef) {
-          if (item.reason) unchanged.push(item.reason);
-          continue;
-        }
         const committed = await commitEdit(
           context,
-          parent.ref,
+          parent,
           snapshot.ref,
           index,
           item,

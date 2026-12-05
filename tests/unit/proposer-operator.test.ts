@@ -720,6 +720,14 @@ test('standalone summaries preserve the complete rationale after proposal resour
     ).status,
     'succeeded',
   );
+  const calls = await fixture.runtime.manager.facts.list('calls');
+  assert.deepEqual(
+    calls
+      .filter((call) => call.bindingId === '_application')
+      .map((call) => object(call.input).action)
+      .filter((action) => action === 'validate-edit' || action === 'commit'),
+    [],
+  );
 });
 
 test('the summarizer rejects a measurement belonging to the parent instead of the proposed candidate', async (t) => {

@@ -28,7 +28,7 @@ export function candidateEditDelivery(
 
 export async function commitEdit(
   context: RuntimeContext,
-  parentCandidateRef: string,
+  parent: Candidate,
   snapshotRef: string,
   index: number,
   item: { artifactRef: string },
@@ -40,6 +40,14 @@ export async function commitEdit(
       | { status: 'no-change'; diffRef: null }
     )
 > {
+  const parentCandidateRef = parent.ref;
+  if (item.artifactRef === parent.artifactRef)
+    return {
+      action: 'commit',
+      status: 'no-change',
+      candidateRef: parentCandidateRef,
+      diffRef: null,
+    };
   const ref =
     'edit-' +
     digest({

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { OperationRejectedError } from '../../contracts/index.js';
 import type {
   ApplicationInput,
   ApplicationOutput,
@@ -33,7 +34,7 @@ export const createApplicationKernel: OperationDefinition<
     validateChanges(changes): void {
       for (const change of changes)
         if (change.change !== 'modify')
-          throw new Error(
+          throw new OperationRejectedError(
             `Kernel source inventory is fixed: ${change.change} ${change.path}`,
           );
     },

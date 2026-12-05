@@ -184,8 +184,8 @@ the sampled tasks. This bounded projection may omit or truncate content and
 does not expose the complete archived trajectories in the Agent project. The
 Proposer prepares a managed workspace with candidate files under `candidate/`,
 the training summary in `context/measurements.json`, and edit constraints and
-target metadata in `context/input.json`. The Agent receives `cwd`, `goal`, and
-`outputSchema`; final edit paths are relative to `candidate/` without that prefix.
+target metadata in `context/input.json`. The Agent edits the selected file under `candidate/` and explains the change in
+its final reply. RSI saves the edited files before submitting the candidate.
 Full execution artifacts remain in Runtime storage for separate inspection. Private
 verifier files and hidden grading answers are excluded from the execution
 projection. The selected module is enforced by existing Proposer edit
@@ -194,7 +194,7 @@ from Runtime Reflection, which revises the Proposer’s own instructions and ski
 The example opts into the SDK's `includeTaskAnswer` recording option to retain
 the public task prompt. The evaluator adapter publishes only that prompt as an
 initial execution event; any reference answer remains in private native records.
-The Recipe and Policy leave model-call and output-token limits unset. The
+The Recipe and Policy leave output-token limits unset. The
 Recipe-wide budget limits only elapsed wall time. Evidence uses the existing
 Runtime summary limits. The Office target edits
 only `plugins/office-base/prompts/office-discipline.md`; model weights and all

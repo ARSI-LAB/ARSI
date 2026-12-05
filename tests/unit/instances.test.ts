@@ -47,7 +47,7 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
       return {
         async execute() {
           if (++executions === 2) throw new Error('second step failed');
-          return { execution: executions };
+          return { text: String(executions) };
         },
         async dispose() {},
       };
@@ -55,7 +55,7 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
   };
   const f = await fixture(t, definition);
   const root = f.context('_root', 'root');
-  const artifacts = new FileArtifacts(join(root.directory, 'artifacts'));
+  const artifacts = root.artifacts;
   const project = await prepareAgentProject(
     root.extend({ artifacts }),
     'Read input',
@@ -66,7 +66,6 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
   const input = {
     message: 'test',
     cwd: project,
-    outputSchema: { type: 'object' },
   };
   const setup = (retryCalls?: ReadonlyMap<string, JsonObject>) =>
     createCallExecutor({
@@ -85,7 +84,7 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
     });
   const first = setup();
   assert.deepEqual(await first.invoke('agent', input, root, 'steps/one'), {
-    execution: 1,
+    text: '1',
   });
   await assert.rejects(
     first.invoke('agent', input, root, 'steps/two'),
@@ -100,7 +99,7 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
       'steps/two',
     ),
     {
-      execution: 3,
+      text: '3',
     },
   );
   const restored = await readRetryCalls(f.facts, root.experimentId);
@@ -125,7 +124,7 @@ test('prepared Agent active deduplication validates project ownership', async (t
         async execute() {
           started();
           await gate;
-          return {};
+          return { text: 'done' };
         },
         async dispose() {},
       };
@@ -133,7 +132,7 @@ test('prepared Agent active deduplication validates project ownership', async (t
   };
   const f = await fixture(t, definition);
   const root = f.context('_root', 'root');
-  const artifacts = new FileArtifacts(join(root.directory, 'artifacts'));
+  const artifacts = root.artifacts;
   const project = await prepareAgentProject(
     root.extend({ artifacts }),
     'Read input',
@@ -144,7 +143,6 @@ test('prepared Agent active deduplication validates project ownership', async (t
   const input = {
     message: 'test',
     cwd: project,
-    outputSchema: { type: 'object' },
   };
   const calls = createCallExecutor({
     id: root.experimentId,
@@ -190,10 +188,13 @@ async function fixture(t: TestContext, definition: OperationDefinition) {
   registry.registerOperation(definition);
   const context = (bindingId: string, callId: string): RuntimeContext =>
     new RuntimeContext().extend({
+      artifacts,
+      facts,
       experimentId: 'exp-instance',
       bindingId,
       callId,
       idempotencyKey: callId,
+      dataDirectory: directory,
       directory: join(directory, callId),
       signal: new AbortController().signal,
       cleanup: new AbortController().signal,

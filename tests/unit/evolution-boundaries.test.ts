@@ -1,6 +1,6 @@
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
   defineContract,
@@ -10,20 +10,47 @@ import {
   type JsonObject,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
-import { object, string } from '../../src/shared/json.js';
+import { object } from '../../src/shared/json.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
-import { parseAgentResult } from '../../src/plugins/shared/native-agent/result.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
-test('exhausted Memory and Reflection edits preserve their active resources and the following Policy step runs', async (t) => {
+test('unchanged Memory and Reflection workspaces preserve their active resources and the following Policy step runs', (t) =>
+  runResourceEdits(t, false));
+test('Memory and Reflection return structural rejection reasons before sealing the Agent call', (t) =>
+  runResourceEdits(t, true));
+
+async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
+  const attempts = { memory: 0, reflection: 0 };
   const agent: OperationDefinition = {
     id: 'agent.invalid-learning',
     contract: agentContract,
     configSchema: {},
     create: async () => ({
-      async execute() {
-        return parseAgentResult('I have no structured edit.');
+      async execute(raw) {
+        const input = object(raw);
+        const cwd = String(input.cwd);
+        const metadata = JSON.parse(
+          await readFile(join(cwd, 'context/input.json'), 'utf8'),
+        );
+        const path = metadata.editConstraints?.allowedPaths?.[0];
+        const role = path ? 'reflection' : 'memory';
+        attempts[role]++;
+        if (correctInvalid && attempts[role] === 1) {
+          if (path) await rm(join(cwd, 'candidate', path));
+          else
+            await writeFile(join(cwd, 'candidate/note.md'), Buffer.from([0]));
+          return { text: 'Submitted changes.' };
+        }
+        if (correctInvalid) {
+          assert.match(
+            String(input.message),
+            role === 'memory'
+              ? /Binary Memory resource: note\.md/
+              : /Reflection delete denied.*prompt/,
+          );
+        }
+        return { text: 'No edits needed.' };
       },
       async dispose() {},
     }),
@@ -92,11 +119,16 @@ test('exhausted Memory and Reflection edits preserve their active resources and 
   const result = await f.run();
   assert.equal(result.status, 'succeeded');
   assert.deepEqual(result.output, { visited: 2 });
+  assert.deepEqual(
+    attempts,
+    correctInvalid
+      ? { memory: 2, reflection: 2 }
+      : { memory: 1, reflection: 1 },
+  );
   const runs = await f.manager.facts.list('evolution-runs');
   assert.deepEqual(runs.map((r) => r.kind).sort(), ['memory', 'reflection']);
   for (const r of runs) {
-    assert.equal(r.status, 'rejected');
-    assert.match(string(r.reason), /3 format retries/);
+    assert.equal(r.status, 'no-change');
   }
   const calls = await f.manager.facts.list('calls');
   for (const binding of ['_memory', '_reflection']) {
@@ -106,7 +138,7 @@ test('exhausted Memory and Reflection edits preserve their active resources and 
     );
     assert.deepEqual(
       attempts.map((c) => c.status),
-      Array<string>(4).fill('failed'),
+      ['succeeded'],
     );
   }
   assert.ok(object(snapshots[0]?.memory).ref);
@@ -120,6 +152,104 @@ test('exhausted Memory and Reflection edits preserve their active resources and 
   assert.equal(
     await readFile(join(root, 'guidance.md'), 'utf8'),
     'Original guidance',
+  );
+}
+
+test('Reflection repairs a blocked directory and an unportable name before exporting a dotfile edit', async (t) => {
+  const messages: string[] = [];
+  const agent: OperationDefinition = {
+    id: 'agent.directory-editor',
+    contract: agentContract,
+    configSchema: {},
+    create: async () => ({
+      async execute(input) {
+        const task = object(input);
+        messages.push(String(task.message));
+        const directory = join(
+          String(task.cwd),
+          'candidate/resources/editable/guidance',
+        );
+        if (messages.length === 1)
+          await writeFile(
+            join(directory, 'sub'),
+            'Blocks the selected directory',
+          );
+        else if (messages.length === 2)
+          await writeFile(join(directory, 'dist'), 'Reserved export path');
+        else if (messages.length === 3)
+          await writeFile(join(directory, 'package.json'), '{}');
+        else
+          await writeFile(
+            join(directory, '.settings', '.instructions'),
+            'Updated',
+          );
+        return { text: 'Updated guidance.' };
+      },
+      async dispose() {},
+    }),
+  };
+  const target: OperationDefinition = {
+    id: 'test.directory-target',
+    contract: defineContract({
+      id: 'contract.directory-target',
+      input_schema: {},
+      output_schema: {},
+    }),
+    configSchema: {
+      type: 'object',
+      properties: {
+        guidance: { type: 'string', 'x-rsi-path': 'directory' },
+        nested: { type: 'string', 'x-rsi-path': 'directory' },
+      },
+    },
+    create: async () => ({ execute: async () => ({}), async dispose() {} }),
+  };
+  const fixture = await managerFixture(async () => ({}), {
+    plugins: [agent, reflectionDefinition, target],
+    bindings: {
+      editor: { plugin: agent.id, config: {} },
+      editable: {
+        plugin: target.id,
+        config: { guidance: './guide', nested: './guide/sub/empty' },
+      },
+    },
+    policy: {
+      defaults: { reflection: { configFile: 'reflection.yaml' } },
+      steps: [{ id: 'work', type: 'invoke', use: 'driver' }],
+      output: '${{ steps.work.output }}',
+    },
+  });
+  t.after(fixture.dispose);
+  const root = fixture.manager.rootDirectory;
+  await mkdir(join(root, 'guide/sub/empty'), { recursive: true });
+  await mkdir(join(root, 'guide/.settings'));
+  await writeFile(join(root, 'guide/.settings/.instructions'), 'Original');
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    JSON.stringify({
+      trigger: { on: 'after-step', step: 'work' },
+      targets: { include: { editable: ['guidance', 'nested'] } },
+      implementation: {
+        ref: reflectionDefinition.id,
+        config: { agentRef: 'editor' },
+      },
+    }),
+  );
+  await fixture.run();
+  const [run] = await fixture.manager.facts.list('evolution-runs');
+  assert.equal(run?.status, 'activated', String(run?.reason));
+  assert.equal(messages.length, 4);
+  assert.match(messages[1]!, /directory.*sub\/empty/);
+  assert.match(messages[2]!, /Unsafe resource entry dist/);
+  assert.match(messages[3]!, /project directory.*package\.json/i);
+  const revision = (await fixture.manager.facts.list('revisions')).find(
+    (r) => r.kind === 'generated',
+  );
+  assert.ok(revision);
+  await fixture.manager.reflection().apply(String(revision.ref));
+  assert.equal(
+    await readFile(join(root, 'guide/.settings/.instructions'), 'utf8'),
+    'Updated',
   );
 });
 

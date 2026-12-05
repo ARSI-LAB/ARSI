@@ -5,7 +5,7 @@ import {
 } from '../fixtures/operator-sdk/environment.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, copyFile, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test, { type TestContext } from 'node:test';
@@ -16,6 +16,7 @@ import {
   type AgentOutput,
   type JsonObject,
   type OperationDefinition,
+  type RuntimeContext,
 } from '../../src/contracts/index.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { object, string } from '../../src/shared/json.js';
@@ -37,6 +38,12 @@ async function setup(
     repairLimit?: number;
     budget?: JsonObject;
     failSummary?: boolean;
+    summarize?: (context: RuntimeContext) => Promise<AgentOutput>;
+    diagnose?: (context: RuntimeContext) => Promise<AgentOutput>;
+    diagnoseMetrics?: (
+      context: RuntimeContext,
+      input: JsonObject,
+    ) => Promise<AgentOutput>;
   } = {},
 ) {
   const fixture = await prepareOperatorProposerFixture();
@@ -49,6 +56,9 @@ async function setup(
       caseIds: ['fixed'],
       maxAttempts: options.maxAttempts ?? 3,
       repairLimit: options.repairLimit ?? 3,
+      ...(options.diagnoseMetrics
+        ? { metricsEnabled: true, maxRounds: 2 }
+        : {}),
     },
   };
   const bindings = object(recipe.bindings);
@@ -70,11 +80,28 @@ async function setup(
   recipe.budget = {
     operations: 256,
     evaluationRuns: 14,
-    modelCalls: 32,
     elapsedWallMs: 2400000,
     cleanupReserveMs: 60000,
     ...options.budget,
   };
+  if (options.diagnoseMetrics) {
+    const profiler = join(fixture.root, 'msprof.mjs');
+    await copyFile(
+      new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
+      profiler,
+    );
+    await chmod(profiler, 0o755);
+    const benchmark = object(
+      object(object(bindings.evaluator).config).benchmark,
+    );
+    object(benchmark.config).profiling = {
+      enabled: false,
+      cacheEnabled: false,
+      msprofBin: profiler,
+      maxAttempts: 1,
+      attemptTimeoutSeconds: 10,
+    };
+  }
   await writeFile(fixture.recipePath, stringify(recipe));
   const runtime = await createRuntime({ rootDirectory: fixture.root });
   t.after(() => runtime.dispose());
@@ -90,7 +117,7 @@ async function setup(
     configSchema: { type: 'object' },
     async create() {
       return {
-        async execute(request, context): Promise<JsonObject> {
+        async execute(request, context): Promise<AgentOutput> {
           const input = object(
             JSON.parse(
               await readFile(join(request.cwd, 'context/input.json'), 'utf8'),
@@ -107,10 +134,12 @@ async function setup(
               'utf8',
             ),
           });
-          await context.charge('modelCalls', 1);
           const stage = input.stage;
-          if (stage === 'diagnose')
-            return {
+          if (stage === 'diagnose-metrics' && options.diagnoseMetrics)
+            return options.diagnoseMetrics(context, input);
+          if (stage === 'diagnose') {
+            if (options.diagnose) return options.diagnose(context);
+            await context.callAgentTool('submit_diagnosis', {
               issues: options.noIssues
                 ? []
                 : [
@@ -121,9 +150,11 @@ async function setup(
                       evidence: ['x does not change in the visible loop'],
                     },
                   ],
-            };
-          if (stage === 'diagnose-metrics')
-            return {
+            });
+            return { text: 'Source diagnosis complete.' };
+          }
+          if (stage === 'diagnose-metrics') {
+            await context.callAgentTool('submit_diagnosis', {
               status: 'hypothesis',
               category: 'vector',
               summary: 'Check the profiled vector operation',
@@ -131,37 +162,34 @@ async function setup(
               rootCause: 'The input expression repeats vector work',
               recommendedFix: 'Compute the repeated expression once',
               evidence: [object(object(input.evidenceGuide).example)],
-            };
+            });
+            return { text: 'Measured diagnosis complete.' };
+          }
           if (stage === 'summarize') {
             if (options.failSummary) throw new Error('Fixture summary failure');
-            return {
-              explanation: 'Measured facts guide the next attempt',
-              lessons: [
-                { text: 'Measured fixture feedback', basis: 'hypothesis' },
-              ],
-              avoidPatterns: [
-                { text: 'Repeat failed changes', basis: 'hypothesis' },
-              ],
-              tryPatterns: [
-                {
-                  text: 'Use another source-backed hypothesis',
-                  basis: 'hypothesis',
-                },
-              ],
-            };
+            if (options.summarize) return options.summarize(context);
+            for (const [category, text] of [
+              ['lesson', 'Measured fixture feedback'],
+              ['avoid', 'Repeat failed changes'],
+              ['try', 'Use another source-backed hypothesis'],
+            ] as const) {
+              await context.callAgentTool('register_insight', {
+                category,
+                text,
+                basis: 'hypothesis',
+              });
+            }
+            return { text: 'Measured facts guide the next attempt' };
           }
           const marker = options.markers?.[generated++];
-          return {
-            edits: marker
-              ? [
-                  {
-                    path: string(input.sourcePath),
-                    content: operatorFixtureSource(marker),
-                  },
-                ]
-              : [],
-            reason: 'Fixture source change',
-          };
+          assert.deepEqual(request.capture, ['candidate']);
+          assert.equal(request.tools, undefined);
+          if (marker)
+            await writeFile(
+              join(request.cwd, 'candidate', string(input.sourcePath)),
+              operatorFixtureSource(marker),
+            );
+          return { text: 'Fixture source change' };
         },
         async dispose() {},
       };
@@ -458,7 +486,6 @@ test('empty diagnosis performs only baseline and final SDK measurements without 
   assert.deepEqual(output.attempts, []);
   assert.equal(output.historyRef, null);
   assert.equal(object(result.usage).evaluationRuns, 2);
-  assert.equal(object(result.usage).modelCalls, 1);
   assert.equal(f.requests.length, 1);
 });
 
@@ -472,7 +499,74 @@ test('three unchanged attempts each receive a real summary while SDK only evalua
     ['no-change', 'no-change', 'no-change'],
   );
   assert.equal(object(result.usage).evaluationRuns, 2);
-  assert.equal(object(result.usage).modelCalls, 7);
+  assert.equal(f.requests.length, 7);
+});
+
+test('repeated insight registrations are acknowledged and recorded once across a summary supplement', async (t) => {
+  const lesson = {
+    category: 'lesson',
+    text: 'Compare the evaluated source first.',
+    basis: 'hypothesis',
+  };
+  const otherBasis = { ...lesson, basis: 'agent-report' };
+  const otherCategory = { ...lesson, category: 'try' };
+  const otherText = { ...lesson, text: 'Compare the kernel inputs.' };
+  let rounds = 0;
+  const f = await setup(t, {
+    maxAttempts: 1,
+    async summarize(context) {
+      const register = (insight: JsonObject) =>
+        context.callAgentTool('register_insight', insight);
+      if (++rounds === 1) {
+        await assert.rejects(register({ ...lesson, text: '  ' }));
+        assert.deepEqual(
+          await Promise.all([register(lesson), register(lesson)]),
+          [{ accepted: true }, { accepted: true }],
+        );
+        return { text: '' };
+      }
+      for (const insight of [lesson, otherBasis, otherCategory, otherText])
+        assert.deepEqual(await register(insight), { accepted: true });
+      return { text: 'The attempt kept the original candidate.' };
+    },
+  });
+  const experiment = await f.manager.run(f.recipePath, {
+    id: 'unique-insights',
+  });
+  assert.equal(experiment.status, 'succeeded');
+  assert.equal(rounds, 2);
+  const history = object(
+    await f.manager.artifacts.readJson(
+      string(object(experiment.output).historyRef),
+    ),
+  );
+  assert.ok(Array.isArray(history.summaryRefs));
+  const summary = object(
+    await f.manager.artifacts.readJson(string(history.summaryRefs[0])),
+  );
+  assert.deepEqual(summary.lessons, [
+    { text: lesson.text, basis: lesson.basis },
+    { text: otherBasis.text, basis: otherBasis.basis },
+    { text: otherText.text, basis: otherText.basis },
+  ]);
+  assert.deepEqual(summary.tryPatterns, [
+    { text: otherCategory.text, basis: otherCategory.basis },
+  ]);
+  const calls = await f.manager.facts.list('calls');
+  const summaryCall = calls.find((call) => call.bindingId === 'summarizer');
+  assert.ok(summaryCall);
+  const summaryAgent = calls.find(
+    (call) =>
+      call.bindingId === 'agent' && call.parentCallId === summaryCall.callId,
+  );
+  assert.ok(summaryAgent);
+  assert.deepEqual(
+    object(summaryAgent.output).toolCalls,
+    [lesson, otherBasis, otherCategory, otherText].map((input) => ({
+      name: 'register_insight',
+      input,
+    })),
+  );
 });
 
 test('three attempts with three repairs stay within fourteen SDK runs and restart from entry source', async (t) => {
@@ -489,7 +583,7 @@ test('three attempts with three repairs stay within fourteen SDK runs and restar
     Array.from({ length: 3 }, () => ['verification-failed', 3]),
   );
   assert.equal(object(result.usage).evaluationRuns, 14);
-  assert.equal(object(result.usage).modelCalls, 16);
+  assert.equal(f.requests.length, 16);
   const fresh = f.requests.filter((r) => object(r.input).stage === 'generate');
   assert.equal(fresh.length, 3);
   assert.ok(fresh.every((r) => r.source === f.entrySource));
@@ -507,7 +601,7 @@ test('configured static attempts and repairs exceed former ceilings and resume r
       { length: 20 },
       (_, i) => `fixture:incorrect # extended-${i}`,
     ),
-    budget: { evaluationRuns: 22, modelCalls: 32 },
+    budget: { evaluationRuns: 22 },
   });
   const result = await f.manager.run(f.recipePath, { id: 'extended-static' });
   const output = object(result.output);
@@ -574,6 +668,155 @@ test('summary failure prevents adoption and retry repeats the unfinished summary
   assert.ok((await f.manager.facts.list('call-attempts')).length > 0);
 });
 
+for (const phase of ['static', 'metrics'] as const)
+  test(`${phase} summary exhaustion leaves the incumbent and measured work intact`, async (t) => {
+    const f = await setup(t, {
+      markers: ['fixture:latency=8'],
+      noIssues: phase === 'metrics',
+      ...(phase === 'metrics'
+        ? {
+            async diagnoseMetrics(context, input) {
+              await context.callAgentTool('submit_diagnosis', {
+                status: 'hypothesis',
+                category: 'vector',
+                summary: 'Measured vector activity',
+                reasoning: 'The profile identifies a vector metric',
+                rootCause: 'A hypothesis about vector work',
+                recommendedFix: 'Test vector work hoisting',
+                evidence: [object(input.evidenceGuide).example],
+              });
+              return { text: '' };
+            },
+          }
+        : {}),
+      async summarize() {
+        return { text: '  ' };
+      },
+    });
+    await assert.rejects(
+      f.manager.run(f.recipePath, { id: `missing-${phase}-summary` }),
+      /Agent delivery incomplete.*Write the attempt summary/,
+    );
+    const record = await f.manager.get(`missing-${phase}-summary`);
+    assert.equal(record.status, 'failed');
+    const partial = object(record.partialOutput);
+    assert.equal(
+      partial.bestCandidateRef,
+      object(record.application).initialCandidateRef,
+    );
+    assert.equal(partial.finalMeasurementRef, null);
+    const calls = await f.manager.facts.list('calls');
+    const generation = calls.find(
+      (call) =>
+        call.bindingId === 'proposer' &&
+        object(call.output ?? {}).status === 'created',
+    );
+    assert.ok(generation);
+    assert.ok(
+      calls.some(
+        (call) =>
+          call.bindingId === 'evaluator' &&
+          call.status === 'succeeded' &&
+          object(call.input).action === 'evaluate' &&
+          object(call.input).candidateRef ===
+            object(generation.output).candidateRef,
+      ),
+    );
+    assert.equal(
+      f.requests.filter(({ input }) => input.stage === 'summarize').length,
+      4,
+    );
+    const requestCount = f.requests.length;
+    await assert.rejects(
+      f.manager.run(f.recipePath, {
+        id: `missing-${phase}-summary`,
+        resume: true,
+      }),
+      /Agent delivery incomplete.*Write the attempt summary/,
+    );
+    assert.equal(f.requests.length, requestCount);
+  });
+
+test('initial static diagnosis exhaustion records one failed attempt and retains the baseline', async (t) => {
+  const f = await setup(t, {
+    async diagnose(context) {
+      await assert.rejects(
+        context.callAgentTool('submit_diagnosis', {
+          issues: [
+            {
+              issue_type: 'loop_invariant_hoisting',
+              issue_summary: 'A claimed invariant',
+              problematic_code: ['not in the source'],
+              evidence: ['The claim is unsupported'],
+            },
+          ],
+        }),
+        /does not occur/,
+      );
+      return { text: 'No valid diagnosis.' };
+    },
+  });
+  const result = await f.manager.run(f.recipePath, {
+    id: 'unavailable-diagnosis',
+  });
+  assert.equal(result.status, 'succeeded');
+  const output = object(result.output);
+  assert.equal(output.stopReason, 'diagnosis-unavailable');
+  assert.equal(
+    output.bestCandidateRef,
+    object(result.application).initialCandidateRef,
+  );
+  assert.ok(Array.isArray(output.attempts));
+  assert.deepEqual(
+    output.attempts.map((attempt) => object(attempt).outcome),
+    ['proposal-failed'],
+  );
+  assert.deepEqual(
+    f.requests.map(({ input }) => input.stage),
+    ['diagnose', 'diagnose', 'diagnose', 'diagnose', 'summarize'],
+  );
+});
+
+test('a blank metric diagnosis reason is rejected and a supplement can supply one', async (t) => {
+  let rounds = 0;
+  const f = await setup(t, {
+    noIssues: true,
+    async diagnoseMetrics(context, input) {
+      if (++rounds === 1) {
+        await assert.rejects(
+          context.callAgentTool('submit_diagnosis', {
+            status: 'no-new-hypothesis',
+            reason: '  ',
+          }),
+        );
+        await assert.rejects(
+          context.callAgentTool('submit_diagnosis', {
+            status: 'hypothesis',
+            category: 'vector',
+            summary: 'Measured vector activity',
+            reasoning: '  ',
+            rootCause: 'Speculative vector overhead',
+            recommendedFix: 'Hoist vector work',
+            evidence: [object(input.evidenceGuide).example],
+          }),
+        );
+        return { text: 'No valid diagnosis yet.' };
+      }
+      await context.callAgentTool('submit_diagnosis', {
+        status: 'no-new-hypothesis',
+        reason: 'The profile offers no supported transformation.',
+      });
+      return { text: '' };
+    },
+  });
+  const result = await f.manager.run(f.recipePath, {
+    id: 'nonblank-diagnosis',
+  });
+  assert.equal(result.status, 'succeeded');
+  assert.equal(object(result.output).stopReason, 'no-new-hypothesis');
+  assert.equal(rounds, 2);
+});
+
 test('independent timing instability retains the generated candidate and completed search; recovery adds no effects', async (t) => {
   const f = await setup(t, { markers: ['fixture:latency=8'] });
   const counter = join(f.root, 'worker-count');
@@ -620,43 +863,53 @@ test('SDK infrastructure failure stops static search without being treated as a 
   );
 });
 
-test('Manager stops operator search at the shared model budget and releases acquired instances', async (t) => {
+test('Manager stops operator search at the shared evaluation budget and releases acquired instances', async (t) => {
   const f = await setup(t, {
     markers: ['fixture:latency=8'],
-    budget: { modelCalls: 1 },
+    budget: { evaluationRuns: 1 },
   });
+  const id = 'evaluation-budget';
   await assert.rejects(
-    f.manager.run(f.recipePath, { id: 'model-budget' }),
-    /budget/i,
+    f.manager.run(f.recipePath, { id }),
+    /Budget exceeded: evaluationRuns/,
   );
-  const experiment = await f.manager.get('model-budget');
+  const experiment = await f.manager.get(id);
   assert.equal(experiment.status, 'failed');
-  assert.equal(object(experiment.usage).modelCalls, 1);
   assert.equal(object(experiment.usage).evaluationRuns, 1);
-  assert.ok(
-    (await f.manager.facts.list('instances')).every(
-      (instance) => instance.status === 'released',
-    ),
-  );
+  const instances = await f.manager.facts.list('instances');
+  assert.ok(instances.length > 0);
+  assert.ok(instances.every((instance) => instance.status === 'released'));
+
   const calls = await f.manager.facts.list('calls');
+  const requests = f.requests.length;
   await assert.rejects(
-    f.manager.run(f.recipePath, { id: 'model-budget', resume: true }),
-    /Budget exceeded: modelCalls/,
+    f.manager.run(f.recipePath, { id, resume: true }),
+    /Budget exceeded: evaluationRuns/,
   );
   for (const call of calls.filter((call) => call.status === 'succeeded'))
     assert.deepEqual(
       await f.manager.facts.read('calls', string(call.callId)),
       call,
     );
+  assert.equal(f.requests.length, requests);
   assert.ok((await f.manager.facts.list('call-attempts')).length > 0);
-  const retried = await f.manager.get('model-budget');
+  const retried = await f.manager.get(id);
   assert.equal(retried.status, 'failed');
-  assert.equal(object(retried.usage).modelCalls, 1);
   assert.equal(object(retried.usage).evaluationRuns, 1);
-  const retryCalls = await f.manager.facts.list('calls');
-  const completedCalls = (records: typeof calls) =>
-    records.filter((call) => call.status === 'succeeded');
-  assert.deepEqual(completedCalls(retryCalls), completedCalls(calls));
+  const previousIds = new Set(calls.map((call) => call.callId));
+  const completed = (await f.manager.facts.list('calls')).filter(
+    (call) => call.status === 'succeeded' && !previousIds.has(call.callId),
+  );
+  assert.equal(completed.length, 2);
+  assert.ok(completed.every((call) => call.bindingId === '_application'));
+  assert.deepEqual(completed.map((call) => call.path).sort(), [
+    'acquire',
+    'release',
+  ]);
+  assert.equal(
+    object(completed[0]!.input).instanceId,
+    object(completed[1]!.input).instanceId,
+  );
   assert.ok(
     (await f.manager.facts.list('instances')).every(
       (instance) => instance.status === 'released',
@@ -873,3 +1126,61 @@ test('an unavailable Ascend C delivery replay preserves the independently measur
     'unavailable',
   );
 });
+
+for (const unknown of [false, true]) {
+  test(`Operator summary resume ${unknown ? 'blocks an unconfirmed Agent' : 'reuses a completed Agent'}`, async (t) => {
+    let summaries = 0;
+    const f = await setup(t, {
+      markers: ['fixture:latency=8'],
+      maxAttempts: 1,
+      async summarize() {
+        summaries++;
+        if (unknown && summaries === 1)
+          throw Object.assign(
+            new Error('Summary Agent cleanup was unconfirmed'),
+            {
+              status: 'unknown',
+            },
+          );
+        return { text: 'The fixture candidate improved measured latency.' };
+      },
+    });
+    const putJson = f.manager.artifacts.putJson.bind(f.manager.artifacts);
+    let interrupt = !unknown;
+    f.manager.artifacts.putJson = async (value) => {
+      if (
+        interrupt &&
+        value !== null &&
+        typeof value === 'object' &&
+        'schemaVersion' in value &&
+        value.schemaVersion === 'rsi.operator-summary/v1'
+      ) {
+        interrupt = false;
+        throw new Error('Operator summary publication interrupted');
+      }
+      return putJson(value);
+    };
+
+    const id = 'summary-resume';
+    await assert.rejects(
+      f.manager.run(f.recipePath, { id }),
+      unknown ? /cleanup was unconfirmed/ : /summary publication interrupted/,
+    );
+    assert.equal(summaries, 1);
+
+    const resume = f.manager.run(f.recipePath, { id, resume: true });
+    if (unknown) await assert.rejects(resume, /outcome remains unconfirmed/);
+    else {
+      const result = await resume;
+      assert.equal(result.status, 'succeeded');
+      const history = object(
+        await f.manager.artifacts.readJson(
+          string(object(result.output).historyRef),
+        ),
+      );
+      assert.ok(Array.isArray(history.summaryRefs));
+      assert.equal(history.summaryRefs.length, 1);
+    }
+    assert.equal(summaries, 1);
+  });
+}

@@ -1,5 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import {
+  AgentDeliveryIncompleteError,
+  OperationRejectedError,
   type JsonObject,
   type OperationDefinition,
   type OperatorSummarizerInput,
@@ -11,7 +13,6 @@ import { parseConfig, validate } from '../../shared/schema.js';
 import {
   requestOperatorAgent,
   sourceSnapshot,
-  OperatorModelOutputError,
   type OperatorStageInput,
 } from '../shared/operator-attempt/agent.js';
 import {
@@ -25,11 +26,12 @@ import {
   readOperatorCandidate,
   readOperatorSource,
   staticFacts,
-  assertSummaryEvidence,
+  assertInsightEvidence,
 } from '../shared/operator-attempt/service.js';
 import {
   metricsSummarySchema,
-  summaryResponseSchema,
+  registerInsightSchema,
+  type OperatorInsight,
   summarySchema,
   type MetricsHistory,
   type MetricsSummary,
@@ -88,39 +90,68 @@ async function summaryExplanation(
     | 'tryPatterns'
   >
 > {
-  try {
-    const response = await requestOperatorAgent(
-      'summarize',
-      agentRef,
-      request,
-      context,
-      timeoutMs,
+  const refs = strings(request.input.measurementRefs);
+  const response = await requestOperatorAgent(
+    'summarize',
+    agentRef,
+    request,
+    context,
+    timeoutMs,
+    [
+      {
+        name: 'register_insight',
+        description:
+          'Record one lesson, specific change to avoid, or next experiment, with its evidence basis.',
+        inputSchema: registerInsightSchema,
+      },
+    ],
+    {
+      validateTool(name, input, accepted) {
+        assertInsightEvidence(input.basis, refs);
+        if (
+          accepted.some(
+            (call) =>
+              call.name === name &&
+              call.input.category === input.category &&
+              call.input.text === input.text &&
+              call.input.basis === input.basis,
+          )
+        )
+          return 'already-accepted';
+      },
+      missingDelivery: (_accepted, text) =>
+        text.trim()
+          ? undefined
+          : 'Write the attempt summary in your final reply.',
+    },
+  ).catch((error: unknown) => {
+    if (!(error instanceof AgentDeliveryIncompleteError)) throw error;
+    throw new OperationRejectedError(
+      `Operator summary unavailable. ${error.message}`,
+      {
+        cause: error,
+      },
     );
-    const content = parseConfig<
-      Pick<
-        MetricsSummary,
-        'explanation' | 'lessons' | 'avoidPatterns' | 'tryPatterns'
-      >
-    >(summaryResponseSchema, response, 'Operator summary response');
-    try {
-      assertSummaryEvidence(content, strings(request.input.measurementRefs));
-    } catch (error) {
-      throw new OperatorModelOutputError(
-        error instanceof Error ? error.message : String(error),
-        { cause: error },
-      );
-    }
-    return { summaryStatus: 'available', ...content };
-  } catch (error) {
-    if (!(error instanceof OperatorModelOutputError)) throw error;
-    return {
-      summaryStatus: 'unavailable',
-      explanation: `Summary unavailable: ${error.message}`,
-      lessons: [],
-      avoidPatterns: [],
-      tryPatterns: [],
-    };
+  });
+  const insights: Record<'lesson' | 'avoid' | 'try', OperatorInsight[]> = {
+    lesson: [],
+    avoid: [],
+    try: [],
+  };
+  for (const call of response.toolCalls ?? []) {
+    if (call.name !== 'register_insight') continue;
+    const { category, text, basis } = parseConfig<
+      OperatorInsight & { category: keyof typeof insights }
+    >(registerInsightSchema, call.input, 'Registered operator insight');
+    insights[category].push({ text, basis });
   }
+  return {
+    summaryStatus: 'available',
+    explanation: response.text,
+    lessons: insights.lesson,
+    avoidPatterns: insights.avoid,
+    tryPatterns: insights.try,
+  };
 }
 
 async function storeSummary(
@@ -236,7 +267,6 @@ export const createOperatorSummarizer: OperationDefinition<
           decisionRef: input.decisionRef,
           ...details,
         },
-        outputSchema: summaryResponseSchema,
       },
       context,
       config.modelRequestTimeoutMs,

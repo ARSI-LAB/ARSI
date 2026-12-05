@@ -2,12 +2,12 @@ import { RuntimeContext } from '../../src/contracts/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Policy } from '../../src/runtime/policy/index.js';
-import type { PolicyExecutionOptions } from '../../src/runtime/policy/executor.js';
-import type { JsonObject, JsonValue } from '../../src/contracts/index.js';
 import {
-  AgentOutputError,
-  AgentOutputRetriesExhaustedError,
-} from '../../src/contracts/runtime/errors.js';
+  partialPolicyOutput,
+  type PolicyExecutionOptions,
+} from '../../src/runtime/policy/executor.js';
+import type { JsonObject, JsonValue } from '../../src/contracts/index.js';
+import { AgentDeliveryIncompleteError } from '../../src/contracts/runtime/errors.js';
 import { object } from '../../src/shared/json.js';
 
 const base = {
@@ -94,6 +94,10 @@ test('an unavailable foreach item leaves other items executable and survives che
         first: '${{ steps.first.output.checked }}',
         last: '${{ steps.map.output[2].value }}',
         after: '${{ steps.after.output.count }}',
+        completed: '${{ steps.first.status }}',
+        partial: '${{ steps.map.status }}',
+        unavailable: '${{ steps.missing.status }}',
+        reason: '${{ steps.missing.reason }}',
       },
     },
     { contracts: { contract: () => contract } },
@@ -108,19 +112,25 @@ test('an unavailable foreach item leaves other items executable and survives che
     invoke: async (_name: string, input: JsonValue): Promise<JsonValue> => {
       const value = object(input);
       if (value.entry === 'b')
-        throw new AgentOutputRetriesExhaustedError(
-          3,
-          new AgentOutputError('invalid item b'),
-          {},
-        );
+        throw new AgentDeliveryIncompleteError('invalid item b');
       if (value.entry) return { value: value.entry };
       if (Object.hasOwn(value, 'checked')) return value;
       consumed.push(value.value!);
       return value;
     },
   };
-  const expected = { first: 'a', last: 'c', after: 1 };
-  assert.deepEqual(await policy.execute(settings), expected);
+  const result = object(await policy.execute(settings));
+  assert.match(String(result.reason), /invalid item b/);
+  const expected = {
+    first: 'a',
+    last: 'c',
+    after: 1,
+    completed: 'completed',
+    partial: 'partial',
+    unavailable: 'unavailable',
+    reason: result.reason,
+  };
+  assert.deepEqual(result, expected);
   assert.deepEqual(consumed.sort(), ['a', 'c']);
   assert.ok(snapshot);
   const journal = object(snapshot.journal);
@@ -140,6 +150,64 @@ test('an unavailable foreach item leaves other items executable and survives che
     expected,
   );
 });
+
+test('a checkpoint projection reports unavailable and unfinished steps', async () => {
+  const contract = {
+    id: 'contract.work',
+    input_schema: true,
+    output_schema: true,
+  };
+  const policy = new Policy(
+    {
+      ...base,
+      require: { work: { contract: contract.id } },
+      steps: ['ready', 'missing', 'pending'].map((id) => ({
+        id,
+        type: 'invoke',
+        use: 'work',
+        with: id,
+      })),
+      partial_output: {
+        schema: true,
+        value: {
+          ready: '${{ steps.ready.status }}',
+          readyOutput: '${{ steps.ready.output }}',
+          missing: '${{ steps.missing.status }}',
+          missingReason: '${{ steps.missing.reason }}',
+          missingOutput: '${{ steps.missing.output }}',
+          pending: '${{ steps.pending.status }}',
+          pendingOutput: '${{ steps.pending.output }}',
+        },
+      },
+    },
+    { contracts: { contract: () => contract } },
+  );
+  let snapshot: JsonObject | undefined;
+  const settings = {
+    ...options(),
+    async checkpoint(value: JsonObject) {
+      snapshot = value;
+    },
+    async invoke(_name: string, input: JsonValue) {
+      if (input === 'missing')
+        throw new AgentDeliveryIncompleteError('Selection is missing');
+      if (input === 'pending') throw new Error('Interrupted before output');
+      return 'retained';
+    },
+  };
+  await assert.rejects(policy.execute(settings), /Interrupted before output/);
+  assert.ok(snapshot);
+  assert.deepEqual(partialPolicyOutput(policy, settings, snapshot), {
+    ready: 'completed',
+    readyOutput: 'retained',
+    missing: 'unavailable',
+    missingReason: 'steps/missing: Selection is missing',
+    missingOutput: null,
+    pending: 'pending',
+    pendingOutput: null,
+  });
+});
+
 test('explicit state, independent execution, lazy input defaults and loop output use the outer scope', async () => {
   const policy = new Policy({
     ...base,

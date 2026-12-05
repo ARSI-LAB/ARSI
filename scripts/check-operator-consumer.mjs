@@ -47,21 +47,22 @@ evaluator.run.timeoutSeconds=45;
 recipe.policy={id:'policy.operator-search',config:{goal:'Installed functional fixture',caseIds:['fixed'],maxAttempts:1,repairLimit:0,metricsEnabled:false}};
 recipe.bindings.agent={plugin:'agent.installed-operator-fixture',config:{}};
 recipe.bindings.proposer={plugin:'proposer.operator',config:{agentRef:'agent',task:{directory:join(example,'task')},embedding:{python:embeddingPython,modelDirectory,identityFile,resourcesDirectory,retrievalScript:embeddingPython}}};
-recipe.budget={operations:256,evaluationRuns:14,modelCalls:32,elapsedWallMs:2400000,cleanupReserveMs:60000};
+recipe.budget={operations:256,evaluationRuns:14,elapsedWallMs:2400000,cleanupReserveMs:60000};
 const path=join(example,'recipe.search.fixture.yaml');await writeFile(path,stringify(recipe));
 const runtime=await createRuntime({rootDirectory:join(example,'search-workspace')});const stages=[];
 const promptStages=['diagnose','generate','summarize'];
 const readPrompts=async directory=>Object.fromEntries(await Promise.all(promptStages.map(async stage=>[stage,await readFile(join(directory,stage+'.md'),'utf8')])));
 let expectedPrompts;
-runtime.registry.registerOperation({id:'agent.installed-operator-fixture',contract:agentContract,configSchema:{type:'object'},async create(){return{async execute(request,context){await context.charge('modelCalls',1);const input=JSON.parse(await readFile(join(request.cwd,'context/input.json'),'utf8'));const stage=input.stage;stages.push(stage);
+runtime.registry.registerOperation({id:'agent.installed-operator-fixture',contract:agentContract,configSchema:{type:'object'},async create(){return{async execute(request,context){const input=JSON.parse(await readFile(join(request.cwd,'context/input.json'),'utf8'));const stage=input.stage;stages.push(stage);
 const instructions=await readFile(join(request.cwd,'AGENTS.md'),'utf8');
 assert.ok(instructions.startsWith(expectedPrompts[stage].trimEnd()),'the selected prompt reaches the Agent');
 assert.match(await readFile(join(request.cwd,'context/sources',input.sourcePath),'utf8'),/def kernel_function/);
 if(stage!=='summarize')assert.ok(await readFile(join(request.cwd,'context/task/task.json'),'utf8'));
 assert.ok(await readFile(join(request.cwd,'roles/operator-reviewer.md'),'utf8'));
-if(stage==='diagnose')return{issues:[{issue_type:'loop_invariant_hoisting',issue_summary:'Invariant expression inside loop',problematic_code:['        y = x + 1'],evidence:['x does not change in the loop']}]};
-if(stage==='summarize')return{explanation:'Synthetic measured result',lessons:[],avoidPatterns:[],tryPatterns:[]};
-return{edits:[{path:input.sourcePath,content:source('fixture:latency=8')}],reason:'Installed fixture change'};
+if(stage==='diagnose'){await context.callAgentTool('submit_diagnosis',{issues:[{issue_type:'loop_invariant_hoisting',issue_summary:'Invariant expression inside loop',problematic_code:['        y = x + 1'],evidence:['x does not change in the loop']}]});return{text:'Found one source-backed opportunity'};}
+if(stage==='summarize')return{text:'Synthetic measured result'};
+assert.deepEqual(request.capture,['candidate']);assert.equal(request.tools,undefined);
+await writeFile(join(request.cwd,'candidate',input.sourcePath),source('fixture:latency=8'));return{text:'Installed fixture change'};
 },async dispose(){}};}});
 try{
 expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts'));

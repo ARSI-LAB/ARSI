@@ -11,7 +11,7 @@ import { useObservation } from './use-observation';
 import {
   traceRows,
   traceAgents,
-  traceMessageLabel,
+  traceActivityLabel,
   eventText,
   type TraceRow,
 } from './trace-model';
@@ -70,10 +70,7 @@ export function TraceInspector({
       label: parent ? `${parent.label} › ${agent.label}` : agent.label,
     };
   });
-  const agentEvents = events.filter((event) => event.runId === run);
-  const nativeFinishObserved = agentEvents.some(
-    (event) => event.type === 'run.finished',
-  );
+  const agentRows = rows.filter((row) => row.runId === run);
   const [filter, setFilter] = useState<Filter>('Activity');
   const [selection, setSelection] = useState<string | null>(null);
   const [parentEvent, setParentEvent] = useState<number | null>(null);
@@ -82,20 +79,18 @@ export function TraceInspector({
   const [page, setPage] = useState(0);
   const [inputsOpen, setInputsOpen] = useState(false);
   const [detailOpen, setDetailOpen] = useState(false);
-  const visible = rows.filter(
+  const visible = agentRows.filter(
     (r) =>
-      r.runId === run &&
-      (filter === 'All events' ||
-        (filter === 'Activity' &&
-          (r.kind !== 'event' || r.childRunId !== undefined)) ||
-        (filter === 'Model' && r.kind === 'model') ||
-        (filter === 'Tools' && r.kind === 'tool') ||
-        (filter === 'Errors' && r.status === 'Failed')),
+      filter === 'All events' ||
+      (filter === 'Activity' &&
+        (r.kind !== 'event' || r.childRunId !== undefined)) ||
+      (filter === 'Model' && r.kind === 'model') ||
+      (filter === 'Tools' && r.kind === 'tool') ||
+      (filter === 'Errors' && r.status === 'Failed'),
   );
   const selected = visible.find((r) => r.id === selection) ?? visible[0];
-  const runFinished = finished || nativeFinishObserved;
   const selectedLabel =
-    selected && traceMessageLabel(selected, moreEvents, runFinished);
+    selected && traceActivityLabel(selected, moreEvents, finished);
   const linkedRun = selected?.childRunId;
   const showEvent = detailOpen && !!selected;
   const payloadRef = showEvent
@@ -270,7 +265,8 @@ export function TraceInspector({
           sequence={
             trace.finalResponses.find((item) => item.runId === run)?.sequence
           }
-          finished={runFinished}
+          callFinished={finished}
+          responseFinished={finished || !!agentRows.at(-1)?.nativeFinished}
           main={run === 'main'}
         />
       ) : null}
@@ -296,10 +292,9 @@ export function TraceInspector({
       ) : null}
       {finished &&
       !moreEvents &&
-      !nativeFinishObserved &&
-      agentEvents.length > 0 ? (
+      agentRows.some((row) => !row.nativeFinished) ? (
         <p className="trace-notice">
-          No run outcome was observed for this Agent.
+          At least one round for this Agent has no recorded run outcome.
         </p>
       ) : null}
       <div
@@ -311,7 +306,7 @@ export function TraceInspector({
           aria-label="Recorded events"
         >
           {windowRows.map((row, i) => {
-            const label = traceMessageLabel(row, moreEvents, runFinished);
+            const label = traceActivityLabel(row, moreEvents, finished);
             return (
               <React.Fragment key={row.id}>
                 {i === 0 || windowRows[i - 1]?.step !== row.step ? (
@@ -384,15 +379,9 @@ export function TraceInspector({
                       ? 'Failed'
                       : row.duration !== null
                         ? `${scoreLabel(row.duration)} s`
-                        : row.status === 'Streaming'
+                        : row.status === 'Streaming' || row.status === 'Running'
                           ? label.status
-                          : row.status === 'Running'
-                            ? moreEvents
-                              ? 'More events not loaded'
-                              : finished
-                                ? 'Completion not observed'
-                                : row.status
-                            : ''}
+                          : ''}
                   </span>
                 </button>
               </React.Fragment>

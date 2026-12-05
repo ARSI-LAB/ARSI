@@ -32,30 +32,40 @@ async function localModel(onRequest?: (count: number) => void, readTurns = 4) {
     for (const message of request.messages ?? [])
       if (message.role === 'tool')
         seenTools.set(message.tool_call_id, String(message.content));
-    const toolUse = requests <= readTurns;
+    const tools = [];
+    if (requests <= readTurns)
+      tools.push(
+        ...[0, 1].map((index) => ({
+          id: 'read-' + requests + '-' + index,
+          type: 'function',
+          function: {
+            name: 'read',
+            arguments: JSON.stringify({
+              path: 'candidate/a.md',
+              offset: 1,
+              limit: 1,
+            }),
+          },
+        })),
+      );
+    if (requests === readTurns + 1)
+      tools.push({
+        id: 'write-a',
+        type: 'function',
+        function: {
+          name: 'write',
+          arguments: JSON.stringify({ path: 'candidate/a.md', content: 'A1' }),
+        },
+      });
+    const toolUse = tools.length > 0;
     const delta = toolUse
       ? {
           role: 'assistant',
-          tool_calls: [0, 1].map((index) => ({
-            index,
-            id: 'read-' + requests + '-' + index,
-            type: 'function',
-            function: {
-              name: 'read',
-              arguments: JSON.stringify({
-                path: 'candidate/a.md',
-                offset: 1,
-                limit: 1,
-              }),
-            },
-          })),
+          tool_calls: tools.map((tool, index) => ({ ...tool, index })),
         }
       : {
           role: 'assistant',
-          content: JSON.stringify({
-            edits: [{ op: 'replace', path: 'a.md', content: 'A1' }],
-            reason: `Completed ${readTurns} tool turns, then final schema-valid JSON.`,
-          }),
+          content: `Completed ${readTurns} read turns and updated the candidate.`,
         };
     if (onRequest && requests === 2) return;
     res.writeHead(200, { 'content-type': 'text/event-stream' });
@@ -119,11 +129,7 @@ for (const failures of [1, 2]) {
       assert.equal(run.interruptions.length, failures);
       assert(run.interruptions.every((record) => record.status === 'failed'));
       assert.equal(run.output.completedRounds, 1);
-      assert.equal(model.requests, 1);
-      assert.equal(
-        object((await run.manager.get('gepa-runtime')).usage).modelCalls,
-        1,
-      );
+      assert.equal(model.requests, 2);
       assert.equal(run.evaluationCalls.length, 4);
       const calls = await run.manager.facts.list('calls');
       assert.equal(
@@ -152,70 +158,44 @@ for (const failures of [1, 2]) {
     }
   });
 }
-test('actual Pi reads managed candidate files and respects the Manager model-call budget', async () => {
+test('actual Pi reads managed candidate files across multiple requests', async () => {
   const previous = process.env.GEPA_LOCAL_FIXTURE_KEY;
   process.env.GEPA_LOCAL_FIXTURE_KEY = 'localhost-fixture-only';
-  const evidence: JsonObject[] = [];
+  const model = await localModel();
+  let run: Awaited<ReturnType<typeof runGepa>> | undefined;
   try {
-    for (const cap of [4, 12]) {
-      const model = await localModel();
-      let run: Awaited<ReturnType<typeof runGepa>> | undefined;
-      try {
-        if (cap === 4) {
-          let terminal: JsonObject | undefined;
-          let evaluations = -1;
-          await assert.rejects(
-            runGepa({
-              ...common,
-              modelCallBudget: cap,
-              realAgentEndpoint: model.endpoint,
-              onFailure: async (snapshot, calls) => {
-                terminal = snapshot;
-                evaluations = calls.evaluationCalls.length;
-              },
-            }),
-            /modelCalls/i,
-          );
-          assert.equal(terminal?.status, 'failed');
-          assert.equal(evaluations, 2);
-          assert.equal(model.requests, 4);
-        } else {
-          run = await runGepa({
-            ...common,
-            modelCallBudget: cap,
-            realAgentEndpoint: model.endpoint,
-          });
-          const rounds = run.output.rounds as JsonObject[];
-          assert.equal(run.output.completedRounds, 1);
-          assert.equal(rounds[0]!.status, 'admitted');
-          assert.equal(model.requests, 5);
-          assert.equal(model.seenTools.size, 8);
-          assert.ok(
-            [...model.seenTools.values()].every(
-              (value) => value.includes('A0') && !value.includes('error'),
-            ),
-          );
-        }
-        evidence.push({
-          cap,
-          requests: model.requests,
-          observedReadResults: model.seenTools.size,
-          completedRounds: run?.output.completedRounds ?? null,
-          status: run ? 'succeeded' : 'failed',
-        });
-      } finally {
-        if (run) {
-          await run.manager.dispose();
-          await rm(run.root, { recursive: true, force: true });
-        }
-        await model.close();
-      }
-    }
+    run = await runGepa({ ...common, realAgentEndpoint: model.endpoint });
+    const rounds = run.output.rounds as JsonObject[];
+    assert.equal(run.output.completedRounds, 1);
+    assert.equal(rounds[0]!.status, 'admitted');
+    assert.equal(model.requests, 6);
+    assert.equal(model.seenTools.size, 9);
+    assert.match(model.seenTools.get('write-a') ?? '', /successfully wrote/i);
+    assert.ok(
+      [...model.seenTools]
+        .filter(([id]) => id.startsWith('read-'))
+        .every(([, value]) => value.includes('A0') && !value.includes('error')),
+    );
+    console.log(
+      'LOCAL_PI_PROOF ' +
+        JSON.stringify([
+          {
+            requests: model.requests,
+            observedToolResults: model.seenTools.size,
+            completedRounds: run.output.completedRounds,
+            status: 'succeeded',
+          },
+        ]),
+    );
   } finally {
+    if (run) {
+      await run.manager.dispose();
+      await rm(run.root, { recursive: true, force: true });
+    }
+    await model.close();
     if (previous === undefined) delete process.env.GEPA_LOCAL_FIXTURE_KEY;
     else process.env.GEPA_LOCAL_FIXTURE_KEY = previous;
   }
-  console.log('LOCAL_PI_PROOF ' + JSON.stringify(evidence));
 });
 test('actual public Manager cancellation terminates in-flight Pi and starts no candidate evaluation', async () => {
   const previous = process.env.GEPA_LOCAL_FIXTURE_KEY;
@@ -233,7 +213,6 @@ test('actual public Manager cancellation terminates in-flight Pi and starts no c
     await assert.rejects(
       runGepa({
         ...common,
-        modelCallBudget: 12,
         realAgentEndpoint: model.endpoint,
         signal: controller.signal,
         onFailure: async (snapshot) => {

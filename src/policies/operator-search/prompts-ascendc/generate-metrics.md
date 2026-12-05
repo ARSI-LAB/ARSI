@@ -2,7 +2,7 @@
 Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 SPDX-License-Identifier: Apache-2.0
 Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/rsi/prompts/generate-metrics.md.j2.
-RSI supplies the workspace, experiment budget and response schema.
+RSI supplies the workspace, experiment budget and delivery tools.
 -->
 
 # Generate a metrics-guided AscendC candidate
@@ -23,7 +23,7 @@ Read the entry and its helpers under `context/sources/`. For a recorded AscendC 
   return the output. Keep this adapter and its constants unchanged unless the
   recorded positional structure itself must be mirrored exactly.
 
-Return the complete replacement file, not a diff.
+Edit the authorized source file under `candidate/`.
 Preserve the public adapter and any recording constants and imports it uses. Do not introduce a different public entry point.
 
 ## Correctness and delivery constraints
@@ -111,14 +111,44 @@ compute by default.
 
 ## Budget and evidence economy
 
-Work within the experiment’s configured budget. The profile, source and matched references are already supplied; inspect them once, do not run builds, tests or the evaluator, avoid subagents, and return the JSON object promptly.
+Work within the experiment’s configured budget. The profile, source and matched references are already supplied; inspect them once, do not run builds, tests or the evaluator and complete the requested delivery promptly.
 
-## Output
+## Deliver the edit
 
-Return one JSON object matching outputSchema with `edits` and `reason`. Each
-edit has a `path` taken exactly from `editablePaths` in `context/input.json`
-and `content` containing the complete replacement for that file. Read the entry
-at `sourcePath` and helpers under `context/sources/`. Snapshots are read-only.
-Explain the mechanism, the invariant to preserve and what evaluation should
-check in `reason`. Return empty edits and the reason when no supported change
-remains. Return JSON only.
+Edit the existing files under `candidate/` at the exact paths listed in
+`editablePaths` in `context/input.json`. Preserve the task contract while testing
+the supplied bottleneck hypothesis. Keep tests, timing code and external writes
+outside the task.
+
+Use your final reply to explain the change and its expected tradeoff. If no
+supported change remains, leave the candidate unchanged and explain the reason.
+
+## Use history without turning uncertainty into a ban
+
+Program-owned `facts` and `measurementRefs` record formal Evaluator results. Each
+lesson, avoid pattern and try pattern has `text` and `basis`:
+
+- `evaluation`: an observation backed by this attempt's formal measurements.
+- `agent-report`: an Agent's account of local probes or other unverified observations.
+- `hypothesis`: a static inference or an untested explanation or next experiment.
+
+Only formal results establish measured candidate outcomes. Agent reports and
+hypotheses remain advisory. Do not turn a failed concrete candidate into a ban on
+an entire technique, require proven speedup before proposing, or accumulate
+prerequisites that block every next experiment. Avoid repeating the same measured
+losing transformation unless a changed assumption or mechanism makes the new
+experiment distinct; explain that difference.
+
+## Submit an experiment, not a preselected winner
+
+A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
+it does not need a demonstrated speedup. State the hypothesis and what formal
+evaluation would falsify. Uncertainty about performance alone is not a reason
+to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
+which candidate the Policy should see. Evaluator measures candidates and Selector
+decides promotion. Cheap static checks of bounds and coverage are appropriate.
+
+If the recommended implementation violates an invariant, correct the implementation
+while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
+can be formed within the authorized scope.
+explain the concrete obstacle. Do not claim that this proves global optimality.

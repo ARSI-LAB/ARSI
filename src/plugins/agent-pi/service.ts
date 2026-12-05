@@ -1,10 +1,5 @@
-import { withAgentExecutionTimeout } from '../shared/agent-timeout.js';
+import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import { randomUUID } from 'node:crypto';
-import { isRetryableAgentOutputError } from '../../contracts/runtime/errors.js';
-import {
-  formatCorrection,
-  maxAgentFormatRetries,
-} from '../../shared/agent-output.js';
 import type {
   AgentInput,
   AgentOutput,
@@ -17,7 +12,7 @@ import { configDefaults, type AgentPiConfig } from './schema.js';
 import { createPiSession, type PiTask } from './session.js';
 export { resolveModelConfig } from './session.js';
 
-/** Pi uses its SDK in process; observations and budget charges are explicit calls. */
+/** Pi runs its SDK in process and publishes observations through the runtime. */
 export const createAgentPi: OperationDefinition<
   AgentInput,
   AgentOutput,
@@ -36,47 +31,27 @@ export const createAgentPi: OperationDefinition<
         const session = await createPiSession(
           config,
           async (role, goal, parent, childSignal) => {
-            let message = goal;
-            for (let retry = 0; ; retry++) {
-              childSignal.throwIfAborted();
-              const runId = `child-${randomUUID()}`;
-              context.event.emit('rsi/agent-observation', {
-                runId: parent.runId,
-                event: {
-                  type: 'subagent.activity',
-                  activity: 'started',
-                  childRunId: runId,
-                  text: message,
-                },
-              });
-              try {
-                return await runTask(
-                  {
-                    ...parent,
-                    role,
-                    message,
-                    runId,
-                    parentRunId: parent.runId,
-                    outputSchema: {
-                      type: 'object',
-                      properties: { findings: { type: 'string' } },
-                      required: ['findings'],
-                      additionalProperties: false,
-                    },
-                  },
-                  childSignal,
-                );
-              } catch (error) {
-                childSignal.throwIfAborted();
-                if (!isRetryableAgentOutputError(error)) throw error;
-                if (retry === maxAgentFormatRetries)
-                  return {
-                    findings:
-                      'No usable specialist findings were available after format retries.',
-                  };
-                message = formatCorrection(goal, retry + 1, error);
-              }
-            }
+            childSignal.throwIfAborted();
+            const runId = `child-${randomUUID()}`;
+            context.event.emit('rsi/agent-observation', {
+              runId: parent.runId,
+              event: {
+                type: 'subagent.activity',
+                activity: 'started',
+                childRunId: runId,
+                text: goal,
+              },
+            });
+            return runTask(
+              {
+                cwd: parent.cwd,
+                role,
+                message: goal,
+                runId,
+                parentRunId: parent.runId,
+              },
+              childSignal,
+            );
           },
         );
         return session.execute(task, context.extend({ signal }));

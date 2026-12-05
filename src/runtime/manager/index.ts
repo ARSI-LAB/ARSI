@@ -828,13 +828,6 @@ export class Manager {
         facts: manager.facts,
         workspaces: manager.workspaces,
         runAgentProcess(this: RuntimeContext, spec, onLine) {
-          if (
-            recipe.budget.modelCalls !== undefined ||
-            this.scope?.limits.modelCalls !== undefined
-          )
-            throw new Error(
-              'Native CLI execution cannot enforce the configured modelCalls budget',
-            );
           return agentProcessLauncher({
             project: this.agentProject ?? this.directory,
             signal: this.signal,
@@ -988,12 +981,16 @@ export class Manager {
             ? prior.callId
             : callIdentity(id, binding, path, input);
         },
-        invoke: (binding, input, path, scope) =>
+        invoke: (binding, input, path, scope, validateResourceEdit) =>
           businessWait(
             calls.invoke(
               binding,
               input,
-              root.extend({ scope, signal: scope.signal }),
+              root.extend({
+                scope,
+                signal: scope.signal,
+                validateResourceEdit,
+              }),
               path,
             ),
             scope.signal,

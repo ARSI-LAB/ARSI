@@ -40,7 +40,6 @@ evidence:
   excludeSteps: [baseline, baseline_score, validate, test]
 targets: { include: [proposer] }
 budget:
-  modelCalls: 12
   timeoutSeconds: 600
 ```
 
@@ -54,7 +53,7 @@ budget:
 | `targets` | No | Object | All Policy bindings | Which calling bindings receive the mounted Memory snapshot during `ctx.invokeAgent`. |
 | `goal` | No | Nonempty path string | Built-in [`memory-agent/goal.md`](../../../src/plugins/memory-agent/goal.md) | UTF-8 nonempty text file describing what experience to consolidate. |
 | `implementation` | No | Object | `memory.agent` (`contract.memory`) | Select and configure the Memory generator plugin. |
-| `budget` | No | Object | `{}` (no local caps) | Per-invocation limits (`modelCalls`, `timeoutSeconds`, `evidenceBytes`). |
+| `budget` | No | Object | `{}` (no local caps) | Per-invocation limits (`timeoutSeconds`, `evidenceBytes`). |
 
 ### `trigger` fields
 
@@ -106,7 +105,6 @@ Built-in `memory.agent` accepts these fields under `implementation.config` (see 
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `budget.modelCalls` | No | Integer `>= 0` | No local cap | Maximum new model calls in one Memory invocation (`0` blocks new model calls). |
 | `budget.timeoutSeconds` | No | Integer `1`–`2147483` | No local cap | Maximum wall time in seconds for one Memory invocation. |
 | `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. |
 
@@ -117,6 +115,8 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 When an eligible binding calls `ctx.invokeAgent`, the Runtime mounts its pinned nonempty snapshot read-only at `context/memory/` in a derived copy of the caller's Agent project. `AGENTS.md` and `CLAUDE.md` list the read-only files. The resulting Agent call receipt records `metadata.memoryVersionRef`.
 
 ## Execution outcomes and persistence
+
+`memory.agent` edits the active Memory’s working copy in `candidate/`. The Runtime validates the changes before activating a new version.
 
 | Status | Meaning |
 | --- | --- |

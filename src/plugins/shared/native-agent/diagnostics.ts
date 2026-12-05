@@ -3,23 +3,30 @@ import type {
   AgentProcessLauncher,
   RuntimeContext,
 } from '../../../contracts/index.js';
+import type { AgentToolEndpoint } from './tool-server.js';
 import { redactText } from '../../../shared/secrets.js';
 
 export function nativeDiagnostics(
   context: RuntimeContext,
   diagnosticValues: readonly string[],
+  endpoint?: AgentToolEndpoint,
 ): {
   launch: AgentProcessLauncher;
   record: (observation: AgentObservation) => void;
   redact: (message: string) => string;
 } {
   // Some adapters serialize native errors into diagnostic strings.
+  const authorization = endpoint?.headers.Authorization;
+  const secrets = authorization
+    ? [
+        ...diagnosticValues,
+        authorization,
+        authorization.slice('Bearer '.length),
+      ]
+    : diagnosticValues;
   const values = [
     ...new Set(
-      diagnosticValues.flatMap((value) => [
-        value,
-        JSON.stringify(value).slice(1, -1),
-      ]),
+      secrets.flatMap((value) => [value, JSON.stringify(value).slice(1, -1)]),
     ),
   ].sort((a, b) => b.length - a.length);
   const redact = (message: string): string => redactText(message, values);

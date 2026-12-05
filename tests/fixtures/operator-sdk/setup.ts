@@ -195,7 +195,6 @@ export async function prepareOperatorFixture(): Promise<{
       budget: {
         operations: 30,
         evaluationRuns: 2,
-        modelCalls: 0,
         elapsedWallMs: 2400000,
         cleanupReserveMs: 60000,
       },

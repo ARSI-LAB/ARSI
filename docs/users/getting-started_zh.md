@@ -85,7 +85,7 @@ lockfile: dependencies.lock
 
 Target 用来划定本次优化的修改范围：哪些文件或目录可以改、允许新建/修改/删除哪些文件，以及文件大小和总改动量的限制。下面以创建 `my-experiment/target.yaml`为例：
 
-- Application 会在提交候选时校验，拒绝不符合规则的修改。
+- Application 在记录候选前，按 Target 规则校验修改后的文件。
 
 ```yaml
 schemaVersion: rsi.target/v1
@@ -158,7 +158,6 @@ bindings:
 budget:
   operations: 100
   evaluationRuns: 4
-  modelCalls: 100
   elapsedWallMs: 21600000
   cleanupReserveMs: 60000
 ```
@@ -175,13 +174,12 @@ budget:
 
 ### Budget
 
-上面的 Recipe 列出了 Runtime 内置的全部五个预算字段。
+上面的 Recipe 列出了 Runtime 内置的全部四个预算字段。
 
 | 字段               | 限制什么                                                                                                                        | 省略时                  |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------- |
 | `operations`       | Runtime 执行的操作调用次数，包括 Application 初始化、插件调用和嵌套调用。<br>一次 Policy 循环可能触发多次操作。                 | 无此项上限              |
 | `evaluationRuns`   | Evaluator 启动评测的次数。一次评测可以包含多个任务。<br/>本例最多四次，分别是基线验证、训练评测、候选有修改时的验证和最终测试。 | 无此项上限              |
-| `modelCalls`       | 由支持请求计量的 Agent 后端记账的请求，包括 Pi 输出纠正和子 Agent。<br/>PS：Evaluator Solver 请求由评测侧单独统计。             | 无此项上限              |
 | `elapsedWallMs`    | 从实验开始计算的业务执行时长上限，单位为毫秒。<br/>恢复时沿用原开始时间计算，包含中断期间。                                     | 无 Runtime 墙钟时长上限 |
 | `cleanupReserveMs` | 等待释放实例、关闭插件等清理工作的时长上限，单位为毫秒。                                                                        | 无 Runtime 清理期限     |
 

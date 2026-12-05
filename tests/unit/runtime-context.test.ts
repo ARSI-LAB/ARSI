@@ -64,7 +64,7 @@ test('Manager inherits extensions and execution constraints through concurrent c
           assert.equal(context.bindingId, 'worker');
           assert.equal(context.scope?.id, 'local');
           assert.equal(context.signal, context.scope?.signal);
-          await context.charge('modelCalls', 1);
+          await context.charge('customUnits', 1);
           return input;
         },
         async dispose() {},
@@ -81,7 +81,7 @@ test('Manager inherits extensions and execution constraints through concurrent c
       const scope = {
         id: 'local',
         signal,
-        limits: { modelCalls: 2, elapsedWallMs: 1000, evidenceBytes: 1000 },
+        limits: { elapsedWallMs: 1000, evidenceBytes: 1000 },
       };
       await Promise.all(
         ['a', 'b'].map((branch) =>
@@ -103,7 +103,7 @@ test('Manager inherits extensions and execution constraints through concurrent c
       context: base,
       plugins: [worker],
       bindings: { worker: { plugin: worker.id, config: {} } },
-      budget: { modelCalls: 2 },
+      budget: { customUnits: 2 },
     },
   );
   try {
@@ -120,9 +120,9 @@ test('Manager inherits extensions and execution constraints through concurrent c
     );
     assert.equal(base.testTrace, 'experiment');
     const budget = await fixture.manager.facts.read('budgets', 'test');
-    assert.equal(budget.modelCalls, 2);
+    assert.equal(budget.customUnits, 2);
     assert.deepEqual(budget.scopes, {
-      local: { operations: 2, modelCalls: 2 },
+      local: { operations: 2, customUnits: 2 },
     });
     for (const receipt of await fixture.manager.facts.list('calls')) {
       assert.equal(receipt.testTrace, undefined);

@@ -116,7 +116,8 @@ bindings:
 - `api_key` must be an environment-variable reference, not a literal key.
 
 - `timeoutMs` limits each model request. The underlying HTTP client uses a ten-minute request timeout when `timeoutMs` is omitted. Both timeout fields accept integer milliseconds from 1 to 2,147,483,647.
-- `executionTimeoutMs` limits the complete Agent invocation, including model requests, tools, output correction, context compaction, retry waits, and awaited subagents. It does not reset between requests.
+- `retries` allows Pi to retry transient model request failures, including HTTP 408 and 429.
+- `executionTimeoutMs` limits the complete Agent invocation, including model requests, tools, delivery supplements, context compaction, retry waits, and awaited subagents. It does not reset between requests.
 
 Set `settings.compaction.keepRecentTokens` under `bindings.agent.config` to adjust roughly how many recent context tokens Pi retains during compaction. The setting accepts a non-negative safe integer and uses the SDK default of 20,000 when omitted.
 
@@ -129,7 +130,7 @@ settings:
 ### Native CLI backends
 
 - **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts RSI, then verify the model through the CLI. Reuse existing settings without duplicating API addresses or keys in the Recipe.
-- **RSI handles invocation**: start the CLI, prepare the task workspace, prompt and session, use native tools to read task files, validate the result, and clean up processes and temporary invocation files when the call ends. The Agent returns proposed changes for RSI to check and apply.
+- **RSI** prepares the workspace, prompt and session, runs the CLI, validates the result and cleans up temporary files and processes.
 
 | Backend | Installation and configuration | Sign in or verify | Recipe `plugin` |
 | --- | --- | --- | --- |
@@ -157,8 +158,10 @@ Codex receives options supported by `codex app-server --help`. Claude Code recei
 | --- | --- |
 | Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH | Set the model in the native headless profile. For example, `options: ["--session-id", "existing-session-id"]` selects a saved session in that profile. |
+| DSH | Set the model in the headless profile. With session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes an earlier RSI session that used the same data directory without file capture. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
+
+File capture starts a fresh session in the prepared workspace. Omit native options that resume a session or switch workspaces, such as DSH’s `--session-id`, OpenCode’s `--session` and Claude Code’s `--worktree`.
 
 RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
 
@@ -169,7 +172,7 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 | DSH | `--profile`, `--from-default-profile`, `--patch`, `--json`, `--dump-config`, `--dump-config-schema`, `--dump-default-config`. |
 | OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles. |
 
-RSI keeps native model and authentication settings and validates proposed edits before applying them. Claude Code Hooks and MCP are disabled for RSI calls.
+Claude Code uses its native Hooks and MCP settings. RSI exposes the task’s declared business tools through an authenticated local MCP server.
 
 RSI launches Codex with `approval_policy = "never"`. Sandbox failures are returned to the agent without an approval prompt.
 
@@ -190,7 +193,7 @@ Resolve Doctor failures before running the experiment. `model-access: unchecked`
 
 When running from the source repository, replace `arsi` with `pnpm arsi`. If the native CLI cannot be found, open a new terminal or set `executable` to its full path under the binding's `config`.
 
-For native CLI backends, add `timeoutMs: 180000` to limit each Agent task to 3 minutes; omitting it leaves that deadline unset. These backends cannot enforce `budget.modelCalls`. The Agent proposes changes for RSI to check and apply. Configure project instructions, task message templates (`messageTemplates`), and Skills in the calling component, such as the Proposer.
+For native CLI backends, add `timeoutMs: 180000` to limit each Agent task to 3 minutes; omitting it leaves that deadline unset. Configure project instructions, task message templates (`messageTemplates`), and Skills in the calling component, such as the Proposer.
 
 ## Inference optimization
 
@@ -224,27 +227,13 @@ With `application.inference.config.remote.discoverParameters: true`, the launche
 
 ## Proposer file edits
 
-`proposer.agent` uses one Agent output schema for file edits. Each entry in `edits` has a path and an `op`. Use `replace` or `create` with full `content`, `patch` with exact `oldText` and `newText` in `changes`, or `delete` with only the path. A proposal can combine operations on different paths. The Proposer and Application enforce the edit constraints and Target permissions.
+`proposer.agent` edits a copy of the parent in `candidate/`. The Agent can explain the change in its final reply. The Application validates the captured files against the Target and `editConstraints`.
 
-A `patch` must be the only operation for its path. Duplicate whole-file edits use the existing merge and conflict handling.
+For a ranked batch, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Put optional reasons in `notes/01.md`, `notes/02.md`, and so on. If all copies are unchanged, the Proposer reports `no-change`.
 
-To migrate a custom Proposer prompt, remove `editProtocol` from the binding and give every edit an `op`. For whole-file edits, use `replace` for an existing file, `create` for a new file, and `delete` for a deletion. Existing tagged patch operations keep their fields.
+## Agent delivery and supplements
 
-## When an Agent reply is unusable
-
-A managed Agent gets the original request and up to three format corrections. A correction includes the validation error and uses the same project and output schema unless an admission hook changes them. Every attempt has its own call receipt and uses the existing budget. Once a reply is valid, the caller continues immediately.
-
-| Caller | After four invalid replies |
-| --- | --- |
-| Candidate Proposer | Keeps the parent candidate. An empty batch is used only when the response schema permits it. |
-| Memory and Reflection | Record the update as rejected and keep the active resources. The next Policy step runs. |
-| Anonymous artifact selector | Keeps the first candidate in the supplied order and its original measurement. The decision records that the Agent comparison was unavailable. |
-| Operator analysis, generation, repair, and summary | Record an unsuccessful proposal or repair, or retain confirmed facts with the summary marked unavailable. The search can proceed to the next round. |
-| Pi specialist | Tells the parent Agent that no usable findings were available. The parent can finish its task. |
-
-A custom Policy step with no valid fallback is checkpointed as `unavailable`. Steps that need its missing output are skipped. In a parallel `foreach`, successful items keep their original indices, including on resume. A later step can read a successful item directly. Reading a missing item or returning the entire incomplete array propagates the unavailability.
-
-If the final result depends on a missing output, the Policy can supply a valid `output_schema.default`. Otherwise the experiment finishes as `degraded`, with `outputUnavailableReason` and any declared, available `partialOutput`. Resuming a completed experiment reuses its result and budget. Cancellation, exhausted experiment budgets and unconfirmed process outcomes retain their own handling.
+When captured files fail validation or a required submission is missing, the Runtime requests up to three supplements within the same call budget and deadline. Accepted files and tool calls carry over. A batch Proposer publishes accepted changes in priority order. The proposal fails if any copy was rejected and none has accepted changes. Missing required tool submissions also fail the delivery.
 
 ## Limits and budgets
 
@@ -258,7 +247,6 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | ------------------------------------- | -------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
 | Recipe                                | `budget.operations`                                | Maximum Runtime operation calls, including nested calls.                                                                                                              | No experiment-wide call limit.                                                                                    |
 | Recipe                                | `budget.evaluationRuns`                            | Maximum evaluation calls; one call can cover several tasks. OperatorBench evaluation and profiling calls both count.                                                  | No experiment-wide evaluation-call limit.                                                                         |
-| Recipe                                | `budget.modelCalls`                                | Maximum model requests charged by supported backends, including retries, output corrections, and subagents; does not limit benchmark Solver or native Codex, Claude Code, or DSH requests. | No experiment-wide model-call limit.                                                                              |
 | Recipe                                | `budget.elapsedWallMs`                             | Maximum elapsed experiment time in milliseconds; resume includes time spent interrupted and does not restart the clock.                                               | No experiment-wide elapsed-time limit.                                                                            |
 | Recipe                                | `budget.cleanupReserveMs`                          | Separate duration limit in milliseconds for cleanup, such as releasing instances and closing plugins.                                                                 | No Runtime cleanup deadline.                                                                                      |
 | Pi                                    | `maxTokens`                                        | Maximum output tokens per model request.                                                                                                                              | Omit the output-token limit from the request; the model service decides.                                          |
@@ -277,7 +265,6 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | Pareto Evolution Proposer             | `maxRollouts`                                      | Task-rollout allowance across initial scoring, parent/proposal comparison, and population selection; separate from the evaluation-call budget.                        | Required; no default.                                                                                             |
 | Optuna Proposer                       | `python.timeoutMs`                                 | Duration limit for one Python worker invocation, in milliseconds.                                                                                                     | No separate duration limit for a worker invocation.                                                               |
 | Optuna Proposer                       | `maxSamplingAttempts`                              | Maximum sampling attempts across the search, including duplicate combinations that skip evaluation; `policy.config.maxTrials` separately limits evaluations.          | No additional sampling-attempt limit.                                                                             |
-| Memory or Reflection | `budget.modelCalls` | Maximum new model calls per Memory or Reflection invocation. Zero blocks new model calls. | No additional model-call cap. |
 | Memory or Reflection | `budget.timeoutSeconds` | Maximum wall time per Memory or Reflection invocation, in seconds. | No additional time limit. |
 | Memory or Reflection | `budget.evidenceBytes` | Maximum bytes in the projected evidence. | No additional module-level byte limit. |
 | Target                                | `entries[].content.maxBytes`                       | Maximum content size per file in the Target entry, in bytes.                                                                                                          | The Target sets no per-file size limit.                                                                           |

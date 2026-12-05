@@ -79,6 +79,12 @@ test('agent records preserve content without redaction and enforce call ownershi
   );
   assert.equal(result.total, 4);
   assert.equal(result.nextOffset, 1);
+  for (const round of [undefined, 0, 1.5])
+    assert.throws(
+      () =>
+        parseCallTrace({ ...result, items: [{ ...result.items[0], round }] }),
+      /round/,
+    );
   assert.equal(traceRows(result.items)[0].body, 'fixture-private-value');
   assert.deepEqual(result.finalResponses, [
     { runId: 'main', sequence: 2 },
@@ -167,7 +173,6 @@ test('instructions project the owned submission and only instruction files from 
     event: {
       type: 'task.submitted',
       text: 'Follow the recorded instructions. secret-fixture',
-      outputSchema: { type: 'object' },
     },
   });
   writer.record({
@@ -175,7 +180,6 @@ test('instructions project the owned submission and only instruction files from 
     event: {
       type: 'task.submitted',
       text: 'Check the baseline.',
-      outputSchema: { type: 'string' },
     },
   });
   const prompt = 'Review secret-fixture. ' + 'x'.repeat(9000);
@@ -233,7 +237,6 @@ test('instructions project the owned submission and only instruction files from 
     'Follow the recorded instructions. [REDACTED]',
   );
   assert.equal(result.submittedTask?.truncated, false);
-  assert.equal(JSON.parse(result.outputSchema?.text ?? 'null').type, 'object');
   assert.deepEqual(result.workspaceInstructions, [
     {
       path: 'AGENTS.md',
@@ -267,10 +270,6 @@ test('instructions project the owned submission and only instruction files from 
   assert.equal(child.statusCode, 200);
   const childInputs = parseCallInstructions(child.json());
   assert.equal(childInputs.submittedTask?.text, 'Check the baseline.');
-  assert.equal(
-    JSON.parse(childInputs.outputSchema?.text ?? 'null').type,
-    'string',
-  );
   assert.deepEqual(
     childInputs.workspaceInstructions,
     result.workspaceInstructions,
@@ -281,7 +280,6 @@ test('instructions project the owned submission and only instruction files from 
     'child-without-task',
   );
   assert.equal(withoutSubmission.submittedTask, null);
-  assert.equal(withoutSubmission.outputSchema, null);
   assert.equal(withoutSubmission.delegation, null);
   assert.equal(result.delegation, null);
   assert.equal(childInputs.delegation, null);
@@ -348,7 +346,6 @@ test('instructions project the owned submission and only instruction files from 
     event: {
       type: 'task.submitted',
       text: 'p'.repeat(40000),
-      outputSchema: {},
     },
   });
   await large.close();

@@ -142,7 +142,7 @@ test('Reflection preserves root overrides and resumes from locked definitions wi
     targets: { include: { worker: ['prompt'] } },
     goal,
     implementation: { ref: 'scoped.generator', config: { apiKey } },
-    budget: { modelCalls: 0, evidenceBytes: 4096 },
+    budget: { evidenceBytes: 4096 },
   });
   await writeFile(join(root, 'prompt.md'), 'current guidance');
   await writeFile(join(root, 'override-goal.md'), 'root override goal');

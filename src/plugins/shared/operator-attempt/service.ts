@@ -39,7 +39,15 @@ import {
   type OperatorInsight,
 } from './schema.js';
 
-export function assertSummaryEvidence(
+export function assertInsightEvidence(
+  basis: JsonValue,
+  measurementRefs: string[],
+): void {
+  if (basis === 'evaluation' && !measurementRefs.length)
+    throw new Error('Summary evaluation claims require an attempt measurement');
+}
+
+function assertSummaryEvidence(
   summary: {
     lessons: OperatorInsight[];
     avoidPatterns: OperatorInsight[];
@@ -47,13 +55,12 @@ export function assertSummaryEvidence(
   },
   measurementRefs: string[],
 ): void {
-  if (
-    !measurementRefs.length &&
-    [...summary.lessons, ...summary.avoidPatterns, ...summary.tryPatterns].some(
-      (item) => item.basis === 'evaluation',
-    )
-  )
-    throw new Error('Summary evaluation claims require an attempt measurement');
+  for (const item of [
+    ...summary.lessons,
+    ...summary.avoidPatterns,
+    ...summary.tryPatterns,
+  ])
+    assertInsightEvidence(item.basis, measurementRefs);
 }
 
 export async function readOperatorCandidate(

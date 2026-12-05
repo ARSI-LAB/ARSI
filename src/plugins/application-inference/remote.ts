@@ -10,7 +10,11 @@ import {
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getLogger } from '@logtape/logtape';
-import type { RuntimeContext, JsonObject } from '../../contracts/index.js';
+import {
+  OperationRejectedError,
+  type RuntimeContext,
+  type JsonObject,
+} from '../../contracts/index.js';
 import type { ApplicationBackend } from '../shared/file-application/files.js';
 import { safePath } from '../shared/file-application/target.js';
 import { digest, object, string } from '../../shared/json.js';
@@ -378,33 +382,50 @@ export async function createRemoteBackend(
   };
   const verify: ApplicationBackend['verify'] = async (directory, context) => {
     context.signal.throwIfAborted();
-    const parameters = object(
-      JSON.parse(await readFile(join(directory, parametersFile), 'utf8')),
-      'engine parameters',
-    );
-    if (!Object.keys(parameters).length)
-      throw new Error('Engine parameters must not be empty');
-    for (const key of Object.keys(parameters)) {
-      if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(key))
-        throw new Error(
-          `Engine parameter ${key} must be a lowercase argument name`,
-        );
+    let contents: string;
+    try {
+      contents = await readFile(join(directory, parametersFile), 'utf8');
+    } catch (error) {
       if (
-        (key === 'gpu_memory_utilization' && !tuneMemory) ||
-        [
-          'host',
-          'port',
-          'served_model_name',
-          'data_parallel_rpc_port',
-        ].includes(key)
+        error instanceof Error &&
+        'code' in error &&
+        ['ENOENT', 'EISDIR'].includes(String(error.code))
       )
-        throw new Error(
-          `Engine parameter ${key} is owned by deployment or calibration`,
+        throw new OperationRejectedError(
+          `Expected an engine parameters file: ${parametersFile}`,
+          { cause: error },
         );
+      throw error;
     }
-    if (parameters.gpu_memory_utilization !== undefined)
-      ratio(parameters.gpu_memory_utilization, 'gpu_memory_utilization');
-    return { parameters, parametersDigest: digest(parameters) };
+    try {
+      const parameters = object(JSON.parse(contents), 'engine parameters');
+      if (!Object.keys(parameters).length)
+        throw new Error('Engine parameters must not be empty');
+      for (const key of Object.keys(parameters)) {
+        if (!/^[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)*$/.test(key))
+          throw new Error(
+            `Engine parameter ${key} must be a lowercase argument name`,
+          );
+        if (
+          (key === 'gpu_memory_utilization' && !tuneMemory) ||
+          [
+            'host',
+            'port',
+            'served_model_name',
+            'data_parallel_rpc_port',
+          ].includes(key)
+        )
+          throw new Error(
+            `Engine parameter ${key} is owned by deployment or calibration`,
+          );
+      }
+      if (parameters.gpu_memory_utilization !== undefined)
+        ratio(parameters.gpu_memory_utilization, 'gpu_memory_utilization');
+      return { parameters, parametersDigest: digest(parameters) };
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      throw new OperationRejectedError(error.message, { cause: error });
+    }
   };
   const comparableResources = (
     resources: JsonObject,

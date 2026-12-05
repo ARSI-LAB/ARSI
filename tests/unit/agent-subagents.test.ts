@@ -23,7 +23,7 @@ test('Pi delegates the tool cancellation signal and rejects a late child result'
       assert.equal(task, 'Inspect');
       assert.equal(signal, controller.signal);
       controller.abort(reason);
-      return { findings: 'late result' };
+      return { text: 'late result' };
     },
   );
   assert(tool);

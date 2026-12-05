@@ -19,7 +19,7 @@ The fixed case uses seed 42 and zero numerical tolerance. The entry point is
 
 ## Configuration and execution
 
-The Recipe selects `input.py` with `application.config.entryFile`. To rename it, move the baseline file and update the entry path and its edit rule in the Target. The Agent reads a snapshot at `context/sources/<sourcePath>` and returns edits for paths in `editablePaths` in its stage input.
+The Recipe selects `input.py` with `application.config.entryFile`. To rename it, move the baseline file and update the entry path and its edit rule in the Target. The Agent reads the snapshot at `context/sources/<sourcePath>`. During generation and repair, it edits the corresponding files under `candidate/` at the paths listed in `editablePaths` and explains the change in its final reply.
 
 Use a Linux NPU host with CANN, torch, torch_npu, triton-ascend, and the profiling
 dependencies required by the pinned Evaluator SDK. Set `MODEL_NAME`,
@@ -101,7 +101,7 @@ selection. `finalValidity` records the independent final assessment, and
 `finalTimingStable` checks whether selected and reassessed latency differ by at
 most 5% of their mean. Treat these as observations under the recorded protocol.
 Repeated real-device measurements are required to establish reliable speedups.
-Manager enforces the Recipe's operation, model-call, evaluation, and time budgets.
+Manager enforces the Recipe's operation, evaluation, and time budgets.
 Budget exhaustion stops execution through the standard failure/recovery path.
 
 ## Search modes and limits
@@ -114,8 +114,10 @@ Static search first assesses the baseline, then diagnoses the frozen source and
 retrieves external guidance. Each new attempt starts from the entry candidate;
 repairs start from the failed candidate. A valid but slower candidate is
 summarized without promotion. An accepted improvement ends static search; an
-empty static diagnosis skips candidate generation. Both paths can proceed to
-the optional metrics stage.
+empty static diagnosis skips candidate generation. If the initial diagnosis
+remains unavailable after supplements, static search records one failed attempt
+and stops with `diagnosis-unavailable`. All three outcomes can proceed to the
+optional metrics stage.
 
 The metrics stage profiles the current best candidate, analyzes its measured
 bottlenecks, retrieves guidance, and generates a candidate from that incumbent.
@@ -123,12 +125,17 @@ It profiles each accepted improvement before the next round; without promotion,
 the unchanged incumbent's diagnostic evidence is reused. Unavailable profiling
 stops the metrics stage. Diagnosis may return `no-new-hypothesis` to stop without
 retrieval or generation. Three consecutive empty metric proposals also stop by
-default; any candidate resets that separate count. Both modes independently reassess the selected source
-at the end.
+default; any candidate resets that separate count. Both modes require a completed
+summary and recorded history before promoting a candidate. If summary delivery
+remains incomplete, the experiment stops with the delivery error and keeps the
+previous incumbent, completed measurements, and call receipts. Both modes
+independently reassess the selected source after a completed search.
 
 Generation submits a plausible testable candidate without first proving a speedup;
 formal evaluation and selection decide its outcome. History guidance items contain
-`text` and `basis` (`evaluation`, `agent-report`, or `hypothesis`). Local probe
+`text` and `basis` (`evaluation`, `agent-report`, or `hypothesis`). A metric diagnosis
+requires meaningful text fields, including the reason for `no-new-hypothesis`.
+The tools reject whitespace-only diagnosis fields and insight text. Local probe
 reports and static explanations are advisory, not formal measurements or blanket
 bans on future experiments. A no-change round has no candidate timing evidence.
 
@@ -150,7 +157,7 @@ bans on future experiments. A no-change round has no candidate timing evidence.
 | `bindings.evaluator.config.benchmark.config.warmup` / `repeat` | `5` / `20`    | Evaluation warmup and timed repetitions.                                                                                                                   |
 | `bindings.selector.config.minRelativeImprovement`              | `0.02`        | Required relative reduction in eligible candidate mean latency.                                                                                            |
 
-The Manager budget allows 4,096 operations, 65 evaluations, 2,048 model calls and 12 hours of elapsed time, with a 60-second cleanup reserve. Evaluations include both `evaluate` and `profile`. Model calls include requests following tool calls and requests by delegated agents. Adjust these limits to the available device time and model quota.
+The Manager budget allows 4,096 operations, 65 evaluations and 12 hours of elapsed time, with a 60-second cleanup reserve. Evaluations include both `evaluate` and `profile`. Adjust these limits to the available device time.
 
 The proposer stage and retrieval timeouts accept integer milliseconds from 0 to 2147483647. Omitted retrieval byte limits leave those dimensions unrestricted.
 The Application [Target](./target.yaml) controls source and changed-byte limits;

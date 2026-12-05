@@ -108,7 +108,7 @@ async function fixture(t: TestContext) {
       goal: 'Improve instructions',
       plugin: 'custom',
       config: {},
-      budget: { modelCalls: 0 },
+      budget: {},
     },
     invocation: {
       policyScopeId: 'root',
@@ -433,7 +433,17 @@ test('a nested file member is explicitly owned and cannot be deleted through its
   await f.observe();
   const result = await reflect({
     ...f.options,
-    invoke: async (_key, input) => {
+    invoke: async (_key, input, _path, _scope, validateResourceEdit) => {
+      const constraints = object(object(input).editConstraints);
+      assert.deepEqual(validateResourceEdit.directoryRootsFor?.(constraints), [
+        'resources/a/instructions',
+      ]);
+      assert.deepEqual(
+        validateResourceEdit.directoryRootsFor?.({
+          allowedPaths: ['resources/a/instructions/private/**/*'],
+        }),
+        [],
+      );
       const tree = parseFileTree(
         await f.artifacts.readJson(string(object(input).resourceRef)),
       );
@@ -508,7 +518,7 @@ test('a jointly owned file activates once for both bindings and exports once', a
   );
 });
 
-test('local generator failures, invalid edits and budgets preserve activation; global exhaustion propagates', async (t) => {
+test('local generator failures and invalid edits preserve activation while global exhaustion propagates', async (t) => {
   const f = await fixture(t);
   const cases: Array<[Record<string, string | null>, RegExp]> = [
     [{ 'resources/a/prompt': 'unauthorized' }, /outside authorized/],
@@ -538,21 +548,11 @@ test('local generator failures, invalid edits and budgets preserve activation; g
   });
   assert.equal(failed.status, 'rejected');
   await f.observe();
-  const zero = await reflect({
-    ...f.next('zero'),
-    config: {
-      ...f.options.config,
-      plugin: 'reflection.agent',
-    },
-  });
-  assert.equal(zero.status, 'rejected');
-  assert.match(zero.reason, /model-call budget exhausted/);
-  await f.observe();
   await assert.rejects(
     reflect({
       ...f.next('global'),
       invoke: async () => {
-        const error = new Error('Budget exceeded: modelCalls');
+        const error = new Error('Budget exceeded: operations');
         error.name = 'ExperimentBudgetExceeded';
         throw error;
       },

@@ -85,7 +85,7 @@ To prepare your own Baseline, put the original Agent Bundle's manifest, entry co
 
 The Target defines the scope of changes allowed during optimization: which files or directories can change, which files can be created, modified, or deleted, and the limits on file size and total changes. The example below creates `my-experiment/target.yaml`:
 
-- The Application validates the rules when committing a candidate and rejects changes that violate them.
+- The Application checks the edited files against the Target before recording a candidate.
 
 ```yaml
 schemaVersion: rsi.target/v1
@@ -158,7 +158,6 @@ bindings:
 budget:
   operations: 100
   evaluationRuns: 4
-  modelCalls: 100
   elapsedWallMs: 21600000
   cleanupReserveMs: 60000
 ```
@@ -175,13 +174,12 @@ A supported plugin field can use `${NAME}` for an environment reference. That sy
 
 ### Budget
 
-The Recipe lists all five built-in Runtime budget fields.
+The Recipe lists all four built-in Runtime budget fields.
 
 | Field              | What it limits                                                                                                                                                                               | When omitted                |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
 | `operations`       | Operation calls handled by the Runtime, including Application initialization, plugin calls, and nested calls.<br>One Policy iteration can trigger several operations.                        | No limit for this field     |
 | `evaluationRuns`   | Evaluator runs. A run can cover multiple tasks.<br/>This example allows up to four runs for Baseline validation, training evaluation, validation of a changed candidate, and the final test. | No limit for this field     |
-| `modelCalls`       | Requests charged by accounting-capable Agent backends, including Pi corrections and subagents.<br/>Note: Evaluator Solver requests are accounted separately.                                 | No limit for this field     |
 | `elapsedWallMs`    | Time allowed for experiment execution in milliseconds.<br/>On resume, the Runtime calculates the remaining time from the original start time, including downtime.                            | No Runtime wall-time limit  |
 | `cleanupReserveMs` | Time in milliseconds to wait for cleanup such as releasing instances and shutting down plugins.                                                                                              | No Runtime cleanup deadline |
 

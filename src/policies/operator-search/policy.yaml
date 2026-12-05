@@ -330,15 +330,15 @@ steps:
                 attempts: ${{ append(state.attempts, steps.handle_attempt.output) }}
               type: state
             - id: adopt
-              if: ${{ state.accepted }}
+              if: ${{ state.accepted || steps.propose.output.reasonCode == 'diagnosis-unavailable' }}
               then:
                 steps:
                   - id: retain_best
                     state:
-                      bestCandidateRef: ${{ state.currentCandidate }}
-                      bestMeasurementRef: ${{ state.currentMeasurement }}
+                      bestCandidateRef: ${{ if(state.accepted, state.currentCandidate, state.bestCandidateRef) }}
+                      bestMeasurementRef: ${{ if(state.accepted, state.currentMeasurement, state.bestMeasurementRef) }}
                       stopped: true
-                      stopReason: accepted
+                      stopReason: ${{ if(state.accepted, 'accepted', 'diagnosis-unavailable') }}
                     type: state
               type: if
         type: if
@@ -538,18 +538,13 @@ steps:
         if: ${{ state.accepted }}
         then:
           steps:
-            - id: retain_metrics_best
-              state:
-                bestCandidateRef: ${{ state.currentCandidate }}
-                bestMeasurementRef: ${{ state.currentMeasurement }}
-              type: state
             - id: profile_winner
               use: evaluator
               with:
                 action: profile
-                candidateRef: ${{ state.bestCandidateRef }}
+                candidateRef: ${{ state.currentCandidate }}
                 caseIds: ${{ config.caseIds }}
-                assessmentMeasurementRef: ${{ state.bestMeasurementRef }}
+                assessmentMeasurementRef: ${{ state.currentMeasurement }}
               type: invoke
             - id: remember_winner_profile
               state:
@@ -633,6 +628,8 @@ steps:
       - id: record_metric_round
         state:
           metricHistoryRef: ${{ steps.metrics_summarize.output.historyRef }}
+          bestCandidateRef: ${{ if(state.accepted, state.currentCandidate, state.bestCandidateRef) }}
+          bestMeasurementRef: ${{ if(state.accepted, state.currentMeasurement, state.bestMeasurementRef) }}
           noImprovementCount:
             ${{ if(state.accepted, 0, if(state.feasible, state.noImprovementCount + 1,
             state.noImprovementCount)) }}

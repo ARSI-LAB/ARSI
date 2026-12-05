@@ -1,7 +1,7 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ToolDefinition } from '@earendil-works/pi-coding-agent';
-import type { JsonObject } from '../../contracts/index.js';
+import type { AgentOutput } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import { roleNamePattern } from '../shared/agent-editing/project.js';
@@ -18,14 +18,14 @@ export async function readProjectRole(
   return { path, content: await readFile(path, 'utf8') };
 }
 
-/** Native Pi delegation stays inside the SDK call and its shared model budget. */
+/** Native Pi delegation runs within the parent Agent invocation. */
 export async function createProjectSubagentTool(
   cwd: string,
   invoke: (
     role: string,
     task: string,
     signal?: AbortSignal,
-  ) => Promise<JsonObject>,
+  ) => Promise<AgentOutput>,
 ): Promise<ToolDefinition | undefined> {
   const entries = await readdir(join(cwd, 'roles'), {
     withFileTypes: true,
@@ -63,7 +63,7 @@ export async function createProjectSubagentTool(
       );
       signal?.throwIfAborted();
       return {
-        content: [{ type: 'text', text: JSON.stringify(result) }],
+        content: [{ type: 'text', text: result.text }],
         details: {},
       };
     },

@@ -41,7 +41,7 @@ As long as there is evidence indicating a high likelihood of the issues listed a
 
 ## Output
 
-Return one JSON object matching outputSchema, with only `issues`:
+Call `submit_diagnosis` once with the full list of issues. Example tool arguments:
 
 ```json
 {
@@ -60,5 +60,4 @@ Return one JSON object matching outputSchema, with only `issues`:
 
 The example illustrates the format; use actual supplied source in every excerpt.
 Do not reword, trim or invent an excerpt. Use separate ranges for distant code.
-If no supported issue exists, return {"issues":[]}.
-Return JSON only, without fences, edits, measurements or surrounding prose.
+If no supported issue exists, submit `{"issues":[]}`.

@@ -1,4 +1,5 @@
-import { createBundleSdk } from 'agent-bundle-core';
+import { BundleError, createBundleSdk } from 'agent-bundle-core';
+import { OperationRejectedError } from '../../contracts/index.js';
 import type {
   ApplicationInput,
   ApplicationOutput,
@@ -24,7 +25,13 @@ export const createApplicationAgentbundle: OperationDefinition<
     async verify(directory, context): Promise<JsonObject> {
       context.signal.throwIfAborted();
       await validateSkills(directory);
-      const verified = await createBundleSdk().verify(directory);
+      const verified = await createBundleSdk()
+        .verify(directory)
+        .catch((error: unknown) => {
+          if (error instanceof BundleError && error.code !== 'INTERNAL')
+            throw new OperationRejectedError(error.message, { cause: error });
+          throw error;
+        });
       context.signal.throwIfAborted();
       return {
         bundleDigest: verified.digest,

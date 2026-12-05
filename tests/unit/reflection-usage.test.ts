@@ -12,7 +12,7 @@ import {
 import { createRuntime } from '../../src/runtime/context.js';
 import { object, string } from '../../src/shared/json.js';
 import { measurementFixture } from '../helpers/manager-fixture.js';
-test('Reflection without a local budget exceeds 50 calls and a subsequent Proposer uses the revised prompt', async (t) => {
+test('a subsequent Proposer uses the prompt activated by Reflection', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'rsi-reflection-use-'));
   const runtime = await createRuntime({ rootDirectory: directory });
   t.after(async () => {
@@ -31,6 +31,8 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
       return {
         async execute(raw, context): Promise<JsonObject> {
           const input = object(raw);
+          if (input.action === 'validate-edit')
+            return { action: 'validate-edit' };
           if (input.action === 'commit')
             return {
               action: 'commit',
@@ -86,33 +88,28 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
     configSchema: { type: 'object' },
     async create() {
       return {
-        async execute(raw, context) {
+        async execute(raw, context): Promise<JsonObject> {
           const request = object(raw);
           if (string(request.message).includes('Improve the Proposer prompt')) {
             generated++;
             assert.equal(request.maxModelCalls, undefined);
-            assert.equal(context.scope?.limits.modelCalls, undefined);
             assert.equal(context.scope?.limits.elapsedWallMs, undefined);
             assert.ok(
               (
                 await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8')
               ).trim(),
             );
-            for (let i = 0; i < 51; i++) await context.charge('modelCalls', 1);
-            return {
-              edits: [
-                {
-                  path: 'resources/proposer/prompt',
-                  content: 'Verify applicability first.',
-                },
-              ],
-              reason: 'Clarify the verification step',
-            };
+            assert.equal(request.tools, undefined);
+            await writeFile(
+              join(string(request.cwd), 'candidate/resources/proposer/prompt'),
+              'Verify applicability first.',
+            );
+            return { text: 'Clarify the verification step' };
           }
           prompts.push(
             await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8'),
           );
-          return { edits: [], reason: 'Keep the candidate' };
+          return { text: 'Keep the candidate' };
         },
         async dispose() {},
       };
@@ -188,7 +185,7 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
       application: { plugin: 'usage.application', config: {} },
       policy: { id: 'usage.policy', config: {}, input: {} },
       bindings: {},
-      budget: { modelCalls: 60, operations: 20, elapsedWallMs: 30000 },
+      budget: { operations: 20, elapsedWallMs: 30000 },
     }),
   );
   const result = await manager.run(recipePath, { id: 'usage.experiment' });
@@ -209,11 +206,6 @@ test('Reflection without a local budget exceeds 50 calls and a subsequent Propos
   assert.ok(proposerCall);
   const revisions = object(object(result.evolution).revisionRefs);
   assert.equal(proposerCall.revisionRef, revisions.proposer);
-  const budgets: JsonObject = await manager.facts.read(
-    'budgets',
-    'usage.experiment',
-  );
-  assert.equal(budgets.modelCalls, 51);
 });
 test('real Proposer calls without Measurements expose linked versions, actual Agent requests, traces and candidate patches', async (t) => {
   const directory = await mkdtemp(
@@ -255,6 +247,8 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
             initialCandidateRef: await context.recordCandidate(ref, null),
           };
         }
+        if (input.action === 'validate-edit')
+          return { action: 'validate-edit' };
         assert.equal(input.action, 'commit');
         const workspace = await context.workspaces.read(string(input.editRef));
         const ref = await context.artifacts.capture(workspace.directory);
@@ -275,30 +269,24 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
   });
   let proposals = 0,
     reflections = 0;
-  const reflectionProjects: string[] = [];
+  const reflectionCalls: string[] = [];
   registry.registerOperation({
     id: 'comparison.agent',
     contract: agentContract,
     configSchema: { type: 'object' },
     create: async () => ({
-      execute: async (raw, context) => {
+      execute: async (raw, context): Promise<JsonObject> => {
         const request = object(raw);
-        await context.charge('modelCalls', 1);
         if (string(request.message).includes('Inspect proposer changes')) {
           reflections++;
-          reflectionProjects.push(string(request.cwd));
-          return {
-            edits:
-              reflections === 1
-                ? [
-                    {
-                      path: 'resources/proposer/prompt',
-                      content: 'Inspect source asset before editing.',
-                    },
-                  ]
-                : [],
-            reason: 'Controlled resource comparison',
-          };
+          reflectionCalls.push(context.callId);
+          assert.equal(request.tools, undefined);
+          if (reflections === 1)
+            await writeFile(
+              join(string(request.cwd), 'candidate/resources/proposer/prompt'),
+              'Inspect source asset before editing.',
+            );
+          return { text: 'Controlled resource comparison' };
         }
         proposals++;
         if (proposals === 2)
@@ -323,16 +311,11 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
             },
           },
         });
-        return {
-          edits: [
-            {
-              op: 'replace',
-              path: 'asset.md',
-              content: `candidate revision ${proposals}`,
-            },
-          ],
-          reason: `proposed revision ${proposals}`,
-        };
+        await writeFile(
+          join(string(request.cwd), 'candidate/asset.md'),
+          `candidate revision ${proposals}`,
+        );
+        return { text: `proposed revision ${proposals}` };
       },
       dispose: async () => {},
     }),
@@ -400,7 +383,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
       id: 'comparison',
       application: { plugin: 'comparison.application', config: {} },
       policy: { id: 'comparison.policy', config: {}, input: {} },
-      budget: { operations: 100, modelCalls: 10, elapsedWallMs: 30000 },
+      budget: { operations: 100, elapsedWallMs: 30000 },
     }),
   );
   const result = await manager.run(join(directory, 'recipe.yaml'), {
@@ -414,7 +397,8 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
   );
   assert.equal(reflections, 2);
   assert.deepEqual(await manager.facts.list('measurements'), []);
-  const cwd = reflectionProjects[1]!;
+  const receipt = await manager.facts.read('calls', reflectionCalls[1]!);
+  const cwd = string(object(receipt.input).cwd);
   const entries = await readdir(cwd, { recursive: true, withFileTypes: true });
   const files = entries.filter(
     (entry) => entry.isFile() && entry.parentPath !== cwd,

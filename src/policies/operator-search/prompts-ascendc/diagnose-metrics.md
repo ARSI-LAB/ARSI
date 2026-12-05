@@ -2,7 +2,7 @@
 Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 SPDX-License-Identifier: Apache-2.0
 Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/rsi/prompts/diagnose-metrics.md.j2.
-RSI supplies the workspace, experiment budget and response schema.
+RSI supplies the workspace, experiment budget and delivery tools.
 -->
 
 # Diagnose one measured AscendC bottleneck
@@ -24,15 +24,18 @@ evaluator and Policy, not to this diagnosis.
 
 ## Budget and evidence economy
 
-Work within the experiment’s configured budget. The profile and source are already supplied; inspect them once, do not run builds, tests or the evaluator, avoid subagents, and return the JSON object promptly.
+Work within the experiment’s configured budget. The profile and source are already supplied; inspect them once, do not run builds, tests or the evaluator and complete the requested delivery promptly.
 
 ## Output
 
-For one supported hypothesis return `status: "hypothesis"`, `category`,
-`summary`, `reasoning`, `rootCause`, `recommendedFix` and `evidence` in one
-JSON object matching outputSchema. Supply one to sixteen evidence items with
-`path` and `value`. Follow the supplied `evidenceGuide`. Each RFC 6901 pointer
-starts at `/kernels/` and ends at the observed numeric field without a trailing
-slash. Escape `~` as `~0` and `/` as `~1` in keys and copy the numeric value
-exactly. If the evidence and prior attempts support no distinct experiment,
-return `{"status":"no-new-hypothesis","reason":"..."}`. Return JSON only.
+Call `submit_diagnosis` once with one of the following complete arguments.
+
+- A hypothesis: `{"status":"hypothesis","category":"...","summary":"...",`
+  `"reasoning":"...","rootCause":"...","recommendedFix":"...","evidence":[...]}`.
+  Use the existing categories and exact observed metric pointers described above.
+- No new hypothesis: `{"status":"no-new-hypothesis","reason":"..."}`.
+  Explain why no distinct bounded transformation can currently be justified and
+  which missing evidence would help. Do not invent a fix merely to fill the Schema.
+
+No new hypothesis stops this search with the incumbent retained. It is a statement
+about the supplied evidence and scope, not proof that the operator is optimal.

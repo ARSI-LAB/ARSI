@@ -19,7 +19,11 @@ if (source.includes('fixture:wait')) {
   await writeFile(output + '.started', 'Test fixture device worker started\n');
   await new Promise((resolve) => setTimeout(resolve, 30000));
 }
-const latency = Number(/fixture:latency=(\d+)/u.exec(source)?.[1] ?? 10);
+const latency = Number(
+  /^FIXTURE_LATENCY_MS = (\d+)$/mu.exec(source)?.[1] ??
+    /fixture:latency=(\d+)/u.exec(source)?.[1] ??
+    10,
+);
 const incorrect = source.includes('fixture:incorrect');
 const unavailable = source.includes('fixture:infrastructure');
 const ids = [

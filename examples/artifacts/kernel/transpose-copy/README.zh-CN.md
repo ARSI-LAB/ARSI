@@ -17,7 +17,7 @@ Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理
 
 ## 配置与运行
 
-本例通过 Recipe 的 `application.config.entryFile` 指定 `input.py`。改名时，移动基线文件，同步更新入口路径和对应的 Target 编辑规则。Agent 从 `context/sources/<sourcePath>` 读取只读副本，返回的编辑路径必须在阶段输入的 `editablePaths` 中。
+本例通过 Recipe 的 `application.config.entryFile` 指定 `input.py`。改名时，移动基线文件，同步更新入口路径和对应的 Target 编辑规则。Agent 从 `context/sources/<sourcePath>` 读取只读副本。生成和修复时，Agent 在 `candidate/` 下直接修改 `editablePaths` 中列出的文件，并在最终回复中说明改动。
 
 使用装有 CANN、torch、torch_npu、triton-ascend，以及锁定版本 Evaluator SDK
 所需 profiling 依赖的 Linux NPU 主机。在私有环境配置中设置 `MODEL_NAME`、
@@ -86,7 +86,7 @@ pnpm arsi show transpose-copy-search-001
 Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录独立最终评测，
 `finalTimingStable` 检查选中结果与复测结果的延迟差是否不超过二者均值的 5%。
 这些结论只适用于所记录的协议；可靠加速需要在真实设备上重复测量。
-Manager 执行 Recipe 的操作数、模型调用数、评测次数和时间预算限制。
+Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 预算耗尽后，通过标准失败与恢复路径停止执行。
 
 ## 搜索模式与限制
@@ -99,18 +99,21 @@ Manager 执行 Recipe 的操作数、模型调用数、评测次数和时间预�
 每次新尝试从阶段入口候选开始，修复则从失败候选开始。
 正确但更慢的候选会被总结，但不会替换当前最佳候选。
 接受一次改进后结束静态搜索；静态诊断为空时跳过候选生成。
-两种情况都可以继续进入可选的指标阶段。
+如果初始诊断在补交轮次结束后仍不可用，静态搜索记录一次失败尝试，并以
+`diagnosis-unavailable` 结束。上述三种情况都可以继续进入可选的指标阶段。
 
 指标阶段采集当前最佳候选的 profile，分析实测瓶颈、检索指导，
 并基于该候选生成新实现。每次接受改进后，在下一轮之前重新采集 profile；
 没有接受改进时，复用未改变候选的诊断证据。
 Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`，跳过检索和生成后停止搜索。
 默认连续 3 轮指标提案为空时也停止；产生候选即重置这项独立计数。
-两种模式都在结束时独立复测选中的源码。
+两种模式都在完成总结并记录历史后晋升候选。补交后总结仍不完整时，实验报告交付错误并停止，
+保留之前的最佳候选、已完成的测量和调用记录。搜索正常结束后，两种模式都独立复测选中的源码。
 
 生成阶段提交合理、可测的候选，不要求提前证明提速，由正式评估和选择决定结果。
 历史经验逐项包含 `text`、`basis`（`evaluation`、`agent-report`、`hypothesis`），
-分别表示正式评估观察、Agent 自述和推断。本地探测与静态解释仅供参考，
+分别表示正式评估观察、Agent 自述和推断。指标诊断需填写有实际内容的文本，包括
+`no-new-hypothesis` 的理由。业务工具会拒绝仅包含空白的诊断字段和经验文本。本地探测与静态解释仅供参考，
 不能作为正式测量或整类实验的禁令。空编辑轮次没有候选计时证据。
 
 | Recipe 设置                                                    | 示例值     | 含义                                                                                 |
@@ -131,7 +134,7 @@ Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`�
 | `bindings.evaluator.config.benchmark.config.warmup` / `repeat` | `5` / `20` | 评测预热次数与计时重复次数。                                                         |
 | `bindings.selector.config.minRelativeImprovement`              | `0.02`     | 合格候选平均延迟所需的相对降低比例。                                                 |
 
-Manager 的预算为 4,096 次操作、65 次评测、2,048 次模型调用、12 小时总时长，另设 60 秒清理预留。评测次数包含 `evaluate` 和 `profile`，模型调用数包含工具调用后的后续请求和委派请求。可按设备可用时间和模型配额调整这些上限。
+Manager 的预算为 4,096 次操作、65 次评测、12 小时总时长，另设 60 秒清理预留。评测次数包含 `evaluate` 和 `profile`。可按设备可用时间调整这些上限。
 
 Proposer 的阶段和检索超时均接受 0 到 2147483647 的整数毫秒数。省略检索字节上限时，不限制对应维度。
 Application 的 [Target](./target.yaml) 控制源码大小与修改字节数上限；

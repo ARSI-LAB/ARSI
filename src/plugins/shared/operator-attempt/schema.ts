@@ -106,6 +106,7 @@ export type OperatorHistory = OperatorHistoryArtifact & {
 const ref: JsonObject = { type: 'string', minLength: 1 };
 const hash: JsonObject = { type: 'string', pattern: '^[a-f0-9]{64}$' };
 const text: JsonObject = { type: 'string', minLength: 1 };
+const submittedText: JsonObject = { ...text, pattern: '\\S' };
 const positive: JsonObject = { type: 'number', exclusiveMinimum: 0 };
 const strings = (): JsonObject => ({
   type: 'array',
@@ -194,20 +195,25 @@ const summaryReferenceProperties = {
   measurementRefs: refs(0),
   decisionRef: { anyOf: [ref, { type: 'null' }] },
 };
+const insightProperties = {
+  text,
+  basis: { enum: ['evaluation', 'agent-report', 'hypothesis'] },
+};
 const insights = {
   type: 'array',
-  items: recordSchema({
-    text,
-    basis: { enum: ['evaluation', 'agent-report', 'hypothesis'] },
-  }),
+  items: recordSchema(insightProperties),
 };
+export const registerInsightSchema = recordSchema({
+  category: { enum: ['lesson', 'avoid', 'try'] },
+  ...insightProperties,
+  text: submittedText,
+});
 const summaryResponseProperties: JsonObject = {
   explanation: { type: 'string' },
   lessons: insights,
   avoidPatterns: insights,
   tryPatterns: insights,
 };
-export const summaryResponseSchema = recordSchema(summaryResponseProperties);
 export const summarySchema = recordSchema({
   schemaVersion: { const: 'rsi.operator-summary/v1' },
   summaryStatus: { enum: ['available', 'unavailable'] },
@@ -288,16 +294,17 @@ export type MetricsHistory = {
   summaryRefs: string[];
 };
 export const metricsDiagnosisSchema: JsonObject = {
+  type: 'object',
   oneOf: [
     recordSchema({
       status: { const: 'hypothesis' },
       category: {
         enum: ['scalar', 'vector', 'mte2', 'mte3', 'underutilized', 'tiling'],
       },
-      summary: text,
-      reasoning: text,
-      rootCause: text,
-      recommendedFix: text,
+      summary: submittedText,
+      reasoning: submittedText,
+      rootCause: submittedText,
+      recommendedFix: submittedText,
       evidence: {
         type: 'array',
         minItems: 1,
@@ -306,7 +313,7 @@ export const metricsDiagnosisSchema: JsonObject = {
     }),
     recordSchema({
       status: { const: 'no-new-hypothesis' },
-      reason: text,
+      reason: submittedText,
     }),
   ],
 };

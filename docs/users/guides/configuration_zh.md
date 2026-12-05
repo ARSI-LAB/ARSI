@@ -116,7 +116,8 @@ bindings:
 - `api_key` 必须是环境变量引用，不能直接填写密钥。
 
 - `timeoutMs` 限制每次模型请求，省略 `timeoutMs` 时底层 HTTP 客户端使用十分钟请求超时。两个字段都接受 1 到 2,147,483,647 的整数毫秒。
-- `executionTimeoutMs` 限制整个 Agent 调用，包括模型请求、工具、输出纠正、上下文压缩、重试等待和等待中的子 Agent，不会在每次请求后重置。
+- `retries` 控制 Pi 对临时模型请求错误的重试次数，例如 HTTP 408 和 429。
+- `executionTimeoutMs` 限制整个 Agent 调用，包括模型请求、工具、补交、上下文压缩、重试等待和等待中的子 Agent，不会在每次请求后重置。
 
 在 `bindings.agent.config` 下设置 `settings.compaction.keepRecentTokens`，可调整 Pi 压缩上下文时保留的近期内容的近似 token 数。该设置接受非负安全整数，省略时使用 SDK 的默认值 20,000。
 
@@ -129,7 +130,7 @@ settings:
 ### 原生 CLI 后端
 
 - **用户负责准备环境**：安装或更新所选 CLI，并在 Recipe 中选择对应的 Agent 后端。使用启动 RSI 的同一系统用户完成 CLI 登录或模型服务配置，再通过 CLI 确认模型可用。已有配置可直接沿用，无需在 Recipe 中重复填写 API 地址和密钥。
-- **RSI 自动完成调用**：启动对应 CLI，为任务准备工作目录、提示词和会话，调用原生工具读取任务文件，校验返回结果，并在调用结束时清理进程和临时调用文件。Agent 返回修改建议，由 RSI 检查并应用。
+- **RSI** 准备工作区、提示词和会话，运行 CLI，校验结果，并清理临时文件和进程。
 
 | 后端 | 安装与配置说明 | 登录或验证 | Recipe 的 `plugin` |
 | --- | --- | --- | --- |
@@ -157,8 +158,10 @@ Codex 接收 `codex app-server --help` 列出的参数。RSI 将 Claude Code 参
 | --- | --- |
 | Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH | 在原生 headless profile 中设置模型。例如，`options: ["--session-id", "existing-session-id"]` 可选用该 profile 已保存的会话。 |
+| DSH | 在 headless profile 中设置模型。启用会话持久化后，`options: ["--session-id", "existing-session-id"]` 可续接同一数据目录中此前未要求文件交付的 RSI 会话。 |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`，其中 `#variant` 后缀可省略。 |
+
+交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
 RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列后端专用参数也由 RSI 管理。无论参数和值分开填写，还是写成 `--flag=value`，Recipe 校验都会拒绝直接填写的保留参数。如果展开后的参数命中保留规则，调用会在 CLI 启动前报错。Claude Code 的保留短参数也不能通过 `-cv` 等组合写法传入。
 
@@ -169,7 +172,7 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 | DSH | `--profile`、`--from-default-profile`、`--patch`、`--json`、`--dump-config`、`--dump-config-schema`、`--dump-default-config`。 |
 | OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。 |
 
-RSI 保留原生模型和认证配置，在应用提案前会校验所提交的编辑。Claude Code 的 Hooks 和 MCP 在 RSI 调用中禁用。
+Claude Code 使用原生 Hooks 和 MCP 配置。RSI 通过需要认证的本机 MCP 服务提供任务声明的业务工具。
 
 RSI 使用 `approval_policy = "never"` 启动 Codex。沙箱拒绝命令时，Codex 会将失败结果返回给 Agent，无需交互式审批。
 
@@ -190,7 +193,7 @@ arsi run path/to/recipe.yaml
 
 使用源码仓库时，将 `arsi` 换为 `pnpm arsi`。如果找不到原生 CLI，重新打开终端，或在绑定的 `config` 中用 `executable` 指定 CLI 完整路径。
 
-原生 CLI 后端可加 `timeoutMs: 180000`，将每次 Agent 任务限制为 3 分钟；省略则不设此期限。它们不支持用 `budget.modelCalls` 限制模型请求次数。Agent 返回修改建议，由 RSI 检查并应用。项目指令、任务正文模板（`messageTemplates`）和 Skills 在 Proposer 等调用组件中配置。
+原生 CLI 后端可加 `timeoutMs: 180000`，将每次 Agent 任务限制为 3 分钟；省略则不设此期限。项目指令、任务正文模板（`messageTemplates`）和 Skills 在 Proposer 等调用组件中配置。
 
 ## 推理优化
 
@@ -219,27 +222,13 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 ## Proposer 文件编辑
 
-`proposer.agent` 使用一套 Agent 输出 Schema。`edits` 中的每一项都有路径和 `op`。`replace` 和 `create` 提供完整的 `content`，`patch` 在 `changes` 中提供精确的 `oldText` 和 `newText`，`delete` 只需提供路径。同一个提案可以对不同路径使用不同操作。Proposer 和 Application 会执行编辑约束和 Target 权限检查。
+`proposer.agent` 在 `candidate/` 中编辑父候选的副本。Agent 可以在最终回复中说明修改理由。Application 根据 Target 和 `editConstraints` 校验捕获的文件。
 
-如果路径使用了 `patch`，该路径只能有一条操作。同一路径上的多条整文件编辑仍按现有规则合并和处理冲突。
+批量提案按优先级编辑 `candidates/01/`、`candidates/02/` 等目录，可将各候选的理由写入 `notes/01.md`、`notes/02.md` 等对应文件。所有副本均无变化时，Proposer 返回 `no-change`。
 
-迁移自定义 Proposer prompt 时，从绑定配置删除 `editProtocol`，并为每条 edit 添加 `op`。整文件编辑中，已有文件用 `replace`，新文件用 `create`，删除用 `delete`。已有的带 `op` 的 patch 操作保留原有字段。
+## Agent 交付与补交
 
-## Agent 回复不可用时
-
-Runtime 先发送原始请求，回复格式有误时最多再给三次纠正机会。纠正消息带上具体校验错误，沿用同一个工作项目和输出 Schema，调用钩子可以调整请求。每次尝试都有独立的调用记录，按原预算计费。只要某次回复通过校验，就立即继续。
-
-| 调用方 | 连续四次回复无效后的处理 |
-| --- | --- |
-| 候选 Proposer | 保留父候选。只有回复 Schema 允许时才使用空批次。 |
-| Memory 和 Reflection | 记录本次更新被拒绝，沿用当前资源，继续执行后续 Policy 步骤。 |
-| 匿名制品选择器 | 保留输入顺序中的第一个候选及其原有测量，在决策记录中注明本次 Agent 比较不可用。 |
-| 算子分析、生成、修复和摘要 | 记录本次提案或修复失败，摘要不可用时保留已确认的事实，搜索可以进入下一轮。 |
-| Pi 子 Agent | 告诉父 Agent 本次没有可用发现，父 Agent 可以继续完成任务。 |
-
-自定义 Policy 步骤缺少合法降级结果时，检查点记为 `unavailable`。需要读取这个结果的步骤会跳过。在并行 `foreach` 中，成功项保留原下标，恢复后仍可按下标读取。读取缺失项或返回整个不完整数组的步骤会得到不可用结果。
-
-若最终输出也依赖缺失结果，Policy 可以通过 `output_schema.default` 提供合法默认值。否则实验以 `degraded` 结束，在 `outputUnavailableReason` 中说明原因，并保留已声明且可计算的 `partialOutput`。恢复已完成的实验会复用原结果和预算。主动取消、实验预算耗尽和无法确认的进程状态仍按各自的机制处理。
+文件校验失败或缺少必需的交付内容时，Runtime 最多要求补交三次，共用本次调用的预算和截止时间。已通过校验的文件和工具调用会保留。批量 Proposer 按优先级提交合格的改动。若有副本被拒绝，且没有任何改动通过校验，则提案失败。缺少必需的工具提交也会导致交付失败。
 
 ## 限制与预算
 
@@ -253,7 +242,6 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | ------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Recipe                                | `budget.operations`                                | Runtime 操作调用总数上限，包含嵌套调用。                                                                | 无实验级次数上限。                                                                |
 | Recipe                                | `budget.evaluationRuns`                            | 评测调用总数上限；一次调用可包含多个任务，OperatorBench 的评测和性能分析调用均计入。                    | 无实验级评测次数上限。                                                            |
-| Recipe                                | `budget.modelCalls`                                | 支持计量的后端实际模型请求总数上限，包含重试、输出纠正和子 Agent；不限制基准 Solver 或原生 Codex、Claude Code 或 DSH 请求。 | 无实验级模型调用次数上限。                                                        |
 | Recipe                                | `budget.elapsedWallMs`                             | 整个实验的经过时间上限，单位毫秒；恢复时包含中断期间，不会重新计时。                                    | 无实验级运行时长上限。                                                            |
 | Recipe                                | `budget.cleanupReserveMs`                          | 释放实例、关闭插件等清理工作的时长上限，单位毫秒，单独计时。                                            | 无 Runtime 清理期限。                                                             |
 | Pi                                    | `maxTokens`                                        | 单次模型请求的最大输出 Token 数。                                                                       | 不发送输出 Token 上限，由模型服务决定。                                           |
@@ -272,7 +260,6 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Pareto 演化提案器                     | `maxRollouts`                                      | 初始评分、父候选与提案比较、种群选择消耗的任务 rollout 总额度，与评测调用次数预算分别计算。             | 必填，无默认值。                                                                  |
 | Optuna Proposer                       | `python.timeoutMs`                                 | 单次 Python worker 调用的时长上限，单位毫秒。                                                           | 无单次 worker 调用的独立时长上限。                                                |
 | Optuna Proposer                       | `maxSamplingAttempts`                              | 整个搜索的采样尝试次数上限，包含不进入评测的重复参数组合；评测次数另由 `policy.config.maxTrials` 限制。 | 不额外限制采样尝试次数。                                                          |
-| Memory 或 Reflection | `budget.modelCalls` | 单次 Memory 或 Reflection 调用的模型请求上限，0 阻止新模型请求。 | 无额外的模型调用次数上限。 |
 | Memory 或 Reflection | `budget.timeoutSeconds` | 单次 Memory 或 Reflection 调用的墙钟时间上限，单位秒。 | 无额外的时长上限。 |
 | Memory 或 Reflection | `budget.evidenceBytes` | 单次证据投影的字节上限。 | 无额外的模块级字节上限。 |
 | Target                                | `entries[].content.maxBytes`                       | Target 条目内单个文件的内容大小上限，单位字节。                                                         | Target 不设置单文件大小上限。                                                     |

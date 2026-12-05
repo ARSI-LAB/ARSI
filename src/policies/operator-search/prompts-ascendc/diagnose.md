@@ -2,7 +2,7 @@
 Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 SPDX-License-Identifier: Apache-2.0
 Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/rsi/prompts/diagnose.md.j2.
-RSI supplies the workspace, experiment budget and response schema.
+RSI supplies the workspace, experiment budget and delivery tools.
 -->
 
 # Diagnose source-visible AscendC optimization opportunities
@@ -45,28 +45,27 @@ Do not force a technique onto an incompatible operator structure.
 
 ## Budget and evidence economy
 
-Work within the experiment’s configured budget. The source, task files and hardware context are already supplied; inspect them once, do not run builds, tests or the evaluator, avoid subagents, and return the JSON object promptly.
+Work within the experiment’s configured budget. The source, task files and hardware context are already supplied; inspect them once, do not run builds, tests or the evaluator and complete the requested delivery promptly.
 
 ## Output
 
-Return exactly one JSON object with the single field `issues`:
+Call `submit_diagnosis` once with the full list of issues. Example tool arguments:
 
 ```json
 {
   "issues": [
     {
       "issue_type": "core_partition",
-      "issue_summary": "One concise description of a source-visible issue",
+      "issue_summary": "A source-visible work-partition opportunity",
       "problematic_code": [
-        "One continuous verbatim range of the supplied source"
+        "One continuous verbatim range from the supplied source"
       ],
-      "evidence": ["One concise observation supported by that range"]
+      "evidence": ["An observation supported by that exact range"]
     }
   ]
 }
 ```
 
-`issue_type` must be one of the four identifiers above. If there are no issues,
-return `{"issues":[]}`.
-
-Return JSON only, without a Markdown fence or surrounding prose.
+The example illustrates the format; use actual supplied source in every excerpt.
+Do not reword, trim or invent an excerpt. Use separate ranges for distant code.
+If no supported issue exists, submit `{"issues":[]}`.

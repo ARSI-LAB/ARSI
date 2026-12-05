@@ -1,3 +1,5 @@
+import { parse, stringify } from 'yaml';
+import { managerFixture } from '../helpers/manager-fixture.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
@@ -13,6 +15,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   RuntimeContext,
+  OperationRejectedError,
   type Candidate,
   type JsonObject,
 } from '../../src/contracts/index.js';
@@ -127,6 +130,134 @@ async function fixture(
   assert.ok(initial.action === 'initialize');
   return { root, baseline, config, context, application, initial };
 }
+
+test('Application edit preflight checks immutable bytes without consuming commit budget or publishing candidates', async (t) => {
+  const tree = (content: string | Uint8Array, extra = false) => ({
+    kind: 'file-tree',
+    files: [
+      {
+        path: 'src/kernel.py',
+        mode: 0o644,
+        base64: Buffer.from(content).toString('base64'),
+      },
+      ...(extra ? [{ path: 'src/new.py', mode: 0o644, base64: '' }] : []),
+    ],
+  });
+  const f = await managerFixture(
+    async (context) => {
+      const parentCandidateRef = string(
+        (await context.applicationMetadata()).initialCandidateRef,
+      );
+      const validateEdit = (
+        artifactRef: string,
+        editConstraints: JsonObject = {},
+      ) =>
+        context.application({
+          action: 'validate-edit',
+          parentCandidateRef,
+          artifactRef,
+          editConstraints,
+        });
+      const valid = await context.artifacts.putJson(tree('CHANGED = True\n'));
+      const parent = await context.readCandidate(parentCandidateRef);
+      let nestedChecks = 0;
+      const nested = context.extend({
+        async readCandidate(ref: string) {
+          assert.deepEqual(await validateEdit(parent.artifactRef), {
+            action: 'validate-edit',
+          });
+          nestedChecks++;
+          return context.readCandidate(ref);
+        },
+      });
+      // The inner preflight acquires the same Application binding while the outer lease is held.
+      assert.deepEqual(
+        await nested.application({
+          action: 'validate-edit',
+          parentCandidateRef,
+          artifactRef: valid,
+        }),
+        { action: 'validate-edit' },
+      );
+      assert.equal(nestedChecks, 1);
+      const invalid = await context.artifacts.putJson(
+        tree('CHANGED = True\n', true),
+      );
+      for (let i = 0; i < 2; i++)
+        await assert.rejects(validateEdit(invalid), {
+          name: 'OperationRejectedError',
+          message: /inventory/i,
+        });
+      await assert.rejects(
+        validateEdit(valid, { allowedPaths: [] }),
+        OperationRejectedError,
+      );
+      await assert.rejects(
+        validateEdit(await context.artifacts.putJson(tree(Uint8Array.of(255)))),
+        { name: 'OperationRejectedError', message: /UTF-8/i },
+      );
+      assert.equal((await context.facts.list('candidates')).length, 1);
+      assert.deepEqual(await context.facts.list('instances'), []);
+      const cancelled = new AbortController();
+      const reason = new Error('cancelled during edit validation');
+      const local = context.extend({
+        signal: cancelled.signal,
+        scope: { id: 'validate', signal: cancelled.signal, limits: {} },
+        async readCandidate(ref: string) {
+          const candidate = await context.readCandidate(ref);
+          cancelled.abort(reason);
+          return candidate;
+        },
+      });
+      await assert.rejects(
+        local.application({
+          action: 'validate-edit',
+          parentCandidateRef,
+          artifactRef: invalid,
+        }),
+        (error) => error === reason,
+      );
+      assert.deepEqual(
+        await readdir(join(context.dataDirectory, 'workspaces')),
+        [],
+      );
+      return {};
+    },
+    { plugins: [kernelApplicationDefinition], budget: { operations: 2 } },
+  );
+  t.after(f.dispose);
+  const path = join(f.manager.rootDirectory, 'recipe.yaml');
+  const recipe = object(parse(await readFile(path, 'utf8')));
+  recipe.application = {
+    plugin: kernelApplicationDefinition.id,
+    config: {
+      entryFile: 'src/kernel.py',
+      target: {
+        schema: {
+          schemaVersion: 'rsi.target/v1',
+          id: 'preflight',
+          entries: [
+            {
+              path: 'src',
+              kind: 'directory',
+              description: 'Kernel sources',
+              changes: ['modify', 'create'],
+            },
+          ],
+        },
+      },
+      baseline: {
+        artifactRef: await f.manager.artifacts.putJson(
+          tree('ORIGINAL = True\n'),
+        ),
+      },
+    },
+  };
+  await writeFile(path, stringify(recipe));
+  assert.equal((await f.run()).status, 'succeeded');
+  assert.equal((await f.manager.facts.read('budgets', 'test')).operations, 2);
+  assert.equal((await f.manager.facts.list('calls')).length, 2);
+});
 
 test('kernel source leases preserve artifact identity and raw UTF-8 bytes until release', async (t) => {
   const { context, application, initial } = await fixture(t);

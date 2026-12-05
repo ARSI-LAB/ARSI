@@ -1,7 +1,6 @@
 import test from 'node:test';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { AgentOutputError } from '../../src/contracts/runtime/errors.js';
 import { createAgentClaudeCode } from '../../src/plugins/agent-claudecode/service.js';
 import {
   agentFixture,
@@ -22,7 +21,7 @@ function claudeUserFrame(message: string): unknown {
   };
 }
 
-test('Claude translates text, thinking and correlated tool results while returning structured output', async (t) => {
+test('Claude records thinking and correlated tool results and returns the final text', async (t) => {
   mockAgentEnvironment(t, { RSI_TEST_CLAUDE_PROMPT: 'Check each file.' });
   const f = await claudeAgentFixture(async (spec, consume) => {
     const inputOption = spec.args.indexOf('--input-format');
@@ -33,12 +32,7 @@ test('Claude translates text, thinking and correlated tool results while returni
       JSON.parse(spec.input),
       claudeUserFrame(f.request.message),
     );
-    const schemaOption = spec.args.indexOf('--json-schema');
-    assert.notEqual(schemaOption, -1);
-    assert.deepEqual(
-      JSON.parse(spec.args[schemaOption + 1]!),
-      f.request.outputSchema,
-    );
+    assert(!spec.args.includes('--json-schema'));
     assert(spec.args.includes('stream-json'));
     assert(spec.args.includes('--forward-subagent-text'));
     assert.deepEqual(spec.args.slice(-6), [
@@ -110,7 +104,6 @@ test('Claude translates text, thinking and correlated tool results while returni
         is_error: false,
         subtype: 'success',
         result: 'Task completed.',
-        structured_output: { answer: 'ok' },
         usage: { input_tokens: 10 },
       },
     ])
@@ -131,12 +124,11 @@ test('Claude translates text, thinking and correlated tool results while returni
     },
     f.context,
   );
-  assert.deepEqual(await f.execute(agent), { answer: 'ok' });
+  assert.deepEqual(await f.execute(agent), { text: 'Task completed.' });
   const records = await readAgentRecords(f.context.directory, 0, 100, true);
   assert.deepEqual(records.submitted?.event, {
     type: 'task.submitted',
     text: f.request.message,
-    outputSchema: f.request.outputSchema,
   });
   assert.deepEqual(records.items.at(-1)?.event, {
     type: 'run.finished',
@@ -193,34 +185,50 @@ test('Claude translates text, thinking and correlated tool results while returni
   assert.match(finals[1].messageId, /^main-answer:/);
 });
 
-for (const output of [undefined, null, [], 'text', { wrong: true }]) {
-  test(`Claude classifies invalid output ${JSON.stringify(output)} without a second launch`, async (t) => {
-    let launches = 0;
-    const f = await claudeAgentFixture(async (_spec, consume) => {
-      launches++;
-      await consume(
-        JSON.stringify({
-          type: 'result',
-          is_error: false,
-          subtype: 'success',
-          structured_output: output,
-        }),
-        () => {},
-      );
-    });
-    t.after(() => f.close());
-    const agent = await createAgentClaudeCode({ executable }, f.context);
-    await assert.rejects(f.execute(agent), AgentOutputError);
-    assert.equal(launches, 1);
-    const records = await readAgentRecords(f.context.directory, 0, 100, true);
-    assert.equal(records.recording, 'closed');
-    assert.deepEqual(records.items.at(-1)?.event, {
-      type: 'run.finished',
-      status: 'completed',
-      nativeStatus: 'success',
-    });
+test('Claude preserves whitespace and empty terminal replies', async (t) => {
+  const answers = ['  Updated the workspace.\r\nDone.  ', ''];
+  let launches = 0;
+  const f = await claudeAgentFixture(async (spec, consume) => {
+    assert(!spec.args.includes('--json-schema'));
+    assert.deepEqual(
+      JSON.parse(spec.input),
+      claudeUserFrame(f.request.message),
+    );
+    for (const reply of [
+      {
+        type: 'result',
+        is_error: false,
+        subtype: 'success',
+        parent_tool_use_id: 'child',
+        result: 'Child',
+      },
+      {
+        type: 'result',
+        is_error: false,
+        subtype: 'success',
+        result: answers[launches++],
+      },
+    ])
+      await consume(JSON.stringify(reply), () => {});
   });
-}
+  t.after(() => f.close());
+  const agent = await createAgentClaudeCode({ executable }, f.context);
+  const { cwd, message } = f.request;
+  for (const text of answers)
+    assert.deepEqual(
+      await f.execute(
+        agent,
+        { cwd, message },
+        f.context.extend({ callId: 'answer-' + launches }),
+      ),
+      { text },
+    );
+  const records = await readAgentRecords(f.context.directory, 0, 100, true);
+  assert.deepEqual(records.submitted?.event, {
+    type: 'task.submitted',
+    text: message,
+  });
+});
 
 for (const message of ['/context', '/review-skill']) {
   test(
@@ -239,7 +247,7 @@ for (const message of ['/context', '/review-skill']) {
             type: 'result',
             is_error: false,
             subtype: 'success',
-            structured_output: { answer: 'ok' },
+            result: 'Task completed.',
           }),
           () => {},
         );
@@ -247,7 +255,7 @@ for (const message of ['/context', '/review-skill']) {
       t.after(() => f.close());
       const agent = await createAgentClaudeCode({ executable }, f.context);
       assert.deepEqual(await f.execute(agent, { ...f.request, message }), {
-        answer: 'ok',
+        text: 'Task completed.',
       });
     },
   );
@@ -277,14 +285,138 @@ test('Claude uses the host launcher for version preflight with a distinct cancel
       claudeUserFrame(f.request.message),
     );
     await consume(
-      '{"type":"result","is_error":false,"subtype":"success","structured_output":{"answer":"ok"}}',
+      '{"type":"result","is_error":false,"subtype":"success","result":"Task completed."}',
       () => {},
     );
   });
   t.after(() => f.close());
   const executable = join(f.root, 'host-virtual-cli.cjs');
   const agent = await createAgentClaudeCode({ executable }, f.context);
-  assert.deepEqual(await f.execute(agent), { answer: 'ok' });
+  assert.deepEqual(await f.execute(agent), { text: 'Task completed.' });
   assert.equal(signals.length, 2);
   assert.notEqual(signals[0], signals[1]);
+});
+
+test('Claude rejects another working tree for a captured edit before launch', async (t) => {
+  const f = await agentFixture();
+  t.after(() => f.close());
+  const agent = await createAgentClaudeCode(
+    { executable, options: ['--worktree=another-checkout'] },
+    f.context,
+  );
+  await assert.rejects(
+    f.execute(agent, {
+      cwd: f.directory,
+      message: 'Edit',
+      capture: ['candidate'],
+    }),
+    /workspace editing requires a fresh local session/,
+  );
+});
+
+test('Claude retries a confirmed missing native conversation from its workspace checkpoint', async (t) => {
+  let runs = 0;
+  const f = await claudeAgentFixture(async (spec, consume) => {
+    runs++;
+    assert.equal(spec.args.includes('--session-id'), runs === 1);
+    if (runs === 2) {
+      assert.equal(spec.args[spec.args.indexOf('--resume') + 1], 's1');
+      await consume(
+        JSON.stringify({
+          type: 'result',
+          session_id: 's1',
+          subtype: 'error_during_execution',
+          is_error: true,
+          errors: ['No conversation found with session ID: s1'],
+        }),
+        () => {},
+      );
+      return;
+    }
+    assert(!spec.args.includes('--resume'));
+    await consume(
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: runs === 1 ? 'Partial' : 'Done',
+        session_id: 's1',
+      }),
+      () => {},
+    );
+  });
+  t.after(f.close);
+  const agent = await createAgentClaudeCode(
+    { executable, options: ['--session-id', 's1'] },
+    f.context,
+  );
+  const result = await f.execute(
+    agent,
+    {
+      ...f.request,
+      tools: [
+        {
+          name: 'submit',
+          description: 'Submit a response',
+          inputSchema: { type: 'object' },
+        },
+      ],
+    },
+    f.context.extend({
+      agentDelivery: {
+        missingDelivery: (_calls, text) =>
+          text === 'Done' ? undefined : 'Finish the response.',
+      },
+    }),
+  );
+  assert.equal(result.text, 'Done');
+  assert.equal(runs, 3);
+});
+
+test('Claude reuses the delivered session without replaying its initial session selectors', async (t) => {
+  for (const selector of [
+    ['--session-id', 'chosen'],
+    ['--session-id=chosen'],
+    ['--resume', 'prior', '--fork-session'],
+  ]) {
+    const calls: string[][] = [];
+    const f = await claudeAgentFixture(async (spec, consume) => {
+      calls.push(
+        spec.args.slice(spec.args.indexOf('--forward-subagent-text') + 1),
+      );
+      assert.equal(
+        spec.args.includes('--resume') &&
+          spec.args[spec.args.indexOf('--resume') + 1] === 's1',
+        calls.length === 2,
+      );
+      await consume(
+        JSON.stringify({
+          type: 'result',
+          is_error: false,
+          subtype: 'success',
+          session_id: 's1',
+          result: calls.length === 1 ? 'Partial' : 'Done',
+        }),
+        () => {},
+      );
+    });
+    t.after(f.close);
+    const unrelated = ['--model', 'test-model'];
+    const agent = await createAgentClaudeCode(
+      { executable, options: [...selector, ...unrelated] },
+      f.context,
+    );
+    const result = await f.execute(
+      agent,
+      f.request,
+      f.context.extend({
+        agentDelivery: {
+          missingDelivery: (_calls, text) =>
+            text === 'Done' ? undefined : 'Finish.',
+        },
+      }),
+    );
+    assert.equal(result.text, 'Done');
+    assert.deepEqual(calls, [[...selector, ...unrelated], unrelated]);
+  }
 });

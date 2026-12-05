@@ -102,10 +102,6 @@ test('Memory reaches Agent projects through the pinned caller version and leaves
       return {
         async execute(input) {
           const cwd = string(object(input).cwd);
-          assert.match(
-            cwd.replaceAll('\\', '/'),
-            /agent-projects\/[a-f0-9]{64}\/project$/,
-          );
           for (const instructions of ['AGENTS.md', 'CLAUDE.md']) {
             const path = join(cwd, instructions);
             assert.equal((await lstat(path)).mode & 0o222, 0);
@@ -117,7 +113,7 @@ test('Memory reaches Agent projects through the pinned caller version and leaves
           delivered.push(
             await readFile(join(cwd, 'context/memory/notes.md'), 'utf8'),
           );
-          return {};
+          return { text: 'read' };
         },
         async dispose() {},
       };
@@ -145,7 +141,6 @@ test('Memory reaches Agent projects through the pinned caller version and leaves
         await caller.invokeAgent('reader', {
           cwd,
           message: 'Inspect',
-          outputSchema: {},
         });
         await assert.rejects(readFile(join(cwd, 'context/memory/notes.md')), {
           code: 'ENOENT',
@@ -225,7 +220,7 @@ test('Agent middleware sees the prepared Memory and cached workspaces retain the
               backendCalls++;
               assert.equal(object(input).message, 'checked');
               assert.equal(context.agentProject, object(input).cwd);
-              return { cwd: object(input).cwd! };
+              return { text: 'read' };
             },
             async dispose() {},
           };
@@ -254,12 +249,15 @@ test('Agent middleware sees the prepared Memory and cached workspaces retain the
                   }
                 : decision;
             });
-          const request = { cwd, message: 'inspect', outputSchema: {} };
-          const result = await ctx.invokeAgent('reader', request);
-          const path = join(string(result.cwd), 'context/memory/lesson.md');
+          const request = { cwd, message: 'inspect' };
+          await ctx.invokeAgent('reader', request);
           const receipt = (await ctx.facts.list('calls')).find(
             (c) => c.bindingId === 'reader',
           )!;
+          const path = join(
+            string(object(receipt.input).cwd),
+            'context/memory/lesson.md',
+          );
           const project = parseFileTree(
             await ctx.artifacts.readJson(
               string(receipt.agentProjectArtifactRef),
@@ -329,26 +327,25 @@ test('Agent middleware sees the prepared Memory and cached workspaces retain the
     });
 });
 
-test('global cancellation and budget errors stop evolution; a local model cap rejects only that invocation', async (t) => {
-  for (const mode of ['cancel', 'global', 'local', 'ledger'])
+test('global cancellation, budget exhaustion, and ledger failures stop evolution', async (t) => {
+  for (const mode of ['cancel', 'global', 'ledger'])
     await t.test(mode, async (t) => {
       const controller = new AbortController();
+      let generations = 0;
       const fixture = await managerFixture(async () => ({}), {
         plugins: [
           generator(async (_input, ctx) => {
+            generations++;
             if (mode === 'cancel') {
               controller.abort(new Error('cancelled experiment'));
               ctx.signal.throwIfAborted();
             }
-            await ctx.charge('modelCalls', 1);
+            await ctx.charge('customUnits', 1);
             return proposal(ctx, 'survived');
           }),
         ],
-        budget: { modelCalls: mode === 'global' ? 0 : 10 },
-        policy: policy({
-          ...memory,
-          ...(mode === 'local' ? { budget: { modelCalls: 0 } } : {}),
-        }),
+        budget: { customUnits: mode === 'global' ? 0 : 1 },
+        policy: policy(memory),
       });
       t.after(() => fixture.dispose());
       const { manager } = fixture,
@@ -356,32 +353,24 @@ test('global cancellation and budget errors stop evolution; a local model cap re
       if (mode === 'ledger') {
         const write = manager.facts.write.bind(manager.facts);
         manager.facts.write = async (kind, id, fact) => {
-          if (kind === 'budgets' && fact.modelCalls === 1)
+          if (kind === 'budgets' && fact.customUnits === 1)
             throw new Error('ledger unavailable');
           await write(kind, id, fact);
         };
       }
-      if (mode === 'local') {
-        assert.equal((await fixture.run()).status, 'succeeded');
-        assert.ok(
-          (await manager.facts.list('evolution-runs')).every(
-            (r) => r.status === 'rejected',
-          ),
-        );
-      } else {
-        await assert.rejects(
-          manager.run(path, { id: 'test', signal: controller.signal }),
-          mode === 'cancel'
-            ? /cancelled/
-            : mode === 'global'
-              ? /Budget exceeded/
-              : /ledger unavailable/,
-        );
-        assert.equal(
-          (await manager.get('test')).status,
-          mode === 'cancel' ? 'cancelled' : 'failed',
-        );
-      }
+      await assert.rejects(
+        manager.run(path, { id: 'test', signal: controller.signal }),
+        mode === 'cancel'
+          ? /cancelled/
+          : mode === 'global'
+            ? /Budget exceeded: customUnits/
+            : /ledger unavailable/,
+      );
+      assert.equal(generations, 1);
+      assert.equal(
+        (await manager.get('test')).status,
+        mode === 'cancel' ? 'cancelled' : 'failed',
+      );
     });
 });
 
@@ -470,11 +459,9 @@ test('an evolution deadline permits the next step while the generator lease drai
       return {};
     },
     {
-      budget: { modelCalls: 0 },
       plugins: [
         generator(async (_input, ctx) => {
           await gate;
-          await ctx.charge('modelCalls', 1);
           return proposal(ctx, 'late');
         }),
       ],

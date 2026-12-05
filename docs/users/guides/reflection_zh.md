@@ -56,7 +56,7 @@ budget: { timeoutSeconds: 3600 }
 | `evidence` | 否 | 对象 | `{ view: 'training' }` | 证据视图及每次反思窗口的绑定/步骤过滤条件。 |
 | `goal` | 否 | 非空路径字符串 | 内置 [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 非空文本文件，说明 Reflection 应改进什么问题。 |
 | `implementation` | 否 | 对象 | `reflection.agent`（`contract.reflection`） | 选择并配置负责生成修订提案的插件实现。 |
-| `budget` | 否 | 对象 | `{}`（不额外限制） | 单次 Reflection 调用的资源上限（`modelCalls`、`timeoutSeconds`、`evidenceBytes`）。 |
+| `budget` | 否 | 对象 | `{}`（不额外限制） | 单次 Reflection 调用的资源上限（`timeoutSeconds`、`evidenceBytes`）。 |
 
 ### `targets` 字段
 
@@ -116,7 +116,6 @@ Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
-| `budget.modelCalls` | 否 | `>= 0` 的整数 | 无局部上限 | 单次 Reflection 调用允许的新增模型请求上限；`0` 阻止新增模型请求。 |
 | `budget.timeoutSeconds` | 否 | `1`–`2147483` 的整数 | 无局部上限 | 单次 Reflection 调用的墙钟时长上限（秒）。 |
 | `budget.evidenceBytes` | 否 | `>= 1` 的整数 | 无模块级上限 | 单次证据投影的最大字节数。 |
 
@@ -131,6 +130,8 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 3. 在 `create(config, context)` 中读取 Runtime 传入的修订后 `config` 路径，使已激活的修订在后续调用中生效。
 
 ## 执行结果与持久化
+
+`reflection.agent` 编辑 `candidate/` 中选定的资源。Runtime 在激活修订前校验资源归属和修改后的绑定配置。
 
 | 状态 | 含义 |
 | --- | --- |

@@ -119,8 +119,9 @@ sequenceDiagram
   Core-->>Proposer: Candidate files and execution records
   Proposer->>Core: Invoke Agent with the project
   Core->>Agent: Request file changes with the pinned Memory when available
-  Agent-->>Proposer: Proposed changes
-  Proposer->>Proposer: Validate and apply changes<br/>in a temporary workspace
+  Agent->>Agent: Edit the candidate copy
+  Agent-->>Core: Finish with an optional explanation
+  Core-->>Proposer: Saved file snapshot and explanation
   Proposer->>Core: Submit changes (commit)
   Core->>App: Commit and validate changes
 

@@ -55,7 +55,11 @@ export async function managerFixture(
       configSchema: { type: 'object' },
       async create(_config, _context) {
         return {
-          async execute(_input, context) {
+          async execute(input, context) {
+            if (object(input).action !== 'initialize')
+              throw new Error(
+                'The Manager fixture only initializes a baseline',
+              );
             await options.initialize?.(context);
             const artifact = await context.artifacts.putJson({
               kind: 'file-tree',

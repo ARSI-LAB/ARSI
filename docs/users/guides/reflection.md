@@ -56,7 +56,7 @@ budget: { timeoutSeconds: 3600 }
 | `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each reflection window. |
 | `goal` | No | Nonempty path string | Built-in [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 nonempty text file describing what Reflection should improve. |
 | `implementation` | No | Object | `reflection.agent` (`contract.reflection`) | Select and configure the Reflection generator plugin. |
-| `budget` | No | Object | `{}` (no local caps) | Per-invocation limits (`modelCalls`, `timeoutSeconds`, `evidenceBytes`). |
+| `budget` | No | Object | `{}` (no local caps) | Per-invocation limits (`timeoutSeconds`, `evidenceBytes`). |
 
 ### `targets` fields
 
@@ -116,7 +116,6 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `budget.modelCalls` | No | Integer `>= 0` | No local cap | Maximum new model calls in one Reflection invocation (`0` blocks new model calls). |
 | `budget.timeoutSeconds` | No | Integer `1`–`2147483` | No local cap | Maximum wall time in seconds for one Reflection invocation. |
 | `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. |
 
@@ -131,6 +130,8 @@ To let Reflection revise a custom plugin's resources:
 3. Read the revised paths passed through `config` in `create(config, context)` so activated revisions take effect on subsequent calls.
 
 ## Execution outcomes and persistence
+
+`reflection.agent` edits the selected resources under `candidate/`. The Runtime verifies resource ownership and the revised binding configuration before activation.
 
 | Status | Meaning |
 | --- | --- |

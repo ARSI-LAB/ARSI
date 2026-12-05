@@ -103,7 +103,7 @@ function harness(directory: string): {
     readMeasurement: async () => ({}),
     application: async () => ({}),
     applicationMetadata: async () => ({}),
-    invokeAgent: async () => ({}),
+    invokeAgent: async () => ({ text: 'unused' }),
     readEvidence: async () => [],
     invoke: async () => ({}),
     charge: async () => {},

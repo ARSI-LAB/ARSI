@@ -163,7 +163,7 @@ Codex 接收 `codex app-server --help` 列出的参数。RSI 将 Claude Code 参
 
 捕获文件改动的 Agent 调用会在已准备好的工作区启动新会话。此类调用请移除 DSH 的 `--session-id`、OpenCode 的 `--continue` 或 `--session` 及其短参数别名。Claude Code 和 OpenCode 也会拒绝 `--worktree` 等会将会话移出指定目录的选项。无需捕获文件的调用可以续用原生会话。
 
-Claude Code、OpenCode 和 DSH 在首轮使用 Recipe 的会话选择参数。补交时会续用上一轮返回的会话，若会话不可用则从已验证的检查点启动新会话。DSH 的 headless profile 关闭会话持久化时也会使用该检查点。
+Claude Code、OpenCode 和 DSH 在首轮使用 Recipe 的会话选择参数。补交时会续用上一轮返回的会话，若会话不可用则从已验证的检查点启动新会话。DSH 的 headless profile 关闭会话持久化时也会使用该检查点。Pi、Codex 和 Claude Code 可以在临时会话中使用可选任务工具。需要检查交付结果或显式选择会话时，会保留原生会话以供续用。
 
 RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列后端专用参数也由 RSI 管理。无论参数和值分开填写，还是写成 `--flag=value`，Recipe 校验都会拒绝直接填写的保留参数。如果展开后的参数命中保留规则，调用会在 CLI 启动前报错。Claude Code 的保留短参数也不能通过 `-cv` 等组合写法传入。
 

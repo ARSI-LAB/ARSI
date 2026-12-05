@@ -61,12 +61,7 @@ export const createAgentOpenCode: OperationDefinition<
           request,
           retainSession: shouldRetainAgentSession(request, context),
           signal: scope.signal,
-          ...nativeDiagnostics(
-            scope,
-            endpoint
-              ? [...diagnosticValues, endpoint.headers.Authorization]
-              : diagnosticValues,
-          ),
+          ...nativeDiagnostics(scope, diagnosticValues, endpoint),
         });
       });
     },

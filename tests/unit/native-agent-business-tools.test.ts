@@ -71,6 +71,13 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
                 entry.name === '@deepseek-ai/dsh-mcp-client',
             ).config;
         }
+        const authorization = string(object(connection.headers).Authorization);
+        assert(spec.diagnosticValues?.includes(authorization));
+        assert(
+          spec.diagnosticValues?.includes(
+            authorization.slice('Bearer '.length),
+          ),
+        );
         endpoint = string(connection.url);
         const unauthorized = await fetch(endpoint, { method: 'POST' });
         assert.equal(unauthorized.status, 401);
@@ -173,3 +180,36 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
     },
   );
 }
+
+test('Claude keeps optional tools available in an ephemeral or explicitly selected session', async (t) => {
+  const f = await claudeAgentFixture(async (spec, consume) => {
+    assert(spec.args.includes('mcp__arsi__submit_choice'));
+    assert.equal(
+      spec.args.includes('--no-session-persistence'),
+      !spec.args.includes('--resume'),
+    );
+    await consume(
+      JSON.stringify({
+        type: 'result',
+        subtype: 'success',
+        is_error: false,
+        result: 'Done',
+        session_id: 's1',
+      }),
+      () => {},
+    );
+  });
+  t.after(f.close);
+  for (const options of [[], ['--resume', 'prior']]) {
+    const agent = await createAgentClaudeCode(
+      { executable: process.execPath, options },
+      f.context,
+    );
+    const result = await f.execute(
+      agent,
+      { ...f.request, tools: [tool] },
+      f.context.extend({ callId: 'optional-' + options.length }),
+    );
+    assert.equal(result.text, 'Done');
+  }
+});

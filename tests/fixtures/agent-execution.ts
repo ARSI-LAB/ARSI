@@ -19,13 +19,6 @@ import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/proj
 export const agentTaskMessage =
   '  Return the requested answer.\r\nUse the evidence.  ';
 
-export const answerSchema = {
-  type: 'object',
-  properties: { answer: { type: 'string' } },
-  required: ['answer'],
-  additionalProperties: false,
-};
-
 export function mockAgentEnvironment(
   t: TestContext,
   variables: NodeJS.ProcessEnv,

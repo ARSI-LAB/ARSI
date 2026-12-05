@@ -87,14 +87,15 @@ export const createAgentClaudeCode: OperationDefinition<
           return await runSession({
             config: { ...config, options: [...options, ...taskOptions] },
             request,
-            retainSession: shouldRetainAgentSession(request, context),
+            retainSession:
+              shouldRetainAgentSession(request, context) ||
+              options.some((option) =>
+                /^(?:--(?:session-id|continue|resume|from-pr)(?:=|$)|-[cr])/.test(
+                  option,
+                ),
+              ),
             signal: context.signal,
-            ...nativeDiagnostics(
-              context,
-              endpoint
-                ? [...diagnosticValues, endpoint.headers.Authorization]
-                : diagnosticValues,
-            ),
+            ...nativeDiagnostics(context, diagnosticValues, endpoint),
           });
         } finally {
           if (temporary) await rm(temporary, { recursive: true, force: true });

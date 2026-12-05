@@ -66,9 +66,8 @@ export const createAgentDsh: OperationDefinition<
         const scope = context.extend({ agentProject: directory });
         const { launch, record, redact } = nativeDiagnostics(
           scope,
-          endpoint
-            ? [...diagnosticValues, endpoint.headers.Authorization]
-            : diagnosticValues,
+          diagnosticValues,
+          endpoint,
         );
         const patch = join(context.directory, 'dsh-launch.json');
         await writeFile(

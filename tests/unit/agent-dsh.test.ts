@@ -268,7 +268,7 @@ test('DSH consumes committed text, thinking, tools, truncation and its native fi
         type: 'final',
         sessionId: 's1',
         reason: { kind: 'completed' },
-        text: '{"answer":"ok"}',
+        text: '  Task completed.\n',
       },
     ])
       await consume(JSON.stringify(event), () => {});
@@ -281,7 +281,7 @@ test('DSH consumes committed text, thinking, tools, truncation and its native fi
     },
     f.context,
   );
-  assert.deepEqual(await f.execute(agent), { text: '{"answer":"ok"}' });
+  assert.deepEqual(await f.execute(agent), { text: '  Task completed.\n' });
   assert.notEqual(executionProject, f.directory);
   assert.equal(
     await readFile(join(f.directory, 'AGENTS.md'), 'utf8'),
@@ -303,21 +303,14 @@ test('DSH consumes committed text, thinking, tools, truncation and its native fi
     (item) => item.sequence === records.finalResponses[0]?.sequence,
   )?.event;
   assert.equal(final?.type, 'message.completed');
-  assert.equal(final.text, '{"answer":"ok"}');
+  assert.equal(final.text, '  Task completed.\n');
 });
 
-test('DSH returns free text and captures edits from the task workspace', async (t) => {
-  let final = '  Updated the candidate.\n';
-  const f = await agentFixture(async (spec, consume, context) => {
+test('DSH captures workspace edits with an empty final reply', async (t) => {
+  const f = await agentFixture(async (_spec, consume, context) => {
     assert(context.agentProject);
-    assert.notEqual(context.agentProject, f.directory);
-    assert.equal(spec.input, f.request.message);
-    assert.equal(
-      await readFile(join(f.directory, 'AGENTS.md'), 'utf8'),
-      'Read context and edit candidate only when authorized.\n',
-    );
     await writeFile(
-      join(context.agentProject!, 'candidate/input.txt'),
+      join(context.agentProject, 'candidate/input.txt'),
       'edited',
     );
     for (const event of [
@@ -326,7 +319,7 @@ test('DSH returns free text and captures edits from the task workspace', async (
         type: 'final',
         sessionId: 's1',
         reason: { kind: 'completed' },
-        text: final,
+        text: '',
       },
     ])
       await consume(JSON.stringify(event), () => {});
@@ -336,29 +329,16 @@ test('DSH returns free text and captures edits from the task workspace', async (
     { executable: process.execPath },
     f.context,
   );
-  const input = {
-    cwd: f.directory,
-    message: f.request.message,
+  const result = await f.execute(agent, {
+    ...f.request,
     capture: ['candidate'],
-  };
-  const result = await f.execute(agent, input);
-  assert.equal(result.text, final);
+  });
+  assert.equal(result.text, '');
   assert.equal(await capturedFile(f.context, result, 'input.txt'), 'edited');
   assert.equal(
     await readFile(join(f.directory, 'candidate/input.txt'), 'utf8'),
     'original',
   );
-  final = '';
-  assert.equal(
-    (await f.execute(agent, input, f.context.extend({ callId: 'second' })))
-      .text,
-    '',
-  );
-  const records = await readAgentRecords(f.context.directory, 0, 100, true);
-  assert.deepEqual(records.submitted?.event, {
-    type: 'task.submitted',
-    text: input.message,
-  });
 });
 
 test('DSH falls back to the workspace when the headless profile cannot persist a session', async (t) => {

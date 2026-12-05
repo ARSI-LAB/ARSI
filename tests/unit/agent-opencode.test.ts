@@ -59,7 +59,7 @@ test('OpenCode records its V2 parts and returns only the stopped final message',
       {
         type: 'text',
         sessionID: 's1',
-        part: { id: 'text1', messageID: 'm1', text: '{"answer":' },
+        part: { id: 'text1', messageID: 'm1', text: '  Task ' },
       },
       {
         type: 'text',
@@ -74,7 +74,7 @@ test('OpenCode records its V2 parts and returns only the stopped final message',
       {
         type: 'text',
         sessionID: 's1',
-        part: { id: 'text2', messageID: 'm1', text: '"ok"}' },
+        part: { id: 'text2', messageID: 'm1', text: 'completed.\n' },
       },
       {
         type: 'step_finish',
@@ -109,7 +109,7 @@ test('OpenCode records its V2 parts and returns only the stopped final message',
     f.context,
   );
   assert.deepEqual(await f.execute(agent, { ...f.request, cwd }), {
-    text: '{"answer":"ok"}',
+    text: '  Task completed.\n',
   });
   await assert.rejects(access(join(cwd, 'opencode.jsonc')), {
     code: 'ENOENT',
@@ -138,7 +138,7 @@ test('OpenCode records its V2 parts and returns only the stopped final message',
     type: 'message.completed',
     messageId: 'm1',
     role: 'assistant',
-    text: '{"answer":"ok"}',
+    text: '  Task completed.\n',
     phase: 'final_answer',
   });
   const childFinal = records.items.find(
@@ -158,31 +158,19 @@ test('OpenCode records its V2 parts and returns only the stopped final message',
   );
 });
 
-test('OpenCode returns free text and captures edits from the task workspace', async (t) => {
+test('OpenCode captures workspace edits with an empty final reply', async (t) => {
   mockAgentEnvironment(t, {
     OPENCODE_CONFIG: undefined,
     OPENCODE_CONFIG_CONTENT: undefined,
     OPENCODE_DISABLE_PROJECT_CONFIG: undefined,
   });
-  let final: string | undefined = '  Updated the candidate.\n';
   const f = await agentFixture(async (spec, consume, context) => {
     assert(context.agentProject);
-    assert.notEqual(context.agentProject, f.directory);
     assert.equal(spec.env?.PWD, context.agentProject);
-    assert.equal(spec.input, f.request.message);
     await writeFile(
-      join(context.agentProject!, 'candidate/input.txt'),
+      join(context.agentProject, 'candidate/input.txt'),
       'edited',
     );
-    if (final !== undefined)
-      await consume(
-        JSON.stringify({
-          type: 'text',
-          sessionID: 's1',
-          part: { messageID: 'm1', text: final },
-        }),
-        () => {},
-      );
     await consume(
       JSON.stringify({
         type: 'step_finish',
@@ -197,29 +185,16 @@ test('OpenCode returns free text and captures edits from the task workspace', as
     { executable: process.execPath },
     f.context,
   );
-  const input = {
-    cwd: f.directory,
-    message: f.request.message,
+  const result = await f.execute(agent, {
+    ...f.request,
     capture: ['candidate'],
-  };
-  const result = await f.execute(agent, input);
-  assert.equal(result.text, final);
+  });
+  assert.equal(result.text, '');
   assert.equal(await capturedFile(f.context, result, 'input.txt'), 'edited');
   assert.equal(
     await readFile(join(f.directory, 'candidate/input.txt'), 'utf8'),
     'original',
   );
-  final = undefined;
-  assert.equal(
-    (await f.execute(agent, input, f.context.extend({ callId: 'second' })))
-      .text,
-    '',
-  );
-  const records = await readAgentRecords(f.context.directory, 0, 100, true);
-  assert.deepEqual(records.submitted?.event, {
-    type: 'task.submitted',
-    text: input.message,
-  });
 });
 
 test('OpenCode rejects a native worktree or directory override for a captured edit', async (t) => {

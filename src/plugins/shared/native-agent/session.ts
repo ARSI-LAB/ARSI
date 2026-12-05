@@ -7,7 +7,6 @@ export function shouldRetainAgentSession(
 ): boolean {
   return Boolean(
     request.sessionId ||
-      request.tools?.length ||
       context.agentDelivery?.missingDelivery ||
       (request.capture?.length && context.agentDelivery?.validateFile),
   );

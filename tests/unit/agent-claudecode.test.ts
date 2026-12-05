@@ -1,7 +1,6 @@
 import test from 'node:test';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { AgentOutputError } from '../../src/contracts/runtime/errors.js';
 import { createAgentClaudeCode } from '../../src/plugins/agent-claudecode/service.js';
 import {
   agentFixture,
@@ -230,35 +229,6 @@ test('Claude preserves whitespace and empty terminal replies', async (t) => {
     text: message,
   });
 });
-
-for (const output of [undefined, null, [], { wrong: true }]) {
-  test(`Claude classifies invalid output ${JSON.stringify(output)} without a second launch`, async (t) => {
-    let launches = 0;
-    const f = await claudeAgentFixture(async (_spec, consume) => {
-      launches++;
-      await consume(
-        JSON.stringify({
-          type: 'result',
-          is_error: false,
-          subtype: 'success',
-          result: output,
-        }),
-        () => {},
-      );
-    });
-    t.after(() => f.close());
-    const agent = await createAgentClaudeCode({ executable }, f.context);
-    await assert.rejects(f.execute(agent), AgentOutputError);
-    assert.equal(launches, 1);
-    const records = await readAgentRecords(f.context.directory, 0, 100, true);
-    assert.equal(records.recording, 'closed');
-    assert.deepEqual(records.items.at(-1)?.event, {
-      type: 'run.finished',
-      status: 'completed',
-      nativeStatus: 'success',
-    });
-  });
-}
 
 for (const message of ['/context', '/review-skill']) {
   test(

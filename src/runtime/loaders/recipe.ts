@@ -180,11 +180,18 @@ export class Recipe {
           `Binding ${name} is not declared in Policy ${policy.id} require`,
         );
     }
+    const application = Binding.resolve({
+      name: 'application',
+      required: applicationContract,
+      registry,
+      override: { declaration: data.application, directory },
+    });
     const bindings: Record<string, Binding> = {};
     for (const [name, required] of Object.entries(policy.requirements)) {
       bindings[name] = Binding.resolve({
         name,
         required,
+        application: application.toJSON(),
         registry,
         ...(Object.hasOwn(defaults, name)
           ? {
@@ -199,12 +206,6 @@ export class Recipe {
           : {}),
       });
     }
-    const application = Binding.resolve({
-      name: 'application',
-      required: applicationContract,
-      registry,
-      override: { declaration: data.application, directory },
-    });
     const budget = parseBudget(data.budget);
     const source = {
       policy,

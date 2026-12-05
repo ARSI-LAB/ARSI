@@ -1,16 +1,13 @@
-import {
-  sdkProfileArtifactSkip,
-  useOperatorSdkTestEnvironment,
-} from '../fixtures/operator-sdk/environment.js';
-import { prepareNodeFixture } from '../fixtures/operator-sdk/executable.js';
+import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { copyFile, readFile, rm, writeFile } from 'node:fs/promises';
+import { readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { parse, stringify } from 'yaml';
 import { createRuntime } from '../../src/runtime/context.js';
 import { object } from '../../src/shared/json.js';
 import {
+  prepareFixtureProfiler,
   prepareOperatorFixture,
   registerOperatorFixturePolicies,
 } from '../fixtures/operator-sdk/setup.js';
@@ -20,9 +17,11 @@ useOperatorSdkTestEnvironment();
 async function prepare(
   unavailable = false,
   collection = 'PipeTimeline,Default',
+  ascendc = false,
 ) {
   const fixture = await prepareOperatorFixture();
   const recipe = object(parse(await readFile(fixture.recipePath, 'utf8')));
+  if (ascendc) object(object(recipe.application).config).format = 'ascendc';
   recipe.policy = {
     id: 'test.operator-diagnostic',
     config: { caseIds: ['fixed'] },
@@ -32,17 +31,12 @@ async function prepare(
   delete bindings.proposer;
   const evaluator = object(object(bindings.evaluator).config);
   const kernel = object(object(evaluator.benchmark).config);
-  const msprof = join(fixture.root, 'msprof.mjs');
-  await copyFile(
-    new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
-    msprof,
-  );
   kernel.profiling = {
     enabled: false,
     cacheEnabled: false,
     warmup: 25,
     collection,
-    msprofBin: await prepareNodeFixture(msprof),
+    msprofBin: await prepareFixtureProfiler(fixture.root),
     maxAttempts: 1,
     attemptTimeoutSeconds: 10,
   };
@@ -64,7 +58,7 @@ for (const [collection, unavailable] of [
   ['Default', true],
 ] as const) {
   const description = `diagnostic precheck evaluates once then profiles once and resumes without calls (${collection}, ${unavailable ? 'unavailable' : 'completed'})`;
-  test(description, { skip: sdkProfileArtifactSkip }, async (t) => {
+  test(description, async (t) => {
     const fixture = await prepare(unavailable, collection);
     t.after(() => rm(fixture.root, { recursive: true, force: true }));
     const runtime = await createRuntime({ rootDirectory: fixture.root });
@@ -143,3 +137,33 @@ for (const [collection, unavailable] of [
     );
   });
 }
+
+test('Ascend C independently profiles the linked assessment hotspot', async (t) => {
+  const fixture = await prepare(false, 'Default', true);
+  t.after(() => rm(fixture.root, { recursive: true, force: true }));
+  const runtime = await createRuntime({ rootDirectory: fixture.root });
+  t.after(() => runtime.dispose());
+  registerOperatorFixturePolicies(runtime.registry, fixture.root);
+  await runtime.manager.run(fixture.recipePath, { id: 'ascendc' });
+  const experiment = await runtime.manager.get('ascendc');
+  assert.equal(experiment.status, 'succeeded');
+  const measurements = await runtime.manager.facts.list('measurements');
+  const details = await Promise.all(
+    measurements.map(async (m) =>
+      object(
+        await runtime.manager.artifacts.readJson(
+          String(object(m.profile).artifactRef),
+        ),
+      ),
+    ),
+  );
+  const assessment = details.find((d) => d.operation === 'evaluate');
+  const diagnostic = details.find((d) => d.operation === 'profile');
+  assert.deepEqual(object(assessment?.hotspots).kernels, [
+    { name: 'TEST-FIXTURE', launchCount: 20, durationUs: 200000, share: 1 },
+  ]);
+  assert.deepEqual(
+    object(object(diagnostic?.profile).metadata).assessedHotspots,
+    assessment?.hotspots,
+  );
+});

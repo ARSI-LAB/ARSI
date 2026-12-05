@@ -159,13 +159,17 @@ export async function createFileApplication(
             await services.workspaces.release(workspace.ref);
           }
         }
+        case 'validate-edit':
         case 'commit': {
           const parentCandidateRef = string(input.parentCandidateRef);
           const parent = await context.readCandidate(parentCandidateRef);
-          const edit = await services.workspaces.read(string(input.editRef));
-          if (edit.parentCandidateRef !== parentCandidateRef)
-            throw new Error('editRef parent candidate identity mismatch');
-          const artifactRef = await services.artifacts.capture(edit.directory);
+          let artifactRef: string;
+          if (input.action === 'commit') {
+            const edit = await services.workspaces.read(string(input.editRef));
+            if (edit.parentCandidateRef !== parentCandidateRef)
+              throw new Error('editRef parent candidate identity mismatch');
+            artifactRef = await services.artifacts.capture(edit.directory);
+          } else artifactRef = input.artifactRef;
           const parentSpace = await services.workspaces.create(
             parent.artifactRef,
           );
@@ -187,6 +191,11 @@ export async function createFileApplication(
                 : object(input.editConstraints),
             );
             backend.validateChanges?.(changes);
+            if (changes.length)
+              await backend.verify(snapshot.directory, context);
+            context.signal.throwIfAborted();
+            if (input.action === 'validate-edit')
+              return { action: 'validate-edit' };
             if (!changes.length)
               return {
                 action: 'commit',
@@ -194,7 +203,6 @@ export async function createFileApplication(
                 candidateRef: parentCandidateRef,
                 diffRef: null,
               };
-            await backend.verify(snapshot.directory, context);
             const candidateRef = await context.recordCandidate(
               artifactRef,
               parentCandidateRef,
@@ -211,10 +219,16 @@ export async function createFileApplication(
               diffRef,
             };
           } finally {
-            await Promise.allSettled([
+            const released = await Promise.allSettled([
               services.workspaces.release(parentSpace.ref),
               ...(snapshot ? [services.workspaces.release(snapshot.ref)] : []),
             ]);
+            if (input.action === 'validate-edit') {
+              const failure = released.find(
+                (result) => result.status === 'rejected',
+              );
+              if (failure) throw failure.reason;
+            }
           }
         }
         case 'acquire': {

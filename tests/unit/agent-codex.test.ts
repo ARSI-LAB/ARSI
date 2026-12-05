@@ -9,7 +9,7 @@ import {
 import { object } from '../../src/shared/json.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 
-test('Codex drives app-server, records commentary and tools, and validates the terminal answer', async (t) => {
+test('Codex records commentary and tool calls and returns the main thread’s final text', async (t) => {
   const sent: JsonValue[] = [];
   const f = await agentFixture(async (spec, consume) => {
     assert(spec.interactive);
@@ -148,20 +148,19 @@ test('Codex drives app-server, records commentary and tools, and validates the t
     { executable: process.execPath },
     f.context,
   );
-  assert.deepEqual(await f.execute(agent), { answer: 'ok' });
+  assert.deepEqual(await f.execute(agent), { text: '{"answer":"ok"}' });
   assert.equal(sent.length, process.platform === 'win32' ? 4 : 3);
   const records = await readAgentRecords(f.context.directory, 0, 100, true);
   const submitted = object(object(sent.at(-1)).params);
   assert.deepEqual(submitted.input, [
     { type: 'text', text: f.request.message },
   ]);
-  assert.deepEqual(submitted.outputSchema, f.request.outputSchema);
+  assert(!Object.hasOwn(submitted, 'outputSchema'));
   assert.deepEqual(records.submitted?.event, {
     type: 'task.submitted',
     text: Array.isArray(submitted.input)
       ? object(submitted.input[0]).text
       : undefined,
-    outputSchema: submitted.outputSchema,
   });
   assert.equal(records.gaps, 0);
   assert.deepEqual(
@@ -245,10 +244,81 @@ test('Codex drives app-server, records commentary and tools, and validates the t
   assert(records.items.some((r) => r.event?.type === 'tool.completed'));
 });
 
+test('Codex preserves whitespace and empty replies from the main turn', async (t) => {
+  const answers = ['  Changed the filename.\r\nChecks passed.  ', ''];
+  let launches = 0;
+  const f = await agentFixture(async (spec, consume) => {
+    assert(spec.interactive);
+    const text = answers[launches++];
+    const sent: JsonValue[] = [];
+    const send = (message: JsonValue) => sent.push(message);
+    for (const reply of [
+      { id: 1, result: {} },
+      { id: 4, result: { config: { windows: {} }, origins: {} } },
+      { id: 2, result: { thread: { id: 'main' } } },
+      {
+        method: 'item/completed',
+        params: {
+          threadId: 'main',
+          item: { type: 'agentMessage', phase: 'commentary', text: 'Working' },
+        },
+      },
+      ...(text
+        ? [
+            {
+              method: 'item/completed',
+              params: {
+                threadId: 'main',
+                item: { type: 'agentMessage', phase: 'final_answer', text },
+              },
+            },
+          ]
+        : []),
+      {
+        method: 'item/completed',
+        params: {
+          threadId: 'child',
+          item: { type: 'agentMessage', phase: 'final_answer', text: 'Child' },
+        },
+      },
+      {
+        method: 'turn/completed',
+        params: { threadId: 'main', turn: { status: 'completed' } },
+      },
+    ])
+      await consume(JSON.stringify(reply), send);
+    const turn = object(sent.at(-1));
+    assert.equal(turn.method, 'turn/start');
+    assert(!Object.hasOwn(object(turn.params), 'outputSchema'));
+  });
+  t.after(() => f.close());
+  const agent = await createAgentCodex(
+    { executable: process.execPath },
+    f.context,
+  );
+  const { cwd, message } = f.request;
+  for (const text of answers)
+    assert.deepEqual(
+      await f.execute(
+        agent,
+        { cwd, message },
+        f.context.extend({ callId: 'answer-' + launches }),
+      ),
+      { text },
+    );
+  const records = await readAgentRecords(f.context.directory, 0, 100, true);
+  assert.deepEqual(records.submitted?.event, {
+    type: 'task.submitted',
+    text: message,
+  });
+});
+
 for (const model of [undefined, 'explicit model']) {
-  test(`Codex forwards CLI options and schema with model ${model ?? 'default'}`, async (t) => {
+  test(`Codex forwards CLI options and sends a text turn with model ${model ?? 'default'}`, async (t) => {
+    let directory = '';
     const sent: Array<JsonObject> = [];
-    const f = await agentFixture(async (spec, consume) => {
+    const f = await agentFixture(async (spec, consume, scope) => {
+      directory = scope.agentProject!;
       const send = (message: JsonValue) => {
         sent.push(JSON.parse(JSON.stringify(message)));
       };
@@ -311,14 +381,14 @@ for (const model of [undefined, 'explicit model']) {
       f.context,
     );
     if (model) mockAgentEnvironment(t, { RSI_TEST_CODEX_MODEL: model });
-    assert.deepEqual(await f.execute(agent), { answer: 'ok' });
+    assert.deepEqual(await f.execute(agent), { text: '{"answer":"ok"}' });
     assert.deepEqual(
       sent.find((message) => message.method === 'thread/start'),
       {
         id: 2,
         method: 'thread/start',
         params: {
-          cwd: f.directory,
+          cwd: directory,
           ephemeral: true,
           ...(process.platform === 'win32'
             ? { sandbox: 'danger-full-access' }
@@ -328,7 +398,7 @@ for (const model of [undefined, 'explicit model']) {
     );
     const turn = sent.find((message) => message.method === 'turn/start')!
       .params as JsonObject;
-    assert.deepEqual(turn.outputSchema, f.request.outputSchema);
+    assert(!Object.hasOwn(turn, 'outputSchema'));
     assert.equal('baseInstructions' in turn, false);
     assert.equal('approvalPolicy' in turn, false);
   });
@@ -431,7 +501,7 @@ for (const sandbox of ['elevated', 'unelevated'] as const) {
         { executable: process.execPath },
         f.context,
       );
-      assert.deepEqual(await f.execute(agent), { answer: 'ok' });
+      assert.deepEqual(await f.execute(agent), { text: '{"answer":"ok"}' });
       assert.equal(
         (
           sent.find((message) => message.method === 'thread/start')!
@@ -484,8 +554,146 @@ for (const phase of ['startup', 'submitted'] as const) {
     );
     if (phase === 'submitted')
       await assert.rejects(f.execute(agent), /turn interrupted/);
-    else assert.deepEqual(await f.execute(agent), { answer: 'ok' });
+    else assert.deepEqual(await f.execute(agent), { text: '{"answer":"ok"}' });
     assert.equal(launches, phase === 'startup' ? 2 : 1);
     assert.equal(turns, 1);
   });
 }
+
+test('Codex registers typed dynamic tools, returns correctable errors and resumes its native thread', async (t) => {
+  const tool = {
+    name: 'submit',
+    description: 'Submit a result.',
+    inputSchema: {
+      type: 'object',
+      properties: { value: { type: 'string' } },
+      required: ['value'],
+    },
+  };
+  let launches = 0;
+  const f = await agentFixture(async (_spec, consume) => {
+    launches++;
+    const sent: JsonObject[] = [];
+    const emit = (value: JsonObject) =>
+      consume(JSON.stringify(value), (msg) => sent.push(object(msg)));
+    await emit({ id: 1, result: {} });
+    if (process.platform === 'win32')
+      await emit({ id: 4, result: { config: { windows: {} }, origins: {} } });
+    const start = sent.at(-1)!;
+    if (launches === 1) {
+      assert.equal(start.method, 'thread/start');
+      assert.deepEqual(object(start.params).dynamicTools, [
+        { type: 'function', ...tool },
+      ]);
+      assert.equal(object(start.params).ephemeral, false);
+    } else {
+      assert.equal(start.method, 'thread/resume');
+      assert.equal(object(start.params).threadId, 's1');
+    }
+    await emit({ id: 2, result: { thread: { id: 's1' } } });
+    if (launches === 2) {
+      for (const value of [2, 'A']) {
+        await emit({
+          id: 'call',
+          method: 'item/tool/call',
+          params: { threadId: 's1', tool: 'submit', arguments: { value } },
+        });
+        const result = object(sent.at(-1)?.result);
+        assert.equal(result.success, value === 'A');
+        assert.match(
+          JSON.stringify(result.contentItems),
+          value === 'A' ? /accepted/ : /string/,
+        );
+      }
+    }
+    await emit({
+      method: 'turn/completed',
+      params: { threadId: 's1', turn: { status: 'completed' } },
+    });
+  });
+  t.after(f.close);
+  const agent = await createAgentCodex(
+    { executable: process.execPath },
+    f.context,
+  );
+  const result = await f.execute(
+    agent,
+    { ...f.request, tools: [tool] },
+    f.context.extend({
+      agentDelivery: {
+        missingDelivery: (calls) =>
+          calls.length ? undefined : 'Submit a result.',
+      },
+    }),
+  );
+  assert.equal(launches, 2);
+  assert.deepEqual(result, {
+    text: '',
+    toolCalls: [{ name: 'submit', input: { value: 'A' } }],
+  });
+});
+
+test('Codex preserves an unconfirmed process cleanup when cancellation happens during startup', async (t) => {
+  const f = await agentFixture();
+  t.after(f.close);
+  const controller = new AbortController();
+  const unknown = Object.assign(new Error('Process group still live'), {
+    status: 'unknown',
+  });
+  const { runSession } = await import(
+    '../../src/plugins/agent-codex/session.js'
+  );
+  await assert.rejects(
+    runSession({
+      command: { executable: process.execPath, args: [] },
+      directory: f.directory,
+      options: [],
+      request: f.request,
+      context: f.context,
+      signal: controller.signal,
+      record: () => {},
+      redact: (value) => value,
+      async launch() {
+        controller.abort(new Error('Cancelled'));
+        throw unknown;
+      },
+    }),
+    (e) => e === unknown,
+  );
+});
+
+test('Codex fails permanent startup errors without relaunching', async (t) => {
+  for (const failure of ['missing executable', -32600, -32601, -32602]) {
+    let launches = 0;
+    const f = await agentFixture(async (_spec, consume) => {
+      launches++;
+      await consume(
+        JSON.stringify({
+          id: 2,
+          error: { code: failure, message: 'Permanent startup rejection' },
+        }),
+        () => {},
+      );
+    });
+    t.after(f.close);
+    const agent = await createAgentCodex(
+      {
+        executable:
+          typeof failure === 'string'
+            ? f.root + '/uninstalled-codex'
+            : process.execPath,
+      },
+      f.context,
+    );
+    await assert.rejects(
+      f.execute(agent),
+      typeof failure === 'string' ? /ENOENT/ : /Permanent startup rejection/,
+    );
+    const records = await readAgentRecords(f.context.directory, 0, 100, true);
+    assert.equal(
+      records.items.filter((x) => x.event?.type === 'startup.retrying').length,
+      0,
+    );
+    assert.equal(launches, typeof failure === 'string' ? 0 : 1);
+  }
+});

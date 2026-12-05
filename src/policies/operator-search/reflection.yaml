@@ -1,4 +1,10 @@
+trigger: { on: after-step, step: before_metrics_proposal }
+evidence: { window: cumulative }
 targets:
   include:
     proposer: [promptsDirectory]
     summarizer: [promptFile]
+  parameters:
+    proposer:
+      /historyWindow: { minimum: 0, maximum: 9007199254740991 }
+      /embedding/similarityThreshold: { minimum: 0, maximum: 1 }

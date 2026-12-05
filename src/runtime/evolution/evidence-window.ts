@@ -1,4 +1,8 @@
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
+import {
+  isOperatorMetricsSummary,
+  operatorSummarySources,
+} from './operator-summary.js';
 import { matchesStepPath } from './trigger.js';
 import { digest, string, strings } from '../../shared/json.js';
 import type { EvidenceOptions, EvolutionEvidence } from './evidence.js';
@@ -71,7 +75,9 @@ export async function selectEvidenceWindow(
       saved.policyScopeId !== policyScopeId ||
       saved.moduleKind !== kind ||
       saved.configDigest !== (options.configDigest ?? null) ||
-      saved.evidenceView !== (options.view ?? 'training')
+      saved.evidenceView !== (options.view ?? 'training') ||
+      (saved.evidenceWindow ?? 'incremental') !==
+        (options.window ?? 'incremental')
     )
       throw new Error('Runtime evolution evidence snapshot ownership mismatch');
     return {
@@ -102,7 +108,9 @@ export async function selectEvidenceWindow(
       refs.size !== 1 ||
       prepared[0]!.capturedAt !== options.capturedAt ||
       prepared[0]!.configDigest !== (options.configDigest ?? null) ||
-      prepared[0]!.evidenceView !== (options.view ?? 'training')
+      prepared[0]!.evidenceView !== (options.view ?? 'training') ||
+      (prepared[0]!.evidenceWindow ?? 'incremental') !==
+        (options.window ?? 'incremental')
     )
       throw new Error(
         'Runtime evolution invocation has inconsistent persisted evidence snapshots',
@@ -116,7 +124,8 @@ export async function selectEvidenceWindow(
       },
     };
   }
-  const runs = await ownedFacts(options, 'evolution-runs');
+  const incremental = options.window !== 'cumulative';
+  const runs = incremental ? await ownedFacts(options, 'evolution-runs') : [];
   // Evidence from a failed attempt is still available to this Policy step.
   const sameStepAttempts = new Set(
     runs
@@ -131,6 +140,7 @@ export async function selectEvidenceWindow(
   );
   const previous = snapshots.filter(
     (record) =>
+      incremental &&
       record.view === 'evolution-observations/v1' &&
       record.policyScopeId === policyScopeId &&
       record.moduleKind === kind &&
@@ -321,6 +331,8 @@ export async function selectEvidenceWindow(
       call.input.measurementRef,
       call.input.incumbentMeasurementRef,
       call.input.candidateMeasurementRef,
+      call.input.diagnosticMeasurementRef,
+      call.input.candidateDiagnosticMeasurementRef,
       call.output.measurementRef,
       ...(Array.isArray(call.input.measurementRefs)
         ? call.input.measurementRefs
@@ -368,6 +380,28 @@ export async function selectEvidenceWindow(
           restrictedWorkspaces.add(string(call.record.callId));
       }
     }
+  }
+  // A summarizer and its Agent can repeat every proposal, repair, assessment and decision.
+  const summaries = allRecords.filter(isOperatorMetricsSummary);
+  if (summaries.length) {
+    const sourcesAllowed = operatorSummarySources(
+      calls.filter(
+        (call) =>
+          !excludedProducers.has(String(call.record.callId)) &&
+          !belongsTo(String(call.record.callId), restrictedWorkspaces),
+      ),
+    );
+    const admittedSummaries = new Set(
+      calls
+        .filter(
+          (call) =>
+            isOperatorMetricsSummary(call.record) && sourcesAllowed(call),
+        )
+        .map((call) => call.record.callId),
+    );
+    for (const record of summaries)
+      if (!admittedSummaries.has(record.callId))
+        restrictedWorkspaces.add(string(record.callId));
   }
   const allowed = calls.filter(
     (call) =>

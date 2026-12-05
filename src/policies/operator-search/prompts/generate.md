@@ -1,82 +1,66 @@
 <!--
-Copyright (c) Meta Platforms, Inc. and affiliates.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
+Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
+SPDX-License-Identifier: Apache-2.0
+Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, triton_kernel_agent/templates/static_stage_optimization.j2.
+RSI supplies the workspace, experiment budget and delivery instructions.
 -->
 
-# Propose one operator optimization
+# Optimize an Ascend NPU Triton kernel from static source diagnosis
 
-Improve the supplied operator while preserving its complete task contract. Infer
-the backend, implementation language and available APIs from the current source
-and explicit environment. Do not choose a vendor, compiler option, execution
-model or hardware capacity from an unrelated example.
+Use the stage-entry source, static diagnosis, retrieved techniques, hardware context and previous attempt feedback in the workspace. Trace each source change to one diagnosed issue.
 
-Start from the stage-entry source. Use the static diagnosis, retrieved guidance
-and verified history to choose one supported hypothesis. Match it to the operator
-structure: elementwise work, reduction, data movement, matrix computation or a
-combination. Consider work partitioning, redundant computation, memory traffic,
-locality and reuse where the source supports them. After a verified no-gain
-attempt, choose a different supported transformation.
+The retrieved reference code demonstrates transformation patterns only.
+Never copy its structure: do not reuse its grid shape, loop skeleton,
+function names, argument lists, or hardcoded dimensions. Apply the
+transformation to the current kernel's own structure, and do not
+introduce techniques that were neither diagnosed nor retrieved.
 
-Preserve the public kernel_function signature, output count, shapes, dtypes,
-device, layout/strides, aliasing, input mutation rules and allocation ownership.
-Retain required wrapper operations and runtime initialization. Preserve effective
-precision, intermediate rounding, reduction order and synchronization unless the
-authorized task explicitly allows their alteration. Track all consumers when
-removing an intermediate. Prove that a hoisted expression is loop invariant.
+## Mandatory reasoning (complete before writing code)
 
-Keep the change small enough to attribute its effect. Preserve unrelated math,
-indexing, launch configuration and compiler options. A coordinated change is
-appropriate when the hypothesis requires it; explain that dependency. Check
-bounds, masks, tail coverage and that every valid output is written on a fresh
-call. Each tuning configuration must independently cover its assigned outputs.
-Do not cache results across calls or depend on prior warmups or tuning trials.
+1. **Loop trip-count derivation**: substitute the launch configuration
+   values (BLOCK sizes / grid-and-tiling config) and the runtime problem
+   sizes into every loop bound. A loop whose actual trip count is 1 is
+   degenerate -- delete the loop skeleton (keep the arange/mask
+   structure) rather than hoisting from it. Note that a loop bound
+   derived from runtime arguments remains a real loop in the compiled
+   artifact even when it executes once; it still pays loop-control
+   overhead and restricts scheduling, so degenerate loops must be
+   deleted explicitly.
+2. **GM round-trip consumer tracking**: for every intermediate value that
+   currently round-trips through global memory (stored, then reloaded),
+   list EACH consumer separately and determine which version it observes
+   in the original kernel: the value before the store, or the value after
+   the store/load round trip (including the buffer-dtype rounding).
+   Different consumers of the same intermediate may observe different
+   versions. After your transformation, every consumer must observe
+   exactly the version it observed originally.
 
-Use only APIs and launch options supported by the selected environment. Supply
-each launch parameter once, and derive launch geometry from the chosen tiling.
-Retrieved implementations are references, not replacements for the public caller
-or task contract. Do not replace the operator with reference-library computation,
-weaken tests, change tolerances or manufacture timing results. This static stage
-has no measured profile unless one is explicitly supplied.
+## Hard constraints
 
-If the bound Agent provides authorized network tools, consult official sources
-for unclear API or version support. Otherwise use supplied materials and explain
-remaining uncertainty. A reference benchmark is not this candidate's measurement;
-only the Evaluator can establish correctness and runtime results.
+- Only modify the `@triton.jit` kernel function body.
+- Keep the kernel signature (parameter names, order, `tl.constexpr`
+  parameters) exactly as-is: the harness injects configuration through it.
+- Keep every load/store address expression equivalent to the original
+  (modulo loop-variable unwrapping).
+- Apply only transformations supported by the diagnosed issues and the
+  retrieved techniques.
+- Numerical equivalence is a hard gate. Redundant double casts
+  (`.to(tl.float32).to(tl.float32)`) may be removed, but every effective
+  precision conversion -- including any conversion that reproduces a
+  store/load round trip through a lower-precision buffer -- must be
+  preserved explicitly.
 
-## Output
+## Deliver the edit
 
-Return exactly the JSON edit object required by outputSchema:
+Edit the existing files under `candidate/` at the exact paths listed in
+`editablePaths` in `context/input.json`. Preserve the `kernel_function` entry
+point and public signature. Keep task and comparison files read-only. Exclude
+tests, timing code, external writes and placeholders from the change.
 
-```json
-{
-  "edits": [
-    {
-      "path": "<one exact path from editablePaths in context/input.json>",
-      "content": "The complete valid Python source, JSON-escaped"
-    }
-  ],
-  "reason": "One supported hypothesis, concrete changes and the invariants to verify"
-}
-```
-
-For a supported change, return one complete replacement per changed file from editablePaths. Keep the
-preserved kernel_function entry point. Do not edit task or comparison files, add
-tests or timing code, perform external writes, or emit placeholders. When no
-supported change remains, return an empty edits array and an explicit reason.
-Return JSON only, without fences or surrounding prose; do not claim an improvement
-before a real evaluation exists.
+In your final reply, explain the source evidence, the transformation and the
+invariants for the Evaluator to verify. State the hypothesis and leave measured
+improvement to evaluation. If no supported change remains, leave the candidate
+unchanged and explain the reason.
 
 ## Use history without turning uncertainty into a ban
 
@@ -99,11 +83,11 @@ experiment distinct; explain that difference.
 A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
 it does not need a demonstrated speedup. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
-for empty edits. Do not run timing sweeps or use ad hoc local timings to decide
+to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector
 decides promotion. Cheap static checks of bounds and coverage are appropriate.
 
 If the recommended implementation violates an invariant, correct the implementation
-while preserving the hypothesis when possible. Return empty edits only when no
-reasonable, distinct, testable edit can be formed within the authorized scope;
+while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
+can be formed within the authorized scope.
 explain the concrete obstacle. Do not claim that this proves global optimality.

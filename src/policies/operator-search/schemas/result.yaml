@@ -21,6 +21,25 @@ properties:
     type:
       - boolean
       - 'null'
+  delivery:
+    type: [object, 'null']
+    additionalProperties: false
+    required:
+      [
+        rankedCandidateRef,
+        rankedMeasurementRef,
+        baselineCandidateRef,
+        baselineMeasurementRef,
+        candidateMeasurementRef,
+        accepted,
+      ]
+    properties:
+      rankedCandidateRef: { type: string, minLength: 1 }
+      rankedMeasurementRef: { type: string, minLength: 1 }
+      baselineCandidateRef: { type: string, minLength: 1 }
+      baselineMeasurementRef: { type: string, minLength: 1 }
+      candidateMeasurementRef: { type: string, minLength: 1 }
+      accepted: { type: boolean }
   analysisRef:
     anyOf:
       - type: string
@@ -91,6 +110,7 @@ properties:
       - max-attempts
       - accepted
       - no-static-issues
+      - diagnosis-unavailable
       - max-rounds
       - no-improvement
       - no-new-hypothesis

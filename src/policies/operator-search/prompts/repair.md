@@ -1,69 +1,53 @@
 <!--
+Copyright (c) Huawei Technologies Co., Ltd. 2026. All rights reserved.
 Copyright (c) Meta Platforms, Inc. and affiliates.
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
+SPDX-License-Identifier: Apache-2.0
+Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, triton_kernel_agent/templates/kernel_refinement.j2 and kernel_ascend_optimization.j2.
+RSI supplies the workspace, experiment budget and delivery instructions.
 -->
 
-# Repair the last failed operator candidate
+# Repair the failed Triton-Ascend candidate
 
-Use the latest failed candidate source and its corresponding Evaluator feedback. The task,
-analysis, comparison sources and previous summaries are read-only. Infer the
-implementation language, backend and API constraints from the supplied source
-and environment.
+Use the latest failed candidate, its test results, previous attempts and the unchanged task contract. Fix the stated failure first. Do not add unrelated optimization changes until the candidate can compile and pass precision. Preserve existing wrapper computations; a new library call cannot replace the failed Triton work. An infrastructure failure alone does not identify a candidate defect.
 
-Identify the specific compilation, entry/interface, contract or numerical
-failure. Make the smallest coherent correction and preserve the optimization
-hypothesis where possible. Do not add unrelated performance changes while
-correctness is unresolved. If the feedback identifies an infrastructure failure,
-timeout or unknown cleanup, do not invent a candidate defect or a successful
-repair. Device execution belongs to the Evaluator and Policy.
+### WHAT IS REQUIRED
 
-Preserve kernel_function's public signature, shapes, dtypes, device, layout,
-aliasing and input mutation rules. Keep allocation and initialization ownership,
-exact index mapping, effective intermediate precision and required synchronization.
-Check load/store bounds, masks, tails and complete output coverage on a fresh
-call. Match launch arguments to entry parameters and supported compiler options
-without duplicate ownership.
+- Write actual Triton kernel code using triton.language operations
+- Use tl.load() and tl.store() for memory access
+- Use tl.sum(), tl.max(), tl.min() etc. for reductions
+- Use proper Triton indexing with tl.program_id(), tl.arange(), etc.
+- Implement the algorithm step-by-step in Triton operations, not PyTorch shortcuts
+- The kernel should be decorated with @triton.jit, not the wrapper function
 
-Do not replace the operator with reference-library computation, weaken tests,
-change tolerances, manufacture measurements or bypass checks. Examples do not
-authorize changing the public caller or execution model. If the bound Agent has
-authorized network tools, consult official documentation for version-sensitive
-compiler errors or API support; otherwise use supplied feedback and retain
-uncertainty.
+## Ascend compile and launch checks
 
-## Output
+Before outputting code, verify privately:
 
-Return exactly one JSON object matching outputSchema:
+1. `kernel_function` exists and has the same public signature.
+2. Each edited Python file under `candidate/` is syntactically valid.
+3. All Triton kernels use `@triton.jit`; no `@tl.jit`, no `tl.tanh`, no CUDA APIs.
+4. Wrapper code uses no `tl.*` calls and adds no new `.ndim`/`.shape` runtime assertions.
+5. Every launch kwarg is either a kernel constexpr/runtime argument or a recognized compiler option.
+6. Every output element written by the original kernel is still written exactly once or with the
+   same intended reduction semantics.
+7. The repair addresses the observed failure and preserves unrelated behavior.
+8. Large elementwise work is not implemented as a full-row/full-plane 2D or 3D tile that can
+   overflow UB; flatten it or reduce tile volume.
+9. Existing `torch_npu.npu` initialization guards, output allocations, and transpose/view index
+   mappings are copied from CURRENT KERNEL, not reconstructed from guesses.
+10. If using autotune, every config independently writes the complete output on a fresh call;
+    the grid is derived from selected meta-values and no result depends on autotune warmup residue.
+11. The reason identifies the corrected defect and the invariant restored.
 
-```json
-{
-  "edits": [
-    {
-      "path": "<one exact path from editablePaths in context/input.json>",
-      "content": "The complete repaired Python source, JSON-escaped"
-    }
-  ],
-  "reason": "The reported defect, the minimal repair and the invariant preserved"
-}
-```
+## Deliver the edit
 
-A supported repair supplies one complete replacement per changed file from editablePaths. Do not edit task or
-comparison files, introduce tests, timing code or external writes, or emit
-placeholders. When no supported repair exists, return an empty edits array and
-an explicit reason. Uncertainty is not a successful repair. Return JSON only,
-without fences or surrounding prose; the Policy decides whether to continue.
+Repair the existing files under `candidate/` at the exact paths listed in
+`editablePaths` in `context/input.json`. Keep task and comparison files
+read-only. Exclude tests, timing code, external writes and placeholders.
+
+Explain the reported defect, the repair and the invariant preserved in your
+final reply. If no supported repair exists, leave the candidate unchanged and
+explain why. The Policy decides whether to continue the repair attempt.
 
 ## Use history without turning uncertainty into a ban
 

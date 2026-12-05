@@ -411,15 +411,16 @@ export async function loadOperatorResources(
     contents[name] = content;
   }
   const get = (name: string): string => string(contents[name]);
+  const context = {
+    knowledge: external.digest,
+    worker: external.workerDigest,
+    taskModel: await sourceIdentity(import.meta.url, [
+      '../shared/operator-task',
+    ]),
+  };
   return {
-    digest: digest({
-      prompts: contents,
-      knowledge: external.digest,
-      worker: external.workerDigest,
-      taskModel: await sourceIdentity(import.meta.url, [
-        '../shared/operator-task',
-      ]),
-    }),
+    digest: digest({ prompts: contents, ...context }),
+    nonPromptDigest: digest(context),
     knowledgeDigest: external.digest,
     workerDigest: external.workerDigest,
     prompts: {

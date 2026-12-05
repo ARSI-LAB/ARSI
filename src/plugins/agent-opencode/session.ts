@@ -1,12 +1,18 @@
 import { observeNative } from '../shared/native-agent/observe.js';
-import { parseAgentResult } from '../shared/native-agent/result.js';
-import { AgentOutputError } from '../../contracts/runtime/errors.js';
+import {
+  AgentOutputError,
+  AgentSessionUnavailableError,
+} from '../../contracts/runtime/errors.js';
 import { openCodeObservations } from './observations.js';
 import type {
   AgentObservation,
   AgentProcessLauncher,
 } from '../../contracts/index.js';
-import type { AgentInput, JsonObject } from '../../contracts/index.js';
+import type {
+  AgentInput,
+  AgentOutput,
+  JsonObject,
+} from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
 import { runNativeJsonProcess } from '../shared/native-agent/json-process.js';
 import type { AgentOpenCodeConfig } from './schema.js';
@@ -16,10 +22,11 @@ export function launchEnvironment(directory: string): NodeJS.ProcessEnv {
   return { ...process.env, PWD: directory };
 }
 
-export function addInlineInstructions(
+export function addToolConfig(
   env: NodeJS.ProcessEnv,
-  paths: string[],
-): NodeJS.ProcessEnv | undefined {
+  endpoint: import('../shared/native-agent/tool-server.js').AgentToolEndpoint,
+  tools: NonNullable<AgentInput['tools']>,
+): NodeJS.ProcessEnv {
   const content = env.OPENCODE_CONFIG_CONTENT?.trim();
   let config: JsonObject = {};
   if (content) {
@@ -35,21 +42,37 @@ export function addInlineInstructions(
         );
       config = object(JSON.parse(json));
     } catch {
-      return undefined;
+      throw new Error(
+        'Cannot combine the task MCP configuration with OPENCODE_CONFIG_CONTENT',
+      );
     }
   }
-  const instructions =
-    config.instructions === undefined ? [] : config.instructions;
-  if (
-    !Array.isArray(instructions) ||
-    instructions.some((item) => typeof item !== 'string')
-  )
-    return undefined;
+  const mcp = object(config.mcp ?? {}, 'OpenCode mcp');
+  const servers = object(mcp.servers ?? {}, 'OpenCode mcp.servers');
+  if (Object.hasOwn(mcp, 'arsi') || Object.hasOwn(servers, 'arsi'))
+    throw new Error('OpenCode server name arsi is reserved for task tools');
+  const permissions = config.permissions ?? [];
+  if (!Array.isArray(permissions))
+    throw new Error('OpenCode permissions must be an array');
   return {
     ...env,
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
       ...config,
-      instructions: [...instructions, ...paths],
+      mcp: {
+        ...mcp,
+        servers: {
+          ...servers,
+          arsi: { type: 'remote', ...endpoint, oauth: false, codemode: false },
+        },
+      },
+      permissions: [
+        ...permissions,
+        ...tools.map((tool) => ({
+          action: 'arsi_' + tool.name,
+          resource: '*',
+          effect: 'allow',
+        })),
+      ],
     }),
   };
 }
@@ -58,10 +81,11 @@ export async function runSession(options: {
   config: AgentOpenCodeConfig;
   env: NodeJS.ProcessEnv;
   request: AgentInput;
+  retainSession: boolean;
   signal: AbortSignal;
   record: (event: AgentObservation) => void;
   launch: AgentProcessLauncher;
-}): Promise<JsonObject> {
+}): Promise<AgentOutput> {
   const { config, request, record } = options;
   const observe = observeNative(
     openCodeObservations(record),
@@ -74,6 +98,8 @@ export async function runSession(options: {
     '--format',
     'json',
     '--archived',
+    // --session alone silently creates a blank session for an expired ID. A fork requires the recorded history.
+    ...(request.sessionId ? ['--session', request.sessionId, '--fork'] : []),
     ...(config.options ?? []),
   ];
   const messages = new Map<string, string>();
@@ -91,6 +117,16 @@ export async function runSession(options: {
       } catch {
         throw new Error('OpenCode emitted invalid JSON protocol output.');
       }
+      if (
+        request.sessionId &&
+        !sessionId &&
+        event.type === 'error' &&
+        event.sessionID === '' &&
+        object(event.error).message === 'Session not found'
+      )
+        throw new AgentSessionUnavailableError(
+          'OpenCode session is unavailable',
+        );
       const part = event.part === undefined ? {} : object(event.part);
       const source =
         typeof event.sessionID === 'string' ? event.sessionID : sessionId;
@@ -135,7 +171,6 @@ export async function runSession(options: {
     options.launch,
     {
       record,
-      outputSchema: request.outputSchema,
       env: options.env,
     },
   );
@@ -147,7 +182,8 @@ export async function runSession(options: {
     throw new Error(
       'OpenCode returned no successfully completed final answer.',
     );
-  return parseAgentResult(
-    finalMessage ? (messages.get(finalMessage) ?? '') : '',
-  );
+  return {
+    text: finalMessage ? (messages.get(finalMessage) ?? '') : '',
+    ...(options.retainSession && sessionId ? { sessionId } : {}),
+  };
 }

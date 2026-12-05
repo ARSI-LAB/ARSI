@@ -26,10 +26,7 @@ import {
   type OperationDefinition,
 } from '../../src/contracts/index.js';
 import { metricSelectorContract } from '../../src/contracts/plugin-types/selector-metrics.js';
-import {
-  AgentOutputError,
-  AgentOutputRetriesExhaustedError,
-} from '../../src/contracts/runtime/errors.js';
+import { AgentDeliveryIncompleteError } from '../../src/contracts/runtime/errors.js';
 import {
   runCommand,
   type CommandOptions,
@@ -146,11 +143,7 @@ test('the terminal and JSON report degraded on run and resume with exit code zer
   let calls = 0;
   const fixture = await managerFixture(async () => {
     calls++;
-    throw new AgentOutputRetriesExhaustedError(
-      3,
-      new AgentOutputError('invalid reply'),
-      {},
-    );
+    throw new AgentDeliveryIncompleteError('invalid reply');
   });
   t.after(fixture.dispose);
   const terminal: string[] = [];
@@ -1181,7 +1174,7 @@ test('managed Agent observations drive call-local progress using only turns and 
             text: 'private final text',
             phase: 'final_answer',
           });
-          return {};
+          return { text: 'done' };
         },
         async dispose() {},
       };
@@ -1192,7 +1185,6 @@ test('managed Agent observations drive call-local progress using only turns and 
       context.invokeAgent('agent', {
         cwd: await prepareAgentProject(context, 'test', {}, [], []),
         message: 'private goal',
-        outputSchema: { type: 'object' },
       }),
     { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
   );

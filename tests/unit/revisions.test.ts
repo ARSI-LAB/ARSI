@@ -433,7 +433,17 @@ test('a nested file member is explicitly owned and cannot be deleted through its
   await f.observe();
   const result = await reflect({
     ...f.options,
-    invoke: async (_key, input) => {
+    invoke: async (_key, input, _path, _scope, validateResourceEdit) => {
+      const constraints = object(object(input).editConstraints);
+      assert.deepEqual(validateResourceEdit.directoryRootsFor?.(constraints), [
+        'resources/a/instructions',
+      ]);
+      assert.deepEqual(
+        validateResourceEdit.directoryRootsFor?.({
+          allowedPaths: ['resources/a/instructions/private/**/*'],
+        }),
+        [],
+      );
       const tree = parseFileTree(
         await f.artifacts.readJson(string(object(input).resourceRef)),
       );
@@ -593,10 +603,10 @@ test('prepared recovery reuses frozen evidence/resources and a committed activat
         'resources/a/instructions/rules.md': 'saved rule',
       });
     },
-    save: async (changes, revisions, id, head) => {
+    save: async (changes, revisions, id, head, assertScope) => {
       validated = await f.facts.read('evolution-runs', id);
       if (fail) throw new Error('preparation failed');
-      await f.options.save(changes, revisions, id, head);
+      await f.options.save(changes, revisions, id, head, assertScope);
     },
   };
   const rejected = await reflect(options);

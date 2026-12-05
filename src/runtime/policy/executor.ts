@@ -13,9 +13,8 @@ import {
   string,
   freezeSnapshot,
 } from '../../shared/json.js';
-import { validate } from '../../shared/schema.js';
-import { validatedFallback } from '../../shared/agent-output.js';
-import { AgentOutputRetriesExhaustedError } from '../../contracts/runtime/errors.js';
+import { SchemaValidationError, validate } from '../../shared/schema.js';
+import { AgentDeliveryIncompleteError } from '../../contracts/runtime/errors.js';
 import { evaluateTemplate } from './expression.js';
 import {
   type ItemResult,
@@ -115,7 +114,7 @@ function partialForEachStep(items: ItemResult[]): JsonObject {
         },
       });
   }
-  return { output };
+  return { status: 'partial', output };
 }
 
 type PolicyInvocation = (
@@ -221,7 +220,9 @@ export function partialPolicyOutput(
   const projection = policy.partialOutput;
   // Only checkpoint templates can explicitly guard an unfinished top-level step.
   const steps: JsonObject = projection
-    ? Object.fromEntries(policy.steps.map(({ id }) => [id, { output: null }]))
+    ? Object.fromEntries(
+        policy.steps.map(({ id }) => [id, { status: 'pending', output: null }]),
+      )
     : {};
   for (const [path, raw] of Object.entries(journal)) {
     const record = object(raw);
@@ -229,12 +230,13 @@ export function partialPolicyOutput(
     const [, id, child] = path.split('/');
     if (child === undefined && id !== undefined) {
       const result = readStepResult(record.result);
-      if (result.kind === 'completed') steps[id] = { output: result.output };
+      if (result.kind === 'completed')
+        steps[id] = { status: 'completed', output: result.output };
       if (result.kind === 'partial')
         steps[id] = partialForEachStep(result.items);
       if (result.kind === 'unavailable')
         steps[id] = projection
-          ? { output: null }
+          ? { status: 'unavailable', reason: result.reason, output: null }
           : unavailableStep(result.reason);
     }
   }
@@ -481,7 +483,7 @@ export async function runPolicy(
       } catch (error) {
         if (
           !(
-            error instanceof AgentOutputRetriesExhaustedError ||
+            error instanceof AgentDeliveryIncompleteError ||
             error instanceof PolicyOutputUnavailableError
           )
         )
@@ -489,7 +491,7 @@ export async function runPolicy(
         result = {
           kind: 'unavailable',
           reason:
-            error instanceof AgentOutputRetriesExhaustedError
+            error instanceof AgentDeliveryIncompleteError
               ? `${stepPath}: ${error.message}`
               : error.message,
         };
@@ -553,6 +555,7 @@ export async function runPolicy(
       }
       if (result.kind !== 'completed') return result;
       frame.outputs[step.id] = freezeSnapshot({
+        status: 'completed',
         output: structuredClone(result.output),
       });
     }
@@ -590,12 +593,17 @@ export async function runPolicy(
   };
   if (result.kind === 'unavailable') {
     const schema = policy.outputSchema;
-    const fallback = validatedFallback(
-      typeof schema === 'object' ? schema.default : undefined,
-      schema,
-    );
+    const fallback =
+      typeof schema === 'object' ? structuredClone(schema.default) : undefined;
     if (fallback === undefined)
       throw new PolicyOutputUnavailableError(result.reason);
+    try {
+      validate(schema, fallback, 'policy.output.default');
+    } catch (error) {
+      if (error instanceof SchemaValidationError)
+        throw new PolicyOutputUnavailableError(result.reason, { cause: error });
+      throw error;
+    }
     completed();
     return fallback;
   }

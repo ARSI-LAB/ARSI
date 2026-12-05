@@ -18,7 +18,7 @@ export type AgentEvent =
       name?: string;
     }
   | { type: 'run.linked'; parentRunId: string; role?: string; name?: string }
-  | { type: 'task.submitted'; text: string; outputSchema: JsonObject }
+  | { type: 'task.submitted'; text: string }
   | { type: 'startup.retrying'; reason: string }
   | {
       type: 'session.started';
@@ -70,6 +70,8 @@ export interface AgentPayload {
 }
 export interface AgentRecord {
   sequence: number;
+  /** One-based backend launch within this call attempt. */
+  round: number;
   type: AgentEvent['type'];
   recordedAt: string;
   runId: string;
@@ -108,11 +110,7 @@ export const agentObservationSchema = recordSchema(
           },
           ['type', 'parentRunId', 'backend'],
         ),
-        recordSchema({
-          type: { const: 'task.submitted' },
-          text,
-          outputSchema: { type: 'object' },
-        }),
+        recordSchema({ type: { const: 'task.submitted' }, text }),
         recordSchema(
           {
             type: { const: 'run.linked' },

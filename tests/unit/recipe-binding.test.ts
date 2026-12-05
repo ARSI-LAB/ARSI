@@ -120,6 +120,47 @@ test('Binding merges nested declarations before applying defaults and keeps leaf
   assert.notDeepEqual(saved.config, binding.config);
 });
 
+test('only inherited policy resource paths evaluate against the application, even with a shared source directory', async (t) => {
+  const registry = new Registry();
+  t.after(() => registry.dispose());
+  register(registry, 'worker', {
+    type: 'object',
+    properties: {
+      inherited: { type: 'string', 'x-rsi-path': 'file' },
+      replaced: { type: 'string', 'x-rsi-path': 'file' },
+      message: { type: 'string' },
+    },
+  });
+  const pathExpression = '${{ application.config.path }}';
+  const literal = '${{ this.is.literal }}';
+  const binding = Binding.resolve({
+    name: 'worker',
+    required: contract,
+    registry,
+    application: { plugin: 'app', config: { path: './selected' } },
+    defaults: {
+      declaration: {
+        plugin: 'worker',
+        config: {
+          inherited: pathExpression,
+          replaced: literal,
+          message: literal,
+        },
+      },
+      directory: '.',
+    },
+    override: {
+      declaration: { config: { replaced: pathExpression } },
+      directory: '.',
+    },
+  });
+  assert.deepEqual(binding.config, {
+    inherited: resolve('selected'),
+    replaced: pathExpression,
+    message: literal,
+  });
+});
+
 test('Binding switches discard incompatible old config and withConfig validates a full immutable replacement', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());

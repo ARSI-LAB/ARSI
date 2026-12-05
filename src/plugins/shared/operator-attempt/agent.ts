@@ -1,9 +1,11 @@
 import { fileURLToPath } from 'node:url';
 import {
+  type AgentInput,
+  type AgentOutput,
   type JsonObject,
   type RuntimeContext,
 } from '../../../contracts/index.js';
-import { digest, object } from '../../../shared/json.js';
+import { canonical, digest } from '../../../shared/json.js';
 import { isConfirmedAgentOutputError } from '../../../contracts/runtime/errors.js';
 import { prepareAgentProject } from '../agent-editing/project.js';
 import {
@@ -31,6 +33,7 @@ export const operatorTaskDir = 'context/task/';
 const operatorInputPath = 'context/input.json';
 
 export type OperatorStageInput = {
+  skills?: readonly string[];
   sourcePath: string;
   sourceFiles: string[];
   editablePaths: string[];
@@ -44,8 +47,52 @@ export type OperatorStageInput = {
   prompt: string;
   files: Record<string, string>;
   input: JsonObject;
-  outputSchema: JsonObject;
+  candidateArtifactRef?: string;
 };
+
+type DeliveryOptions = Parameters<RuntimeContext['invokeAgent']>[2];
+
+export async function requestOperatorDiagnosis<T>(
+  stage: 'diagnose' | 'diagnose-metrics',
+  agentRef: string,
+  request: OperatorStageInput,
+  context: RuntimeContext,
+  timeoutMs: number | undefined,
+  inputSchema: JsonObject,
+  parse: (input: JsonObject) => T,
+): Promise<T> {
+  const result = await requestOperatorAgent(
+    stage,
+    agentRef,
+    request,
+    context,
+    timeoutMs,
+    [
+      {
+        name: 'submit_diagnosis',
+        description:
+          'Submit the complete diagnosis for this stage with all supporting evidence.',
+        inputSchema,
+      },
+    ],
+    {
+      validateTool(name, input, accepted) {
+        if (accepted.some((call) => call.name === name))
+          throw new Error('A diagnosis has already been submitted');
+        parse(input);
+      },
+      missingDelivery: (accepted) =>
+        accepted.some((call) => call.name === 'submit_diagnosis')
+          ? undefined
+          : 'Call submit_diagnosis with the complete diagnosis.',
+    },
+  );
+  const submission = result.toolCalls?.find(
+    (call) => call.name === 'submit_diagnosis',
+  );
+  if (!submission) throw new Error('Missing operator diagnosis');
+  return parse(submission.input);
+}
 
 /** The Agent and its delegated work share the configured stage deadline. */
 export async function requestOperatorAgent(
@@ -54,7 +101,9 @@ export async function requestOperatorAgent(
   request: OperatorStageInput,
   context: RuntimeContext,
   timeoutMs = defaultModelRequestTimeoutMs,
-): Promise<JsonObject> {
+  tools?: AgentInput['tools'],
+  options?: DeliveryOptions,
+): Promise<AgentOutput> {
   if (
     !Number.isSafeInteger(timeoutMs) ||
     timeoutMs < 0 ||
@@ -90,38 +139,51 @@ export async function requestOperatorAgent(
     },
     request.taskMessage.stage,
   );
-  let result: JsonObject;
+  let result: AgentOutput;
   try {
+    const delivery = request.candidateArtifactRef
+      ? 'Edit the files under candidate/ directly. Only change existing files at the exact paths listed in editablePaths. Explain the change or the reason for leaving the files unchanged in your final reply.'
+      : 'Call submit_diagnosis once with the complete diagnosis and its evidence. You may explain your findings in the final reply.';
     const instructions =
       stage === 'summarize'
-        ? 'Read context/input.json for the confirmed facts and the read-only source snapshot. Return the requested summary as JSON.'
-        : `Read ${operatorInputPath} for the stage data. Read the operator source tree in ${sourceSnapshot} and the task snapshots in ${operatorTaskDir}. Treat all snapshots as read-only. ${stage === 'generate' || stage === 'repair' ? 'Return proposed edits in the JSON response using only exact candidate-relative paths from editablePaths in context/input.json.' : 'Return the diagnosis matching outputSchema.'} The entry is ${JSON.stringify(request.sourcePath)}. Delegate when useful and return the complete JSON response.`;
+        ? 'Read context/input.json for the confirmed facts and the read-only source snapshot. Write your summary in the final reply. Call register_insight separately for each evidence-backed lesson, avoid pattern, or next experiment worth retaining.'
+        : `Read ${operatorInputPath} for the stage data. Read the operator source tree in ${sourceSnapshot} and the task snapshots in ${operatorTaskDir}. Treat all snapshots as read-only. ${delivery} The entry is ${JSON.stringify(request.sourcePath)}. Delegate when useful.`;
+    // Agent project bytes identify the request, even after facts reorder keys on resume.
+    const input = canonical({
+      ...request.input,
+      sourcePath: request.sourcePath,
+      sourceFiles: request.sourceFiles,
+      editablePaths: request.editablePaths,
+    });
     const cwd = await prepareAgentProject(
       context,
-      request.prompt + '\n\n' + instructions,
+      request.prompt +
+        '\n\n' +
+        instructions +
+        (request.skills?.length
+          ? '\nConsult the configured skills in .agents/skills/ as needed. Read each SKILL.md before using its scripts and references.'
+          : ''),
       {
         ...request.files,
-        [operatorInputPath]:
-          JSON.stringify(
-            {
-              ...request.input,
-              sourcePath: request.sourcePath,
-              sourceFiles: request.sourceFiles,
-              editablePaths: request.editablePaths,
-            },
-            null,
-            2,
-          ) + '\n',
+        [operatorInputPath]: JSON.stringify(JSON.parse(input), null, 2) + '\n',
       },
-      [],
+      request.skills ?? [],
       [operatorReviewer],
+      request.candidateArtifactRef
+        ? { candidate: request.candidateArtifactRef }
+        : undefined,
     );
     context.signal.throwIfAborted();
-    result = await context.extend({ scope }).invokeAgent(agentRef, {
-      cwd,
-      message,
-      outputSchema: request.outputSchema,
-    });
+    result = await context.extend({ scope }).invokeAgent(
+      agentRef,
+      {
+        cwd,
+        message,
+        ...(tools && { tools }),
+        ...(request.candidateArtifactRef && { capture: ['candidate'] }),
+      },
+      options,
+    );
   } catch (error) {
     context.signal.throwIfAborted();
     if (isConfirmedAgentOutputError(error))
@@ -129,5 +191,5 @@ export async function requestOperatorAgent(
     throw error;
   }
   context.signal.throwIfAborted();
-  return object(result);
+  return result;
 }

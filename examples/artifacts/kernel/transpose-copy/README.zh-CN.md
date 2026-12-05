@@ -17,7 +17,7 @@ Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理
 
 ## 配置与运行
 
-本例通过 Recipe 的 `application.config.entryFile` 指定 `input.py`。改名时，移动基线文件，同步更新入口路径和对应的 Target 编辑规则。Agent 从 `context/sources/<sourcePath>` 读取只读副本，返回的编辑路径必须在阶段输入的 `editablePaths` 中。
+本例通过 Recipe 的 `application.config.entryFile` 指定 `input.py`。改名时，移动基线文件，同步更新入口路径和对应的 Target 编辑规则。Agent 从 `context/sources/<sourcePath>` 读取只读副本。生成和修复时，Agent 在 `candidate/` 下直接修改 `editablePaths` 中列出的文件，并在最终回复中说明改动。
 
 使用装有 CANN、torch、torch_npu、triton-ascend，以及锁定版本 Evaluator SDK
 所需 profiling 依赖的 Linux NPU 主机。在私有环境配置中设置 `MODEL_NAME`、
@@ -31,10 +31,10 @@ Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理
 路径、模型目录、身份文件、外部知识包和外部检索脚本的占位值。
 [hardware-context.md](./hardware-context.md) 中的硬件描述应与所选设备一致。
 
-Policy 通过 `bindings.proposer.config.promptsDirectory` 提供五份默认提案提示词，
+该算子默认使用 ngo-agent 的 Triton-Ascend 优化指导。Policy 通过 `bindings.proposer.config.promptsDirectory` 提供五份提案提示词，
 通过 `bindings.summarizer.config.promptFile` 提供独立的总结提示词。
 本 Recipe 选择本地 [prompts 目录](./prompts)和[总结提示词](./prompts/summarize.md)。
-相对路径以 Recipe 所在目录为基准解析。Policy 的 [Reflection 默认配置](../../../../src/policies/operator-search/reflection.yaml)将修订范围限定为提案器提示词和总结器提示词。提案器和评估器共用同一份基准任务目录。Memory 和 Reflection 复用 Recipe 的 `agent` 绑定，在每轮静态搜索和已启用的指标优化轮次结束时运行。两者都通过 `training` 证据视图读取脱敏执行证据以及实测性能和正确性指标。
+相对路径以 Recipe 所在目录为基准解析。提案器和评估器共用同一份基准任务目录。Memory 和 Reflection 复用 Recipe 的 `agent` 绑定和 `training` 证据视图。Memory 在每轮静态搜索和性能优化结束时运行。从性能优化第 2 轮起，每次进入新一轮时，Reflection 都会在提案前复盘累计证据。它可以修订提案器和总结器的提示词，以及提案器的 `historyWindow` 和 `embedding.similarityThreshold`，供本轮使用。参见 [Reflection 默认配置](../../../../src/policies/operator-search/reflection.yaml)。
 
 自定义提案提示词目录必须包含 `diagnose.md`、`diagnose-metrics.md`、
 `generate.md`、`generate-metrics.md` 和 `repair.md`。复制或部署本例时，
@@ -99,18 +99,21 @@ Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 每次新尝试从阶段入口候选开始，修复则从失败候选开始。
 正确但更慢的候选会被总结，但不会替换当前最佳候选。
 接受一次改进后结束静态搜索；静态诊断为空时跳过候选生成。
-两种情况都可以继续进入可选的指标阶段。
+如果初始诊断在补交轮次结束后仍不可用，静态搜索记录一次失败尝试，并以
+`diagnosis-unavailable` 结束。上述三种情况都可以继续进入可选的指标阶段。
 
 指标阶段采集当前最佳候选的 profile，分析实测瓶颈、检索指导，
 并基于该候选生成新实现。每次接受改进后，在下一轮之前重新采集 profile；
 没有接受改进时，复用未改变候选的诊断证据。
 Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`，跳过检索和生成后停止搜索。
 默认连续 3 轮指标提案为空时也停止；产生候选即重置这项独立计数。
-两种模式都在结束时独立复测选中的源码。
+两种模式都在完成总结并记录历史后晋升候选。补交后总结仍不完整时，实验报告交付错误并停止，
+保留之前的最佳候选、已完成的测量和调用记录。搜索正常结束后，两种模式都独立复测选中的源码。
 
 生成阶段提交合理、可测的候选，不要求提前证明提速，由正式评估和选择决定结果。
 历史经验逐项包含 `text`、`basis`（`evaluation`、`agent-report`、`hypothesis`），
-分别表示正式评估观察、Agent 自述和推断。本地探测与静态解释仅供参考，
+分别表示正式评估观察、Agent 自述和推断。指标诊断需填写有实际内容的文本，包括
+`no-new-hypothesis` 的理由。业务工具会拒绝仅包含空白的诊断字段和经验文本。本地探测与静态解释仅供参考，
 不能作为正式测量或整类实验的禁令。空编辑轮次没有候选计时证据。
 
 | Recipe 设置                                                    | 示例值     | 含义                                                                                 |

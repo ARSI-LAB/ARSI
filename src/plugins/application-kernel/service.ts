@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto';
+import { OperationRejectedError } from '../../contracts/index.js';
 import type {
   ApplicationInput,
   ApplicationOutput,
@@ -13,7 +14,10 @@ import {
 import { string } from '../../shared/json.js';
 import { scanTree } from '../shared/file-application/target.js';
 import type { KernelApplicationConfig } from './schema.js';
-import { kernelSourcePath } from '../shared/kernel-execution.js';
+import {
+  defaultKernelFormat,
+  kernelSourcePath,
+} from '../shared/kernel-execution.js';
 import { checkKernelApplication } from './doctor.js';
 
 export const createApplicationKernel: OperationDefinition<
@@ -30,7 +34,7 @@ export const createApplicationKernel: OperationDefinition<
     validateChanges(changes): void {
       for (const change of changes)
         if (change.change !== 'modify')
-          throw new Error(
+          throw new OperationRejectedError(
             `Kernel source inventory is fixed: ${change.change} ${change.path}`,
           );
     },
@@ -66,7 +70,7 @@ export const createApplicationKernel: OperationDefinition<
       return {
         ...identity,
         kind: 'kernel-source',
-        format: 'triton-ascend',
+        format: config.format ?? defaultKernelFormat,
         directory,
         sourcePath,
         artifactRef: candidate.artifactRef,

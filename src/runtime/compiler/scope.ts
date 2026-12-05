@@ -15,6 +15,15 @@ export interface Scope {
   readonly parallel: boolean;
   readonly loopDepth: number;
 }
+
+export function isStepResultPath(path: readonly string[]): boolean {
+  const field = path[2];
+  return (
+    field === 'output' ||
+    (path.length === 3 && (field === 'status' || field === 'reason'))
+  );
+}
+
 export function validateTemplate(
   value: JsonValue,
   scope: Scope,
@@ -28,9 +37,9 @@ export function validateTemplate(
       if (!roots.includes(path[0]!))
         throw new Error(`${label}: root ${path[0]} is not allowed`);
       if (path[0] === 'steps') {
-        if (path.length < 3 || path[2] !== 'output')
+        if (!isStepResultPath(path))
           throw new Error(
-            `${label}: step reference must use steps.<id>.output`,
+            `${label}: step reference must use steps.<id>.output, .status or .reason`,
           );
         const name = path[1]!;
         const frame = [...scope.frames]

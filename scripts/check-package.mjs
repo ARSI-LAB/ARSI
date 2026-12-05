@@ -623,7 +623,8 @@ export function register(registry){
   async create(_config,factoryCtx){
    factoryCtx.event.on('rsi/experiment-started',event=>lifecycle.push(['started',event.recipeId]));
    factoryCtx.event.on('rsi/experiment-finished',event=>{lifecycle.push(['finished',event.recipeId]);});
-   return {async execute(_input,ctx){
+   return {async execute(input,ctx){
+    if(input.action!=='initialize')throw Error('The consumer fixture only initializes a baseline');
     const artifact=await ctx.artifacts.putJson({kind:'file-tree',files:[]});
     return {action:'initialize',target:{},capabilities:[],initialCandidateRef:await ctx.recordCandidate(artifact,null)};
    },async dispose(){}};
@@ -661,15 +662,13 @@ import {fileURLToPath} from 'node:url';
 import * as publicApi from 'arsi';
 import {register,contract,lifecycle,deliveries,admissions,creations,disposals} from './lifecycle-extension/index.mjs';
 import {createRuntime,Recipe,Policy,Binding,proposerContract,operatorProposerContract,operatorSummarizerContract,gridProposerContract,iterativeProposerContract,RuntimeContext,prepareAgentProject} from 'arsi';
-import {RuntimeContext as ContractContext,iterativeProposerContract as ContractsIterativeProposerContract,AgentOutputError,AgentOutputRetriesExhaustedError} from 'arsi/contracts';
-assert.equal(typeof publicApi.requestEdit,'function');
+import {RuntimeContext as ContractContext,iterativeProposerContract as ContractsIterativeProposerContract,AgentDeliveryIncompleteError,OperationRejectedError,AgentSessionUnavailableError} from 'arsi/contracts';
+assert.equal(typeof publicApi.requestFileEdit,'function');
 assert.equal(publicApi.agentConfigSchema.type,'object');
 assert.equal(RuntimeContext,ContractContext);
-const lastFormatError = new AgentOutputError('invalid proposals');
-const exhausted = new AgentOutputRetriesExhaustedError(3, lastFormatError, { type: 'object' });
-assert.ok(exhausted instanceof AgentOutputError);
-assert.equal(exhausted.cause, lastFormatError);
-assert.deepEqual(exhausted.outputSchema, { type: 'object' });
+assert.ok(new AgentDeliveryIncompleteError('missing selection') instanceof OperationRejectedError);
+assert.ok(new AgentSessionUnavailableError('session expired') instanceof Error);
+assert.equal(Object.hasOwn(publicApi.agentContract.input_schema.properties, 'outputSchema'),false);
 assert.equal(iterativeProposerContract,ContractsIterativeProposerContract);
 assert.equal(Object.hasOwn(publicApi,'validateRecipe'),false);
 const packageDirectory=await realpath(${JSON.stringify(join(consumer, 'node_modules/arsi'))});
@@ -753,7 +752,7 @@ try {
  const {createProjectSubagentTool}=await import(new URL('plugins/agent-pi/subagent.js',installed));
  const projectContext=context.extend({callId:'consumer',directory:${JSON.stringify(outside)},artifacts:runtime.manager.artifacts,workspaces:runtime.manager.workspaces});
  const project=await prepareAgentProject(projectContext,'Delegate an inspection.',{},[],[{name:'reviewer',description:'Inspect evidence',prompt:reviewer}]);
- assert.equal((await createProjectSubagentTool(project,async()=>({findings:'consumer'}))).name,'subagent','installed delegation tool loads without source checkout resources');
+ assert.equal((await createProjectSubagentTool(project,async()=>({text:'Consumer finding'}))).name,'subagent','installed delegation tool loads without source checkout resources');
  for(const goal of ['generic','proposer','proposer-office','memory','selector']){
   const goalFile=fileURLToPath(new URL('plugins/reflection-agent/goals/'+goal+'/prompt.md',installed));
   const recipePath=resolve(${JSON.stringify(outside)},'dsh-harness2','recipe.yaml');
@@ -794,9 +793,11 @@ try {
   if(id==='policy.operator-search'){
    for(const resource of ['schemas/config.yaml','schemas/result.yaml'])assert.ok((await readFile(await packageResource(resolve(dirname(path),resource)),'utf8')).length);
    assert.deepEqual(policy.requirements.summarizer,operatorSummarizerContract);
-   assert.ok((await readFile(await packageResource(resolve(dirname(path),bindings.summarizer.config.promptFile)),'utf8')).trim().length);
-   const promptsDirectory=await packageResource(resolve(dirname(path),bindings.proposer.config.promptsDirectory));
-   for(const prompt of ['diagnose.md','generate.md','diagnose-metrics.md','generate-metrics.md','repair.md'])assert.ok((await readFile(await packageResource(resolve(promptsDirectory,prompt)),'utf8')).trim().length);
+   for(const directory of ['prompts','prompts-ascendc']){
+    for(const stage of ['diagnose','generate','diagnose-metrics','generate-metrics','repair','summarize']){
+     assert.ok((await readFile(await packageResource(resolve(dirname(path),directory,stage+'.md')),'utf8')).trim().length);
+    }
+   }
   }
  }
  register(runtime.registry);
@@ -897,8 +898,8 @@ type Check<T extends true>=T;
 declare const pipeline:EventPipeline;
 type Notice=Parameters<typeof pipeline.on<'consumer/notice'>>[1];
 export type PublicChecks=[
- Check<Equal<OperatorbenchInput,{action:'evaluate';candidateRef:string;caseIds:string[]}|{action:'profile';candidateRef:string;caseIds:string[];assessmentMeasurementRef:string}>>,
- Check<Equal<OperatorbenchOutput,{action:'evaluate';measurementRef:string}|{action:'profile';measurementRef:string;collectionStatus:'completed'|'unavailable'}>>,
+ Check<Equal<OperatorbenchInput,{action:'evaluate';candidateRef:string;caseIds:string[]}|{action:'full-call';candidateRef:string;caseIds:string[]}|{action:'profile';candidateRef:string;caseIds:string[];assessmentMeasurementRef:string}>>,
+ Check<Equal<OperatorbenchOutput,{action:'evaluate';measurementRef:string;format?:'ascendc'|'triton-ascend'}|{action:'full-call';measurementRef:string;precisionPassed:boolean}|{action:'profile';measurementRef:string;collectionStatus:'completed'|'unavailable'}>>,
  Check<Equal<OperatorProposerInput['action'],'propose'|'repair'>>,
  Check<Equal<OperatorProposerOutput['action'],'propose'|'repair'>>,
  Check<Equal<OperatorSummarizerInput['actions'],OperatorProposerOutput[]>>,

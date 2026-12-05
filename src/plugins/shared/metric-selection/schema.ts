@@ -1,6 +1,5 @@
 import type { JsonSchema, JsonObject } from '../../../contracts/index.js';
-import { object } from '../../../shared/json.js';
-import { operationSchema, refSchema } from '../agent-editing/index.js';
+import { recordSchema } from '../../../contracts/models/measurement.js';
 
 export type MetricStatistic = 'mean' | 'p50' | 'p95' | 'p99';
 export type MetricConstraint = {
@@ -16,7 +15,7 @@ export type MetricSelectorConfig = {
   statistic?: MetricStatistic;
   constraints?: MetricConstraint[];
   minRelativeImprovement?: number;
-  tieBreak?: 'retain-incumbent';
+  tieBreak?: 'retain-incumbent' | 'prefer-candidate';
 };
 export type ResolvedMetricSelectorConfig = MetricSelectorConfig &
   Required<
@@ -31,23 +30,22 @@ export type ResolvedMetricSelectorConfig = MetricSelectorConfig &
   >;
 
 const statisticSchema: JsonObject = { enum: ['mean', 'p50', 'p95', 'p99'] };
+const refSchema: JsonObject = { type: 'string', minLength: 1 };
 const constraintSchema: JsonObject = {
-  ...object(
-    operationSchema(
-      {
-        metric: refSchema,
-        prerequisite: { type: 'boolean' },
-        statistic: statisticSchema,
-        min: { type: 'number' },
-        max: { type: 'number' },
-        exclusiveMax: { type: 'boolean' },
-      },
-      ['metric'],
-    ),
+  ...recordSchema(
+    {
+      metric: refSchema,
+      prerequisite: { type: 'boolean' },
+      statistic: statisticSchema,
+      min: { type: 'number' },
+      max: { type: 'number' },
+      exclusiveMax: { type: 'boolean' },
+    },
+    ['metric'],
   ),
   anyOf: [{ required: ['min'] }, { required: ['max'] }],
 };
-export const configSchema: JsonSchema = operationSchema(
+export const configSchema: JsonSchema = recordSchema(
   {
     metric: { type: 'string', minLength: 1, default: 'successRate' },
     direction: { enum: ['maximize', 'minimize'], default: 'maximize' },
@@ -60,7 +58,10 @@ export const configSchema: JsonSchema = operationSchema(
       exclusiveMaximum: 1,
       default: 0,
     },
-    tieBreak: { const: 'retain-incumbent', default: 'retain-incumbent' },
+    tieBreak: {
+      enum: ['retain-incumbent', 'prefer-candidate'],
+      default: 'retain-incumbent',
+    },
   },
   [],
 );

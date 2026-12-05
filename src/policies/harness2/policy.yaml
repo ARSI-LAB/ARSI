@@ -13,11 +13,15 @@ state_schema:
       type: array
       items:
         type: object
+    missingDeliveries:
+      $ref: ./schemas/task-deliveries.yaml#/properties/missingDeliveries
   required:
     - deliveries
+    - missingDeliveries
   additionalProperties: false
 state:
   deliveries: []
+  missingDeliveries: []
 output_schema:
   $ref: ./schemas/task-deliveries.yaml
 require:
@@ -204,10 +208,20 @@ steps:
           rubric:
             Select the final deliverable based on the user request, completeness,
             correctness, and observable usability.
+      - id: missing_delivery
+        type: if
+        if: ${{ steps.select.status == 'unavailable' }}
+        then:
+          steps: []
+          output:
+            taskId: ${{ config.dataset.taskIds[loop.index] }}
+            reason: ${{ steps.select.reason }}
       - id: retain_delivery
         type: state
         state:
-          deliveries: ${{ append(state.deliveries, steps.select.output) }}
+          deliveries: ${{ if(steps.missing_delivery.output == null, append(state.deliveries, steps.select.output), state.deliveries) }}
+          missingDeliveries: ${{ compact(append(state.missingDeliveries, steps.missing_delivery.output)) }}
 output:
   baseline: ${{ input.candidateRef }}
   deliveries: ${{ state.deliveries }}
+  missingDeliveries: ${{ state.missingDeliveries }}

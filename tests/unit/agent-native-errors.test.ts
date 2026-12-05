@@ -29,8 +29,9 @@ for (const [name, create, events] of [
     [
       {
         type: 'result',
-        is_error: true,
-        subtype: 'error_max_structured_output_retries',
+        is_error: false,
+        subtype: 'success',
+        result: [],
       },
     ],
   ],
@@ -48,16 +49,27 @@ for (const [name, create, events] of [
     [{ type: 'step_finish', part: { messageID: 'm', reason: 'length' } }],
   ],
 ] as const) {
-  test(`${name} reports a confirmed unusable reply to managed format recovery`, async (t) => {
-    const f = await (
-      name === 'Claude Code' ? claudeAgentFixture : agentFixture
-    )(async (_spec, consume) => {
+  test(`${name} reports an unusable terminal reply`, async (t) => {
+    let launches = 0;
+    const fixture = name === 'Claude Code' ? claudeAgentFixture : agentFixture;
+    const f = await fixture(async (_spec, consume) => {
+      launches++;
       for (const event of events)
         await consume(JSON.stringify(event), () => {});
     });
     t.after(f.close);
     const agent = await create({ executable: process.execPath }, f.context);
     await assert.rejects(f.execute(agent), AgentOutputError);
+    assert.equal(launches, 1);
+    if (name === 'Claude Code') {
+      const records = await readAgentRecords(f.context.directory, 0, 100, true);
+      assert.equal(records.recording, 'closed');
+      assert.deepEqual(records.items.at(-1)?.event, {
+        type: 'run.finished',
+        status: 'completed',
+        nativeStatus: 'success',
+      });
+    }
   });
 }
 
@@ -80,12 +92,6 @@ for (const [name, create, events, pattern] of [
       },
     ],
     /requires permission/,
-  ],
-  [
-    'Claude Code',
-    createAgentClaudeCode,
-    [{ type: 'result', is_error: false, subtype: 'success' }],
-    /no structured output/,
   ],
   ['DSH', createAgentDsh, [], /no final result/],
   [
@@ -236,7 +242,6 @@ ${failure}
             [],
           ),
           message: 'Return an object.',
-          outputSchema: { type: 'object' },
         }),
       {
         plugins: [definition],

@@ -14,20 +14,6 @@ import {
   type StaticIssue,
   type OperatorAgentStage,
 } from '../shared/operator-attempt/schema.js';
-export function operatorEditOutputSchema(editablePaths: string[]): JsonObject {
-  return recordSchema({
-    edits: {
-      type: 'array',
-      maxItems: editablePaths.length,
-      items: recordSchema({
-        path: { enum: editablePaths },
-        content: { type: 'string' },
-      }),
-    },
-    reason: { type: 'string' },
-  });
-}
-
 export type EmbeddingConfig = {
   resourcesDirectory: string;
   retrievalScript: string;
@@ -43,6 +29,7 @@ export type EmbeddingConfig = {
 export type OperatorProposerConfig = {
   agentRef: string;
   promptsDirectory: string;
+  skills?: string[];
   hardwareContextFile?: string;
   historyWindow?: number;
   modelRequestTimeoutMs?: number;
@@ -68,9 +55,19 @@ export const configSchema = recordSchema(
   {
     agentRef: { ...ref, default: 'agent', 'x-rsi-binding': 'contract.agent' },
     promptsDirectory: { ...ref, 'x-rsi-path': 'directory' },
+    skills: {
+      type: 'array',
+      items: { ...ref, 'x-rsi-path': 'directory' },
+      default: [],
+    },
     messageTemplates: messageTemplatesSchema(...operatorTemplateStages),
     hardwareContextFile: { ...ref, 'x-rsi-path': 'file' },
-    historyWindow: { type: 'integer', minimum: 0, default: 5 },
+    historyWindow: {
+      type: 'integer',
+      minimum: 0,
+      default: 5,
+      'x-rsi-tunable': true,
+    },
     modelRequestTimeoutMs: {
       type: 'integer',
       minimum: 0,
@@ -103,6 +100,7 @@ export const configSchema = recordSchema(
           maximum: Number.MAX_SAFE_INTEGER,
         },
         similarityThreshold: {
+          'x-rsi-tunable': true,
           type: 'number',
           minimum: 0,
           maximum: 1,
@@ -124,6 +122,7 @@ export const configSchema = recordSchema(
 export type HardwareContext = { text: string; sha256: string };
 export type OperatorResources = {
   digest: string;
+  nonPromptDigest: string;
   knowledgeDigest: string;
   workerDigest: string;
   prompts: Record<Exclude<OperatorAgentStage, 'summarize'>, string>;
@@ -277,4 +276,7 @@ export type PreparedAttempt = {
   } | null;
 };
 
-export type AnalysisReceipt = { analysisRef: string | null };
+export type AnalysisReceipt = {
+  analysisRef: string | null;
+  diagnosisIncomplete?: boolean;
+};

@@ -53,15 +53,16 @@ const runtime=await createRuntime({rootDirectory:join(example,'search-workspace'
 const promptStages=['diagnose','generate','summarize'];
 const readPrompts=async directory=>Object.fromEntries(await Promise.all(promptStages.map(async stage=>[stage,await readFile(join(directory,stage+'.md'),'utf8')])));
 let expectedPrompts;
-runtime.registry.registerOperation({id:'agent.installed-operator-fixture',contract:agentContract,configSchema:{type:'object'},async create(){return{async execute(request){const input=JSON.parse(await readFile(join(request.cwd,'context/input.json'),'utf8'));const stage=input.stage;stages.push(stage);
+runtime.registry.registerOperation({id:'agent.installed-operator-fixture',contract:agentContract,configSchema:{type:'object'},async create(){return{async execute(request,context){const input=JSON.parse(await readFile(join(request.cwd,'context/input.json'),'utf8'));const stage=input.stage;stages.push(stage);
 const instructions=await readFile(join(request.cwd,'AGENTS.md'),'utf8');
 assert.ok(instructions.startsWith(expectedPrompts[stage].trimEnd()),'the selected prompt reaches the Agent');
 assert.match(await readFile(join(request.cwd,'context/sources',input.sourcePath),'utf8'),/def kernel_function/);
 if(stage!=='summarize')assert.ok(await readFile(join(request.cwd,'context/task/task.json'),'utf8'));
 assert.ok(await readFile(join(request.cwd,'roles/operator-reviewer.md'),'utf8'));
-if(stage==='diagnose')return{issues:[{issue_type:'loop_invariant_hoisting',issue_summary:'Invariant expression inside loop',problematic_code:['        y = x + 1'],evidence:['x does not change in the loop']}]};
-if(stage==='summarize')return{explanation:'Synthetic measured result',lessons:[],avoidPatterns:[],tryPatterns:[]};
-return{edits:[{path:input.sourcePath,content:source('fixture:latency=8')}],reason:'Installed fixture change'};
+if(stage==='diagnose'){await context.callAgentTool('submit_diagnosis',{issues:[{issue_type:'loop_invariant_hoisting',issue_summary:'Invariant expression inside loop',problematic_code:['        y = x + 1'],evidence:['x does not change in the loop']}]});return{text:'Found one source-backed opportunity'};}
+if(stage==='summarize')return{text:'Synthetic measured result'};
+assert.deepEqual(request.capture,['candidate']);assert.equal(request.tools,undefined);
+await writeFile(join(request.cwd,'candidate',input.sourcePath),source('fixture:latency=8'));return{text:'Installed fixture change'};
 },async dispose(){}};}});
 try{
 expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts'));
@@ -72,14 +73,23 @@ assert.equal(result.status,'succeeded');assert.equal(result.output.stopReason,'a
 assert.equal(result.usage.evaluationRuns,3);assert.deepEqual(stages,['diagnose','generate','summarize']);
 const calls=await runtime.manager.facts.list('calls');await runtime.manager.run(path,{id:result.id,resume:true});assert.deepEqual(await runtime.manager.facts.list('calls'),calls);
 assert.ok((await runtime.manager.facts.list('instances')).every(i=>i.status==='released'));
+const taskFile=join(example,'task/task.json');
+const task=JSON.parse(await readFile(taskFile,'utf8'));
+await writeFile(taskFile,JSON.stringify({...task,replay:'replay.py'}));
+await writeFile(join(example,'task/replay.py'),'# Synthetic worker replay fixture\\n');
+recipe.application.config.format='ascendc';
+expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts-ascendc'));
+await writeFile(path,stringify(recipe));stages.length=0;
+const ascendc=await runtime.manager.run(path,{id:'installed-ascendc-defaults'});
+assert.equal(ascendc.status,'succeeded');assert.equal(ascendc.output.delivery.accepted,true);assert.deepEqual(stages,promptStages);
 recipe.bindings.proposer.config.promptsDirectory=examplePromptsDirectory;
 recipe.bindings.summarizer=exampleSummaryBinding;
 await writeFile(path,stringify(recipe));expectedPrompts=examplePrompts;stages.length=0;
-const configured=await runtime.manager.run(path,{id:'installed-ascend-search'});
+const configured=await runtime.manager.run(path,{id:'installed-prompt-overrides'});
 assert.equal(configured.status,'succeeded');assert.equal(configured.output.finalValidity,'valid');
-assert.equal(configured.usage.evaluationRuns,3);assert.deepEqual(stages,promptStages);
+assert.equal(configured.usage.evaluationRuns,4);assert.deepEqual(stages,promptStages);
 assert.ok((await runtime.manager.facts.list('instances')).every(i=>i.status==='released'));
-console.log('Installed operator Proposer: packaged defaults and explicit example prompts reach the Agent; SDK search, final assessment, cleanup and completed resume passed.');
+console.log('Installed operator Proposer: Triton-Ascend and Ascend C packaged defaults and explicit example prompts reach the Agent; SDK search, final assessment, cleanup and completed resume passed.');
 }finally{await runtime.dispose();}
 `,
   );

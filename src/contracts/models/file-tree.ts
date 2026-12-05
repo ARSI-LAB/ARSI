@@ -12,6 +12,18 @@ export interface FileTreeArtifact extends JsonObject {
   files: FileTreeFile[];
 }
 
+export function validateFileTreePath(path: string, seen: Set<string>): void {
+  if (
+    path.includes('\\') ||
+    path.includes('\0') ||
+    /^[A-Za-z]:/.test(path) ||
+    path.split('/').some((part) => !part || part === '.' || part === '..')
+  )
+    throw new Error(`Invalid artifact file path: ${path}`);
+  if (seen.has(path)) throw new Error(`Duplicate artifact file path: ${path}`);
+  seen.add(path);
+}
+
 /** Validate the shared artifact format without reading or writing filesystem paths. */
 export function parseFileTree(value: unknown): FileTreeArtifact {
   const tree = object(value, 'file tree');
@@ -21,17 +33,7 @@ export function parseFileTree(value: unknown): FileTreeArtifact {
   const files = tree.files.map((raw): FileTreeFile => {
     const file = object(raw, 'file tree entry');
     const path = string(file.path, 'file path');
-    if (
-      path.includes('\\') ||
-      path.includes('\0') ||
-      path.startsWith('/') ||
-      /^[A-Za-z]:/.test(path) ||
-      path.split('/').some((part) => !part || part === '.' || part === '..')
-    )
-      throw new Error(`Invalid artifact file path: ${path}`);
-    if (seen.has(path))
-      throw new Error(`Duplicate artifact file path: ${path}`);
-    seen.add(path);
+    validateFileTreePath(path, seen);
     const mode = file.mode;
     if (
       typeof mode !== 'number' ||

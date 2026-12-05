@@ -119,8 +119,9 @@ sequenceDiagram
   Core-->>Proposer: 候选文件与执行记录
   Proposer->>Core: 使用当前项目调用 Agent
   Core->>Agent: 请求文件修改方案，有可用 Memory 时附上固定版本
-  Agent-->>Proposer: 修改方案
-  Proposer->>Proposer: 校验方案<br/>在临时工作区应用修改
+  Agent->>Agent: 编辑候选副本
+  Agent-->>Core: 完成任务，可附上说明
+  Core-->>Proposer: 已保存的文件快照和说明
   Proposer->>Core: 提交修改（commit）
   Core->>App: commit，校验修改
 

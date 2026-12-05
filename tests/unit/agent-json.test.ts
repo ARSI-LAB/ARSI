@@ -31,7 +31,7 @@ test('framework disposal cancels active execution and waits for cleanup before d
           );
           await new Promise<void>((resolve) => setImmediate(resolve));
           cleaned = true;
-          return { answer: 'late result' };
+          return { text: 'late result' };
         },
         async dispose() {
           assert.equal(cleaned, true);
@@ -58,7 +58,7 @@ test('framework disposal cancels active execution and waits for cleanup before d
   assert.equal(records.recording, 'closed');
 });
 
-test('an ordinary registered Agent gets recording and final Schema validation without hooks', async (t) => {
+test('an ordinary registered Agent gets recording and reply validation without hooks', async (t) => {
   const f = await agentFixture();
   t.after(() => f.close());
   let runs = 0;
@@ -70,7 +70,7 @@ test('an ordinary registered Agent gets recording and final Schema validation wi
       },
       async dispose() {},
     }),
-    /Agent output/,
+    /Agent reply text must be a string/,
   );
   assert.equal(runs, 1);
   const records = await readAgentRecords(f.context.directory, 0, 100, true);
@@ -84,11 +84,11 @@ test('an Agent without native observations seals an empty stream and leaves life
   assert.deepEqual(
     await f.execute({
       async execute() {
-        return { answer: 'ok' };
+        return { text: 'ok' };
       },
       async dispose() {},
     }),
-    { answer: 'ok' },
+    { text: 'ok' },
   );
   const records = await readAgentRecords(f.context.directory, 0, 100, true);
   assert.deepEqual(records.items, []);
@@ -105,7 +105,7 @@ test('invalid optional observations report a gap without failing execution', asy
         'rsi/agent-observation',
         { invalid: true },
       ]);
-      return { answer: 'ok' };
+      return { text: 'ok' };
     },
     async dispose() {},
   });

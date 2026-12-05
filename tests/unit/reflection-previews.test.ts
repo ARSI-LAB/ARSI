@@ -1,18 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import ExcelJS from 'exceljs';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
-import {
-  FileArtifacts,
-  FileFacts,
-  FileWorkspaces,
-} from '../../src/runtime/storage/index.js';
+import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { prepareDocumentPreviews } from '../../src/plugins/shared/agent-editing/document-previews.js';
 import { createReflectionAgent } from '../../src/plugins/reflection-agent/service.js';
 import { object, string } from '../../src/shared/json.js';
+import { runResourceEditor } from '../fixtures/resource-editing.js';
 
 async function workbookFixture(): Promise<Buffer> {
   const workbook = new ExcelJS.Workbook();
@@ -462,10 +459,6 @@ test('Reflection supplies preview files in its workspace and rejects evidence ed
   t.after(() => rm(directory, { recursive: true, force: true }));
   const artifacts = new FileArtifacts(join(directory, 'artifacts'));
   const facts = new FileFacts(join(directory, 'facts'));
-  const workspaces = new FileWorkspaces(
-    join(directory, 'workspaces'),
-    artifacts,
-  );
   const resourceRef = await artifacts.putJson({
     kind: 'file-tree',
     files: [
@@ -506,46 +499,46 @@ test('Reflection supplies preview files in its workspace and rejects evidence ed
   let editEvidence = false;
   let previewBudget: number | undefined;
   let reads = 0;
-  const context = new RuntimeContext().extend({
+  const context: RuntimeContext = new RuntimeContext().extend({
     experimentId: 'preview',
     directory,
     artifacts,
     facts,
-    workspaces,
     signal: new AbortController().signal,
-    async invokeAgent(
-      _binding: string,
-      request: JsonObject,
-    ): Promise<JsonObject> {
-      const cwd = string(request.cwd);
-      const index = JSON.parse(
-        await readFile(join(cwd, 'context/evolution/index.json'), 'utf8'),
-      );
-      if (previewBudget !== undefined) {
-        assert.equal(index.truncated, true);
-        const budgetedFiles = [
-          'context/evolution/index.json',
-          'context/evolution/call.json',
-          'context/evolution/previews/0.txt',
-        ];
-        let bytes = 0;
-        for (const path of budgetedFiles)
-          bytes += (await readFile(join(cwd, path))).length;
-        assert.ok(bytes <= previewBudget);
+    invokeAgent: async (_binding, request) =>
+      runResourceEditor(context, request, async (cwd) => {
+        const index = JSON.parse(
+          await readFile(join(cwd, 'context/evolution/index.json'), 'utf8'),
+        );
+        if (previewBudget !== undefined) {
+          assert.equal(index.truncated, true);
+          const budgetedFiles = [
+            'context/evolution/index.json',
+            'context/evolution/call.json',
+            'context/evolution/previews/0.txt',
+          ];
+          let bytes = 0;
+          for (const path of budgetedFiles)
+            bytes += (await readFile(join(cwd, path))).length;
+          assert.ok(bytes <= previewBudget);
+          reads++;
+          return 'Limited evidence budget';
+        }
+        const preview = object(index.previews[0]);
+        const content = await readFile(join(cwd, string(preview.path)), 'utf8');
+        assert.match(content, /source value/);
         reads++;
-        return { edits: [], reason: 'Limited evidence budget' };
-      }
-      const preview = object(index.previews[0]);
-      const content = await readFile(join(cwd, string(preview.path)), 'utf8');
-      assert.match(content, /source value/);
-      reads++;
-      return {
-        edits: editEvidence
-          ? [{ path: string(preview.path), content: 'not allowed' }]
-          : [],
-        reason: 'Inspected the preview',
-      };
-    },
+        if (editEvidence) {
+          await mkdir(join(cwd, 'candidate/context/evolution/previews'), {
+            recursive: true,
+          });
+          await writeFile(
+            join(cwd, 'candidate', string(preview.path)),
+            'not allowed',
+          );
+        }
+        return 'Inspected the preview';
+      }),
   });
   const operation = await createReflectionAgent(
     { prompt: 'src/plugins/reflection-agent/prompt.md' },

@@ -15,6 +15,10 @@ import {
 } from '../../contracts/contract.js';
 import { parseConfig, validate } from '../../shared/schema.js';
 import { json, digest } from '../../shared/json.js';
+import {
+  agentExecutionTimeoutMs,
+  withAgentExecutionTimeout,
+} from '../../shared/agent-deadline.js';
 
 interface Registration {
   definition: OperationDefinition;
@@ -102,12 +106,19 @@ export class Registry {
         config,
         'plugin config',
       );
+      const timeoutMs =
+        contract.id === agentContract.id
+          ? agentExecutionTimeoutMs(definition.configSchema, configuration)
+          : undefined;
       const instantiate = async (
         runtime: RuntimeContext,
       ): Promise<Operation> => {
         const operation = await definition.create(configuration, runtime);
         return contract.id === agentContract.id
-          ? managedAgentOperation(operation)
+          ? withAgentExecutionTimeout(
+              managedAgentOperation(operation),
+              timeoutMs,
+            )
           : operation;
       };
       if (services.event) return instantiate(services);

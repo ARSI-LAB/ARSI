@@ -29,10 +29,7 @@ import {
   profile,
   priorHistory,
 } from '../shared/operator-attempt/service.js';
-import {
-  OperatorModelOutputError,
-  requestOperatorAgent,
-} from '../shared/operator-attempt/agent.js';
+import { requestOperatorDiagnosis } from '../shared/operator-attempt/agent.js';
 import {
   sha,
   MetricsRetrievalUnavailable,
@@ -132,11 +129,12 @@ export async function prepareMetrics(
     staticHistory: staticHistory?.summaries ?? [],
   };
   if (input.action === 'propose') {
-    const response = await requestOperatorAgent(
+    const diagnosis = await requestOperatorDiagnosis(
       'diagnose-metrics',
       config.agentRef,
       {
         goal: input.goal,
+        skills: config.skills,
         taskMessage: {
           templates: config.messageTemplates,
           fallback: `Diagnose the operator performance using the measured profile for this objective:\n\n${input.goal}`,
@@ -155,20 +153,13 @@ export async function prepareMetrics(
           staticHistory: metricContext.staticHistory,
           hardwareContext: hardware?.text ?? null,
         },
-        outputSchema: metricsDiagnosisSchema,
       },
       context,
       config.modelRequestTimeoutMs,
+      metricsDiagnosisSchema,
+      (input) => parseMetricsDiagnosis(input, profileView),
     );
-    try {
-      analysis.diagnosis = parseMetricsDiagnosis(response, profileView);
-    } catch (error) {
-      throw new OperatorModelOutputError(
-        error instanceof Error ? error.message : String(error),
-        { cause: error },
-      );
-    }
-    const diagnosis = analysis.diagnosis;
+    analysis.diagnosis = diagnosis;
     if (diagnosis.status === 'hypothesis') {
       try {
         const retrieved = await retrieveMetricsKnowledge(

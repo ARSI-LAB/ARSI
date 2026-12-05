@@ -5,6 +5,7 @@ import type {
 import { connectionError, setDisconnected } from './connection-state.js';
 import type { JsonValue } from '../../src/contracts/json.js';
 import { isStructureRangePreviewBounds } from '../../src/shared/observation/policy-range-preview.js';
+import { agentRecordRound } from '../../src/shared/observation/agent-round.js';
 import type {
   PolicyStructure,
   StructureExpressionPreview,
@@ -400,6 +401,7 @@ export function parseCallTrace(raw: unknown): CallTrace {
         throw new Error('Invalid trace sequence');
       return {
         sequence: item.sequence,
+        round: agentRecordRound(item.round),
         at: nullable(item.at),
         type: text(item.type),
         runId: text(item.runId),
@@ -423,7 +425,6 @@ export function parseCallInstructions(raw: unknown): CallInstructions {
           message: preview(delegation.message),
         }
       : null,
-    outputSchema: preview(data.outputSchema),
     workspaceInstructions: array(data.workspaceInstructions, (entry) => {
       const file = record(entry);
       const content = preview(file.content);

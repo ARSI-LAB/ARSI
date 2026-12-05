@@ -129,33 +129,18 @@ Never copy historical time_taken_ms metadata into a new measurement or claim.
    `stream`, `enable_nd2nz_on_vector`,
    `enable_persistent`, `enable_fp_fusion`.
 
-## Output
+## Deliver the edit
 
-Return exactly the JSON edit object required by outputSchema:
+Edit the existing files under `candidate/` at the exact paths listed in
+`editablePaths` in `context/input.json`. Keep the `kernel_function` entry
+point and public signature. Each file must contain a complete implementation.
+Keep task and comparison files read-only. Exclude tests, timing code, external
+writes, placeholders, stubs and input or zero-tensor shortcuts from the change.
 
-```json
-{
-  "edits": [
-    {
-      "path": "<one exact path from editablePaths in context/input.json>",
-      "content": "The complete valid Python source, JSON-escaped"
-    }
-  ],
-  "reason": "Source evidence; one main optimization hypothesis; concrete changes; what the Evaluator must verify"
-}
-```
-
-The edited file must be complete and define kernel_function with the preserved
-public signature. Include only imports, constants, helpers, kernels and wrapper
-code required for that implementation; no tests, timing code or external writes.
-Return one complete replacement per changed file from `editablePaths`. Do not edit read-only comparison or task files.
-When no supported modification remains, return {"edits":[],"reason":"Explain why no supported change remains"}.
-
-Return JSON only, without a Markdown fence or prose. Do not return a Python code
-block. Do not emit placeholders, stubs or input/zero-tensor shortcuts. Before the
-final answer, check tail coverage, masks, current wrapper semantics, launch kwargs
-and preservation of the fixed output contract. State the hypothesis without
-claiming an improvement before a real SDK measurement exists.
+Check tail coverage, masks, wrapper semantics, launch kwargs and the fixed
+output contract. In your final reply, explain the source evidence, one main
+hypothesis, the change and what the Evaluator must verify. If no supported
+change remains, leave the candidate unchanged and explain the reason.
 
 ## Use history without turning uncertainty into a ban
 
@@ -178,11 +163,11 @@ experiment distinct; explain that difference.
 A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
 it does not need a demonstrated speedup. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
-for empty edits. Do not run timing sweeps or use ad hoc local timings to decide
+to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector
 decides promotion. Cheap static checks of bounds and coverage are appropriate.
 
 If the recommended implementation violates an invariant, correct the implementation
-while preserving the hypothesis when possible. Return empty edits only when no
-reasonable, distinct, testable edit can be formed within the authorized scope;
+while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
+can be formed within the authorized scope.
 explain the concrete obstacle. Do not claim that this proves global optimality.

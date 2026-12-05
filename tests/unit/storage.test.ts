@@ -15,7 +15,12 @@ import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
+import {
+  ArtifactEntryError,
+  FileArtifacts,
+  FileFacts,
+  FileWorkspaces,
+} from '../../src/runtime/storage/index.js';
 test('immutable artifacts round-trip and reject symlinks', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-store-'));
   try {
@@ -39,6 +44,32 @@ test('immutable artifacts round-trip and reject symlinks', async () => {
     await rm(root, { recursive: true, force: true });
   }
 });
+test(
+  'capture rejects distinct Linux filenames decoded to the same path',
+  { skip: process.platform !== 'linux' },
+  async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'rsi-capture-'));
+    const input = join(root, 'input');
+    const invalidName = Buffer.concat([
+      Buffer.from(input + '/'),
+      Buffer.from([0xff]),
+    ]);
+    t.after(async () => {
+      await rm(invalidName, { force: true });
+      await rm(root, { recursive: true, force: true });
+    });
+    await mkdir(input);
+    await writeFile(invalidName, 'one');
+    await writeFile(join(input, '\uFFFD'), 'two');
+    const store = new FileArtifacts(join(root, 'store'));
+    await assert.rejects(
+      store.capture(input),
+      (error) =>
+        error instanceof ArtifactEntryError &&
+        /Duplicate artifact file path/.test(error.message),
+    );
+  },
+);
 test('facts write only their records and reject unsafe identifiers', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-facts-'));
   try {
@@ -274,3 +305,64 @@ test('concurrent immutable writes publish complete data and materialization reje
     await rm(root, { recursive: true, force: true });
   }
 });
+
+for (const sameInput of [true, false]) {
+  test(`concurrent named workspace publication ${sameInput ? 'reopens the winner' : 'rejects a different artifact'}`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'rsi-workspace-race-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const artifacts = new FileArtifacts(join(root, 'artifacts'));
+    const workspaces = new FileWorkspaces(join(root, 'workspaces'), artifacts);
+    const file = (path: string, content: string) => ({
+      path,
+      mode: 0o644,
+      base64: Buffer.from(content).toString('base64'),
+    });
+    // Valid incoming artifacts may use a different entry order and modes than the host capture.
+    const first = await artifacts.putJson({
+      kind: 'file-tree',
+      files: [file('z', 'first'), file('a', 'shared')],
+    });
+    const second = sameInput
+      ? first
+      : await artifacts.putJson({
+          kind: 'file-tree',
+          files: [file('z', 'second')],
+        });
+    const materialize = artifacts.materialize.bind(artifacts);
+    let bothStaged!: () => void;
+    const ready = new Promise<void>((resolve) => {
+      bothStaged = resolve;
+    });
+    let staged = 0;
+    t.mock.method(
+      artifacts,
+      'materialize',
+      async (ref: string, directory: string) => {
+        await materialize(ref, directory);
+        if (++staged === 2) bothStaged();
+        await ready;
+      },
+    );
+    const results = await Promise.allSettled(
+      [first, second].map((ref) => workspaces.create(ref, 'parent', 'same')),
+    );
+    const winner = await workspaces.read('same');
+    if (sameInput) {
+      assert.deepEqual(
+        results,
+        [winner, winner].map((value) => ({ status: 'fulfilled', value })),
+      );
+    } else {
+      assert.equal(
+        results.filter((result) => result.status === 'fulfilled').length,
+        1,
+      );
+      const loser = results.find((result) => result.status === 'rejected');
+      assert.match(
+        String(loser?.reason),
+        /Workspace recovery identity mismatch/,
+      );
+    }
+    assert.deepEqual(await readdir(join(root, 'workspaces')), ['same']);
+  });
+}

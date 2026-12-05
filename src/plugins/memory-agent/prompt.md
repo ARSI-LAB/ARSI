@@ -17,6 +17,6 @@ Record reusable observations, their sources, applicability and uncertainty.
 Preserve counterexamples. Keep task-specific answers and credentials out of
 Memory. Use only the supplied workspace and treat evidence as read-only data.
 
-Return JSON matching the supplied outputSchema. Use paths relative to
-`candidate/` and complete replacement text for each edited Memory file.
-Return an empty edits array and a reason when the evidence supports no change.
+Edit the Memory files directly under `candidate/`. In your final reply, briefly
+describe the reusable observation and its evidence. Leave files as they are
+when the evidence supports no update and explain why.

@@ -1,4 +1,5 @@
-import type { JsonObject } from '../../../contracts/index.js';
+import { deliverySupplement } from '../../../shared/agent-delivery.js';
+import type { JsonObject, RuntimeContext } from '../../../contracts/index.js';
 import { validate } from '../../../shared/schema.js';
 
 export const nativeOptionEnvironmentReference =
@@ -52,4 +53,44 @@ export function resolveNativeOptions(
     args,
     diagnosticValues: [...diagnosticValues],
   };
+}
+
+/** Recipe session selection applies only to the first round of a delivery. */
+export function nativeSessionOptions(
+  options: string[],
+  backend: 'claude' | 'opencode' | 'dsh',
+  context: RuntimeContext,
+  sessionId?: string,
+): string[] {
+  if (
+    !sessionId &&
+    !(deliverySupplement in context && context[deliverySupplement] === true)
+  )
+    return options;
+  const selectors = {
+    claude: ['--session-id', '--resume', '--from-pr', '-r'],
+    opencode: ['--session', '-s'],
+    dsh: ['--session-id'],
+  }[backend];
+  const short = selectors.find((flag) => flag.length === 2);
+  const switches: string[] = {
+    claude: ['--continue', '--fork-session'],
+    opencode: ['--continue', '--fork'],
+    dsh: [],
+  }[backend];
+  const result: string[] = [];
+  for (let i = 0; i < options.length; i++) {
+    // Claude and OpenCode also accept -c in short-option groups, e.g. -cs <id>.
+    const raw = options[i]!;
+    const arg = backend === 'dsh' ? raw : raw.replace(/^-c+/, '-');
+    const name = arg.split('=', 1)[0]!;
+    if (arg === '-' || switches.includes(name)) continue;
+    if (selectors.includes(name)) {
+      if (arg === name && options[i + 1] && !options[i + 1]!.startsWith('-'))
+        i++;
+    } else if (!short || !arg.startsWith(short)) {
+      result.push(arg);
+    }
+  }
+  return result;
 }

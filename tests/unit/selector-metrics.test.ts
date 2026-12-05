@@ -640,7 +640,7 @@ test('metric selector compares only the requested AgentX point, checks definitio
     },
     application: async () => ({}),
     applicationMetadata: async () => ({}),
-    invokeAgent: async () => ({}),
+    invokeAgent: async () => ({ text: 'unused' }),
     readEvidence: async () => [],
     invoke: async () => ({}),
     charge: async () => {},
@@ -819,5 +819,33 @@ test('metric decision feedback rejects an ineligible candidate without an object
       fixture.services,
     ),
     /requires an available objective/,
+  );
+});
+
+test('delivery selector can accept equality while requiring a configured improvement for stronger gates', async () => {
+  const f = await selectionFixture();
+  f.measured('after', 10);
+  assert.equal(
+    (await f.select({ tieBreak: 'prefer-candidate' })).accepted,
+    true,
+  );
+  assert.equal(
+    (
+      await f.select({
+        tieBreak: 'prefer-candidate',
+        minRelativeImprovement: 0.05,
+      })
+    ).accepted,
+    false,
+  );
+  f.measured('after', 9);
+  assert.equal(
+    (
+      await f.select({
+        tieBreak: 'prefer-candidate',
+        minRelativeImprovement: 0.05,
+      })
+    ).accepted,
+    true,
   );
 });

@@ -20,6 +20,13 @@ export const runtimeEvolutionEvidenceViews = [
 export type RuntimeEvolutionEvidenceView =
   (typeof runtimeEvolutionEvidenceViews)[number];
 
+export const runtimeEvolutionEvidenceWindows = [
+  'incremental',
+  'cumulative',
+] as const;
+export type ReflectionEvidenceWindow =
+  (typeof runtimeEvolutionEvidenceWindows)[number];
+
 export type EvidenceDeclaration = {
   view?: RuntimeEvolutionEvidenceView;
   includeBindings?: string[];
@@ -39,8 +46,27 @@ export type MemoryConfiguration = RuntimeEvolutionFile & {
   targets?: { include?: string[]; exclude?: string[] };
 };
 export type ResourceSelection = Record<string, string[] | '*'>;
+export type ReflectionParameterBounds = Record<
+  string,
+  { minimum: number; maximum: number }
+>;
+export const reflectionParameterBoundsSchema = {
+  type: 'object',
+  minProperties: 1,
+  additionalProperties: {
+    type: 'object',
+    required: ['minimum', 'maximum'],
+    additionalProperties: false,
+    properties: { minimum: { type: 'number' }, maximum: { type: 'number' } },
+  },
+};
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
-  targets: { include: ResourceSelection; exclude?: ResourceSelection };
+  evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
+  targets: {
+    include: ResourceSelection;
+    exclude?: ResourceSelection;
+    parameters?: Record<string, ReflectionParameterBounds>;
+  };
 };
 
 const name = { type: 'string', minLength: 1, pattern: '\\S' };
@@ -78,17 +104,6 @@ export const runtimeEvolutionDeclarationSchema: JsonObject = {
 };
 const common = {
   trigger: runtimeEvolutionTriggerSchema,
-  evidence: {
-    type: 'object',
-    properties: {
-      view: { enum: [...runtimeEvolutionEvidenceViews] },
-      includeBindings: runtimeEvolutionNames,
-      excludeBindings: runtimeEvolutionNames,
-      includeSteps: runtimeEvolutionNames,
-      excludeSteps: runtimeEvolutionNames,
-    },
-    additionalProperties: false,
-  },
   goal: name,
   budget: {
     type: 'object',
@@ -122,6 +137,20 @@ export function runtimeEvolutionFileSchema(
     ...(kind === 'reflection' ? { required: ['targets'] } : {}),
     properties: {
       ...common,
+      evidence: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          view: { enum: [...runtimeEvolutionEvidenceViews] },
+          ...(kind === 'reflection'
+            ? { window: { enum: [...runtimeEvolutionEvidenceWindows] } }
+            : {}),
+          includeBindings: runtimeEvolutionNames,
+          excludeBindings: runtimeEvolutionNames,
+          includeSteps: runtimeEvolutionNames,
+          excludeSteps: runtimeEvolutionNames,
+        },
+      },
       implementation: {
         type: 'object',
         properties: {
@@ -147,6 +176,10 @@ export function runtimeEvolutionFileSchema(
               properties: {
                 include: { ...resources, minProperties: 1 },
                 exclude: resources,
+                parameters: {
+                  type: 'object',
+                  additionalProperties: reflectionParameterBoundsSchema,
+                },
               },
             }),
       },

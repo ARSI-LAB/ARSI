@@ -1,6 +1,15 @@
 import type { JsonValue } from '../contracts/json.js';
 import { OperationRejectedError } from '../contracts/runtime/errors.js';
 
+export function isUnknownOutcome(error: unknown): boolean {
+  return (
+    error !== null &&
+    typeof error === 'object' &&
+    'status' in error &&
+    error.status === 'unknown'
+  );
+}
+
 /** Error boundaries keep diagnostics without persisting configured credentials. */
 export function errorText(error: unknown): string {
   const visiting = new Set<Error>();

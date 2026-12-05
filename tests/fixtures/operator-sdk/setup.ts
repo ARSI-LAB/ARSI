@@ -1,4 +1,4 @@
-import { cp, mkdtemp, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { stringify } from 'yaml';
@@ -113,6 +113,14 @@ export function registerOperatorFixturePolicies(
     );
 }
 
+export async function prepareFixtureProfiler(
+  directory: string,
+): Promise<string> {
+  const script = join(directory, 'msprof.mjs');
+  await cp(new URL('./msprof.mjs', import.meta.url), script);
+  return prepareNodeFixture(script);
+}
+
 export async function prepareOperatorFixture(): Promise<{
   root: string;
   recipePath: string;
@@ -127,6 +135,13 @@ export async function prepareOperatorFixture(): Promise<{
     ),
     example,
     { recursive: true },
+  );
+  const taskFile = join(example, 'task/task.json');
+  const task = JSON.parse(await readFile(taskFile, 'utf8'));
+  await writeFile(taskFile, JSON.stringify({ ...task, replay: 'replay.py' }));
+  await writeFile(
+    join(example, 'task/replay.py'),
+    '# Test-only adapter for the synthetic device worker\n',
   );
   const worker = join(root, 'worker.mjs');
   await cp(new URL('./worker.mjs', import.meta.url), worker);

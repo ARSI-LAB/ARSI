@@ -1,8 +1,6 @@
 import { persistFact } from '../storage/persistence-error.js';
 import {
-  AgentOutputError,
-  AgentOutputRetriesExhaustedError,
-  isRetryableAgentOutputError,
+  AgentDeliveryIncompleteError,
   OperationRejectedError,
 } from '../../contracts/runtime/errors.js';
 import { mkdir } from 'node:fs/promises';
@@ -10,7 +8,6 @@ import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { getLogger } from '@logtape/logtape';
 import { agentContract } from '../../contracts/index.js';
 import { artifactSelectorContract } from '../../contracts/plugin-types/selector-artifacts.js';
-import { proposerContract } from '../../contracts/plugin-types/proposer.js';
 import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
 import { assertOwnedAgentProject } from '../../shared/agent-project.js';
 import { pinnedMemory } from '../evolution/memory-delivery.js';
@@ -32,11 +29,7 @@ import { validate } from '../../shared/schema.js';
 import { timedAgentCall } from '../../shared/agent-deadline.js';
 import { withEventSignal } from '../services/events.js';
 import { errorText } from '../../shared/errors.js';
-import {
-  isLegacyAgentOutputMessage,
-  maxAgentFormatRetries,
-  validatedFallback,
-} from '../../shared/agent-output.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import {
   callLabel,
   formatDuration,
@@ -44,7 +37,12 @@ import {
   selectionLogDetails,
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
-import { createAgentReplayLookup, matchesAgentAttempt } from './retry.js';
+import { matchesAgentAttempt } from './retry.js';
+import {
+  agentDeliveryKey,
+  sealedAgentReplay,
+} from '../services/agent-execution/delivery-key.js';
+import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
@@ -88,7 +86,6 @@ export interface CallExecutor {
 interface AgentCallOptions {
   metadata?: JsonObject;
   deadlineSignal?: AbortSignal;
-  outputRecovery?: 'first' | 'default' | 'retry';
 }
 
 /** Validate the final decision from potentially untyped plugin listeners. */
@@ -127,6 +124,46 @@ export function callIdentity(
   );
 }
 
+/** Refuse ambiguous launches and identify deliveries whose original operation already completed. */
+async function hasSealedAgentDelivery(
+  facts: FactStore,
+  prior: JsonObject,
+): Promise<boolean> {
+  let journal: JsonObject | undefined;
+  try {
+    journal = await facts.read(
+      'agent-delivery',
+      string(prior.agentDeliveryKey, 'Agent delivery key'),
+    );
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
+      throw error;
+    // A running receipt can precede the journal write that starts execution.
+    if (prior.status === 'unknown')
+      throw Object.assign(
+        new Error(
+          'Cannot resume an Agent call with an unconfirmed execution outcome',
+          { cause: error },
+        ),
+        { status: 'unknown' },
+      );
+  }
+  if (
+    journal &&
+    journal.phase !== 'sealed' &&
+    journal.phase !== 'settled' &&
+    journal.phase !== 'returned'
+  ) {
+    throw Object.assign(
+      new Error(
+        'Previous Agent round did not settle; outcome remains unconfirmed',
+      ),
+      { status: 'unknown' },
+    );
+  }
+  return journal?.phase === 'sealed';
+}
+
 export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
   const { id, context, charge } = options;
   const facts = options.facts;
@@ -142,18 +179,32 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       await persistFact(facts, kind, key, value);
     },
   };
+  // A changed request has a different replay key, but still belongs to the same business call.
+  const unfinishedAgentCalls = new Map<
+    string,
+    {
+      receipts: JsonObject[];
+      settled?: Promise<Map<string, boolean>>;
+    }
+  >();
+  for (const [path, receipt] of options.retryCalls ?? []) {
+    if (!path.startsWith('agent/') || receipt.status === 'succeeded') continue;
+    const parent = string(receipt.parentCallId);
+    const siblings = unfinishedAgentCalls.get(parent) ?? { receipts: [] };
+    siblings.receipts.push(receipt);
+    unfinishedAgentCalls.set(parent, siblings);
+  }
   const active = new Map<string, Promise<JsonValue>>();
   const uncertain = new Map<string, () => Promise<void>>();
   const childFailures = new Map<string, unknown>();
   const optionalCalls = new Set<string>();
-  const findAgentReceipt = createAgentReplayLookup(options.retryCalls);
   let accepting = true;
   const invoke = async (
     bindingId: string,
     input: JsonValue,
     caller: RuntimeContext,
     path?: string,
-    { metadata, outputRecovery, deadlineSignal }: AgentCallOptions = {},
+    { metadata, deadlineSignal }: AgentCallOptions = {},
   ): Promise<JsonValue> => {
     // Admission and registration run without an await, including for old contexts.
     if (!accepting)
@@ -208,31 +259,14 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       options.onFailure(error, caller);
       throw error;
     }
-    const preparedProjectRef =
-      agentInput !== undefined &&
-      project !== undefined &&
-      caller.agentProject === undefined &&
-      agentInput.role === undefined
-        ? `artifact:${basename(dirname(project))}`
-        : undefined;
-    const policyReceipt =
-      caller.callId === 'root' &&
-      path !== undefined &&
-      (!outputRecovery || path.startsWith('steps/'))
+    const retryReceipt =
+      path &&
+      (caller.callId === 'root' || (agentInput && path.startsWith('agent/')))
         ? options.retryCalls?.get(path)
-        : preparedProjectRef && agentInput
-          ? findAgentReceipt(
-              bindingId,
-              caller.callId,
-              path ?? caller.callId,
-              agentInput,
-              preparedProjectRef,
-              outputRecovery === 'first',
-            )
-          : undefined;
+        : undefined;
     const callId =
-      typeof policyReceipt?.callId === 'string'
-        ? policyReceipt.callId
+      typeof retryReceipt?.callId === 'string'
+        ? retryReceipt.callId
         : callIdentity(
             id,
             bindingId,
@@ -285,19 +319,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         ctx = ctx.extend({ agentProject: project });
       }
 
-      let prior: JsonObject | undefined;
-      try {
-        prior = await options.facts.read('calls', callId);
-      } catch (error) {
-        if (
-          !(
-            error instanceof Error &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-        )
-          throw error;
-      }
+      const prior = await optionalFact(facts, 'calls', callId);
       const reportReuse =
         options.onReusedCall &&
         caller.callId === 'root' &&
@@ -311,7 +333,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const sameRequest =
         !prior ||
         !options.retryRef ||
-        !outputRecovery ||
         !agentInput ||
         matchesAgentAttempt(
           prior,
@@ -323,32 +344,55 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         );
       if (sameRequest && prior?.status === 'succeeded') {
         const output = checkedOutput(prior.output);
+        if (agentInput?.capture)
+          await verifyEditSnapshot(ctx, string(object(output).snapshotRef));
         reportReuse?.(prior);
         return output;
       }
-      ctx.signal.throwIfAborted();
-      // A parent may have handled success or exhaustion before it checkpointed.
-      if (
-        sameRequest &&
-        outputRecovery &&
-        prior?.status === 'failed' &&
-        typeof prior.agentOutputError === 'string'
-      )
-        throw new AgentOutputError(prior.agentOutputError);
-      // Older receipts marked format recovery but omitted the last rejection's typed field.
-      if (
-        sameRequest &&
-        options.retryRef &&
-        outputRecovery === 'retry' &&
-        prior?.status === 'failed' &&
-        prior.agentOutputRecovery === true &&
-        path?.endsWith(`/attempt-${maxAgentFormatRetries}`) &&
-        typeof prior.error === 'string'
-      ) {
-        const reason = prior.error.split('; cause: ', 1)[0]!;
-        if (isLegacyAgentOutputMessage(reason))
-          throw new AgentOutputError(reason);
+      let deliveryKey: string | undefined;
+      let sealedReplay = false;
+      if (agentInput) {
+        const priorDeliveryKey = prior
+          ? string(prior.agentDeliveryKey, 'Agent delivery key')
+          : callId;
+        const siblings = unfinishedAgentCalls.get(caller.callId);
+        if (siblings) {
+          siblings.settled ??= Promise.all(
+            siblings.receipts.map(
+              async (call) =>
+                [
+                  string(call.callId),
+                  await hasSealedAgentDelivery(facts, call),
+                ] as const,
+            ),
+          ).then((entries) => new Map(entries));
+        }
+        const sealedCalls = siblings ? await siblings.settled : undefined;
+        if (prior) {
+          const sealed =
+            sealedCalls?.get(callId) ??
+            (await hasSealedAgentDelivery(facts, prior));
+          sealedReplay = sameRequest && sealed;
+        }
+        deliveryKey = sameRequest
+          ? priorDeliveryKey
+          : callId +
+            '-' +
+            digest({
+              previousJournal: priorDeliveryKey,
+              input: {
+                ...agentInput,
+                cwd: projectArtifactRef ?? agentInput.cwd,
+              },
+              binding,
+              revision: revisionRef ?? null,
+            });
+        ctx = ctx.extend({
+          [agentDeliveryKey]: deliveryKey,
+          [sealedAgentReplay]: sealedReplay,
+        });
       }
+      ctx.signal.throwIfAborted();
       const info: CallEventInfo = {
         experimentId: id,
         callId,
@@ -374,6 +418,24 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
       try {
+        // A preflight runs inside its caller's budget and may repeat after a rejected delivery.
+        if (
+          bindingId === '_application' &&
+          object(input).action === 'validate-edit'
+        ) {
+          ctx.signal.throwIfAborted();
+          try {
+            const output = checkedOutput(
+              await lease.operation.execute(input, ctx),
+            );
+            ctx.signal.throwIfAborted();
+            return output;
+          } catch (error) {
+            if (error instanceof OperationRejectedError)
+              ctx.signal.throwIfAborted();
+            throw error;
+          }
+        }
         if (
           prior &&
           (!freshAttempt ||
@@ -393,7 +455,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             directory: join(ctx.directory, 'attempts', attemptId),
           });
         }
-        await charge('operations', 1, ctx);
+        if (!sealedReplay) await charge('operations', 1, ctx);
         await mkdir(ctx.directory, { recursive: true });
         if (prior && recoveredFrom)
           await persistFact(
@@ -408,15 +470,17 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           contractId: definition.contract.id,
           status: 'running',
           input,
-          ...(agentInput && outputRecovery
-            ? { agentBindingDigest: digest(binding.config) }
+          ...(deliveryKey
+            ? {
+                agentBindingDigest: digest(binding.config),
+                agentDeliveryKey: deliveryKey,
+              }
             : {}),
           ...(metadata === undefined ? {} : { metadata }),
           ...(projectArtifactRef === undefined
             ? {}
             : {
                 agentProjectArtifactRef: projectArtifactRef,
-                agentOutputRecovery: outputRecovery !== undefined,
               }),
           startedAt: new Date().toISOString(),
           ...(recoveredFrom ? { recoveredFrom } : {}),
@@ -426,7 +490,11 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         await persistFact(options.facts, 'calls', callId, receipt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
-        const label = callLabel(bindingId, path, applicationAction);
+        const label = callLabel(
+          bindingId,
+          path?.startsWith('agent/') ? undefined : path,
+          applicationAction,
+        );
         const activeTask = {
           id: callId,
           label,
@@ -512,42 +580,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             );
             await write;
           }
-          let fallbackReason: string | undefined;
-          const result = await lease.operation
-            .execute(input, ctx)
-            .catch((error: unknown) => {
-              // A custom proposal schema may require a nonempty batch. Its outer
-              // Proposer contract still supports keeping the existing candidate.
-              if (
-                !(error instanceof AgentOutputRetriesExhaustedError) ||
-                agentInput
-              )
-                throw error;
-              ctx.signal.throwIfAborted();
-              ctx.scope?.signal.throwIfAborted();
-              fallbackReason = error.message;
-              if (definition.contract.id === proposerContract.id)
-                return {
-                  status: 'no-change',
-                  candidateRef: string(object(input).parent),
-                  diffRef: null,
-                  rationale: error.message,
-                };
-              const schema = definition.contract.output_schema;
-              const fallback = validatedFallback(
-                typeof schema === 'object' ? schema.default : undefined,
-                schema,
-              );
-              if (fallback !== undefined) return fallback;
-              throw error;
-            });
+          const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);
           if (ctx.scope) ctx.signal.throwIfAborted();
           if (
             !(await commit({
               status: 'succeeded',
               output,
-              ...(fallbackReason && { agentOutputFallback: fallbackReason }),
             }))
           )
             throw new Error(`Call ${callId} outcome remains unconfirmed`);
@@ -571,11 +610,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             await commit({
               status,
               error: errorText(error),
-              ...(outputRecovery &&
-              status === 'failed' &&
-              isRetryableAgentOutputError(error)
-                ? { agentOutputError: errorText(error.message) }
-                : {}),
               measurementRef:
                 error && typeof error === 'object' && 'measurementRef' in error
                   ? String(error.measurementRef)
@@ -703,11 +737,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const callerCanHandle =
         (active.has(caller.callId) &&
           error instanceof OperationRejectedError) ||
-        (error instanceof AgentOutputRetriesExhaustedError &&
-          (active.has(caller.callId) || path?.startsWith('steps/'))) ||
-        (outputRecovery !== undefined &&
-          agentInput !== undefined &&
-          isRetryableAgentOutputError(error));
+        (path?.startsWith('steps/') &&
+          error instanceof AgentDeliveryIncompleteError);
       if (!optionalCalls.has(callId) && !callerCanHandle)
         options.onFailure(error, caller);
       throw error;

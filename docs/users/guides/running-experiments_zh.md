@@ -124,7 +124,7 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 - Runtime 复用已完成的 Policy 步骤和已提交的结果，用传入的绑定、配置和代码执行未完成的步骤。对于已进入的条件分支、循环迭代和 foreach，会沿用之前选中的分支、迭代或条目。重试的插件调用使用新的尝试目录，并重新获取实例。
 - 若 Policy 直接调用 Agent 的步骤已保存调用回执，但尚未保存步骤检查点，恢复时会重新执行准入。获准的请求和 Agent 绑定都匹配时，复用回执和原有用量。请求或绑定发生变化时，重新执行一次调用。
 - 重试保留已记录的用量和原始开始时间。如果实验耗尽预算，可以修改 Recipe 中的预算。
-- 上次执行释放实验锁，或进程崩溃后锁过期，即可重试未完成的调用，包括标记为 `unknown` 或停留在 `running` 的调用。Runtime 归档上次的调用收据和未确认的清理记录。外部操作的结果未知时，重试可能再次执行该操作。
+- 实验锁释放或过期后，Runtime 会归档上次的调用收据和未确认的清理记录，再重试未完成的调用。恢复时会复用匹配的已封存 Agent 交付结果，沿用原调用的操作用量。若 Agent 执行结果仍然未知，同一业务步骤不能再次调用模型。其他外部操作在重试时可能重复执行。
 
 ## 清理实验资源
 
@@ -138,6 +138,39 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 清理会保留检查点、结果、日志，以及其他实验仍在使用的资源。之后用 `--resume` 续跑或启动同类实验时，如果需要重新拉取或构建镜像，启动时间可能会变长。
 
+## Ascend C 算子交付
+
+`policy.operator-search` 用现有全部设备核计时为候选排名。若测得的源码格式为 `ascendc`，为交付额外预留两次评测。Policy 使用相同的任务、case、seed、适配器、硬件和计时协议，独立回放冻结的初始候选与搜索优胜候选。
+
+在评测器的 `task.directory/task.json` 中添加 `"replay": "replay.py"`，将 `replay.py` 与 `problem.py` 放在同一目录。两份文件都属于任务并计入任务摘要。下例假设 `problem.load_record` 返回已在 NPU 上的录制输入和输出初值，候选暴露原始原地调用接口 `launch(x, out, scale=2)`。请按任务调整入口、参数、输出检查及调用列表。只返回数值正确的新张量、没有写回 `out` 的实现会在此处验证失败。
+
+```python
+import torch
+from replay_contract import bind_candidate_call
+
+
+def prepare_calls(candidate, problem, *, case_id, seed, rtol, atol):
+    x, initial = problem.load_record(case_id, seed)
+    out = initial.clone()
+    expected = initial + 2 * x
+
+    def reset():
+        out.copy_(initial)
+
+    invoke = bind_candidate_call(candidate, "launch", [x, out], {"scale": 2}, invocation_id="call-0")
+
+    def verify(result):
+        torch.testing.assert_close(out, expected, rtol=rtol, atol=atol)
+
+    return [("call-0", reset, invoke, verify)]
+```
+
+在计时前准备全部输入、期望值和输出缓冲区。按录制顺序返回各次调用的 ID 与闭包。SDK 先独立检查精度，再对每一轮的所有复位及调用使用一对 NPU Event 计时，仅将有效轮次计入算术均值。
+
+默认情况下，优胜候选通过精度检查，且完整调用均值小于等于初始基线时即可交付。交付选择器设置 `tieBreak: prefer-candidate`，在要求的改进幅度为零时允许选择满足约束的同分候选。其他指标选择器默认在同分时保留原候选。若要求耗时降低超过 5%，可设 `bindings.deliverySelector.config.minRelativeImprovement: 0.05`。优胜候选变慢或精度失败时，返回初始候选及其本次回放测量。基础设施异常会使实验失败并留下原因及可用证据。产生交付决策前，部分输出指向冻结的初始候选。初稿独立回放通过后，测量指针即更新为该次回放；此前指向初稿的搜索测量。
+
+输出中的 `delivery` 记录排名优胜候选及搜索测量、基线及候选回放测量、是否采纳。`bestCandidateRef` 与 `bestMeasurementRef` 标识实际交付的候选和对应测量。`finalMeasurementRef` 和 `finalValidity` 描述排名优胜候选的回放；精度合格但回放变慢，仍会回退到基线。可在回放测量的详情或原生 SDK 证据中查看 case、有序调用 ID、容差、环境、预热次数、有效样本和完整调用均值。测量的 `fullCallMeanMs` 指标提供同一均值。Triton 搜索沿用独立终测和稳定性结果。
+
 ## 工作台
 
 ```sh
@@ -146,7 +179,7 @@ arsi dashboard --port <端口号>
 
 运行 `arsi dashboard --public-read-only --port 4317` 可公开展示一个工作区。能访问此端口的人无需登录即可读取实验记录、产物、提示词和 Agent 轨迹，请选用内容可公开的工作区。服务端仅接受 GET 和 HEAD 请求，并停用本地文件变更预览。
 
-从已有 `.rsi/` 的实验工作区运行。工作台以web的形式展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表，具体如下所示。
+从已有 `.rsi/` 的实验工作区运行。工作台以web的形式展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。
 
 运行 `arsi dashboard --tracer` 可在本机端口 `8787` 启动或复用 Evaluator Tracer。在工作台侧栏点击 **Open Tracer**，再用 Tracer 的 **Open Directory** 导入包含已保存轨迹的 Evaluator 评测目录。Collector 在后台运行，导入数据保存在 `.rsi/tracer/` 下。
 

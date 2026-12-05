@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   traceAgents,
-  traceMessageLabel,
+  traceActivityLabel,
   traceRows,
 } from '../../web/features/experiments/trace-model.js';
 import type { AgentEvent } from '../../src/contracts/index.js';
@@ -15,6 +15,7 @@ function event(
 ): CallTrace['items'][number] {
   return {
     sequence,
+    round: 1,
     at,
     type: value.type,
     runId,
@@ -100,15 +101,15 @@ test('interleaved Agent events keep independent step numbers and parent-facing d
   assert.equal(rows.at(-1)?.body, 'Done.');
   assert.equal(rows.at(-1)?.id, '7');
   const partial = traceRows(events.slice(0, -1)).at(-1)!;
-  assert.deepEqual(traceMessageLabel(partial, true, true), {
+  assert.deepEqual(traceActivityLabel(partial, true, true), {
     title: 'Message preview',
     status: 'More events not loaded',
   });
-  assert.deepEqual(traceMessageLabel(partial, false, false), {
+  assert.deepEqual(traceActivityLabel(partial, false, false), {
     title: 'Streaming message',
     status: 'Streaming',
   });
-  assert.deepEqual(traceMessageLabel(partial, false, true), {
+  assert.deepEqual(traceActivityLabel(partial, false, true), {
     title: 'Message preview',
     status: 'Completion not observed',
   });
@@ -135,6 +136,40 @@ test('a completed collaboration call links to its recorded child', () => {
     label: 'Subagent 1',
     parent: 'main',
   });
+});
+
+test('a native finish closes only the messages and tools of that run and round', () => {
+  const message = {
+    type: 'message.appended',
+    messageId: 'm',
+    text: 'Partial',
+  } as const;
+  const tool = {
+    type: 'tool.started',
+    toolCallId: 't',
+    name: 'Read',
+    input: {},
+  } as const;
+  const finish = { type: 'run.finished', status: 'completed' } as const;
+  const rows = traceRows([
+    event(1, message),
+    event(2, tool),
+    event(3, finish),
+    { ...event(4, message), round: 2 },
+    { ...event(5, tool), round: 2 },
+    { ...event(6, finish, 'child'), round: 2 },
+  ]);
+  assert.deepEqual(
+    rows
+      .filter((row) => row.kind !== 'event')
+      .map((row) => traceActivityLabel(row, false, false).status),
+    [
+      'Completion not observed',
+      'Completion not observed',
+      'Streaming',
+      'Running',
+    ],
+  );
 });
 test('Agent labels use recorded identity and keep unnamed children selectable', () => {
   const agents = traceAgents([

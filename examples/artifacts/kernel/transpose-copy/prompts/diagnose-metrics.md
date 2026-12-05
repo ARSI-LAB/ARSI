@@ -20,7 +20,7 @@ inconsistent, prefer a conservative source change grounded in other reliable
 observations. Low nonzero ratios can still be useful evidence. Keep hypotheses
 distinct from observations.
 
-Return only the requested JSON object. Each evidence item must provide an exact
+Each evidence item must provide an exact
 JSON pointer into profile.kernels[*].metrics[block_id] and the numeric value at
 that location. Pointers start at `/kernels/` within the supplied profile object.
 Escape every pointer segment according to RFC 6901: `~` becomes `~0` and `/`
@@ -68,7 +68,7 @@ untested mechanism is sufficient; a measured gain is not required. If a previous
 transformation lost, propose a materially different test or explain which changed
 assumption justifies revisiting it. Uncertainty alone does not exhaust search.
 
-Return exactly one of these JSON shapes, matching outputSchema:
+Call `submit_diagnosis` once with one of the following complete arguments.
 
 - A hypothesis: `{"status":"hypothesis","category":"...","summary":"...",`
   `"reasoning":"...","rootCause":"...","recommendedFix":"...","evidence":[...]}`.

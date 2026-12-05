@@ -1,25 +1,16 @@
-import {
-  sdkProfileArtifactSkip,
-  useOperatorSdkTestEnvironment,
-} from '../fixtures/operator-sdk/environment.js';
+import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
+import { prepareFixtureProfiler } from '../fixtures/operator-sdk/setup.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import {
-  readFile,
-  writeFile,
-  rm,
-  copyFile,
-  chmod,
-  cp,
-  mkdtemp,
-} from 'node:fs/promises';
+import { readFile, writeFile, rm, cp, mkdtemp } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
 import {
   defineContract,
+  parseFileTree,
   agentContract,
   type RuntimeContext,
   type JsonObject,
@@ -36,6 +27,7 @@ import { prepareOperatorCase } from '../../src/plugins/evaluator-operatorbench/k
 import { adaptSdkResult } from '../../src/plugins/evaluator-operatorbench/result.js';
 import {
   readHistory,
+  operatorScalar,
   priorHistory,
 } from '../../src/plugins/shared/operator-attempt/service.js';
 import {
@@ -66,6 +58,7 @@ async function setup(
   ) => Promise<JsonObject>,
   noIssues = false,
   options: {
+    fileEditor?: (request: AgentInput) => Promise<AgentOutput>;
     failSummary?: boolean;
     initialValid?: boolean;
     noChange?: boolean;
@@ -76,6 +69,7 @@ async function setup(
     metrics?: boolean;
     hardwareText?: string;
     invalidMetrics?: boolean;
+    invalidFirstDiagnosis?: boolean;
     noMetricsHypothesis?: boolean;
     summaryBasis?: 'evaluation' | 'agent-report' | 'hypothesis';
     historyWindow?: number;
@@ -120,7 +114,8 @@ async function setup(
     configSchema: { type: 'object' },
     async create() {
       return {
-        async execute(request): Promise<JsonObject> {
+        async execute(request, context): Promise<AgentOutput> {
+          if (options.fileEditor) return options.fileEditor(request);
           const input = object(
             JSON.parse(
               await readFile(join(request.cwd, 'context/input.json'), 'utf8'),
@@ -138,14 +133,30 @@ async function setup(
             ),
           });
           const stage = input.stage;
-          if (stage === 'diagnose-metrics')
-            return options.noMetricsHypothesis
-              ? {
-                  status: 'no-new-hypothesis',
-                  reason: 'No distinct testable transformation remains',
-                }
-              : options.invalidMetrics
-                ? { invalid: true }
+          if (stage === 'generate' || stage === 'repair') {
+            assert.equal(request.tools, undefined);
+            assert.deepEqual(request.capture, ['candidate']);
+          } else {
+            assert.deepEqual(
+              request.tools?.map(({ name }) => name),
+              [stage === 'summarize' ? 'register_insight' : 'submit_diagnosis'],
+            );
+            assert.equal(request.capture, undefined);
+          }
+          if (stage === 'diagnose-metrics') {
+            if (options.invalidMetrics) {
+              await assert.rejects(
+                context.callAgentTool('submit_diagnosis', { invalid: true }),
+              );
+              return { text: 'No diagnosis submitted.' };
+            }
+            await context.callAgentTool(
+              'submit_diagnosis',
+              options.noMetricsHypothesis
+                ? {
+                    status: 'no-new-hypothesis',
+                    reason: 'No distinct testable transformation remains',
+                  }
                 : {
                     status: 'hypothesis',
                     category: 'vector',
@@ -154,55 +165,76 @@ async function setup(
                     rootCause: 'Scalar overhead is a hypothesis',
                     recommendedFix: 'Hoist invariant scalar work',
                     evidence: [object(input.evidenceGuide).example],
-                  };
-          if (stage === 'diagnose')
-            return {
+                  },
+            );
+            return { text: 'Analyzed the measured profile.' };
+          }
+          if (stage === 'diagnose') {
+            const invalid =
+              options.invalidFirstDiagnosis &&
+              !object(input.baseline).previousAnalysisRef;
+            const submitted = context.callAgentTool('submit_diagnosis', {
               issues: noIssues
                 ? []
                 : [
                     {
                       issue_type: 'loop_invariant_hoisting',
                       issue_summary: 'Invariant expression inside loop',
-                      problematic_code: ['        y = x + 1'],
+                      problematic_code: [
+                        invalid ? 'absent source snippet' : '        y = x + 1',
+                      ],
                       evidence: ['x does not change in the visible loop'],
                     },
                   ],
-            };
+            });
+            if (invalid)
+              await assert.rejects(submitted, /snippet does not occur/);
+            else await submitted;
+            return { text: 'Reviewed the source.' };
+          }
           if (stage === 'summarize' && options.invalidSummary)
-            return { invalid: true };
+            return { text: '' };
           if (stage === 'summarize' && options.failSummary)
             throw new Error('Fixture summary model failed');
-          if (stage === 'summarize')
+          if (stage === 'summarize') {
+            const basis = options.summaryBasis ?? 'hypothesis';
+            const lesson = context.callAgentTool('register_insight', {
+              category: 'lesson',
+              text: 'Use one hypothesis',
+              basis,
+            });
+            if (
+              basis === 'evaluation' &&
+              Array.isArray(input.measurementRefs) &&
+              !input.measurementRefs.length
+            )
+              await assert.rejects(lesson, /evaluation.*measurement/i);
+            else await lesson;
+            await context.callAgentTool('register_insight', {
+              category: 'avoid',
+              text: 'Previously reported change',
+              basis: 'agent-report',
+            });
+            await context.callAgentTool('register_insight', {
+              category: 'try',
+              text: 'Try another source-backed change',
+              basis: 'hypothesis',
+            });
             return {
-              explanation: 'Observed attempt facts; cause remains a hypothesis',
-              lessons: [
-                {
-                  text: 'Use one hypothesis',
-                  basis: options.summaryBasis ?? 'hypothesis',
-                },
-              ],
-              avoidPatterns: [
-                { text: 'Previously reported change', basis: 'agent-report' },
-              ],
-              tryPatterns: [
-                {
-                  text: 'Try another source-backed change',
-                  basis: 'hypothesis',
-                },
-              ],
+              text: 'Observed attempt facts; cause remains a hypothesis',
             };
+          }
           if (stage === options.editRejection?.stage) {
             await Promise.resolve();
             throw options.editRejection.error;
           }
           if (stage === options.invalidEdits) {
             await Promise.resolve();
-            return {
-              edits: [
-                { path: 'input.py', content: 'unauthorized replacement' },
-              ],
-              reason: 'Invalid response',
-            };
+            await writeFile(
+              join(request.cwd, 'candidate/input.py'),
+              'unauthorized replacement',
+            );
+            return { text: 'Attempted an unauthorized source change' };
           }
           const marker =
             options.metrics && options.initialValid
@@ -212,23 +244,19 @@ async function setup(
                 : generation++ === 0 && !options.initialValid
                   ? 'fixture:incorrect'
                   : 'fixture:latency=8';
-          return {
-            edits: options.noChange
-              ? []
-              : [
-                  {
-                    path: options.bundle
-                      ? 'tiling.py'
-                      : string(input.sourcePath),
-                    content:
-                      options.outputSource ??
-                      (options.bundle
-                        ? 'BLOCK = 64\n'
-                        : operatorFixtureSource(marker)),
-                  },
-                ],
-            reason: options.outputReason ?? `Changed ${marker}`,
-          };
+          if (!options.noChange)
+            await writeFile(
+              join(
+                request.cwd,
+                'candidate',
+                options.bundle ? 'tiling.py' : string(input.sourcePath),
+              ),
+              options.outputSource ??
+                (options.bundle
+                  ? 'BLOCK = 64\n'
+                  : operatorFixtureSource(marker)),
+            );
+          return { text: options.outputReason ?? `Changed ${marker}` };
         },
         async dispose() {},
       };
@@ -265,7 +293,11 @@ async function setup(
         driver: { contract: 'contract.operator-driver' },
         evaluator: { contract: 'contract.operatorbench' },
         selector: { contract: 'contract.selector-metrics' },
-        proposer: { contract: 'contract.proposer-operator' },
+        proposer: {
+          contract: options.fileEditor
+            ? 'contract.proposer'
+            : 'contract.proposer-operator',
+        },
         summarizer: { contract: 'contract.summarizer-operator' },
         agent: { contract: 'contract.agent' },
       },
@@ -315,22 +347,24 @@ async function setup(
       },
     },
   };
+  if (options.fileEditor) {
+    const prompt = join(fixture.root, 'file-editor.md');
+    await writeFile(prompt, 'Edit the authorized kernel source directly.');
+    bindings.proposer = {
+      plugin: 'proposer.agent',
+      config: { agentRef: 'agent', prompt },
+    };
+  }
   if (options.historyWindow !== undefined)
     object(object(bindings.proposer).config).historyWindow =
       options.historyWindow;
   if (options.metrics) {
-    const msprof = join(fixture.root, 'msprof.mjs');
-    await copyFile(
-      new URL('../fixtures/operator-sdk/msprof.mjs', import.meta.url),
-      msprof,
-    );
-    await chmod(msprof, 0o755);
     const evaluator = object(object(bindings.evaluator).config);
     object(object(evaluator.benchmark).config).profiling = {
       enabled: false,
       cacheEnabled: false,
       warmup: 25,
-      msprofBin: msprof,
+      msprofBin: await prepareFixtureProfiler(fixture.root),
       maxAttempts: 1,
       attemptTimeoutSeconds: 10,
     };
@@ -371,6 +405,85 @@ async function baseline(context: RuntimeContext) {
   );
   return { entry, baselineRef: string(evaluated.measurementRef) };
 }
+
+test('a generic proposer batch edit reaches the kernel evaluator while the parent retains its original value', async (t) => {
+  const source = (value: number) =>
+    `FIXTURE_LATENCY_MS = ${value}\ndef kernel_function(x):\n    return x\n`;
+  const fixture = await setup(
+    async (context) => {
+      const { entry, baselineRef } = await baseline(context);
+      const proposal = object(
+        await context.invoke('proposer', {
+          parent: entry,
+          goal: 'Change the kernel fixture value.',
+          evidenceRefs: [baselineRef],
+          editConstraints: { allowedPaths: ['kernel.py'] },
+          maxCandidates: 2,
+        }),
+      );
+      assert.equal(proposal.status, 'batch');
+      assert.ok(Array.isArray(proposal.candidates));
+      assert.equal(proposal.candidates.length, 1);
+      const child = await context.readCandidate(
+        string(object(proposal.candidates[0]).candidateRef),
+      );
+      assert.equal(child.parentRef, entry);
+      const parent = await context.readCandidate(entry);
+      assert.notEqual(child.artifactRef, parent.artifactRef);
+      for (const [candidate, value] of [
+        [child, 7],
+        [parent, 13],
+      ] as const) {
+        const files = parseFileTree(
+          await context.artifacts.readJson(candidate.artifactRef),
+        ).files;
+        const kernel = files.find((file) => file.path === 'kernel.py');
+        assert.ok(kernel);
+        assert.equal(
+          Buffer.from(kernel.base64, 'base64').toString('utf8'),
+          source(value),
+        );
+        const evaluation = object(
+          await context.invoke('evaluator', {
+            action: 'evaluate',
+            candidateRef: candidate.ref,
+            caseIds: ['fixed'],
+          }),
+        );
+        const measurement = await context.readMeasurement(
+          string(evaluation.measurementRef),
+        );
+        assert.equal(measurement.candidateRef, candidate.ref);
+        assert.equal(operatorScalar(measurement, 'latencyMeanMs'), value);
+      }
+      assert.equal(
+        operatorScalar(
+          await context.readMeasurement(baselineRef),
+          'latencyMeanMs',
+        ),
+        13,
+      );
+      return proposal;
+    },
+    false,
+    {
+      sourcePath: 'kernel.py',
+      async fileEditor(request) {
+        assert.deepEqual(request.capture, ['candidates/01', 'candidates/02']);
+        const kernel = join(request.cwd, 'candidates/01/kernel.py');
+        assert.equal(await readFile(kernel, 'utf8'), source(13));
+        await writeFile(kernel, source(7));
+        return { text: 'Changed the first candidate.' };
+      },
+    },
+  );
+  t.after(() => fixture.dispose());
+  await writeFile(join(fixture.root, 'example/baseline/kernel.py'), source(13));
+  const result = await fixture.runtime.manager.run(fixture.recipePath, {
+    id: 'kernel-value-delivery',
+  });
+  assert.equal(result.status, 'succeeded');
+});
 
 test('operator reads the declared bundle and edits a helper while the entry stays read-only', async (t) => {
   const fixture = await setup(
@@ -487,42 +600,38 @@ test('helper-only candidates retain comparison conditions and profile the matchi
           /source inventory identity mismatch/,
         );
       });
-      await t.test(
-        'profiles the evaluated source bundle',
-        { skip: sdkProfileArtifactSkip },
-        async () => {
-          const profiled = object(
-            await context.invoke('evaluator', {
-              action: 'profile',
-              candidateRef,
-              caseIds: ['fixed'],
-              assessmentMeasurementRef: after.ref,
-            }),
-          );
-          assert.equal(profiled.collectionStatus, 'completed');
-          const measurement = await context.readMeasurement(
-            string(profiled.measurementRef),
-          );
-          const details = object(
-            await context.artifacts.readJson(
-              string(object(measurement.profile).artifactRef),
-            ),
-          );
-          assert.equal(details.sourceBundleDigest, changed.sourceBundleDigest);
-          const members = object(
-            object(object(details.profile).metadata).sources,
-          ).candidateFiles;
-          assert.ok(Array.isArray(members));
-          assert.deepEqual(
-            members.map((value) => object(value).path),
-            ['input.py', 'settings.json', 'tiling.py'],
-          );
-          assert.equal(
-            object(members[2]).sha256,
-            createHash('sha256').update('BLOCK = 64\n').digest('hex'),
-          );
-        },
-      );
+      await t.test('profiles the evaluated source bundle', async () => {
+        const profiled = object(
+          await context.invoke('evaluator', {
+            action: 'profile',
+            candidateRef,
+            caseIds: ['fixed'],
+            assessmentMeasurementRef: after.ref,
+          }),
+        );
+        assert.equal(profiled.collectionStatus, 'completed');
+        const measurement = await context.readMeasurement(
+          string(profiled.measurementRef),
+        );
+        const details = object(
+          await context.artifacts.readJson(
+            string(object(measurement.profile).artifactRef),
+          ),
+        );
+        assert.equal(details.sourceBundleDigest, changed.sourceBundleDigest);
+        const members = object(
+          object(object(details.profile).metadata).sources,
+        ).candidateFiles;
+        assert.ok(Array.isArray(members));
+        assert.deepEqual(
+          members.map((value) => object(value).path),
+          ['input.py', 'settings.json', 'tiling.py'],
+        );
+        assert.equal(
+          object(members[2]).sha256,
+          createHash('sha256').update('BLOCK = 64\n').digest('hex'),
+        );
+      });
       return proposal;
     },
     false,
@@ -599,6 +708,14 @@ test('standalone summaries preserve the complete rationale after proposal resour
       })
     ).status,
     'succeeded',
+  );
+  const calls = await fixture.runtime.manager.facts.list('calls');
+  assert.deepEqual(
+    calls
+      .filter((call) => call.bindingId === '_application')
+      .map((call) => object(call.input).action)
+      .filter((action) => action === 'validate-edit' || action === 'commit'),
+    [],
   );
 });
 
@@ -711,6 +828,150 @@ test('operator generation receives configured prompts and rejects analysis after
   });
   assert.equal(result.status, 'succeeded');
 });
+
+for (const scenario of [
+  { name: 'revised prompt', revise: true, incomplete: false, legacy: false },
+  {
+    name: 'incomplete diagnosis',
+    revise: false,
+    incomplete: true,
+    legacy: false,
+  },
+  {
+    name: 'legacy incomplete diagnosis with revised prompt',
+    revise: true,
+    incomplete: true,
+    legacy: true,
+  },
+])
+  test(`static search refreshes diagnosis after ${scenario.name} and retains prior evidence`, async (t) => {
+    const promptsDirectory = await mkdtemp(
+      join(tmpdir(), 'operator-revision-'),
+    );
+    t.after(() => rm(promptsDirectory, { recursive: true, force: true }));
+    await cp(
+      new URL('../../src/policies/operator-search/prompts/', import.meta.url),
+      promptsDirectory,
+      { recursive: true },
+    );
+    const fixture = await setup(
+      async (context, requests) => {
+        const { entry, baselineRef } = await baseline(context);
+        const input = {
+          action: 'propose',
+          phase: 'static',
+          entryCandidateRef: entry,
+          baselineMeasurementRef: baselineRef,
+          goal: 'Optimize',
+          attempt: 1,
+          analysisRef: null,
+          historyRef: null,
+        } as const;
+        const first = object(await context.invoke('proposer', input));
+        assert.equal(
+          first.status,
+          scenario.incomplete ? 'failed' : 'no-change',
+        );
+        if (scenario.legacy) {
+          const draft = object(
+            await context.artifacts.readJson(string(first.analysisRef)),
+          );
+          assert.equal(draft.diagnosisComplete, false);
+          delete draft.nonPromptResourcesDigest;
+          first.analysisRef = await context.artifacts.putJson(draft);
+        }
+        const summarize = (
+          proposal: JsonObject,
+          attempt: number,
+          historyRef: string | null,
+        ) =>
+          context.invoke('summarizer', {
+            action: 'summarize',
+            phase: 'static',
+            actions: [proposal],
+            entryCandidateRef: entry,
+            analysisRef: proposal.analysisRef,
+            historyRef,
+            attempt,
+            candidateRefs: [entry],
+            measurementRefs: [],
+            decisionRef: null,
+            outcome:
+              proposal.status === 'failed' ? 'proposal-failed' : 'no-change',
+          });
+        const history = object(await summarize(first, 1, null));
+        const marker = 'Revised diagnosis instructions';
+        if (scenario.revise)
+          await writeFile(join(promptsDirectory, 'diagnose.md'), marker);
+        const configured = await Recipe.load(
+          fixture.recipePath,
+          fixture.runtime.registry,
+        );
+        const proposer = await createOperatorProposer(
+          parseConfig<OperatorProposerConfig>(
+            configSchema,
+            configured.bindings.proposer!.config,
+          ),
+          context,
+        );
+        try {
+          const next = object(
+            await proposer.execute(
+              {
+                ...input,
+                attempt: 2,
+                analysisRef: string(first.analysisRef),
+                historyRef: string(history.historyRef),
+              },
+              context,
+            ),
+          );
+          assert.equal(next.status, 'no-change');
+          assert.notEqual(next.analysisRef, first.analysisRef);
+          const diagnoses = requests.filter(
+            (request) => request.input.stage === 'diagnose',
+          );
+          assert.ok(diagnoses.length >= 2);
+          assert.equal(
+            diagnoses.filter(
+              ({ input }) =>
+                object(input.baseline).previousAnalysisRef ===
+                first.analysisRef,
+            ).length,
+            1,
+          );
+          if (scenario.revise)
+            assert.ok(diagnoses.at(-1)!.instructions.startsWith(marker));
+          const final = object(
+            await summarize(next, 2, string(history.historyRef)),
+          );
+          const loaded = await readHistory(string(final.historyRef), context);
+          assert.deepEqual(
+            loaded.summaries.map((s) => s.analysisRef),
+            [first.analysisRef, next.analysisRef],
+          );
+          return final;
+        } finally {
+          await proposer.dispose();
+        }
+      },
+      false,
+      {
+        noChange: true,
+        promptsDirectory,
+        invalidFirstDiagnosis: scenario.incomplete,
+      },
+    );
+    t.after(() => fixture.dispose());
+    assert.equal(
+      (
+        await fixture.runtime.manager.run(fixture.recipePath, {
+          id: 'revised-static-prompts',
+        })
+      ).status,
+      'succeeded',
+    );
+  });
 
 test('operator Proposer repairs a failed multi-file candidate and delivers the measured summary to a fresh entry proposal', async (t) => {
   const fixture = await setup(
@@ -960,7 +1221,6 @@ test('operator summary model failure preserves completed effects and retries the
 });
 
 test('metric Proposer executes two rounds with measured diagnostics, current best parents and delivered hardware/history', async (t) => {
-  if (sdkProfileArtifactSkip) return t.skip(sdkProfileArtifactSkip);
   const hardwareText =
     '# User hardware\r\nOnly these provided facts are allowed.  \r\n';
   const fixture = await setup(
@@ -1094,7 +1354,6 @@ test('metric Proposer executes two rounds with measured diagnostics, current bes
 });
 
 test('metric repairs use the failed candidate and deliver the complete user hardware document', async (t) => {
-  if (sdkProfileArtifactSkip) return t.skip(sdkProfileArtifactSkip);
   const hardwareText = '# Hardware\nUser-provided capacity context.\n';
   const fixture = await setup(
     async (context, requests) => {
@@ -1218,6 +1477,33 @@ test('metric repairs use the failed candidate and deliver the complete user hard
       assert.ok(next && Array.isArray(next.input.history));
       const record = object(next.input.history[0]);
       assert.equal(object(record.facts).selectedCandidateRef, entry);
+      const incumbent = await context.readMeasurement(baselineRef);
+      assert.deepEqual(record.experience, {
+        condition: {
+          comparisonKey: incumbent.comparisonKey,
+          parentCandidateRef: entry,
+          incumbentMeasurementRef: baselineRef,
+          diagnosticMeasurementRef: diagnostic.measurementRef,
+        },
+        action: {
+          basis: 'agent-report',
+          description: `propose: created; ${proposed.rationale}\nrepair: created; ${repaired.rationale}`,
+          candidateRefs: [proposed.candidateRef, repaired.candidateRef],
+        },
+        result: {
+          outcome: 'verified-no-gain',
+          wasTransformCorrect: true,
+          accepted: false,
+          baselineMs: 10,
+          candidateMs: 12,
+          improvement: -0.2,
+          selectedCandidateRef: entry,
+        },
+        evidence: {
+          measurementRefs: [failed.measurementRef, assessed.measurementRef],
+          decisionRef: selection.decisionRef,
+        },
+      });
       assert.equal(
         record.candidateDiagnosticMeasurementRef,
         rejectedProfile.measurementRef,
@@ -1225,6 +1511,47 @@ test('metric repairs use the failed candidate and deliver the complete user hard
       const feedback = object(record.candidateProfileFeedback);
       assert.equal(feedback.status, 'completed');
       assert.match(JSON.stringify(feedback), /aiv_vec_ratio/);
+      const savedHistory = object(
+        await context.artifacts.readJson(string(summary.historyRef)),
+      );
+      const stored = object(
+        await context.artifacts.readJson(string(summary.summaryRef)),
+      );
+      const { experience, ...legacySummary } = stored;
+      const historyWith = async (replacement: JsonObject) =>
+        context.artifacts.putJson({
+          ...savedHistory,
+          summaryRefs: [await context.artifacts.putJson(replacement)],
+        });
+      const alteredResult = { ...object(stored.facts), accepted: true };
+      const alteredExperience = {
+        ...object(experience),
+        result: alteredResult,
+      };
+      const tampered = await historyWith({
+        ...stored,
+        experience: alteredExperience,
+      });
+      await assert.rejects(
+        priorHistory(tampered, 2, entry, context),
+        /experience differs from verified facts/,
+      );
+      const tamperedFacts = await historyWith({
+        ...stored,
+        experience: alteredExperience,
+        facts: alteredResult,
+      });
+      await assert.rejects(
+        priorHistory(tamperedFacts, 2, entry, context),
+        /history facts mismatch/,
+      );
+      const legacy = await priorHistory(
+        await historyWith(legacySummary),
+        2,
+        entry,
+        context,
+      );
+      assert.deepEqual(legacy.summaries, [legacySummary]);
       return summary;
     },
     false,
@@ -1242,7 +1569,6 @@ test('metric repairs use the failed candidate and deliver the complete user hard
 });
 
 test('invalid metric analysis rereads fact history through twelve rounds beyond former ceilings', async (t) => {
-  if (sdkProfileArtifactSkip) return t.skip(sdkProfileArtifactSkip);
   const fixture = await setup(
     async (context, requests) => {
       const { entry, baselineRef } = await baseline(context);
@@ -1379,17 +1705,29 @@ test('operator source bytes follow the explicit Application Target rather than a
         outputSource,
       );
     } else {
-      await assert.rejects(
-        fixture.runtime.manager.run(fixture.recipePath, {
-          id: 'large-source-rejected',
-        }),
-        /content|size|bytes/i,
+      const result = await fixture.runtime.manager.run(fixture.recipePath, {
+        id: 'large-source-rejected',
+      });
+      assert.equal(result.status, 'succeeded');
+      const output = object(result.output);
+      assert.equal(output.status, 'failed');
+      assert.equal(output.reasonCode, 'invalid-model-output');
+      assert.equal(output.diffRef, null);
+      const error = object(
+        await fixture.runtime.manager.artifacts.readJson(
+          string(output.errorRef),
+        ),
+      );
+      assert.match(string(error.message), /content size outside bounds/);
+      assert.equal(
+        (await fixture.runtime.manager.facts.list('candidates')).length,
+        1,
       );
     }
   }
 });
 
-test('invalid static summary output preserves a fact-only summary with an explicit unavailable status', async (t) => {
+test('a missing static summary explanation fails after supplemental rounds', async (t) => {
   const fixture = await setup(
     async (context) => {
       const { entry, baselineRef } = await baseline(context);
@@ -1405,8 +1743,8 @@ test('invalid static summary output preserves a fact-only summary with an explic
           historyRef: null,
         }),
       );
-      const summary = object(
-        await context.invoke('summarizer', {
+      await assert.rejects(
+        context.invoke('summarizer', {
           action: 'summarize',
           actions: [proposal],
           phase: 'static',
@@ -1419,14 +1757,9 @@ test('invalid static summary output preserves a fact-only summary with an explic
           decisionRef: null,
           outcome: 'no-change',
         }),
+        /summary|final reply/i,
       );
-      const record = object(
-        await context.artifacts.readJson(string(summary.summaryRef)),
-      );
-      assert.equal(record.summaryStatus, 'unavailable');
-      assert.equal(object(record.facts).accepted, false);
-      assert.deepEqual(record.lessons, []);
-      return summary;
+      return {};
     },
     false,
     { noChange: true, invalidSummary: true },
@@ -1440,6 +1773,15 @@ test('invalid static summary output preserves a fact-only summary with an explic
     ).status,
     'succeeded',
   );
+  assert.equal(
+    fixture.requests.filter(({ input }) => input.stage === 'summarize').length,
+    4,
+  );
+  const summaryCall = (await fixture.runtime.manager.facts.list('calls')).find(
+    (call) => call.bindingId === 'summarizer',
+  );
+  assert.equal(summaryCall?.status, 'failed');
+  assert.equal(summaryCall?.output, undefined);
 });
 
 for (const abortAt of ['summary', 'history'] as const)
@@ -1550,7 +1892,7 @@ test('asynchronous invalid generation retains error evidence and history for the
       assert.equal(error.attempt, 1);
       assert.match(
         string(error.message),
-        /edits\/0\/path must be equal to one of the allowed values/,
+        /change is not authorized: create input\.py/,
       );
       const summary = object(
         await context.invoke('summarizer', {
@@ -1591,9 +1933,9 @@ test('asynchronous invalid generation retains error evidence and history for the
         requests.map((request) => object(request.input).stage),
         [
           'diagnose',
-          ...Array<string>(4).fill('generate'),
+          ...Array(4).fill('generate'),
           'summarize',
-          ...Array<string>(4).fill('generate'),
+          ...Array(4).fill('generate'),
         ],
       );
       assert.match(
@@ -1618,7 +1960,7 @@ test('asynchronous invalid generation retains error evidence and history for the
 
 test('asynchronous invalid repair retains the failed source and repair error without losing the measured history', async (t) => {
   const fixture = await setup(
-    async (context) => {
+    async (context, requests) => {
       const { entry, baselineRef } = await baseline(context);
       const first = object(
         await context.invoke('proposer', {
@@ -1651,6 +1993,10 @@ test('asynchronous invalid repair retains the failed source and repair error wit
           repairIndex: 1,
           goal: 'Repair',
         }),
+      );
+      assert.equal(
+        requests.filter(({ input }) => input.stage === 'repair').length,
+        4,
       );
       assert.equal(repair.status, 'failed');
       assert.equal(repair.reasonCode, 'invalid-model-output');
@@ -1741,7 +2087,6 @@ for (const repair of [false, true]) {
       ? 'metric repair rejects an absent hypothesis'
       : 'metric diagnosis can finish without retrieval, generation or candidate commit',
     async (t) => {
-      if (sdkProfileArtifactSkip) return t.skip(sdkProfileArtifactSkip);
       const fixture = await setup(
         async (context, requests) => {
           const { entry, baselineRef } = await baseline(context);
@@ -1808,6 +2153,11 @@ for (const repair of [false, true]) {
           );
           assert.equal(object(stored.facts).candidateMs, null);
           assert.equal(object(stored.facts).accepted, false);
+          assert.deepEqual(object(stored.experience).result, stored.facts);
+          assert.deepEqual(object(stored.experience).evidence, {
+            measurementRefs: [],
+            decisionRef: null,
+          });
           const history = await priorHistory(
             string(summary.historyRef),
             2,
@@ -1883,16 +2233,16 @@ for (const basis of ['evaluation', 'agent-report', 'hypothesis'] as const) {
         const stored = object(
           await context.artifacts.readJson(string(summary.summaryRef)),
         );
+        assert.equal(stored.summaryStatus, 'available');
         assert.equal(
-          stored.summaryStatus,
-          basis === 'evaluation' ? 'unavailable' : 'available',
+          stored.explanation,
+          'Observed attempt facts; cause remains a hypothesis',
         );
         if (basis !== 'evaluation')
           assert.deepEqual(stored.lessons, [
             { text: 'Use one hypothesis', basis },
           ]);
-        else
-          assert.match(string(stored.explanation), /evaluation.*measurement/i);
+        else assert.deepEqual(stored.lessons, []);
         return summary;
       },
       true,

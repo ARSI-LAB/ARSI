@@ -116,6 +116,8 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 ## 执行结果与持久化
 
+`memory.agent` 编辑 `candidate/` 中的活动 Memory 副本。Runtime 校验改动后激活新版本。
+
 | 状态 | 含义 |
 | --- | --- |
 | `activated` | 校验通过的 UTF-8 文件修改已保存为新的不可变版本，并对后续调用生效。 |

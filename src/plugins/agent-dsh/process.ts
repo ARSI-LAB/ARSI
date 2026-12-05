@@ -5,7 +5,7 @@ export async function runDshProcess(
   options: string[],
   patch: string,
   prompt: string,
-  onLine: (line: string) => void,
+  onLine: (line: string) => void | Promise<void>,
   launch: AgentProcessLauncher,
   observation: Parameters<typeof runNativeJsonProcess>[5],
 ): Promise<void> {

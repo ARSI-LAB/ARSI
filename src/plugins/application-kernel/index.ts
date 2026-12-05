@@ -8,6 +8,7 @@ import { configSchema, type KernelApplicationConfig } from './schema.js';
 import { createApplicationKernel } from './service.js';
 
 export { createApplicationKernel } from './service.js';
+export type { KernelFormat } from '../shared/kernel-execution.js';
 export type { KernelApplicationConfig } from './schema.js';
 
 export const kernelApplicationDefinition: OperationDefinition<

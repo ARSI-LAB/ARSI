@@ -50,6 +50,45 @@ function invoke(id: string, input: JsonValue = {}): JsonObject {
   return { id, type: 'invoke', use: 'worker', with: input };
 }
 
+test('step outcome metadata has its own data ports', () => {
+  const model = project([
+    invoke('select'),
+    {
+      id: 'map',
+      type: 'foreach',
+      foreach: [],
+      as: 'row',
+      key: '${{ row }}',
+      steps: [],
+    },
+    invoke('report', {
+      mapped: '${{ steps.map.status }}',
+      reason:
+        "${{ if(steps.select.status == 'unavailable', steps.select.reason, null) }}",
+    }),
+  ]);
+  assert.equal(model.availability.overall, 'complete');
+  for (const [id, names] of [
+    ['select', ['status', 'reason']],
+    ['map', ['status']],
+  ] as const) {
+    const step = model.steps.find(({ localId }) => localId === id)!;
+    const source = model.data.nodes.find(({ id }) => id === step.id)!;
+    for (const name of names) {
+      const port = source.ports.find(
+        ({ path }) => path.length === 1 && path[0] === name,
+      );
+      assert.ok(port);
+      assert.ok(
+        model.data.edges.some(
+          ({ source: edge }) =>
+            edge.nodeId === source.id && edge.portId === port.id,
+        ),
+      );
+    }
+  }
+});
+
 test('all six step kinds retain scoped identities, empty branches and saved binding details', () => {
   const model = project(
     [

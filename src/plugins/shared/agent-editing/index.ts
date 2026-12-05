@@ -315,10 +315,3 @@ export async function editResource(
     reason: reason || 'Updated resource files.',
   };
 }
-export function operationSchema(
-  properties: JsonObject,
-  required: string[],
-): JsonObject {
-  return { type: 'object', properties, required, additionalProperties: false };
-}
-export const refSchema: JsonObject = { type: 'string', minLength: 1 };

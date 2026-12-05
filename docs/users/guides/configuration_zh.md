@@ -174,6 +174,8 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 
 Claude Code 使用原生 Hooks 和 MCP 配置。RSI 通过需要认证的本机 MCP 服务提供任务声明的业务工具。
 
+Codex 通过动态工具接收 `submit_diagnosis` 等业务操作。如果工具在最外层使用 `oneOf` 或 `anyOf` 声明多种参数格式，Codex 会把所选格式的参数放在唯一的 `result` 字段中提交。RSI 取出字段内容，按工具的原始 Schema 校验，包括分支互斥和数组元素唯一性。插件作者声明 `result` 内部参数的 Schema 即可。
+
 RSI 使用 `approval_policy = "never"` 启动 Codex。沙箱拒绝命令时，Codex 会将失败结果返回给 Agent，无需交互式审批。
 
 在 Windows 上，如果 Codex 的生效配置显式将 `windows.sandbox` 设置为 `"elevated"` 或 `"unelevated"`，RSI 会使用 `workspace-write` 模式并开启网络。未显式配置原生沙箱的 Windows，以及 Linux，使用 `danger-full-access`。命令可以访问运行 RSI 的账户可用的文件和资源。其他平台使用只读工作区权限。

@@ -174,6 +174,8 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 
 Claude Code uses its native Hooks and MCP settings. RSI exposes the task’s declared business tools through an authenticated local MCP server.
 
+Codex receives business actions such as `submit_diagnosis` as dynamic tools. If a tool declares top-level `oneOf` or `anyOf` alternatives, Codex submits the chosen arguments in a single `result` field. RSI unwraps that field and validates the original tool schema, including exclusive alternatives and unique array items. Plugin authors declare the schema for the arguments inside `result`.
+
 RSI launches Codex with `approval_policy = "never"`. Sandbox failures are returned to the agent without an approval prompt.
 
 On Windows, if the effective Codex configuration explicitly sets `windows.sandbox` to `"elevated"` or `"unelevated"`, RSI starts the session in `workspace-write` mode with network access. Windows without an explicit sandbox and Linux use `danger-full-access`, so commands can access files and resources available to the account running RSI. Other platforms use a read-only project profile.

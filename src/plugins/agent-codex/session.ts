@@ -23,6 +23,7 @@ import type {
 import { object, string } from '../../shared/json.js';
 import { isUnknownOutcome } from '../../shared/errors.js';
 import { runCodexProcess } from './process.js';
+import { codexToolSchema } from './tool-schema.js';
 
 function nativeError(value: unknown): string {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
@@ -103,6 +104,12 @@ async function runSessionAttempt(
   let response = '';
   let result: AgentOutput | undefined;
   const resumable = shouldRetainAgentSession(request, options.context);
+  const wrappedTools = new Set<string>();
+  const dynamicTools = request.tools?.map((tool) => {
+    const { schema, wrapped } = codexToolSchema(tool.inputSchema);
+    if (wrapped) wrappedTools.add(tool.name);
+    return { type: 'function', ...tool, inputSchema: schema };
+  });
   const platform = process.platform;
   const launchConfig = [
     'approval_policy="never"',
@@ -123,14 +130,7 @@ async function runSessionAttempt(
           ? { threadId: request.sessionId }
           : {
               ephemeral: !hasRoles && !resumable,
-              ...(request.tools?.length
-                ? {
-                    dynamicTools: request.tools.map((tool) => ({
-                      type: 'function',
-                      ...tool,
-                    })),
-                  }
-                : {}),
+              ...(dynamicTools?.length ? { dynamicTools } : {}),
             }),
         ...policy,
       },
@@ -275,10 +275,19 @@ async function runSessionAttempt(
         try {
           if (params.threadId !== threadId || params.namespace != null)
             throw new Error('Task tool call belongs to a different scope');
-          const value = await options.context.callAgentTool(
-            string(params.tool),
-            object(params.arguments),
-          );
+          const name = string(params.tool);
+          let input = object(params.arguments);
+          if (wrappedTools.has(name)) {
+            if (
+              Object.keys(input).length !== 1 ||
+              !Object.hasOwn(input, 'result')
+            )
+              throw new Error(
+                'Codex tool arguments must contain only the result field',
+              );
+            input = object(input.result, 'Codex tool result');
+          }
+          const value = await options.context.callAgentTool(name, input);
           text = typeof value === 'string' ? value : JSON.stringify(value);
           success = true;
         } catch (error) {

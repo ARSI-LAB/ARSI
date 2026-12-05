@@ -34,7 +34,7 @@ Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理
 该算子默认使用 ngo-agent 的 Triton-Ascend 优化指导。Policy 通过 `bindings.proposer.config.promptsDirectory` 提供五份提案提示词，
 通过 `bindings.summarizer.config.promptFile` 提供独立的总结提示词。
 本 Recipe 选择本地 [prompts 目录](./prompts)和[总结提示词](./prompts/summarize.md)。
-相对路径以 Recipe 所在目录为基准解析。Policy 的 [Reflection 默认配置](../../../../src/policies/operator-search/reflection.yaml)将修订范围限定为提案器提示词和总结器提示词。提案器和评估器共用同一份基准任务目录。Memory 和 Reflection 复用 Recipe 的 `agent` 绑定，在每轮静态搜索和已启用的指标优化轮次结束时运行。两者都通过 `training` 证据视图读取脱敏执行证据以及实测性能和正确性指标。
+相对路径以 Recipe 所在目录为基准解析。提案器和评估器共用同一份基准任务目录。Memory 和 Reflection 复用 Recipe 的 `agent` 绑定和 `training` 证据视图。Memory 在每轮静态搜索和性能优化结束时运行。从性能优化第 2 轮起，每次进入新一轮时，Reflection 都会在提案前复盘累计证据。它可以修订提案器和总结器的提示词，以及提案器的 `historyWindow` 和 `embedding.similarityThreshold`，供本轮使用。参见 [Reflection 默认配置](../../../../src/policies/operator-search/reflection.yaml)。
 
 自定义提案提示词目录必须包含 `diagnose.md`、`diagnose-metrics.md`、
 `generate.md`、`generate-metrics.md` 和 `repair.md`。复制或部署本例时，

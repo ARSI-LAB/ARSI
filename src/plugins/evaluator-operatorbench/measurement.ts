@@ -18,6 +18,7 @@ import {
   sdkProvenanceSchema,
   sdkDetailsSchema,
 } from './measurement-schema.js';
+import { projectMetricProfile } from '../shared/operator-attempt/metric-evidence.js';
 import type { SdkOperatorResult } from './result.js';
 
 export async function recordSdkMeasurement(
@@ -136,6 +137,28 @@ export async function recordSdkMeasurement(
     schemaVersion: 'rsi.measurement-evidence/v1',
     entries,
   });
+  const diagnostics = result.diagnostics.map((d) => ({
+    kind: 'operator',
+    code: d.code,
+    message: d.message,
+    source: {
+      artifactRef: rawRef,
+      pointer: d.sourcePointer ?? '/snapshot/records/0',
+    },
+    truncated: d.truncated ?? false,
+  }));
+  // Normalized training feedback carries public profile observations without exposing native SDK internals.
+  if (completed && result.profile !== null)
+    diagnostics.unshift({
+      kind: 'operator',
+      code: 'OPERATOR_PROFILE',
+      message: JSON.stringify({
+        ...projectMetricProfile(result.profile),
+        error: result.profile.error ?? null,
+      }),
+      source: { artifactRef: rawRef, pointer: pointer + '/profiling' },
+      truncated: false,
+    });
   const feedback = object({
     schemaVersion: 'rsi.evaluation-feedback/v1',
     itemId: caseId,
@@ -160,17 +183,8 @@ export async function recordSdkMeasurement(
       },
     })),
     checksComplete: completed && result.valid === true,
-    diagnostics: result.diagnostics.slice(0, 32).map((d) => ({
-      kind: 'operator',
-      code: d.code,
-      message: d.message,
-      source: {
-        artifactRef: rawRef,
-        pointer: d.sourcePointer ?? '/snapshot/records/0',
-      },
-      truncated: d.truncated ?? false,
-    })),
-    truncated: result.diagnostics.length > 32,
+    diagnostics: diagnostics.slice(0, 32),
+    truncated: diagnostics.length > 32,
     source: { artifactRef: rawRef, pointer },
   });
   const details = object({

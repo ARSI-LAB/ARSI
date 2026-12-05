@@ -7,10 +7,10 @@ const rootKey = 'urn:rsi:config-fields';
 const escapePointer = (key: string): string =>
   key.replaceAll('~', '~0').replaceAll('/', '~1');
 
-export function visitConfigStrings(
+export function visitConfigValues(
   schema: JsonSchema,
   value: JsonValue,
-  visit: (pointer: string, value: string, schema: JsonObject) => void,
+  visit: (pointer: string, value: JsonValue, schema: JsonObject) => void,
 ): void {
   const root = typeof schema === 'boolean' ? {} : schema;
   const walk = (
@@ -43,7 +43,7 @@ export function visitConfigStrings(
         shape.$ref.slice(1),
       );
     }
-    if (typeof current === 'string') visit(pointer, current, shape);
+    visit(pointer, current, shape);
     if (
       Array.isArray(current) &&
       shape.items !== undefined &&
@@ -101,4 +101,15 @@ export function visitConfigStrings(
     }
   };
   walk(schema, value, '', 0, '');
+}
+
+/** String resource declarations use the same branch and reference traversal as numeric parameters. */
+export function visitConfigStrings(
+  schema: JsonSchema,
+  value: JsonValue,
+  visit: (pointer: string, value: string, schema: JsonObject) => void,
+): void {
+  visitConfigValues(schema, value, (pointer, current, shape) => {
+    if (typeof current === 'string') visit(pointer, current, shape);
+  });
 }

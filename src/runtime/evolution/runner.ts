@@ -213,6 +213,7 @@ export async function runEvolutionCycle(
         directory: options.directory,
         currentRevisionRefs: options.revisionRefs,
         view: config.evidenceView,
+        window: 'evidenceWindow' in config ? config.evidenceWindow : undefined,
         isAgentBinding: (name) => {
           const binding = options.bindings[name];
           return (

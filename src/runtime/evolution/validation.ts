@@ -16,6 +16,7 @@ import { resolveConfig } from '../loaders/config.js';
 import { readYaml } from '../loaders/yaml.js';
 import type { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
+import { selectParameters } from './parameters.js';
 import { validateSnapshotDestination } from './snapshot-paths.js';
 import {
   pointerValue,
@@ -72,7 +73,12 @@ async function editableTargets(
 ): Promise<ReflectionConfig['targets']> {
   const entries: EditableRoot[] = [];
   const targets: ReflectionConfig['targets'] = {};
-  const { include, exclude } = declaration.targets;
+  const { include, exclude, parameters } = declaration.targets;
+  checkNames(
+    Object.keys(parameters ?? {}),
+    Object.keys(include),
+    'reflection.targets.parameters',
+  );
   for (const [key, filter] of Object.entries({ include, exclude }))
     if (filter)
       checkNames(
@@ -116,7 +122,16 @@ async function editableTargets(
       resources.push(f.pointer);
       entries.push({ ...f, path, binding: name });
     }
-    if (resources.length) targets[name] = { resources };
+    const bounds = parameters?.[name];
+    if (bounds) {
+      if (!resources.length)
+        throw new Error(
+          'reflection.targets.parameters requires an included binding: ' + name,
+        );
+      selectParameters(schema, config, bounds);
+    }
+    if (resources.length)
+      targets[name] = { resources, ...(bounds ? { parameters: bounds } : {}) };
   }
   if (!entries.length)
     throw new Error(
@@ -317,6 +332,9 @@ export async function validateRuntimeEvolution(
   }
   const result = {
     ...common,
+    ...(parsed.declaration.evidence?.window
+      ? { evidenceWindow: parsed.declaration.evidence.window }
+      : {}),
     targets: await editableTargets(parsed.declaration, bindings),
   };
   return { ...result, digest: digest(result) };

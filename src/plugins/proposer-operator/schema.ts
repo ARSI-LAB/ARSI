@@ -62,7 +62,12 @@ export const configSchema = recordSchema(
     },
     messageTemplates: messageTemplatesSchema(...operatorTemplateStages),
     hardwareContextFile: { ...ref, 'x-rsi-path': 'file' },
-    historyWindow: { type: 'integer', minimum: 0, default: 5 },
+    historyWindow: {
+      type: 'integer',
+      minimum: 0,
+      default: 5,
+      'x-rsi-tunable': true,
+    },
     modelRequestTimeoutMs: {
       type: 'integer',
       minimum: 0,
@@ -95,6 +100,7 @@ export const configSchema = recordSchema(
           maximum: Number.MAX_SAFE_INTEGER,
         },
         similarityThreshold: {
+          'x-rsi-tunable': true,
           type: 'number',
           minimum: 0,
           maximum: 1,

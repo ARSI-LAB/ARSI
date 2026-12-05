@@ -190,7 +190,7 @@ async function setup(
   return { ...fixture, ...runtime, requests };
 }
 
-test('operator search shares its benchmark task and limits default Reflection edits to prompts', async (t) => {
+test('operator search shares its benchmark task and scopes default Reflection edits to prompts and two numeric fields', async (t) => {
   const f = await setup(t);
   const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
   delete declaration.memory;
@@ -203,8 +203,16 @@ test('operator search shares its benchmark task and limits default Reflection ed
   assert.equal(recipe.reflection?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');
   assert.equal(recipe.reflection?.config.agentRef, 'agent');
+  assert.equal(recipe.reflection?.trigger.on, 'after-step');
+  assert.equal(recipe.reflection?.evidenceWindow, 'cumulative');
   assert.deepEqual(recipe.reflection?.targets, {
-    proposer: { resources: ['/promptsDirectory'] },
+    proposer: {
+      resources: ['/promptsDirectory'],
+      parameters: {
+        '/historyWindow': { minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        '/embedding/similarityThreshold': { minimum: 0, maximum: 1 },
+      },
+    },
     summarizer: { resources: ['/promptFile'] },
   });
   assert.equal(

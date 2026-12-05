@@ -1,7 +1,11 @@
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   runtimeEvolutionNames,
+  reflectionParameterBoundsSchema,
+  type ReflectionParameterBounds,
   runtimeEvolutionEvidenceViews,
+  runtimeEvolutionEvidenceWindows,
+  type ReflectionEvidenceWindow,
   type RuntimeEvolutionEvidenceView,
   runtimeEvolutionTriggerSchema,
   type RuntimeEvolutionKind,
@@ -38,7 +42,11 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
   seedArtifactRef?: string;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
-  targets: Record<string, { resources: string[] }>;
+  evidenceWindow?: ReflectionEvidenceWindow;
+  targets: Record<
+    string,
+    { resources: string[]; parameters?: ReflectionParameterBounds }
+  >;
 };
 const text = { type: 'string', minLength: 1 };
 const number = { type: 'integer', minimum: 1 };
@@ -119,11 +127,15 @@ export function parseLockedConfig(
               seedArtifactRef: text,
             }
           : {
+              evidenceWindow: { enum: [...runtimeEvolutionEvidenceWindows] },
               targets: {
                 type: 'object',
                 additionalProperties: {
                   type: 'object',
-                  properties: { resources: runtimeEvolutionNames },
+                  properties: {
+                    resources: runtimeEvolutionNames,
+                    parameters: reflectionParameterBoundsSchema,
+                  },
                   required: ['resources'],
                   additionalProperties: false,
                 },

@@ -523,6 +523,13 @@ test('definition locks preserve evolution configurations, source directories, se
     join(f.recipeDir, 'memory.yaml'),
     JSON.stringify({ directory: './seed' }),
   );
+  await writeFile(
+    join(f.policyDir, 'reflection.yaml'),
+    JSON.stringify({
+      targets: proposerTargets,
+      evidence: { window: 'cumulative' },
+    }),
+  );
   const recipe = await f.load({ memory: { configFile: './memory.yaml' } });
   const store = new FileArtifacts(join(f.root, 'artifacts'));
   const dir = join(f.root, 'lock');
@@ -537,6 +544,7 @@ test('definition locks preserve evolution configurations, source directories, se
   );
   assert.equal(memory.evidenceView, 'training');
   assert.equal(reflection.evidenceView, 'training');
+  assert.equal(reflection.evidenceWindow, 'cumulative');
   assert.equal(
     readResourceOrigins(locked)._memory!['/directory'],
     join(f.recipeDir, 'seed'),
@@ -569,6 +577,7 @@ test('definition locks preserve evolution configurations, source directories, se
   );
   assert.deepEqual(retried.memory, locked.memory);
   assert.equal(recovered.reflection?.evidenceView, 'training');
+  assert.equal(recovered.reflection?.evidenceWindow, 'cumulative');
   assert.deepEqual(retried.reflection, locked.reflection);
   assert.equal(
     recovered.bindings._evolutionAgent!.config.model,
@@ -618,6 +627,12 @@ test('invalid evolution declarations, resources, filters and parallel triggers r
       /step|required/,
     ],
     ['memory', { trigger: { every: 0 } }, /every/],
+    ['memory', { evidence: { window: 'cumulative' } }, /window/],
+    [
+      'reflection',
+      { targets: proposerTargets, evidence: { window: 'unknown' } },
+      /window/,
+    ],
     [
       'memory',
       { evidence: { excludeSteps: ['absent'] } },

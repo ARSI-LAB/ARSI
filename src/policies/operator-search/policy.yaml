@@ -406,6 +406,14 @@ steps:
           candidateDiagnosticMeasurementRef: null
           nearMissRatio: null
         type: state
+      - id: check_metrics_reflection_round
+        type: if
+        if: ${{ state.roundCount > 1 }}
+        then:
+          steps:
+            - id: before_metrics_proposal
+              type: state
+              state: {}
       - id: metrics_propose
         use: proposer
         with:

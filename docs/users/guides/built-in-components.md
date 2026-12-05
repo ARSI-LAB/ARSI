@@ -110,7 +110,7 @@ At a configured serial boundary, the Runtime invokes the Memory plugin, validate
 
 ### Reflection
 
-At a configured boundary, the Runtime invokes the Reflection plugin, validates changes against the authorized resources and activates revisions for later calls. Agent Policies select a named Proposer's local `prompt`, `skills` and `subagents` resources with `proposer: '*'`. Harness² names its Invariant and Domain Proposers separately. Operator Search selects just `promptsDirectory` and `promptFile` on its two bindings. Set `reflection: false` in the Recipe to disable Reflection. See the [Reflection guide](reflection.md).
+At a configured boundary, the Runtime invokes the Reflection plugin, validates changes against the authorized resources and activates revisions for later calls. Agent Policies select a named Proposer's local `prompt`, `skills` and `subagents` resources with `proposer: '*'`. Harness² names its Invariant and Domain Proposers separately. Starting with metrics round 2, Operator Search runs Reflection before each new proposal. Reflection can review the completed rounds together and revise the Proposer’s `promptsDirectory`, `historyWindow` and `embedding.similarityThreshold`, and the Summarizer’s `promptFile`. The current round uses any accepted revision. Set `reflection: false` in the Recipe to disable Reflection. See the [Reflection guide](reflection.md).
 
 ### Inference configuration candidates
 

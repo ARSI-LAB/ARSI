@@ -76,7 +76,6 @@ export async function requestOperatorDiagnosis<T>(
     ],
     {
       validateTool(name, input, accepted) {
-        if (name !== 'submit_diagnosis') return;
         if (accepted.some((call) => call.name === name))
           throw new Error('A diagnosis has already been submitted');
         parse(input);

@@ -107,7 +107,6 @@ async function summaryExplanation(
     ],
     {
       validateTool(name, input, accepted) {
-        if (name !== 'register_insight') return;
         assertInsightEvidence(input.basis, refs);
         if (
           accepted.some(

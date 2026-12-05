@@ -82,14 +82,8 @@ export const createArtifactSelector: OperationDefinition<
           ],
         },
         {
-          validateTool(name, input, accepted) {
-            if (name !== 'select') return;
-            if (
-              !Number.isSafeInteger(input.label) ||
-              !candidates[Number(input.label)]
-            )
-              throw new Error('Select a displayed anonymous candidate label');
-            if (accepted.some((call) => call.name === 'select'))
+          validateTool(name, _input, accepted) {
+            if (accepted.some((call) => call.name === name))
               throw new Error('A label has already been selected');
           },
           missingDelivery(accepted, text) {

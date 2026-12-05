@@ -40,7 +40,11 @@ export {
 } from './runtime-evolution.js';
 export type { Candidate } from './models/candidate.js';
 export * from './models/measurement.js';
-export * from './models/file-tree.js';
+export {
+  parseFileTree,
+  type FileTreeFile,
+  type FileTreeArtifact,
+} from './models/file-tree.js';
 export {
   OperationRejectedError,
   AgentOutputError,

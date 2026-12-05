@@ -7,6 +7,7 @@ import {
   type ProposerOutput,
 } from '../../contracts/index.js';
 import type { FileTreeFile } from '../../contracts/models/file-tree.js';
+import { changedFilePaths, filesByPath } from '../../shared/file-tree-diff.js';
 import { object, string } from '../../shared/json.js';
 import {
   agentEvidencePath,
@@ -136,25 +137,14 @@ export const createProposerAgent: OperationDefinition<
       };
 
       async function describeChanges(artifactRef: string): Promise<string> {
-        const beforeFiles = (parentFiles ??= new Map(
-          parseFileTree(
-            await context.artifacts.readJson(parent.artifactRef),
-          ).files.map((file) => [file.path, file]),
+        const beforeFiles = (parentFiles ??= filesByPath(
+          parseFileTree(await context.artifacts.readJson(parent.artifactRef))
+            .files,
         ));
-        const after = new Map(
-          parseFileTree(
-            await context.artifacts.readJson(artifactRef),
-          ).files.map((file) => [file.path, file]),
+        const after = filesByPath(
+          parseFileTree(await context.artifacts.readJson(artifactRef)).files,
         );
-        const paths = [...new Set([...beforeFiles.keys(), ...after.keys()])]
-          .filter((path) => {
-            const before = beforeFiles.get(path);
-            const next = after.get(path);
-            return (
-              before?.base64 !== next?.base64 || before?.mode !== next?.mode
-            );
-          })
-          .sort();
+        const paths = [...changedFilePaths(beforeFiles, after)];
         if (!paths.length) return 'Updated candidate files.';
         const extra = paths.length > 5 ? ` and ${paths.length - 5} more` : '';
         return `Changed ${paths.slice(0, 5).join(', ')}${extra}.`;

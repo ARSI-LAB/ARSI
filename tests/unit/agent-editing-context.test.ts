@@ -238,16 +238,19 @@ test('Reflection preserves explicit allowed paths alongside its Runtime resource
   const prompt = join(root, 'prompt.md');
   await writeFile(prompt, 'Edit notes.md');
   let rounds = 0;
+  let delivery: ReturnType<typeof runResourceEditor> | undefined;
+  const artifacts = new FileArtifacts(join(root, 'artifacts'));
+  const reads = t.mock.method(artifacts, 'readJson');
   const context: RuntimeContext = new RuntimeContext().extend({
     directory: root,
     experimentId: 'resource-correction',
     signal: new AbortController().signal,
-    artifacts: new FileArtifacts(join(root, 'artifacts')),
+    artifacts,
     facts: new FileFacts(join(root, 'facts')),
     readEvidence: async () => ({}),
     validateResourceEdit: async () => {},
     invokeAgent: (_binding, request, options) =>
-      runResourceEditor(
+      (delivery ??= runResourceEditor(
         context.extend({ agentDelivery: options }),
         request,
         async (cwd, message) => {
@@ -271,21 +274,30 @@ test('Reflection preserves explicit allowed paths alongside its Runtime resource
           }
           return 'Revise notes';
         },
-      ),
+      )),
   });
-  const result = await editResource(
-    { prompt },
-    {
-      goal: 'Improve',
-      parentRevisionRefs: { proposer: 'revision-1' },
-      editConstraints: {
-        allowedPaths: ['resources/editable/guidance/**/*', 'notes.md'],
+  const parent = await artifacts.putJson({ kind: 'file-tree', files: [] });
+  const edit = () =>
+    editResource(
+      { prompt },
+      {
+        goal: 'Improve',
+        parentRevisionRefs: { proposer: 'revision-1' },
+        editConstraints: {
+          allowedPaths: ['resources/editable/guidance/**/*', 'notes.md'],
+        },
       },
-    },
-    await context.artifacts.putJson({ kind: 'file-tree', files: [] }),
-    context,
-    'Revise notes',
-  );
+      parent,
+      context,
+      'Revise notes',
+    );
+  const result = await edit();
+  const readsOfAcceptedTree = () =>
+    reads.mock.calls.filter((call) => call.arguments[0] === result.resourceRef)
+      .length;
+  assert.equal(readsOfAcceptedTree(), 1);
+  assert.deepEqual(await edit(), result);
+  assert.equal(readsOfAcceptedTree(), 2);
   assert.equal(rounds, 3);
   assert.deepEqual(await resourceFiles(result.resourceRef, context), {
     'notes.md': 'corrected',

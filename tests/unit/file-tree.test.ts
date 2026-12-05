@@ -1,6 +1,34 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { parseFileTree } from '../../src/contracts/index.js';
+import {
+  changedFilePaths,
+  filesByPath,
+} from '../../src/shared/file-tree-diff.js';
+
+test('file tree differences order additions, deletions, byte and mode changes by path', () => {
+  const file = (path: string, base64 = '', mode = 0o644) => ({
+    path,
+    base64,
+    mode,
+  });
+  const before = filesByPath([
+    file('removed'),
+    file('mode'),
+    file('unchanged'),
+    file('bytes'),
+  ]);
+  const after = filesByPath([
+    file('mode', '', 0o755),
+    file('unchanged'),
+    file('bytes', 'YQ=='),
+    file('added'),
+  ]);
+  assert.deepEqual(
+    [...changedFilePaths(before, after)],
+    ['added', 'bytes', 'mode', 'removed'],
+  );
+});
 
 test('file trees preserve empty, text and binary entries in their declared order', () => {
   assert.deepEqual(parseFileTree({ kind: 'file-tree', files: [] }), {

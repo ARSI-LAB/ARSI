@@ -15,6 +15,10 @@ import {
   type EditSnapshotItem,
 } from '../../../contracts/models/agent-edit-snapshot.js';
 import { canonical, object, string, strings } from '../../../shared/json.js';
+import {
+  changedFilePaths,
+  filesByPath,
+} from '../../../shared/file-tree-diff.js';
 import { prepareAgentProject, type AgentRole } from './project.js';
 import type { AgentEditingConfig } from './schema.js';
 export { agentConfigSchema, type AgentEditingConfig } from './schema.js';
@@ -200,7 +204,7 @@ export async function editResource(
       'Read-only context shadows an editable file',
     );
 
-  const before = new Map(original.map((file) => [file.path, file]));
+  const before = filesByPath(original);
   const constraints = object(input.editConstraints ?? {});
   const directories =
     context.validateResourceEdit?.directoryRootsFor?.(constraints) ?? [];
@@ -209,22 +213,14 @@ export async function editResource(
       ? null
       : strings(constraints.allowedPaths);
   async function resourceEdits(artifactRef: string, signal: AbortSignal) {
-    const after = new Map(
-      parseFileTree(await context.artifacts.readJson(artifactRef)).files.map(
-        (file) => [file.path, file],
-      ),
+    const after = filesByPath(
+      parseFileTree(await context.artifacts.readJson(artifactRef)).files,
     );
+    signal.throwIfAborted();
     const edits: { path: string; content: string | null }[] = [];
     const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
     let bytes = 0;
-    for (const path of [
-      ...new Set([...before.keys(), ...after.keys()]),
-    ].sort()) {
-      signal.throwIfAborted();
-      const previous = before.get(path),
-        next = after.get(path);
-      if (previous?.base64 === next?.base64 && previous?.mode === next?.mode)
-        continue;
+    for (const path of changedFilePaths(before, after)) {
       if (path === 'context' || path.startsWith('context/'))
         throw new OperationRejectedError(
           'Cannot modify read-only context: ' + path,
@@ -244,6 +240,7 @@ export async function editResource(
         throw new OperationRejectedError(
           'Resource edit maxChangedFiles exceeded: ' + path,
         );
+      const next = after.get(path);
       const content = next ? Buffer.from(next.base64, 'base64') : null;
       bytes += content?.length ?? 0;
       if (
@@ -268,6 +265,9 @@ export async function editResource(
     return edits;
   }
 
+  let validated:
+    | { artifactRef: string; edits: Awaited<ReturnType<typeof resourceEdits>> }
+    | undefined;
   const snapshot = await requestFileEdit(
     config,
     input,
@@ -278,8 +278,9 @@ export async function editResource(
     roles,
     {
       async validateFile(_path, artifactRef, signal) {
-        await resourceEdits(artifactRef, signal);
+        const edits = await resourceEdits(artifactRef, signal);
         await context.validateResourceEdit?.(artifactRef);
+        validated = { artifactRef, edits };
       },
     },
   );
@@ -287,7 +288,11 @@ export async function editResource(
   if (!item) throw new Error('Missing resource edit snapshot item');
   if ('error' in item) throw new OperationRejectedError(item.error);
 
-  const edits = await resourceEdits(item.artifactRef, context.signal);
+  context.signal.throwIfAborted();
+  const edits =
+    validated?.artifactRef === item.artifactRef
+      ? validated.edits
+      : await resourceEdits(item.artifactRef, context.signal);
 
   const reason = item.reason || snapshot.text.trim();
   if (!edits.length)

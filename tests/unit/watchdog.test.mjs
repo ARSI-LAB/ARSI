@@ -1,4 +1,6 @@
 import test from 'node:test';
+import { createServer } from 'node:http';
+import { once } from 'node:events';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
@@ -253,3 +255,130 @@ for (const scenario of [
     }
   });
 }
+
+test('Watchdog invokes the selected Policy Agent or the default Pi Agent', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-watchdog-binding-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const models = [];
+  const server = createServer(async (req, res) => {
+    let body = '';
+    for await (const chunk of req) body += chunk;
+    const { model } = JSON.parse(body);
+    models.push(model);
+    const content = JSON.stringify({
+      decision: 'retry',
+      reason: 'Transient failure',
+      evidence: ['business.log'],
+      actions: [],
+    });
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.end(
+      'data: ' +
+        JSON.stringify({
+          id: 'fixture',
+          object: 'chat.completion.chunk',
+          created: 1,
+          model,
+          choices: [
+            {
+              index: 0,
+              delta: { role: 'assistant', content },
+              finish_reason: 'stop',
+            },
+          ],
+        }) +
+        '\n\ndata: [DONE]\n\n',
+    );
+  });
+  server.listen(0, '127.0.0.1');
+  await once(server, 'listening');
+  t.after(() => server.close());
+  const env = {
+    MODEL_ENDPOINT: 'http://127.0.0.1:' + server.address().port + '/v1',
+    MODEL_NAME: 'fallback',
+    MODEL_API_KEY: 'test-only',
+  };
+  for (const [key, value] of Object.entries(env)) {
+    const before = process.env[key];
+    process.env[key] = value;
+    t.after(() => {
+      if (before === undefined) delete process.env[key];
+      else process.env[key] = before;
+    });
+  }
+  await writeFile(
+    join(root, 'index.mjs'),
+    `import { fileURLToPath } from 'node:url';
+export function register(registry) {
+  registry.registerPolicy('policy.binding', fileURLToPath(new URL('./policy.yaml', import.meta.url)));
+}
+`,
+  );
+  const policy = await readFile(join(plugin, 'policy.yaml'), 'utf8');
+  for (const [id, names, explicit, expected] of [
+    ['sole', ['reviewer'], undefined, 'reviewer'],
+    ['explicit', ['first', 'second'], 'second', 'second'],
+    ['multiple', ['first', 'second'], undefined, 'fallback'],
+    ['none', [], undefined, 'fallback'],
+    ['wrong', [], 'step', undefined],
+  ]) {
+    const bindings = Object.fromEntries(
+      names.map((name) => [
+        name,
+        { plugin: 'agent.pi', config: { model: name } },
+      ]),
+    );
+    const requirements = names
+      .map((name) => '  ' + name + ': { contract: contract.agent }')
+      .join('\n');
+    await writeFile(
+      join(root, 'policy.yaml'),
+      policy
+        .replace('policy.watchdog-test', 'policy.binding')
+        .replace('  agent: { contract: contract.agent }', requirements),
+    );
+    const path = join(root, 'recipe.yaml');
+    await writeFile(
+      path,
+      JSON.stringify({
+        schemaVersion: 'rsi.recipe/v1',
+        id,
+        application: { plugin: 'test.watchdog-app' },
+        policy: { id: 'policy.binding' },
+        memory: false,
+        reflection: false,
+        watchdog: { mode: 'basic', agentRef: explicit },
+        bindings: {
+          ...bindings,
+          step: { plugin: 'test.watchdog-step', config: { scenario: 'retry' } },
+        },
+      }),
+    );
+    const runtime = await createRuntime({
+      rootDirectory: root,
+      homeDirectory: false,
+      pluginDirectories: [plugin, root],
+    });
+    try {
+      await writeFile(join(root, 'business.log'), '');
+      const count = models.length;
+      const run = runtime.manager.run(path, { id });
+      if (expected === undefined) {
+        await assert.rejects(
+          run,
+          /watchdog.agentRef must select a declared contract.agent binding/,
+        );
+        assert.equal(models.length, count);
+      } else {
+        assert.equal((await run).status, 'succeeded');
+        assert.deepEqual(models.slice(count), [expected]);
+        assert.equal(
+          await readFile(join(root, 'business.log'), 'utf8'),
+          'prepare\nevaluate\nevaluate\n',
+        );
+      }
+    } finally {
+      await runtime.dispose();
+    }
+  }
+});

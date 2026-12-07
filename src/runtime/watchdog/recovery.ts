@@ -1,5 +1,5 @@
 import { mkdir, readFile, mkdtemp } from 'node:fs/promises';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   JsonObject,
@@ -12,6 +12,13 @@ import { object, string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import type { Manager } from '../manager/index.js';
+import { assertDefinitionLock } from '../manager/definition-lock.js';
+import {
+  defaultAgentBinding,
+  selectAgentRef,
+} from '../loaders/agent-binding.js';
+import { Binding } from '../loaders/binding.js';
+import { Policy } from '../policy/index.js';
 import { readYaml } from '../loaders/yaml.js';
 import { FileArtifacts, safeId } from '../storage/index.js';
 
@@ -77,20 +84,33 @@ export async function diagnose(
   await mkdir(directory, { recursive: true, mode: 0o700 });
   const recipeFile = settings ? join(settings, 'recipe.yaml') : recipePath;
   const recipe = await readYaml(recipeFile);
-  // Use the selected Codex configuration even if the business Recipe can no longer load.
-  const saved = await optionalFact(manager.facts, 'experiments', id);
-  const effective = object(saved?.recipe ?? {});
-  const key = config.agentRef ?? 'agent';
-  const binding = object(
-    object(effective.bindings ?? {})[key] ??
-      object(recipe.bindings ?? {})[key] ??
-      {},
-  );
-  const plugin = binding.plugin;
-  if (config.agentRef && plugin !== 'agent.codex')
-    throw new Error('watchdog.agentRef must select agent.codex');
-  const agentConfig =
-    plugin === 'agent.codex' ? object(binding.config ?? {}) : {};
+  // A startup crash can precede the definition lock. Resolve only the Agent
+  // from the source in that case, independently of other business bindings.
+  const { registry } = manager.options;
+  const locked = await optionalFact(manager.facts, 'definitions', id);
+  if (locked) assertDefinitionLock(locked);
+  const policy = locked
+    ? new Policy(locked.policy, {
+        sourcePath: string(locked.policySourcePath),
+        contracts: registry,
+      })
+    : await Policy.load(
+        registry.policy(string(object(recipe.policy).id)),
+        registry,
+      );
+  const ref = selectAgentRef(policy, config.agentRef, 'watchdog.agentRef');
+  const declaration = locked ? object(locked.recipe) : recipe;
+  const recipeDirectory = dirname(recipePath);
+  const binding =
+    ref === undefined
+      ? defaultAgentBinding('_watchdog', registry, recipeDirectory)
+      : Binding.fromPolicy(
+          ref,
+          policy,
+          registry,
+          object(declaration.bindings ?? {}),
+          recipeDirectory,
+        );
 
   // Diagnostic snapshots can contain private environment overrides. Keep them out of
   // the experiment's browsable candidate and artifact store.
@@ -127,9 +147,7 @@ export async function diagnose(
       2,
     ),
   };
-  const op = await manager.options.registry
-    .get('agent.codex')
-    .create(agentConfig, context);
+  const op = await binding.definition.create(binding.config, context);
   try {
     const { snapshotRef, ...report } =
       await manager.options.registry.context.rsiWatchdog(

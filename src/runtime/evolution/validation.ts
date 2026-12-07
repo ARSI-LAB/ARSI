@@ -11,7 +11,11 @@ import {
 import { digest, object, string } from '../../shared/json.js';
 import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { parseConfig, validate } from '../../shared/schema.js';
-import { Binding } from '../loaders/binding.js';
+import {
+  defaultAgentBinding,
+  selectAgentRef,
+} from '../loaders/agent-binding.js';
+import type { Binding } from '../loaders/binding.js';
 import { resolveConfig } from '../loaders/config.js';
 import { readYaml } from '../loaders/yaml.js';
 import type { Policy } from '../policy/policy.js';
@@ -223,30 +227,20 @@ export async function validateRuntimeEvolution(
   const schema = registry.get(plugin).configSchema;
   const config = structuredClone(declaration.implementation?.config ?? {});
   let agentBinding: MemoryConfig['agentBinding'];
-  if (config.agentRef !== undefined) {
-    if (
-      typeof config.agentRef !== 'string' ||
-      policy.requirements[config.agentRef]?.id !== 'contract.agent'
-    )
-      throw new Error(
-        kind +
-          '.implementation.config.agentRef must select a declared contract.agent binding',
-      );
-  } else if (plugin === kind + '.agent') {
-    const declaredAgents = Object.keys(policy.requirements).filter(
-      (name) => policy.requirements[name].id === 'contract.agent',
+  if (config.agentRef !== undefined || plugin === kind + '.agent') {
+    const ref = selectAgentRef(
+      policy,
+      config.agentRef,
+      kind + '.implementation.config.agentRef',
     );
-    if (declaredAgents.length === 1) {
-      config.agentRef = declaredAgents[0];
-    } else {
-      const agent = Binding.resolve({
-        name: evolutionAgentBinding,
-        required: registry.contract('contract.agent'),
-        registry,
-        override: { declaration: { plugin: 'agent.pi' }, directory },
-      });
+    if (ref !== undefined) config.agentRef = ref;
+    else {
       config.agentRef = evolutionAgentBinding;
-      agentBinding = { plugin: agent.pluginId, config: agent.config };
+      agentBinding = defaultAgentBinding(
+        evolutionAgentBinding,
+        registry,
+        directory,
+      ).toJSON();
     }
   }
   if (plugin === kind + '.agent')

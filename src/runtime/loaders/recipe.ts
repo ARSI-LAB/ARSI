@@ -17,6 +17,7 @@ import {
   type ReflectionConfig,
 } from '../evolution/validation.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
+import { selectAgentRef } from './agent-binding.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
 import { readYaml } from './yaml.js';
@@ -156,10 +157,6 @@ export class Recipe {
       throw new Error(
         `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
       );
-    const policyDirectory =
-      policy.sourcePath === undefined
-        ? policy.directory
-        : dirname(policy.sourcePath);
     const policyConfig = structuredClone(
       object(selectedPolicy.config ?? {}, 'recipe.policy.config'),
     );
@@ -194,24 +191,18 @@ export class Recipe {
         );
     }
     const bindings: Record<string, Binding> = {};
-    for (const [name, required] of Object.entries(policy.requirements)) {
-      bindings[name] = Binding.resolve({
+    for (const name of Object.keys(policy.requirements)) {
+      bindings[name] = Binding.fromPolicy(
         name,
-        required,
+        policy,
         registry,
-        ...(Object.hasOwn(defaults, name)
-          ? {
-              defaults: {
-                declaration: defaults[name],
-                directory: policyDirectory,
-              },
-            }
-          : {}),
-        ...(Object.hasOwn(provided, name)
-          ? { override: { declaration: provided[name], directory } }
-          : {}),
-      });
+        provided,
+        directory,
+      );
     }
+    const watchdog = data.watchdog as WatchdogConfig | false;
+    if (watchdog && watchdog.agentRef !== undefined)
+      selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
     const application = Binding.resolve({
       name: 'application',
       required: applicationContract,
@@ -274,7 +265,7 @@ export class Recipe {
       bindings,
       budget,
       disabledEvolution,
-      watchdog: data.watchdog as WatchdogConfig | false,
+      watchdog,
       ...(memory === undefined ? {} : { memory }),
       ...(reflection === undefined ? {} : { reflection }),
     });

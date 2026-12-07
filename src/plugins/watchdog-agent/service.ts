@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
   AgentInput,
@@ -33,9 +34,15 @@ export async function diagnoseIncident(
     await invoke({
       cwd: project,
       message:
-        'Read AGENTS.md, incident.json and the experiment-recovery skill. Diagnose this event in ' +
-        mode +
-        ' mode and return your JSON decision.',
+        'From the current working directory, read ./incident.json, ./AGENTS.md, ' +
+        'and ./.agents/skills/experiment-recovery/SKILL.md. ' +
+        `The experiment workspace is ${JSON.stringify(context.rootDirectory)}. ` +
+        `The experiment record, when initialized, is ${JSON.stringify(join(context.dataDirectory, 'facts', 'experiments', context.experimentId + '.json'))}. ` +
+        `Look up interrupted call IDs in ${JSON.stringify(join(context.dataDirectory, 'facts', 'calls'))}. ` +
+        (mode === 'repair'
+          ? 'If repair requires a change, use a file tool now to edit ./settings/recipe.yaml or ./settings/environment.json and read it back. If you cannot apply the required fix, return blocked. '
+          : 'In basic mode, inspect the failure and decide whether replay under the original settings is safe. ') +
+        'Return only JSON with actions already taken and evidence you inspected.',
       ...(mode === 'repair' && { capture: ['settings'] }),
     }),
   );

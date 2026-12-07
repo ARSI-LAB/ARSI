@@ -4,7 +4,7 @@
 
 本指南介绍如何订阅内置事件、发布自定义事件，并在插件生命周期中管理监听与清理。
 
-插件实例在 `create(config, ctx)` 中通过 `ctx.event` 订阅生命周期事件，在 `execute(input, ctx)` 或监听函数中发布事件、调用服务。
+插件实例在 `create(config, ctx)` 中通过 `ctx.event` 订阅生命周期事件，在 Application 动作处理函数、其他插件的 `execute` 或事件监听函数中发布事件、调用服务。
 
 ## 1. 四种分发方式
 

@@ -4,7 +4,9 @@ Use the complete [external implementations](../assets/minimal/extension/operatio
 
 An OperationDefinition has `id`, a **contract object** such as imported `proposerContract` (not the string `contract.proposer`), `configSchema`, async `create(config, services)` returning `{ execute(input, context), dispose() }`, and optional `description` and `implementationDigest`. Contract owns input/output schemas; implementation owns config. Historical `display`/`presentation` metadata is unsupported. Keep configuration validation at the public boundary and treat model results as untrusted until validated.
 
-A Policy's `require` instead uses the **contract ID string**, e.g. `proposer: { contract: contract.proposer }`. A Recipe binding chooses your implementation ID. Register in the executing host before validation; see [external extensions](external-plugins.md).
+Register Applications with `registry.registerApplication({ id, configSchema, actions, ... })`. The Registry supplies `contract.application`. Provide `initialize`, `validate`, `commit`, `acquire`, and `release` handlers. Each receives its action-specific input, the current RuntimeContext, and instance state, and returns the matching action output. For per-instance state, implement `create(config, services)` and release owned resources in `dispose(state)`. Stateless implementations can omit both. `ApplicationDefinition<Config, State>` and `ApplicationActions<State>` are exported by `arsi` and `arsi/contracts`.
+
+A Policy's `require` uses the **contract ID string**, e.g. `proposer: { contract: contract.proposer }`. A Recipe binding chooses your implementation ID. Register in the executing host before validation; see [external extensions](external-plugins.md).
 
 For larger TypeScript plugins organize schema.ts (configuration), service.ts (behavior), index.ts (assembly). Compile to modules Node can load. Expose one contract per operation; lifecycle actions use its discriminated union. Shared internal tools are not separate public plugins.
 

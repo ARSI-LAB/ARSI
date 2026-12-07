@@ -15,7 +15,6 @@ import { metricSelectorContract } from '../../src/contracts/plugin-types/selecto
 import { Policy } from '../../src/runtime/policy/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { object, string } from '../../src/shared/json.js';
-import { applicationContract } from '../../src/contracts/plugin-types/application.js';
 import {
   recordSchema,
   typedArtifact,
@@ -23,6 +22,8 @@ import {
 import { gridProposerDefinition } from '../../src/plugins/proposer-grid/index.js';
 import {
   createFileApplication,
+  disposeFileApplication,
+  fileApplicationActions,
   type FileApplicationConfig,
 } from '../../src/plugins/shared/file-application/files.js';
 import { metricSelectorDefinition } from '../../src/plugins/selector-metrics/index.js';
@@ -181,9 +182,10 @@ for (const strategy of ['grid', 'optuna'] as const) {
         })),
     });
     registry.registerOperation(metricSelectorDefinition);
-    registry.registerOperation({
+    registry.registerApplication({
       id: 'test.application',
-      contract: applicationContract,
+      actions: fileApplicationActions,
+      dispose: disposeFileApplication,
       configSchema: { type: 'object' },
       create: (config: FileApplicationConfig, services) =>
         createFileApplication(config, services, {

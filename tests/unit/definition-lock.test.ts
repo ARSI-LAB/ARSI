@@ -1,12 +1,10 @@
+import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import {
-  applicationContract,
-  defineContract,
-} from '../../src/contracts/index.js';
+import { defineContract } from '../../src/contracts/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { PolicyCheckpoints } from '../../src/runtime/policy/checkpoint.js';
@@ -24,23 +22,20 @@ test('retry preserves completed steps and locks updated resources for unfinished
   const controller = new AbortController();
   let initializations = 0;
   let calls = 0;
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'application.test',
-    contract: applicationContract,
     configSchema: { type: 'object' },
-    async create() {
-      return {
-        async execute() {
-          initializations++;
-          return {
-            action: 'initialize',
-            target: {},
-            capabilities: [],
-            initialCandidateRef: 'baseline',
-          };
-        },
-        async dispose() {},
-      };
+    actions: {
+      ...unusedApplicationActions,
+      async initialize() {
+        initializations++;
+        return {
+          action: 'initialize',
+          target: {},
+          capabilities: [],
+          initialCandidateRef: 'baseline',
+        };
+      },
     },
   });
   registry.registerOperation({

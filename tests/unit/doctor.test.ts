@@ -1,3 +1,4 @@
+import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -16,7 +17,6 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { createRuntime, type Runtime } from '../../src/runtime/context.js';
 import { runCommand as runCliCommand } from '../../src/entries/cli/commands.js';
-import { applicationContract } from '../../src/contracts/plugin-types/application.js';
 import type { JsonObject } from '../../src/contracts/json.js';
 import {
   doctor,
@@ -79,9 +79,9 @@ async function fixture(): Promise<{
     rootDirectory: root,
     registry,
   });
-  runtime.registry.registerOperation({
+  const removeApplication = runtime.registry.registerApplication({
     id: 'test.application',
-    contract: applicationContract,
+    actions: unusedApplicationActions,
     configSchema: {
       type: 'object',
       properties: {
@@ -99,15 +99,8 @@ async function fixture(): Promise<{
         },
       },
     },
-    async create() {
-      return {
-        async execute() {
-          return assert.fail('doctor cannot run this plugin');
-        },
-        async dispose() {},
-      };
-    },
   });
+  registrations.set('test.application', removeApplication);
   const policy = join(root, 'policy.yaml');
   await writeFile(
     policy,
@@ -157,6 +150,22 @@ async function fixture(): Promise<{
       for (const [id, doctor] of Object.entries(overrides)) {
         const definition = registry.get(id);
         registrations.get(id)!();
+        if (id === 'test.application') {
+          const remove = registry.registerApplication({
+            id,
+            configSchema: definition.configSchema,
+            actions: unusedApplicationActions,
+            async create(_config, ctx) {
+              ctx.event.on('rsi/doctor', doctor);
+              return ctx.bindingId;
+            },
+            async dispose(bindingId: string) {
+              onDispose?.(bindingId);
+            },
+          });
+          registrations.set(id, remove);
+          continue;
+        }
         registry.registerOperation({
           ...definition,
           async create(_config, ctx) {
@@ -266,9 +275,11 @@ test('a rejected Target path skips the Application factory and still probes othe
   else await promisify(execFile)('mkfifo', [target]);
 
   let creations = 0;
-  f.runtime.registry.registerOperation({
-    ...f.runtime.registry.get('application.agentbundle'),
+  f.runtime.registry.registerApplication({
     id: 'test.file-application',
+    configSchema: f.runtime.registry.get('application.agentbundle')
+      .configSchema,
+    actions: unusedApplicationActions,
     async create() {
       creations++;
       throw new Error('Invalid Target reached the factory');

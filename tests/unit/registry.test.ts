@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import {
+  applicationContract,
   defineContract,
   RuntimeContext,
   type OperationDefinition,
@@ -9,6 +10,84 @@ import {
 import { Registry } from '../../src/runtime/registry/index.js';
 import { withBindingInstance } from '../../src/runtime/manager/instances.js';
 import { FileFacts } from '../../src/runtime/storage/index.js';
+import { unusedApplicationActions } from '../helpers/application.js';
+
+test('Application registration rejects missing handlers before creating an instance', async (t) => {
+  const registry = new Registry();
+  t.after(() => registry.dispose());
+  const unexpected = async (): Promise<never> => {
+    throw new Error('Unexpected Application creation or execution');
+  };
+  const actions = {
+    initialize: unexpected,
+    validate: unexpected,
+    commit: unexpected,
+    acquire: unexpected,
+    release: unexpected,
+  };
+  Reflect.deleteProperty(actions, 'validate');
+  assert.throws(
+    () =>
+      registry.registerApplication({
+        id: 'custom.application',
+        configSchema: {},
+        create: unexpected,
+        actions,
+      }),
+    /custom\.application.*validate/,
+  );
+  assert.throws(
+    () =>
+      registry.registerOperation({
+        id: 'custom.application',
+        contract: applicationContract,
+        configSchema: {},
+        create: unexpected,
+      }),
+    /custom\.application.*registerApplication/,
+  );
+  assert.deepEqual(registry.catalog().plugins, []);
+});
+
+test('registered Application identity follows the handlers used for dispatch', async (t) => {
+  const registry = new Registry();
+  t.after(() => registry.dispose());
+  const actions = {
+    ...unusedApplicationActions,
+    async validate() {
+      return { action: 'validate' } as const;
+    },
+  };
+  const definition = { id: 'custom.application', configSchema: {}, actions };
+  const unregister = registry.registerApplication(definition);
+  const identity = registry.identity(definition.id);
+  actions.validate = async () => {
+    throw new Error('Updated validator');
+  };
+  const context = new RuntimeContext();
+  const input = {
+    action: 'validate',
+    parentCandidateRef: 'parent',
+    artifactRef: 'tree',
+  };
+  const original = await registry.get(definition.id).create({}, context);
+  try {
+    assert.deepEqual(await original.execute(input, context), {
+      action: 'validate',
+    });
+  } finally {
+    await original.dispose();
+  }
+  unregister();
+  registry.registerApplication(definition);
+  assert.notEqual(registry.identity(definition.id), identity);
+  const updated = await registry.get(definition.id).create({}, context);
+  try {
+    await assert.rejects(updated.execute(input, context), /Updated validator/);
+  } finally {
+    await updated.dispose();
+  }
+});
 
 function definition(label: string): OperationDefinition {
   return {

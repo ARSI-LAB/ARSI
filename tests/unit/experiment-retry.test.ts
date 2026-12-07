@@ -1,13 +1,13 @@
+import {
+  unusedApplicationActions,
+  initializeEmptyApplication,
+} from '../helpers/application.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import {
-  applicationContract,
-  defineContract,
-  type JsonObject,
-} from '../../src/contracts/index.js';
+import { defineContract, type JsonObject } from '../../src/contracts/index.js';
 import { createServer } from '../../src/entries/web/server.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
@@ -76,44 +76,31 @@ for (const priorStatus of ['unknown', 'running'])
     function setup(plugin: string, outputSchema: JsonObject = schema) {
       const registry = new Registry();
       registry.registerPolicy('test.policy', policyPath);
-      registry.registerOperation({
+      registry.registerApplication({
         id: 'test.application',
-        contract: applicationContract,
         configSchema: schema,
-        async create() {
-          return {
-            async execute(input, ctx): Promise<JsonObject> {
-              const request = object(input);
-              if (request.action === 'acquire') {
-                visits.push(['acquire', request.instanceId]);
-                return {
-                  action: 'acquire',
-                  execution: { capability: request.capability },
-                  instanceId: request.instanceId,
-                };
-              }
-              if (request.action === 'release') {
-                visits.push(['release', request.instanceId]);
-                return {
-                  action: 'release',
-                  instanceId: request.instanceId,
-                  status: 'released',
-                };
-              }
-              visits.push('initialize');
-              const ref = await ctx.artifacts.putJson({
-                kind: 'file-tree',
-                files: [],
-              });
-              return {
-                action: 'initialize',
-                target: {},
-                capabilities: [],
-                initialCandidateRef: await ctx.recordCandidate(ref, null),
-              };
-            },
-            async dispose() {},
-          };
+        actions: {
+          ...unusedApplicationActions,
+          async initialize(input, ctx) {
+            visits.push('initialize');
+            return initializeEmptyApplication(input, ctx);
+          },
+          async acquire(input) {
+            visits.push(['acquire', input.instanceId]);
+            return {
+              action: 'acquire',
+              execution: { capability: input.capability },
+              instanceId: input.instanceId,
+            };
+          },
+          async release(input) {
+            visits.push(['release', input.instanceId]);
+            return {
+              action: 'release',
+              instanceId: input.instanceId,
+              status: 'released',
+            };
+          },
         },
       });
       registry.registerOperation({

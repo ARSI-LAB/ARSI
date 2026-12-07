@@ -14,10 +14,6 @@ import { createServer } from '../../src/entries/web/server.js';
 const execute = promisify(execFile);
 const cli = resolve('src/entries/cli/main.ts');
 const tsx = pathToFileURL(createRequire(import.meta.url).resolve('tsx')).href;
-const applicationModule = pathToFileURL(
-  resolve('src/contracts/plugin-types/application.ts'),
-).href;
-
 async function runCli(root: string, ...args: string[]): Promise<unknown> {
   const result = await execute(
     process.execPath,
@@ -39,21 +35,18 @@ async function fixture(): Promise<string> {
     join(root, 'extension/index.mjs'),
     `
 import { fileURLToPath } from 'node:url';
-import { applicationContract } from ${JSON.stringify(applicationModule)};
+const unexpected = async () => { throw Error('Unexpected Application action'); };
 export async function register(registry) {
-  registry.registerOperation({
-    id: 'external.application', contract: applicationContract,
+  registry.registerApplication({
+    id: 'external.application',
     configSchema: { type: 'object', additionalProperties: false },
-    async create() {
-      return {
-        async execute(input, context) {
-          if (input.action !== 'initialize') throw Error('Unexpected action');
-          const artifact = await context.artifacts.putJson({ kind: 'file-tree', files: [] });
-          return { action: 'initialize', capabilities: [], target: {},
-            initialCandidateRef: await context.recordCandidate(artifact, null) };
-        },
-        async dispose() {},
-      };
+    actions: {
+      async initialize(input, context) {
+        const artifact = await context.artifacts.putJson({ kind: 'file-tree', files: [] });
+        return { action: input.action, capabilities: [], target: {},
+          initialCandidateRef: await context.recordCandidate(artifact, null) };
+      },
+      validate: unexpected, commit: unexpected, acquire: unexpected, release: unexpected
     },
   });
   registry.registerPolicy('external.policy', fileURLToPath(new URL('./policy.yaml', import.meta.url)));
@@ -84,6 +77,29 @@ budget: { operations: 5, elapsedWallMs: 30000 }
   );
   return root;
 }
+
+test('CLI reports a missing Application action while loading an external plugin', async (t) => {
+  const directory = await mkdtemp(
+    join(tmpdir(), 'rsi-incomplete-application-'),
+  );
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  await writeFile(
+    join(directory, 'index.mjs'),
+    `
+export function register(registry) {
+  const unexpected = async () => { throw Error('Unexpected instance creation'); };
+  registry.registerApplication({
+    id: 'external.incomplete', configSchema: {}, create: unexpected,
+    actions: { initialize: unexpected, commit: unexpected, acquire: unexpected, release: unexpected }
+  });
+}
+`,
+  );
+  await assert.rejects(
+    runCli(directory, 'catalog', '--plugin-dir', directory),
+    /external\.incomplete.*missing handler for validate/,
+  );
+});
 
 test('CLI loads external implementation and Policy for catalog, doctor and execution', async () => {
   const root = await fixture();

@@ -1,6 +1,11 @@
 import { createIsolatedInstance } from '../manager/instances.js';
 import { managedAgentOperation } from '../services/agent-execution/task.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
+import {
+  applicationContract,
+  type ApplicationDefinition,
+} from '../../contracts/plugin-types/application.js';
+import { applicationPlugin } from './application.js';
 import { Context } from '@deepseek-ai/cordis';
 import type {
   JsonObject,
@@ -74,6 +79,22 @@ export class Registry {
     };
   }
   registerOperation<
+    I extends JsonValue,
+    O extends JsonValue,
+    C extends JsonObject,
+  >(definition: OperationDefinition<I, O, C>): () => void {
+    if (definition.contract.id === applicationContract.id)
+      throw new Error(
+        `Application ${definition.id}: use registerApplication with all five action handlers`,
+      );
+    return this.register(definition);
+  }
+  registerApplication<C extends JsonObject = JsonObject, State = void>(
+    definition: ApplicationDefinition<C, State>,
+  ): () => void {
+    return this.register(applicationPlugin(definition));
+  }
+  private register<
     I extends JsonValue,
     O extends JsonValue,
     C extends JsonObject,

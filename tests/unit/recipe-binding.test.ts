@@ -1,10 +1,10 @@
+import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { stringify } from 'yaml';
-import { applicationContract } from '../../src/contracts/plugin-types/application.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { reflectionContract } from '../../src/contracts/plugin-types/reflection.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
@@ -194,9 +194,9 @@ async function recipeFixture(t: test.TestContext): Promise<{
     await registry.dispose();
     await rm(directory, { recursive: true, force: true });
   });
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'application.test',
-    contract: applicationContract,
+    actions: unusedApplicationActions,
     configSchema: {
       type: 'object',
       properties: { source: { type: 'string', 'x-rsi-path': 'file' } },
@@ -614,7 +614,7 @@ test('bundled Recipes preserve time budgets and optional token limits', async (t
 test('Gym GAIA Recipe separates train_full search from holdout promotion', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
-  registry.registerOperation(agentbundleDefinition);
+  registry.registerApplication(agentbundleDefinition);
   registry.registerOperation(piDefinition);
   registry.registerOperation(proposerDefinition);
   registry.registerOperation(memoryDefinition);

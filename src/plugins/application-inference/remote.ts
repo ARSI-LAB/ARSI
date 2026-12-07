@@ -24,12 +24,6 @@ import type { RemoteInferenceConfig } from './schema.js';
 
 const namespace = 'application-inference-remote';
 const logger = getLogger(['arsi', 'plugin', 'inference']);
-interface RemoteBackend extends ApplicationBackend {
-  validateInstance(
-    instance: JsonObject,
-    context: RuntimeContext,
-  ): Promise<void>;
-}
 async function fact(
   services: RuntimeContext,
   key: string,
@@ -194,7 +188,7 @@ function verifiedResources(response: JsonObject): JsonObject {
 export async function createRemoteBackend(
   config: RemoteInferenceConfig,
   services: RuntimeContext,
-): Promise<RemoteBackend> {
+): Promise<ApplicationBackend> {
   const { remote, endpoint, healthcheck: health = {} } = config;
   const origin = endpointOrigin(endpoint.origin);
   const basePath = endpoint.basePath ?? '/v1';
@@ -462,7 +456,7 @@ export async function createRemoteBackend(
     }),
     verify,
     release,
-    async validateInstance(instance, context): Promise<void> {
+    async resume(instance, context): Promise<void> {
       const instanceId = string(instance.instanceId);
       const saved = await fact(services, instanceId);
       if (!saved || saved.status !== 'running')

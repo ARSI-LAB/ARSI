@@ -231,7 +231,7 @@ test('a direct inference evaluation fails and releases a rejected remote instanc
   const registry = new Registry();
   const manager = new Manager({ registry, rootDirectory: f.root });
   try {
-    registry.registerOperation(inferenceDefinition);
+    registry.registerApplication(inferenceDefinition);
     registry.registerOperation({
       id: 'test.inference-evaluator',
       contract: inferencebenchContract,
@@ -865,7 +865,7 @@ test('a handled startup rejection leaves the real Manager alive for later trials
   const registry = new Registry();
   const manager = new Manager({ registry, rootDirectory: f.root });
   try {
-    registry.registerOperation(inferenceDefinition);
+    registry.registerApplication(inferenceDefinition);
     registry.registerOperation({
       id: 'test.inference-evaluator',
       contract: inferencebenchContract,
@@ -1031,7 +1031,7 @@ test('remote Application rejects malformed tuning content as a candidate error',
       await assert.rejects(
         app.execute(
           {
-            action: 'validate-edit',
+            action: 'validate',
             parentCandidateRef: parent.ref,
             artifactRef: await services.artifacts.capture(edit.directory),
           },

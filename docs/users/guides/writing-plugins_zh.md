@@ -10,7 +10,7 @@
 
 根据插件要完成的工作选择契约。契约规定调用的输入和输出，插件负责具体实现及其配置。已有契约符合需求时，直接复用对应的契约对象和类型：
 
-| 契约与字段定义                                                                           | 用途                                         | 导入的契约对象              |
+| 契约与字段定义                                                                           | 用途                                         | 公共契约对象                |
 | ---------------------------------------------------------------------------------------- | -------------------------------------------- | --------------------------- |
 | [contract.application](../../../src/contracts/plugin-types/application.ts)               | 管理优化目标、提交候选、获取和释放运行实例。 | `applicationContract`       |
 | [contract.agent](../../../src/contracts/plugin-types/agent.ts)                           | 执行模型请求与工具调用。                     | `agentContract`             |
@@ -26,15 +26,70 @@
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | 按网格搜索顺序生成参数候选。                 | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | 管理有状态搜索、请求工作并接收反馈。         | `iterativeProposerContract` |
 
-每个普通插件只实现一个公共契约。Application 等契约包含多种动作，由同一个 `execute` 按 `input.action` 区分。
+每个插件实现一个公共契约。Application 通过 `registry.registerApplication(definition)` 注册，其他插件通过 `registry.registerOperation(definition)` 注册。
 
 - 输入、输出类型及 Schema 见表中的定义文件，插件只需声明自己的配置 Schema。
 
 Policy 的 `require` 指定所需契约，绑定时需要选择满足该契约的插件。这样可以为同一 Policy 更换实现；概念说明见[Contract、Schema 与 Binding](../concepts/architecture_zh.md#contractschema-与-binding)。
 
+## 注册 Application
+
+Application 在 `actions` 中提供全部五个处理函数。每个函数接收对应动作的输入、当前调用的 RuntimeContext 和该 Application 实例的状态，并返回包含对应 `action` 字段的输出。Registry 自动关联 `contract.application`。
+
+需要实例状态时，用 `create(config, services)` 为每个实例初始化一次状态，用 `dispose(state)` 释放实例持有的资源。无状态的 Application 可以省略两者。`ApplicationDefinition<Config, State>` 和 `ApplicationActions<State>` 都可以从 `arsi` 或 `arsi/contracts` 导入。
+
+下面的扩展将基线目录保存为不可变制品，拒绝编辑，供请求 `artifact` 能力的 Evaluator 读取。
+
+```ts
+import type { Registry } from 'arsi';
+import { OperationRejectedError, type ApplicationDefinition } from 'arsi/contracts';
+
+type Config = { baseline: string };
+
+async function rejectEdit(): Promise<never> {
+  throw new OperationRejectedError('This Application accepts only its baseline.');
+}
+
+const application: ApplicationDefinition<Config, string> = {
+  id: 'application.baseline',
+  configSchema: {
+    type: 'object',
+    properties: { baseline: { type: 'string', 'x-rsi-path': 'local-directory' } },
+    required: ['baseline'],
+    additionalProperties: false,
+  },
+  async create(config) {
+    return config.baseline;
+  },
+  actions: {
+    async initialize({ action }, ctx, directory) {
+      const ref = await ctx.artifacts.capture(directory);
+      const initialCandidateRef = await ctx.recordCandidate(ref, null);
+      return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
+    },
+    validate: rejectEdit,
+    commit: rejectEdit,
+    async acquire({ action, candidateRef, instanceId, capability }, ctx) {
+      if (capability !== 'artifact') throw new Error('Expected artifact capability.');
+      const { artifactRef } = await ctx.readCandidate(candidateRef);
+      return { action, instanceId, execution: { artifactRef } };
+    },
+    async release({ action, instanceId }) {
+      return { action, instanceId, status: 'released' };
+    },
+  },
+};
+
+export function register(registry: Registry): void {
+  registry.registerApplication(application);
+}
+```
+
+支持编辑的 Application 在 `validate` 中检查已捕获的 `artifactRef`，在 `commit` 中按相同规则检查 `editRef` 指向的工作区。`acquire` 和 `release` 根据传入的 `instanceId` 管理执行资源。基于文件的实现见 [AgentBundle Application](../../../src/plugins/application-agentbundle/index.ts)。
+
 ## 插件定义包含什么
 
-`OperationDefinition<I, O, C>` 描述插件定义，三个类型参数分别是输入、输出和配置，详见[接口定义](../../../src/contracts/operation.ts)。
+其他插件用 `OperationDefinition<I, O, C>` 描述操作，三个类型参数分别是输入、输出和配置，详见[接口定义](../../../src/contracts/operation.ts)。
 
 | 字段                   | 含义                            | 填写方式                                                                             |
 | ---------------------- | ------------------------------- | ------------------------------------------------------------------------------------ |
@@ -49,7 +104,7 @@ Policy 的 `require` 指定所需契约，绑定时需要选择满足该契约�
 
 ### 可选的诊断和清理事件
 
-用 `registry.registerOperation(definition)` 注册插件。按需在 `create(config, ctx)` 中通过 `ctx.event.on` 订阅 `doctor` 和 `cleanup`。两个事件都可省略。诊断和清理命令都会创建临时实例，清理预览也如此。对可复用资源的修改应放在收到 `dryRun: false` 的清理回调中。示例见[插件诊断与资源清理](runtime-events_zh.md#插件诊断与资源清理)。
+按需在 `create(config, ctx)` 中通过 `ctx.event.on` 订阅 `doctor` 和 `cleanup`。两个事件都可省略。诊断和清理命令都会创建临时实例，清理预览也如此。对可复用资源的修改应放在收到 `dryRun: false` 的清理回调中。示例见[插件诊断与资源清理](runtime-events_zh.md#插件诊断与资源清理)。
 
 | 能力      | 注册方式                                        | 处理器返回值                                               |
 | --------- | ----------------------------------------------- | ---------------------------------------------------------- |
@@ -94,7 +149,7 @@ Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置�
 
   启动 CLI 前执行 `export MODEL_API_KEY='your-api-key'`，运行时 `agent.pi` 会读取该变量作为密钥。自定义插件要支持这种写法，也需要实现环境变量读取逻辑；在 Schema 中声明 `type: 'string'` 只会检查字段类型。
 
-### create 的返回对象
+### create 返回的操作实例
 
 Registry 会校验配置副本并填充 Schema 默认值，再把它交给 `create(config, context)`。该函数初始化插件并返回**插件实例**。
 
@@ -201,7 +256,7 @@ export const keepParentDefinition: OperationDefinition<
 
 Runtime 通过注册 ID 查找插件。创建文件或在 Recipe 中填写 ID 都不会自动加载代码，需要针对新增的插件进行注册操作。
 
-> 开发内置插件时，从 `src/plugins/<name>/index.ts` 导出插件的 `OperationDefinition`，在 `src/runtime/builtins.ts` 中导入该定义并加入 [`definitions` 数组](../../../src/runtime/builtins.ts)，然后执行 `pnpm build`。
+> 开发内置插件时，从 `src/plugins/<name>/index.ts` 导出定义，在 [builtins.ts](../../../src/runtime/builtins.ts) 中注册，然后执行 `pnpm build`。
 
 1. 使用自定义插件工程自己的构建命令生成 `dist/proposer-keep-parent/`。创建 `~/.arsi/plugins/my-extension/`，再将编译结果及运行时依赖部署到该目录，保留相对目录结构。
 
@@ -297,7 +352,7 @@ arsi run my-experiment/recipe.yaml --id custom-run --plugin-dir ./my-extension
 
 ## 使用 RuntimeContext
 
-Runtime 将 `context` 传给 `create` 和每次 `execute`。插件通过它读取候选、保存结果、调用其他插件和响应取消，完整接口见[上下文字段](../../../src/contracts/runtime/execution.ts)与[服务接口](../../../src/contracts/runtime/services.ts)。
+Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数和其他插件的 `execute`。插件通过它读取候选、保存结果、调用其他插件和响应取消，完整接口见[上下文字段](../../../src/contracts/runtime/execution.ts)与[服务接口](../../../src/contracts/runtime/services.ts)。
 
 | 需要做什么         | 使用的字段或方法                                         | 作用                                                                     |
 | ------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -340,14 +395,14 @@ const result = await context.invokeAgent('agent', {
 
 从 `result.text` 读取最终回复。交付文件时，在 `capture` 中列出授权目录。`result.snapshotRef` 指向的清单按目录顺序保存条目。通过校验的条目包含 `artifactRef` 和可为空字符串的 `reason`，被拒绝的条目包含 `error`。`requestFileEdit` 可准备候选副本并读取该清单。
 
-通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate-edit` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate-edit' }`。Memory 和 Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
+通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate' }`。Memory 和 Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
 
 在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
 
 ### 调用与资源清理
 
-- 加载 Recipe 时只装配定义；运行时再调用 `create` 创建实例、调用 `execute` 执行业务。Runtime 负责校验输入输出并记录调用。
-- 同一实例可服务多次调用，也可能被并行调用。每次调用的数据和临时资源放在本次调用内，使用当前 `execute` 收到的上下文；`create` 收到的上下文用于实例资源。
+- 加载 Recipe 时只装配定义。运行时，Runtime 创建实例、校验调用的输入输出，并调用对应的 Application 动作处理函数或其他插件的 `execute`。
+- 同一实例可服务多次调用，也可能被并行调用。每次调用的数据和临时资源放在本次调用内，使用当前处理函数收到的上下文。`create` 收到的上下文用于实例资源。
 - 将取消信号传给外部请求和耗时操作。调用创建的工作区、文件及临时进程在 `finally` 中释放；长期资源在 `dispose` 中释放。`create` 返回前失败时，自行清理已经创建的资源。
 
 ## 在宿主程序中使用

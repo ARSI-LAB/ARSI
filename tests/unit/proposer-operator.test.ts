@@ -705,7 +705,7 @@ test('standalone summaries preserve the complete rationale after proposal resour
     calls
       .filter((call) => call.bindingId === '_application')
       .map((call) => object(call.input).action)
-      .filter((action) => action === 'validate-edit' || action === 'commit'),
+      .filter((action) => action === 'validate' || action === 'commit'),
     [],
   );
 });

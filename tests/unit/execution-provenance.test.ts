@@ -1,14 +1,11 @@
+import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
-import {
-  applicationContract,
-  defineContract,
-  type JsonObject,
-} from '../../src/contracts/index.js';
+import { defineContract } from '../../src/contracts/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
@@ -24,38 +21,33 @@ test('Manager loop candidates retain their producer paths through child applicat
     await registry.dispose();
     await rm(root, { recursive: true, force: true });
   });
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'test.application',
-    contract: applicationContract,
     configSchema: { type: 'object' },
-    async create() {
-      return {
-        async execute(input, context): Promise<JsonObject> {
-          const request = object(input);
-          if (request.action === 'initialize')
-            return {
-              action: 'initialize',
-              target: {},
-              capabilities: [],
-              initialCandidateRef: await context.recordCandidate(
-                await context.artifacts.putJson({ baseline: true }),
-                null,
-              ),
-            };
-          if (request.action === 'commit')
-            return {
-              action: 'commit',
-              status: 'created',
-              candidateRef: await context.recordCandidate(
-                string(request.editRef),
-                string(request.parentCandidateRef),
-              ),
-              diffRef: null,
-            };
-          throw new Error('Unexpected application action');
-        },
-        async dispose() {},
-      };
+    actions: {
+      ...unusedApplicationActions,
+      async initialize(_input, context) {
+        return {
+          action: 'initialize',
+          target: {},
+          capabilities: [],
+          initialCandidateRef: await context.recordCandidate(
+            await context.artifacts.putJson({ baseline: true }),
+            null,
+          ),
+        };
+      },
+      async commit(input, context) {
+        return {
+          action: 'commit',
+          status: 'created',
+          candidateRef: await context.recordCandidate(
+            input.editRef,
+            input.parentCandidateRef,
+          ),
+          diffRef: null,
+        };
+      },
     },
   });
   const proposerContract = defineContract({

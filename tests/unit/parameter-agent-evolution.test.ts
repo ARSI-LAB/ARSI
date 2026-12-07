@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   agentContract,
-  applicationContract,
   inferencebenchContract,
   type JsonObject,
 } from '../../src/contracts/index.js';
 import { createRuntime } from '../../src/runtime/context.js';
 import {
   createFileApplication,
+  disposeFileApplication,
+  fileApplicationActions,
   type FileApplicationConfig,
 } from '../../src/plugins/shared/file-application/files.js';
 import { object, string } from '../../src/shared/json.js';
@@ -37,9 +38,10 @@ for (const customized of [false, true]) {
     let proposals = 0;
     let memories = 0;
     let reflections = 0;
-    runtime.registry.registerOperation({
+    runtime.registry.registerApplication({
       id: 'evolution.application',
-      contract: applicationContract,
+      actions: fileApplicationActions,
+      dispose: disposeFileApplication,
       configSchema: { type: 'object' },
       create: (config: FileApplicationConfig, services) =>
         createFileApplication(config, services, {

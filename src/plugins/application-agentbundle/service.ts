@@ -1,25 +1,18 @@
 import { BundleError, createBundleSdk } from 'agent-bundle-core';
 import { OperationRejectedError } from '../../contracts/index.js';
-import type {
-  ApplicationInput,
-  ApplicationOutput,
-  JsonObject,
-  Operation,
-  OperationDefinition,
-} from '../../contracts/index.js';
-import { createFileApplication } from '../shared/file-application/files.js';
+import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
+import {
+  createFileApplication,
+  type FileApplication,
+} from '../shared/file-application/files.js';
 import { validateSkills } from './skills.js';
 import type { AgentbundleConfig } from './schema.js';
 import { checkAgentbundleApplication } from './doctor.js';
 
-export const createApplicationAgentbundle: OperationDefinition<
-  ApplicationInput,
-  ApplicationOutput,
-  AgentbundleConfig
->['create'] = async (
-  config,
-  services,
-): Promise<Operation<ApplicationInput, ApplicationOutput>> => {
+export async function createApplicationAgentbundle(
+  config: AgentbundleConfig,
+  services: RuntimeContext<AgentbundleConfig>,
+): Promise<FileApplication> {
   const operation = await createFileApplication(config, services, {
     capability: 'agentbundle',
     async verify(directory, context): Promise<JsonObject> {
@@ -49,4 +42,4 @@ export const createApplicationAgentbundle: OperationDefinition<
     checkAgentbundleApplication(request, operation),
   );
   return operation;
-};
+}

@@ -10,7 +10,7 @@ This guide explains how to choose a plugin contract, define configuration, imple
 
 Choose a contract based on the work your plugin will do. The contract defines the call's input and output; the plugin supplies the implementation and its configuration. When an existing contract meets your needs, reuse its object and types:
 
-| Contract and field definitions                                                           | Purpose                                                                                      | Contract object to import   |
+| Contract and field definitions                                                           | Purpose                                                                                      | Public contract object      |
 | ---------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------- | --------------------------- |
 | [contract.application](../../../src/contracts/plugin-types/application.ts)               | Manage optimization targets, commit candidates, and acquire and release execution instances. | `applicationContract`       |
 | [contract.agent](../../../src/contracts/plugin-types/agent.ts)                           | Run model requests and tool calls.                                                           | `agentContract`             |
@@ -26,15 +26,70 @@ Choose a contract based on the work your plugin will do. The contract defines th
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | Generate parameter candidates in grid-search order.                                          | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | Manage stateful search, request work, and receive feedback.                                  | `iterativeProposerContract` |
 
-Each regular plugin implements one public contract. Contracts such as Application include multiple actions, handled by the same `execute` according to `input.action`.
+Each plugin implements one public contract. Register Applications with `registry.registerApplication(definition)` and other plugins with `registry.registerOperation(definition)`.
 
 - The linked definition files contain input/output types and Schemas. The plugin only declares its own configuration Schema.
 
 The Policy's `require` specifies the contract, and the binding selects a plugin that satisfies it. This lets the same Policy use different implementations; see [Contract, Schema, and Binding](../concepts/architecture.md#contract-schema-and-binding) for the concepts.
 
+## Register an Application
+
+An Application supplies all five handlers in `actions`. Each receives the input for its action, the current call's RuntimeContext, and the state of this Application instance. Each returns the corresponding output, including its `action` field. The Registry supplies `contract.application`.
+
+Use `create(config, services)` to initialize state once per instance and `dispose(state)` to release instance-owned resources. Stateless Applications can omit both. Import `ApplicationDefinition<Config, State>` and `ApplicationActions<State>` from `arsi` or `arsi/contracts`.
+
+This extension exposes a baseline directory as an immutable artifact. It rejects edits and can serve evaluators that request the `artifact` capability.
+
+```ts
+import type { Registry } from 'arsi';
+import { OperationRejectedError, type ApplicationDefinition } from 'arsi/contracts';
+
+type Config = { baseline: string };
+
+async function rejectEdit(): Promise<never> {
+  throw new OperationRejectedError('This Application accepts only its baseline.');
+}
+
+const application: ApplicationDefinition<Config, string> = {
+  id: 'application.baseline',
+  configSchema: {
+    type: 'object',
+    properties: { baseline: { type: 'string', 'x-rsi-path': 'local-directory' } },
+    required: ['baseline'],
+    additionalProperties: false,
+  },
+  async create(config) {
+    return config.baseline;
+  },
+  actions: {
+    async initialize({ action }, ctx, directory) {
+      const ref = await ctx.artifacts.capture(directory);
+      const initialCandidateRef = await ctx.recordCandidate(ref, null);
+      return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
+    },
+    validate: rejectEdit,
+    commit: rejectEdit,
+    async acquire({ action, candidateRef, instanceId, capability }, ctx) {
+      if (capability !== 'artifact') throw new Error('Expected artifact capability.');
+      const { artifactRef } = await ctx.readCandidate(candidateRef);
+      return { action, instanceId, execution: { artifactRef } };
+    },
+    async release({ action, instanceId }) {
+      return { action, instanceId, status: 'released' };
+    },
+  },
+};
+
+export function register(registry: Registry): void {
+  registry.registerApplication(application);
+}
+```
+
+An editable Application checks a captured `artifactRef` in `validate` and applies the same rules to the workspace identified by `editRef` in `commit`. Use `acquire` and `release` to manage execution resources under the supplied `instanceId`. See the [AgentBundle Application](../../../src/plugins/application-agentbundle/index.ts) for a file-backed implementation.
+
 ## What a plugin definition contains
 
-`OperationDefinition<I, O, C>` describes a plugin definition. Its three type parameters are input, output, and configuration; see the [interface definition](../../../src/contracts/operation.ts).
+For other plugins, `OperationDefinition<I, O, C>` describes an operation. Its three type parameters are input, output, and configuration; see the [interface definition](../../../src/contracts/operation.ts).
 
 | Field                  | Meaning                                                      | How to fill it in                                                                                   |
 | ---------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
@@ -49,7 +104,7 @@ The Policy's `require` specifies the contract, and the binding selects a plugin 
 
 ### Optional diagnostic and cleanup events
 
-Register the plugin with `registry.registerOperation(definition)`. In `create(config, ctx)`, subscribe with `ctx.event.on` to either or both events as needed. Both commands create a temporary instance, including for cleanup previews. Defer changes to reusable resources until the cleanup handler receives `dryRun: false`. See [Plugin diagnostics and resource cleanup](runtime-events.md#plugin-diagnostics-and-resource-cleanup).
+In `create(config, ctx)`, subscribe with `ctx.event.on` to either or both events as needed. Both commands create a temporary instance, including for cleanup previews. Defer changes to reusable resources until the cleanup handler receives `dryRun: false`. See [Plugin diagnostics and resource cleanup](runtime-events.md#plugin-diagnostics-and-resource-cleanup).
 
 | Capability | Registration                                    | Handler result                                                      |
 | ---------- | ----------------------------------------------- | ------------------------------------------------------------------- |
@@ -94,7 +149,7 @@ Runtime merges Policy and Recipe configuration, fills defaults, validates it, an
 
   Set `export MODEL_API_KEY='your-api-key'` before starting the CLI, and `agent.pi` reads that variable as the key at runtime. Custom plugins must implement environment-variable reading to support this syntax; declaring `type: 'string'` in the Schema only checks the field's type.
 
-### The object returned by create
+### The operation instance returned by create
 
 The Registry validates a copy of the configuration and fills its Schema defaults before passing it to `create(config, context)`. The function initializes the plugin and returns an object called a **plugin instance**.
 
@@ -201,7 +256,7 @@ export const keepParentDefinition: OperationDefinition<
 
 Runtime finds plugins by registered ID. Creating a file or adding an ID to a Recipe does not load code automatically. Register each new plugin before using it.
 
-> For a built-in plugin, export its `OperationDefinition` from `src/plugins/<name>/index.ts`. Import the definition in `src/runtime/builtins.ts`, add it to the [`definitions` array](../../../src/runtime/builtins.ts), and run `pnpm build`.
+> For a built-in plugin, export its definition from `src/plugins/<name>/index.ts`, register it in [builtins.ts](../../../src/runtime/builtins.ts), and run `pnpm build`.
 
 1. Run your custom plugin project's own build command to generate `dist/proposer-keep-parent/`. Create `~/.arsi/plugins/my-extension/`, then deploy the compiled files and runtime dependencies there, preserving the relative directory structure.
 
@@ -297,7 +352,7 @@ arsi run my-experiment/recipe.yaml --id custom-run --plugin-dir ./my-extension
 
 ## Use RuntimeContext
 
-Runtime passes `context` to `create` and every `execute` call. Plugins use it to read candidates, save results, call other plugins, and respond to cancellation. See [execution context fields](../../../src/contracts/runtime/execution.ts) and [service interfaces](../../../src/contracts/runtime/services.ts) for the complete interfaces.
+Runtime passes `context` to `create`, to each Application action handler, and to each operation's `execute`. Plugins use it to read candidates, save results, call other plugins, and respond to cancellation. See [execution context fields](../../../src/contracts/runtime/execution.ts) and [service interfaces](../../../src/contracts/runtime/services.ts) for the complete interfaces.
 
 | Task                                 | Field or method                                          | Purpose                                                                                                                                  |
 | ------------------------------------ | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
@@ -340,14 +395,14 @@ const result = await context.invokeAgent('agent', {
 
 Read the final reply from `result.text`. For file edits, list the authorized directories in `capture`. The manifest at `result.snapshotRef` contains one item per directory, in order. An accepted item has an `artifactRef` and a `reason` (possibly empty). A rejected item has an `error`. `requestFileEdit` prepares candidate copies and reads this manifest.
 
-Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application’s `validate-edit` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate-edit' }`. For Memory or Reflection, use `validateResourceEdit(artifactRef)`.
+Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application’s `validate` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate' }`. For Memory or Reflection, use `validateResourceEdit(artifactRef)`.
 
 Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
 
 ### Calls and resource cleanup
 
-- Loading a Recipe only assembles definitions. Execution calls `create` to create instances and `execute` to perform business work. Runtime validates input/output and records calls.
-- One instance can serve multiple calls, including concurrent ones. Keep each call's data and temporary resources local to that call, using the context received by the current `execute`; the `create` context is for instance resources.
+- Loading a Recipe only assembles definitions. During execution, Runtime creates instances, validates call inputs and outputs, and dispatches to the requested Application handler or the operation's `execute`.
+- One instance can serve multiple calls, including concurrent ones. Keep each call's data and temporary resources local to that call, using the context received by the current handler. Use the `create` context for instance resources.
 - Pass cancellation signals to external requests and long-running operations. Release call-owned workspaces, files, and temporary processes in `finally`, and long-lived resources in `dispose`. If `create` fails before returning, clean up any resources it has already created.
 
 ## Use in a host application

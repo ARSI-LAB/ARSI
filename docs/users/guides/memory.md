@@ -116,6 +116,8 @@ When an eligible binding calls `ctx.invokeAgent`, the Runtime mounts its pinned 
 
 ## Execution outcomes and persistence
 
+`memory.agent` edits the active Memory’s working copy in `candidate/`. The Runtime validates the changes before activating a new version.
+
 | Status | Meaning |
 | --- | --- |
 | `activated` | Validated UTF-8 file changes were persisted as a new immutable version and activated for subsequent calls. |

@@ -1,6 +1,11 @@
 import { createIsolatedInstance } from '../manager/instances.js';
 import { managedAgentOperation } from '../services/agent-execution/task.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
+import {
+  applicationContract,
+  type ApplicationDefinition,
+} from '../../contracts/plugin-types/application.js';
+import { applicationPlugin } from './application.js';
 import { Context } from '@deepseek-ai/cordis';
 import type {
   JsonObject,
@@ -15,6 +20,10 @@ import {
 } from '../../contracts/contract.js';
 import { parseConfig, validate } from '../../shared/schema.js';
 import { json, digest } from '../../shared/json.js';
+import {
+  agentExecutionTimeoutMs,
+  withAgentExecutionTimeout,
+} from '../../shared/agent-deadline.js';
 
 interface Registration {
   definition: OperationDefinition;
@@ -74,6 +83,22 @@ export class Registry {
     O extends JsonValue,
     C extends JsonObject,
   >(definition: OperationDefinition<I, O, C>): () => void {
+    if (definition.contract.id === applicationContract.id)
+      throw new Error(
+        `Application ${definition.id}: use registerApplication with all five action handlers`,
+      );
+    return this.register(definition);
+  }
+  registerApplication<C extends JsonObject = JsonObject, State = void>(
+    definition: ApplicationDefinition<C, State>,
+  ): () => void {
+    return this.register(applicationPlugin(definition));
+  }
+  private register<
+    I extends JsonValue,
+    O extends JsonValue,
+    C extends JsonObject,
+  >(definition: OperationDefinition<I, O, C>): () => void {
     const unknown = Object.keys(definition).find(
       (key) =>
         ![
@@ -102,12 +127,19 @@ export class Registry {
         config,
         'plugin config',
       );
+      const timeoutMs =
+        contract.id === agentContract.id
+          ? agentExecutionTimeoutMs(definition.configSchema, configuration)
+          : undefined;
       const instantiate = async (
         runtime: RuntimeContext,
       ): Promise<Operation> => {
         const operation = await definition.create(configuration, runtime);
         return contract.id === agentContract.id
-          ? managedAgentOperation(operation)
+          ? withAgentExecutionTimeout(
+              managedAgentOperation(operation),
+              timeoutMs,
+            )
           : operation;
       };
       if (services.event) return instantiate(services);

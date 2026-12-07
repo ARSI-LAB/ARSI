@@ -59,7 +59,7 @@ arsi（Recursive Self-Improvement）是面向 Agent 和 AI 基础设施的插件
 
 ## RuntimeContext
 
-**RuntimeContext（运行上下文）** 是插件访问 Runtime 服务的入口，通过 `execute(input, context)` 的 `context` 参数传入。它提供当前实验、调用信息和取消信号，以及读取数据、管理工作区、调用其他插件等能力。
+**RuntimeContext（运行上下文）** 是插件访问 Runtime 服务的入口，在每次调用时传给 Application 对应动作的处理函数或其他插件的 `execute`。它提供当前实验、调用信息和取消信号，以及读取数据、管理工作区、调用其他插件等能力。
 
 例如，`candidateRef` 是候选记录的标识，插件通过 `context.readCandidate(candidateRef)` 读取对应记录。完整接口见[使用 RuntimeContext](../guides/writing-plugins_zh.md#使用-runtimecontext)和 [Runtime 服务接口](../../../src/contracts/runtime/services.ts)。
 
@@ -119,8 +119,9 @@ sequenceDiagram
   Core-->>Proposer: 候选文件与执行记录
   Proposer->>Core: 使用当前项目调用 Agent
   Core->>Agent: 请求文件修改方案，有可用 Memory 时附上固定版本
-  Agent-->>Proposer: 修改方案
-  Proposer->>Proposer: 校验方案<br/>在临时工作区应用修改
+  Agent->>Agent: 编辑候选副本
+  Agent-->>Core: 完成任务，可附上说明
+  Core-->>Proposer: 已保存的文件快照和说明
   Proposer->>Core: 提交修改（commit）
   Core->>App: commit，校验修改
 

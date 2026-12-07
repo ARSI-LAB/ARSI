@@ -9,7 +9,6 @@ const legacy = [
     'src/plugins/proposer-agent/execution-context.ts',
     'src/runtime/services/facts/evidence-packets.ts',
   ],
-  ['src/plugins/shared/agent-editing/index.ts', 'src/runtime/storage/index.ts'],
   [
     'src/plugins/shared/agent-editing/project.ts',
     'src/runtime/storage/index.ts',

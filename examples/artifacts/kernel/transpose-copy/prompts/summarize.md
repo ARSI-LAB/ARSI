@@ -54,40 +54,25 @@ Do not automatically blacklist every technique used in a correct no-gain attempt
 
 ## Output
 
-Return exactly these fields in one JSON object matching outputSchema:
+Write an evidence-grounded summary in your final reply using Markdown or plain text.
+RSI attaches the validated outcome, measurements and references to that explanation.
+
+Optionally call `register_insight` once per lesson, specific transformation to avoid,
+or next experiment. Use `lesson`, `avoid`, or `try` as the category. Example tool arguments:
 
 ```json
 {
-  "explanation": "An evidence-grounded explanation of the observed outcome and remaining uncertainty",
-  "lessons": [
-    {
-      "text": "An observation from the supplied formal measurement",
-      "basis": "evaluation"
-    }
-  ],
-  "avoidPatterns": [
-    {
-      "text": "A specifically reported local probe, not a formal result",
-      "basis": "agent-report"
-    }
-  ],
-  "tryPatterns": [
-    { "text": "A concrete next test and its invariant", "basis": "hypothesis" }
-  ]
+  "category": "try",
+  "text": "Isolate the proposed loop change and preserve intermediate precision.",
+  "basis": "hypothesis"
 }
 ```
-
-The arrays may be empty. Do not include wasTransformCorrect, correctness, timings,
-accepted, outcome, candidate/measurement/decision references, edits, or any other
-program-owned field. RSI attaches those validated facts to the stored summary.
-Return JSON only, without a Markdown fence or surrounding prose.
 
 Acceptance records the Selector's decision from the supplied measurements. Report timing differences as observations from those measurements. Claims about reliable speedup require independent repeat measurements and environment evidence supplied with this attempt.
 
 ## Evidence strength
 
-Every item in lessons, avoidPatterns and tryPatterns must have exactly `text` and
-`basis`. Use `evaluation` only for direct observations supported by this attempt's
+Use `evaluation` only for direct observations supported by this attempt's
 formal `measurementRefs` and supplied Evaluator evidence. Existing incumbent
 timing alone is not an evaluation of an unsubmitted candidate. If measurementRefs
 is empty, no item may use `evaluation`.
@@ -103,4 +88,4 @@ failed measured experiment or use it to blacklist a whole transformation family.
 Keep avoid patterns specific to the tested source and conditions. Try patterns
 are optional experiments, not new prerequisites for all future edits. Do not
 require proven speedup or additional profiler counters before any plausible
-contract-preserving candidate may be submitted. The arrays may be empty.
+contract-preserving candidate may be submitted. Register only insights worth retaining.

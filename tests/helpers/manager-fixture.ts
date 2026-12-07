@@ -1,3 +1,7 @@
+import {
+  unusedApplicationActions,
+  initializeEmptyApplication,
+} from './application.js';
 import { object } from '../../src/shared/json.js';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -12,12 +16,26 @@ import type {
   EventPipeline,
 } from '../../src/contracts/index.js';
 import { typedArtifact } from '../../src/contracts/models/measurement.js';
-import {
-  applicationContract,
-  defineContract,
-} from '../../src/contracts/index.js';
+import { defineContract } from '../../src/contracts/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
+
+export function registerManagerApplication(
+  registry: Registry,
+  onInitialize?: (context: RuntimeContext) => Promise<void>,
+): void {
+  registry.registerApplication({
+    id: 'test.application',
+    configSchema: { type: 'object' },
+    actions: {
+      ...unusedApplicationActions,
+      async initialize(input, context) {
+        await onInitialize?.(context);
+        return initializeEmptyApplication(input, context);
+      },
+    },
+  });
+}
 
 export async function managerFixture(
   execute: (context: RuntimeContext) => Promise<JsonValue>,
@@ -25,6 +43,7 @@ export async function managerFixture(
     config?: JsonObject;
     budget?: Record<string, number>;
     plugins?: OperationDefinition[];
+    register?(registry: Registry): void;
     bindings?: Record<string, Binding>;
     context?: RuntimeContext;
     policy?: JsonObject;
@@ -49,32 +68,7 @@ export async function managerFixture(
     context: options.context,
   });
   try {
-    registry.registerOperation({
-      id: 'test.application',
-      contract: applicationContract,
-      configSchema: { type: 'object' },
-      async create(_config, _context) {
-        return {
-          async execute(_input, context) {
-            await options.initialize?.(context);
-            const artifact = await context.artifacts.putJson({
-              kind: 'file-tree',
-              files: [],
-            });
-            return {
-              action: 'initialize',
-              target: {},
-              capabilities: [],
-              initialCandidateRef: await context.recordCandidate(
-                artifact,
-                null,
-              ),
-            };
-          },
-          async dispose() {},
-        };
-      },
-    });
+    registerManagerApplication(registry, options.initialize);
     const driver: OperationDefinition = {
       id: 'test.driver',
       contract: defineContract({
@@ -96,6 +90,7 @@ export async function managerFixture(
     registry.registerOperation(driver);
     for (const plugin of options.plugins ?? [])
       registry.registerOperation(plugin);
+    options.register?.(registry);
     const bindings = {
       driver: { plugin: driver.id, config: options.config ?? {} },
       ...options.bindings,

@@ -52,10 +52,7 @@ test('architecture checks module boundaries, public layout, and the exact shrink
     'src/plugins/proposer-agent/execution-context.ts',
     "import '../../runtime/services/facts/evidence-packets.js';",
   );
-  write(
-    'src/plugins/shared/agent-editing/index.ts',
-    "import '../../../runtime/storage/index.js';",
-  );
+  write('src/plugins/shared/agent-editing/index.ts');
   write(
     'src/plugins/shared/agent-editing/project.ts',
     [

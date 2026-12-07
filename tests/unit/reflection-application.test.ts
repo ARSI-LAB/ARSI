@@ -18,10 +18,11 @@ import { fork } from 'node:child_process';
 import filesystem from 'node:fs/promises';
 import { syncBuiltinESMExports } from 'node:module';
 import type { JsonObject, FileTreeFile } from '../../src/contracts/index.js';
+import { defineContract } from '../../src/contracts/index.js';
 import {
-  applicationContract,
-  defineContract,
-} from '../../src/contracts/index.js';
+  initializeEmptyApplication,
+  unusedApplicationActions,
+} from '../helpers/application.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
@@ -1051,10 +1052,11 @@ test('separate process active and cleaning-up experiments block apply from any o
     script,
     `import { Manager } from ${JSON.stringify(source('../../src/runtime/manager/index.ts'))};
 import { Registry } from ${JSON.stringify(source('../../src/runtime/registry/index.ts'))};
-import { applicationContract, defineContract } from ${JSON.stringify(source('../../src/contracts/index.ts'))};
+import { defineContract } from ${JSON.stringify(source('../../src/contracts/index.ts'))};
+import { initializeEmptyApplication, unusedApplicationActions } from ${JSON.stringify(source('../helpers/application.ts'))};
 const registry = new Registry();
 const wait = (name) => { process.send(name); return new Promise(resolve => process.once('message', resolve)); };
-registry.registerOperation({ id: 'controlled.application', contract: applicationContract, configSchema: {type:'object'}, async create(){return {async execute(_input,ctx){return {action:'initialize',target:{},capabilities:[],initialCandidateRef:await ctx.recordCandidate(await ctx.artifacts.putJson({kind:'file-tree',files:[]}),null)}},async dispose(){}}}});
+registry.registerApplication({ id: 'controlled.application', configSchema: {type:'object'}, actions: {...unusedApplicationActions, initialize: initializeEmptyApplication} });
 registry.registerOperation({ id: 'controlled.worker', contract: defineContract({ id:'contract.controlled-worker',input_schema:{type:'object'},output_schema:{type:'object'} }),configSchema:{type:'object'},async create(){return {async execute(){await wait('running');return {}},async dispose(){await wait('cleanup')}}}});
 registry.registerPolicy('controlled',${JSON.stringify(policy)});
 const manager = new Manager({registry,rootDirectory:${JSON.stringify(f.project)},directory:${JSON.stringify(f.directory)}});
@@ -1189,25 +1191,12 @@ test('a fresh experiment loads and delivers resources explicitly applied from an
     await registry.dispose();
     await rm(f.root, { recursive: true, force: true });
   });
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'fresh.application',
-    contract: applicationContract,
     configSchema: { type: 'object' },
-    async create() {
-      return {
-        async execute(_input, ctx) {
-          return {
-            action: 'initialize',
-            target: {},
-            capabilities: [],
-            initialCandidateRef: await ctx.recordCandidate(
-              await ctx.artifacts.putJson({ kind: 'file-tree', files: [] }),
-              null,
-            ),
-          };
-        },
-        async dispose() {},
-      };
+    actions: {
+      ...unusedApplicationActions,
+      initialize: initializeEmptyApplication,
     },
   });
   const contract = defineContract({

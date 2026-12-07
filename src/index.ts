@@ -40,6 +40,6 @@ export {
 
 // Extensions can request edits without committing candidates before domain validation.
 export {
-  requestEdit,
+  requestFileEdit,
   agentConfigSchema,
 } from './plugins/shared/agent-editing/index.js';

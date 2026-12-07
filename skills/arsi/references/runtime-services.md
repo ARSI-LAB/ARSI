@@ -1,6 +1,6 @@
 # Public plugin services
 
-Use `context` supplied to `execute(input, context)` for experiment-scoped calls. `create(config, services)` receives host services but does not establish an active experiment. Do not call recordCandidate on `runtime.context` outside Manager execution, manually forge a scope, or destructure methods that require `this`.
+Use the current `context` supplied to an Application action handler or an operation's `execute` for experiment-scoped calls. `create(config, services)` receives host services but does not establish an active experiment. Do not call recordCandidate on `runtime.context` outside Manager execution, manually forge a scope, or destructure methods that require `this`.
 
 | Call                                                                | Result / ownership                                                              |
 | ------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
@@ -30,7 +30,9 @@ A custom Application initializes with `const artifactRef = await context.artifac
 
 The complete [proposer](../assets/minimal/extension/operations.mjs) demonstrates the regular edit flow: read parent → `workspaces.create(parent.artifactRef, input.parent)` → write permitted files → `application({ action: 'commit', parentCandidateRef, editRef: workspace.ref })` → release workspace in finally. `editRef` is a workspace reference, not an artifact reference or path. Preserve `created` vs `no-change` and nullable diffRef.
 
-Application contract actions are initialize, commit, acquire (`candidateRef`, `instanceId`, `capability`) and release (`instanceId`). Acquire returns `execution`; release returns `{ action: 'release', instanceId, status: 'released' }`. Prefer `withInstance` in evaluators to manual lease management.
+Applications support `initialize`, `validate`, `commit`, `acquire`, and `release`. Use `validate` to check a captured `artifactRef` against `parentCandidateRef` and optional `editConstraints` before committing the workspace. Success returns `{ action: 'validate' }`.
+
+`acquire` takes `candidateRef`, `instanceId`, and `capability` and returns `execution`. `release` takes `instanceId` and returns `{ action: 'release', instanceId, status: 'released' }`. Use `withInstance` to manage evaluator leases.
 
 ## Measurement and evidence
 

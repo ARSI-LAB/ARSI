@@ -51,6 +51,7 @@
     "@earendil-works/pi-coding-agent": "1.5.0",
     "@fastify/static": "10.1.7",
     "@logtape/logtape": "2.4.2",
+    "@modelcontextprotocol/sdk": "1.32.1",
     "agent-bundle-core": "git+https://github.com/ARSI-LAB/agentbundle.git#0.0.2&path:/packages/core",
     "ajv": "8.20.0",
     "arsi-evaluator": "git+https://github.com/ARSI-LAB/ARSI-Evaluator.git#0.0.7",

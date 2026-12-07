@@ -1,4 +1,5 @@
-import type { JsonObject, JsonSchema } from '../contracts/json.js';
+import type { Operation } from '../contracts/operation.js';
+import type { JsonObject, JsonSchema, JsonValue } from '../contracts/json.js';
 
 /** Standalone backend calls own their timer. Managed attempts inherit the invocation timer. */
 export const timedAgentCall = Symbol('timed Agent call');
@@ -40,5 +41,33 @@ export function agentExecutionDeadline(
     [Symbol.dispose]() {
       clearTimeout(timer);
     },
+  };
+}
+
+/** A standalone invocation owns its deadline. Inner Agent operations inherit it. */
+export function withAgentExecutionTimeout<
+  I extends JsonValue,
+  O extends JsonValue,
+>(operation: Operation<I, O>, timeoutMs: number | undefined): Operation<I, O> {
+  if (timeoutMs === undefined) return operation;
+  return {
+    async execute(input, context) {
+      if (
+        timedAgentCall in context &&
+        context[timedAgentCall] === context.callId
+      )
+        return operation.execute(input, context);
+      using deadline = agentExecutionDeadline(context.signal, timeoutMs);
+      const output = await operation.execute(
+        input,
+        context.extend({
+          signal: deadline.signal,
+          [timedAgentCall]: context.callId,
+        }),
+      );
+      deadline.signal.throwIfAborted();
+      return output;
+    },
+    dispose: () => operation.dispose(),
   };
 }

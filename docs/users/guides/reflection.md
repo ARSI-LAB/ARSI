@@ -129,6 +129,8 @@ To let Reflection revise a custom plugin's resources:
 
 ## Execution outcomes and persistence
 
+`reflection.agent` edits the selected resources under `candidate/`. The Runtime verifies resource ownership and the revised binding configuration before activation.
+
 | Status | Meaning |
 | --- | --- |
 | `activated` | Validated edits were saved as a joint revision, materialized under `.rsi/experiments/<experiment-id>/revisions/<revision-id>/resources/`, and activated for all affected bindings (`changedBindings`). |

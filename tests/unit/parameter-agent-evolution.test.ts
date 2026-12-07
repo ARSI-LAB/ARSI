@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   agentContract,
-  applicationContract,
   inferencebenchContract,
   type JsonObject,
 } from '../../src/contracts/index.js';
 import { createRuntime } from '../../src/runtime/context.js';
 import {
   createFileApplication,
+  disposeFileApplication,
+  fileApplicationActions,
   type FileApplicationConfig,
 } from '../../src/plugins/shared/file-application/files.js';
 import { object, string } from '../../src/shared/json.js';
@@ -37,9 +38,10 @@ for (const customized of [false, true]) {
     let proposals = 0;
     let memories = 0;
     let reflections = 0;
-    runtime.registry.registerOperation({
+    runtime.registry.registerApplication({
       id: 'evolution.application',
-      contract: applicationContract,
+      actions: fileApplicationActions,
+      dispose: disposeFileApplication,
       configSchema: { type: 'object' },
       create: (config: FileApplicationConfig, services) =>
         createFileApplication(config, services, {
@@ -129,17 +131,14 @@ for (const customized of [false, true]) {
               );
               if (memories === 2)
                 throw new Error('Simulated Memory backend failure');
-              return memories === 1
-                ? {
-                    edits: [
-                      {
-                        path: 'index.md',
-                        content: 'Measured lesson: check graph coverage.',
-                      },
-                    ],
-                    reason: 'Record evidence',
-                  }
-                : { edits: [], reason: 'Existing lesson remains sufficient' };
+              assert.equal(request.tools, undefined);
+              if (memories !== 1)
+                return { text: 'Existing lesson remains sufficient' };
+              await writeFile(
+                join(cwd, 'candidate/index.md'),
+                'Measured lesson: check graph coverage.',
+              );
+              return { text: 'Record evidence' };
             }
             if (string(request.message).includes(reflectionGoal)) {
               reflections++;
@@ -155,17 +154,14 @@ for (const customized of [false, true]) {
                 ),
                 /proposer/,
               );
-              return reflections === 1
-                ? {
-                    edits: [
-                      {
-                        path: 'resources/proposer/prompt',
-                        content: revisedPrompt,
-                      },
-                    ],
-                    reason: 'Improve hypothesis discrimination',
-                  }
-                : { edits: [], reason: 'No further prompt changes' };
+              assert.equal(request.tools, undefined);
+              if (reflections !== 1)
+                return { text: 'No further prompt changes' };
+              await writeFile(
+                join(cwd, 'candidate/resources/proposer/prompt'),
+                revisedPrompt,
+              );
+              return { text: 'Improve hypothesis discrimination' };
             }
             proposals++;
             events.push('propose');
@@ -177,14 +173,7 @@ for (const customized of [false, true]) {
                   : /Propose configuration candidates/,
               );
               assert.equal(Object.hasOwn(metadata, 'memory'), false);
-              return {
-                proposals: [
-                  {
-                    edits: [],
-                    reason: 'Need a different supported mechanism.',
-                  },
-                ],
-              };
+              return { text: 'Need a different supported mechanism.' };
             } else {
               assert.equal(
                 await readFile(join(cwd, 'context/memory/index.md'), 'utf8'),
@@ -195,20 +184,16 @@ for (const customized of [false, true]) {
                 /Revised method: distinguish graph coverage/,
               );
             }
-            return {
-              proposals: [
-                {
-                  edits: [
-                    {
-                      op: 'replace',
-                      path: 'tuning.json',
-                      content: JSON.stringify({ batch: proposals }),
-                    },
-                  ],
-                  reason: 'Test a discriminating configuration',
-                },
-              ],
-            };
+            await writeFile(
+              join(cwd, 'candidates/01/tuning.json'),
+              JSON.stringify({ batch: proposals }),
+            );
+            await mkdir(join(cwd, 'notes'), { recursive: true });
+            await writeFile(
+              join(cwd, 'notes/01.md'),
+              'Test a discriminating configuration',
+            );
+            return { text: 'Updated the first configuration candidate.' };
           },
           async dispose() {},
         };

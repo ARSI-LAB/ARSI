@@ -13,7 +13,11 @@ import {
   cleanupEvaluatorBinding,
   recordCleanupInput,
 } from '../../src/plugins/shared/evaluator-adapter/cleanup.js';
-import { managerFixture } from '../helpers/manager-fixture.js';
+import {
+  managerFixture,
+  registerManagerApplication,
+} from '../helpers/manager-fixture.js';
+import { unusedApplicationActions } from '../helpers/application.js';
 import {
   agentContract,
   defineContract,
@@ -308,9 +312,7 @@ test('manual cleanup reaches the archived plugin and its unstarted replacement a
     'test.policy',
     join(manager.rootDirectory, 'policy.yaml'),
   );
-  registry.registerOperation(
-    f.manager.options.registry.get('test.application'),
-  );
+  registerManagerApplication(registry);
   registry.registerOperation(finish);
   const notified: string[] = [];
   const lifecycle: string[] = [];
@@ -629,39 +631,37 @@ test('standalone cleanup previews saved Application and evolution bindings witho
   t.after(f.dispose);
   const { manager } = f;
   const registry = manager.options.registry;
-  for (const definition of [
-    { ...registry.get('test.application'), id: 'test.app' },
-    {
-      ...registry.get('test.driver'),
-      contract: agentContract,
-      id: 'agent.pi',
-    },
-    {
-      ...registry.get('test.driver'),
-      contract: memoryContract,
-      id: 'test.memory',
-    },
-    {
-      ...registry.get('test.driver'),
-      contract: reflectionContract,
-      id: 'test.reflection',
-    },
-  ]) {
+  async function attachPreview(config: JsonObject, ctx: RuntimeContext) {
+    assert.equal(config.label, ctx.bindingId);
+    await assert.rejects(
+      async () => ctx.facts.write('preview-writes', ctx.bindingId, {}),
+      /Cleanup previews cannot write facts/,
+    );
+    ctx.event.on('rsi/cleanup', async ({ bindingId, facts }) => {
+      await assert.rejects(
+        async () => facts.write('preview-writes', bindingId, {}),
+        /Cleanup previews cannot write facts/,
+      );
+      return [{ key: bindingId, status: 'preview' }];
+    });
+  }
+  registry.registerApplication({
+    id: 'test.app',
+    configSchema: registry.get('test.application').configSchema,
+    create: attachPreview,
+    actions: unusedApplicationActions,
+  });
+  for (const [id, contract] of [
+    ['agent.pi', agentContract],
+    ['test.memory', memoryContract],
+    ['test.reflection', reflectionContract],
+  ] as const) {
     registry.registerOperation({
-      ...definition,
+      ...registry.get('test.driver'),
+      id,
+      contract,
       async create(config, ctx) {
-        assert.equal(config.label, ctx.bindingId);
-        await assert.rejects(
-          async () => ctx.facts.write('preview-writes', ctx.bindingId, {}),
-          /Cleanup previews cannot write facts/,
-        );
-        ctx.event.on('rsi/cleanup', async ({ bindingId, facts }) => {
-          await assert.rejects(
-            async () => facts.write('preview-writes', bindingId, {}),
-            /Cleanup previews cannot write facts/,
-          );
-          return [{ key: bindingId, status: 'preview' }];
-        });
+        await attachPreview(config, ctx);
         return {
           async execute() {
             return assert.fail('unexpected execute');

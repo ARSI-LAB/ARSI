@@ -16,63 +16,48 @@ import {
 } from '../../src/runtime/storage/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { artifactSelectorDefinition } from '../../src/plugins/selector-artifacts/index.js';
-import { object, string } from '../../src/shared/json.js';
+import { string } from '../../src/shared/json.js';
 import {
   managerFixture,
   measurementFixture,
 } from '../helpers/manager-fixture.js';
 
-test('four invalid anonymous comparisons retain the first supplied candidate and its measurement', async (t) => {
-  const pairs: { candidateRef: string; measurementRef: string }[] = [];
+test('an invalid anonymous label is rejected immediately, and four missing selections fail the call', async (t) => {
+  let rounds = 0;
   const agent: OperationDefinition = {
     id: 'test.out-of-range',
     contract: agentContract,
     configSchema: {},
     create: async () => ({
-      execute: async () => ({ selectedIndex: 100, reason: 'Invalid choice' }),
+      async execute(_input, ctx) {
+        rounds++;
+        await assert.rejects(ctx.callAgentTool('select', { label: 100 }));
+        return {
+          text: JSON.stringify({
+            selectedIndex: 0,
+            reason: 'The first candidate seems best.',
+          }),
+        };
+      },
       async dispose() {},
     }),
   };
   const f = await managerFixture(
     async (ctx): Promise<JsonObject> => {
-      if (pairs.length < 2) {
-        const parent = string(
-          (await ctx.applicationMetadata()).initialCandidateRef,
-        );
-        const candidateRef =
-          pairs.length === 0
-            ? parent
-            : await ctx.recordCandidate(
-                await ctx.artifacts.putJson({ kind: 'file-tree', files: [] }),
-                parent,
-              );
-        const measurement = {
-          ...(await measurementFixture(ctx)),
-          candidateRef,
-        };
-        pairs.push({
-          candidateRef,
-          measurementRef: await ctx.recordMeasurement(measurement),
-        });
-        return {};
-      }
-      const output = object(
-        await ctx.invoke('selector', { candidates: pairs, rubric: 'Quality' }),
+      const candidateRef = string(
+        (await ctx.applicationMetadata()).initialCandidateRef,
       );
-      const decision = object(
-        await ctx.artifacts.readJson(string(output.decisionRef)),
+      const measurementRef = await ctx.recordMeasurement(
+        await measurementFixture(ctx),
       );
-      assert.equal(output.candidateRef, pairs[0]?.candidateRef);
-      assert.equal(output.measurementRef, pairs[0]?.measurementRef);
-      assert.equal(decision.selectionMethod, 'first-candidate-fallback');
-      assert.ok(Array.isArray(decision.candidates));
-      assert.equal(
-        object(decision.candidates[Number(decision.selectedIndex)])
-          .originalIndex,
-        0,
+      await assert.rejects(
+        ctx.invoke('selector', {
+          candidates: [{ candidateRef, measurementRef }],
+          rubric: 'Quality',
+        }),
+        /select/i,
       );
-      assert.match(string(decision.reason), /comparison was unavailable/);
-      return { completed: true };
+      return {};
     },
     {
       plugins: [agent, artifactSelectorDefinition],
@@ -83,14 +68,6 @@ test('four invalid anonymous comparisons retain the first supplied candidate and
           config: { agentRef: 'agent', prompt: './selector.md' },
         },
       },
-      policy: {
-        steps: ['first', 'second', 'select'].map((id) => ({
-          id,
-          type: 'invoke',
-          use: 'driver',
-        })),
-        output: '${{ steps.select.output }}',
-      },
     },
   );
   t.after(f.dispose);
@@ -98,15 +75,14 @@ test('four invalid anonymous comparisons retain the first supplied candidate and
     join(f.manager.rootDirectory, 'selector.md'),
     'Compare the deliveries.',
   );
-  const result = await f.run();
-  assert.equal(result.status, 'succeeded');
-  assert.deepEqual(result.output, { completed: true });
-  assert.equal(
-    (await f.manager.facts.list('calls')).filter(
-      (c) => c.bindingId === 'agent' && c.status === 'failed',
-    ).length,
-    4,
+  assert.equal((await f.run()).status, 'succeeded');
+  assert.equal(rounds, 4);
+  const calls = (await f.manager.facts.list('calls')).filter(
+    (call) => call.bindingId === 'selector',
   );
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0]?.status, 'failed');
+  assert.equal(calls[0]?.output, undefined);
 });
 
 test('registered artifact selector explicitly requests delivery evidence', async () => {
@@ -161,7 +137,10 @@ test('registered artifact selector explicitly requests delivery evidence', async
           ),
           [{ label: 0, delivery: { delivery: 'public result' } }],
         );
-        return { selectedIndex: 0, reason: 'Best delivery' };
+        return {
+          text: 'Best delivery',
+          toolCalls: [{ name: 'select', input: { label: 0 } }],
+        };
       },
     });
     const context: RuntimeContext = new RuntimeContext().extend({

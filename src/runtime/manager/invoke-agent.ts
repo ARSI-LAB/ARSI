@@ -4,19 +4,11 @@ import type {
   AgentOutput,
   RuntimeContext,
 } from '../../contracts/index.js';
-import {
-  AgentOutputError,
-  AgentOutputRetriesExhaustedError,
-  isRetryableAgentOutputError,
-} from '../../contracts/runtime/errors.js';
-import { freezeSnapshot, object } from '../../shared/json.js';
-import { errorText } from '../../shared/errors.js';
+import { freezeSnapshot, digest } from '../../shared/json.js';
+import { isUnknownOutcome } from '../../shared/errors.js';
+import { agentContract } from '../../contracts/plugin-types/agent.js';
+import { parseConfig } from '../../shared/schema.js';
 import { agentExecutionDeadline } from '../../shared/agent-deadline.js';
-import {
-  formatCorrection,
-  maxAgentFormatRetries,
-  validatedFallback,
-} from '../../shared/agent-output.js';
 import type { MemoryDelivery } from '../evolution/memory-delivery.js';
 import { assertCallAdmitted, type CallExecutor } from './calls.js';
 import { agentReplayKey } from './retry.js';
@@ -34,6 +26,7 @@ export function createAgentInvoker(
   policyPath?: string,
 ) => Promise<AgentOutput> {
   const occurrences = new Map<string, number>();
+  const unconfirmed = new Map<string, unknown>();
   return async function (agentRef, input, options, policyPath) {
     const timeoutMs = bindingTimeout(agentRef);
     using deadline =
@@ -42,92 +35,68 @@ export function createAgentInvoker(
         : agentExecutionDeadline(this.signal, timeoutMs);
     const signal = deadline?.signal ?? this.signal;
     const request = structuredClone(input);
-    const fallbackOutput = structuredClone(
-      options?.fallbackOutput ?? request.outputSchema.default,
-    );
-    let requestPath = policyPath;
-    const recovery = options?.retryInvalidOutput !== false;
-    const explicit = options?.retryInvalidOutput === true;
-    if (recovery && !requestPath) {
-      // A resumed parent prepares the same project under a different absolute cwd.
-      const key = agentReplayKey(
+    signal.throwIfAborted();
+    // Preserve caller order even when concurrent admission hooks settle in reverse.
+    const key =
+      policyPath ??
+      agentReplayKey(
         agentRef,
-        this.callId,
         this.callId,
         request,
-        `artifact:${basename(dirname(request.cwd))}`,
+        'artifact:' + basename(dirname(request.cwd)),
       );
-      requestPath = `${key}/default`;
-      if (explicit) {
-        const occurrence = (occurrences.get(key) ?? 0) + 1;
-        occurrences.set(key, occurrence);
-        requestPath = `${key}/${occurrence}`;
-      }
+    const owner = policyPath ?? this.callId;
+    if (unconfirmed.has(owner)) throw unconfirmed.get(owner);
+    let path = policyPath;
+    if (!path) {
+      const occurrence = (occurrences.get(key) ?? 0) + 1;
+      occurrences.set(key, occurrence);
+      path = key + '/' + occurrence;
     }
-    let message = request.message;
-    let phase: 'first' | 'default' | 'retry' = explicit ? 'first' : 'default';
-    for (let retry = 0; ; retry++) {
-      signal.throwIfAborted();
-      const event = freezeSnapshot({
-        experimentId: this.experimentId,
-        callerBindingId: this.bindingId,
-        callerDirectory: this.directory,
+    const event = freezeSnapshot({
+      experimentId: this.experimentId,
+      callerBindingId: this.bindingId,
+      callerDirectory: this.directory,
+      agentRef,
+      input: request,
+    });
+    delivery?.pin(event, this);
+    const decision = await this.event.waterfall(
+      'rsi/before-agent-invoke',
+      withEventSignal(event, signal),
+      async () => ({ kind: 'proceed', input: structuredClone(event.input) }),
+    );
+    signal.throwIfAborted();
+    assertCallAdmitted(decision);
+    const admitted = structuredClone(decision.input);
+    if (
+      digest(admitted.tools ?? []) !== digest(request.tools ?? []) ||
+      digest(admitted.capture ?? []) !== digest(request.capture ?? [])
+    )
+      throw new Error(
+        'Agent admission cannot change the business tools or capture directories',
+      );
+    if (unconfirmed.has(owner)) throw unconfirmed.get(owner);
+    const output = await calls
+      .invoke(
         agentRef,
-        input: { ...request, message },
+        admitted,
+        this.extend({ agentDelivery: options }),
+        path,
+        {
+          metadata: decision.metadata,
+          deadlineSignal: deadline?.signal,
+        },
+      )
+      .catch((error: unknown) => {
+        if (isUnknownOutcome(error)) unconfirmed.set(owner, error);
+        throw error;
       });
-      delivery?.pin(event, this);
-      const decision = await this.event.waterfall(
-        'rsi/before-agent-invoke',
-        withEventSignal(event, signal),
-        async () => ({ kind: 'proceed', input: structuredClone(event.input) }),
-      );
-      signal.throwIfAborted();
-      assertCallAdmitted(decision);
-      const admitted = structuredClone(decision.input);
-      const final = retry === maxAgentFormatRetries;
-      try {
-        const output = object(
-          await calls.invoke(
-            agentRef,
-            admitted,
-            this,
-            !explicit && retry === 0
-              ? policyPath
-              : requestPath && `${requestPath}/attempt-${retry}`,
-            {
-              metadata: decision.metadata,
-              deadlineSignal: deadline?.signal,
-              outputRecovery: recovery ? phase : undefined,
-            },
-          ),
-        );
-        deadline?.signal.throwIfAborted();
-        return output;
-      } catch (error) {
-        if (!recovery || !isRetryableAgentOutputError(error)) throw error;
-        signal.throwIfAborted();
-        this.scope?.signal.throwIfAborted();
-        if (final) {
-          const fallback = validatedFallback(
-            fallbackOutput,
-            request.outputSchema,
-            admitted.outputSchema,
-          );
-          if (
-            fallback &&
-            typeof fallback === 'object' &&
-            !Array.isArray(fallback)
-          )
-            return fallback;
-          throw new AgentOutputRetriesExhaustedError(
-            retry,
-            new AgentOutputError(errorText(error.message), { cause: error }),
-            admitted.outputSchema,
-          );
-        }
-        message = formatCorrection(request.message, retry + 1, error);
-        phase = 'retry';
-      }
-    }
+    deadline?.signal.throwIfAborted();
+    return parseConfig<AgentOutput>(
+      agentContract.output_schema,
+      output,
+      'Agent delivery',
+    );
   };
 }

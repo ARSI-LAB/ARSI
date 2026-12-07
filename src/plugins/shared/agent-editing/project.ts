@@ -37,6 +37,7 @@ export async function prepareAgentProject(
   files: JsonObject,
   skills: readonly string[],
   roles: readonly AgentRole[],
+  directories?: Readonly<Record<string, string | null>>,
 ): Promise<string> {
   await mkdir(context.directory, { recursive: true });
   const staging = await mkdtemp(join(context.directory, 'agent-input-'));
@@ -129,6 +130,10 @@ export async function prepareAgentProject(
       if (typeof content !== 'string')
         throw new Error(`Expected text for project file ${path}`);
       await write(path, content);
+    }
+    for (const [path, artifact] of Object.entries(directories ?? {})) {
+      const directory = join(staging, safePath(path));
+      if (artifact) await context.artifacts.materialize(artifact, directory);
     }
     return await publishAgentProject(
       staging,

@@ -5,13 +5,14 @@ import { join } from 'node:path';
 import test from 'node:test';
 import {
   agentContract,
-  applicationContract,
   inferencebenchContract,
   type JsonObject,
 } from '../../src/contracts/index.js';
 import { createRuntime } from '../../src/runtime/context.js';
 import {
   createFileApplication,
+  disposeFileApplication,
+  fileApplicationActions,
   type FileApplicationConfig,
 } from '../../src/plugins/shared/file-application/files.js';
 import { object, string } from '../../src/shared/json.js';
@@ -29,9 +30,12 @@ test('Manager runs the Agent Policy with direct evaluation, bounded search, and 
   const releases: (number | null)[] = [];
   const candidateParents = new Map<string, string | null>();
   let modelCalls = 0;
-  runtime.registry.registerOperation({
+  let interruptSecondCommit = false;
+  const recoveredVerifications: number[] = [];
+  runtime.registry.registerApplication({
     id: 'test.parameter-application',
-    contract: applicationContract,
+    actions: fileApplicationActions,
+    dispose: disposeFileApplication,
     configSchema: { type: 'object' },
     create: (config: FileApplicationConfig, services) =>
       createFileApplication(config, services, {
@@ -39,10 +43,28 @@ test('Manager runs the Agent Policy with direct evaluation, bounded search, and 
         async describeTarget() {
           return { parameterCatalog: { max_num_seqs: { kind: 'integer' } } };
         },
-        async verify(directory) {
-          return object(
-            JSON.parse(await readFile(join(directory, 'tuning.json'), 'utf8')),
+        async verify(directory, context) {
+          const contents = await readFile(
+            join(directory, 'tuning.json'),
+            'utf8',
           );
+          const config = object(JSON.parse(contents));
+          if (context.experimentId === 'recover-batch') {
+            recoveredVerifications.push(Number(config.max_num_seqs));
+            if (
+              interruptSecondCommit &&
+              contents.startsWith('{ ') &&
+              (await context.facts.list('calls')).some(
+                (receipt) =>
+                  receipt.callId === context.callId &&
+                  object(receipt.input).action === 'commit',
+              )
+            ) {
+              interruptSecondCommit = false;
+              throw new Error('interrupted while verifying candidate 02');
+            }
+          }
+          return config;
         },
         async acquire(_directory, config) {
           const size = Number(config.max_num_seqs);
@@ -124,7 +146,7 @@ test('Manager runs the Agent Policy with direct evaluation, bounded search, and 
           );
           assert.match(metadata, /parameterCatalog/);
           const current = JSON.parse(
-            await readFile(join(cwd, 'candidate/tuning.json'), 'utf8'),
+            await readFile(join(cwd, 'candidates/01/tuning.json'), 'utf8'),
           );
           assert.match(instructions, /Optimize the scheduler/);
           assert.match(
@@ -141,40 +163,25 @@ test('Manager runs the Agent Policy with direct evaluation, bounded search, and 
           );
           assert.equal(current.max_num_seqs, 8);
           assert.equal(object(JSON.parse(metadata)).maxCandidates, 3);
-          return {
-            proposals: [
-              {
-                edits: [
-                  {
-                    op: 'replace',
-                    path: 'tuning.json',
-                    content: '{"max_num_seqs":16}',
-                  },
-                ],
-                reason: 'Raise concurrency',
-              },
-              {
-                edits: [
-                  {
-                    op: 'replace',
-                    path: 'tuning.json',
-                    content: '{ "max_num_seqs" : 8 }\n',
-                  },
-                ],
-                reason: 'Repeat baseline with different formatting',
-              },
-              {
-                edits: [
-                  {
-                    op: 'replace',
-                    path: 'tuning.json',
-                    content: '{"max_num_seqs":12}',
-                  },
-                ],
-                reason: 'Try an intermediate value',
-              },
+          assert.equal(object(input).tools, undefined);
+          const alternatives = [
+            ['01', '{"max_num_seqs":16}', 'Raise concurrency'],
+            [
+              '02',
+              '{ "max_num_seqs" : 8 }\n',
+              'Repeat baseline with different formatting',
             ],
-          };
+            ['03', '{"max_num_seqs":12}', 'Try an intermediate value'],
+          ] as const;
+          await mkdir(join(cwd, 'notes'), { recursive: true });
+          for (const [slot, contents, reason] of alternatives) {
+            await writeFile(
+              join(cwd, 'candidates', slot, 'tuning.json'),
+              contents,
+            );
+            await writeFile(join(cwd, 'notes', slot + '.md'), reason);
+          }
+          return { text: 'Prepared three ranked candidates.' };
         },
         async dispose() {},
       };
@@ -273,6 +280,35 @@ test('Manager runs the Agent Policy with direct evaluation, bounded search, and 
         candidateParents.get(string(object(trial).candidateRef)),
         output.baselineCandidateRef,
       );
+
+    interruptSecondCommit = true;
+    await assert.rejects(
+      runtime.manager.run(recipe, { id: 'recover-batch' }),
+      /interrupted while verifying candidate 02/,
+    );
+    const firstCommit = (await runtime.manager.facts.list('calls')).find(
+      (receipt) =>
+        receipt.experimentId === 'recover-batch' &&
+        receipt.bindingId === '_application' &&
+        receipt.status === 'succeeded' &&
+        object(receipt.input).action === 'commit',
+    );
+    assert.ok(firstCommit);
+    const reusedCandidate = object(firstCommit.output).candidateRef;
+    const resumed = await runtime.manager.run(recipe, {
+      id: 'recover-batch',
+      resume: true,
+    });
+    const restored = object(resumed.output).trials;
+    assert.ok(Array.isArray(restored));
+    assert.equal(object(restored[0]).candidateRef, reusedCandidate);
+    // Initialization, baseline acquisition, preflight, commits (including one retry), and candidate acquisitions.
+    assert.deepEqual(
+      recoveredVerifications,
+      [8, 8, 16, 8, 12, 16, 8, 8, 12, 16, 8, 12],
+    );
+    assert.deepEqual(benchmarks.slice(-4), [8, 16, 8, 12]);
+    assert.equal(modelCalls, 2);
 
     const cappedRecipe = join(root, 'capped.json');
     const capped = object(JSON.parse(await readFile(recipe, 'utf8')));

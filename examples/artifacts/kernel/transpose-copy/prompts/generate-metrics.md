@@ -28,21 +28,18 @@ history. When the measured kernel is below 0.1 ms, prioritize simple adjustments
 such as one tile change or one load hoist. Use another launch or autotuning only
 when the existing structure requires it.
 
-## Output
+## Deliver the edit
 
-Return only JSON edits/reason matching outputSchema. For a supported change,
-edits must contain exactly one entry with the exact path given by `sourcePath` and content containing
-the complete replacement Python file. Do not split one file replacement into
-multiple edits. When no supported modification remains, return an empty edits
-array and an explicit reason. Use only exact paths from `editablePaths` in `context/input.json` for edits. Preserve
-kernel_function, task semantics, precision, output allocation/aliasing and input
-mutation rules, and authorized editing constraints. Do not weaken checks, fabricate
-measurements, or replace existing Triton work with PyTorch compute. Preserve
-unrelated math and launch behavior unless the hypothesis requires their coordinated
-change. Reference examples are guidance, never source of measured timing or verified
-hardware facts. Correctness, runtime improvement and confidence are separate.
-Before returning an edit, check fresh-call output coverage, tail masks, aliasing,
-live tile size, and that every launch argument has exactly one owner.
+Edit `candidate/<sourcePath>` using the exact path listed in `editablePaths`
+in `context/input.json`. Preserve `kernel_function`, task semantics, precision,
+output allocation, aliasing and input mutation rules. Keep unrelated math and
+launch behavior unless the hypothesis requires a coordinated change. Preserve
+Triton computation and the existing checks.
+
+Before you finish, check fresh-call output coverage, tail masks, aliasing, live
+tile size and that every launch argument has exactly one owner. In your final
+reply, explain the edit and its expected tradeoff. If no supported change
+remains, leave the candidate unchanged and explain why.
 
 ## Use history without turning uncertainty into a ban
 
@@ -65,11 +62,11 @@ experiment distinct; explain that difference.
 A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
 it does not need a demonstrated speedup. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
-for empty edits. Do not run timing sweeps or use ad hoc local timings to decide
+to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector
 decides promotion. Cheap static checks of bounds and coverage are appropriate.
 
 If the recommended implementation violates an invariant, correct the implementation
-while preserving the hypothesis when possible. Return empty edits only when no
-reasonable, distinct, testable edit can be formed within the authorized scope;
+while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
+can be formed within the authorized scope.
 explain the concrete obstacle. Do not claim that this proves global optimality.

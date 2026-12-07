@@ -22,7 +22,7 @@ try {
 }
 ```
 
-Register in this same host, either through pluginDirectories or `runtime.registry.registerOperation(definition)` / `registerPolicy(id, absolutePath)`. `runtime` exposes context, registry, manager and dispose; there are no recipes/definitions/runs/queries service facades. A separate CLI process does not inherit registrations.
+Register in this host using `pluginDirectories` or the corresponding `runtime.registry` method. Use `registerApplication(definition)` for Applications, `registerOperation(definition)` for other plugins, and `registerPolicy(id, absolutePath)` for Policies. `runtime` exposes context, registry, manager and dispose; there are no recipes/definitions/runs/queries service facades. A separate CLI process does not inherit registrations.
 
 `manager.run(path, { id?, resume?, signal? })` is awaited by its owner. For cancellation pass an AbortController signal or await `manager.cancel(id)`, then observe completion/cleanup. `manager.get(id)` returns the record; `manager.list()` returns records. Read [recovery](cli.md#resume-an-existing-experiment) before resuming uncertain effects.
 

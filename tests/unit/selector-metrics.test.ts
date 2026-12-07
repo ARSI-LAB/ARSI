@@ -640,7 +640,7 @@ test('metric selector compares only the requested AgentX point, checks definitio
     },
     application: async () => ({}),
     applicationMetadata: async () => ({}),
-    invokeAgent: async () => ({}),
+    invokeAgent: async () => ({ text: 'unused' }),
     readEvidence: async () => [],
     invoke: async () => ({}),
     charge: async () => {},

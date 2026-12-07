@@ -1,10 +1,13 @@
+import {
+  unusedApplicationActions,
+  initializeEmptyApplication,
+} from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  applicationContract,
   defineContract,
   reflectionContract,
   type Operation,
@@ -43,29 +46,12 @@ test('Manager activates committed revisions before notifying, retains the old ch
   let oldChain: Promise<undefined> | undefined;
   let executions = 0;
   let proposals = 0;
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'revision.application',
-    contract: applicationContract,
     configSchema: { type: 'object' },
-    async create(_config, services) {
-      return {
-        async execute(_input, context) {
-          const artifactRef = await services.artifacts.putJson({
-            kind: 'file-tree',
-            files: [],
-          });
-          return {
-            action: 'initialize',
-            target: {},
-            capabilities: [],
-            initialCandidateRef: await context.recordCandidate(
-              artifactRef,
-              null,
-            ),
-          };
-        },
-        async dispose() {},
-      };
+    actions: {
+      ...unusedApplicationActions,
+      initialize: initializeEmptyApplication,
     },
   });
   const observer: OperationDefinition = {

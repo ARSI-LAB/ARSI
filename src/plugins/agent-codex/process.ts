@@ -1,19 +1,15 @@
-import { nativeAgentCommand } from '../shared/native-agent/executable.js';
 import type {
   AgentProcessLauncher,
   AgentLineHandler,
 } from '../../contracts/index.js';
-import { codexCommand } from './executable.js';
 export async function runCodexProcess(
-  executable: string,
+  command: { executable: string; args: string[] },
   input: string,
   onLine: AgentLineHandler,
   launch: AgentProcessLauncher,
   configOverrides: string[],
   options: string[],
 ): Promise<void> {
-  const command = codexCommand(executable);
-  const native = await nativeAgentCommand(command.executable);
   const env = { ...process.env };
   if (process.platform === 'win32') {
     // A standalone process cannot use the Desktop app's package identity.
@@ -24,9 +20,8 @@ export async function runCodexProcess(
   }
   await launch(
     {
-      executable: native.command,
+      executable: command.executable,
       args: [
-        ...native.args,
         ...command.args,
         ...configOverrides.flatMap((value) => ['-c', value]),
         'app-server',

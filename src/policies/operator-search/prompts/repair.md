@@ -43,27 +43,15 @@ authorized network tools, consult official documentation for version-sensitive
 compiler errors or API support; otherwise use supplied feedback and retain
 uncertainty.
 
-## Output
+## Deliver the edit
 
-Return exactly one JSON object matching outputSchema:
+Repair the existing files under `candidate/` at the exact paths listed in
+`editablePaths` in `context/input.json`. Keep task and comparison files
+read-only. Exclude tests, timing code, external writes and placeholders.
 
-```json
-{
-  "edits": [
-    {
-      "path": "<one exact path from editablePaths in context/input.json>",
-      "content": "The complete repaired Python source, JSON-escaped"
-    }
-  ],
-  "reason": "The reported defect, the minimal repair and the invariant preserved"
-}
-```
-
-A supported repair supplies one complete replacement per changed file from editablePaths. Do not edit task or
-comparison files, introduce tests, timing code or external writes, or emit
-placeholders. When no supported repair exists, return an empty edits array and
-an explicit reason. Uncertainty is not a successful repair. Return JSON only,
-without fences or surrounding prose; the Policy decides whether to continue.
+Explain the reported defect, the repair and the invariant preserved in your
+final reply. If no supported repair exists, leave the candidate unchanged and
+explain why. The Policy decides whether to continue the repair attempt.
 
 ## Use history without turning uncertainty into a ban
 

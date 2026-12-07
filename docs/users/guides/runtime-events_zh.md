@@ -4,7 +4,7 @@
 
 本指南介绍如何订阅内置事件、发布自定义事件，并在插件生命周期中管理监听与清理。
 
-插件实例在 `create(config, ctx)` 中通过 `ctx.event` 订阅生命周期事件，在 `execute(input, ctx)` 或监听函数中发布事件、调用服务。
+插件实例在 `create(config, ctx)` 中通过 `ctx.event` 订阅生命周期事件，在 Application 动作处理函数、其他插件的 `execute` 或事件监听函数中发布事件、调用服务。
 
 ## 1. 四种分发方式
 
@@ -77,7 +77,7 @@ Agent 准入期间，监听器的 `ctx.signal` 会响应调用方取消和已配
 | `callerBindingId` | `string` | 发起 Agent 调用的绑定名。 |
 | `callerDirectory` | `string` | 调用方拥有的执行目录。 |
 | `agentRef` | `string` | 选用的 Agent 绑定名。 |
-| `input` | `Readonly<AgentInput>` | 递归冻结的请求快照，包含 `message`、`cwd`、`outputSchema` 和可选的 `role`。 |
+| `input`           | `Readonly<AgentInput>` | 递归冻结的请求快照，包含 `message` 和 `cwd`。可选字段包括用于业务操作的 `tools`、用于委派的 `role`、用于直接编辑文件的 `capture`。 |
 
 ### Agent 对话观察
 
@@ -98,7 +98,7 @@ ctx.event.emit('rsi/agent-observation', {
 });
 ```
 
-框架自动将观察数据保存到本次调用的 `ctx.directory` 下的 `agent/events.jsonl`，供 Dashboard 查询。
+框架将观察记录保存到本次调用的 `ctx.directory` 下的 `agent/events.jsonl`。每条记录的 `round` 表示该次调用尝试中第几次启动后端，从 1 开始。
 
 ### Policy 执行
 

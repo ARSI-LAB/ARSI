@@ -27,9 +27,10 @@ import { operatorbenchDefinition } from '../plugins/evaluator-operatorbench/inde
 import type { OperationDefinition } from '../contracts/index.js';
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
+  registry.registerApplication(agentbundleDefinition);
+  registry.registerApplication(inferenceDefinition);
+  registry.registerApplication(kernelApplicationDefinition);
   const definitions: OperationDefinition[] = [
-    agentbundleDefinition,
-    inferenceDefinition,
     piDefinition,
     codexDefinition,
     claudeCodeDefinition,
@@ -49,7 +50,6 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
     inferenceSelectorDefinition,
     metricSelectorDefinition,
     artifactSelectorDefinition,
-    kernelApplicationDefinition,
     operatorbenchDefinition,
   ];
   for (const definition of definitions) registry.registerOperation(definition);

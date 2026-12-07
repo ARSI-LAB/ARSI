@@ -1,10 +1,13 @@
+import {
+  unusedApplicationActions,
+  initializeEmptyApplication,
+} from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  applicationContract,
   defineContract,
   reflectionContract,
   type JsonObject,
@@ -30,9 +33,8 @@ test('Reflection preserves root overrides and resumes from locked definitions wi
   let initializations = 0;
   let interruption: AbortController | undefined;
   const generations: { binding: string; goal: string }[] = [];
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'scoped.application',
-    contract: applicationContract,
     configSchema: { type: 'object' },
     async create(_config, services) {
       services.event.on('rsi/policy-step-completed', (event) => {
@@ -48,21 +50,13 @@ test('Reflection preserves root overrides and resumes from locked definitions wi
           );
         }
       });
-      return {
-        async execute(_input, context) {
-          initializations++;
-          return {
-            action: 'initialize',
-            target: {},
-            capabilities: [],
-            initialCandidateRef: await context.recordCandidate(
-              await context.artifacts.putJson({ kind: 'file-tree', files: [] }),
-              null,
-            ),
-          };
-        },
-        async dispose() {},
-      };
+    },
+    actions: {
+      ...unusedApplicationActions,
+      async initialize(input, context) {
+        initializations++;
+        return initializeEmptyApplication(input, context);
+      },
     },
   });
   const worker: OperationDefinition = {

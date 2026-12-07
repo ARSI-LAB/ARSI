@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, posix } from 'node:path';
 import {
   parseFileTree,
+  OperationRejectedError,
   type Binding,
   type FileTreeFile,
   type JsonObject,
@@ -9,8 +10,10 @@ import {
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { persistFact } from '../storage/persistence-error.js';
 import type { RuntimeEvolutionResult } from './records.js';
+import { validateSnapshotFile } from './snapshot-paths.js';
 import {
   assignPointer,
   memberPath,
@@ -23,7 +26,6 @@ import {
   type ResourceMember,
 } from './resources.js';
 import {
-  optionalFact,
   runEvolutionCycle,
   type CycleOptions,
   type EvolutionCycle,
@@ -241,11 +243,19 @@ function checkMembers(
     for (const member of root.members) {
       const path = memberPath(root, member);
       if (member.kind === 'file' && !files.has(path))
-        throw new Error(
+        throw new OperationRejectedError(
           'Reflection delete denied: required file member ' + path,
         );
-      if (member.kind === 'directory' && files.has(path))
-        throw new Error('Reflection replaced directory member ' + path);
+      if (member.kind === 'directory')
+        for (
+          let ancestor = path;
+          ancestor !== '.';
+          ancestor = posix.dirname(ancestor)
+        )
+          if (files.has(ancestor))
+            throw new OperationRejectedError(
+              `Reflection replaced directory member ${path} with a file at ${ancestor}`,
+            );
     }
 }
 function changedOwners(
@@ -264,13 +274,28 @@ function changedOwners(
         path === root.artifactPath ||
         (root.kind === 'directory' && path.startsWith(root.artifactPath + '/')),
     );
-    if (!root) throw new Error('Reflection edit outside authorized resource');
-    if (!after) throw new Error('Reflection delete denied');
+    if (!root)
+      throw new OperationRejectedError(
+        'Reflection edit outside authorized resource: ' + path,
+      );
+    if (!after)
+      throw new OperationRejectedError('Reflection delete denied: ' + path);
+    if (root.kind === 'directory')
+      validateSnapshotFile(path.slice(root.artifactPath.length + 1));
     if ((after.mode & 0o111) !== 0 || (before && after.mode !== before.mode))
-      throw new Error('Reflection resource mode change denied');
-    new TextDecoder('utf-8', { fatal: true }).decode(
-      Buffer.from(after.base64, 'base64'),
-    );
+      throw new OperationRejectedError(
+        'Reflection resource mode change denied: ' + path,
+      );
+    try {
+      new TextDecoder('utf-8', { fatal: true }).decode(
+        Buffer.from(after.base64, 'base64'),
+      );
+    } catch (cause) {
+      throw new OperationRejectedError(
+        'Invalid UTF-8 Reflection resource: ' + path,
+        { cause },
+      );
+    }
     for (const member of root.members)
       if (covers(root, member, path)) changed.add(member.binding);
   }
@@ -416,7 +441,32 @@ async function reviseResources(
       evidenceViewRef: collected.ref,
     });
   assertScope();
-  const result = object(await cycle.invoke(input));
+  const artifacts = options.context.artifacts;
+  const oldFiles = parseFiles(await artifacts.readJson(before));
+  async function owners(artifactRef: string): Promise<string[]> {
+    return changedOwners(
+      roots,
+      oldFiles,
+      parseFiles(await artifacts.readJson(artifactRef)),
+    );
+  }
+  const selectedConstraints = canonical(input.editConstraints);
+  const directories = roots
+    .filter((root) => root.kind === 'directory')
+    .map((root) => root.artifactPath);
+  const validateResourceEdit = Object.assign(
+    async (artifactRef: string) => {
+      await owners(artifactRef);
+    },
+    {
+      directoryRootsFor(constraints: JsonObject) {
+        return canonical(constraints) === selectedConstraints
+          ? directories
+          : [];
+      },
+    },
+  );
+  const result = object(await cycle.invoke(input, validateResourceEdit));
   assertScope();
   const reason =
     typeof result.reason === 'string' ? result.reason : 'no resource changes';
@@ -428,12 +478,7 @@ async function reviseResources(
   if (canonical(proposal.parentRevisionRefs) !== canonical(parents))
     throw new Error('Reflection parent revisions differ');
   const after = string(proposal.resourceRef);
-  const artifacts = options.context.artifacts;
-  const changedBindings = changedOwners(
-    roots,
-    parseFiles(await artifacts.readJson(before)),
-    parseFiles(await artifacts.readJson(after)),
-  );
+  const changedBindings = await owners(after);
   if (!changedBindings.length) return finish('no-change', { parents, reason });
   const revision =
     'revision-' + digest({ parentRef, after, evolutionId: identity });

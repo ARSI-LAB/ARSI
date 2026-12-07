@@ -5,11 +5,10 @@ import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { operatorProposerContract } from '../../src/contracts/plugin-types/proposer-operator.js';
-import { operatorEditOutputSchema } from '../../src/plugins/proposer-operator/schema.js';
 import { parseMetricsDiagnosis as parse } from '../../src/plugins/shared/operator-attempt/service.js';
 import { metricEvidenceGuide } from '../../src/plugins/shared/operator-attempt/metric-evidence.js';
 import { validate } from '../../src/shared/schema.js';
-import { summaryResponseSchema } from '../../src/plugins/shared/operator-attempt/schema.js';
+import { registerInsightSchema } from '../../src/plugins/shared/operator-attempt/schema.js';
 
 test('metrics proposal contract requires current evidence and a positive round', () => {
   const input = {
@@ -87,24 +86,6 @@ test('metric analysis requires measured numeric evidence and keeps model inferen
   );
 });
 
-test('operator edits accept complete source only at the literal Target path', () => {
-  const sourcePath = 'kernels/transpose[0].py';
-  const schema = operatorEditOutputSchema([sourcePath]);
-  assert.doesNotThrow(() =>
-    validate(schema, {
-      edits: [{ path: sourcePath, content: '\u20ac'.repeat(12000) }],
-      reason: 'Complete source subject to the Application Target',
-    }),
-  );
-  for (const path of ['input.py', 'kernels/transpose0.py', 'context/source.py'])
-    assert.throws(() =>
-      validate(schema, {
-        edits: [{ path, content: 'invalid replacement' }],
-        reason: 'Outside the Target',
-      }),
-    );
-});
-
 test('metric diagnosis distinguishes an unsupported search direction from an invalid diagnosis', () => {
   const reply = {
     status: 'no-new-hypothesis',
@@ -135,7 +116,7 @@ test('metric diagnosis distinguishes an unsupported search direction from an inv
   );
 });
 
-test('packaged and example summary JSON examples satisfy the model response contract', async () => {
+test('packaged and example summary prompts demonstrate valid insight tool arguments', async () => {
   for (const path of [
     'src/policies/operator-search/prompts/summarize.md',
     'examples/artifacts/kernel/transpose-copy/prompts/summarize.md',
@@ -143,7 +124,7 @@ test('packaged and example summary JSON examples satisfy the model response cont
     const prompt = await readFile(path, 'utf8');
     const example = prompt.match(/```json\n([\s\S]*?)\n```/);
     assert.ok(example, path);
-    validate(summaryResponseSchema, JSON.parse(example[1]), path);
+    validate(registerInsightSchema, JSON.parse(example[1]), path);
   }
 });
 

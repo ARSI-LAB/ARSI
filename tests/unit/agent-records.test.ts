@@ -8,6 +8,7 @@ import {
   FileAgentRecorder,
   readAgentRecords,
   readAgentPayload,
+  readAgentTrace,
 } from '../../src/runtime/storage/agent-records.js';
 import { agentFixture } from '../fixtures/agent-execution.js';
 
@@ -75,6 +76,40 @@ test('an interrupted trailing append exposes only complete records', async (t) =
   assert.equal(page.recording, 'interrupted');
 });
 
+test('agent records require a positive integral backend round', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-agent-round-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const writer = new FileAgentRecorder(root);
+  const observation = {
+    runId: 'main',
+    event: { type: 'task.submitted', text: 'Task' },
+  } as const;
+  try {
+    for (const round of [0, 1.5])
+      assert.throws(() => writer.record(observation, round), /round/);
+    writer.record(observation);
+  } finally {
+    await writer.close();
+  }
+  await appendFile(
+    join(root, 'agent', 'events.jsonl'),
+    JSON.stringify({
+      sequence: 2,
+      ...observation,
+      type: observation.event.type,
+      recordedAt: new Date().toISOString(),
+      payload: null,
+    }) + '\n',
+  );
+  const page = await readAgentRecords(root, 0, 100, true);
+  assert.deepEqual(
+    page.items.map((record) => record.round),
+    [1],
+  );
+  assert.equal(page.recording, 'interrupted');
+  await assert.rejects(readAgentTrace(root), /round/);
+});
+
 test('an Agent without trace adaptation succeeds when the recording directory cannot be created', async (t) => {
   const f = await agentFixture();
   t.after(() => f.close());
@@ -83,11 +118,11 @@ test('an Agent without trace adaptation succeeds when the recording directory ca
     await f.execute({
       async execute(_input, context) {
         assert.equal(context.signal.aborted, false);
-        return { answer: 'accepted' };
+        return { text: 'accepted' };
       },
       async dispose() {},
     }),
-    { answer: 'accepted' },
+    { text: 'accepted' },
   );
 });
 
@@ -118,11 +153,11 @@ test('an append failure disables recording without cancelling execution or chang
           event: { type: 'run.finished', status: 'completed' },
         });
         assert.equal(context.signal.aborted, false);
-        return { answer: 'accepted' };
+        return { text: 'accepted' };
       },
       async dispose() {},
     }),
-    { answer: 'accepted' },
+    { text: 'accepted' },
   );
   const records = await readAgentRecords(f.context.directory, 0, 100, true);
   assert.equal(records.items.length, 1);
@@ -144,11 +179,11 @@ test('a close failure cannot replace a successful result', async (t) => {
   assert.deepEqual(
     await f.execute({
       async execute() {
-        return { answer: 'accepted' };
+        return { text: 'accepted' };
       },
       async dispose() {},
     }),
-    { answer: 'accepted' },
+    { text: 'accepted' },
   );
 });
 
@@ -191,16 +226,16 @@ for (const outcome of ['invalid output', 'cancelled'] as const) {
           async execute(): Promise<JsonObject> {
             if (outcome === 'cancelled')
               controller.abort(new Error('User cancelled'));
-            return outcome === 'invalid output'
-              ? {}
-              : { answer: 'late result' };
+            return outcome === 'invalid output' ? {} : { text: 'late result' };
           },
           async dispose() {},
         },
         f.request,
         f.context.extend({ signal: controller.signal }),
       ),
-      outcome === 'invalid output' ? /Agent output/ : /User cancelled/,
+      outcome === 'invalid output'
+        ? /Agent reply text must be a string/
+        : /User cancelled/,
     );
   });
 }

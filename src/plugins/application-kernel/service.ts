@@ -1,13 +1,9 @@
 import { createHash } from 'node:crypto';
-import type {
-  ApplicationInput,
-  ApplicationOutput,
-  JsonObject,
-  Operation,
-  OperationDefinition,
-} from '../../contracts/index.js';
+import { OperationRejectedError } from '../../contracts/index.js';
+import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
 import {
   createFileApplication,
+  type FileApplication,
   readInstance,
 } from '../shared/file-application/files.js';
 import { string } from '../../shared/json.js';
@@ -16,21 +12,17 @@ import type { KernelApplicationConfig } from './schema.js';
 import { kernelSourcePath } from '../shared/kernel-execution.js';
 import { checkKernelApplication } from './doctor.js';
 
-export const createApplicationKernel: OperationDefinition<
-  ApplicationInput,
-  ApplicationOutput,
-  KernelApplicationConfig
->['create'] = async (
-  config,
-  services,
-): Promise<Operation<ApplicationInput, ApplicationOutput>> => {
+export async function createApplicationKernel(
+  config: KernelApplicationConfig,
+  services: RuntimeContext<KernelApplicationConfig>,
+): Promise<FileApplication> {
   const sourcePath = kernelSourcePath(config.entryFile);
   const operation = await createFileApplication(config, services, {
     capability: 'kernel-source',
     validateChanges(changes): void {
       for (const change of changes)
         if (change.change !== 'modify')
-          throw new Error(
+          throw new OperationRejectedError(
             `Kernel source inventory is fixed: ${change.change} ${change.path}`,
           );
     },
@@ -80,4 +72,4 @@ export const createApplicationKernel: OperationDefinition<
     checkKernelApplication(request, operation),
   );
   return operation;
-};
+}

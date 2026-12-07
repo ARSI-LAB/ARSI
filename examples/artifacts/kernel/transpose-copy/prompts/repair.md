@@ -43,30 +43,15 @@ launch arguments correspond to the current entry parameters or supported compile
 options exactly once. Generic fusion/GEMM examples do not authorize changing the
 existing public caller or replacing the selected operator's implementation.
 
-## Output
+## Deliver the edit
 
-Return the complete JSON object required by outputSchema:
+Repair `candidate/<sourcePath>` using the exact path listed in
+`editablePaths` in `context/input.json`. Keep task and comparison files
+read-only. Exclude tests, timing code, external writes and placeholders.
 
-```json
-{
-  "edits": [
-    {
-      "path": "<one exact path from editablePaths in context/input.json>",
-      "content": "The complete repaired Python source, JSON-escaped"
-    }
-  ],
-  "reason": "Identify the reported failure, explain the repair and the invariant preserved"
-}
-```
-
-For a supported repair, edits must contain exactly one entry with the exact path given by `sourcePath`
-and content containing the complete repaired Python file. Do not split one
-file replacement into multiple edits.
-
-Use only exact paths from `editablePaths` in `context/input.json` for edits. Return JSON only, without a Markdown fence or prose, and do
-not return a Python code block. A remaining uncertainty is not a successful
-repair. When no supported modification exists, return an empty edits array and
-an explicit reason; the Policy decides whether to end the repair attempt.
+Explain the reported defect, the repair and the invariant preserved in your
+final reply. If no supported repair exists, leave the candidate unchanged and
+explain why. The Policy decides whether to continue the repair attempt.
 
 ## Use history without turning uncertainty into a ban
 

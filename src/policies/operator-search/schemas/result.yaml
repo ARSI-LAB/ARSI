@@ -8,22 +8,19 @@ properties:
     type: string
     minLength: 1
   finalMeasurementRef:
-    type: [string, 'null']
+    type: string
     minLength: 1
   finalDecisionRef:
-    type: [string, 'null']
+    type: string
     minLength: 1
   finalValidity:
     enum:
       - valid
       - invalid
-      - not-run
   finalTimingStable:
-    type:
-      - boolean
-      - 'null'
+    type: 'null'
   delivery:
-    type: [object, 'null']
+    type: object
     additionalProperties: false
     required:
       [
@@ -207,6 +204,7 @@ properties:
       - static
       - metrics
 required:
+  - delivery
   - bestCandidateRef
   - bestMeasurementRef
   - finalMeasurementRef

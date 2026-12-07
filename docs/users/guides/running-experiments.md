@@ -138,15 +138,11 @@ For custom plugins, pass the same `--plugin-dir` used to run the experiment. A m
 
 Cleanup preserves checkpoints, results, logs, and resources still in use by other experiments. A later `--resume` or another experiment of the same type may take longer to start if it needs to pull or rebuild images.
 
-## Triton-Ascend operator delivery
+## Operator delivery by full-call replay
 
-For `triton-ascend`, `policy.operator-search` delivers the winner and its existing search measurement (`bestCandidateRef` and `bestMeasurementRef`). If the baseline wins, its initial measurement is reused. The default consumes zero additional evaluation runs. `finalValidity` is `not-run`, and `finalMeasurementRef`, `finalDecisionRef` and `finalTimingStable` are null.
+`policy.operator-search` independently replays the frozen baseline before search for both Triton-Ascend and Ascend C. A failed baseline precision check stops the experiment. Search ranks candidates with the configured search metric. If it selects a new winner, the Policy replays that candidate with the same task, case, seed, adapter, hardware and timing protocol. Reserve one evaluation for baseline replay and one for a new winner. If the baseline wins, both delivery measurements refer to the same replay.
 
-Set `policy.config.retestTritonWinner: true` to independently reassess the selected source once and report correctness and timing stability. Custom evaluators that omit `format` in the baseline response retain this independent retest.
-
-## Ascend C operator delivery
-
-`policy.operator-search` ranks candidates using the existing all-device kernel assessments. For `ascendc`, the Policy independently replays the frozen baseline before proposing changes. A baseline that fails replay precision stops the run. If search selects a new winner, the Policy replays it under the same task, case, seed, adapter, hardware and timing protocol. Reserve one extra evaluation for the baseline and one for a new winner. If the baseline wins, both delivery references point to its single replay.
+Every operator-search task must declare a replay adapter. For an existing task, add the adapter and its declaration before starting a new run. Remove the former `policy.config.retestTritonWinner` option if present. The [Triton transpose-copy adapter](../../../examples/artifacts/kernel/transpose-copy-triton/task/replay.py) exercises a seeded call that returns a new output tensor. The [Ascend C bias-GELU adapter](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py) replays recorded calls with caller-owned buffers.
 
 Full-call replay defaults to 25 warmup rounds, 100 timed rounds and `rtol = atol = 0.0005`. Explicit `warmup`, `repeat`, `rtol` and `atol` values under `bindings.evaluator.config.benchmark.config` take precedence.
 
@@ -175,9 +171,9 @@ def prepare_calls(candidate, problem, *, case_id, seed, rtol, atol):
 
 Prepare all inputs, expected values and output buffers before timing. Return each recorded invocation in original order with its own ID and closures. The SDK first checks precision independently. Every timed round uses a single pair of NPU events around all resets and invocations. Only the active rounds contribute to the arithmetic mean.
 
-By default, a precision-passing winner qualifies when its complete-call mean is at most the initial baseline's mean. Its metric selector sets `tieBreak: prefer-candidate` for feasible equal results at zero required improvement. Other selectors retain the incumbent on a tie by default. To require more than a 5% reduction, set `bindings.deliverySelector.config.minRelativeImprovement: 0.05`. A slower or incorrect winner returns the initial candidate and its measured replay. An infrastructure error leaves the experiment failed with its reason and available evidence. Until a decision exists, the partial output points to the frozen initial candidate and its independently verified replay measurement as soon as it is available. Before that it points to the initial search measurement.
+By default, a precision-passing winner qualifies when its complete-call mean is at most the initial baseline's mean. Its metric selector sets `tieBreak: prefer-candidate` for feasible equal results at zero required improvement. Other selectors retain the incumbent on a tie by default. To require more than a 5% reduction, set `bindings.deliverySelector.config.minRelativeImprovement: 0.05`. A slower or incorrect winner returns the initial candidate and its measured replay. An infrastructure error leaves the experiment failed with its reason and available evidence. Partial output becomes available after the baseline passes replay. It points to the verified baseline until the delivery selector commits its decision.
 
-The output's `delivery` object records the ranked candidate and search measurement, the baseline and candidate replay measurements, and the acceptance decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate's replay, including a valid but slower replay that fell back to baseline. Open the replay measurement's details or native SDK artifact for the case, ordered invocation IDs, tolerances, environment, warmup, active samples and mean. The `fullCallMeanMs` metric exposes the same mean.
+The output's `delivery` object records the ranked candidate and search measurement, the baseline and candidate replay measurements, and the acceptance decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate's replay, including a valid but slower replay that fell back to baseline. Open the replay measurement's details or native SDK artifact for the case, ordered invocation IDs, tolerances, environment, warmup, active samples and mean. The `fullCallMeanMs` metric exposes the same mean. `finalTimingStable` is null because search and full-call latency have different timing scopes.
 
 ## Dashboard
 

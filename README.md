@@ -358,7 +358,7 @@ arsi dashboard
     <tr>
       <td align="center"><strong>Operators</strong></td>
       <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
-      <td>Delivers the measured Triton-Ascend winner or independently replays Ascend C candidates against the baseline.</td>
+      <td>Independently replays the baseline and any new search winner to select the delivered Triton-Ascend or Ascend C kernel.</td>
       <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/bias-gelu-ascendc/README.md">Ascend C bias-GELU replay</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>

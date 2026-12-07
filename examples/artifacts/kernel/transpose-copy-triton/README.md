@@ -3,10 +3,10 @@
 > English | [Simplified Chinese](./README.zh-CN.md)
 
 This example uses `policy.operator-search` to evaluate a sealed Triton-Ascend
-baseline, generate and repair candidates, and deliver the winner with its search measurement. Optional hardware diagnostics drive further search
+baseline, generate and repair candidates, and independently replay the winner before delivery. Optional hardware diagnostics drive further search
 rounds. `application.kernel` owns source workspaces, `proposer.operator` proposes
 edits, `summarizer.operator` records each completed attempt, and the Recipe binds `evaluator.operatorbench` for evaluation.
-For both `evaluate` and `profile`, this RSI plugin calls the Evaluator SDK with
+For `evaluate`, `profile` and `full-call`, this RSI plugin calls the Evaluator SDK with
 benchmark `kernel` and solver `kernel-replay`, then records the result as an RSI Measurement.
 
 The task takes an FP16 tensor of shape `[381, 51200]` and returns a contiguous,
@@ -95,13 +95,8 @@ plugin contracts must remain compatible. Unfinished steps use the supplied Recip
 and current implementations. Completed steps reuse recorded results. Runtime data
 belongs in `.rsi/`.
 
-The Recipe requires correct candidates and more than 2% lower mean latency for
-selection. By default, `bestMeasurementRef` identifies the winning search measurement.
-Set `policy.config.retestTritonWinner: true` to spend one additional evaluation on the winner.
-With this option, `finalValidity` records the independent final assessment, and
-`finalTimingStable` checks whether selected and reassessed latency differ by at
-most 5% of their mean. Treat these as observations under the recorded protocol.
-Repeated real-device measurements are required to establish reliable speedups.
+During search the Recipe requires correct candidates and more than 2% lower mean latency for promotion. For delivery, the [replay adapter](./task/replay.py) calls `kernel_function` on the seeded input and checks the result, independent output storage and input preservation. The baseline is replayed once before search. A new winner is replayed once and delivered if it passes precision and its full-call mean is at most the baseline's. Otherwise the verified baseline is delivered. `bestMeasurementRef` identifies the delivered implementation's replay and `delivery.rankedMeasurementRef` identifies the search measurement.
+
 Manager enforces the Recipe's operation, evaluation, and time budgets.
 Budget exhaustion stops execution through the standard failure/recovery path.
 
@@ -157,7 +152,7 @@ bans on future experiments. A no-change round has no candidate timing evidence.
 | `bindings.evaluator.config.benchmark.config.warmup` / `repeat` | `5` / `20`    | Evaluation warmup and timed repetitions.                                                                                                                   |
 | `bindings.selector.config.minRelativeImprovement`              | `0.02`        | Required relative reduction in eligible candidate mean latency.                                                                                            |
 
-The Manager budget allows 4,096 operations, 65 evaluations and 12 hours of elapsed time, with a 60-second cleanup reserve. Evaluations include both `evaluate` and `profile`. Adjust these limits to the available device time.
+The Manager budget allows 4,096 operations, 65 evaluations and 12 hours of elapsed time, with a 60-second cleanup reserve. Evaluations include `evaluate`, `profile` and `full-call`. Adjust these limits to the available device time.
 
 The proposer stage and retrieval timeouts accept integer milliseconds from 0 to 2147483647. Omitted retrieval byte limits leave those dimensions unrestricted.
 The Application [Target](./target.yaml) controls source and changed-byte limits;
@@ -193,8 +188,10 @@ metric units, and evidence validation; see its pinned
 
 ## Results and verification
 
+Run the replay contract checks from the repository root with CPU PyTorch using `python3 tests/integration/transpose-copy-triton-replay.py`.
+
 Inspect `bestCandidateRef`, `bestMeasurementRef`, `finalMeasurementRef`,
-`finalValidity`, `finalTimingStable`, and `stopReason` in the Policy output.
+`finalValidity`, `delivery`, and `stopReason` in the Policy output.
 `attempts`, `metricsRounds`, `diagnosticRefs`, and history references retain the
 search decisions and their evidence. A completed experiment can retain the
 baseline when no candidate improves it.

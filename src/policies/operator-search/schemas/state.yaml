@@ -1,7 +1,5 @@
 type: object
 properties:
-  deliveryMode:
-    enum: [search, retest, full-call]
   baselineMeasurement:
     type:
       - string
@@ -156,7 +154,6 @@ properties:
       - $ref: ./result.yaml#/properties/metricsRounds/items
       - type: 'null'
 required:
-  - deliveryMode
   - baselineMeasurement
   - bestCandidateRef
   - bestMeasurementRef

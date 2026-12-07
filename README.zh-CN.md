@@ -358,7 +358,7 @@ arsi dashboard
     <tr>
       <td align="center"><strong>算子</strong></td>
       <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
-      <td>Triton-Ascend 交付搜索中实测选出的候选，Ascend C 独立回放基线和候选后决定交付结果。</td>
+      <td>Triton-Ascend 和 Ascend C 均独立回放基线及搜索选出的新候选，根据精度和完整调用耗时决定交付结果。</td>
       <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md">Ascend C bias-GELU 实录回放</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>

@@ -15,7 +15,7 @@ root = Path(__file__).resolve().parents[2]
 runtime = root / "node_modules/arsi-evaluator/dist/plugins/benchmarks/operator/kernel/runtime"
 sys.path.insert(0, str(runtime))
 prepare_calls = runpy.run_path(
-    str(root / "examples/artifacts/kernel/qianchuan-ascendc/replay.py")
+    str(root / "examples/artifacts/kernel/bias-gelu-ascendc/replay.py")
 )["prepare_calls"]
 
 

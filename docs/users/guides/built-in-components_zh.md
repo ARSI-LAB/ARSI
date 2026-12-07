@@ -24,7 +24,7 @@
 | `policy.parameter-agent` | 先建立可测量的基线，再由 Agent 提出并验证推理引擎参数。 | [README](../../../examples/artifacts/inference/parameter-agent/README.md) |
 | `policy.parameter-grid`                                        | 逐一尝试预设参数组合，选择更好的推理服务配置。       | [README](../../../examples/artifacts/inference/parameter-grid/README.md)    |
 | `policy.parameter-optuna`                                      | 利用评测反馈搜索参数，在有限预算内优化推理服务性能。 | [README](../../../examples/artifacts/inference/parameter-tpe/README.md)     |
-| `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 和 Ascend C 算子。  | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) / [Ascend C](../../../examples/artifacts/kernel/qianchuan-ascendc/README.zh-CN.md) |
+| `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 和 Ascend C 算子。  | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) |
 | `policy.gym-rsi`                                               | 运行 Gym 训练搜索，并用 Gym 锁定 holdout 门禁冻结候选。 | [README](../../../examples/harness/dsh-gym-gaia/README.md)                  |
 
 Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供能正常启动的配置，并为基线预留一次 evaluation run。基线评测失败时，实验停止。
@@ -73,7 +73,7 @@ Application 根据初始内容创建候选版本，检查并提交修改，并�
 
 实录算子任务的输入支持 `float16`、`bfloat16`、`float32`、`int32` 和 `int64`。每个输入按录制时的 dtype 声明，输出契约支持 `float16`、`bfloat16` 和 `float32`。
 
-`policy.operator-search` 按配置的格式选择静态诊断、候选生成、修复、指标诊断、指标引导生成和总结六个阶段的提示词。Triton-Ascend 使用 `prompts-triton/`，Ascend C 使用 `prompts-ascendc/`。内置默认值取自 ngo-agent 的 `a50b211` 版本。Ascend C 使用其 RSI harness 模板；Triton-Ascend 使用其原生优化器的静态诊断、优化、修复、NPU 性能分析和复盘指导。两套提示词都读取 RSI 的源码快照。Agent 通过 `submit_diagnosis` 提交诊断，直接编辑候选文件，在最终回复中给出总结，并可调用 `register_insight` 登记经验。若要使用自己的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`，两个字段可分别覆盖各自的默认值。Runtime 会锁定本次实验选用的文件。参见 [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) 和 [Ascend C](../../../examples/artifacts/kernel/qianchuan-ascendc/README.zh-CN.md) 示例。
+`policy.operator-search` 按配置的格式选择静态诊断、候选生成、修复、指标诊断、指标引导生成和总结六个阶段的提示词。Triton-Ascend 使用 `prompts-triton/`，Ascend C 使用 `prompts-ascendc/`。内置默认值取自 ngo-agent 的 `a50b211` 版本。Ascend C 使用其 RSI harness 模板；Triton-Ascend 使用其原生优化器的静态诊断、优化、修复、NPU 性能分析和复盘指导。两套提示词都读取 RSI 的源码快照。Agent 通过 `submit_diagnosis` 提交诊断，直接编辑候选文件，在最终回复中给出总结，并可调用 `register_insight` 登记经验。若要使用自己的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`，两个字段可分别覆盖各自的默认值。Runtime 会锁定本次实验选用的文件。参见 [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) 和 [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) 示例。
 
 ### 修改范围（Target）
 

@@ -359,7 +359,7 @@ arsi dashboard
       <td align="center"><strong>Operators</strong></td>
       <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
       <td>Optimizes Triton-Ascend and Ascend C kernels and independently evaluates candidates for delivery.</td>
-      <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/qianchuan-ascendc/README.md">Ascend C recorded Qianchuan replay</a></td>
+      <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/bias-gelu-ascendc/README.md">Ascend C bias-GELU replay</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>
         <a href="src/plugins/proposer-operator"><code>proposer.operator</code></a><br>

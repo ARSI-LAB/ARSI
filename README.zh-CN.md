@@ -359,7 +359,7 @@ arsi dashboard
       <td align="center"><strong>算子</strong></td>
       <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
       <td>优化 Triton-Ascend 和 Ascend C 算子，并独立评测候选以决定交付结果。</td>
-      <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/qianchuan-ascendc/README.zh-CN.md">Ascend C 千川实录回放</a></td>
+      <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md">Ascend C bias-GELU 实录回放</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>
         <a href="src/plugins/proposer-operator"><code>proposer.operator</code></a><br>

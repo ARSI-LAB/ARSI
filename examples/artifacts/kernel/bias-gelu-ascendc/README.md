@@ -1,10 +1,10 @@
-# Replaying a recorded Qianchuan Ascend C operator
+# Replaying the Ascend C bias-GELU operator
 
 > English | [Simplified Chinese](./README.zh-CN.md)
 
-[replay.py](replay.py) adapts the Qianchuan TOP1–TOP5 recorded invocation format to the Evaluator full-call protocol. Use the external operator package, its recorded tensors and a working NPU Python environment with the operator's existing Ascend C compiler and launcher.
+This operator adds a broadcast bias and applies GELU. [replay.py](replay.py) replays its recorded calls using the Evaluator full-call protocol. Use the external operator package, its recorded tensors and a working NPU Python environment with the operator's existing Ascend C compiler and launcher.
 
-1. Prepare an operator workspace with the package's `common/prepare-rsi.py` and your settings. Keep `baseline/input.py` as the initial candidate. Configure the evaluator's Python launcher so both the candidate and the reference can locate the same recordings throughout replay.
+1. Prepare a workspace with the package's `common/prepare-rsi.py`, passing `operators/top2` as the operator and supplying your settings. Keep `baseline/input.py` as the initial candidate. Configure the evaluator's Python launcher so both the candidate and the reference can locate the same recordings throughout replay.
 2. Copy `replay.py` into the workspace's `task/` directory and add `"replay": "replay.py"` to `task/task.json`. Set `application.config.format: ascendc` in the recipe. If the archived input contract omits `contiguous`, set it for each input from `is_contiguous()` on the corresponding recorded tensor. Keep the recorded case, the selector settings, the device assignment and the precision tolerances from the package.
 3. To reproduce the package's prompts, retain its explicit proposer prompt directory and summarizer prompt file. Omit those two overrides to use the shipped `prompts-ascendc` directory and its `summarize.md`. Run `arsi doctor recipe.yaml`, then `arsi run recipe.yaml` in the prepared workspace.
 

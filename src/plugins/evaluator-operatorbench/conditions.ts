@@ -14,7 +14,7 @@ type ProfileAssessment = {
 
 export function fixedConditions(
   run: JsonObject,
-  prepared: Pick<PreparedOperatorCase, 'sourceInventory'>,
+  prepared: Pick<PreparedOperatorCase, 'format' | 'sourceInventory'>,
 ): JsonObject & { fixedFiles: { path: string; sha256: string }[] } {
   const files = object(run.source).files;
   if (!Array.isArray(files)) throw new Error('Missing SDK source files');
@@ -23,6 +23,7 @@ export function fixedConditions(
     (path) => `data/candidate/${path}`,
   );
   return {
+    format: prepared.format,
     sdkIdentity: run.identity ?? null,
     pluginVersions: run.pluginVersions ?? null,
     fixedFiles: files

@@ -265,9 +265,7 @@ export async function createOperatorbench(
               : {
                   action: 'evaluate',
                   measurementRef,
-                  ...(execution.format === 'ascendc' && {
-                    format: execution.format,
-                  }),
+                  format: execution.format,
                 };
         },
       );

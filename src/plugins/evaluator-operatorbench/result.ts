@@ -251,7 +251,6 @@ export function adaptSdkResult(
     conditions: {
       ...conditions,
       mode: 'sdk',
-      ...(prepared.format === 'ascendc' && { format: prepared.format }),
       contract: prepared.contract,
       protocol: assessment.effectiveProtocol,
       environment: assessment.environment,

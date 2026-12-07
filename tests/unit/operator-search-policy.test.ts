@@ -317,6 +317,12 @@ for (const [format, directory, generationGuidance] of [
       id: format + '-prompts',
     });
     assert.equal(experiment.status, 'succeeded');
+    for (const measurement of await f.manager.facts.list('measurements')) {
+      const conditions = await f.manager.artifacts.readJson(
+        string(object(measurement.conditions).artifactRef),
+      );
+      assert.equal(object(object(conditions).evaluation).format, format);
+    }
     const definition = await f.manager.facts.read(
       'definitions',
       string(experiment.id),

@@ -8,7 +8,7 @@ import type { KernelExecution } from '../shared/kernel-execution.js';
 import { object, string } from '../../shared/json.js';
 
 export type PreparedOperatorCase = {
-  format?: KernelExecution['format'];
+  format: KernelExecution['format'];
   operation: OperatorbenchInput['action'];
   taskId: string;
   seed: number;
@@ -80,7 +80,7 @@ export async function prepareOperatorCase({
             .map((file) => `candidate/${file.path}`)
             .sort(),
           referenceKind: 'pytorch',
-          ...(execution.format === 'ascendc' && { format: execution.format }),
+          format: execution.format,
           ...(assessedHotspots && { assessedHotspots }),
           contract,
         },

@@ -172,7 +172,9 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
     /one case/,
   );
   assert.equal(charges, 0);
-  await operation.execute(input, context);
+  const output = await operation.execute(input, context);
+  assert.ok(output.action === 'evaluate');
+  assert.equal(output.format, 'triton-ascend');
   assert.equal(calls.length, 1);
   const { options, result } = calls[0]!;
   assert.equal(options.signal, context.signal);
@@ -189,8 +191,10 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
   const manifest = JSON.parse(
     await readFile(saved.benchmark.config.manifest, 'utf8'),
   );
+  assert.equal(manifest.tasks[0].format, 'triton-ascend');
   const candidateSha256 = createHash('sha256').update(source).digest('hex');
   const prepared = {
+    format: 'triton-ascend' as const,
     sourceInventory: {
       entryFile: sourcePath,
       files: [{ path: sourcePath, sha256: candidateSha256 }],
@@ -217,6 +221,7 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
   );
   const adapted = adaptSdkResult(result, prepared);
   assert.equal(adapted.status, 'completed');
+  assert.equal(adapted.conditions?.format, 'triton-ascend');
   assert.equal(adapted.valid, true);
   assert.equal(adapted.candidateMs, 8);
   assert.equal(adapted.referenceMs, 16);

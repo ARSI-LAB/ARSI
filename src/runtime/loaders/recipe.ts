@@ -1,6 +1,9 @@
 import { dirname, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
-import { recipeDeclarationSchema } from '../../contracts/recipe.js';
+import {
+  recipeDeclarationSchema,
+  type WatchdogConfig,
+} from '../../contracts/recipe.js';
 import { applicationContract } from '../../contracts/plugin-types/application.js';
 import { object, string, freezeSnapshot } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
@@ -23,6 +26,9 @@ export interface RecipeLoadOptions {
   lockedEvolution?: boolean;
   rootDirectory?: string;
   runtimeDirectory?: string;
+  /** Private declaration with paths still resolved against the source Recipe. */
+  declarationFile?: string;
+  declaration?: JsonObject;
   /** A locked Policy definition supplied by Runtime during recovery. */
   policy?: Policy;
   /** Supplied by Runtime when loading immutable experiment definitions. */
@@ -75,6 +81,7 @@ export class Recipe {
   readonly budget: Readonly<Record<string, number>>;
   readonly memory: MemoryConfig | undefined;
   readonly reflection: ReflectionConfig | undefined;
+  readonly watchdog: WatchdogConfig | false;
   readonly disabledEvolution: readonly RuntimeEvolutionKind[];
 
   private readonly evolutionDeclarations: JsonObject;
@@ -92,6 +99,7 @@ export class Recipe {
     budget: Record<string, number>;
     memory?: MemoryConfig;
     reflection?: ReflectionConfig;
+    watchdog: WatchdogConfig | false;
     disabledEvolution: RuntimeEvolutionKind[];
   }) {
     this.evolutionDeclarations = freezeSnapshot(options.evolutionDeclarations);
@@ -105,6 +113,7 @@ export class Recipe {
     this.bindings = Object.freeze(options.bindings);
     this.budget = Object.freeze(options.budget);
     this.disabledEvolution = Object.freeze(options.disabledEvolution);
+    this.watchdog = options.watchdog && freezeSnapshot(options.watchdog);
     this.memory =
       options.memory && freezeSnapshot(structuredClone(options.memory));
     this.reflection =
@@ -119,10 +128,14 @@ export class Recipe {
     registry: Registry,
     options: RecipeLoadOptions = {},
   ): Promise<Recipe> {
-    return Recipe.fromJSON(await readYaml(path), registry, {
-      ...options,
-      sourcePath: resolve(path),
-    });
+    return Recipe.fromJSON(
+      options.declaration ?? (await readYaml(options.declarationFile ?? path)),
+      registry,
+      {
+        ...options,
+        sourcePath: resolve(path),
+      },
+    );
   }
 
   static async fromJSON(
@@ -261,6 +274,7 @@ export class Recipe {
       bindings,
       budget,
       disabledEvolution,
+      watchdog: data.watchdog as WatchdogConfig | false,
       ...(memory === undefined ? {} : { memory }),
       ...(reflection === undefined ? {} : { reflection }),
     });
@@ -285,6 +299,7 @@ export class Recipe {
           .map(([name, binding]) => [name, { ...binding.toJSON() }]),
       ),
       budget: { ...this.budget },
+      watchdog: this.watchdog && { ...this.watchdog },
       ...structuredClone(this.evolutionDeclarations),
     };
   }

@@ -47,6 +47,7 @@ import { validate } from '../../shared/schema.js';
 import { measurementItemsSchema } from '../../contracts/models/measurement.js';
 import { parseFileTree } from '../../contracts/models/file-tree.js';
 import { readIterationScopes } from '../../shared/iterations.js';
+import { readWatchdog } from '../watchdog/records.js';
 import { safeId } from '../storage/index.js';
 import type { PolicyStructure } from '../../shared/observation/policy-structure.js';
 import { queryPolicyStructure } from './policy-structure-query.js';
@@ -152,7 +153,12 @@ export class ObservationQueries {
   }
 
   private async experiment(id: string): Promise<JsonObject> {
-    return this.facts.read('experiments', safeId(id));
+    try {
+      return await this.facts.read('experiments', safeId(id));
+    } catch (error) {
+      if (!missing(error)) throw error;
+      return this.facts.read('watchdog-startups', safeId(id));
+    }
   }
   private async secrets(id: string): Promise<string[]> {
     const values = secretValues();
@@ -604,6 +610,10 @@ export class ObservationQueries {
     policy?: string,
   ): Promise<ExperimentPage> {
     const entries = await this.facts.list('experiments');
+    const recorded = new Set(entries.map((record) => record.id));
+    for (const startup of await this.facts.list('watchdog-startups')) {
+      if (!recorded.has(startup.id)) entries.push(startup);
+    }
     const policies = [
       ...new Set(
         entries.flatMap((entry) => {
@@ -637,6 +647,7 @@ export class ObservationQueries {
   async overview(id: string): Promise<ExperimentOverview> {
     const record = await this.experiment(id),
       secrets = await this.secrets(id);
+    const incidents = await readWatchdog(this.facts, id);
     let usage: Record<string, number> | null =
       record.usage === undefined ? null : numbers(record.usage);
     try {
@@ -647,6 +658,30 @@ export class ObservationQueries {
     return {
       ...(await this.summary(record, secrets)),
       observedAt: new Date().toISOString(),
+      ...(incidents.length || (record.recipe && object(record.recipe).watchdog)
+        ? {
+            watchdog: incidents.map((raw) => {
+              const item = object(this.clean(raw, secrets));
+              const notes = (value: JsonValue | undefined) =>
+                Array.isArray(value) ? value.map((note) => string(note)) : [];
+              return {
+                id: string(item.id),
+                at: string(item.at),
+                mode: string(item.mode),
+                trigger: string(item.trigger),
+                detail: string(item.detail),
+                decision: optionalText(item.decision),
+                reason: optionalText(item.reason),
+                actions: notes(item.actions),
+                changedFields: notes(item.changedFields),
+                replayProgress: optionalText(item.replayProgress),
+                evidence: notes(item.evidence),
+                outcome: string(item.outcome),
+                error: optionalText(item.error),
+              };
+            }),
+          }
+        : {}),
       usage,
       limits: numbers(record.recipe ? object(record.recipe).budget : undefined),
       output: this.preview(record.output, secrets),

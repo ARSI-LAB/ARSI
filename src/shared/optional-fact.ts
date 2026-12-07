@@ -1,7 +1,7 @@
 import type { FactStore, JsonObject } from '../contracts/index.js';
 
 export async function optionalFact(
-  facts: FactStore,
+  facts: Pick<FactStore, 'read'>,
   kind: string,
   id: string,
 ): Promise<JsonObject | null> {

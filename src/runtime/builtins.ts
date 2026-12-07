@@ -1,4 +1,5 @@
 import { fileURLToPath } from 'node:url';
+import { watchdogPlugin } from '../plugins/watchdog-agent/index.js';
 import { Registry } from './registry/index.js';
 import { Policy } from './policy/index.js';
 import { agentbundleDefinition } from '../plugins/application-agentbundle/index.js';
@@ -27,6 +28,7 @@ import { operatorbenchDefinition } from '../plugins/evaluator-operatorbench/inde
 import type { OperationDefinition } from '../contracts/index.js';
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
+  registry.context.plugin(watchdogPlugin);
   registry.registerApplication(agentbundleDefinition);
   registry.registerApplication(inferenceDefinition);
   registry.registerApplication(kernelApplicationDefinition);

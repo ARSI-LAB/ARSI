@@ -16,6 +16,27 @@ export interface Binding {
   config: JsonObject;
 }
 
+export type WatchdogConfig = JsonObject & {
+  mode: 'basic' | 'repair';
+  agentRef?: string;
+  promptFile?: string;
+};
+
+export const defaultWatchdogConfig: WatchdogConfig = Object.freeze({
+  mode: 'basic',
+});
+
+export const watchdogConfigSchema: JsonSchema = {
+  type: 'object',
+  properties: {
+    mode: { enum: ['basic', 'repair'] },
+    agentRef: { type: 'string', minLength: 1 },
+    promptFile: { type: 'string', minLength: 1 },
+  },
+  required: ['mode'],
+  additionalProperties: false,
+};
+
 export interface RecipeDeclaration {
   schemaVersion: 'rsi.recipe/v1';
   id: string;
@@ -24,6 +45,7 @@ export interface RecipeDeclaration {
   policy: { id: string; config?: JsonObject; input?: JsonObject };
   bindings?: Record<string, BindingDeclaration>;
   budget?: Record<string, number>;
+  watchdog?: WatchdogConfig | false;
   memory?: RuntimeEvolutionDeclaration;
   reflection?: RuntimeEvolutionDeclaration;
 }
@@ -72,6 +94,10 @@ export const recipeDeclarationSchema: JsonSchema = {
     budget: {
       type: 'object',
       additionalProperties: { type: 'number', minimum: 0 },
+    },
+    watchdog: {
+      anyOf: [{ const: false }, watchdogConfigSchema],
+      default: defaultWatchdogConfig,
     },
     memory: runtimeEvolutionDeclarationSchema,
     reflection: runtimeEvolutionDeclarationSchema,

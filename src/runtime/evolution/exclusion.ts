@@ -46,15 +46,19 @@ export async function blockingExperiments(
 ): Promise<string[]> {
   const owners = new Set<string>();
   const cleanupOwners = new Set<string>();
-  let entries: string[] = [];
-  try {
-    entries = await readdir(join(directory, 'locks'));
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-      throw error;
+  // A supervised run owns its sources across worker replacement and diagnosis.
+  for (const kind of ['locks', 'watchdogs']) {
+    try {
+      for (const entry of await readdir(join(directory, kind))) {
+        if (entry.endsWith('.lock')) owners.add(entry.slice(0, -5));
+      }
+    } catch (error) {
+      if (
+        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      )
+        throw error;
+    }
   }
-  for (const entry of entries)
-    if (entry.endsWith('.lock')) owners.add(entry.slice(0, -5));
   for (const record of await facts.list('experiments')) {
     if (typeof record.id === 'string') cleanupOwners.add(record.id);
     if (record.status === 'running') {

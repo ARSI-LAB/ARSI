@@ -228,6 +228,19 @@ export class Registry {
       policies: [...this.policyFiles.keys()],
     };
   }
+  /** Check whether a fresh worker can still reproduce the definitions loaded at startup. */
+  captureRegistrationState(): () => boolean {
+    const registrations = new Map(this.registrations);
+    const policies = this.policyFiles.size;
+    const contracts = this.contracts.size;
+    return () =>
+      this.policyFiles.size === policies &&
+      this.contracts.size === contracts &&
+      this.registrations.size === registrations.size &&
+      [...registrations].every(
+        ([id, original]) => this.registrations.get(id) === original,
+      );
+  }
   identity(id: string): string {
     const registration = this.registration(id);
     const d = registration.definition;

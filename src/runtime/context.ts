@@ -47,7 +47,27 @@ export async function createRuntime(
     await registry.dispose();
     throw error;
   }
-  const manager = new Manager({ ...options, registry });
+  const hasStartupDefinitions = registry.captureRegistrationState();
+  const manager = new Manager({
+    ...options,
+    registry,
+    watchdogHost: {
+      pluginDirectories: options.pluginDirectories,
+      homeDirectory: options.homeDirectory,
+      get customServices() {
+        return (
+          !hasStartupDefinitions() ||
+          Boolean(
+            options.registry ||
+              options.context ||
+              options.facts ||
+              options.artifacts ||
+              options.workspaces,
+          )
+        );
+      },
+    },
+  });
   registry.context.provide('rsiManager', manager);
   registry.context.provide('rsiArtifacts', manager.artifacts);
   return {

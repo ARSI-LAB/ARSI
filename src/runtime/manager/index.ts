@@ -1,3 +1,8 @@
+import {
+  isWatchdogActive,
+  runWithWatchdog,
+  type WatchdogHost,
+} from '../watchdog/supervisor.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
@@ -65,7 +70,10 @@ import { RuntimeEvolutionActivation } from './activation.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
 import { MemoryDelivery } from '../evolution/memory-delivery.js';
 import { initializeMemory } from '../evolution/memory.js';
-import { acquireResourceGate } from '../evolution/exclusion.js';
+import {
+  acquireResourceGate,
+  type ResourceGate,
+} from '../evolution/exclusion.js';
 import {
   RevisionApplication,
   MemoryApplication,
@@ -84,7 +92,7 @@ import {
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
-interface RunOptions {
+export interface RunOptions {
   id?: string;
   signal?: AbortSignal;
   resume?: boolean;
@@ -113,7 +121,22 @@ function publishLogRedactor(
   }
 }
 
+export interface WatchdogAttempt {
+  prepare(
+    signal: AbortSignal,
+  ): Promise<{ resume: boolean; declarationFile?: string }>;
+  business(): void;
+  terminal(status: ExperimentFinishedEvent['status']): void;
+}
+interface AttemptOptions extends RunOptions {
+  gate?: ResourceGate;
+  declaration?: JsonObject;
+  watchdogAttempt?: WatchdogAttempt;
+  declarationFile?: string;
+}
+
 export interface RuntimeOptions {
+  watchdogHost?: WatchdogHost;
   context?: RuntimeContext;
   rootDirectory?: string;
   directory?: string;
@@ -130,9 +153,12 @@ export class Manager {
   readonly facts: FactStore;
   readonly workspaces: WorkspaceService;
   private readonly running = new Map<string, AbortController>();
+  private readonly supervisors = new Map<AbortController, string | undefined>();
   private readonly jobs = new Set<Promise<JsonObject>>();
   private readonly cleanups = new Map<string, CleanupLifecycle>();
   async dispose(): Promise<void> {
+    for (const controller of this.supervisors.keys())
+      controller.abort(new Error('Runtime disposed'));
     for (const controller of this.running.values())
       controller.abort(new Error('Runtime disposed'));
     await Promise.allSettled([...this.jobs]);
@@ -165,7 +191,19 @@ export class Manager {
     if (cleanup && this.cleanups.get(id) === cleanup) this.cleanups.delete(id);
   }
   run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
-    const job = this.execute(recipePath, options);
+    const controller = new AbortController();
+    this.supervisors.set(controller, options.id);
+    const signal = options.signal
+      ? AbortSignal.any([controller.signal, options.signal])
+      : controller.signal;
+    // A directly constructed Manager cannot recreate its in-memory registry in a child.
+    const host = this.options.watchdogHost ?? { customServices: true };
+    const job = runWithWatchdog(
+      this,
+      recipePath,
+      { ...options, signal },
+      host,
+    ).finally(() => this.supervisors.delete(controller));
     this.jobs.add(job);
     void job.finally(() => this.jobs.delete(job)).catch(() => {});
     return job;
@@ -191,13 +229,18 @@ export class Manager {
   }
   async cancel(id: string): Promise<void> {
     safeId(id);
-    const record = await this.get(id);
-    if (record.status !== 'running')
-      throw new Error('Experiment is not running');
+    if (!(await isWatchdogActive(this.directory, id))) {
+      const record = await this.get(id);
+      if (record.status !== 'running')
+        throw new Error('Experiment is not running');
+    }
     await this.facts.write('controls', id, {
       cancel: true,
       requestedAt: new Date().toISOString(),
     });
+    for (const [controller, supervisedId] of this.supervisors)
+      if (supervisedId === id)
+        controller.abort(new Error('Experiment cancelled'));
     this.running.get(id)?.abort(new Error('Experiment cancelled'));
   }
   async list(): Promise<JsonObject[]> {
@@ -267,24 +310,26 @@ export class Manager {
       artifacts: this.artifacts,
     });
   }
-  private async execute(
+  /** Run one execution in this process, with the experiment lock held through recovery and business. */
+  async runAttempt(
     recipePath: string,
-    options: RunOptions = {},
+    options: AttemptOptions = {},
   ): Promise<JsonObject> {
-    const continuing = options.resume === true;
-    const gate = await acquireResourceGate(this.directory);
+    let continuing = options.resume === true;
+    const gate = options.gate ?? (await acquireResourceGate(this.directory));
     let recipe!: Recipe;
     let id: string;
     const controller = new AbortController();
     let releaseLock: () => Promise<void>;
     try {
-      if (continuing) {
+      if (continuing || options.watchdogAttempt) {
         if (!options.id) throw new Error('Resume requires an experiment id');
         id = safeId(options.id);
       } else {
         recipe = await Recipe.load(recipePath, this.options.registry, {
           rootDirectory: this.rootDirectory,
           runtimeDirectory: this.directory,
+          declaration: options.declaration,
         });
         publishLogRedactor(options, recipe);
         id = safeId(options.id ?? `${recipe.id}-${randomUUID().slice(0, 8)}`);
@@ -298,6 +343,26 @@ export class Manager {
       );
     } finally {
       await gate.release();
+    }
+    if (options.watchdogAttempt) {
+      try {
+        const signal = options.signal
+          ? AbortSignal.any([options.signal, controller.signal])
+          : controller.signal;
+        const prepared = await options.watchdogAttempt.prepare(signal);
+        signal.throwIfAborted();
+        continuing = prepared.resume;
+        options = { ...options, ...prepared };
+        if (!continuing)
+          recipe = await Recipe.load(recipePath, this.options.registry, {
+            rootDirectory: this.rootDirectory,
+            runtimeDirectory: this.directory,
+            declarationFile: prepared.declarationFile,
+          });
+      } catch (error) {
+        await releaseLock();
+        throw error;
+      }
     }
     const execute = () =>
       this.executeExperiment(
@@ -314,7 +379,7 @@ export class Manager {
 
   private async executeExperiment(
     recipePath: string,
-    options: RunOptions,
+    options: AttemptOptions,
     identity: { id: string; continuing: boolean; recipe: Recipe },
     controller: AbortController,
     releaseLock: () => Promise<void>,
@@ -401,6 +466,8 @@ export class Manager {
         recipe = await Recipe.load(recipePath, this.options.registry, {
           rootDirectory: this.rootDirectory,
           runtimeDirectory: this.directory,
+          declarationFile: options.declarationFile,
+          declaration: options.declaration,
           lockedEvolution: true,
           ...(locked.memory
             ? { memory: parseLockedMemory(locked.memory) }
@@ -475,6 +542,7 @@ export class Manager {
       await releaseLock();
       throw error;
     }
+    options.watchdogAttempt?.business();
     this.running.set(id, controller);
     const cancellationPoll = setInterval(() => {
       void this.facts
@@ -610,6 +678,14 @@ export class Manager {
           listenerId: listenerId ?? null,
         }),
     });
+    if (options.watchdogAttempt) {
+      const watchdog = events.prepare('_watchdog');
+      const attempt = options.watchdogAttempt;
+      watchdog.event.on('rsi/experiment-finished', ({ status }) => {
+        attempt.terminal(status);
+      });
+      events.activate(watchdog);
+    }
     const instances = new Instances(
       this.options.registry,
       events,
@@ -695,6 +771,16 @@ export class Manager {
         );
         definition = locked;
         await this.facts.write('definitions', id, locked);
+        if (options.watchdogAttempt)
+          await this.facts.write('experiments', id, {
+            id,
+            recipeId: recipe.id,
+            recipePath: recipe.sourcePath,
+            recipe: recipe.toJSON(),
+            status: 'running',
+            startedAt: experimentStartedAt,
+            application: initial,
+          });
         resourceOrigins = readResourceOrigins(locked);
         recipe = await Recipe.fromJSON(locked.recipe, this.options.registry, {
           sourcePath: string(locked.recipeSourcePath),

@@ -123,6 +123,28 @@ export function parseOverview(raw: unknown): ExperimentOverview {
   const data = record(raw);
   return {
     ...parseExperiment(data),
+    ...(data.watchdog === undefined
+      ? {}
+      : {
+          watchdog: array(data.watchdog, (value) => {
+            const item = record(value);
+            return {
+              id: text(item.id),
+              at: text(item.at),
+              mode: text(item.mode),
+              trigger: text(item.trigger),
+              detail: text(item.detail),
+              decision: nullable(item.decision),
+              reason: nullable(item.reason),
+              actions: array(item.actions, text),
+              changedFields: array(item.changedFields ?? [], text),
+              replayProgress: nullable(item.replayProgress ?? null),
+              evidence: array(item.evidence, text),
+              outcome: text(item.outcome),
+              error: nullable(item.error),
+            };
+          }),
+        }),
     observedAt: text(data.observedAt),
     usage: data.usage === null ? null : numbers(data.usage),
     limits: numbers(data.limits),

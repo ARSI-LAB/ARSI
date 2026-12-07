@@ -138,6 +138,25 @@ For custom plugins, pass the same `--plugin-dir` used to run the experiment. A m
 
 Cleanup preserves checkpoints, results, logs, and resources still in use by other experiments. A later `--resume` or another experiment of the same type may take longer to start if it needs to pull or rebuild images.
 
+## Optional Watchdog recovery
+
+A standard `arsi run` uses `basic` supervision when the Recipe omits `watchdog`. Set `watchdog: false` at the top level to disable it for this experiment. Choose `repair` explicitly to authorize changes.
+
+```yaml
+watchdog:
+  mode: repair
+  # Optional instructions, relative to the Recipe:
+  promptFile: ./watchdog.md
+```
+
+A lightweight supervisor owns the ARSI child process. Only a failed experiment or an unexpected process exit starts a diagnostic Agent. Handled call failures, normal Policy boundaries, successful or degraded completion, and user cancellation do not request diagnosis. Recovery waits for the previous execution lock, starts an internal Watchdog, and lets it inspect the original receipts, logs and checkpoints before deciding whether to resume the same experiment. An uncertain external job must be reconciled before retry. If diagnosis fails or returns `blocked`, the supervisor records the reason and stops.
+
+`basic` requests a retry with the existing settings. In `repair`, Codex may update the experiment-private Recipe and environment overrides, including an overall budget increase within the user's authorization. Spell out that ceiling in the optional instructions. Framework code, test sets, scoring and evaluation conditions are excluded by prompt. Relative paths in the private Recipe use the original Recipe directory. Completed work uses the normal Runtime replay semantics.
+
+The supervisor snapshots the Recipe and reads the experiment instructions at startup. A manual resume with the same Recipe reuses the last approved private settings. The internal Watchdog uses `agent.codex`. It reuses the Codex configuration of the `agent` binding when available, otherwise Codex defaults. Optional `watchdog.agentRef` selects a declared Codex binding. It uses the ordinary Codex credentials; no separate diagnostic quota is configured. Process supervision requires the local file-backed Runtime and extensions loadable in a new process. Embedded hosts with injected services or in-memory registrations run in process when `watchdog` is omitted. Explicitly enabling supervision on such a host reports a configuration error.
+
+The Dashboard shows the triggering event, decision, reported actions, actual changed field names, evidence and replay outcome. Successful receipts show when previously interrupted calls have passed. A live call that stalls needs its own timeout to produce a failure event.
+
 ## Dashboard
 
 ```sh

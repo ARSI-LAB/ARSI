@@ -4,17 +4,10 @@ import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { getLogger } from '@logtape/logtape';
-import type {
-  ApplicationInput,
-  ApplicationOutput,
-  RuntimeContext,
-  JsonObject,
-  Operation,
-  OperationDefinition,
-} from '../../contracts/index.js';
+import type { RuntimeContext, JsonObject } from '../../contracts/index.js';
 import {
   createFileApplication,
-  readInstance,
+  type FileApplication,
 } from '../shared/file-application/files.js';
 import { safePath } from '../shared/file-application/target.js';
 import { digest, object, string } from '../../shared/json.js';
@@ -96,53 +89,14 @@ function killGroup(child: ChildProcess, signal: NodeJS.Signals): void {
       throw error;
   }
 }
-export const createApplicationInference: OperationDefinition<
-  ApplicationInput,
-  ApplicationOutput,
-  InferenceConfig
->['create'] = async (
-  config,
-  services,
-): Promise<Operation<ApplicationInput, ApplicationOutput>> => {
+export async function createApplicationInference(
+  config: InferenceConfig,
+  services: RuntimeContext<InferenceConfig>,
+): Promise<FileApplication> {
   services.event?.on('rsi/doctor', checkInferenceApplication);
   if ('remote' in config) {
     const backend = await createRemoteBackend(config, services);
-    const application = await createFileApplication(config, services, backend);
-    const resumed = new Map<string, RuntimeContext>();
-    return {
-      ...application,
-      async execute(input, context): Promise<ApplicationOutput> {
-        if (input.action === 'acquire') {
-          const instance = await readInstance(services, input.instanceId);
-          if (instance?.status === 'ready') {
-            if (
-              instance.experimentId !== context.experimentId ||
-              instance.candidateRef !== input.candidateRef
-            )
-              throw new Error('instance identity conflict');
-            await backend.validateInstance(instance, context);
-            resumed.set(input.instanceId, context);
-          }
-        }
-        const result = await application.execute(input, context);
-        if (input.action === 'release') resumed.delete(input.instanceId);
-        return result;
-      },
-      async dispose(): Promise<void> {
-        const results = await Promise.allSettled(
-          [...resumed].map(async ([instanceId, context]) => {
-            await application.execute(
-              { action: 'release', instanceId },
-              context.extend({ signal: context.cleanup }),
-            );
-            resumed.delete(instanceId);
-          }),
-        );
-        await application.dispose();
-        const failure = results.find((result) => result.status === 'rejected');
-        if (failure?.status === 'rejected') throw failure.reason;
-      },
-    };
+    return createFileApplication(config, services, backend);
   }
   const start = config.start,
     endpoint = config.endpoint,
@@ -398,4 +352,4 @@ export const createApplicationInference: OperationDefinition<
       }
     },
   });
-};
+}

@@ -1,3 +1,7 @@
+import {
+  unusedApplicationActions,
+  initializeEmptyApplication,
+} from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
@@ -11,7 +15,6 @@ import {
 import { Registry } from '../../src/runtime/registry/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
-import { applicationContract } from '../../src/contracts/plugin-types/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
@@ -21,28 +24,12 @@ test('Manager locks startup resources and resumes completed or interrupted runs 
   const manager = new Manager({ registry, rootDirectory: root });
   let reads = 0;
   let interruption: AbortController | undefined;
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'test.application',
-    contract: applicationContract,
     configSchema: { type: 'object', additionalProperties: false },
-    async create(_config, services) {
-      return {
-        async execute(_input, context) {
-          return {
-            action: 'initialize',
-            target: {},
-            capabilities: [],
-            initialCandidateRef: await context.recordCandidate(
-              await services.artifacts.putJson({
-                kind: 'file-tree',
-                files: [],
-              }),
-              null,
-            ),
-          };
-        },
-        async dispose() {},
-      };
+    actions: {
+      ...unusedApplicationActions,
+      initialize: initializeEmptyApplication,
     },
   });
   const reader: OperationDefinition = {
@@ -196,33 +183,17 @@ test('Manager persists receipts and completed resume does not repeat calls or sp
       };
     },
   };
-  const app: OperationDefinition = {
-    ...counter,
+  registry.registerApplication({
     id: 'test.application',
-    contract: applicationContract,
+    configSchema: counter.configSchema,
     async create(_config, services) {
       assert.equal(services.dataDirectory, dataDirectory);
-      return {
-        async execute(_input, context) {
-          const artifactRef = await services.artifacts.putJson({
-            kind: 'file-tree',
-            files: [],
-          });
-          return {
-            action: 'initialize',
-            target: {},
-            capabilities: [],
-            initialCandidateRef: await context.recordCandidate(
-              artifactRef,
-              null,
-            ),
-          };
-        },
-        async dispose() {},
-      };
     },
-  };
-  registry.registerOperation(app);
+    actions: {
+      ...unusedApplicationActions,
+      initialize: initializeEmptyApplication,
+    },
+  });
   registry.registerOperation(counter);
   registry.registerOperation(piDefinition);
   try {

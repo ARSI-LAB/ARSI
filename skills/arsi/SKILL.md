@@ -49,7 +49,7 @@ For inspection or diagnosis, use the relevant reference without creating an expe
 
 ## Preserve ownership
 
-Use only `rsi.recipe/v1` and `rsi.policy/v1`. Register plugins and Policies explicitly in the executing host. A Recipe `ref` does not import code. Contract objects own input/output Schemas; implementations own configuration and `execute`/`dispose`. Applications own targets and instances; Evaluators measure instances; Manager services own facts, budgets and leases; Policies orchestrate.
+Use only `rsi.recipe/v1` and `rsi.policy/v1`. Register plugins and Policies explicitly in the executing host. A Recipe `ref` does not import code. Contracts own input/output Schemas. Implementations own their configuration. Applications provide named action handlers through `registerApplication`. Other plugins provide `execute` and `dispose` through `registerOperation`. Applications own targets and instances; Evaluators measure instances; Manager services own facts, budgets and leases; Policies orchestrate.
 
 Keep generated state in `.rsi/`. Preserve resource origins and credentials as environment references. Do not mutate Manager facts to force recovery. Real model/hardware execution needs the user's task authorization and an explicit budget. This skill does not authorize commits, publication or production deployment.
 

@@ -59,7 +59,7 @@ Steps pass identifiers such as `candidateRef`, `artifactRef`, and `measurementRe
 
 ## RuntimeContext
 
-A **RuntimeContext** is a plugin's entry point to Runtime services, passed as the `context` argument to `execute(input, context)`. It provides information about the current experiment and call, cancellation signals, and services for reading data, managing workspaces, and calling other plugins.
+A **RuntimeContext** is a plugin's entry point to Runtime services, passed to each Application action handler or operation's `execute`. It provides information about the current experiment and call, cancellation signals, and services for reading data, managing workspaces, and calling other plugins.
 
 For example, `candidateRef` identifies a candidate record, which a plugin reads through `context.readCandidate(candidateRef)`. See [Use RuntimeContext](../guides/writing-plugins.md#use-runtimecontext) and the [Runtime service interfaces](../../../src/contracts/runtime/services.ts) for the full API.
 

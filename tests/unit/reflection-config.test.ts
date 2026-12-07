@@ -1,3 +1,4 @@
+import { unusedApplicationActions } from '../helpers/application.js';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -13,7 +14,6 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import {
   agentContract,
-  applicationContract,
   memoryContract,
   proposerContract,
   reflectionContract,
@@ -91,7 +91,14 @@ async function fixture(t: TestContext, agents = ['backend']) {
       },
     });
   }
-  register('application.test', applicationContract);
+  registry.registerApplication({
+    id: 'application.test',
+    configSchema: { type: 'object', additionalProperties: false },
+    actions: unusedApplicationActions,
+    async create() {
+      throw new Error('Recipe loading must not create any instances');
+    },
+  });
   register('proposer.test', proposerContract, {
     instructions: { type: 'string', 'x-rsi-path': 'directory' },
     prompt: file,

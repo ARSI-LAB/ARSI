@@ -36,7 +36,7 @@ export function register(registry) {
 }
 ```
 
-Recipe refs use registered IDs. Policies use `rsi.policy/v1` and registered contract IDs. Registration defines capabilities; operation create/execute/dispose own runtime work. Defining a file alone does not enable it.
+Recipe refs use registered IDs. Policies use `rsi.policy/v1` and registered contract IDs. Use `registry.registerOperation` for operations and `registry.registerApplication` for Applications with named lifecycle handlers. See [plugin definitions](plugins.md). Defining a file alone does not enable it.
 
 Directory arguments resolve against the process working directory. Use `import.meta.url` for extension-local resources. Policy-local resource origins retain existing loader semantics. Programmatic hosts may set `homeDirectory` to another home or `false` for isolation, and use `createRuntime({ pluginDirectories: ['./my-extension'] })`.
 

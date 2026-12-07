@@ -153,7 +153,7 @@ test('Application edit preflight checks immutable bytes without consuming commit
         editConstraints: JsonObject = {},
       ) =>
         context.application({
-          action: 'validate-edit',
+          action: 'validate',
           parentCandidateRef,
           artifactRef,
           editConstraints,
@@ -164,7 +164,7 @@ test('Application edit preflight checks immutable bytes without consuming commit
       const nested = context.extend({
         async readCandidate(ref: string) {
           assert.deepEqual(await validateEdit(parent.artifactRef), {
-            action: 'validate-edit',
+            action: 'validate',
           });
           nestedChecks++;
           return context.readCandidate(ref);
@@ -173,11 +173,11 @@ test('Application edit preflight checks immutable bytes without consuming commit
       // The inner preflight acquires the same Application binding while the outer lease is held.
       assert.deepEqual(
         await nested.application({
-          action: 'validate-edit',
+          action: 'validate',
           parentCandidateRef,
           artifactRef: valid,
         }),
-        { action: 'validate-edit' },
+        { action: 'validate' },
       );
       assert.equal(nestedChecks, 1);
       const invalid = await context.artifacts.putJson(
@@ -211,7 +211,7 @@ test('Application edit preflight checks immutable bytes without consuming commit
       });
       await assert.rejects(
         local.application({
-          action: 'validate-edit',
+          action: 'validate',
           parentCandidateRef,
           artifactRef: invalid,
         }),
@@ -223,7 +223,11 @@ test('Application edit preflight checks immutable bytes without consuming commit
       );
       return {};
     },
-    { plugins: [kernelApplicationDefinition], budget: { operations: 2 } },
+    {
+      register: (registry) =>
+        registry.registerApplication(kernelApplicationDefinition),
+      budget: { operations: 2 },
+    },
   );
   t.after(f.dispose);
   const path = join(f.manager.rootDirectory, 'recipe.yaml');
@@ -261,7 +265,6 @@ test('Application edit preflight checks immutable bytes without consuming commit
 
 test('kernel source leases preserve artifact identity and raw UTF-8 bytes until release', async (t) => {
   const { context, application, initial } = await fixture(t);
-  assert.equal(kernelApplicationDefinition.contract.id, 'contract.application');
   assert.deepEqual(initial.capabilities, ['kernel-source']);
   const candidate = await context.readCandidate(initial.initialCandidateRef);
   const input = {

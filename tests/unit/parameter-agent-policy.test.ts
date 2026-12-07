@@ -1,3 +1,4 @@
+import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -6,7 +7,6 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   RuntimeContext,
-  applicationContract,
   inferencebenchContract,
   type JsonObject,
 } from '../../src/contracts/index.js';
@@ -25,19 +25,22 @@ test('policy.parameter-agent loads default evolution resources with either Refle
     await rm(root, { recursive: true, force: true });
   });
   await registerBuiltins(registry);
-  for (const [id, contract] of [
-    ['custom.application', applicationContract],
-    ['custom.evaluator', inferencebenchContract],
-  ] as const) {
-    registry.registerOperation({
-      id,
-      contract,
-      configSchema: { type: 'object', additionalProperties: false },
-      async create() {
-        throw new Error('Loading must not execute plugins');
-      },
-    });
-  }
+  const inactive = {
+    configSchema: { type: 'object', additionalProperties: false },
+    async create() {
+      throw new Error('Loading must not execute plugins');
+    },
+  };
+  registry.registerApplication({
+    ...inactive,
+    id: 'custom.application',
+    actions: unusedApplicationActions,
+  });
+  registry.registerOperation({
+    ...inactive,
+    id: 'custom.evaluator',
+    contract: inferencebenchContract,
+  });
   await writeFile(join(root, 'prompt.md'), 'User supplied prompt');
   const declaration = {
     schemaVersion: 'rsi.recipe/v1',

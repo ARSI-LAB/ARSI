@@ -4,7 +4,7 @@ English | [简体中文](runtime-events_zh.md) · [Getting started](../getting-s
 
 This guide explains how to subscribe to built-in events, publish custom events, and manage listeners and cleanup across a plugin's lifecycle.
 
-Plugin instances subscribe to lifecycle events through `ctx.event` in `create(config, ctx)`. They can publish events and call services in `execute(input, ctx)` or a listener.
+Plugin instances subscribe to lifecycle events through `ctx.event` in `create(config, ctx)`. They can publish events and call services from an Application action handler, an operation's `execute`, or an event listener.
 
 ## 1. Four dispatch modes
 

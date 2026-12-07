@@ -421,7 +421,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         // A preflight runs inside its caller's budget and may repeat after a rejected delivery.
         if (
           bindingId === '_application' &&
-          object(input).action === 'validate-edit'
+          object(input).action === 'validate'
         ) {
           ctx.signal.throwIfAborted();
           try {

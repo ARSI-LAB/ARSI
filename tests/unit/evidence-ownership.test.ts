@@ -1,3 +1,7 @@
+import {
+  unusedApplicationActions,
+  initializeEmptyApplication,
+} from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -8,10 +12,7 @@ import type {
   JsonObject,
   OperationDefinition,
 } from '../../src/contracts/index.js';
-import {
-  applicationContract,
-  defineContract,
-} from '../../src/contracts/index.js';
+import { defineContract } from '../../src/contracts/index.js';
 import { typedArtifact } from '../../src/contracts/models/measurement.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
@@ -133,28 +134,12 @@ for (const consumer of ['Manager', 'Reflection'] as const) {
       },
     };
     registry.registerOperation(driver);
-    registry.registerOperation({
-      ...driver,
+    registry.registerApplication({
       id: 'test.application',
-      contract: applicationContract,
-      async create(_config, services) {
-        return {
-          async execute(_input, context) {
-            return {
-              action: 'initialize',
-              target: {},
-              capabilities: [],
-              initialCandidateRef: await context.recordCandidate(
-                await services.artifacts.putJson({
-                  kind: 'file-tree',
-                  files: [],
-                }),
-                null,
-              ),
-            };
-          },
-          async dispose() {},
-        };
+      configSchema: driver.configSchema,
+      actions: {
+        ...unusedApplicationActions,
+        initialize: initializeEmptyApplication,
       },
     });
     try {

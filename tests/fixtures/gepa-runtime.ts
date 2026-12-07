@@ -10,15 +10,14 @@ import type {
   AgentInput,
   AgentbenchInput,
   AgentbenchOutput,
-  ApplicationInput,
-  ApplicationOutput,
+  ApplicationDefinition,
+  RuntimeContext,
   JsonObject,
   OperationDefinition,
 } from '../../src/contracts/index.js';
 import {
   agentContract,
   agentbenchContract,
-  applicationContract,
   parseFileTree,
   memoryContract,
   reflectionContract,
@@ -75,106 +74,112 @@ export function decodeTree(value: JsonObject): Record<string, string> {
   );
 }
 
-const fakeApplication: OperationDefinition<
-  ApplicationInput,
-  ApplicationOutput,
-  JsonObject
+async function createGepaApplication(
+  config: JsonObject,
+  services: RuntimeContext,
+) {
+  const baseline = object(config.files ?? {});
+  const rawTarget: JsonObject = {
+    schemaVersion: 'rsi.target/v1',
+    id: 'gepa-modules',
+    entries: Object.keys(baseline).map((path) => ({
+      path,
+      kind: 'file',
+      description: `GEPA module ${path}`,
+      changes: ['modify'],
+      content: { encoding: 'utf-8', minBytes: 1 },
+    })),
+  };
+  const target = parseTarget(rawTarget);
+  const readTree = async (ref: string) =>
+    Object.fromEntries(
+      parseFileTree(await services.artifacts.readJson(ref)).files.map(
+        ({ path, mode, base64 }) => [path, { mode, content: base64 }],
+      ),
+    );
+  return {
+    baseline,
+    rawTarget,
+    async changes(before: string, after: string, constraints?: JsonObject) {
+      return checkTarget(
+        await readTree(before),
+        await readTree(after),
+        target,
+        constraints,
+      );
+    },
+  };
+}
+
+const fakeApplication: ApplicationDefinition<
+  JsonObject,
+  Awaited<ReturnType<typeof createGepaApplication>>
 > = {
   id: 'test.gepa-application',
-  contract: applicationContract,
   configSchema: { type: 'object' },
-  async create(config, services) {
-    const baseline = object(config.files ?? {});
-    const rawTarget: JsonObject = {
-      schemaVersion: 'rsi.target/v1',
-      id: 'gepa-modules',
-      entries: Object.keys(baseline).map((path) => ({
-        path,
-        kind: 'file',
-        description: `GEPA module ${path}`,
-        changes: ['modify'],
-        content: { encoding: 'utf-8', minBytes: 1 },
-      })),
-    };
-    const target = parseTarget(rawTarget);
-    const readTree = async (ref: string) =>
-      Object.fromEntries(
-        parseFileTree(await services.artifacts.readJson(ref)).files.map(
-          ({ path, mode, base64 }) => [path, { mode, content: base64 }],
+  create: createGepaApplication,
+  actions: {
+    async initialize(_input, context, { baseline, rawTarget }) {
+      const artifactRef = await context.artifacts.putJson(
+        fileTree(
+          Object.fromEntries(
+            Object.entries(baseline).map(([path, value]) => [
+              path,
+              string(value),
+            ]),
+          ),
         ),
       );
-    return {
-      async execute(input, context) {
-        if (input.action === 'initialize') {
-          const artifactRef = await services.artifacts.putJson(
-            fileTree(
-              Object.fromEntries(
-                Object.entries(baseline).map(([path, value]) => [
-                  path,
-                  string(value),
-                ]),
-              ),
-            ),
-          );
-          const initialCandidateRef = await context.recordCandidate(
-            artifactRef,
-            null,
-          );
-          return {
-            action: 'initialize',
-            initialCandidateRef,
-            target: rawTarget,
-            capabilities: [],
-          };
-        }
-        if (input.action === 'commit' || input.action === 'validate-edit') {
-          const parent = await context.readCandidate(input.parentCandidateRef);
-          const artifactRef =
-            input.action === 'validate-edit'
-              ? input.artifactRef
-              : await services.artifacts.capture(
-                  (await services.workspaces.read(input.editRef)).directory,
-                );
-          const changes = checkTarget(
-            await readTree(parent.artifactRef),
-            await readTree(artifactRef),
-            target,
-            input.editConstraints ?? {},
-          );
-          if (input.action === 'validate-edit')
-            return { action: 'validate-edit' };
-          if (!changes.length)
-            return {
-              action: 'commit',
-              status: 'no-change',
-              candidateRef: parent.ref,
-              diffRef: null,
-            };
-          return {
-            action: 'commit',
-            status: 'created',
-            candidateRef: await context.recordCandidate(
-              artifactRef,
-              parent.ref,
-            ),
-            diffRef: await services.artifacts.putJson({ changed: true }),
-          };
-        }
-        if (input.action === 'acquire') {
-          return {
-            action: 'acquire',
-            instanceId: input.instanceId,
-            execution: {},
-          };
-        }
+      return {
+        action: 'initialize',
+        initialCandidateRef: await context.recordCandidate(artifactRef, null),
+        target: rawTarget,
+        capabilities: [],
+      };
+    },
+    async validate(input, context, state) {
+      const parent = await context.readCandidate(input.parentCandidateRef);
+      await state.changes(
+        parent.artifactRef,
+        input.artifactRef,
+        input.editConstraints,
+      );
+      return { action: 'validate' };
+    },
+    async commit(input, context, state) {
+      const parent = await context.readCandidate(input.parentCandidateRef);
+      const artifactRef = await context.artifacts.capture(
+        (await context.workspaces.read(input.editRef)).directory,
+      );
+      const changes = await state.changes(
+        parent.artifactRef,
+        artifactRef,
+        input.editConstraints,
+      );
+      if (!changes.length)
         return {
-          action: 'release',
-          instanceId: input.instanceId,
-          status: 'released',
+          action: 'commit',
+          status: 'no-change',
+          candidateRef: parent.ref,
+          diffRef: null,
         };
-      },
-      async dispose() {},
-    };
+      return {
+        action: 'commit',
+        status: 'created',
+        candidateRef: await context.recordCandidate(artifactRef, parent.ref),
+        diffRef: await context.artifacts.putJson({ changed: true }),
+      };
+    },
+    async acquire(input) {
+      return { action: 'acquire', instanceId: input.instanceId, execution: {} };
+    },
+    async release(input) {
+      return {
+        action: 'release',
+        instanceId: input.instanceId,
+        status: 'released',
+      };
+    },
   },
 };
 
@@ -593,7 +598,7 @@ export async function runGepa(options: {
     { id: 'a', path: 'a.md' },
     { id: 'b', path: 'b.md' },
   ];
-  registry.registerOperation(fakeApplication);
+  registry.registerApplication(fakeApplication);
   registry.registerOperation(
     fakeMeasurementPlugin(
       evaluationCalls,

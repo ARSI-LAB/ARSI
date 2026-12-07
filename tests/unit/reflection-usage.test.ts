@@ -1,3 +1,7 @@
+import {
+  unusedApplicationActions,
+  initializeEmptyApplication,
+} from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -5,7 +9,6 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
   agentContract,
-  applicationContract,
   defineContract,
   type JsonObject,
 } from '../../src/contracts/index.js';
@@ -23,37 +26,23 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
   await writeFile(join(directory, 'propose.md'), 'Propose carefully.');
   let generated = 0;
   const prompts: string[] = [];
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'usage.application',
-    contract: applicationContract,
     configSchema: { type: 'object' },
-    async create() {
-      return {
-        async execute(raw, context): Promise<JsonObject> {
-          const input = object(raw);
-          if (input.action === 'validate-edit')
-            return { action: 'validate-edit' };
-          if (input.action === 'commit')
-            return {
-              action: 'commit',
-              status: 'no-change',
-              candidateRef: string(input.parentCandidateRef),
-              diffRef: null,
-            };
-          assert.equal(input.action, 'initialize');
-          const artifact = await context.artifacts.putJson({
-            kind: 'file-tree',
-            files: [],
-          });
-          return {
-            action: 'initialize',
-            initialCandidateRef: await context.recordCandidate(artifact, null),
-            capabilities: [],
-            target: {},
-          };
-        },
-        async dispose() {},
-      };
+    actions: {
+      ...unusedApplicationActions,
+      initialize: initializeEmptyApplication,
+      async validate() {
+        return { action: 'validate' };
+      },
+      async commit(input) {
+        return {
+          action: 'commit',
+          status: 'no-change',
+          candidateRef: input.parentCandidateRef,
+          diffRef: null,
+        };
+      },
     },
   });
   const observationContract = defineContract({
@@ -222,50 +211,48 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
     'Use the current evidence to propose a concrete edit.',
   );
   await writeFile(join(directory, 'goal.md'), 'Inspect proposer changes');
-  registry.registerOperation({
+  registry.registerApplication({
     id: 'comparison.application',
-    contract: applicationContract,
     configSchema: { type: 'object' },
-    create: async () => ({
-      execute: async (raw, context): Promise<JsonObject> => {
-        const input = object(raw);
-        if (input.action === 'initialize') {
-          const ref = await context.artifacts.putJson({
-            kind: 'file-tree',
-            files: [
-              {
-                path: 'asset.md',
-                mode: 0o644,
-                base64: Buffer.from('baseline').toString('base64'),
-              },
-            ],
-          });
-          return {
-            action: 'initialize',
-            target: {},
-            capabilities: [],
-            initialCandidateRef: await context.recordCandidate(ref, null),
-          };
-        }
-        if (input.action === 'validate-edit')
-          return { action: 'validate-edit' };
-        assert.equal(input.action, 'commit');
-        const workspace = await context.workspaces.read(string(input.editRef));
+    actions: {
+      ...unusedApplicationActions,
+      async initialize(_input, context) {
+        const ref = await context.artifacts.putJson({
+          kind: 'file-tree',
+          files: [
+            {
+              path: 'asset.md',
+              mode: 0o644,
+              base64: Buffer.from('baseline').toString('base64'),
+            },
+          ],
+        });
+        return {
+          action: 'initialize',
+          target: {},
+          capabilities: [],
+          initialCandidateRef: await context.recordCandidate(ref, null),
+        };
+      },
+      async validate() {
+        return { action: 'validate' };
+      },
+      async commit(input, context) {
+        const workspace = await context.workspaces.read(input.editRef);
         const ref = await context.artifacts.capture(workspace.directory);
         return {
           action: 'commit',
           status: 'created',
           candidateRef: await context.recordCandidate(
             ref,
-            string(input.parentCandidateRef),
+            input.parentCandidateRef,
           ),
           diffRef: await context.artifacts.putJson({
             text: `actual candidate patch: ${await readFile(join(workspace.directory, 'asset.md'), 'utf8')}`,
           }),
         };
       },
-      dispose: async () => {},
-    }),
+    },
   });
   let proposals = 0,
     reflections = 0;

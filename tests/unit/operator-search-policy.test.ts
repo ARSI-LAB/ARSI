@@ -31,6 +31,7 @@ async function setup(
   options: {
     markers?: string[];
     noIssues?: boolean;
+    retestTritonWinner?: boolean;
     maxAttempts?: number;
     repairLimit?: number;
     budget?: JsonObject;
@@ -50,6 +51,7 @@ async function setup(
     id: 'policy.operator-search',
     config: {
       goal: 'Test-only functional search',
+      ...(options.retestTritonWinner && { retestTritonWinner: true }),
       caseIds: ['fixed'],
       maxAttempts: options.maxAttempts ?? 3,
       repairLimit: options.repairLimit ?? 3,
@@ -401,7 +403,7 @@ for (const [format, directory, generationGuidance] of [
   });
 }
 
-test('static SDK search summarizes a failed repair chain and delivers it to a fresh entry attempt before adopting and retesting', async (t) => {
+test('static Triton search uses the failed repair summary on its next attempt and delivers the measured winner', async (t) => {
   const f = await setup(t, {
     markers: [
       'fixture:incorrect',
@@ -424,8 +426,10 @@ test('static SDK search summarizes a failed repair chain and delivers it to a fr
     ],
   );
   assert.equal(output.stopReason, 'accepted');
-  assert.equal(output.finalValidity, 'valid');
-  assert.equal(output.finalTimingStable, true);
+  assert.equal(output.finalValidity, 'not-run');
+  assert.equal(output.finalTimingStable, null);
+  assert.equal(output.finalMeasurementRef, null);
+  assert.equal(output.finalDecisionRef, null);
   assert.equal(output.historyRef, attempts[1]!.historyRef);
   assert.deepEqual(
     f.requests.map((r) => object(r.input).stage),
@@ -464,7 +468,12 @@ test('static SDK search summarizes a failed repair chain and delivers it to a fr
     winningParent.parentRef,
     object(experiment.application).initialCandidateRef,
   );
-  assert.equal(object(experiment.usage).evaluationRuns, 6);
+  const winningMeasurement = await f.manager.facts.read(
+    'measurements',
+    string(output.bestMeasurementRef),
+  );
+  assert.equal(winningMeasurement.candidateRef, best.ref);
+  assert.equal(object(experiment.usage).evaluationRuns, 5);
   const calls = await f.manager.facts.list('calls');
   const resumed = await f.manager.run(f.recipePath, {
     id: 'static-search',
@@ -479,18 +488,18 @@ test('static SDK search summarizes a failed repair chain and delivers it to a fr
   );
 });
 
-test('empty diagnosis performs only baseline and final SDK measurements without a fabricated summary', async (t) => {
+test('empty diagnosis performs only the baseline SDK measurement without a fabricated summary', async (t) => {
   const f = await setup(t, { noIssues: true });
   const result = await f.manager.run(f.recipePath, { id: 'no-issues' });
   const output = object(result.output);
   assert.equal(output.stopReason, 'no-static-issues');
   assert.deepEqual(output.attempts, []);
   assert.equal(output.historyRef, null);
-  assert.equal(object(result.usage).evaluationRuns, 2);
+  assert.equal(object(result.usage).evaluationRuns, 1);
   assert.equal(f.requests.length, 1);
 });
 
-test('three unchanged attempts each receive a real summary while SDK only evaluates baseline and final', async (t) => {
+test('three unchanged attempts each receive a real summary while SDK only evaluates the baseline', async (t) => {
   const f = await setup(t);
   const result = await f.manager.run(f.recipePath, { id: 'unchanged' });
   const output = object(result.output);
@@ -499,7 +508,7 @@ test('three unchanged attempts each receive a real summary while SDK only evalua
     (output.attempts as JsonObject[]).map((a) => a.outcome),
     ['no-change', 'no-change', 'no-change'],
   );
-  assert.equal(object(result.usage).evaluationRuns, 2);
+  assert.equal(object(result.usage).evaluationRuns, 1);
   assert.equal(f.requests.length, 7);
 });
 
@@ -570,7 +579,7 @@ test('repeated insight registrations are acknowledged and recorded once across a
   );
 });
 
-test('three attempts with three repairs stay within fourteen SDK runs and restart from entry source', async (t) => {
+test('three attempts with three repairs consume thirteen SDK runs and restart from entry source', async (t) => {
   const f = await setup(t, {
     markers: Array.from(
       { length: 12 },
@@ -583,7 +592,7 @@ test('three attempts with three repairs stay within fourteen SDK runs and restar
     (output.attempts as JsonObject[]).map((a) => [a.outcome, a.repairCount]),
     Array.from({ length: 3 }, () => ['verification-failed', 3]),
   );
-  assert.equal(object(result.usage).evaluationRuns, 14);
+  assert.equal(object(result.usage).evaluationRuns, 13);
   assert.equal(f.requests.length, 16);
   const fresh = f.requests.filter((r) => object(r.input).stage === 'generate');
   assert.equal(fresh.length, 3);
@@ -615,7 +624,7 @@ test('configured static attempts and repairs exceed former ceilings and resume r
       (attempt) => (attempt.candidateRefs as string[]).length === 5,
     ),
   );
-  assert.equal(object(result.usage).evaluationRuns, 22);
+  assert.equal(object(result.usage).evaluationRuns, 21);
   const lastGeneration = f.requests
     .filter((request) => object(request.input).stage === 'generate')
     .at(-1)!;
@@ -819,7 +828,10 @@ test('a blank metric diagnosis reason is rejected and a supplement can supply on
 });
 
 test('independent timing instability retains the generated candidate and completed search; recovery adds no effects', async (t) => {
-  const f = await setup(t, { markers: ['fixture:latency=8'] });
+  const f = await setup(t, {
+    markers: ['fixture:latency=8'],
+    retestTritonWinner: true,
+  });
   const counter = join(f.root, 'worker-count');
   await writeFile(counter, '0');
   const worker = await readFile(f.worker, 'utf8');
@@ -922,6 +934,7 @@ test('budget failure delivers a materializable incumbent before its final assess
   const f = await setup(t, {
     markers: ['fixture:latency=8'],
     budget: { evaluationRuns: 2 },
+    retestTritonWinner: true,
   });
   const id = 'before-final';
   await assert.rejects(f.manager.run(f.recipePath, { id }), /budget/i);

@@ -138,9 +138,17 @@ For custom plugins, pass the same `--plugin-dir` used to run the experiment. A m
 
 Cleanup preserves checkpoints, results, logs, and resources still in use by other experiments. A later `--resume` or another experiment of the same type may take longer to start if it needs to pull or rebuild images.
 
+## Triton-Ascend operator delivery
+
+For `triton-ascend`, `policy.operator-search` delivers the winner and its existing search measurement (`bestCandidateRef` and `bestMeasurementRef`). If the baseline wins, its initial measurement is reused. The default consumes zero additional evaluation runs. `finalValidity` is `not-run`, and `finalMeasurementRef`, `finalDecisionRef` and `finalTimingStable` are null.
+
+Set `policy.config.retestTritonWinner: true` to independently reassess the selected source once and report correctness and timing stability. Custom evaluators that omit `format` in the baseline response retain this independent retest.
+
 ## Ascend C operator delivery
 
-`policy.operator-search` ranks candidates using the existing all-device kernel assessments. When the evaluated source has format `ascendc`, reserve two additional evaluation runs for delivery. The Policy independently replays the frozen initial candidate and the ranked winner using the same task, case, seed, adapter, hardware and timing protocol.
+`policy.operator-search` ranks candidates using the existing all-device kernel assessments. For `ascendc`, the Policy independently replays the frozen baseline before proposing changes. A baseline that fails replay precision stops the run. If search selects a new winner, the Policy replays it under the same task, case, seed, adapter, hardware and timing protocol. Reserve one extra evaluation for the baseline and one for a new winner. If the baseline wins, both delivery references point to its single replay.
+
+Full-call replay defaults to 25 warmup rounds, 100 timed rounds and `rtol = atol = 0.0005`. Explicit `warmup`, `repeat`, `rtol` and `atol` values under `bindings.evaluator.config.benchmark.config` take precedence.
 
 Add `"replay": "replay.py"` to the evaluator's `task.directory/task.json`. Place `replay.py` beside `problem.py`. Both files belong to the task and contribute to its identity. The following example assumes `problem.load_record` returns the recorded input and initial output on the NPU and the candidate exposes the raw in-place ABI `launch(x, out, scale=2)`. Adapt the entrypoint, arguments, output checks and invocation list to the task. A kernel that returns a separate correct-looking tensor without writing into `out` fails the check.
 
@@ -169,7 +177,7 @@ Prepare all inputs, expected values and output buffers before timing. Return eac
 
 By default, a precision-passing winner qualifies when its complete-call mean is at most the initial baseline's mean. Its metric selector sets `tieBreak: prefer-candidate` for feasible equal results at zero required improvement. Other selectors retain the incumbent on a tie by default. To require more than a 5% reduction, set `bindings.deliverySelector.config.minRelativeImprovement: 0.05`. A slower or incorrect winner returns the initial candidate and its measured replay. An infrastructure error leaves the experiment failed with its reason and available evidence. Until a decision exists, the partial output points to the frozen initial candidate and its independently verified replay measurement as soon as it is available. Before that it points to the initial search measurement.
 
-The output's `delivery` object records the ranked candidate and search measurement, the baseline and candidate replay measurements, and the acceptance decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate's replay, including a valid but slower replay that fell back to baseline. Open the replay measurement's details or native SDK artifact for the case, ordered invocation IDs, tolerances, environment, warmup, active samples and mean. The `fullCallMeanMs` metric exposes the same mean. Triton searches keep their independent final assessment and stability result.
+The output's `delivery` object records the ranked candidate and search measurement, the baseline and candidate replay measurements, and the acceptance decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate's replay, including a valid but slower replay that fell back to baseline. Open the replay measurement's details or native SDK artifact for the case, ordered invocation IDs, tolerances, environment, warmup, active samples and mean. The `fullCallMeanMs` metric exposes the same mean.
 
 ## Dashboard
 

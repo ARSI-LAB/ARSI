@@ -9,7 +9,7 @@ config_schema:
 state_schema:
   $ref: ./schemas/state.yaml
 state:
-  fullCallDelivery: false
+  deliveryMode: retest
   baselineMeasurement: null
   bestCandidateRef: ${{ input.candidateRef }}
   bestMeasurementRef: null
@@ -51,7 +51,9 @@ state:
 output_schema:
   $ref: ./schemas/result.yaml
 partial_output:
-  when: ${{ state.bestMeasurementRef != null && (state.bestCandidateRef != input.candidateRef || steps.check_baseline.output.candidateFeasible) }}
+  when:
+    ${{ state.bestMeasurementRef != null && if(steps.full_call_baseline.output != null, steps.full_call_baseline.output.precisionPassed,
+    state.bestCandidateRef != input.candidateRef || steps.check_baseline.output.candidateFeasible) }}
   schema:
     type: object
     additionalProperties: false
@@ -77,9 +79,9 @@ partial_output:
       finalValidity:
         enum: [valid, invalid, null]
   value:
-    bestCandidateRef: ${{ if(state.fullCallDelivery,
+    bestCandidateRef: ${{ if(state.deliveryMode == 'full-call',
       if(steps.check_final.output == null, input.candidateRef, steps.check_final.output.selectedCandidateRef), state.bestCandidateRef) }}
-    bestMeasurementRef: ${{ if(state.fullCallDelivery,
+    bestMeasurementRef: ${{ if(state.deliveryMode == 'full-call',
       if(steps.check_final.output != null, steps.check_final.output.measurementRef,
       if(steps.full_call_baseline.output != null && steps.full_call_baseline.output.precisionPassed,
       steps.full_call_baseline.output.measurementRef, state.baselineMeasurement)), state.bestMeasurementRef) }}
@@ -135,12 +137,36 @@ steps:
     type: invoke
   - id: retain_baseline
     state:
-      fullCallDelivery: ${{ get(steps.evaluate_baseline.output, 'format', null) == 'ascendc' }}
+      deliveryMode:
+        ${{ if(get(steps.evaluate_baseline.output, 'format', null) == 'ascendc', 'full-call',
+        if(get(steps.evaluate_baseline.output, 'format', null) == 'triton-ascend' && !config.retestTritonWinner, 'search', 'retest')) }}
       baselineMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
       bestMeasurementRef: ${{ steps.evaluate_baseline.output.measurementRef }}
       currentMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
       metricIncumbent: ${{ steps.evaluate_baseline.output.measurementRef }}
     type: state
+  - id: full_call_baseline
+    type: if
+    if: ${{ state.deliveryMode == 'full-call' }}
+    then:
+      steps:
+        - id: replay_initial
+          type: invoke
+          use: evaluator
+          with:
+            action: full-call
+            candidateRef: ${{ input.candidateRef }}
+            caseIds: ${{ config.caseIds }}
+      output: ${{ steps.replay_initial.output }}
+  - id: check_baseline_replay
+    type: if
+    if: ${{ state.deliveryMode == 'full-call' && !steps.full_call_baseline.output.precisionPassed }}
+    then:
+      steps:
+        - id: fail_baseline
+          type: control
+          control: fail
+          reason: Ascend C baseline failed full-call precision
   - id: static_search
     type: loop
     maxIterations: ${{ config.maxAttempts }}
@@ -684,29 +710,46 @@ steps:
         else:
           steps: []
         type: if
-  - id: full_call_baseline
+  - id: reject_unverified_winner
     type: if
-    if: ${{ state.fullCallDelivery }}
+    if: ${{ state.deliveryMode == 'search' && state.bestCandidateRef == input.candidateRef && !steps.check_baseline.output.candidateFeasible }}
     then:
       steps:
-        - id: replay_initial
+        - id: fail_delivery
+          type: control
+          control: fail
+          reason: No feasible operator candidate to deliver
+  - id: evaluate_final
+    type: if
+    if: ${{ state.deliveryMode == 'retest' || (state.deliveryMode == 'full-call' && state.bestCandidateRef != input.candidateRef) }}
+    then:
+      steps:
+        - id: measure_winner
           type: invoke
           use: evaluator
           with:
-            action: full-call
-            candidateRef: ${{ input.candidateRef }}
+            action: ${{ if(state.deliveryMode == 'full-call', 'full-call', 'evaluate') }}
+            candidateRef: ${{ state.bestCandidateRef }}
             caseIds: ${{ config.caseIds }}
-      output: ${{ steps.replay_initial.output }}
-  - id: evaluate_final
-    use: evaluator
-    with:
-      action: ${{ if(state.fullCallDelivery, 'full-call', 'evaluate') }}
-      candidateRef: ${{ state.bestCandidateRef }}
-      caseIds: ${{ config.caseIds }}
-    type: invoke
+      output: ${{ steps.measure_winner.output }}
+    else:
+      steps: []
+      output: ${{ steps.full_call_baseline.output }}
+  - id: compare_retest
+    type: if
+    if: ${{ state.deliveryMode == 'retest' }}
+    then:
+      steps:
+        - id: check_retest
+          type: invoke
+          use: selector
+          with:
+            incumbentMeasurementRef: ${{ state.bestMeasurementRef }}
+            candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+      output: ${{ steps.check_retest.output }}
   - id: check_final
     type: if
-    if: ${{ state.fullCallDelivery }}
+    if: ${{ state.deliveryMode == 'full-call' }}
     then:
       steps:
         - id: decide_delivery
@@ -728,23 +771,17 @@ steps:
           candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
           accepted: ${{ steps.decide_delivery.output.accepted }}
     else:
-      steps:
-        - id: check_retest
-          type: invoke
-          use: selector
-          with:
-            incumbentMeasurementRef: ${{ state.bestMeasurementRef }}
-            candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
-      output: ${{ steps.check_retest.output }}
+      steps: []
+      output: ${{ steps.compare_retest.output }}
 output:
-  bestCandidateRef: ${{ if(state.fullCallDelivery, steps.check_final.output.selectedCandidateRef, state.bestCandidateRef) }}
-  bestMeasurementRef: ${{ if(state.fullCallDelivery, steps.check_final.output.measurementRef, state.bestMeasurementRef) }}
-  delivery: ${{ if(state.fullCallDelivery, steps.check_final.output.delivery, null) }}
-  finalMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
-  finalDecisionRef: ${{ steps.check_final.output.decisionRef }}
-  finalValidity: ${{ if(steps.check_final.output.candidateFeasible, 'valid', 'invalid') }}
+  bestCandidateRef: ${{ if(state.deliveryMode == 'full-call', steps.check_final.output.selectedCandidateRef, state.bestCandidateRef) }}
+  bestMeasurementRef: ${{ if(state.deliveryMode == 'full-call', steps.check_final.output.measurementRef, state.bestMeasurementRef) }}
+  delivery: ${{ if(state.deliveryMode == 'full-call', steps.check_final.output.delivery, null) }}
+  finalMeasurementRef: ${{ if(steps.evaluate_final.output == null, null, steps.evaluate_final.output.measurementRef) }}
+  finalDecisionRef: ${{ if(steps.check_final.output == null, null, steps.check_final.output.decisionRef) }}
+  finalValidity: ${{ if(steps.check_final.output == null, 'not-run', if(steps.check_final.output.candidateFeasible, 'valid', 'invalid')) }}
   finalTimingStable:
-    ${{ if(!state.fullCallDelivery && steps.check_final.output.candidateFeasible,
+    ${{ if(state.deliveryMode == 'retest' && steps.check_final.output.candidateFeasible,
     if(steps.check_final.output.candidateValue >= steps.check_final.output.incumbentValue,
     steps.check_final.output.candidateValue - steps.check_final.output.incumbentValue,
     steps.check_final.output.incumbentValue - steps.check_final.output.candidateValue) /

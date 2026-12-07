@@ -3,8 +3,7 @@
 > English | [Simplified Chinese](./README.zh-CN.md)
 
 This example uses `policy.operator-search` to evaluate a sealed Triton-Ascend
-baseline, generate and repair candidates, select improvements, and independently
-reassess the selected source. Optional hardware diagnostics drive further search
+baseline, generate and repair candidates, and deliver the winner with its search measurement. Optional hardware diagnostics drive further search
 rounds. `application.kernel` owns source workspaces, `proposer.operator` proposes
 edits, `summarizer.operator` records each completed attempt, and the Recipe binds `evaluator.operatorbench` for evaluation.
 For both `evaluate` and `profile`, this RSI plugin calls the Evaluator SDK with
@@ -97,7 +96,9 @@ and current implementations. Completed steps reuse recorded results. Runtime dat
 belongs in `.rsi/`.
 
 The Recipe requires correct candidates and more than 2% lower mean latency for
-selection. `finalValidity` records the independent final assessment, and
+selection. By default, `bestMeasurementRef` identifies the winning search measurement.
+Set `policy.config.retestTritonWinner: true` to spend one additional evaluation on the winner.
+With this option, `finalValidity` records the independent final assessment, and
 `finalTimingStable` checks whether selected and reassessed latency differ by at
 most 5% of their mean. Treat these as observations under the recorded protocol.
 Repeated real-device measurements are required to establish reliable speedups.
@@ -128,8 +129,7 @@ retrieval or generation. Three consecutive empty metric proposals also stop by
 default; any candidate resets that separate count. Both modes require a completed
 summary and recorded history before promoting a candidate. If summary delivery
 remains incomplete, the experiment stops with the delivery error and keeps the
-previous incumbent, completed measurements, and call receipts. Both modes
-independently reassess the selected source after a completed search.
+previous incumbent, completed measurements, and call receipts.
 
 Generation submits a plausible testable candidate without first proving a speedup;
 formal evaluation and selection decide its outcome. History guidance items contain

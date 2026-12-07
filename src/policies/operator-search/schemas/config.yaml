@@ -20,6 +20,9 @@ properties:
     type: integer
     minimum: 0
     default: 3
+  retestTritonWinner:
+    type: boolean
+    default: false
   metricsEnabled:
     type: boolean
     default: false

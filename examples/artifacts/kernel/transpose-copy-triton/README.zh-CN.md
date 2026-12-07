@@ -3,7 +3,7 @@
 > [English](./README.md) | 中文
 
 本例使用 `policy.operator-search` 评测已封存的 Triton-Ascend 基线，生成并修复候选，
-选择改进结果，再独立复测选中的源码。可选的硬件诊断用于驱动后续搜索轮次。
+交付选中的源码及其搜索测量。可选的硬件诊断用于驱动后续搜索轮次。
 `application.kernel` 管理源码工作区，`proposer.operator` 提出修改，
 `summarizer.operator` 记录每次尝试的结果，
 Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理 `evaluate` 和 `profile`
@@ -83,7 +83,8 @@ pnpm arsi show transpose-copy-search-001
 已完成步骤会复用已记录结果。
 运行数据存放于 `.rsi/`。
 
-Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录独立最终评测，
+Recipe 只选择正确且平均延迟降低超过 2% 的候选。默认由 `bestMeasurementRef` 指向优胜候选的搜索测量。
+设置 `policy.config.retestTritonWinner: true` 可额外花费一次评测复测优胜候选。此时 `finalValidity` 记录复测结果，
 `finalTimingStable` 检查选中结果与复测结果的延迟差是否不超过二者均值的 5%。
 这些结论只适用于所记录的协议；可靠加速需要在真实设备上重复测量。
 Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
@@ -108,7 +109,7 @@ Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`，跳过检索和生成后停止搜索。
 默认连续 3 轮指标提案为空时也停止；产生候选即重置这项独立计数。
 两种模式都在完成总结并记录历史后晋升候选。补交后总结仍不完整时，实验报告交付错误并停止，
-保留之前的最佳候选、已完成的测量和调用记录。搜索正常结束后，两种模式都独立复测选中的源码。
+保留之前的最佳候选、已完成的测量和调用记录。
 
 生成阶段提交合理、可测的候选，不要求提前证明提速，由正式评估和选择决定结果。
 历史经验逐项包含 `text`、`basis`（`evaluation`、`agent-report`、`hypothesis`），

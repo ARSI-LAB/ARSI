@@ -8,15 +8,16 @@ properties:
     type: string
     minLength: 1
   finalMeasurementRef:
-    type: string
+    type: [string, 'null']
     minLength: 1
   finalDecisionRef:
-    type: string
+    type: [string, 'null']
     minLength: 1
   finalValidity:
     enum:
       - valid
       - invalid
+      - not-run
   finalTimingStable:
     type:
       - boolean

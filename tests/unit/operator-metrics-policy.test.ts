@@ -24,6 +24,9 @@ async function run(
     profileFailure?: number;
     infrastructureFailure?: boolean;
     invalidFinal?: boolean;
+    format?: 'triton-ascend' | 'ascendc';
+    baselineValue?: number;
+    baselineReplayValue?: number;
     replayValue?: number | 'unavailable';
   } = {},
 ) {
@@ -63,7 +66,9 @@ async function run(
         if (candidate !== 'baseline' && options.replayValue === 'unavailable')
           throw new Error('Full-call infrastructure failure');
         const value =
-          candidate === 'baseline' ? 10 : Number(options.replayValue);
+          candidate === 'baseline'
+            ? (options.baselineReplayValue ?? 10)
+            : Number(options.replayValue);
         const ref = `full-call-${candidate}`;
         measurements.set(ref, { candidate, value });
         return {
@@ -72,12 +77,15 @@ async function run(
           precisionPassed: value > 0,
         };
       }
+      const format =
+        options.format ??
+        (options.replayValue !== undefined ? 'ascendc' : undefined);
       const round = Number(candidate.replace(/^c/, ''));
       const value =
-        options.invalidFinal && path === 'steps/evaluate_final'
+        options.invalidFinal && path.endsWith('/measure_winner')
           ? 0
           : candidate === 'baseline'
-            ? 10
+            ? (options.baselineValue ?? 10)
             : (options.values?.[round - 1] ??
               (candidate.startsWith('bad') ? 0 : 10));
       const ref = `m${++evaluation}`;
@@ -85,7 +93,7 @@ async function run(
       return {
         action: 'evaluate',
         measurementRef: ref,
-        ...(options.replayValue !== undefined && { format: 'ascendc' }),
+        ...(format && { format }),
       };
     }
     if (binding === 'selector' || binding === 'deliverySelector') {
@@ -480,6 +488,66 @@ test('operator checkpoint keeps the selected fifth round after a slower sixth an
     finalDecisionRef: 'd9',
     finalValidity: 'invalid',
   });
+});
+
+test('Triton delivers the measured search winner after a slower round without another evaluation', async () => {
+  const { output, calls } = await run({
+    format: 'triton-ascend',
+    values: [8, 9],
+    maxRounds: 2,
+  });
+  assert.equal(output.bestCandidateRef, 'c1');
+  assert.equal(output.bestMeasurementRef, 'm2');
+  assert.equal(output.finalValidity, 'not-run');
+  assert.equal(output.finalMeasurementRef, null);
+  assert.equal(output.finalDecisionRef, null);
+  assert.equal(output.finalTimingStable, null);
+  assert.deepEqual(
+    calls
+      .filter((c) => c.input.action === 'evaluate')
+      .map((c) => c.input.candidateRef),
+    ['baseline', 'c1', 'c2'],
+  );
+});
+
+test('Triton cannot deliver an infeasible baseline when search finds no replacement', async () => {
+  await assert.rejects(
+    run({ format: 'triton-ascend', baselineValue: 0, noHypothesisRound: 1 }),
+    /No feasible operator candidate to deliver/,
+  );
+});
+
+test('Ascend C verifies the frozen baseline before search and reuses its replay when it wins', async () => {
+  const { output, calls, partialAfter } = await run({
+    format: 'ascendc',
+    baselineValue: 0,
+    noHypothesisRound: 1,
+  });
+  assert.equal(
+    object(partialAfter('steps/full_call_baseline')).bestMeasurementRef,
+    'full-call-baseline',
+  );
+  const replays = calls.filter((call) => call.input.action === 'full-call');
+  assert.equal(replays.length, 1);
+  assert.equal(replays[0]!.input.candidateRef, 'baseline');
+  assert.ok(
+    calls.indexOf(replays[0]!) <
+      calls.findIndex((call) => call.binding === 'proposer'),
+  );
+  assert.equal(output.bestCandidateRef, 'baseline');
+  assert.equal(output.bestMeasurementRef, 'full-call-baseline');
+  assert.equal(output.finalValidity, 'valid');
+  assert.equal(
+    object(output.delivery).candidateMeasurementRef,
+    object(output.delivery).baselineMeasurementRef,
+  );
+});
+
+test('Ascend C stops when the frozen baseline fails replay precision', async () => {
+  await assert.rejects(
+    run({ format: 'ascendc', baselineReplayValue: 0, noHypothesisRound: 1 }),
+    /Ascend C baseline failed full-call precision/,
+  );
 });
 
 test('Ascend C independently replays the initial baseline and ranked winner for delivery', async () => {

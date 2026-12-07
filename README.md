@@ -158,7 +158,7 @@ When you want AI to help continuously improve agents, models, or AI infrastructu
 
 _Harness² example · The Proposer references the `agent` binding. Changing that binding in the Recipe routes the same call from `agent.pi` to `agent.codex` on the next run._
 
-- **Application (optimization target and instantiation)** is the core plugin selected under `application` in the Recipe. It defines what to optimize, what may change, and how to prepare and release candidate instances for evaluation. Built-in Applications manage Agent Bundles, inference service configurations, and Triton-Ascend kernels.
+- **Application (optimization target and instantiation)** is the core plugin selected under `application` in the Recipe. It defines what to optimize, what may change, and how to prepare and release candidate instances for evaluation. Built-in Applications manage Agent Bundles, inference service configurations, and kernels written in Triton-Ascend or Ascend C.
 - **Policy (optimization strategy)** defines the RSI loop, stopping conditions, and the contract each plugin binding requires.
 - **Plugin** implements a contract. The contract specifies the inputs and outputs, and implementations that satisfy it can be swapped.
 - **Recipe** selects the Application and Policy, binds the plugins used by the flow, and supplies configuration and budgets.
@@ -358,8 +358,8 @@ arsi dashboard
     <tr>
       <td align="center"><strong>Operators</strong></td>
       <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
-      <td>Searches for Triton-Ascend operator improvements and independently rechecks the selected candidate.</td>
-      <td><a href="examples/artifacts/kernel/transpose-copy/README.md">Transpose-copy operator optimization</a></td>
+      <td>Optimizes Triton-Ascend and Ascend C kernels and independently evaluates candidates for delivery.</td>
+      <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/qianchuan-ascendc/README.md">Ascend C recorded Qianchuan replay</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>
         <a href="src/plugins/proposer-operator"><code>proposer.operator</code></a><br>

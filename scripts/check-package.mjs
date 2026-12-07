@@ -575,7 +575,7 @@ export function register(registry) {
   }
   const operatorExample = join(outside, 'transpose-copy');
   await cp(
-    join(root, 'examples/artifacts/kernel/transpose-copy'),
+    join(root, 'examples/artifacts/kernel/transpose-copy-triton'),
     operatorExample,
     { recursive: true },
   );
@@ -812,7 +812,7 @@ try {
   if(id==='policy.operator-search'){
    for(const resource of ['schemas/config.yaml','schemas/result.yaml'])assert.ok((await readFile(await packageResource(resolve(dirname(path),resource)),'utf8')).length);
    assert.deepEqual(policy.requirements.summarizer,operatorSummarizerContract);
-   for(const directory of ['prompts','prompts-ascendc']){
+   for(const directory of ['prompts-triton','prompts-ascendc']){
     for(const stage of ['diagnose','generate','diagnose-metrics','generate-metrics','repair','summarize']){
      assert.ok((await readFile(await packageResource(resolve(dirname(path),directory,stage+'.md')),'utf8')).trim().length);
     }

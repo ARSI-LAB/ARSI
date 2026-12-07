@@ -437,7 +437,7 @@ test('metrics experience preserves a correct gain below the selection threshold 
   const summarizer = await createOperatorSummarizer(
     {
       agentRef: 'agent',
-      promptFile: 'src/policies/operator-search/prompts/summarize.md',
+      promptFile: 'src/policies/operator-search/prompts-triton/summarize.md',
     },
     new RuntimeContext(),
   );

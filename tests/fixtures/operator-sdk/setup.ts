@@ -130,7 +130,7 @@ export async function prepareOperatorFixture(): Promise<{
   const example = join(root, 'example');
   await cp(
     new URL(
-      '../../../examples/artifacts/kernel/transpose-copy/',
+      '../../../examples/artifacts/kernel/transpose-copy-triton/',
       import.meta.url,
     ),
     example,

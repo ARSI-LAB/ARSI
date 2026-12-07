@@ -118,8 +118,9 @@ test('metric diagnosis distinguishes an unsupported search direction from an inv
 
 test('packaged and example summary prompts demonstrate valid insight tool arguments', async () => {
   for (const path of [
-    'src/policies/operator-search/prompts/summarize.md',
-    'examples/artifacts/kernel/transpose-copy/prompts/summarize.md',
+    'src/policies/operator-search/prompts-triton/summarize.md',
+    'src/policies/operator-search/prompts-ascendc/summarize.md',
+    'examples/artifacts/kernel/transpose-copy-triton/prompts-triton/summarize.md',
   ]) {
     const prompt = await readFile(path, 'utf8');
     const example = prompt.match(/```json\n([\s\S]*?)\n```/);

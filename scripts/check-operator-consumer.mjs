@@ -65,10 +65,10 @@ assert.deepEqual(request.capture,['candidate']);assert.equal(request.tools,undef
 await writeFile(join(request.cwd,'candidate',input.sourcePath),source('fixture:latency=8'));return{text:'Installed fixture change'};
 },async dispose(){}};}});
 try{
-expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts'));
+expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts-triton'));
 const examplePrompts=await readPrompts(resolve(example,examplePromptsDirectory));
-assert.notEqual(expectedPrompts.generate,examplePrompts.generate,'the packaged default and Ascend example supply distinct generation guidance');
-const result=await runtime.manager.run(path,{id:'installed-static-search'});
+assert.notEqual(expectedPrompts.generate,examplePrompts.generate,'the packaged default and Triton example supply distinct generation guidance');
+const result=await runtime.manager.run(path,{id:'installed-triton-defaults'});
 assert.equal(result.status,'succeeded');assert.equal(result.output.stopReason,'accepted');assert.equal(result.output.finalValidity,'valid');assert.equal(result.output.finalTimingStable,true);
 assert.equal(result.usage.evaluationRuns,3);assert.deepEqual(stages,['diagnose','generate','summarize']);
 const calls=await runtime.manager.facts.list('calls');await runtime.manager.run(path,{id:result.id,resume:true});assert.deepEqual(await runtime.manager.facts.list('calls'),calls);

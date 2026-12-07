@@ -319,7 +319,7 @@ async function setup(
       agentRef: 'agent',
       promptFile: fileURLToPath(
         new URL(
-          '../../src/policies/operator-search/prompts/summarize.md',
+          '../../src/policies/operator-search/prompts-triton/summarize.md',
           import.meta.url,
         ),
       ),
@@ -333,7 +333,7 @@ async function setup(
         options.promptsDirectory ??
         fileURLToPath(
           new URL(
-            '../../src/policies/operator-search/prompts/',
+            '../../src/policies/operator-search/prompts-triton/',
             import.meta.url,
           ),
         ),
@@ -650,7 +650,10 @@ test('standalone summaries preserve the complete rationale after proposal resour
   );
   t.after(() => rm(promptsDirectory, { recursive: true, force: true }));
   await cp(
-    new URL('../../src/policies/operator-search/prompts/', import.meta.url),
+    new URL(
+      '../../src/policies/operator-search/prompts-triton/',
+      import.meta.url,
+    ),
     promptsDirectory,
     { recursive: true },
   );
@@ -767,7 +770,10 @@ test('operator generation receives configured prompts and rejects analysis after
   const promptsDirectory = await mkdtemp(join(tmpdir(), 'operator-prompts-'));
   t.after(() => rm(promptsDirectory, { recursive: true, force: true }));
   await cp(
-    new URL('../../src/policies/operator-search/prompts/', import.meta.url),
+    new URL(
+      '../../src/policies/operator-search/prompts-triton/',
+      import.meta.url,
+    ),
     promptsDirectory,
     { recursive: true },
   );
@@ -850,7 +856,10 @@ for (const scenario of [
     );
     t.after(() => rm(promptsDirectory, { recursive: true, force: true }));
     await cp(
-      new URL('../../src/policies/operator-search/prompts/', import.meta.url),
+      new URL(
+        '../../src/policies/operator-search/prompts-triton/',
+        import.meta.url,
+      ),
       promptsDirectory,
       { recursive: true },
     );

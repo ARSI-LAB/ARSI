@@ -244,14 +244,17 @@ test('operator search inherits policy prompt paths while resolving recipe overri
   assert.equal(
     recipe.bindings.proposer!.config.promptsDirectory,
     fileURLToPath(
-      new URL('../../src/policies/operator-search/prompts', import.meta.url),
+      new URL(
+        '../../src/policies/operator-search/prompts-triton',
+        import.meta.url,
+      ),
     ),
   );
   assert.equal(
     recipe.bindings.summarizer!.config.promptFile,
     fileURLToPath(
       new URL(
-        '../../src/policies/operator-search/prompts/summarize.md',
+        '../../src/policies/operator-search/prompts-triton/summarize.md',
         import.meta.url,
       ),
     ),
@@ -272,7 +275,7 @@ test('operator search inherits policy prompt paths while resolving recipe overri
 });
 
 for (const [format, directory, generationGuidance] of [
-  ['triton-ascend', 'prompts', 'GM round-trip consumer tracking'],
+  ['triton-ascend', 'prompts-triton', 'GM round-trip consumer tracking'],
   ['ascendc', 'prompts-ascendc', 'AscendC programming constraints'],
 ] as const) {
   test(`${format} search locks and delivers the ngo-agent stage prompts`, async (t) => {

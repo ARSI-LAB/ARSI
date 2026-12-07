@@ -360,7 +360,7 @@ test('Operator message template overrides keep each declaration directory', asyn
   const registry = new Registry();
   t.after(() => registry.dispose());
   registry.registerOperation(operatorProposerDefinition);
-  const example = resolve('examples/artifacts/kernel/transpose-copy');
+  const example = resolve('examples/artifacts/kernel/transpose-copy-triton');
   const recipe = await readYaml(join(example, 'recipe.search.yaml'));
   const proposer = object(object(recipe.bindings).proposer);
   const defaults = {

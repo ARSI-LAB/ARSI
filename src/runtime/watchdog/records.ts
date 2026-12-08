@@ -27,7 +27,7 @@ export async function passedInterruptedCalls(
   return true;
 }
 
-/** The guardian creates and closes incidents. Its worker persists the decision before replay. */
+/** The worker owns live incidents until exit; the guardian owns process recovery. */
 export async function readWatchdog(
   facts: Pick<FactStore, 'read'>,
   id: string,
@@ -39,18 +39,14 @@ export async function readWatchdog(
   return saved.incidents.map((item) => object(item, 'Watchdog incident'));
 }
 
-export async function recordWatchdogDecision(
+export async function saveIncident(
   facts: FactStore,
   id: string,
-  incidentId: string,
-  report: JsonObject,
+  incident: JsonObject,
 ): Promise<void> {
   const incidents = await readWatchdog(facts, id);
-  const incident = incidents.at(-1);
-  if (incident?.id !== incidentId)
-    throw new Error('Watchdog recovery incident changed');
-  Object.assign(incident, report, {
-    outcome: report.decision === 'retry' ? 'resuming' : 'blocked',
-  });
+  const previous = incidents.find((row) => row.id === incident.id);
+  if (previous) Object.assign(previous, incident);
+  else incidents.push(incident);
   await facts.write('watchdog', id, { experimentId: id, incidents });
 }

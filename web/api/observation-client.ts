@@ -121,8 +121,19 @@ export function parseExperiment(raw: unknown): ExperimentSummary {
 }
 export function parseOverview(raw: unknown): ExperimentOverview {
   const data = record(raw);
+  const config = data.watchdogConfig;
+  const settings =
+    config === undefined || config === false ? config : record(config);
   return {
     ...parseExperiment(data),
+    ...(settings === false && { watchdogConfig: false as const }),
+    ...(settings && {
+      watchdogConfig: {
+        mode: text(settings.mode),
+        agentRef: nullable(settings.agentRef),
+        promptFile: nullable(settings.promptFile),
+      },
+    }),
     ...(data.watchdog === undefined
       ? {}
       : {

@@ -1,6 +1,6 @@
 ---
 name: experiment-recovery
-description: Inspect an interrupted ARSI experiment and choose whether to resume from its checkpoints or stop.
+description: Inspect a paused or interrupted ARSI experiment and choose whether to continue, restart from its checkpoints, or stop.
 ---
 
 # Recover an ARSI experiment
@@ -9,7 +9,9 @@ description: Inspect an interrupted ARSI experiment and choose whether to resume
 
 A Recipe selects an Application, a Policy and named plugin bindings. The Application manages candidates, and the Policy orders calls to the bound plugins. A proposer can finish producing a candidate before an evaluator fails to score it. A low score can itself be a valid measurement.
 
-The Manager records call receipts and Policy checkpoints. The supervisor can start a replacement worker to diagnose an experiment failure or unexpected process exit. Return `retry` to resume the same experiment from compatible checkpoints or `blocked` to stop. Leave process control to ARSI.
+The Manager records call receipts and Policy checkpoints. A failed or unconfirmed call, including a handled one, pauses admission of new work. Already admitted work can finish its fallback. A rejected Memory or Reflection update is recorded before diagnosis. One incident may include notifications from the child, its caller and the evolution result. Inspect their receipts and the evolution records named in the incident together.
+
+If `incident.canContinue` is true, `continue` releases the pause in the same worker using the current settings. Check whether a fallback actually finished and still meets the experiment instructions. Otherwise only `retry` and `blocked` apply. On `retry` the Manager starts or resumes the same experiment with approved settings. It preserves compatible checkpoints and completed or rejected evolution updates. If the operator requires an earlier missing result and replay cannot produce it, return `blocked` and explain what is missing. A process crash can require diagnosis in a replacement worker. Leave process control to ARSI.
 
 ## Locate the failure
 
@@ -24,7 +26,7 @@ Before requesting `retry`, answer both questions for the affected operation. Put
 1. **What happens to work already dispatched?** Check the last receipt and the adapter's resume behavior. Replay is safe if the failure happened before dispatch, the operation is read-only or repeatable without side effects, the adapter will fetch an existing job by its saved ID, or the service guarantees deduplication with the **same persisted key** on replay. A timeout, HTTP error or worker exit can happen after acceptance. A job ID is insufficient if the next attempt submits again. If acceptance is uncertain and none of these conditions can be established, return `blocked`. Do not probe by submitting a job.
 2. **Why can this attempt make progress?** Read this experiment's previous Watchdog decisions and receipts for the same Policy step and input, including attempts in earlier workers. For a first safe retry, cite the transient condition or recovery observation. If the same failure recurs after a retry, identify a concrete change since that attempt, such as a recovered dependency, a newly available result or an authorized private fix you applied and read back. A new worker, a new incident ID, time passing or another retry allowance does not establish progress. If nothing relevant changed, return `blocked` and state what would allow an operator to resume.
 
-Use these checks independently. For example, a read-only request can be safe to repeat while a persistent outage still makes another attempt pointless. Conversely, a healthy service can still create a duplicate job.
+Use these checks independently. For example, a read-only request can be safe to repeat while a persistent outage still makes another attempt pointless. Conversely, a healthy service can still create a duplicate job. When a fallback has already satisfied the operator's requirements and `canContinue` is true, use `continue` without replaying it.
 
 | Finding                                                                                                        | Response                                                                                                                                                       |
 | -------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |

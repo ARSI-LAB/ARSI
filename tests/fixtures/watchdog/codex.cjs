@@ -14,9 +14,8 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (msg.method === 'thread/start')
     send({ id: msg.id, result: { thread: { id: 'stub' } } });
   if (msg.method !== 'turn/start') return;
-  const { workspace, mode, incident, userInstructions } = JSON.parse(
-    fs.readFileSync('incident.json', 'utf8'),
-  );
+  const { workspace, dataDirectory, mode, incident, userInstructions } =
+    JSON.parse(fs.readFileSync('incident.json', 'utf8'));
   fs.appendFileSync(
     path.join(workspace, 'diagnosis.log'),
     incident.trigger + '\n',
@@ -25,6 +24,31 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const actions = [];
   const file = 'settings/recipe.yaml';
   const recipe = JSON.parse(fs.readFileSync(file, 'utf8'));
+  const scenario = recipe.bindings.step.config.scenario;
+  const handled = scenario.startsWith('handled');
+  if (scenario === 'memory-restart' || scenario === 'reflection-continue') {
+    const [evolution] = incident.evolutions;
+    const record = JSON.parse(
+      fs.readFileSync(
+        path.join(
+          dataDirectory,
+          'facts',
+          'evolution-runs',
+          evolution.evolutionId + '.json',
+        ),
+      ),
+    );
+    if (record.status !== 'rejected' || !incident.canContinue)
+      throw Error('Evolution fallback has not settled');
+  }
+  if (handled) {
+    if (!fs.existsSync(path.join(workspace, 'fallback.json')))
+      throw Error('Fallback has not finished');
+    fs.writeFileSync(
+      path.join(workspace, 'decision.json'),
+      JSON.stringify(incident),
+    );
+  }
   if (mode === 'repair' && !unsafe) {
     recipe.bindings.step.config.timeout = 100;
     if (recipe.budget && userInstructions === 'Operations limit: 12')
@@ -36,15 +60,27 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     );
     actions.push('Updated worker timeout and environment');
   }
-  const text =
-    recipe.bindings.step.config.scenario === 'invalid'
-      ? 'bad reply'
-      : JSON.stringify({
-          decision: unsafe ? 'blocked' : 'retry',
-          reason: unsafe ? 'Remote job outcome unknown' : 'Safe to retry',
-          evidence: ['business.log'],
-          actions,
-        });
+  const report = JSON.stringify({
+    decision:
+      unsafe || scenario === 'handled-stop'
+        ? 'blocked'
+        : [
+              'handled',
+              'handled-edit-continue',
+              'reflection-continue',
+              'unknown-fatal',
+            ].includes(scenario)
+          ? 'continue'
+          : 'retry',
+    reason: unsafe ? 'Remote job outcome unknown' : 'Safe to retry',
+    evidence: ['business.log'],
+    actions,
+  });
+  let text = report;
+  if (recipe.bindings.step.config.scenario === 'invalid') text = 'bad reply';
+  else if (actions.length)
+    text = 'Updated the private settings.\n\n```json\n' + report + '\n```';
+  else if (unsafe) text = '```json\n' + report + '\n```';
   send({
     method: 'item/completed',
     params: { item: { type: 'agentMessage', text } },

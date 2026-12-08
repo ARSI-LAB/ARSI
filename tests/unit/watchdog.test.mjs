@@ -10,7 +10,7 @@ import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { WatchdogHistory } from '../../web/features/experiments/watchdog-history.tsx';
+import { Watchdog } from '../../web/features/experiments/watchdog.tsx';
 import { createRuntime } from '../../src/runtime/context.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { parseOverview } from '../../web/api/observation-client.js';
@@ -43,6 +43,9 @@ async function runFromInlineModule(root, path) {
 for (const scenario of [
   'healthy',
   'handled',
+  'handled-stop',
+  'handled-repair',
+  'handled-edit-continue',
   'retry',
   'disabled',
   'embedded',
@@ -53,6 +56,7 @@ for (const scenario of [
   'startup-crash',
   'cancel',
   'invalid',
+  'unknown-fatal',
 ]) {
   test('Watchdog supervision: ' + scenario, async (t) => {
     const root = await mkdtemp(join(tmpdir(), 'arsi-watchdog-'));
@@ -73,7 +77,14 @@ for (const scenario of [
       : scenario === 'disabled'
         ? false
         : {
-            mode: ['repair', 'budget'].includes(scenario) ? 'repair' : 'basic',
+            mode: [
+              'repair',
+              'budget',
+              'handled-repair',
+              'handled-edit-continue',
+            ].includes(scenario)
+              ? 'repair'
+              : 'basic',
             promptFile: 'watchdog.md',
           };
     const source = JSON.stringify({
@@ -84,7 +95,11 @@ for (const scenario of [
       memory: false,
       reflection: false,
       application: { plugin: 'test.watchdog-app' },
-      policy: { id: 'policy.watchdog-test' },
+      policy: {
+        id: scenario.startsWith('handled')
+          ? 'policy.watchdog-live'
+          : 'policy.watchdog-test',
+      },
       bindings: {
         step: {
           plugin: 'test.watchdog-step',
@@ -125,6 +140,17 @@ for (const scenario of [
       const record = await runtime.manager.get('wd');
       assert.equal(record.status, 'failed');
       assert.equal(record.recipe.watchdog, false);
+      const queries = new ObservationQueries(
+        runtime.manager.facts,
+        runtime.manager.artifacts,
+        runtime.manager.directory,
+      );
+      const overview = parseOverview(await queries.overview('wd'));
+      assert.equal(overview.watchdogConfig, false);
+      assert.match(
+        renderToStaticMarkup(createElement(Watchdog, { data: overview })),
+        /disabled for this experiment/,
+      );
       assert.equal(
         await readFile(join(root, 'business.log'), 'utf8'),
         'prepare\nevaluate\n',
@@ -167,6 +193,12 @@ for (const scenario of [
       await pending;
     } else if (scenario === 'crash' || scenario === 'startup-crash')
       await assert.rejects(run, /Remote job outcome unknown/);
+    else if (scenario === 'handled-edit-continue')
+      await assert.rejects(run, /restart to apply changed settings/);
+    else if (scenario === 'handled-stop')
+      await assert.rejects(run, /Watchdog blocked/);
+    else if (scenario === 'unknown-fatal')
+      await assert.rejects(run, /cannot continue a failed experiment/);
     else if (scenario === 'invalid') await assert.rejects(run, /JSON/);
     else assert.equal((await run).status, 'succeeded');
     assert.equal(await readFile(path, 'utf8'), source);
@@ -181,6 +213,10 @@ for (const scenario of [
       manager.directory,
     );
     const overview = parseOverview(await queries.overview('wd'));
+    const html = renderToStaticMarkup(
+      createElement(Watchdog, { data: overview }),
+    );
+    assert.equal(overview.watchdogConfig.mode, config?.mode ?? 'basic');
     if (scenario === 'startup-crash') {
       assert.equal(overview.watchdog[0].outcome, 'blocked');
       assert.equal(overview.watchdog[0].trigger, 'process-exit');
@@ -191,21 +227,59 @@ for (const scenario of [
       return;
     }
     const business = await readFile(join(root, 'business.log'), 'utf8');
-    if (['healthy', 'cancel', 'handled'].includes(scenario)) {
+    if (scenario === 'unknown-fatal') {
+      assert.equal(overview.watchdog.length, 1);
+      assert.equal(overview.watchdog[0].trigger, 'call-unknown');
+      assert.equal(overview.watchdog[0].decision, null);
+      assert.equal(overview.watchdog[0].outcome, 'blocked');
+      assert.equal(business, 'prepare\nevaluate\n');
+      return;
+    }
+    if (scenario.startsWith('handled')) {
+      assert.equal(overview.watchdog.length, 1);
+      const [item] = overview.watchdog;
+      assert.equal(item.trigger, 'call-failed');
+      const decisions = {
+        handled: 'continue',
+        'handled-stop': 'blocked',
+        'handled-edit-continue': null,
+        'handled-repair': 'retry',
+      };
+      assert.equal(item.decision, decisions[scenario]);
+      assert.equal(
+        item.outcome,
+        {
+          handled: 'continued',
+          'handled-stop': 'blocked',
+          'handled-edit-continue': 'blocked',
+          'handled-repair': 'succeeded',
+        }[scenario],
+      );
       assert.equal(
         business,
-        scenario === 'handled'
-          ? 'prepare\nevaluate\noptional\n'
-          : 'prepare\nevaluate\n',
+        'prepare\nevaluate\noptional\n' +
+          (['handled-stop', 'handled-edit-continue'].includes(scenario)
+            ? ''
+            : 'next\n'),
       );
+      assert.match(html, /Call failed/);
+      return;
+    }
+    if (['healthy', 'cancel'].includes(scenario)) {
+      assert.equal(business, 'prepare\nevaluate\n');
       assert.deepEqual(overview.watchdog, []);
+      assert.match(html, /No Watchdog incidents recorded/);
       await assert.rejects(readFile(join(root, 'diagnosis.log')), {
         code: 'ENOENT',
       });
     } else {
       assert.equal(
         await readFile(join(root, 'diagnosis.log'), 'utf8'),
-        scenario.startsWith('crash') ? 'process-exit\n' : 'experiment-failed\n',
+        scenario.startsWith('crash')
+          ? 'process-exit\n'
+          : scenario === 'budget'
+            ? 'experiment-failed\n'
+            : 'call-failed\n',
       );
       assert.equal(
         business,
@@ -219,6 +293,8 @@ for (const scenario of [
         assert.equal(item.outcome, 'blocked');
         assert.equal(item.decision, null);
         assert.match(item.error, /JSON/);
+        assert.match(html, /Diagnosis failed/);
+        assert.doesNotMatch(html, /Agent decision/);
         return;
       }
       assert.equal(item.decision, scenario === 'crash' ? 'blocked' : 'retry');
@@ -246,13 +322,76 @@ for (const scenario of [
         ].sort(),
       );
       if (scenario === 'repair') {
-        const html = renderToStaticMarkup(
-          createElement(WatchdogHistory, { incidents: [item] }),
-        );
+        assert.equal(overview.watchdogConfig.promptFile, 'watchdog.md');
         assert.match(html, /environment.ARSI_TEST_REPAIRED/);
         assert.match(html, /previous calls succeeded/);
       }
     }
+  });
+}
+
+for (const [kind, scenario, decision] of [
+  ['memory', 'memory-restart', 'retry'],
+  ['reflection', 'reflection-continue', 'continue'],
+]) {
+  test('Watchdog waits for the recorded ' + kind + ' rejection', async (t) => {
+    const root = await mkdtemp(join(tmpdir(), 'arsi-watchdog-evolution-'));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const runtime = await createRuntime({
+      rootDirectory: root,
+      homeDirectory: false,
+      pluginDirectories: [plugin],
+    });
+    t.after(() => runtime.dispose());
+    await writeFile(join(root, 'guide.md'), 'Original guide');
+    await writeFile(
+      join(root, 'learning.yaml'),
+      JSON.stringify({
+        trigger: { on: 'after-step', step: 'first' },
+        evidence: { view: 'execution' },
+        implementation: { ref: 'test.watchdog-' + kind },
+        ...(kind === 'reflection' && {
+          targets: { include: { step: ['guide'] } },
+        }),
+      }),
+    );
+    const recipe = join(root, 'recipe.yaml');
+    await writeFile(
+      recipe,
+      JSON.stringify({
+        schemaVersion: 'rsi.recipe/v1',
+        id: 'test',
+        application: { plugin: 'test.watchdog-app' },
+        policy: { id: 'policy.watchdog-test' },
+        memory: false,
+        reflection: false,
+        [kind]: { configFile: './learning.yaml' },
+        watchdog: { mode: 'basic' },
+        bindings: {
+          step: {
+            plugin: 'test.watchdog-step',
+            config: { scenario, guide: './guide.md' },
+          },
+          agent: {
+            plugin: 'agent.codex',
+            config: { executable: join(plugin, 'codex.cjs') },
+          },
+        },
+      }),
+    );
+    const result = await runtime.manager.run(recipe, { id: 'wd' });
+    assert.equal(result.status, 'succeeded');
+    assert.equal(
+      await readFile(join(root, 'business.log'), 'utf8'),
+      'prepare\n' + kind + '\nevaluate\n',
+    );
+    const [evolution] = await runtime.manager.facts.list('evolution-runs');
+    assert.equal(evolution.status, 'rejected');
+    const { incidents } = await runtime.manager.facts.read('watchdog', 'wd');
+    assert.equal(incidents.length, 1);
+    assert.equal(incidents[0].decision, decision);
+    assert.equal(incidents[0].evolutions[0].evolutionId, evolution.evolutionId);
+    assert.equal(incidents[0].trigger, 'evolution-rejected');
   });
 }
 

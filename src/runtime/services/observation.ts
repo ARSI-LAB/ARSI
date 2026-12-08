@@ -648,6 +648,10 @@ export class ObservationQueries {
     const record = await this.experiment(id),
       secrets = await this.secrets(id);
     const incidents = await readWatchdog(this.facts, id);
+    const declaration = record.recipe
+      ? object(record.recipe).watchdog
+      : undefined;
+    const config = declaration && object(this.clean(declaration, secrets));
     let usage: Record<string, number> | null =
       record.usage === undefined ? null : numbers(record.usage);
     try {
@@ -658,7 +662,15 @@ export class ObservationQueries {
     return {
       ...(await this.summary(record, secrets)),
       observedAt: new Date().toISOString(),
-      ...(incidents.length || (record.recipe && object(record.recipe).watchdog)
+      ...(declaration === false && { watchdogConfig: false as const }),
+      ...(config && {
+        watchdogConfig: {
+          mode: string(config.mode),
+          agentRef: optionalText(config.agentRef),
+          promptFile: optionalText(config.promptFile),
+        },
+      }),
+      ...(incidents.length || config
         ? {
             watchdog: incidents.map((raw) => {
               const item = object(this.clean(raw, secrets));

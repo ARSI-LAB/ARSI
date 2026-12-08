@@ -42,14 +42,46 @@ export function register(registry) {
       input_schema: { type: 'object' },
       output_schema: { type: 'object' },
     },
-    configSchema: { type: 'object' },
+    configSchema: {
+      type: 'object',
+      properties: { guide: { type: 'string', 'x-rsi-path': 'file' } },
+    },
     async create(config) {
       return {
         async execute(input, ctx) {
           const log = join(ctx.rootDirectory, 'business.log');
           await appendFile(log, input.name + '\n');
           if (input.name === 'prepare') return { done: true };
-          if (config.scenario === 'handled') {
+          if (config.scenario.startsWith('handled')) {
+            if (input.name === 'next') {
+              const fallback = JSON.parse(
+                await readFile(
+                  join(ctx.rootDirectory, 'fallback.json'),
+                  'utf8',
+                ),
+              );
+              const proof = JSON.parse(
+                await readFile(
+                  join(ctx.rootDirectory, 'decision.json'),
+                  'utf8',
+                ),
+              );
+              if (
+                !proof.canContinue ||
+                (process.pid === fallback.pid) !==
+                  (config.scenario === 'handled')
+              )
+                throw new Error(
+                  'Next step did not wait for the expected Watchdog disposition',
+                );
+              if (
+                config.scenario === 'handled-repair' &&
+                (config.timeout !== 100 ||
+                  process.env.ARSI_TEST_REPAIRED !== '1')
+              )
+                throw new Error('Restart did not load the private repair');
+              return { done: true };
+            }
             const { OperationRejectedError } = await import(
               '../../../src/contracts/runtime/errors.ts'
             );
@@ -59,6 +91,10 @@ export function register(registry) {
               await ctx.invoke('step', { name: 'optional' });
             } catch (error) {
               if (!(error instanceof OperationRejectedError)) throw error;
+              await writeFile(
+                join(ctx.rootDirectory, 'fallback.json'),
+                JSON.stringify({ pid: process.pid }),
+              );
             }
             return { done: true };
           }
@@ -85,6 +121,10 @@ export function register(registry) {
           }
           if (config.scenario === 'cancel')
             await delay(30_000, undefined, { signal: ctx.signal });
+          if (config.scenario === 'unknown-fatal')
+            throw Object.assign(new Error('No submission ID'), {
+              status: 'unknown',
+            });
           if (config.scenario === 'invalid')
             throw new Error('Failure with invalid diagnostic reply');
           if (
@@ -100,6 +140,29 @@ export function register(registry) {
       };
     },
   });
+  for (const kind of ['memory', 'reflection']) {
+    registry.registerOperation({
+      id: 'test.watchdog-' + kind,
+      contract: registry.get(kind + '.agent').contract,
+      configSchema: { type: 'object' },
+      async create() {
+        return {
+          async execute(_input, ctx) {
+            await appendFile(
+              join(ctx.rootDirectory, 'business.log'),
+              kind + '\n',
+            );
+            throw new Error('Learning service unavailable');
+          },
+          async dispose() {},
+        };
+      },
+    });
+  }
+  registry.registerPolicy(
+    'policy.watchdog-live',
+    fileURLToPath(new URL('./live-policy.yaml', import.meta.url)),
+  );
   registry.registerPolicy(
     'policy.watchdog-test',
     fileURLToPath(new URL('./policy.yaml', import.meta.url)),

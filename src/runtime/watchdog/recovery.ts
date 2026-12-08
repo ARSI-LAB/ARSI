@@ -163,7 +163,7 @@ export async function diagnose(
         throw new Error('Watchdog did not deliver experiment settings');
       const target = await mkdtemp(join(directory, 'settings-'));
       await artifacts.materialize(item.artifactRef, target);
-      report.changedFields = [
+      const changes = [
         ...changedFields(
           recipe,
           await readYaml(join(target, 'recipe.yaml')),
@@ -175,7 +175,12 @@ export async function diagnose(
           'environment',
         ),
       ];
-      report.settings = target;
+      if (report.decision === 'continue' && changes.length)
+        throw new Error(
+          'Watchdog must request a restart to apply changed settings',
+        );
+      report.changedFields = changes;
+      if (report.decision === 'retry') report.settings = target;
     }
     return report;
   } finally {

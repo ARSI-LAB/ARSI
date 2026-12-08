@@ -3,6 +3,7 @@ import {
   runWithWatchdog,
   type WatchdogHost,
 } from '../watchdog/supervisor.js';
+import type { WatchdogDispatch } from '../watchdog/live.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
@@ -87,6 +88,7 @@ import {
   PolicyOutputUnavailableError,
   partialPolicyOutput,
   recoverPolicy,
+  type BusinessDispatch,
   type PolicyRecovery,
 } from '../policy/executor.js';
 
@@ -122,6 +124,7 @@ function publishLogRedactor(
 }
 
 export interface WatchdogAttempt {
+  dispatch: WatchdogDispatch;
   prepare(
     signal: AbortSignal,
   ): Promise<{ resume: boolean; declarationFile?: string }>;
@@ -573,6 +576,11 @@ export class Manager {
       ...(wallDeadline ? [wallDeadline] : []),
       ...(options.signal ? [options.signal] : []),
     ]);
+    const watchdogDispatch = options.watchdogAttempt?.dispatch;
+    const dispatch: BusinessDispatch | undefined = watchdogDispatch && {
+      run: (operation) => watchdogDispatch.run(operation, signal),
+      wait: () => watchdogDispatch.check(true, signal),
+    };
     const registrations = new Map<string, () => void>();
     const budget = new BudgetLedger(id, this.facts, recipe.budget, (error) => {
       failureCause = error;
@@ -681,6 +689,15 @@ export class Manager {
     if (options.watchdogAttempt) {
       const watchdog = events.prepare('_watchdog');
       const attempt = options.watchdogAttempt;
+      watchdog.event.on('rsi/call-failed', (event) =>
+        attempt.dispatch.observe(event),
+      );
+      watchdog.event.on('rsi/evolution-rejected', (event) =>
+        attempt.dispatch.observe(event),
+      );
+      watchdog.event.on('rsi/call-unknown', (event) =>
+        attempt.dispatch.observe(event),
+      );
       watchdog.event.on('rsi/experiment-finished', ({ status }) => {
         attempt.terminal(status);
       });
@@ -1052,8 +1069,16 @@ export class Manager {
       }
       const root = context('_root', 'root');
       const evolution = new RuntimeEvolutionCoordinator({
+        onRejected(event) {
+          try {
+            services.event.emit('rsi/evolution-rejected', event);
+          } catch (error) {
+            diagnose('rsi/evolution-rejected', error);
+          }
+        },
         context: root,
         directory: this.directory,
+        dispatch,
         memory,
         reflection,
         activation,
@@ -1143,6 +1168,7 @@ export class Manager {
       }
       const result = await businessWait(
         executeControlledPolicy(policy, {
+          dispatch,
           input: recipe.policyInput,
           config: recipe.policyConfig,
           application: { initialCandidate: initial.initialCandidateRef },
@@ -1185,6 +1211,7 @@ export class Manager {
       await cleanup.within(drain(true));
       signal.throwIfAborted();
       if (failureCause !== undefined) throw failureCause;
+      await options.watchdogAttempt?.dispatch.check(true, signal);
       closeBusiness();
       const complete: JsonObject = {
         ...(await this.get(id)),

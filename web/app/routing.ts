@@ -4,6 +4,7 @@ export const experimentViews = [
   'candidates',
   'measurements',
   'evolution',
+  'watchdog',
   'policy',
   'recipe',
   'results',

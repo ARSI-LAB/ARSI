@@ -27,6 +27,7 @@ import {
   interruptedCalls,
   passedInterruptedCalls,
   readWatchdog,
+  saveIncident,
 } from './records.js';
 
 export interface WatchdogHost {
@@ -52,6 +53,7 @@ export interface WorkerRequest {
   id: string;
   resume: boolean;
   config: WatchdogConfig;
+  sourceDigest: string;
   instructions: string;
   reportReused: boolean;
   forwardLogs: boolean;
@@ -250,8 +252,7 @@ export async function runWithWatchdog(
   try {
     signal.throwIfAborted();
     const incidents = await readWatchdog(manager.facts, id);
-    const save = () =>
-      manager.facts.write('watchdog', id, { experimentId: id, incidents });
+    const save = (item: JsonObject) => saveIncident(manager.facts, id, item);
     const previous = await optionalFact(manager.facts, 'experiments', id);
     const startup = await optionalFact(manager.facts, 'watchdog-startups', id);
     if (!run.resume && (previous || startup))
@@ -288,6 +289,7 @@ export async function runWithWatchdog(
       id,
       recipePath,
       config,
+      sourceDigest,
       instructions: config.promptFile
         ? await readFile(
             resolve(dirname(recipePath), config.promptFile),
@@ -338,6 +340,7 @@ export async function runWithWatchdog(
         'Previous ARSI process exited before initializing the experiment',
       );
     }
+    let replay: JsonObject | undefined;
     for (;;) {
       signal.throwIfAborted();
       const interrupted = incident
@@ -345,13 +348,14 @@ export async function runWithWatchdog(
         : [];
       if (incident) {
         incident.interruptedCalls = interrupted;
-        incidents.push(incident);
-        await save();
+        await save(incident);
       }
+      const observed = replay ?? incident;
+      const historyLength = (await readWatchdog(manager.facts, id)).length;
       let end: Exit;
       try {
         if (
-          incident?.trigger === 'process-exit' &&
+          (incident?.trigger === 'process-exit' || replay) &&
           (await isExecutionActive(manager.directory, id))
         ) {
           // A killed worker cannot release its execution lock. Let the normal lock expire.
@@ -359,41 +363,66 @@ export async function runWithWatchdog(
         }
         end = await worker({ ...request, incident }, signal, run.onReusedCalls);
       } catch (error) {
-        if (incident) {
-          incident.outcome = signal.aborted ? 'cancelled' : 'blocked';
-          incident.error = redact(errorText(error));
-          await save();
+        if (observed) {
+          observed.outcome = signal.aborted ? 'cancelled' : 'blocked';
+          observed.error = redact(errorText(error));
+          await save(observed);
         }
         throw error;
       }
-      if (incident) {
-        // The decision is durable even when the resumed worker never replies.
-        const latest = (await readWatchdog(manager.facts, id)).at(-1);
-        if (latest?.id === incident.id) Object.assign(incident, latest);
-        if (typeof incident.settings === 'string')
-          request.settings = incident.settings;
-        incident.outcome = signal.aborted
+      const history = await readWatchdog(manager.facts, id);
+      if (observed) {
+        const latest = history.find((item) => item.id === observed.id);
+        if (latest) Object.assign(observed, latest);
+        if (typeof observed.settings === 'string')
+          request.settings = observed.settings;
+        observed.outcome = signal.aborted
           ? 'cancelled'
           : end.result
             ? end.result.status
             : end.business
               ? (end.terminal ?? 'interrupted')
               : 'blocked';
-        if (end.error) incident.error = redact(end.error);
-        if (end.business && incident.decision === 'retry') {
-          incident.replayProgress = (await passedInterruptedCalls(
+        if (end.error) observed.error = redact(end.error);
+        if (end.business && observed.decision === 'retry') {
+          const ids = Array.isArray(observed.interruptedCalls)
+            ? observed.interruptedCalls.filter(
+                (value): value is string => typeof value === 'string',
+              )
+            : [];
+          observed.replayProgress = (await passedInterruptedCalls(
             manager.facts,
-            interrupted,
+            ids,
           ).catch(() => false))
             ? 'previous calls succeeded'
             : end.result?.status === 'succeeded'
               ? 'experiment completed'
               : 'unconfirmed';
         }
-        incident.finishedAt = new Date().toISOString();
-        await save();
+        observed.finishedAt = new Date().toISOString();
+        await save(observed);
       }
       signal.throwIfAborted();
+      const live = history.slice(historyLength).at(-1);
+      if (live && live.outcome !== 'continued') {
+        if (live.outcome !== 'resuming' || live.decision !== 'retry') {
+          if (live.outcome === 'diagnosing') {
+            live.outcome = 'blocked';
+            live.error = 'Watchdog diagnosis was interrupted before a decision';
+            live.finishedAt = new Date().toISOString();
+            await save(live);
+          }
+          throw new Error(
+            String(live.error ?? 'Watchdog blocked: ' + live.reason),
+          );
+        }
+        if (typeof live.settings === 'string') request.settings = live.settings;
+        request.resume = true;
+        replay = live;
+        incident = undefined;
+        continue;
+      }
+      replay = undefined;
       if (end.result) return end.result;
       if (end.terminal === 'cancelled') throw new Error('Experiment cancelled');
       const failure =

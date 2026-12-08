@@ -18,7 +18,7 @@ import { Calls } from './calls';
 import { Candidates } from './candidates';
 import { MeasurementDetail } from './measurement-detail';
 import { Measurements } from './measurements';
-import { WatchdogHistory } from './watchdog-history';
+import { Watchdog } from './watchdog';
 import { Overview } from './overview';
 import { useObservation } from './use-observation';
 const ScoreCharts = lazy(() =>
@@ -112,6 +112,8 @@ export function Experiment({
         />
       ) : result.data && view === 'evolution' ? (
         <Evolution id={id} finished={!!result.data.finishedAt} />
+      ) : result.data && view === 'watchdog' ? (
+        <Watchdog data={result.data} />
       ) : result.data && view === 'recipe' ? (
         <Recipe id={id} />
       ) : result.data ? (
@@ -131,7 +133,6 @@ export function Experiment({
                 {result.data.error ? (
                   <p className="error-notice">{result.data.error}</p>
                 ) : null}
-                <WatchdogHistory incidents={result.data.watchdog} />
                 <Overview data={result.data}>
                   <ChartBoundary key={view}>
                     <Suspense fallback={<p role="status">Loading charts…</p>}>

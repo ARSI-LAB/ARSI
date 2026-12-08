@@ -1,0 +1,12 @@
+schemaVersion: rsi.policy/v1
+id: policy.watchdog-live
+input_schema: { type: object }
+output_schema: { type: object }
+require:
+  step: { contract: contract.watchdog-step }
+  agent: { contract: contract.agent }
+steps:
+  - { id: first, type: invoke, use: step, with: { name: prepare } }
+  - { id: second, type: invoke, use: step, with: { name: evaluate } }
+  - { id: third, type: invoke, use: step, with: { name: next } }
+output: ${{ steps.third.output }}

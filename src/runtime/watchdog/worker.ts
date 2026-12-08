@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { configureSync } from '@logtape/logtape';
@@ -5,7 +6,8 @@ import { createRuntime } from '../context.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { string } from '../../shared/json.js';
 import { readYaml } from '../loaders/yaml.js';
-import { recordWatchdogDecision } from './records.js';
+import { interruptedCalls, saveIncident } from './records.js';
+import { WatchdogDispatch } from './live.js';
 import { diagnose, loadEnvironment } from './recovery.js';
 import type { WorkerRequest } from './supervisor.js';
 import type { JsonObject } from '../../contracts/json.js';
@@ -64,6 +66,91 @@ process.once('message', async (request: WorkerRequest) => {
       pluginDirectories: request.pluginDirectories,
       homeDirectory: request.homeDirectory,
     });
+    let settings = request.settings;
+    let terminal: string | undefined;
+    const persist = (incident: JsonObject) =>
+      saveIncident(runtime.manager.facts, request.id, incident);
+    const inspect = async (
+      incident: JsonObject,
+      signal: AbortSignal,
+    ): Promise<string> => {
+      const report = await diagnose(
+        runtime.manager,
+        { ...request, settings, incident },
+        signal,
+      );
+      signal.throwIfAborted();
+      const { settings: next, ...publicReport } = report;
+      if (typeof next === 'string') {
+        const prior = redact;
+        const repaired = redactConfiguration({
+          recipe: await readYaml(join(next, 'recipe.yaml')),
+          env: await loadEnvironment(next),
+        });
+        redact = (message) => repaired(prior(message));
+      }
+      if (publicReport.decision === 'continue' && incident.canContinue !== true)
+        throw new Error('Watchdog cannot continue a failed experiment');
+      const cleaned: JsonObject = {
+        ...publicReport,
+        reason: redact(string(publicReport.reason)),
+      };
+      for (const key of ['actions', 'evidence']) {
+        if (Array.isArray(publicReport[key]))
+          cleaned[key] = publicReport[key].map((value) =>
+            redact(string(value)),
+          );
+      }
+      const decision = string(report.decision);
+      Object.assign(incident, cleaned, {
+        outcome:
+          decision === 'retry'
+            ? 'resuming'
+            : decision === 'continue'
+              ? 'continued'
+              : 'blocked',
+        ...(next && { settings: next }),
+        ...(decision !== 'retry' && { finishedAt: new Date().toISOString() }),
+      });
+      await persist(incident);
+      if (typeof next === 'string') settings = next;
+      return decision;
+    };
+    const dispatch = new WatchdogDispatch(
+      async (evidence, canContinue, signal) => {
+        signal.throwIfAborted();
+        const incident: JsonObject = {
+          ...evidence,
+          id: 'watchdog-' + randomUUID(),
+          at: new Date().toISOString(),
+          mode: request.config.mode,
+          sourceDigest: request.sourceDigest,
+          canContinue,
+          outcome: 'diagnosing',
+        };
+        incident.detail = redact(string(incident.detail));
+        if (incident.trigger === 'experiment-failed')
+          incident.interruptedCalls = await interruptedCalls(
+            runtime.manager.facts,
+            request.id,
+          );
+        await persist(incident);
+        let decision: string;
+        try {
+          decision = await inspect(incident, signal);
+        } catch (error) {
+          incident.error = redact(errorText(error));
+          incident.outcome = signal.aborted ? 'cancelled' : 'blocked';
+          incident.finishedAt = new Date().toISOString();
+          await persist(incident);
+          throw error;
+        }
+        if (decision !== 'continue')
+          throw new Error(
+            'Watchdog ' + decision + ': ' + string(incident.reason),
+          );
+      },
+    );
     let result: JsonObject;
     try {
       result = await runtime.manager.runAttempt(request.recipePath, {
@@ -79,8 +166,8 @@ process.once('message', async (request: WorkerRequest) => {
             void send({ type: 'reused', receipts }).catch(stop),
         }),
         watchdogAttempt: {
+          dispatch,
           async prepare(signal) {
-            let settings = request.settings;
             const inherited = new Map<string, string | undefined>();
             if (settings) {
               const env = await loadEnvironment(settings);
@@ -93,42 +180,12 @@ process.once('message', async (request: WorkerRequest) => {
             );
             redact = redactConfiguration(source);
             if (request.incident) {
-              const report = await diagnose(
-                runtime.manager,
-                { ...request, incident: request.incident },
-                signal,
-              );
-              const { settings: next, ...publicReport } = report;
-              if (typeof next === 'string') {
-                const env = await loadEnvironment(next);
-                redact = redactConfiguration({
-                  previous: source,
-                  repaired: await readYaml(join(next, 'recipe.yaml')),
-                  env,
-                });
-              }
-              // Keep credentials quoted by the Agent out of the public incident record.
-              const cleaned: JsonObject = {
-                ...publicReport,
-                reason: redact(string(publicReport.reason)),
-              };
-              for (const key of ['actions', 'evidence']) {
-                if (Array.isArray(publicReport[key]))
-                  cleaned[key] = publicReport[key].map((value) =>
-                    redact(string(value)),
-                  );
-              }
-              const delivery = { ...cleaned, ...(next && { settings: next }) };
-              await recordWatchdogDecision(
-                runtime.manager.facts,
-                request.id,
-                string(request.incident.id),
-                delivery,
-              );
-              if (report.decision !== 'retry')
-                throw new Error('Watchdog blocked: ' + string(cleaned.reason));
-              if (typeof next === 'string') {
-                settings = next;
+              const decision = await inspect(request.incident, signal);
+              if (decision !== 'retry')
+                throw new Error(
+                  'Watchdog blocked: ' + string(request.incident.reason),
+                );
+              if (settings) {
                 for (const [key, value] of inherited) {
                   if (value === undefined) delete process.env[key];
                   else process.env[key] = value;
@@ -145,10 +202,17 @@ process.once('message', async (request: WorkerRequest) => {
             void send({ type: 'business' }).catch(stop);
           },
           terminal(status) {
+            terminal = status;
             void send({ type: 'terminal', status }).catch(stop);
           },
         },
       });
+    } catch (error) {
+      // A fatal call can cancel the business signal before its next admission.
+      // Inspect it after cleanup, while this worker and its runtime still exist.
+      if (terminal === 'failed' && !controller.signal.aborted)
+        await dispatch.failed(errorText(error), controller.signal);
+      throw error;
     } finally {
       await runtime.dispose();
     }

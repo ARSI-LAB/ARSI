@@ -30,6 +30,11 @@ import {
   type IncrementalPolicyCheckpoint,
   type PolicyCheckpointChange,
 } from './checkpoint.js';
+export interface BusinessDispatch {
+  run<T>(operation: () => Promise<T>): Promise<T>;
+  wait(): Promise<void>;
+}
+
 export interface PolicyOptions {
   input?: JsonObject;
   config?: JsonObject;
@@ -44,6 +49,7 @@ export interface PolicyOptions {
   checkpoint(snapshot: JsonObject): Promise<void>;
   restore?: JsonObject;
   recovery?: PolicyRecovery;
+  dispatch?: BusinessDispatch;
   routing?: {
     committedOutput?(path: string, binding: string): JsonValue | undefined;
   };
@@ -343,6 +349,7 @@ export async function runPolicy(
   ): Promise<void> {
     signal.throwIfAborted();
     if (boundaries[key] === true) return;
+    if (options.dispatch) await options.dispatch.wait();
     if (eventInfo) {
       // A pending boundary is redelivered on resume. Subscribers can reconcile
       // their own effects using the stable step path, boundary and iteration.
@@ -392,6 +399,34 @@ export async function runPolicy(
   ): Promise<StepResult> {
     signal.throwIfAborted();
     const stepPath = `${path}/${step.id}`;
+    if (options.dispatch && step.type !== 'invoke')
+      await options.dispatch.wait();
+    const execute = () => executeStep(step, scope, path, parallel, stepPath);
+    const result =
+      options.dispatch && step.type === 'invoke'
+        ? await options.dispatch.run(execute)
+        : await execute();
+    if (!parallel) {
+      const location = { stepId: step.id, stepPath };
+      if (step.type === 'loop' && path === 'steps')
+        await boundary(`${stepPath}/@loop-completed`, {
+          ...location,
+          boundary: 'loop-completed',
+        });
+      await boundary(`${stepPath}/@step-completed`, {
+        ...location,
+        boundary: 'step-completed',
+      });
+    }
+    return result;
+  }
+  async function executeStep(
+    step: Step,
+    scope: Environment,
+    path: string,
+    parallel: boolean,
+    stepPath: string,
+  ): Promise<StepResult> {
     let result: StepResult;
     if (Object.hasOwn(journal, stepPath)) {
       const record = object(journal[stepPath]);
@@ -513,18 +548,6 @@ export async function runPolicy(
             stepPath,
           }),
         );
-    }
-    if (!parallel) {
-      const location = { stepId: step.id, stepPath };
-      if (step.type === 'loop' && path === 'steps')
-        await boundary(`${stepPath}/@loop-completed`, {
-          ...location,
-          boundary: 'loop-completed',
-        });
-      await boundary(`${stepPath}/@step-completed`, {
-        ...location,
-        boundary: 'step-completed',
-      });
     }
     return result;
   }

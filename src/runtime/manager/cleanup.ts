@@ -1,8 +1,7 @@
 import { tmpdir } from 'node:os';
-import { mkdir, mkdtempDisposable } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { mkdtempDisposable } from 'node:fs/promises';
+import { join } from 'node:path';
 import { getLogger } from '@logtape/logtape';
-import { lock } from 'proper-lockfile';
 import type {
   CleanupContext,
   CleanupResult,
@@ -15,7 +14,10 @@ import type {
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { json, object, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
-import { acquireResourceGate } from '../evolution/exclusion.js';
+import {
+  acquireResourceGate,
+  type ResourceGate,
+} from '../evolution/exclusion.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import type { Registry } from '../registry/index.js';
 import type { ManagedEvents } from '../services/events.js';
@@ -25,7 +27,7 @@ import {
   definitionArchiveId,
   definitionLockVersion,
 } from './definition-lock.js';
-import { acquireExecutionLock } from './execution-lock.js';
+import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
 import type { Manager } from './index.js';
 import { type Instances, withBindingInstance } from './instances.js';
 import {
@@ -305,20 +307,9 @@ export async function reconcilePersistedCleanup(
 ): Promise<void> {
   const gate = await acquireResourceGate(directory);
   let release: (() => Promise<void>) | undefined;
-  let compromised: Error | undefined;
+  const ownership = new AbortController();
   try {
-    const path = join(directory, 'locks', id);
-    await mkdir(dirname(path), { recursive: true });
-    gate.assertOwned();
-    release = await lock(path, {
-      realpath: false,
-      stale: 60000,
-      update: 10000,
-      retries: 0,
-      onCompromised(error) {
-        compromised = error;
-      },
-    });
+    release = await acquireCleanupLock(directory, id, gate, ownership);
     let cleanup;
     try {
       cleanup = await facts.read('cleanup', id);
@@ -342,7 +333,7 @@ export async function reconcilePersistedCleanup(
         throw error;
     }
     gate.assertOwned();
-    if (compromised) throw compromised;
+    ownership.signal.throwIfAborted();
     await facts.write('cleanup', id, {
       ...cleanup,
       status: 'reconciled',
@@ -381,7 +372,24 @@ export interface ExperimentCleanupReport {
   results: BindingCleanupResult[];
 }
 
-export class ExperimentInUseError extends Error {}
+export class ExperimentInUseError extends Error {
+  constructor(id: string) {
+    super(
+      `Experiment ${id} is in use. Preview with --dry-run or retry after it finishes.`,
+    );
+  }
+}
+
+/** Check the supervisor and claim the worker lock in the same admission gate. */
+async function acquireCleanupLock(
+  directory: string,
+  id: string,
+  gate: ResourceGate,
+  ownership: AbortController,
+): Promise<() => Promise<void>> {
+  if (await isWatchdogActive(directory, id)) throw new ExperimentInUseError(id);
+  return acquireExecutionLock(directory, id, gate, ownership);
+}
 
 function cleanupFacts(
   store: FactStore,
@@ -582,11 +590,8 @@ export async function collectExperimentCleanup(
   report: ExperimentCleanupReport,
   signal: AbortSignal,
 ): Promise<void> {
-  const { experimentId, dryRun } = report;
-  signal.throwIfAborted();
-  const experiment = await manager.get(safeId(experimentId));
-  if (experiment.id !== experimentId)
-    throw new Error('Experiment identity mismatch');
+  const { dryRun } = report;
+  const experimentId = safeId(report.experimentId);
   signal.throwIfAborted();
   const ownership = new AbortController();
   let release: (() => Promise<void>) | undefined;
@@ -594,7 +599,7 @@ export async function collectExperimentCleanup(
     if (!dryRun) {
       const gate = await acquireResourceGate(manager.directory);
       try {
-        release = await acquireExecutionLock(
+        release = await acquireCleanupLock(
           manager.directory,
           experimentId,
           gate,
@@ -606,14 +611,16 @@ export async function collectExperimentCleanup(
           'code' in error &&
           error.code === 'ELOCKED'
         )
-          throw new ExperimentInUseError(
-            `Experiment ${experimentId} is in use. Preview with --dry-run or retry after it finishes.`,
-          );
+          throw new ExperimentInUseError(experimentId);
         throw error;
       } finally {
         await gate.release();
       }
     }
+    const experiment = await manager.get(experimentId);
+    if (experiment.id !== experimentId)
+      throw new Error('Experiment identity mismatch');
+    signal.throwIfAborted();
     report.results = await dispatchRecipeCleanup(
       manager.options.registry,
       manager.context,

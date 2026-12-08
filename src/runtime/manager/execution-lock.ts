@@ -11,6 +11,22 @@ export function executionLockPath(directory: string, id: string): string {
   return join(directory, 'locks', safeId(id));
 }
 
+export function watchdogLockPath(directory: string, id: string): string {
+  return join(directory, 'watchdogs', safeId(id));
+}
+
+function hasFreshLock(path: string): Promise<boolean> {
+  return check(path, { realpath: false, stale: executionLockTiming.stale });
+}
+
+/** Ownership checks before mutation propagate errors reading the guardian lock. */
+export function isWatchdogActive(
+  directory: string,
+  id: string,
+): Promise<boolean> {
+  return hasFreshLock(watchdogLockPath(directory, id));
+}
+
 /** Establish exclusive ownership while holding the workspace resource gate. */
 export async function acquireExecutionLock(
   directory: string,
@@ -36,10 +52,7 @@ export async function isExecutionActive(
 ): Promise<boolean> {
   if (!directory) return false;
   try {
-    return await check(executionLockPath(directory, id), {
-      realpath: false,
-      stale: executionLockTiming.stale,
-    });
+    return await hasFreshLock(executionLockPath(directory, id));
   } catch {
     // An unreadable lock cannot establish that an execution owner is alive.
     return false;

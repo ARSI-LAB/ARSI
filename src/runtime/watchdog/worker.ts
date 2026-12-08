@@ -8,9 +8,13 @@ import { string } from '../../shared/json.js';
 import { readYaml } from '../loaders/yaml.js';
 import { interruptedCalls, saveIncident } from './records.js';
 import { WatchdogDispatch } from './live.js';
+import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import { diagnose, loadEnvironment } from './recovery.js';
-import type { WorkerRequest } from './supervisor.js';
+import type { WorkerRequest } from './process.js';
 import type { JsonObject } from '../../contracts/json.js';
+
+// An extension may capture process.env during module evaluation or registration.
+class RestartWithEnvironment extends Error {}
 
 const controller = new AbortController();
 const stop = () =>
@@ -60,13 +64,19 @@ process.once('message', async (request: WorkerRequest) => {
         ],
       });
     }
+    let settings = request.settings;
+    const environment = await loadEnvironment(settings);
+    Object.assign(process.env, environment);
+    redact = redactConfiguration({
+      recipe: await readYaml(join(settings, 'recipe.yaml')),
+      env: environment,
+    });
     const runtime = await createRuntime({
       rootDirectory: request.rootDirectory,
       directory: request.directory,
       pluginDirectories: request.pluginDirectories,
       homeDirectory: request.homeDirectory,
     });
-    let settings = request.settings;
     let terminal: string | undefined;
     const persist = (incident: JsonObject) =>
       saveIncident(runtime.manager.facts, request.id, incident);
@@ -80,7 +90,7 @@ process.once('message', async (request: WorkerRequest) => {
         signal,
       );
       signal.throwIfAborted();
-      const { settings: next, ...publicReport } = report;
+      const { candidateSettings: next, ...publicReport } = report;
       if (typeof next === 'string') {
         const prior = redact;
         const repaired = redactConfiguration({
@@ -102,6 +112,7 @@ process.once('message', async (request: WorkerRequest) => {
           );
       }
       const decision = string(report.decision);
+      signal.throwIfAborted();
       Object.assign(incident, cleaned, {
         outcome:
           decision === 'retry'
@@ -109,7 +120,7 @@ process.once('message', async (request: WorkerRequest) => {
             : decision === 'continue'
               ? 'continued'
               : 'blocked',
-        ...(next && { settings: next }),
+        ...(next && { candidateSettings: next }),
         ...(decision !== 'retry' && { finishedAt: new Date().toISOString() }),
       });
       await persist(incident);
@@ -139,11 +150,31 @@ process.once('message', async (request: WorkerRequest) => {
         try {
           decision = await inspect(incident, signal);
         } catch (error) {
-          incident.error = redact(errorText(error));
-          incident.outcome = signal.aborted ? 'cancelled' : 'blocked';
+          // The live signal includes the experiment deadline. The supervisor
+          // signal remains usable for a repair after business has stopped.
+          const reason: unknown = signal.reason;
+          const budget =
+            canContinue && !controller.signal.aborted
+              ? reason instanceof ExperimentBudgetExceeded
+                ? reason
+                : reason instanceof DOMException &&
+                    reason.name === 'TimeoutError'
+                  ? new ExperimentBudgetExceeded('elapsedWallMs')
+                  : undefined
+              : undefined;
+          incident.error = redact(errorText(budget ?? error));
+          incident.outcome = budget
+            ? 'interrupted'
+            : signal.aborted
+              ? 'cancelled'
+              : 'blocked';
+          if (budget) {
+            incident.stopReason = 'budget-exhausted';
+            incident.budgetMetric = budget.metric;
+          }
           incident.finishedAt = new Date().toISOString();
           await persist(incident);
-          throw error;
+          throw budget ?? error;
         }
         if (decision !== 'continue')
           throw new Error(
@@ -168,34 +199,25 @@ process.once('message', async (request: WorkerRequest) => {
         watchdogAttempt: {
           dispatch,
           async prepare(signal) {
-            const inherited = new Map<string, string | undefined>();
-            if (settings) {
-              const env = await loadEnvironment(settings);
-              for (const key of Object.keys(env))
-                inherited.set(key, process.env[key]);
-              Object.assign(process.env, env);
-            }
-            const source = await readYaml(
-              settings ? join(settings, 'recipe.yaml') : request.recipePath,
-            );
-            redact = redactConfiguration(source);
             if (request.incident) {
               const decision = await inspect(request.incident, signal);
               if (decision !== 'retry')
                 throw new Error(
                   'Watchdog blocked: ' + string(request.incident.reason),
                 );
-              if (settings) {
-                for (const [key, value] of inherited) {
-                  if (value === undefined) delete process.env[key];
-                  else process.env[key] = value;
-                }
-                Object.assign(process.env, await loadEnvironment(settings));
-              }
+              if (
+                Array.isArray(request.incident.changedFields) &&
+                request.incident.changedFields.some(
+                  (field) =>
+                    typeof field === 'string' &&
+                    field.startsWith('environment.'),
+                )
+              )
+                throw new RestartWithEnvironment();
             }
             return {
               resume: request.resume,
-              declarationFile: settings && join(settings, 'recipe.yaml'),
+              declarationFile: join(settings, 'recipe.yaml'),
             };
           },
           business() {
@@ -210,14 +232,27 @@ process.once('message', async (request: WorkerRequest) => {
     } catch (error) {
       // A fatal call can cancel the business signal before its next admission.
       // Inspect it after cleanup, while this worker and its runtime still exist.
-      if (terminal === 'failed' && !controller.signal.aborted)
-        await dispatch.failed(errorText(error), controller.signal);
+      if (terminal === 'failed' && !controller.signal.aborted) {
+        const record = await runtime.manager.get(request.id);
+        await dispatch.failed(
+          errorText(error),
+          controller.signal,
+          record.stopReason === 'budget-exhausted' &&
+            typeof record.budgetMetric === 'string'
+            ? record.budgetMetric
+            : undefined,
+        );
+      }
       throw error;
     } finally {
       await runtime.dispose();
     }
     await send({ type: 'result', result });
   } catch (error) {
+    if (error instanceof RestartWithEnvironment) {
+      await send({ type: 'restart-with-environment' });
+      return;
+    }
     process.exitCode = 1;
     if (process.connected)
       await send({ type: 'error', error: redact(errorText(error)) }).catch(

@@ -1,8 +1,4 @@
-import {
-  isWatchdogActive,
-  runWithWatchdog,
-  type WatchdogHost,
-} from '../watchdog/supervisor.js';
+import { runWithWatchdog, type WatchdogHost } from '../watchdog/supervisor.js';
 import type { WatchdogDispatch } from '../watchdog/live.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
@@ -27,6 +23,7 @@ import { agentExecutionTimeoutMs } from '../../shared/agent-deadline.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 import { object, string, digest } from '../../shared/json.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import {
   callIdentity,
   createCallExecutor,
@@ -34,7 +31,7 @@ import {
 } from './calls.js';
 import { createAgentInvoker } from './invoke-agent.js';
 import { Instances } from './instances.js';
-import { acquireExecutionLock } from './execution-lock.js';
+import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
 import { ManagedEvents } from '../services/events.js';
 import {
   FileArtifacts,
@@ -232,15 +229,20 @@ export class Manager {
   }
   async cancel(id: string): Promise<void> {
     safeId(id);
-    if (!(await isWatchdogActive(this.directory, id))) {
-      const record = await this.get(id);
-      if (record.status !== 'running')
-        throw new Error('Experiment is not running');
+    const gate = await acquireResourceGate(this.directory);
+    try {
+      if (!(await isWatchdogActive(this.directory, id))) {
+        const record = await this.get(id);
+        if (record.status !== 'running')
+          throw new Error('Experiment is not running');
+      }
+      await this.facts.write('controls', id, {
+        cancel: true,
+        requestedAt: new Date().toISOString(),
+      });
+    } finally {
+      await gate.release();
     }
-    await this.facts.write('controls', id, {
-      cancel: true,
-      requestedAt: new Date().toISOString(),
-    });
     for (const [controller, supervisedId] of this.supervisors)
       if (supervisedId === id)
         controller.abort(new Error('Experiment cancelled'));
@@ -338,6 +340,11 @@ export class Manager {
         id = safeId(options.id ?? `${recipe.id}-${randomUUID().slice(0, 8)}`);
       }
       logger.debug('Resolved experiment {experimentId}', { experimentId: id });
+      if (
+        !options.watchdogAttempt &&
+        (await isWatchdogActive(this.directory, id))
+      )
+        throw new Error('Experiment execution is active');
       releaseLock = await acquireExecutionLock(
         this.directory,
         id,
@@ -352,8 +359,14 @@ export class Manager {
         const signal = options.signal
           ? AbortSignal.any([options.signal, controller.signal])
           : controller.signal;
+        const checkCancellation = async () => {
+          if ((await optionalFact(this.facts, 'controls', id))?.cancel === true)
+            controller.abort(new Error('Experiment cancelled'));
+          signal.throwIfAborted();
+        };
+        await checkCancellation();
         const prepared = await options.watchdogAttempt.prepare(signal);
-        signal.throwIfAborted();
+        await checkCancellation();
         continuing = prepared.resume;
         options = { ...options, ...prepared };
         if (!continuing)
@@ -676,6 +689,8 @@ export class Manager {
       void job.finally(() => diagnostics.delete(job)).catch(() => {});
     };
     const events = new ManagedEvents({
+      runDetached:
+        watchdogDispatch && ((notify) => watchdogDispatch.independent(notify)),
       context: (bindingId, listenerId, instanceSignal) =>
         context(bindingId, listenerId).extend({
           signal: AbortSignal.any([signal, instanceSignal]),
@@ -687,8 +702,8 @@ export class Manager {
         }),
     });
     if (options.watchdogAttempt) {
-      const watchdog = events.prepare('_watchdog');
       const attempt = options.watchdogAttempt;
+      const watchdog = events.prepare('_watchdog');
       watchdog.event.on('rsi/call-failed', (event) =>
         attempt.dispatch.observe(event),
       );
@@ -774,10 +789,11 @@ export class Manager {
           wallDeadline = AbortSignal.timeout(remaining);
           signal = AbortSignal.any([signal, wallDeadline]);
         }
-        await this.facts.write('controls', id, {
-          cancel: false,
-          clearedAt: new Date().toISOString(),
-        });
+        if (!options.watchdogAttempt)
+          await this.facts.write('controls', id, {
+            cancel: false,
+            clearedAt: new Date().toISOString(),
+          });
       }
       if (!continuing) {
         const locked = await lockDefinition(
@@ -916,6 +932,8 @@ export class Manager {
               path,
             )
           : calls.invoke(binding, input, caller, path);
+      const admit = <T>(work: () => Promise<T>): Promise<T> =>
+        dispatch ? dispatch.run(work) : work();
       services = (options.context ?? this.context).extend({
         experimentId: id,
         event: events.event,
@@ -995,16 +1013,20 @@ export class Manager {
           };
         },
         async application(this: RuntimeContext, input) {
-          return object(await calls.invoke('_application', input, this));
+          return object(
+            await admit(() => calls.invoke('_application', input, this)),
+          );
         },
         async invoke(this: RuntimeContext, binding, input) {
           if (binding === '_memory' || binding === '_reflection')
             throw new Error(
               'Runtime evolution modules require a Policy trigger',
             );
-          return invokeBinding(binding, input, this);
+          return admit(() => invokeBinding(binding, input, this));
         },
-        invokeAgent,
+        invokeAgent(this: RuntimeContext, ref, input, options) {
+          return admit(() => invokeAgent.call(this, ref, input, options));
+        },
         async readEvidence(this: RuntimeContext, refs, options) {
           return experimentFacts.readEvidence(refs, options, this);
         },
@@ -1015,49 +1037,51 @@ export class Manager {
           use,
         ) {
           const ctx = this;
-          const instanceId =
-            'instance-' +
-            digest({
-              callId: ctx.idempotencyKey,
-              candidateRef,
-              capability,
-            }).slice(0, 32);
-          let error: unknown;
-          try {
-            const acquire = object(
-              await calls.invoke(
-                '_application',
-                { action: 'acquire', candidateRef, capability, instanceId },
-                ctx,
-                'acquire',
-              ),
-            );
-            return await use(object(acquire.execution));
-          } catch (caught) {
-            error = caught;
-            throw caught;
-          } finally {
-            const cleanupContext = ctx.extend({ signal: ctx.cleanup });
+          return admit(async () => {
+            const instanceId =
+              'instance-' +
+              digest({
+                callId: ctx.idempotencyKey,
+                candidateRef,
+                capability,
+              }).slice(0, 32);
+            let error: unknown;
             try {
-              await calls.invoke(
-                '_application',
-                { action: 'release', instanceId },
-                cleanupContext,
-                'release',
+              const acquire = object(
+                await calls.invoke(
+                  '_application',
+                  { action: 'acquire', candidateRef, capability, instanceId },
+                  ctx,
+                  'acquire',
+                ),
               );
-            } catch (cleanupError) {
-              await cleanup.externalFailure(cleanupError, instanceId);
-              throw error === undefined
-                ? cleanupError
-                : Object.assign(
-                    new AggregateError(
-                      [error, cleanupError],
-                      'Instance cleanup was not confirmed',
-                    ),
-                    { status: 'unknown' },
-                  );
+              return await use(object(acquire.execution));
+            } catch (caught) {
+              error = caught;
+              throw caught;
+            } finally {
+              const cleanupContext = ctx.extend({ signal: ctx.cleanup });
+              try {
+                await calls.invoke(
+                  '_application',
+                  { action: 'release', instanceId },
+                  cleanupContext,
+                  'release',
+                );
+              } catch (cleanupError) {
+                await cleanup.externalFailure(cleanupError, instanceId);
+                throw error === undefined
+                  ? cleanupError
+                  : Object.assign(
+                      new AggregateError(
+                        [error, cleanupError],
+                        'Instance cleanup was not confirmed',
+                      ),
+                      { status: 'unknown' },
+                    );
+              }
             }
-          }
+          });
         },
       });
       for (const b of [
@@ -1141,17 +1165,16 @@ export class Manager {
             typeof initial.initialCandidateRef === 'string',
           ),
         );
-      if (!continuing || typeof initial.initialCandidateRef !== 'string')
-        initial = object(
-          await businessWait(
-            calls.invoke(
-              '_application',
-              { action: 'initialize' },
-              context('_root', 'root'),
-              'initialize',
-            ),
-          ),
-        );
+      if (!continuing || typeof initial.initialCandidateRef !== 'string') {
+        const initialize = () =>
+          calls.invoke(
+            '_application',
+            { action: 'initialize' },
+            context('_root', 'root'),
+            'initialize',
+          );
+        initial = object(await businessWait(admit(initialize)));
+      }
       await this.facts.write('experiments', id, {
         id,
         recipeId: recipe.id,

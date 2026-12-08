@@ -118,9 +118,7 @@ export async function runCommand(
       '--checkpoint',
       'Read committed partial output if the process did not save a terminal result',
     )
-    .action((id: string, options: { checkpoint?: boolean }, command: Command) =>
-      runJson(command, ({ manager }) => manager.get(id, options)),
-    );
+    .action(showExperiment);
   program
     .command('cancel <experiment-id>')
     .description('Cancel an experiment')
@@ -302,12 +300,48 @@ export async function runCommand(
     command: Command,
   ): Promise<void> {
     return runJson(command, async ({ manager, registry }) => {
-      if (!kind) return manager.list();
+      if (!kind) {
+        const { includeWatchdogStartups } = await import(
+          '../../runtime/services/observation.js'
+        );
+        return includeWatchdogStartups(manager.facts, await manager.list());
+      }
       const { describeCatalog } = await import('./catalog.js');
       const catalog = await describeCatalog(registry);
       return kind === 'plugin' || kind === 'plugins'
         ? catalog.plugins
         : catalog.policies;
+    });
+  }
+
+  function showExperiment(
+    id: string,
+    options: { checkpoint?: boolean },
+    command: Command,
+  ): Promise<void> {
+    return runJson(command, async ({ manager }) => {
+      let experiment;
+      try {
+        experiment = await manager.get(id);
+      } catch (error) {
+        if (
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'ENOENT'
+          )
+        )
+          throw error;
+        const { ObservationQueries } = await import(
+          '../../runtime/services/observation.js'
+        );
+        return new ObservationQueries(
+          manager.facts,
+          manager.artifacts,
+          manager.directory,
+        ).overview(id);
+      }
+      return options.checkpoint ? manager.get(id, options) : experiment;
     });
   }
 

@@ -23,6 +23,7 @@ import {
 } from '../evolution/resources.js';
 import { captureMemorySeed, memoryFiles } from '../evolution/memory.js';
 import { Recipe } from '../loaders/recipe.js';
+import { readWatchdogPrompt } from '../loaders/watchdog-prompt.js';
 import { withBindingInstance } from '../manager/instances.js';
 import type { Registry } from '../registry/index.js';
 import { openProbeRuntime } from './probe-runtime.js';
@@ -150,6 +151,7 @@ export async function doctorRecipe(
       rootDirectory: sourceRuntime.context.rootDirectory,
       runtimeDirectory: sourceRuntime.manager.directory,
     });
+    await readWatchdogPrompt(recipe.sourcePath, recipe.watchdog);
   } catch (error) {
     signal.throwIfAborted();
     return createFailureReport('recipe.validate', error);

@@ -1,18 +1,23 @@
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { object } from '../../shared/json.js';
-import { readRetryCalls } from '../manager/retry.js';
 
+/** Diagnosis needs every unfinished or unsuccessful receipt, including nested plugin calls. */
 export async function interruptedCalls(
   facts: FactStore,
   id: string,
 ): Promise<string[]> {
-  const receipts = await readRetryCalls(facts, id);
-  return [...receipts.values()].flatMap((call) =>
-    call.status !== 'succeeded' && typeof call.callId === 'string'
-      ? [call.callId]
-      : [],
-  );
+  const calls = facts.scan ? facts.scan('calls') : await facts.list('calls');
+  const interrupted: string[] = [];
+  for await (const call of calls) {
+    if (
+      call.experimentId === id &&
+      call.status !== 'succeeded' &&
+      typeof call.callId === 'string'
+    )
+      interrupted.push(call.callId);
+  }
+  return interrupted;
 }
 
 export async function passedInterruptedCalls(

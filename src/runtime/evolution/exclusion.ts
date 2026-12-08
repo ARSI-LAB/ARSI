@@ -3,7 +3,12 @@ import { join } from 'node:path';
 import { recoverSnapshotPublication } from './snapshot-publication.js';
 import { lock } from 'proper-lockfile';
 import type { FactStore } from '../../contracts/index.js';
-import { readExperimentCleanupState } from '../manager/records.js';
+import { optionalFact } from '../../shared/optional-fact.js';
+import { isWatchdogActive } from '../manager/execution-lock.js';
+import {
+  readExperimentCleanupState,
+  readExperimentRecord,
+} from '../manager/records.js';
 
 /** Short cross-process gate covering ownership establishment and source application. */
 export interface ResourceGate {
@@ -39,7 +44,7 @@ export async function acquireResourceGate(
   }
 }
 
-/** Called while holding the gate. Existing stale ownership requires explicit recovery. */
+/** Called while holding the gate. Unsettled workers and cleanup still require recovery. */
 export async function blockingExperiments(
   directory: string,
   facts: FactStore,
@@ -50,7 +55,17 @@ export async function blockingExperiments(
   for (const kind of ['locks', 'watchdogs']) {
     try {
       for (const entry of await readdir(join(directory, kind))) {
-        if (entry.endsWith('.lock')) owners.add(entry.slice(0, -5));
+        if (!entry.endsWith('.lock')) continue;
+        const id = entry.slice(0, -5);
+        if (kind === 'watchdogs' && !(await isWatchdogActive(directory, id))) {
+          const record = await optionalFact(facts, 'experiments', id);
+          if (
+            record?.id === id &&
+            readExperimentRecord(record).status !== 'running'
+          )
+            continue;
+        }
+        owners.add(id);
       }
     } catch (error) {
       if (

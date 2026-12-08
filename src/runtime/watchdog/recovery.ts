@@ -180,7 +180,7 @@ export async function diagnose(
           'Watchdog must request a restart to apply changed settings',
         );
       report.changedFields = changes;
-      if (report.decision === 'retry') report.settings = target;
+      if (report.decision === 'retry') report.candidateSettings = target;
     }
     return report;
   } finally {

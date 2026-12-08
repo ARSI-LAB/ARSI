@@ -1,4 +1,7 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { once } from 'node:events';
 import type { JsonObject } from '../../contracts/index.js';
+import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import type {
   CallFailedEvent,
   CallUnknownEvent,
@@ -10,7 +13,10 @@ export type ProblemEvent =
   | CallUnknownEvent
   | EvolutionRejectedEvent;
 
-function incidentEvidence(events: ProblemEvent[]): JsonObject {
+function incidentEvidence(
+  events: ProblemEvent[],
+  terminal?: { detail: string; budgetMetric?: string },
+): JsonObject {
   const calls = events
     .filter((event) => 'callId' in event)
     .map(({ callId, parentCallId, bindingId, path, status }) => ({
@@ -28,12 +34,19 @@ function incidentEvidence(events: ProblemEvent[]): JsonObject {
       stepPath,
     }));
   return {
-    trigger: calls.some((call) => call.status === 'unknown')
-      ? 'call-unknown'
-      : evolutions.length
-        ? 'evolution-rejected'
-        : 'call-failed',
+    trigger:
+      !events.length || terminal?.budgetMetric
+        ? 'experiment-failed'
+        : calls.some((call) => call.status === 'unknown')
+          ? 'call-unknown'
+          : evolutions.length
+            ? 'evolution-rejected'
+            : 'call-failed',
     detail: [
+      ...(terminal ? [terminal.detail] : []),
+      ...(terminal?.budgetMetric
+        ? ['Budget exhausted: ' + terminal.budgetMetric]
+        : []),
       ...calls.map(
         (call) => call.bindingId + ' at ' + call.path + ': ' + call.status,
       ),
@@ -44,6 +57,10 @@ function incidentEvidence(events: ProblemEvent[]): JsonObject {
     calls,
     evolutions,
     interruptedCalls: calls.map((call) => call.callId),
+    ...(terminal?.budgetMetric && {
+      stopReason: 'budget-exhausted',
+      budgetMetric: terminal.budgetMetric,
+    }),
   };
 }
 
@@ -51,7 +68,9 @@ function incidentEvidence(events: ProblemEvent[]): JsonObject {
  * and checkpoint before letting another independent unit start. */
 export class WatchdogDispatch {
   private readonly pending = new Map<string, ProblemEvent>();
-  private readonly active = new Set<Promise<unknown>>();
+  private active = 0;
+  private readonly idle = new EventTarget();
+  private readonly owner = new AsyncLocalStorage<{ active: boolean }>();
   private disposition?: Promise<void>;
 
   constructor(
@@ -69,33 +88,64 @@ export class WatchdogDispatch {
     );
   }
 
-  async failed(detail: string, signal: AbortSignal): Promise<void> {
+  async failed(
+    detail: string,
+    signal: AbortSignal,
+    budgetMetric?: string,
+  ): Promise<void> {
     signal.throwIfAborted();
-    if (this.pending.size || this.disposition) await this.check(false, signal);
-    else
-      await this.inspect(
-        { trigger: 'experiment-failed', detail },
-        false,
-        signal,
-      );
+    try {
+      await this.disposition;
+    } catch (error) {
+      // A committed retry/blocked decision still owns the worker. Only an
+      // interrupted diagnosis can be superseded by the terminal budget failure.
+      if (
+        !(
+          error instanceof ExperimentBudgetExceeded &&
+          error.metric === budgetMetric
+        )
+      )
+        throw error;
+    }
+    signal.throwIfAborted();
+    const evidence = incidentEvidence([...this.pending.values()], {
+      detail,
+      budgetMetric,
+    });
+    this.pending.clear();
+    await this.inspect(evidence, false, signal);
+  }
+
+  independent<T>(notify: () => T): T {
+    return this.owner.exit(notify);
   }
 
   async run<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
-    while (this.pending.size || this.disposition)
-      await this.check(true, signal);
+    if (!this.owner.getStore()?.active)
+      while (this.pending.size || this.disposition)
+        await this.check(true, signal);
     signal.throwIfAborted();
-    const job = operation();
-    this.active.add(job);
+    const owner = { active: true };
+    this.active++;
     try {
-      return await job;
+      return await this.owner.run(owner, operation);
     } finally {
-      this.active.delete(job);
+      owner.active = false;
+      if (--this.active === 0) this.idle.dispatchEvent(new Event('idle'));
     }
   }
 
   async check(canContinue: boolean, signal: AbortSignal): Promise<void> {
     if (!this.pending.size && !this.disposition) return;
-    if (canContinue) await Promise.allSettled([...this.active]);
+    // Descendants may be admitted while their parent is draining.
+    if (canContinue && this.active) {
+      try {
+        await once(this.idle, 'idle', { signal });
+      } catch (error) {
+        signal.throwIfAborted();
+        throw error;
+      }
+    }
     signal.throwIfAborted();
     if (!this.disposition && this.pending.size) {
       const events = [...this.pending.values()];

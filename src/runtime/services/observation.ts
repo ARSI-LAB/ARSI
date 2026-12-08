@@ -123,6 +123,19 @@ function page<T>(
   };
 }
 
+/** A saved business record supersedes its earlier startup observation. */
+export async function includeWatchdogStartups(
+  facts: Pick<FactStore, 'list'>,
+  experiments: JsonObject[],
+): Promise<JsonObject[]> {
+  const recorded = new Set(experiments.map((record) => record.id));
+  const startups = await facts.list('watchdog-startups');
+  return [
+    ...experiments,
+    ...startups.filter((record) => !recorded.has(record.id)),
+  ];
+}
+
 /** Reads recorded facts without interpreting Policy outputs. */
 export class ObservationQueries {
   constructor(
@@ -609,11 +622,10 @@ export class ObservationQueries {
     limit = 50,
     policy?: string,
   ): Promise<ExperimentPage> {
-    const entries = await this.facts.list('experiments');
-    const recorded = new Set(entries.map((record) => record.id));
-    for (const startup of await this.facts.list('watchdog-startups')) {
-      if (!recorded.has(startup.id)) entries.push(startup);
-    }
+    const entries = await includeWatchdogStartups(
+      this.facts,
+      await this.facts.list('experiments'),
+    );
     const policies = [
       ...new Set(
         entries.flatMap((entry) => {

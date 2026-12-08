@@ -83,7 +83,10 @@ test('A worker crash is diagnosed with stderr still open and the repaired enviro
         unlinkSync(marker);
         // Instructions were snapshotted by the supervisor before the first fork.
         unlinkSync(new URL('./instructions.md', import.meta.url));
-        const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 120000)'], { stdio: ['ignore', 'ignore', 'inherit'] });
+        // Model a separate process that can outlive the worker on Windows as well as POSIX.
+        const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 180000)'], {
+          detached: true, windowsHide: true, stdio: ['ignore', 'ignore', 'inherit'],
+        });
         writeFileSync(new URL('./descendant', import.meta.url), String(child.pid));
         child.unref();
         process.exit(42);

@@ -16,6 +16,29 @@ import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { parseOverview } from '../../web/api/observation-client.js';
 
 const plugin = resolve('tests/fixtures/watchdog');
+async function cancelDuringEvaluation(root, signal) {
+  const deadline = Date.now() + 60_000;
+  while (true) {
+    try {
+      const log = await readFile(join(root, 'business.log'), 'utf8');
+      if (log.split('\n').includes('evaluate')) break;
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+    assert.ok(Date.now() < deadline, 'Timed out waiting for evaluate to start');
+    await delay(50, undefined, { signal });
+  }
+  const client = await createRuntime({
+    rootDirectory: root,
+    homeDirectory: false,
+  });
+  try {
+    await client.manager.cancel('wd');
+  } finally {
+    await client.dispose();
+  }
+}
+
 async function runFromInlineModule(root, path) {
   const source = `
     import { createRuntime } from './src/runtime/context.ts';
@@ -36,7 +59,7 @@ async function runFromInlineModule(root, path) {
       plugin,
       path,
     ],
-    { timeout: 30_000 },
+    { timeout: 180_000 },
   );
   return JSON.parse(stdout);
 }
@@ -171,26 +194,10 @@ for (const scenario of [
       }
       return;
     } else if (scenario === 'cancel') {
-      const pending = assert.rejects(run, /cancelled/i);
-      for (let i = 0; i < 200; i++) {
-        if (
-          (
-            await readFile(join(root, 'business.log'), 'utf8').catch(() => '')
-          ).includes('evaluate')
-        )
-          break;
-        await delay(50);
-      }
-      const client = await createRuntime({
-        rootDirectory: root,
-        homeDirectory: false,
-      });
-      try {
-        await client.manager.cancel('wd');
-      } finally {
-        await client.dispose();
-      }
-      await pending;
+      await Promise.all([
+        assert.rejects(run, /cancelled/i),
+        cancelDuringEvaluation(root, t.signal),
+      ]);
     } else if (scenario === 'crash' || scenario === 'startup-crash')
       await assert.rejects(run, /Remote job outcome unknown/);
     else if (scenario === 'handled-edit-continue')

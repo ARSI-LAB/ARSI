@@ -1,4 +1,8 @@
-import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
+import {
+  operatorFixtureTimeouts,
+  reportFailedAssessments,
+  useOperatorSdkTestEnvironment,
+} from '../fixtures/operator-sdk/environment.js';
 import { prepareNodeFixture } from '../fixtures/operator-sdk/executable.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -57,7 +61,7 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
         atol: 0,
         python,
         device: 0,
-        timeoutSeconds: 15,
+        timeoutSeconds: operatorFixtureTimeouts.verifySeconds,
         outputLimitBytes: 8 * 1024 * 1024,
         cleanupGraceMs: 200,
         cleanupTimeoutMs: 4000,
@@ -65,7 +69,7 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
       },
     },
     reporter: 'markdown',
-    run: { timeoutSeconds: 45 },
+    run: { timeoutSeconds: operatorFixtureTimeouts.taskSeconds },
   };
   const contract = {
     inputs: [{ shape: [4], dtype: 'float16' }],
@@ -172,13 +176,22 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
     /one case/,
   );
   assert.equal(charges, 0);
-  await operation.execute(input, context);
+  try {
+    await operation.execute(input, context);
+  } catch (error) {
+    await reportFailedAssessments(t, artifacts, recorded);
+    throw error;
+  }
   assert.equal(calls.length, 1);
   const { options, result } = calls[0]!;
   assert.equal(options.signal, context.signal);
   const saved = JSON.parse(await readFile(options.configPath, 'utf8'));
   assert.deepEqual(saved.reporter, { name: 'markdown', config: {} });
-  assert.equal(saved.run.timeoutSeconds, 45);
+  assert.equal(saved.run.timeoutSeconds, operatorFixtureTimeouts.taskSeconds);
+  assert.equal(
+    saved.benchmark.config.timeoutSeconds,
+    operatorFixtureTimeouts.verifySeconds,
+  );
   assert.equal(saved.benchmark.config.outputLimitBytes, 8 * 1024 * 1024);
   assert.equal(saved.benchmark.config.cleanupGraceMs, 200);
   assert.equal(saved.benchmark.config.cleanupTimeoutMs, 4000);

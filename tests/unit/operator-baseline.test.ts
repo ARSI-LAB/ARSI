@@ -1,4 +1,7 @@
-import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
+import {
+  reportFailedAssessments,
+  useOperatorSdkTestEnvironment,
+} from '../fixtures/operator-sdk/environment.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile, writeFile, rm } from 'node:fs/promises';
@@ -27,7 +30,16 @@ test('SDK baseline evaluates the unchanged source twice without any Agent bindin
   const runtime = await createRuntime({ rootDirectory: fixture.root });
   registerOperatorFixturePolicies(runtime.registry, fixture.root);
   t.after(() => runtime.dispose());
-  await runtime.manager.run(fixture.recipePath, { id: 'baseline' });
+  try {
+    await runtime.manager.run(fixture.recipePath, { id: 'baseline' });
+  } catch (error) {
+    await reportFailedAssessments(
+      t,
+      runtime.manager.artifacts,
+      runtime.manager.facts.list('measurements'),
+    );
+    throw error;
+  }
   const experiment = await runtime.manager.get('baseline');
   assert.equal(experiment.status, 'succeeded');
   const output = object(experiment.output);

@@ -5,6 +5,7 @@ import { stringify } from 'yaml';
 import type { JsonObject } from '../../../src/contracts/index.js';
 import type { Registry } from '../../../src/runtime/registry/index.js';
 import { prepareNodeFixture } from './executable.js';
+import { operatorFixtureTimeouts } from './environment.js';
 
 /** Adapter tests register their own small flows instead of adding production Policies. */
 function measurementPolicy(diagnostic: boolean): JsonObject {
@@ -175,11 +176,14 @@ export async function prepareOperatorFixture(): Promise<{
                 atol: 0,
                 python,
                 device: 0,
-                timeoutSeconds: 15,
+                timeoutSeconds: operatorFixtureTimeouts.verifySeconds,
                 profiling: { enabled: false, cacheEnabled: false },
               },
             },
-            run: { onError: 'abort', timeoutSeconds: 45 },
+            run: {
+              onError: 'abort',
+              timeoutSeconds: operatorFixtureTimeouts.taskSeconds,
+            },
           },
         },
         selector: {

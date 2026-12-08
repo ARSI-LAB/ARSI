@@ -252,10 +252,12 @@ export async function runWithWatchdog(
         incidents,
       ),
       resume: Boolean(run.resume && previous),
-      directory: manager.directory,
-      rootDirectory: manager.rootDirectory,
-      pluginDirectories: host.pluginDirectories,
-      homeDirectory: host.homeDirectory,
+      runtime: {
+        directory: manager.directory,
+        rootDirectory: manager.rootDirectory,
+        pluginDirectories: host.pluginDirectories,
+        homeDirectory: host.homeDirectory,
+      },
     };
     // This observes explicit cross-process cancellation only. It never wakes the Agent.
     const observeCancellation = async () => {
@@ -266,33 +268,16 @@ export async function runWithWatchdog(
       void observeCancellation().catch((error) => owner.abort(error));
     }, 500);
     poll.unref();
-    const newIncident = (trigger: string, detail: string): JsonObject => ({
-      id: 'watchdog-' + randomUUID(),
-      trigger,
-      detail: redact(detail),
-      mode: config.mode,
-      sourceDigest,
-      at: new Date().toISOString(),
-      outcome: 'diagnosing',
-    });
-    let recovery:
-      | { phase: 'diagnose' | 'replay'; incident: JsonObject }
-      | undefined;
+    let recovery: JsonObject | undefined;
     for (;;) {
-      const observed = recovery?.incident;
       const incident =
-        recovery?.phase === 'diagnose' ? recovery.incident : undefined;
-      if (incident) {
-        incident.interruptedCalls = await interruptedCalls(manager.facts, id);
-        await save(incident);
-      }
-      const historyLength = (await readWatchdog(manager.facts, id)).length;
+        recovery?.outcome === 'diagnosing' ? recovery : undefined;
       let end: WorkerExit;
       try {
         signal.throwIfAborted();
         if (
           (incident?.trigger === 'process-exit' ||
-            recovery?.phase === 'replay') &&
+            recovery?.outcome === 'resuming') &&
           (await isExecutionActive(manager.directory, id))
         ) {
           // A killed worker cannot release its execution lock. Let the normal lock expire.
@@ -306,35 +291,35 @@ export async function runWithWatchdog(
           run.onReusedCalls,
         );
       } catch (error) {
-        if (observed) {
-          observed.outcome = signal.aborted ? 'cancelled' : 'blocked';
-          observed.error = redact(errorText(error));
-          observed.finishedAt = new Date().toISOString();
-          await save(observed);
+        if (recovery) {
+          recovery.outcome = signal.aborted ? 'cancelled' : 'blocked';
+          recovery.error = redact(errorText(error));
+          recovery.finishedAt = new Date().toISOString();
+          await save(recovery);
         }
         throw error;
       }
       const history = await readWatchdog(manager.facts, id);
       await observeCancellation();
-      if (observed) {
-        const latest = history.find((item) => item.id === observed.id);
-        if (latest) Object.assign(observed, latest);
-        if (typeof observed.candidateSettings === 'string')
-          request.settings = observed.candidateSettings;
-        if (end.restartWithEnvironment && !signal.aborted) {
-          recovery = { phase: 'replay', incident: observed };
-          continue;
-        }
+      // During a fork only its worker writes incidents. A new tail belongs to
+      // a live event, while a recovery decision updates its existing record.
+      const previousId = recovery?.id ?? incidents.at(-1)?.id;
+      const latest = history.at(-1);
+      const live = latest?.id !== previousId ? latest : undefined;
+      if (recovery)
+        recovery = history.find((row) => row.id === previousId) ?? recovery;
+      const settings = live?.candidateSettings ?? recovery?.candidateSettings;
+      if (typeof settings === 'string') request.settings = settings;
+      if (recovery && (!end.restartWithEnvironment || signal.aborted)) {
         await finishAttempt(
           manager.facts,
           id,
-          observed,
+          recovery,
           end,
           signal.aborted,
           redact,
         );
       }
-      const live = history.slice(historyLength).at(-1);
       if (
         signal.aborted &&
         live &&
@@ -345,22 +330,21 @@ export async function runWithWatchdog(
         await save(live);
       }
       signal.throwIfAborted();
-      if (live && live.outcome !== 'continued') {
-        if (live.outcome !== 'resuming' || live.decision !== 'retry') {
-          if (live.outcome === 'diagnosing') {
-            live.outcome = 'blocked';
-            live.error = 'Watchdog diagnosis was interrupted before a decision';
-            live.finishedAt = new Date().toISOString();
-            await save(live);
+      const next = end.restartWithEnvironment ? recovery : live;
+      if (next && next.outcome !== 'continued') {
+        if (next.outcome !== 'resuming' || next.decision !== 'retry') {
+          if (next.outcome === 'diagnosing') {
+            next.outcome = 'blocked';
+            next.error = 'Watchdog diagnosis was interrupted before a decision';
+            next.finishedAt = new Date().toISOString();
+            await save(next);
           }
           throw new Error(
-            String(live.error ?? 'Watchdog blocked: ' + live.reason),
+            String(next.error ?? 'Watchdog blocked: ' + next.reason),
           );
         }
-        if (typeof live.candidateSettings === 'string')
-          request.settings = live.candidateSettings;
-        request.resume = true;
-        recovery = { phase: 'replay', incident: live };
+        if (live) request.resume = true;
+        recovery = next;
         continue;
       }
       if (end.result) return end.result;
@@ -372,7 +356,7 @@ export async function runWithWatchdog(
           (end.stderr ? '\n' + end.stderr : '');
       if (
         end.terminal !== 'failed' &&
-        (end.error || (observed && !end.business))
+        (end.error || (recovery && !end.business))
       )
         throw new Error(failure);
       const saved = await optionalFact(manager.facts, 'experiments', id);
@@ -387,13 +371,20 @@ export async function runWithWatchdog(
         throw new Error('Experiment cancelled');
       request.resume = Boolean(saved);
       if (!saved) await recordStartup('unconfirmed');
-      const interrupted = newIncident(
-        end.terminal === 'failed' ? 'experiment-failed' : 'process-exit',
-        failure,
-      );
-      interrupted.exitCode = end.code;
-      interrupted.exitSignal = end.signal;
-      recovery = { phase: 'diagnose', incident: interrupted };
+      recovery = {
+        id: 'watchdog-' + randomUUID(),
+        mode: config.mode,
+        sourceDigest,
+        at: new Date().toISOString(),
+        outcome: 'diagnosing',
+        trigger:
+          end.terminal === 'failed' ? 'experiment-failed' : 'process-exit',
+        detail: redact(failure),
+        exitCode: end.code,
+        exitSignal: end.signal,
+        interruptedCalls: await interruptedCalls(manager.facts, id),
+      };
+      await save(recovery);
     }
   } catch (error) {
     if (

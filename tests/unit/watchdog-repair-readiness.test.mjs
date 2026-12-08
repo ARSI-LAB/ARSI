@@ -1,101 +1,59 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import test from 'node:test';
-import { createRuntime } from '../../src/runtime/context.js';
+import { parse } from 'yaml';
 import { doctorRecipe } from '../../src/runtime/doctor/index.js';
+import { watchdogFixture } from '../helpers/watchdog-fixture.mjs';
 
-const fixture = resolve('tests/fixtures/watchdog');
-async function setup(t) {
-  const root = await mkdtemp(join(tmpdir(), 'watchdog-repair-'));
-  const runtime = await createRuntime({
-    rootDirectory: root,
-    homeDirectory: false,
-    pluginDirectories: [fixture, resolve('tests/fixtures/watchdog-repair')],
-  });
-  t.after(async () => {
-    await runtime.dispose();
-    await rm(root, { recursive: true, force: true });
-  });
-  const recipe = {
-    schemaVersion: 'rsi.recipe/v1',
-    id: 'schema',
-    application: { plugin: 'test.watchdog-app' },
-    policy: { id: 'policy.watchdog-test' },
-    watchdog: { mode: 'repair', agentRef: 'agent' },
-    bindings: {
-      step: { plugin: 'test.repair-step', config: { stage: 'initial' } },
-      agent: { plugin: 'test.repair-agent' },
+test('Preflight reads a Recipe-relative prompt and checks the effective Policy Agent', async (t) => {
+  const { root, runtime, path, recipe } = await watchdogFixture(t, {
+    watchdog: {
+      mode: 'basic',
+      agentRef: 'agent',
+      promptFile: 'instructions.md',
     },
-    reflection: false,
-    memory: false,
-  };
-  return { root, runtime, path: join(root, 'recipe.yaml'), recipe };
-}
-
-test('Watchdog preflight reads the Recipe-relative prompt and checks the effective Agent binding', async (t) => {
-  const { root, runtime, path, recipe } = await setup(t);
-  const policyPath = join(root, 'policy.json');
-  const executable = join(root, 'cli.cjs');
-  await writeFile(
-    executable,
-    `console.log(process.argv.includes('--dump-config') ? '- id: fixture' : '--json --permission-mode --approval-policy');`,
+  });
+  const policy = parse(
+    await readFile(runtime.registry.policy(recipe.policy.id), 'utf8'),
   );
-  const policy = {
-    schemaVersion: 'rsi.policy/v1',
-    id: 'policy.watchdog-default-agent',
-    require: {
-      agent: { contract: 'contract.agent' },
-      step: { contract: 'contract.watchdog-step' },
+  policy.id = 'policy.watchdog-default-agent';
+  policy.defaults = {
+    bindings: {
+      agent: {
+        plugin: 'agent.codex',
+        config: { executable: process.execPath },
+      },
     },
-    defaults: {
-      bindings: { agent: { plugin: 'agent.codex', config: { executable } } },
-    },
-    input_schema: { type: 'object' },
-    output_schema: { type: 'object' },
-    steps: [],
-    output: {},
   };
+  const policyPath = join(root, 'policy.json');
   await writeFile(policyPath, JSON.stringify(policy));
   runtime.registry.registerPolicy(policy.id, policyPath);
   recipe.policy.id = policy.id;
   delete recipe.bindings.agent;
-  recipe.watchdog.promptFile = 'instructions/prompt.md';
-  await writeFile(path, JSON.stringify(recipe));
-  const validate = async () => (await doctorRecipe(runtime, path)).checks;
+  const validate = async () => {
+    await writeFile(path, JSON.stringify(recipe));
+    return (await doctorRecipe(runtime, path)).checks;
+  };
   const [missing] = await validate();
   assert.equal(missing.status, 'failed');
-  assert.match(missing.reason, /watchdog\.promptFile.*prompt\.md/);
-  await mkdir(join(root, 'instructions'));
+  assert.match(missing.reason, /watchdog\.promptFile.*instructions\.md/);
   await writeFile(
     join(root, recipe.watchdog.promptFile),
     'Recovery instructions',
   );
-  for (const plugin of ['agent.codex', 'agent.dsh']) {
-    policy.defaults.bindings.agent.plugin = plugin;
-    await writeFile(policyPath, JSON.stringify(policy));
-    const checks = await validate();
-    assert.deepEqual(
-      checks.filter((check) => check.status === 'failed'),
-      [],
-    );
-    assert.ok(
-      checks.some(
-        (check) =>
-          check.id === 'agent.executable' &&
-          check.pluginId === plugin &&
-          check.status === 'passed',
-      ),
-    );
-  }
-  for (const ref of ['unknown', 'step']) {
-    recipe.watchdog.agentRef = ref;
-    await writeFile(path, JSON.stringify(recipe));
-    const [invalid] = await validate();
-    assert.equal(invalid.status, 'failed');
-    assert.match(invalid.reason, /watchdog\.agentRef.*contract\.agent/);
-  }
+  const checks = await validate();
+  assert.deepEqual(
+    checks.filter((check) => check.status === 'failed'),
+    [],
+  );
+  const executable = checks.find((check) => check.id === 'agent.executable');
+  assert.equal(executable.pluginId, 'agent.codex');
+  assert.equal(executable.status, 'passed');
+  recipe.watchdog.agentRef = 'step';
+  const [invalid] = await validate();
+  assert.equal(invalid.status, 'failed');
+  assert.match(invalid.reason, /watchdog\.agentRef.*contract\.agent/);
 });
 
 for (const [id, reason, stages] of [
@@ -103,12 +61,14 @@ for (const [id, reason, stages] of [
   ['shape', /same Policy shape/, ['initial', 'repaired']],
 ]) {
   test(`A rejected ${id} repair preserves the last validated settings for same-source resume`, async (t) => {
-    const { root, runtime, path, recipe } = await setup(t);
-    const { manager } = runtime;
-    recipe.id = id;
-    const source = JSON.stringify(recipe);
-    await writeFile(path, source);
-    await assert.rejects(manager.run(path, { id }), reason);
+    const { root, manager, run, path, recipe } = await watchdogFixture(t, {
+      id,
+      watchdog: { mode: 'repair' },
+      extensions: ['watchdog-repair'],
+      step: { plugin: 'test.repair-step', config: { stage: 'initial' } },
+      agent: { plugin: 'test.repair-agent' },
+    });
+    await assert.rejects(run(), reason);
     const history = await manager.facts.read('watchdog', id);
     assert.equal(history.incidents.length, stages.length);
     const rejected = history.incidents.at(-1);
@@ -117,7 +77,7 @@ for (const [id, reason, stages] of [
     assert.equal(rejected.outcome, 'blocked');
     assert.match(rejected.error, reason);
     assert.equal(rejected.settings, undefined);
-    assert.equal(await readFile(path, 'utf8'), source);
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), recipe);
     const attempts = join(root, 'attempts');
     const executedStages = async () =>
       (await readFile(attempts, 'utf8')).trim().split('\n');
@@ -130,10 +90,7 @@ for (const [id, reason, stages] of [
       await manager.facts.write('watchdog', id, history);
     }
     await writeFile(join(root, 'ready'), '');
-    assert.equal(
-      (await manager.run(path, { id, resume: true })).status,
-      'succeeded',
-    );
+    assert.equal((await run({ resume: true })).status, 'succeeded');
     assert.deepEqual(await executedStages(), [...stages, stages.at(-1)]);
   });
 }

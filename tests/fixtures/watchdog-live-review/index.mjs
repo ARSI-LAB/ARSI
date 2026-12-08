@@ -1,33 +1,8 @@
 import { once } from 'node:events';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { OperationRejectedError } from '../../../src/contracts/runtime/errors.ts';
 
 export function register(registry) {
-  registry.registerOperation({
-    id: 'test.watchdog-budget-step',
-    contract: registry.get('test.watchdog-step').contract,
-    configSchema: { type: 'object' },
-    async create(config) {
-      return {
-        async execute({ name }, ctx) {
-          if (name === 'optional')
-            throw new OperationRejectedError('Optional result unavailable');
-          if (name === 'evaluate') {
-            try {
-              await ctx.invoke('step', { name: 'optional' });
-            } catch (error) {
-              if (!(error instanceof OperationRejectedError)) throw error;
-            }
-            if (config.scenario === 'operations')
-              await ctx.invoke('step', { name: 'exceeds-budget' });
-          }
-          return { name, pid: process.pid };
-        },
-        async dispose() {},
-      };
-    },
-  });
   registry.registerOperation({
     id: 'test.watchdog-budget-agent',
     contract: registry.get('agent.pi').contract,

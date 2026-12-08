@@ -28,7 +28,6 @@ export interface RecipeLoadOptions {
   rootDirectory?: string;
   runtimeDirectory?: string;
   /** Private declaration with paths still resolved against the source Recipe. */
-  declarationFile?: string;
   declaration?: JsonObject;
   /** A locked Policy definition supplied by Runtime during recovery. */
   policy?: Policy;
@@ -130,7 +129,7 @@ export class Recipe {
     options: RecipeLoadOptions = {},
   ): Promise<Recipe> {
     return Recipe.fromJSON(
-      options.declaration ?? (await readYaml(options.declarationFile ?? path)),
+      options.declaration ?? (await readYaml(path)),
       registry,
       {
         ...options,

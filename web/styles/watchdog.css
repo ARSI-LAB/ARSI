@@ -1,178 +1,26 @@
 @layer components {
-  .wd-page {
-    width: min(100%, 1060px);
-    min-width: 0;
-    overflow-wrap: anywhere;
-  }
-  .wd-heading,
-  .wd-incident-heading {
-    display: flex;
-    align-items: center;
-    gap: var(--space-3);
-  }
-  .wd-heading {
-    justify-content: space-between;
-    margin-bottom: var(--space-4);
-  }
-  .wd-heading h2 {
-    font-size: 21px;
-    letter-spacing: -0.025em;
-  }
   .wd-config {
     display: flex;
     align-items: center;
     gap: var(--space-8);
-    padding: var(--space-4) var(--space-5);
-    background: var(--secondary);
-    border-left: 3px solid var(--primary);
-  }
-  .wd-config h3,
-  .wd-event small,
-  .wd-facts dt {
-    font-size: 13px;
-    color: var(--muted-foreground);
-    font-weight: 500;
-  }
-  .wd-mode {
-    display: block;
-    text-transform: capitalize;
-    font-size: 19px;
-  }
-  .wd-config-body {
-    max-width: 72ch;
-  }
-  .wd-config-body p + p {
-    margin-top: var(--space-1);
-    font-size: 13px;
-  }
-  .wd-config-body code {
-    margin-left: var(--space-2);
-  }
-  .wd-history-title {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-2);
-    font-size: 17px;
-    margin: var(--space-6) 0 var(--space-3);
-  }
-  .wd-history-title span {
-    color: var(--muted-foreground);
-    font-size: 13px;
-  }
-  .wd-history,
-  .wd-empty {
-    background: var(--card);
-    border: 1px solid var(--border);
-    border-radius: var(--radius);
-  }
-  .wd-empty {
-    padding: var(--card-padding);
-    color: var(--muted-foreground);
-  }
-  .wd-incident + .wd-incident {
-    border-top: 1px solid var(--border);
-  }
-  .wd-incident-heading {
     padding: var(--space-4) var(--card-padding);
-    cursor: pointer;
-    list-style: none;
-  }
-  .wd-incident-heading::-webkit-details-marker {
-    display: none;
-  }
-  .wd-chevron {
-    color: var(--muted-foreground);
-    font-size: 22px;
-    line-height: 1;
-  }
-  .wd-incident[open] > summary .wd-chevron {
-    transform: rotate(90deg);
-  }
-  .wd-event {
-    display: grid;
-    gap: 2px;
-    min-width: 0;
-  }
-  .wd-event strong {
-    color: var(--foreground);
-    font-size: 16px;
+    border-left: 3px solid var(--primary);
+    background: var(--secondary);
   }
   .wd-outcome {
-    margin-left: auto;
-    align-self: start;
-    flex-shrink: 0;
     color: var(--secondary-foreground);
     background: var(--secondary);
-    border-radius: var(--radius-sm);
-    padding: 3px 9px;
-    font-size: 12px;
-    font-weight: 600;
   }
-  .wd-outcome[data-outcome='succeeded'] {
-    color: var(--success);
-    background: var(--success-soft);
-  }
-  .wd-outcome:is(
-    [data-outcome='blocked'],
-    [data-outcome='interrupted'],
-    [data-outcome='degraded']
-  ) {
+  .wd-outcome:is([data-status='blocked'], [data-status='interrupted']) {
     color: var(--warning);
     background: var(--warning-soft);
   }
-  .wd-outcome[data-outcome='failed'] {
-    color: var(--danger);
-    background: var(--danger-soft);
-  }
   .wd-facts {
-    display: grid;
-    grid-template-columns: 9rem minmax(0, 1fr);
-    gap: var(--space-4);
-    margin: 0 var(--card-padding);
-    border-top: 1px solid var(--border);
-    padding: var(--space-4) 0;
+    row-gap: var(--space-4);
+    font-size: 14px;
   }
-  .wd-facts dd,
-  .wd-investigation li {
+  .wd-facts dd {
     max-width: 78ch;
-    line-height: 1.55;
-  }
-  .wd-facts dd p {
-    margin-top: var(--space-1);
-  }
-  .wd-fields {
-    margin: 0;
-    padding: 0;
-    list-style: none;
-  }
-  .wd-fields code {
-    background: var(--muted);
-    padding: 2px 5px;
-    border-radius: 3px;
-  }
-  .wd-error {
-    color: var(--danger);
-  }
-  .wd-investigation {
-    margin: 0 var(--card-padding);
-    border-top: 1px solid var(--border);
-    padding: var(--space-3) 0;
-  }
-  .wd-investigation summary {
-    color: var(--primary);
-    font-size: 13px;
-    font-weight: 600;
-    cursor: pointer;
-  }
-  .wd-investigation h4 {
-    margin: var(--space-4) 0 var(--space-1);
-  }
-  .wd-investigation ul {
-    list-style: disc;
-    margin: 0;
-  }
-  .wd-investigation li + li {
-    margin-top: var(--space-2);
   }
   @media (max-width: 640px) {
     .wd-config {
@@ -181,17 +29,10 @@
     }
     .wd-facts {
       grid-template-columns: minmax(0, 1fr);
-      gap: var(--space-1);
+      row-gap: var(--space-1);
     }
     .wd-facts dt:not(:first-child) {
       margin-top: var(--space-3);
-    }
-    .wd-incident-heading {
-      flex-wrap: wrap;
-      gap: var(--space-2);
-    }
-    .wd-outcome {
-      flex-shrink: 1;
     }
   }
 }

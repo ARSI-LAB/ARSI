@@ -6,6 +6,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { waitForProcessExit } from '../helpers/process-exit.js';
 import { createRuntime } from '../../src/runtime/context.js';
 
 const fixture = resolve('tests/fixtures/watchdog');
@@ -50,26 +51,61 @@ async function experiment(t, scenario, extension, mode = 'basic') {
     pluginDirectories: [fixture, root],
   });
   t.after(() => runtime.dispose());
-  return { root, path, manager: runtime.manager, declaration };
+  const { manager } = runtime;
+  const run = (options) =>
+    manager.run(path, {
+      id: 'wd',
+      signal: AbortSignal.timeout(startupTimeoutMs),
+      ...options,
+    });
+  return {
+    root,
+    path,
+    manager,
+    declaration,
+    run,
+    read: (name) => readFile(join(root, name), 'utf8'),
+    async cancelFromOtherRuntime(marker) {
+      const pending = assert.rejects(run(), /cancelled/i);
+      await waitForFile(t, join(root, marker));
+      const other = await createRuntime({
+        rootDirectory: root,
+        homeDirectory: false,
+      });
+      try {
+        await other.manager.cancel('wd');
+      } finally {
+        await other.dispose();
+      }
+      await pending;
+    },
+  };
 }
 
-async function waitForFile(path) {
-  const deadline = Date.now() + startupTimeoutMs;
-  for (;;) {
-    try {
+function waitForFile(t, path) {
+  return t.waitFor(
+    async () => {
       const value = await readFile(path, 'utf8');
-      if (value.length) return value;
-      assert.ok(Date.now() < deadline, 'Empty fixture marker: ' + path);
-      await delay(30);
-    } catch (error) {
-      if (error.code !== 'ENOENT' || Date.now() > deadline) throw error;
-      await delay(30);
-    }
-  }
+      assert.ok(value.length, 'Empty fixture marker: ' + path);
+      return value;
+    },
+    { timeout: startupTimeoutMs, interval: 30 },
+  );
+}
+
+async function trackChild(t, path) {
+  const pid = Number(await waitForFile(t, path));
+  assert.ok(Number.isSafeInteger(pid) && pid > 1);
+  t.after(() => {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {}
+  });
+  return pid;
 }
 
 test('A worker crash is diagnosed with stderr still open and the repaired environment reaches extension import', async (t) => {
-  const { root, path, manager, declaration } = await experiment(
+  const { root, run, read, manager, declaration } = await experiment(
     t,
     'healthy',
     `
@@ -96,27 +132,21 @@ test('A worker crash is diagnosed with stderr still open and the repaired enviro
   `,
     'repair',
   );
-  const deadline = AbortSignal.timeout(75_000);
   await writeFile(join(root, 'crash'), '');
-  const run = manager.run(path, { id: 'wd', signal: deadline });
-  const pid = Number(await waitForFile(join(root, 'descendant')));
-  assert.ok(Number.isSafeInteger(pid) && pid > 1);
-  t.after(() => {
-    try {
-      process.kill(pid, 'SIGKILL');
-    } catch {}
-  });
-  assert.equal((await run).status, 'succeeded');
+  const pending = run({ signal: AbortSignal.timeout(75_000) });
+  const pid = await trackChild(t, join(root, 'descendant'));
+  const result = await pending;
+  assert.equal(result.status, 'succeeded');
+  assert.equal(result.recipe.bindings.step.config.timeout, 100);
+  const definition = await manager.facts.read('definitions', 'wd');
+  assert.equal(definition.recipeSourcePath, join(root, 'recipe.yaml'));
   process.kill(pid, 0);
-  const registrations = (await readFile(join(root, 'registrations'), 'utf8'))
+  const registrations = (await read('registrations'))
     .trim()
     .split('\n')
     .map(JSON.parse);
   assert.deepEqual(registrations.at(-1), ['1', '1']);
-  assert.equal(
-    await readFile(join(root, 'diagnosis.log'), 'utf8'),
-    'process-exit\n',
-  );
+  assert.equal(await read('diagnosis.log'), 'process-exit\n');
   const startup = await manager.facts.read('watchdog-startups', 'wd');
   assert.deepEqual(startup.recipe.watchdog, declaration.watchdog);
   const { incidents } = await manager.facts.read('watchdog', 'wd');
@@ -124,7 +154,15 @@ test('A worker crash is diagnosed with stderr still open and the repaired enviro
 });
 
 test('Cancellation after a recorded retry finalizes the incident and explicit resume tries the operator recipe', async (t) => {
-  const { root, path, manager, declaration } = await experiment(
+  const {
+    root,
+    path,
+    run,
+    read,
+    manager,
+    declaration,
+    cancelFromOtherRuntime,
+  } = await experiment(
     t,
     'retry',
     `
@@ -140,45 +178,22 @@ test('Cancellation after a recorded retry finalizes the incident and explicit re
     }
   `,
   );
-  const pending = assert.rejects(manager.run(path, { id: 'wd' }), /cancelled/i);
-  await waitForFile(join(root, 'pending-restart'));
-  const other = await createRuntime({
-    rootDirectory: root,
-    homeDirectory: false,
-  });
-  try {
-    await other.manager.cancel('wd');
-  } finally {
-    await other.dispose();
-  }
-  await pending;
+  await cancelFromOtherRuntime('pending-restart');
   const { incidents } = await manager.facts.read('watchdog', 'wd');
   assert.equal(incidents[0].decision, 'retry');
   assert.equal(incidents[0].outcome, 'cancelled');
   assert.ok(incidents[0].finishedAt);
-  assert.equal(
-    await readFile(join(root, 'business.log'), 'utf8'),
-    'prepare\nevaluate\n',
-  );
+  assert.equal(await read('business.log'), 'prepare\nevaluate\n');
   declaration.bindings.step.config.scenario = 'healthy';
   declaration.bindings.agent.config.executable = join(root, 'absent-agent');
   await writeFile(path, JSON.stringify(declaration));
-  assert.equal(
-    (await manager.run(path, { id: 'wd', resume: true })).status,
-    'succeeded',
-  );
-  assert.equal(
-    await readFile(join(root, 'diagnosis.log'), 'utf8'),
-    'call-failed\n',
-  );
-  assert.equal(
-    await readFile(join(root, 'business.log'), 'utf8'),
-    'prepare\nevaluate\nevaluate\n',
-  );
+  assert.equal((await run({ resume: true })).status, 'succeeded');
+  assert.equal(await read('diagnosis.log'), 'call-failed\n');
+  assert.equal(await read('business.log'), 'prepare\nevaluate\nevaluate\n');
 });
 
 test('A new session can resume a worker cancelled during its first registration', async (t) => {
-  const { root, path, manager } = await experiment(
+  const { manager, run, read, cancelFromOtherRuntime } = await experiment(
     t,
     'healthy',
     `
@@ -191,61 +206,29 @@ test('A new session can resume a worker cancelled during its first registration'
     }
     `,
   );
-  const pending = assert.rejects(
-    manager.run(path, {
-      id: 'wd',
-      signal: AbortSignal.timeout(startupTimeoutMs),
-    }),
-    /cancelled/i,
-  );
-  await waitForFile(join(root, 'entered'));
-  const other = await createRuntime({
-    rootDirectory: root,
-    homeDirectory: false,
-  });
-  try {
-    await other.manager.cancel('wd');
-  } finally {
-    await other.dispose();
-  }
-  await pending;
+  await cancelFromOtherRuntime('entered');
   assert.equal(
     (await manager.facts.read('watchdog-startups', 'wd')).status,
     'cancelled',
   );
   await assert.rejects(manager.get('wd'), { code: 'ENOENT' });
-  assert.equal(
-    (await manager.run(path, { id: 'wd', resume: true })).status,
-    'succeeded',
-  );
-  assert.equal(
-    await readFile(join(root, 'business.log'), 'utf8'),
-    'prepare\nevaluate\n',
-  );
-  await assert.rejects(readFile(join(root, 'diagnosis.log')), {
+  assert.equal((await run({ resume: true })).status, 'succeeded');
+  assert.equal(await read('business.log'), 'prepare\nevaluate\n');
+  await assert.rejects(read('diagnosis.log'), {
     code: 'ENOENT',
   });
 });
 
 test('A fresh worker crash on explicit resume of a cancelled experiment reaches diagnosis', async (t) => {
-  const { root, path, manager } = await experiment(t, 'cancel', crashOnMarker);
-  const pending = assert.rejects(
-    manager.run(path, {
-      id: 'wd',
-      signal: AbortSignal.timeout(startupTimeoutMs),
-    }),
-    /cancelled/i,
-  );
-  await waitForFile(join(root, 'business.log'));
+  const { root, manager, run } = await experiment(t, 'cancel', crashOnMarker);
+  const pending = assert.rejects(run(), /cancelled/i);
+  await waitForFile(t, join(root, 'business.log'));
   await manager.cancel('wd');
   await pending;
   assert.equal((await manager.get('wd')).status, 'cancelled');
   await writeFile(join(root, 'crash'), '');
   await writeFile(join(root, 'remote-job'), 'unknown');
-  await assert.rejects(
-    manager.run(path, { id: 'wd', resume: true }),
-    /Remote job outcome unknown/,
-  );
+  await assert.rejects(run({ resume: true }), /Remote job outcome unknown/);
   const { incidents } = await manager.facts.read('watchdog', 'wd');
   assert.deepEqual(
     incidents.map(({ trigger, exitCode, decision }) => [
@@ -258,33 +241,24 @@ test('A fresh worker crash on explicit resume of a cancelled experiment reaches 
 });
 
 test('A blocked startup can resume under the same ID with Watchdog disabled', async (t) => {
-  const { root, path, manager, declaration } = await experiment(
+  const { root, path, run, read, manager, declaration } = await experiment(
     t,
     'healthy',
     crashOnMarker,
   );
   await writeFile(join(root, 'crash'), '');
   await writeFile(join(root, 'remote-job'), 'unknown');
-  await assert.rejects(
-    manager.run(path, { id: 'wd' }),
-    /Remote job outcome unknown/,
-  );
+  await assert.rejects(run(), /Remote job outcome unknown/);
   await assert.rejects(manager.get('wd'), { code: 'ENOENT' });
   await writeFile(path, JSON.stringify({ ...declaration, watchdog: false }));
-  await assert.rejects(manager.run(path, { id: 'wd' }), /already exists/);
-  const result = await manager.run(path, { id: 'wd', resume: true });
+  await assert.rejects(run(), /already exists/);
+  const result = await run({ resume: true });
   assert.deepEqual(
     [result.id, result.status, result.recipe.watchdog],
     ['wd', 'succeeded', false],
   );
-  assert.equal(
-    await readFile(join(root, 'business.log'), 'utf8'),
-    'prepare\nevaluate\n',
-  );
-  assert.equal(
-    await readFile(join(root, 'diagnosis.log'), 'utf8'),
-    'process-exit\n',
-  );
+  assert.equal(await read('business.log'), 'prepare\nevaluate\n');
+  assert.equal(await read('diagnosis.log'), 'process-exit\n');
 });
 
 test(
@@ -325,30 +299,11 @@ test(
     );
     const exited = once(cli, 'exit');
     t.after(() => cli.kill('SIGKILL'));
-    const pid = Number(await waitForFile(join(root, 'worker-pid')));
-    assert.ok(Number.isSafeInteger(pid) && pid > 1);
-    t.after(() => {
-      try {
-        process.kill(pid, 'SIGKILL');
-      } catch {}
-    });
+    const pid = await trackChild(t, join(root, 'worker-pid'));
     cli.kill('SIGINT');
     await delay(100);
     cli.kill('SIGINT');
     assert.equal((await exited)[0], 130);
-    const deadline = Date.now() + 5000;
-    for (;;) {
-      try {
-        process.kill(pid, 0);
-      } catch (error) {
-        if (error.code === 'ESRCH') break;
-        throw error;
-      }
-      assert.ok(
-        Date.now() < deadline,
-        'detached worker survived the forced CLI exit',
-      );
-      await delay(25);
-    }
+    await waitForProcessExit(pid, 5000);
   },
 );

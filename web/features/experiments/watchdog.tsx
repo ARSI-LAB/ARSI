@@ -5,6 +5,7 @@ import type {
 } from '../../../src/contracts/observation';
 import { route } from '../../app/routing';
 import { Timestamp } from '../../components/observation-feedback';
+import { Card, CardContent } from '../../components/ui/card';
 
 const permissions: Record<string, string> = {
   basic: 'Continue, restart with the existing settings, or stop.',
@@ -49,101 +50,103 @@ function Incident({
       ? item.error
       : null;
   return (
-    <details className="wd-incident" open={latest}>
-      <summary className="wd-incident-heading">
-        <span className="wd-chevron" aria-hidden="true">
-          ›
-        </span>
-        <span className="wd-event">
-          <strong>
-            {item.trigger === 'process-exit'
-              ? 'Unexpected process exit'
-              : item.trigger === 'evolution-rejected'
-                ? 'Evolution update rejected'
-                : item.trigger === 'call-unknown'
-                  ? 'Call outcome unknown'
-                  : item.trigger === 'call-failed'
-                    ? 'Call failed'
-                    : 'Experiment failed'}
-          </strong>
-          <small>
-            <Timestamp value={item.at} /> · {item.mode}
-          </small>
-        </span>
-        <span className="wd-outcome" data-outcome={item.outcome}>
-          {outcome}
+    <details className="inspector-inputs" open={latest}>
+      <summary className="focus-visible:-outline-offset-2">
+        <span className="section-heading flex-1">
+          <span className="grid">
+            <strong className="text-base text-foreground">
+              {item.trigger === 'process-exit'
+                ? 'Unexpected process exit'
+                : item.trigger === 'evolution-rejected'
+                  ? 'Evolution update rejected'
+                  : item.trigger === 'call-unknown'
+                    ? 'Call outcome unknown'
+                    : item.trigger === 'call-failed'
+                      ? 'Call failed'
+                      : 'Experiment failed'}
+            </strong>
+            <small className="muted font-medium">
+              <Timestamp value={item.at} /> · {item.mode}
+            </small>
+          </span>
+          <span
+            className="status-badge wd-outcome"
+            data-status={
+              Object.hasOwn(outcomes, item.outcome) ? item.outcome : undefined
+            }
+          >
+            {outcome}
+          </span>
         </span>
       </summary>
-      <dl className="wd-facts">
-        <dt>Trigger</dt>
-        <dd>{item.detail}</dd>
-        {decision && (
-          <>
-            <dt>Agent decision</dt>
-            <dd>
-              <strong>{decision}</strong>
-              {item.reason && <p>{item.reason}</p>}
-            </dd>
-          </>
-        )}
-        {item.changedFields.length > 0 && (
-          <>
-            <dt>Changed settings</dt>
-            <dd>
-              <ul className="wd-fields">
-                {item.changedFields.map((field) => (
-                  <li key={field}>
-                    <code>{field}</code>
-                  </li>
-                ))}
-              </ul>
-            </dd>
-          </>
-        )}
-        {item.decision === 'retry' && item.changedFields.length === 0 && (
-          <>
-            <dt>Changed settings</dt>
-            <dd>No recorded changes</dd>
-          </>
-        )}
-        {item.replayProgress && (
-          <>
-            <dt>Replay progress</dt>
-            <dd>{item.replayProgress}</dd>
-          </>
-        )}
-        {executionError && (
-          <>
-            <dt>Execution error</dt>
-            <dd className="wd-error">{executionError}</dd>
-          </>
-        )}
-      </dl>
-      {(item.actions.length > 0 || item.evidence.length > 0) && (
-        <details className="wd-investigation">
-          <summary>Investigation details</summary>
-          {item.actions.length > 0 && (
+      <CardContent className="border-t">
+        <dl className="facts wd-facts">
+          <dt>Trigger</dt>
+          <dd>{item.detail}</dd>
+          {decision && (
             <>
-              <h4>Actions reported by Agent</h4>
-              <ul>
-                {item.actions.map((action, i) => (
-                  <li key={i}>{action}</li>
-                ))}
-              </ul>
+              <dt>Agent decision</dt>
+              <dd>
+                <strong>{decision}</strong>
+                {item.reason && <p className="mt-1">{item.reason}</p>}
+              </dd>
             </>
           )}
-          {item.evidence.length > 0 && (
+          {(item.changedFields.length > 0 || item.decision === 'retry') && (
             <>
-              <h4>Evidence</h4>
-              <ul>
-                {item.evidence.map((note, i) => (
-                  <li key={i}>{note}</li>
-                ))}
-              </ul>
+              <dt>Changed settings</dt>
+              <dd>
+                {item.changedFields.length ? (
+                  <ul className="p-0">
+                    {item.changedFields.map((field) => (
+                      <li key={field}>
+                        <code className="rounded-sm bg-muted px-1">
+                          {field}
+                        </code>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  'No recorded changes'
+                )}
+              </dd>
             </>
           )}
-        </details>
-      )}
+          {item.replayProgress && (
+            <>
+              <dt>Replay progress</dt>
+              <dd>{item.replayProgress}</dd>
+            </>
+          )}
+          {executionError && (
+            <>
+              <dt>Execution error</dt>
+              <dd className="error-text">{executionError}</dd>
+            </>
+          )}
+        </dl>
+        {(item.actions.length > 0 || item.evidence.length > 0) && (
+          <details className="measurement-identifiers mt-4 border-t pt-2">
+            <summary className="font-semibold">Investigation details</summary>
+            {Object.entries({
+              'Actions reported by Agent': item.actions,
+              Evidence: item.evidence,
+            }).map(
+              ([title, entries]) =>
+                entries.length > 0 && (
+                  <div key={title} className="mt-3 max-w-[78ch]">
+                    <h4 className="font-semibold">{title}</h4>
+                    <ul className="list-disc space-y-2">
+                      {entries.map((entry, i) => (
+                        <li key={i}>{entry}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ),
+            )}
+          </details>
+        )}
+      </CardContent>
     </details>
   );
 }
@@ -156,55 +159,60 @@ export function Watchdog({
   const config = data.watchdogConfig;
   const incidents = data.watchdog ?? [];
   return (
-    <section className="wd-page" aria-label="Watchdog">
-      <header className="wd-heading">
-        <h2>Watchdog</h2>
+    <section
+      className="section-stack max-w-[1060px] wrap-anywhere"
+      aria-label="Watchdog"
+    >
+      <header className="section-heading">
+        <h2 className="text-xl">Watchdog</h2>
         <a className="text-link" href={route(data.id, 'recipe')}>
           View Recipe
         </a>
       </header>
       <section className="wd-config" aria-label="Watchdog configuration">
         <div>
-          <h3>Recovery mode</h3>
-          <strong className="wd-mode">
+          <h3 className="muted">Recovery mode</h3>
+          <strong className="text-xl capitalize">
             {config === false ? 'Disabled' : (config?.mode ?? 'Not recorded')}
           </strong>
         </div>
         {config && (
-          <div className="wd-config-body">
+          <div className="max-w-[72ch] space-y-1">
             <p>{permissions[config.mode]}</p>
             {config.promptFile && (
-              <p>
+              <p className="text-sm">
                 Instructions <code>{config.promptFile}</code>
               </p>
             )}
             {config.agentRef && (
-              <p>
+              <p className="text-sm">
                 Agent binding <code>{config.agentRef}</code>
               </p>
             )}
           </div>
         )}
       </section>
-      <h3 className="wd-history-title">
-        Incident history <span>{incidents.length}</span>
-      </h3>
-      {incidents.length ? (
-        <div className="wd-history">
-          {incidents
-            .slice()
-            .reverse()
-            .map((item, i) => (
-              <Incident key={item.id} item={item} latest={i === 0} />
-            ))}
-        </div>
-      ) : (
-        <p className="wd-empty">
-          {config === false
-            ? 'Watchdog was disabled for this experiment.'
-            : 'No Watchdog incidents recorded for this experiment.'}
-        </p>
-      )}
+      <div>
+        <h3 className="mb-3 text-lg">
+          Incident history <span className="muted">{incidents.length}</span>
+        </h3>
+        <Card className="overflow-clip">
+          {incidents.length ? (
+            incidents
+              .slice()
+              .reverse()
+              .map((item, i) => (
+                <Incident key={item.id} item={item} latest={i === 0} />
+              ))
+          ) : (
+            <p className="empty-state">
+              {config === false
+                ? 'Watchdog was disabled for this experiment.'
+                : 'No Watchdog incidents recorded for this experiment.'}
+            </p>
+          )}
+        </Card>
+      </div>
     </section>
   );
 }

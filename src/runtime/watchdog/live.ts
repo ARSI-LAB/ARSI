@@ -8,10 +8,7 @@ import type {
   EvolutionRejectedEvent,
 } from '../../contracts/runtime/events.js';
 
-export type ProblemEvent =
-  | CallFailedEvent
-  | CallUnknownEvent
-  | EvolutionRejectedEvent;
+type ProblemEvent = CallFailedEvent | CallUnknownEvent | EvolutionRejectedEvent;
 
 function incidentEvidence(
   events: ProblemEvent[],
@@ -122,8 +119,7 @@ export class WatchdogDispatch {
 
   async run<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
     if (!this.owner.getStore()?.active)
-      while (this.pending.size || this.disposition)
-        await this.check(true, signal);
+      while (this.pending.size || this.disposition) await this.check(signal);
     signal.throwIfAborted();
     const owner = { active: true };
     this.active++;
@@ -135,10 +131,10 @@ export class WatchdogDispatch {
     }
   }
 
-  async check(canContinue: boolean, signal: AbortSignal): Promise<void> {
+  async check(signal: AbortSignal): Promise<void> {
     if (!this.pending.size && !this.disposition) return;
     // Descendants may be admitted while their parent is draining.
-    if (canContinue && this.active) {
+    if (this.active) {
       try {
         await once(this.idle, 'idle', { signal });
       } catch (error) {
@@ -153,7 +149,7 @@ export class WatchdogDispatch {
       // Keep a rejected decision latched until this worker exits.
       this.disposition = this.inspect(
         incidentEvidence(events),
-        canContinue,
+        true,
         signal,
       ).then(() => {
         this.disposition = undefined;

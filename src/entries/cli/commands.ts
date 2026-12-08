@@ -11,6 +11,7 @@ import {
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { Runtime } from '../../runtime/context.js';
 import { string } from '../../shared/json.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { formatDoctorSummary } from '../../runtime/doctor/report.js';
 import {
   evaluatorTracerUrl,
@@ -320,18 +321,10 @@ export async function runCommand(
     command: Command,
   ): Promise<void> {
     return runJson(command, async ({ manager }) => {
-      let experiment;
-      try {
-        experiment = await manager.get(id);
-      } catch (error) {
-        if (
-          !(
-            error instanceof Error &&
-            'code' in error &&
-            error.code === 'ENOENT'
-          )
-        )
-          throw error;
+      if (
+        (await optionalFact(manager.facts, 'watchdog-startups', id)) &&
+        !(await optionalFact(manager.facts, 'experiments', id))
+      ) {
         const { ObservationQueries } = await import(
           '../../runtime/services/observation.js'
         );
@@ -341,7 +334,7 @@ export async function runCommand(
           manager.directory,
         ).overview(id);
       }
-      return options.checkpoint ? manager.get(id, options) : experiment;
+      return manager.get(id, options);
     });
   }
 

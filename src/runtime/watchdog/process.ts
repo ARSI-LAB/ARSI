@@ -1,21 +1,22 @@
 import { fork } from 'node:child_process';
 import { getLogger, type LogRecord } from '@logtape/logtape';
 import type { JsonObject } from '../../contracts/index.js';
+import type { RuntimeOptions } from '../context.js';
 import type { WatchdogConfig } from '../../contracts/recipe.js';
 import { object, string } from '../../shared/json.js';
 import type { RunOptions } from '../manager/index.js';
 
 export interface WorkerRequest {
-  rootDirectory: string;
-  directory: string;
-  pluginDirectories?: readonly string[];
-  homeDirectory?: string | false;
-  recipePath: string;
+  runtime: Pick<
+    RuntimeOptions,
+    'rootDirectory' | 'directory' | 'pluginDirectories' | 'homeDirectory'
+  >;
   id: string;
-  resume: boolean;
+  recipePath: string;
   config: WatchdogConfig;
-  sourceDigest: string;
   instructions: string;
+  resume: boolean;
+  sourceDigest: string;
   reportReused: boolean;
   forwardLogs: boolean;
   incident?: JsonObject;
@@ -73,11 +74,11 @@ export async function runWorker(
   });
   let timer: NodeJS.Timeout | undefined;
   let drainTimer: NodeJS.Timeout | undefined;
-  let business = false;
-  let restartWithEnvironment = false;
-  let terminal: string | undefined, error: string | undefined;
-  let result: JsonObject | undefined;
-  let stderr = '';
+  const state: Omit<WorkerExit, 'code' | 'signal'> = {
+    business: false,
+    restartWithEnvironment: false,
+    stderr: '',
+  };
   const abort = (): void => {
     if (child.connected) child.send({ type: 'cancel' }, () => {});
     else child.kill('SIGTERM');
@@ -93,7 +94,7 @@ export async function runWorker(
     return await new Promise<WorkerExit>((accept, reject) => {
       child.once('error', reject);
       child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
-        stderr = (stderr + chunk).slice(-8192);
+        state.stderr = (state.stderr + chunk).slice(-8192);
         process.stderr.write(chunk);
       });
       child.on('message', (raw) => {
@@ -111,19 +112,19 @@ export async function runWorker(
         const msg = object(raw);
         switch (msg.type) {
           case 'restart-with-environment':
-            restartWithEnvironment = true;
+            state.restartWithEnvironment = true;
             break;
           case 'business':
-            business = true;
+            state.business = true;
             break;
           case 'terminal':
-            terminal = string(msg.status);
+            state.terminal = string(msg.status);
             break;
           case 'error':
-            error = string(msg.error);
+            state.error = string(msg.error);
             break;
           case 'result':
-            result = object(msg.result);
+            state.result = object(msg.result);
             break;
           case 'reused':
             if (Array.isArray(msg.receipts)) {
@@ -138,18 +139,8 @@ export async function runWorker(
       });
       const finish = (
         code: number | null,
-        exitSignal: NodeJS.Signals | null,
-      ): void =>
-        accept({
-          business,
-          restartWithEnvironment,
-          terminal,
-          result,
-          error,
-          stderr,
-          code,
-          signal: exitSignal,
-        });
+        signal: NodeJS.Signals | null,
+      ): void => accept({ ...state, code, signal });
       // Normally close drains the final IPC messages and stderr. A descendant
       // may inherit stderr, so a dead worker can delay diagnosis only briefly.
       child.once('close', finish);

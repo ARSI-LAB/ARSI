@@ -120,11 +120,9 @@ function publishLogRedactor(
   }
 }
 
-export interface WatchdogAttempt {
+interface WatchdogAttempt {
   dispatch: WatchdogDispatch;
-  prepare(
-    signal: AbortSignal,
-  ): Promise<{ resume: boolean; declarationFile?: string }>;
+  prepare(signal: AbortSignal): Promise<JsonObject>;
   business(): void;
   terminal(status: ExperimentFinishedEvent['status']): void;
 }
@@ -132,7 +130,6 @@ interface AttemptOptions extends RunOptions {
   gate?: ResourceGate;
   declaration?: JsonObject;
   watchdogAttempt?: WatchdogAttempt;
-  declarationFile?: string;
 }
 
 export interface RuntimeOptions {
@@ -320,22 +317,24 @@ export class Manager {
     recipePath: string,
     options: AttemptOptions = {},
   ): Promise<JsonObject> {
-    let continuing = options.resume === true;
+    const continuing = options.resume === true;
     const gate = options.gate ?? (await acquireResourceGate(this.directory));
     let recipe!: Recipe;
     let id: string;
     const controller = new AbortController();
     let releaseLock: () => Promise<void>;
+    const loadRecipe = (declaration?: JsonObject) =>
+      Recipe.load(recipePath, this.options.registry, {
+        rootDirectory: this.rootDirectory,
+        runtimeDirectory: this.directory,
+        declaration,
+      });
     try {
       if (continuing || options.watchdogAttempt) {
         if (!options.id) throw new Error('Resume requires an experiment id');
         id = safeId(options.id);
       } else {
-        recipe = await Recipe.load(recipePath, this.options.registry, {
-          rootDirectory: this.rootDirectory,
-          runtimeDirectory: this.directory,
-          declaration: options.declaration,
-        });
+        recipe = await loadRecipe(options.declaration);
         publishLogRedactor(options, recipe);
         id = safeId(options.id ?? `${recipe.id}-${randomUUID().slice(0, 8)}`);
       }
@@ -365,16 +364,10 @@ export class Manager {
           signal.throwIfAborted();
         };
         await checkCancellation();
-        const prepared = await options.watchdogAttempt.prepare(signal);
+        const declaration = await options.watchdogAttempt.prepare(signal);
         await checkCancellation();
-        continuing = prepared.resume;
-        options = { ...options, ...prepared };
-        if (!continuing)
-          recipe = await Recipe.load(recipePath, this.options.registry, {
-            rootDirectory: this.rootDirectory,
-            runtimeDirectory: this.directory,
-            declarationFile: prepared.declarationFile,
-          });
+        options = { ...options, declaration };
+        if (!continuing) recipe = await loadRecipe(declaration);
       } catch (error) {
         await releaseLock();
         throw error;
@@ -482,7 +475,6 @@ export class Manager {
         recipe = await Recipe.load(recipePath, this.options.registry, {
           rootDirectory: this.rootDirectory,
           runtimeDirectory: this.directory,
-          declarationFile: options.declarationFile,
           declaration: options.declaration,
           lockedEvolution: true,
           ...(locked.memory
@@ -592,7 +584,7 @@ export class Manager {
     const watchdogDispatch = options.watchdogAttempt?.dispatch;
     const dispatch: BusinessDispatch | undefined = watchdogDispatch && {
       run: (operation) => watchdogDispatch.run(operation, signal),
-      wait: () => watchdogDispatch.check(true, signal),
+      wait: () => watchdogDispatch.check(signal),
     };
     const registrations = new Map<string, () => void>();
     const budget = new BudgetLedger(id, this.facts, recipe.budget, (error) => {
@@ -704,15 +696,10 @@ export class Manager {
     if (options.watchdogAttempt) {
       const attempt = options.watchdogAttempt;
       const watchdog = events.prepare('_watchdog');
-      watchdog.event.on('rsi/call-failed', (event) =>
-        attempt.dispatch.observe(event),
-      );
-      watchdog.event.on('rsi/evolution-rejected', (event) =>
-        attempt.dispatch.observe(event),
-      );
-      watchdog.event.on('rsi/call-unknown', (event) =>
-        attempt.dispatch.observe(event),
-      );
+      const observe = attempt.dispatch.observe.bind(attempt.dispatch);
+      watchdog.event.on('rsi/call-failed', observe);
+      watchdog.event.on('rsi/call-unknown', observe);
+      watchdog.event.on('rsi/evolution-rejected', observe);
       watchdog.event.on('rsi/experiment-finished', ({ status }) => {
         attempt.terminal(status);
       });
@@ -1234,7 +1221,7 @@ export class Manager {
       await cleanup.within(drain(true));
       signal.throwIfAborted();
       if (failureCause !== undefined) throw failureCause;
-      await options.watchdogAttempt?.dispatch.check(true, signal);
+      await dispatch?.wait();
       closeBusiness();
       const complete: JsonObject = {
         ...(await this.get(id)),

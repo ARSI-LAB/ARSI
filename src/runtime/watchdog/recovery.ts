@@ -19,15 +19,15 @@ import {
 } from '../loaders/agent-binding.js';
 import { Binding } from '../loaders/binding.js';
 import { Policy } from '../policy/index.js';
-import { readYaml } from '../loaders/yaml.js';
+import { parseYaml, readYaml } from '../loaders/yaml.js';
 import { FileArtifacts, safeId } from '../storage/index.js';
 
-export interface RecoveryRequest {
+interface RecoveryRequest {
   id: string;
   recipePath: string;
   config: WatchdogConfig;
   incident: JsonObject;
-  settings?: string;
+  settings: string;
   instructions: string;
 }
 
@@ -82,8 +82,8 @@ export async function diagnose(
     safeId(string(incident.id)),
   );
   await mkdir(directory, { recursive: true, mode: 0o700 });
-  const recipeFile = settings ? join(settings, 'recipe.yaml') : recipePath;
-  const recipe = await readYaml(recipeFile);
+  const source = await readFile(join(settings, 'recipe.yaml'), 'utf8');
+  const recipe = parseYaml(source, recipePath);
   // A startup crash can precede the definition lock. Resolve only the Agent
   // from the source in that case, independently of other business bindings.
   const { registry } = manager.options;
@@ -129,9 +129,9 @@ export async function diagnose(
       })(spec, onLine);
     },
   });
-  const environment = settings ? await loadEnvironment(settings) : {};
+  const environment = await loadEnvironment(settings);
   const files = {
-    'settings/recipe.yaml': await readFile(recipeFile, 'utf8'),
+    'settings/recipe.yaml': source,
     'settings/environment.json': JSON.stringify(environment, null, 2),
     'incident.json': JSON.stringify(
       {

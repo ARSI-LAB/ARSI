@@ -28,6 +28,7 @@ const send = (value: JsonObject): Promise<void> =>
       error ? reject(error) : resolve(),
     );
   });
+const notify = (value: JsonObject): void => void send(value).catch(stop);
 
 process.once('message', async (request: WorkerRequest) => {
   process.on('message', (message) => {
@@ -40,6 +41,10 @@ process.once('message', async (request: WorkerRequest) => {
       stop();
   });
   let redact = redactConfiguration();
+  const addRedactor = (next: (message: string) => string) => {
+    const previous = redact;
+    redact = (message) => next(previous(message));
+  };
   try {
     if (request.forwardLogs) {
       configureSync({
@@ -55,7 +60,7 @@ process.once('message', async (request: WorkerRequest) => {
                   ? redact(value)
                   : value,
             );
-            void send({ type: 'log', record: JSON.parse(safe) }).catch(stop);
+            notify({ type: 'log', record: JSON.parse(safe) });
           },
         },
         loggers: [
@@ -71,12 +76,7 @@ process.once('message', async (request: WorkerRequest) => {
       recipe: await readYaml(join(settings, 'recipe.yaml')),
       env: environment,
     });
-    const runtime = await createRuntime({
-      rootDirectory: request.rootDirectory,
-      directory: request.directory,
-      pluginDirectories: request.pluginDirectories,
-      homeDirectory: request.homeDirectory,
-    });
+    const runtime = await createRuntime(request.runtime);
     let terminal: string | undefined;
     const persist = (incident: JsonObject) =>
       saveIncident(runtime.manager.facts, request.id, incident);
@@ -90,37 +90,31 @@ process.once('message', async (request: WorkerRequest) => {
         signal,
       );
       signal.throwIfAborted();
-      const { candidateSettings: next, ...publicReport } = report;
+      const next = report.candidateSettings;
       if (typeof next === 'string') {
-        const prior = redact;
-        const repaired = redactConfiguration({
-          recipe: await readYaml(join(next, 'recipe.yaml')),
-          env: await loadEnvironment(next),
-        });
-        redact = (message) => repaired(prior(message));
-      }
-      if (publicReport.decision === 'continue' && incident.canContinue !== true)
-        throw new Error('Watchdog cannot continue a failed experiment');
-      const cleaned: JsonObject = {
-        ...publicReport,
-        reason: redact(string(publicReport.reason)),
-      };
-      for (const key of ['actions', 'evidence']) {
-        if (Array.isArray(publicReport[key]))
-          cleaned[key] = publicReport[key].map((value) =>
-            redact(string(value)),
-          );
+        addRedactor(
+          redactConfiguration({
+            recipe: await readYaml(join(next, 'recipe.yaml')),
+            env: await loadEnvironment(next),
+          }),
+        );
       }
       const decision = string(report.decision);
+      if (decision === 'continue' && incident.canContinue !== true)
+        throw new Error('Watchdog cannot continue a failed experiment');
+      report.reason = redact(string(report.reason));
+      for (const key of ['actions', 'evidence']) {
+        if (Array.isArray(report[key]))
+          report[key] = report[key].map((value) => redact(string(value)));
+      }
       signal.throwIfAborted();
-      Object.assign(incident, cleaned, {
+      Object.assign(incident, report, {
         outcome:
           decision === 'retry'
             ? 'resuming'
             : decision === 'continue'
               ? 'continued'
               : 'blocked',
-        ...(next && { candidateSettings: next }),
         ...(decision !== 'retry' && { finishedAt: new Date().toISOString() }),
       });
       await persist(incident);
@@ -188,13 +182,10 @@ process.once('message', async (request: WorkerRequest) => {
         id: request.id,
         resume: request.resume,
         signal: controller.signal,
-        onLogRedactor(next) {
-          const before = redact;
-          redact = (message) => next(before(message));
-        },
+        onLogRedactor: addRedactor,
         ...(request.reportReused && {
           onReusedCalls: (receipts: JsonObject[]) =>
-            void send({ type: 'reused', receipts }).catch(stop),
+            notify({ type: 'reused', receipts }),
         }),
         watchdogAttempt: {
           dispatch,
@@ -215,17 +206,14 @@ process.once('message', async (request: WorkerRequest) => {
               )
                 throw new RestartWithEnvironment();
             }
-            return {
-              resume: request.resume,
-              declarationFile: join(settings, 'recipe.yaml'),
-            };
+            return readYaml(join(settings, 'recipe.yaml'));
           },
           business() {
-            void send({ type: 'business' }).catch(stop);
+            notify({ type: 'business' });
           },
           terminal(status) {
             terminal = status;
-            void send({ type: 'terminal', status }).catch(stop);
+            notify({ type: 'terminal', status });
           },
         },
       });

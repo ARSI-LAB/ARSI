@@ -7,37 +7,9 @@ import { fileURLToPath } from 'node:url';
 import { validate } from '../../src/shared/schema.js';
 import { operatorbenchConfigSchema as configSchema } from '../../src/plugins/evaluator-operatorbench/schema.js';
 import { RuntimeContext } from '../../src/contracts/index.js';
-import {
-  createOperatorbench,
-  prepareEvaluationConfig,
-} from '../../src/plugins/evaluator-operatorbench/service.js';
+import { createOperatorbench } from '../../src/plugins/evaluator-operatorbench/service.js';
 import { operatorbenchDefinition } from '../../src/plugins/evaluator-operatorbench/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
-
-test('full-call delivery uses the upstream verifier defaults and honors explicit protocol values', () => {
-  const plan = (config: Record<string, number>) => {
-    const sdk = prepareEvaluationConfig(
-      { benchmark: { name: 'kernel', config } },
-      {
-        operation: 'full-call',
-        selected: { id: 'fixed', seed: 42 },
-        directory: '.',
-        manifest: 'manifest.json',
-      },
-    );
-    assert.ok(typeof sdk.benchmark === 'object' && sdk.benchmark.config);
-    const { warmup, repeat, rtol, atol } = sdk.benchmark.config;
-    return { warmup, repeat, rtol, atol };
-  };
-  assert.deepEqual(plan({}), {
-    warmup: 25,
-    repeat: 100,
-    rtol: 0.0005,
-    atol: 0.0005,
-  });
-  const explicit = { warmup: 1, repeat: 2, rtol: 0, atol: 0 };
-  assert.deepEqual(plan(explicit), explicit);
-});
 
 test('operatorbench requires its task directory and an SDK benchmark', async (t) => {
   const registry = new Registry();

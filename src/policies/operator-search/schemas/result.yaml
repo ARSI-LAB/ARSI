@@ -18,9 +18,11 @@ properties:
       - valid
       - invalid
   finalTimingStable:
-    type: 'null'
+    type:
+      - boolean
+      - 'null'
   delivery:
-    type: object
+    type: [object, 'null']
     additionalProperties: false
     required:
       [
@@ -204,7 +206,6 @@ properties:
       - static
       - metrics
 required:
-  - delivery
   - bestCandidateRef
   - bestMeasurementRef
   - finalMeasurementRef

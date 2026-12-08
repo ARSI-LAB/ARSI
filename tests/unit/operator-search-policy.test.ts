@@ -401,7 +401,7 @@ for (const [format, directory, generationGuidance] of [
   });
 }
 
-test('static Triton search uses the failed repair summary on its next attempt and delivers the measured winner', async (t) => {
+test('static SDK search summarizes a failed repair chain and delivers it to a fresh entry attempt before adopting and retesting', async (t) => {
   const f = await setup(t, {
     markers: [
       'fixture:incorrect',
@@ -425,9 +425,7 @@ test('static Triton search uses the failed repair summary on its next attempt an
   );
   assert.equal(output.stopReason, 'accepted');
   assert.equal(output.finalValidity, 'valid');
-  assert.equal(output.finalTimingStable, null);
-  assert.equal(output.finalMeasurementRef, output.bestMeasurementRef);
-  assert.equal(typeof output.finalDecisionRef, 'string');
+  assert.equal(output.finalTimingStable, true);
   assert.equal(output.historyRef, attempts[1]!.historyRef);
   assert.deepEqual(
     f.requests.map((r) => object(r.input).stage),
@@ -466,12 +464,7 @@ test('static Triton search uses the failed repair summary on its next attempt an
     winningParent.parentRef,
     object(experiment.application).initialCandidateRef,
   );
-  const winningMeasurement = await f.manager.facts.read(
-    'measurements',
-    string(output.bestMeasurementRef),
-  );
-  assert.equal(winningMeasurement.candidateRef, best.ref);
-  assert.equal(object(experiment.usage).evaluationRuns, 7);
+  assert.equal(object(experiment.usage).evaluationRuns, 6);
   const calls = await f.manager.facts.list('calls');
   const resumed = await f.manager.run(f.recipePath, {
     id: 'static-search',
@@ -486,7 +479,7 @@ test('static Triton search uses the failed repair summary on its next attempt an
   );
 });
 
-test('empty diagnosis only measures and replays the baseline without a fabricated summary', async (t) => {
+test('empty diagnosis performs only baseline and final SDK measurements without a fabricated summary', async (t) => {
   const f = await setup(t, { noIssues: true });
   const result = await f.manager.run(f.recipePath, { id: 'no-issues' });
   const output = object(result.output);
@@ -497,7 +490,7 @@ test('empty diagnosis only measures and replays the baseline without a fabricate
   assert.equal(f.requests.length, 1);
 });
 
-test('three unchanged attempts each receive a real summary while SDK only evaluates the baseline', async (t) => {
+test('three unchanged attempts each receive a real summary while SDK only evaluates baseline and final', async (t) => {
   const f = await setup(t);
   const result = await f.manager.run(f.recipePath, { id: 'unchanged' });
   const output = object(result.output);
@@ -577,7 +570,7 @@ test('repeated insight registrations are acknowledged and recorded once across a
   );
 });
 
-test('three attempts with three repairs consume fourteen SDK runs and restart from entry source', async (t) => {
+test('three attempts with three repairs stay within fourteen SDK runs and restart from entry source', async (t) => {
   const f = await setup(t, {
     markers: Array.from(
       { length: 12 },
@@ -825,44 +818,39 @@ test('a blank metric diagnosis reason is rejected and a supplement can supply on
   assert.equal(rounds, 2);
 });
 
-test('a Triton search winner that replays slower falls back to baseline and resumes without new calls', async (t) => {
-  const f = await setup(t, {
-    markers: ['fixture:latency=8 fixture:full-call=15'],
+test('independent timing instability retains the generated candidate and completed search; recovery adds no effects', async (t) => {
+  const f = await setup(t, { markers: ['fixture:latency=8'] });
+  const counter = join(f.root, 'worker-count');
+  await writeFile(counter, '0');
+  const worker = await readFile(f.worker, 'utf8');
+  await writeFile(
+    f.worker,
+    worker.replace(
+      'const latency = Number(',
+      `const countPath = ${JSON.stringify(counter)};
+const count = Number(await readFile(countPath, 'utf8'));
+await writeFile(countPath, String(count + 1));
+const latency = count === 2 ? 10 : Number(`,
+    ),
+  );
+  const experiment = await f.manager.run(f.recipePath, {
+    id: 'unstable-final',
   });
-  const id = 'slower-replay';
-  const experiment = await f.manager.run(f.recipePath, { id });
   const output = object(experiment.output);
   assert.equal(experiment.status, 'succeeded');
   assert.equal(output.finalValidity, 'valid');
-  assert.equal(object(output.delivery).accepted, false);
+  assert.equal(output.finalTimingStable, false);
+  assert.equal(output.stopReason, 'accepted');
   assert.equal(
-    output.bestCandidateRef,
+    (await f.manager.facts.read('candidates', string(output.bestCandidateRef)))
+      .parentRef,
     object(experiment.application).initialCandidateRef,
   );
-  assert.equal(
-    output.bestMeasurementRef,
-    object(output.delivery).baselineMeasurementRef,
-  );
-  const calls = await f.manager.facts.list('calls');
-  await f.manager.run(f.recipePath, { id, resume: true });
-  assert.deepEqual(await f.manager.facts.list('calls'), calls);
-});
-
-test('a search task without a replay adapter fails before proposals or device evaluation', async (t) => {
-  const f = await setup(t);
-  const taskPath = join(f.root, 'example/task/task.json');
-  const task = JSON.parse(await readFile(taskPath, 'utf8'));
-  delete task.replay;
-  await writeFile(taskPath, JSON.stringify(task));
-  const id = 'missing-replay';
-  await assert.rejects(
-    f.manager.run(f.recipePath, { id }),
-    /requires task.replay: replay.py/,
-  );
-  assert.equal(f.requests.length, 0);
-  const record = await f.manager.get(id);
-  assert.equal(object(record.usage).evaluationRuns ?? 0, 0);
-  assert.equal(record.partialOutput, undefined);
+  assert.equal(await readFile(counter, 'utf8'), '3');
+  const callsBefore = await f.manager.facts.list('calls');
+  await f.manager.run(f.recipePath, { id: 'unstable-final', resume: true });
+  assert.deepEqual(await f.manager.facts.list('calls'), callsBefore);
+  assert.equal(await readFile(counter, 'utf8'), '3');
 });
 
 test('SDK infrastructure failure stops static search without being treated as a repairable candidate', async (t) => {
@@ -933,7 +921,7 @@ test('Manager stops operator search at the shared evaluation budget and releases
 test('budget failure delivers a materializable incumbent before its final assessment', async (t) => {
   const f = await setup(t, {
     markers: ['fixture:latency=8'],
-    budget: { evaluationRuns: 3 },
+    budget: { evaluationRuns: 2 },
   });
   const id = 'before-final';
   await assert.rejects(f.manager.run(f.recipePath, { id }), /budget/i);
@@ -977,7 +965,10 @@ test('budget failure delivers a materializable incumbent before its final assess
     'measurements',
     string(partial.bestMeasurementRef),
   );
-  assert.equal(candidate.ref, object(record.application).initialCandidateRef);
+  assert.equal(
+    candidate.parentRef,
+    object(record.application).initialCandidateRef,
+  );
   assert.equal(measurement.candidateRef, candidate.ref);
   const exported = join(f.root, 'export');
   await f.manager.artifacts.materialize(
@@ -986,7 +977,7 @@ test('budget failure delivers a materializable incumbent before its final assess
   );
   assert.equal(
     await readFile(join(exported, 'input.py'), 'utf8'),
-    f.entrySource,
+    operatorFixtureSource('fixture:latency=8'),
   );
 
   // A killed worker leaves the running experiment fact and the committed journal.

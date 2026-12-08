@@ -40,7 +40,7 @@
 | -------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **让 Harness 的 Skill 根据任务反馈自我进化** | 准备可运行的 Harness、任务和评测标准，复用或编写[运行与评测插件](docs/users/guides/writing-plugins_zh.md)。                                                       | “用 arsi 改进这个 Harness 的 Skill，只允许修改 Skill 文件，在我给定的任务和预算内迭代，并用新任务复测效果。”                                                                        |
 | **自动搜索更适合当前需求的配置参数**         | 提供参数范围、优化指标与约束，接入配置应用和效果评测插件。                                                                                                        | “用 arsi 在给定范围和预算内自动调整这份配置，满足约束后优化目标指标，交付本次实验表现最好的配置和对比结果。”                                                                        |
-| **持续演进算子，寻找正确且延迟更低的实现**   | 准备算子源码与测试环境，接入评测插件，并扩展生成插件和 Policy 以调用 [Memory](docs/users/guides/memory_zh.md)、[Reflection](docs/users/guides/reflection_zh.md)。 | “用 arsi 迭代这份算子：用 Memory 总结有效优化和失败经验，用 Reflection 改进算子生成 Agent 的提示词与指导，供后续轮次使用；在预算内检查正确性，与基线比较延迟，交付选中的实现及其测量结果。” |
+| **持续演进算子，寻找正确且延迟更低的实现**   | 准备算子源码与测试环境，接入评测插件，并扩展生成插件和 Policy 以调用 [Memory](docs/users/guides/memory_zh.md)、[Reflection](docs/users/guides/reflection_zh.md)。 | “用 arsi 迭代这份算子：用 Memory 总结有效优化和失败经验，用 Reflection 改进算子生成 Agent 的提示词与指导，供后续轮次使用；在预算内检查正确性、比较延迟，最后独立复测并与基线比较。” |
 
 <a id="experiment-results"></a>
 
@@ -358,7 +358,7 @@ arsi dashboard
     <tr>
       <td align="center"><strong>算子</strong></td>
       <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
-      <td>Triton-Ascend 和 Ascend C 均独立回放基线及搜索选出的新候选，根据精度和完整调用耗时决定交付结果。</td>
+      <td>优化 Triton-Ascend 和 Ascend C 算子，并独立评测候选以决定交付结果。</td>
       <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md">Ascend C bias-GELU 实录回放</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>

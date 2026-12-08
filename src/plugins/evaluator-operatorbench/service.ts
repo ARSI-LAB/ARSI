@@ -295,15 +295,7 @@ export function prepareEvaluationConfig(
     typeof config.benchmark === 'string'
       ? { name: config.benchmark }
       : object(config.benchmark, 'benchmark');
-  const kernel: JsonObject = {
-    ...(operation === 'full-call' && {
-      warmup: 25,
-      repeat: 100,
-      rtol: 0.0005,
-      atol: 0.0005,
-    }),
-    ...plain(benchmark.config),
-  };
+  const kernel = { ...plain(benchmark.config) };
   const store =
     typeof config.store === 'string'
       ? { name: config.store }

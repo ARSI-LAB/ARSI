@@ -489,7 +489,7 @@ test('operatorbench delegates first-case SDK assessment configuration and reject
   const source = resolve(
     'examples/artifacts/kernel/transpose-copy-triton/task',
   );
-  for (const name of ['task.json', 'problem.py', 'test.py', 'replay.py'])
+  for (const name of ['task.json', 'problem.py', 'test.py'])
     await writeFile(
       join(f.directory, name),
       await readFile(join(source, name)),

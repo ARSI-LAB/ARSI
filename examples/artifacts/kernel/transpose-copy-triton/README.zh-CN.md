@@ -3,10 +3,10 @@
 > [English](./README.md) | 中文
 
 本例使用 `policy.operator-search` 评测已封存的 Triton-Ascend 基线，生成并修复候选，
-在交付前独立回放选中的源码。可选的硬件诊断用于驱动后续搜索轮次。
+选择改进结果，再独立复测选中的源码。可选的硬件诊断用于驱动后续搜索轮次。
 `application.kernel` 管理源码工作区，`proposer.operator` 提出修改，
 `summarizer.operator` 记录每次尝试的结果，
-Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理 `evaluate`、`profile` 和 `full-call`
+Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理 `evaluate` 和 `profile`
 时，都通过 Evaluator SDK 调用 `kernel` benchmark 和 `kernel-replay` solver，并将结果记录为 RSI Measurement。
 
 任务接收形状为 `[381, 51200]` 的 FP16 张量，返回形状为 `[381, 80, 80, 8]`、
@@ -83,8 +83,9 @@ pnpm arsi show transpose-copy-search-001
 已完成步骤会复用已记录结果。
 运行数据存放于 `.rsi/`。
 
-搜索阶段只晋升正确且平均延迟降低超过 2% 的候选。交付时，[回放适配器](./task/replay.py) 用固定种子的输入调用 `kernel_function`，检查输出值、输出存储独立性及输入是否保持原样。基线在搜索前回放一次。若选出新候选，再回放该候选一次；精度通过且完整调用平均耗时不高于基线才交付该候选，否则交付已验证的基线。`bestMeasurementRef` 指向实际交付实现的回放测量，`delivery.rankedMeasurementRef` 指向搜索测量。
-
+Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录独立最终评测，
+`finalTimingStable` 检查选中结果与复测结果的延迟差是否不超过二者均值的 5%。
+这些结论只适用于所记录的协议；可靠加速需要在真实设备上重复测量。
 Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 预算耗尽后，通过标准失败与恢复路径停止执行。
 
@@ -107,7 +108,7 @@ Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`，跳过检索和生成后停止搜索。
 默认连续 3 轮指标提案为空时也停止；产生候选即重置这项独立计数。
 两种模式都在完成总结并记录历史后晋升候选。补交后总结仍不完整时，实验报告交付错误并停止，
-保留之前的最佳候选、已完成的测量和调用记录。
+保留之前的最佳候选、已完成的测量和调用记录。搜索正常结束后，两种模式都独立复测选中的源码。
 
 生成阶段提交合理、可测的候选，不要求提前证明提速，由正式评估和选择决定结果。
 历史经验逐项包含 `text`、`basis`（`evaluation`、`agent-report`、`hypothesis`），
@@ -133,7 +134,7 @@ Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`�
 | `bindings.evaluator.config.benchmark.config.warmup` / `repeat` | `5` / `20` | 评测预热次数与计时重复次数。                                                         |
 | `bindings.selector.config.minRelativeImprovement`              | `0.02`     | 合格候选平均延迟所需的相对降低比例。                                                 |
 
-Manager 的预算为 4,096 次操作、65 次评测、12 小时总时长，另设 60 秒清理预留。评测次数包含 `evaluate`、`profile` 和 `full-call`。可按设备可用时间调整这些上限。
+Manager 的预算为 4,096 次操作、65 次评测、12 小时总时长，另设 60 秒清理预留。评测次数包含 `evaluate` 和 `profile`。可按设备可用时间调整这些上限。
 
 Proposer 的阶段和检索超时均接受 0 到 2147483647 的整数毫秒数。省略检索字节上限时，不限制对应维度。
 Application 的 [Target](./target.yaml) 控制源码大小与修改字节数上限；
@@ -163,10 +164,8 @@ Policy 的显式 `profile` 操作仍会启用采集，并强制关闭磁盘缓�
 
 ## 结果与验证
 
-在仓库根目录使用带 CPU 版 PyTorch 的解释器运行 `python3 tests/integration/transpose-copy-triton-replay.py`，可检查回放适配器的输入输出契约。
-
 检查 Policy 输出中的 `bestCandidateRef`、`bestMeasurementRef`、
-`finalMeasurementRef`、`finalValidity`、`delivery` 和 `stopReason`。
+`finalMeasurementRef`、`finalValidity`、`finalTimingStable` 和 `stopReason`。
 `attempts`、`metricsRounds`、`diagnosticRefs` 及历史引用保留搜索决策与证据。
 没有候选优于基线时，已完成实验可以保留基线。
 

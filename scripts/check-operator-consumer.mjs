@@ -69,10 +69,14 @@ expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.o
 const examplePrompts=await readPrompts(resolve(example,examplePromptsDirectory));
 assert.notEqual(expectedPrompts.generate,examplePrompts.generate,'the packaged default and Triton example supply distinct generation guidance');
 const result=await runtime.manager.run(path,{id:'installed-triton-defaults'});
-assert.equal(result.status,'succeeded');assert.equal(result.output.stopReason,'accepted');assert.equal(result.output.finalValidity,'valid');assert.equal(result.output.finalMeasurementRef,result.output.bestMeasurementRef);assert.equal(result.output.delivery.accepted,true);assert.equal(result.output.finalTimingStable,null);
-assert.equal(result.usage.evaluationRuns,4);assert.deepEqual(stages,['diagnose','generate','summarize']);
+assert.equal(result.status,'succeeded');assert.equal(result.output.stopReason,'accepted');assert.equal(result.output.finalValidity,'valid');assert.equal(result.output.finalTimingStable,true);
+assert.equal(result.usage.evaluationRuns,3);assert.deepEqual(stages,['diagnose','generate','summarize']);
 const calls=await runtime.manager.facts.list('calls');await runtime.manager.run(path,{id:result.id,resume:true});assert.deepEqual(await runtime.manager.facts.list('calls'),calls);
 assert.ok((await runtime.manager.facts.list('instances')).every(i=>i.status==='released'));
+const taskFile=join(example,'task/task.json');
+const task=JSON.parse(await readFile(taskFile,'utf8'));
+await writeFile(taskFile,JSON.stringify({...task,replay:'replay.py'}));
+await writeFile(join(example,'task/replay.py'),'# Synthetic worker replay fixture\\n');
 recipe.application.config.format='ascendc';
 expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts-ascendc'));
 await writeFile(path,stringify(recipe));stages.length=0;

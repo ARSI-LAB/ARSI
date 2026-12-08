@@ -9,6 +9,7 @@ config_schema:
 state_schema:
   $ref: ./schemas/state.yaml
 state:
+  fullCallDelivery: false
   baselineMeasurement: null
   bestCandidateRef: ${{ input.candidateRef }}
   bestMeasurementRef: null
@@ -50,7 +51,7 @@ state:
 output_schema:
   $ref: ./schemas/result.yaml
 partial_output:
-  when: ${{ steps.full_call_baseline.output != null && steps.full_call_baseline.output.precisionPassed }}
+  when: ${{ state.bestMeasurementRef != null && (state.bestCandidateRef != input.candidateRef || steps.check_baseline.output.candidateFeasible) }}
   schema:
     type: object
     additionalProperties: false
@@ -76,8 +77,12 @@ partial_output:
       finalValidity:
         enum: [valid, invalid, null]
   value:
-    bestCandidateRef: ${{ if(steps.check_final.output == null, input.candidateRef, steps.check_final.output.selectedCandidateRef) }}
-    bestMeasurementRef: ${{ if(steps.check_final.output == null, steps.full_call_baseline.output.measurementRef, steps.check_final.output.measurementRef) }}
+    bestCandidateRef: ${{ if(state.fullCallDelivery,
+      if(steps.check_final.output == null, input.candidateRef, steps.check_final.output.selectedCandidateRef), state.bestCandidateRef) }}
+    bestMeasurementRef: ${{ if(state.fullCallDelivery,
+      if(steps.check_final.output != null, steps.check_final.output.measurementRef,
+      if(steps.full_call_baseline.output != null && steps.full_call_baseline.output.precisionPassed,
+      steps.full_call_baseline.output.measurementRef, state.baselineMeasurement)), state.bestMeasurementRef) }}
     finalMeasurementRef: ${{ if(steps.evaluate_final.output == null, null, steps.evaluate_final.output.measurementRef) }}
     finalDecisionRef: ${{ if(steps.check_final.output == null, null, steps.check_final.output.decisionRef) }}
     finalValidity: ${{ if(steps.check_final.output == null, null, if(steps.check_final.output.candidateFeasible, 'valid', 'invalid')) }}
@@ -115,36 +120,27 @@ defaults:
         agentRef: agent
         promptFile: ${{ if(application.plugin == 'application.kernel' && application.config.format == 'ascendc', './prompts-ascendc/summarize.md', './prompts-triton/summarize.md') }}
 steps:
-  - id: full_call_baseline
-    type: invoke
-    use: evaluator
-    with:
-      action: full-call
-      candidateRef: ${{ input.candidateRef }}
-      caseIds: ${{ config.caseIds }}
-  - id: check_baseline_replay
-    type: if
-    if: ${{ !steps.full_call_baseline.output.precisionPassed }}
-    then:
-      steps:
-        - id: fail_baseline
-          type: control
-          control: fail
-          reason: Operator baseline failed full-call precision
   - id: evaluate_baseline
-    type: invoke
     use: evaluator
     with:
       action: evaluate
       candidateRef: ${{ input.candidateRef }}
       caseIds: ${{ config.caseIds }}
+    type: invoke
+  - id: check_baseline
+    use: selector
+    with:
+      incumbentMeasurementRef: ${{ steps.evaluate_baseline.output.measurementRef }}
+      candidateMeasurementRef: ${{ steps.evaluate_baseline.output.measurementRef }}
+    type: invoke
   - id: retain_baseline
-    type: state
     state:
+      fullCallDelivery: ${{ get(steps.evaluate_baseline.output, 'format', null) == 'ascendc' }}
       baselineMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
       bestMeasurementRef: ${{ steps.evaluate_baseline.output.measurementRef }}
       currentMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
       metricIncumbent: ${{ steps.evaluate_baseline.output.measurementRef }}
+    type: state
   - id: static_search
     type: loop
     maxIterations: ${{ config.maxAttempts }}
@@ -688,42 +684,72 @@ steps:
         else:
           steps: []
         type: if
-  - id: evaluate_final
+  - id: full_call_baseline
     type: if
-    if: ${{ state.bestCandidateRef != input.candidateRef }}
+    if: ${{ state.fullCallDelivery }}
     then:
       steps:
-        - id: measure_winner
+        - id: replay_initial
           type: invoke
           use: evaluator
           with:
             action: full-call
-            candidateRef: ${{ state.bestCandidateRef }}
+            candidateRef: ${{ input.candidateRef }}
             caseIds: ${{ config.caseIds }}
-      output: ${{ steps.measure_winner.output }}
-    else:
-      steps: []
-      output: ${{ steps.full_call_baseline.output }}
-  - id: check_final
-    type: invoke
-    use: deliverySelector
+      output: ${{ steps.replay_initial.output }}
+  - id: evaluate_final
+    use: evaluator
     with:
-      incumbentMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
-      candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+      action: ${{ if(state.fullCallDelivery, 'full-call', 'evaluate') }}
+      candidateRef: ${{ state.bestCandidateRef }}
+      caseIds: ${{ config.caseIds }}
+    type: invoke
+  - id: check_final
+    type: if
+    if: ${{ state.fullCallDelivery }}
+    then:
+      steps:
+        - id: decide_delivery
+          type: invoke
+          use: deliverySelector
+          with:
+            incumbentMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
+            candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+      output:
+        selectedCandidateRef: ${{ steps.decide_delivery.output.selectedCandidateRef }}
+        measurementRef: ${{ steps.decide_delivery.output.measurementRef }}
+        decisionRef: ${{ steps.decide_delivery.output.decisionRef }}
+        candidateFeasible: ${{ steps.decide_delivery.output.candidateFeasible }}
+        delivery:
+          rankedCandidateRef: ${{ state.bestCandidateRef }}
+          rankedMeasurementRef: ${{ state.bestMeasurementRef }}
+          baselineCandidateRef: ${{ input.candidateRef }}
+          baselineMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
+          candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+          accepted: ${{ steps.decide_delivery.output.accepted }}
+    else:
+      steps:
+        - id: check_retest
+          type: invoke
+          use: selector
+          with:
+            incumbentMeasurementRef: ${{ state.bestMeasurementRef }}
+            candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+      output: ${{ steps.check_retest.output }}
 output:
-  bestCandidateRef: ${{ steps.check_final.output.selectedCandidateRef }}
-  bestMeasurementRef: ${{ steps.check_final.output.measurementRef }}
-  delivery:
-    rankedCandidateRef: ${{ state.bestCandidateRef }}
-    rankedMeasurementRef: ${{ state.bestMeasurementRef }}
-    baselineCandidateRef: ${{ input.candidateRef }}
-    baselineMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
-    candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
-    accepted: ${{ steps.check_final.output.accepted }}
+  bestCandidateRef: ${{ if(state.fullCallDelivery, steps.check_final.output.selectedCandidateRef, state.bestCandidateRef) }}
+  bestMeasurementRef: ${{ if(state.fullCallDelivery, steps.check_final.output.measurementRef, state.bestMeasurementRef) }}
+  delivery: ${{ if(state.fullCallDelivery, steps.check_final.output.delivery, null) }}
   finalMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
   finalDecisionRef: ${{ steps.check_final.output.decisionRef }}
   finalValidity: ${{ if(steps.check_final.output.candidateFeasible, 'valid', 'invalid') }}
-  finalTimingStable: null
+  finalTimingStable:
+    ${{ if(!state.fullCallDelivery && steps.check_final.output.candidateFeasible,
+    if(steps.check_final.output.candidateValue >= steps.check_final.output.incumbentValue,
+    steps.check_final.output.candidateValue - steps.check_final.output.incumbentValue,
+    steps.check_final.output.incumbentValue - steps.check_final.output.candidateValue) /
+    ((steps.check_final.output.candidateValue + steps.check_final.output.incumbentValue) / 2) <=
+    0.05, null) }}
   analysisRef: ${{ state.analysisRef }}
   historyRef: ${{ if(state.metricHistoryRef == null, state.historyRef, state.metricHistoryRef) }}
   attempts: ${{ state.attempts }}

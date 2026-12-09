@@ -5,6 +5,7 @@ import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
 import { OperationRejectedError } from '../../src/contracts/runtime/errors.ts';
 import { watchdogFixture } from '../helpers/watchdog-fixture.mjs';
+import { workerAttempt } from '../../src/runtime/manager/index.ts';
 import { WatchdogDispatch } from '../../src/runtime/watchdog/live.ts';
 
 const pipelineTimeout = 240_000;
@@ -92,10 +93,10 @@ test(
       assert.equal(entered.includes('next'), false);
       throw Error('Watchdog retry');
     });
-    const run = runtime.manager.runAttempt(path, {
+    const run = runtime.manager.run(path, {
       id: 'wd',
       signal: t.signal,
-      watchdogAttempt: {
+      [workerAttempt]: {
         dispatch,
         async prepare() {
           return recipe;

@@ -3,6 +3,8 @@ import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { configureSync } from '@logtape/logtape';
 import { createRuntime } from '../context.js';
+import { workerAttempt } from '../manager/index.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { string } from '../../shared/json.js';
 import { readYaml } from '../loaders/yaml.js';
@@ -10,11 +12,18 @@ import { interruptedCalls, saveIncident } from './records.js';
 import { WatchdogDispatch } from './live.js';
 import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import { diagnose, loadEnvironment } from './recovery.js';
-import type { WorkerRequest } from './process.js';
+import type { WorkerRequest, WorkerResult } from './process.js';
 import type { JsonObject } from '../../contracts/json.js';
 
-// An extension may capture process.env during module evaluation or registration.
-class RestartWithEnvironment extends Error {}
+// Unwind the current business call and release its resources before requesting replay.
+class Retry extends Error {
+  constructor(
+    readonly incidentId: string,
+    reason: string,
+  ) {
+    super('Watchdog retry: ' + reason);
+  }
+}
 
 const controller = new AbortController();
 const stop = () =>
@@ -40,6 +49,8 @@ process.once('message', async (request: WorkerRequest) => {
     )
       stop();
   });
+  let terminal: string | undefined;
+  let outcome: WorkerResult;
   let redact = redactConfiguration();
   const addRedactor = (next: (message: string) => string) => {
     const previous = redact;
@@ -77,7 +88,16 @@ process.once('message', async (request: WorkerRequest) => {
       env: environment,
     });
     const runtime = await createRuntime(request.runtime);
-    let terminal: string | undefined;
+    const checkCancellation = async (signal: AbortSignal) => {
+      signal.throwIfAborted();
+      const control = await optionalFact(
+        runtime.manager.facts,
+        'controls',
+        request.id,
+      );
+      if (control?.cancel === true) throw new Error('Experiment cancelled');
+      signal.throwIfAborted();
+    };
     const persist = (incident: JsonObject) =>
       saveIncident(runtime.manager.facts, request.id, incident);
     const inspect = async (
@@ -126,6 +146,7 @@ process.once('message', async (request: WorkerRequest) => {
         signal.throwIfAborted();
         const incident: JsonObject = {
           ...evidence,
+          attemptId: request.attemptId,
           id: 'watchdog-' + randomUUID(),
           at: new Date().toISOString(),
           mode: request.config.mode,
@@ -170,15 +191,15 @@ process.once('message', async (request: WorkerRequest) => {
           await persist(incident);
           throw budget ?? error;
         }
-        if (decision !== 'continue')
-          throw new Error(
-            'Watchdog ' + decision + ': ' + string(incident.reason),
-          );
+        if (decision === 'retry')
+          throw new Retry(string(incident.id), string(incident.reason));
+        if (decision === 'blocked')
+          throw new Error('Watchdog blocked: ' + string(incident.reason));
       },
     );
     let result: JsonObject;
     try {
-      result = await runtime.manager.runAttempt(request.recipePath, {
+      result = await runtime.manager.run(request.recipePath, {
         id: request.id,
         resume: request.resume,
         signal: controller.signal,
@@ -187,15 +208,18 @@ process.once('message', async (request: WorkerRequest) => {
           onReusedCalls: (receipts: JsonObject[]) =>
             notify({ type: 'reused', receipts }),
         }),
-        watchdogAttempt: {
+        [workerAttempt]: {
           dispatch,
           async prepare(signal) {
+            // Cover cancellation during startup or diagnosis before the next IPC update.
+            await checkCancellation(signal);
             if (request.incident) {
               const decision = await inspect(request.incident, signal);
               if (decision !== 'retry')
                 throw new Error(
                   'Watchdog blocked: ' + string(request.incident.reason),
                 );
+              // An extension may capture process.env during module registration.
               if (
                 Array.isArray(request.incident.changedFields) &&
                 request.incident.changedFields.some(
@@ -204,9 +228,14 @@ process.once('message', async (request: WorkerRequest) => {
                     field.startsWith('environment.'),
                 )
               )
-                throw new RestartWithEnvironment();
+                throw new Retry(
+                  string(request.incident.id),
+                  string(request.incident.reason),
+                );
             }
-            return readYaml(join(settings, 'recipe.yaml'));
+            const declaration = await readYaml(join(settings, 'recipe.yaml'));
+            await checkCancellation(signal);
+            return declaration;
           },
           business() {
             notify({ type: 'business' });
@@ -235,18 +264,20 @@ process.once('message', async (request: WorkerRequest) => {
     } finally {
       await runtime.dispose();
     }
-    await send({ type: 'result', result });
+    outcome = { status: 'completed', result };
   } catch (error) {
-    if (error instanceof RestartWithEnvironment) {
-      await send({ type: 'restart-with-environment' });
-      return;
+    if (error instanceof Retry) {
+      // Report the committed decision even if cancellation won during cleanup.
+      outcome = { status: 'retry', incidentId: error.incidentId };
+    } else if (controller.signal.aborted || terminal === 'cancelled') {
+      outcome = { status: 'cancelled' };
+    } else {
+      process.exitCode = 1;
+      outcome = { status: 'blocked', error: redact(errorText(error)) };
     }
-    process.exitCode = 1;
-    if (process.connected)
-      await send({ type: 'error', error: redact(errorText(error)) }).catch(
-        () => {},
-      );
-  } finally {
+  }
+  if (process.connected) {
+    await send({ type: 'result', outcome }).catch(stop);
     if (process.connected) process.disconnect();
   }
 });

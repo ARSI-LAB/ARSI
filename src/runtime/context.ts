@@ -47,25 +47,23 @@ export async function createRuntime(
     await registry.dispose();
     throw error;
   }
-  const hasStartupDefinitions = registry.captureRegistrationState();
+  // A worker can recreate file-backed extensions, but not services injected by an embedder.
+  const embedded =
+    options.registry ||
+    options.context ||
+    options.facts ||
+    options.artifacts ||
+    options.workspaces;
+  const unchanged = embedded ? undefined : registry.captureRegistrationState();
+  const host = {
+    pluginDirectories: options.pluginDirectories,
+    homeDirectory: options.homeDirectory,
+  };
   const manager = new Manager({
     ...options,
     registry,
-    watchdogHost: {
-      pluginDirectories: options.pluginDirectories,
-      homeDirectory: options.homeDirectory,
-      get customServices() {
-        return (
-          !hasStartupDefinitions() ||
-          Boolean(
-            options.registry ||
-              options.context ||
-              options.facts ||
-              options.artifacts ||
-              options.workspaces,
-          )
-        );
-      },
+    get watchdogHost() {
+      return unchanged?.() ? host : undefined;
     },
   });
   registry.context.provide('rsiManager', manager);

@@ -1,10 +1,10 @@
-import { mkdir, readdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { recoverSnapshotPublication } from './snapshot-publication.js';
 import { lock } from 'proper-lockfile';
 import type { FactStore } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
-import { isWatchdogActive } from '../manager/execution-lock.js';
+import { experimentLocks } from '../manager/execution-lock.js';
 import {
   readExperimentCleanupState,
   readExperimentRecord,
@@ -51,28 +51,19 @@ export async function blockingExperiments(
 ): Promise<string[]> {
   const owners = new Set<string>();
   const cleanupOwners = new Set<string>();
-  // A supervised run owns its sources across worker replacement and diagnosis.
-  for (const kind of ['locks', 'watchdogs']) {
-    try {
-      for (const entry of await readdir(join(directory, kind))) {
-        if (!entry.endsWith('.lock')) continue;
-        const id = entry.slice(0, -5);
-        if (kind === 'watchdogs' && !(await isWatchdogActive(directory, id))) {
-          const record = await optionalFact(facts, 'experiments', id);
-          if (
-            record?.id === id &&
-            readExperimentRecord(record).status !== 'running'
-          )
-            continue;
-        }
-        owners.add(id);
-      }
-    } catch (error) {
-      if (
-        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      )
-        throw error;
+  for await (const { id, blocksApply } of experimentLocks(directory)) {
+    if (blocksApply) {
+      owners.add(id);
+      continue;
     }
+    // list() omits fact keys. Check any recorded owner against the lock ID.
+    const record = await optionalFact(facts, 'experiments', id);
+    if (
+      record &&
+      (record.id !== id || readExperimentRecord(record).status === 'running')
+    )
+      owners.add(id);
+    cleanupOwners.add(id);
   }
   for (const record of await facts.list('experiments')) {
     if (typeof record.id === 'string') cleanupOwners.add(record.id);

@@ -74,18 +74,37 @@ test('source application ignores an expired guardian only after worker and clean
       await gate.release();
     }
   };
-  await facts.write('experiments', 'test', { id: 'test', status: 'succeeded' });
-  await facts.write('cleanup', 'test', {
-    experimentId: 'test',
-    status: 'succeeded',
-  });
   const fresh = new Date(Date.now() - executionLockTiming.stale / 2);
   await utimes(guardian, fresh, fresh);
   assert.deepEqual(await blockers(), ['test']);
   const expired = new Date(Date.now() - executionLockTiming.stale - 1000);
   await utimes(guardian, expired, expired);
   assert.deepEqual(await blockers(), []);
+  await facts.write('watchdog-startups', 'test', {
+    id: 'test',
+    status: 'cancelled',
+  });
+  assert.deepEqual(await blockers(), []);
+  await facts.write('cleanup', 'test', {
+    experimentId: 'other',
+    status: 'succeeded',
+  });
+  assert.deepEqual(await blockers(), ['test']);
+  await facts.write('cleanup', 'test', {
+    experimentId: 'test',
+    status: 'succeeded',
+  });
+  assert.deepEqual(await blockers(), []);
+  await facts.write('experiments', 'test', {
+    id: 'other',
+    status: 'succeeded',
+  });
+  assert.deepEqual(await blockers(), ['test']);
+  await facts.write('experiments', 'test', { id: 'test', status: 'succeeded' });
+  assert.deepEqual(await blockers(), []);
   await mkdir(worker, { recursive: true });
+  assert.deepEqual(await blockers(), ['test']);
+  await utimes(worker, expired, expired);
   assert.deepEqual(await blockers(), ['test']);
   await rm(worker, { recursive: true });
   await facts.write('cleanup', 'test', {

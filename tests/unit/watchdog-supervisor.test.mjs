@@ -153,6 +153,34 @@ test('A worker crash is diagnosed with stderr still open and the repaired enviro
   assert.equal(incidents[0].outcome, 'succeeded');
 });
 
+test('A committed retry survives worker exit before the supervisor receives its result', async (t) => {
+  const { manager, run, read } = await experiment(
+    t,
+    'retry',
+    `
+    import { writeFileSync } from 'node:fs';
+    export function register() {
+      if (!process.send) return;
+      const send = process.send.bind(process);
+      process.send = (message, ...args) => {
+        if (message.type === 'result' && message.outcome.status === 'retry') {
+          writeFileSync(new URL('./lost-reply', import.meta.url), message.outcome.incidentId);
+          process.exit(42);
+        }
+        return send(message, ...args);
+      };
+    }
+  `,
+  );
+  assert.equal((await run()).status, 'succeeded');
+  const { incidents } = await manager.facts.read('watchdog', 'wd');
+  assert.equal(incidents.length, 1);
+  assert.equal(incidents[0].id, await read('lost-reply'));
+  assert.equal(incidents[0].outcome, 'succeeded');
+  assert.equal(await read('diagnosis.log'), 'call-failed\n');
+  assert.equal(await read('business.log'), 'prepare\nevaluate\nevaluate\n');
+});
+
 test('Cancellation after a recorded retry finalizes the incident and explicit resume tries the operator recipe', async (t) => {
   const {
     root,

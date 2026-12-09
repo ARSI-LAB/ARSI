@@ -7,6 +7,7 @@ import { object, string } from '../../shared/json.js';
 import type { RunOptions } from '../manager/index.js';
 
 export interface WorkerRequest {
+  attemptId: string;
   runtime: Pick<
     RuntimeOptions,
     'rootDirectory' | 'directory' | 'pluginDirectories' | 'homeDirectory'
@@ -23,15 +24,40 @@ export interface WorkerRequest {
   settings: string;
 }
 
-export interface WorkerExit {
-  business: boolean;
-  restartWithEnvironment: boolean;
-  terminal?: string;
-  result?: JsonObject;
-  error?: string;
-  stderr: string;
+/** Only decisions that end the worker cross the process boundary. */
+export type WorkerResult =
+  | { status: 'completed'; result: JsonObject }
+  | { status: 'retry'; incidentId: string }
+  | { status: 'blocked'; error: string }
+  | { status: 'cancelled' };
+
+export interface WorkerCrash {
+  status: 'crashed';
+  error: string;
   code: number | null;
   signal: NodeJS.Signals | null;
+}
+
+export interface WorkerExit {
+  business: boolean;
+  terminal?: string;
+  outcome: WorkerResult | WorkerCrash;
+}
+
+function readResult(value: unknown): WorkerResult {
+  const { status, result, incidentId, error } = object(value);
+  switch (status) {
+    case 'completed':
+      return { status, result: object(result) };
+    case 'retry':
+      return { status, incidentId: string(incidentId) };
+    case 'blocked':
+      return { status, error: string(error) };
+    case 'cancelled':
+      return { status };
+    default:
+      throw new Error('Invalid Watchdog worker result');
+  }
 }
 
 /** A fork loads a file even when the SDK host was started with stdin or --eval. */
@@ -74,11 +100,10 @@ export async function runWorker(
   });
   let timer: NodeJS.Timeout | undefined;
   let drainTimer: NodeJS.Timeout | undefined;
-  const state: Omit<WorkerExit, 'code' | 'signal'> = {
-    business: false,
-    restartWithEnvironment: false,
-    stderr: '',
-  };
+  let business = false;
+  let terminal: string | undefined;
+  let outcome: WorkerResult | undefined;
+  let stderr = '';
   const abort = (): void => {
     if (child.connected) child.send({ type: 'cancel' }, () => {});
     else child.kill('SIGTERM');
@@ -94,7 +119,7 @@ export async function runWorker(
     return await new Promise<WorkerExit>((accept, reject) => {
       child.once('error', reject);
       child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
-        state.stderr = (state.stderr + chunk).slice(-8192);
+        stderr = (stderr + chunk).slice(-8192);
         process.stderr.write(chunk);
       });
       child.on('message', (raw) => {
@@ -111,20 +136,21 @@ export async function runWorker(
         }
         const msg = object(raw);
         switch (msg.type) {
-          case 'restart-with-environment':
-            state.restartWithEnvironment = true;
-            break;
           case 'business':
-            state.business = true;
+            business = true;
             break;
           case 'terminal':
-            state.terminal = string(msg.status);
-            break;
-          case 'error':
-            state.error = string(msg.error);
+            terminal = string(msg.status);
             break;
           case 'result':
-            state.result = object(msg.result);
+            try {
+              outcome = readResult(msg.outcome);
+            } catch {
+              outcome = {
+                status: 'blocked',
+                error: 'Invalid Watchdog worker result',
+              };
+            }
             break;
           case 'reused':
             if (Array.isArray(msg.receipts)) {
@@ -140,7 +166,20 @@ export async function runWorker(
       const finish = (
         code: number | null,
         signal: NodeJS.Signals | null,
-      ): void => accept({ ...state, code, signal });
+      ): void =>
+        accept({
+          business,
+          terminal,
+          outcome: outcome ?? {
+            status: 'crashed',
+            code,
+            signal,
+            error:
+              'ARSI process exited ' +
+              (signal ?? code) +
+              (stderr ? '\n' + stderr : ''),
+          },
+        });
       // Normally close drains the final IPC messages and stderr. A descendant
       // may inherit stderr, so a dead worker can delay diagnosis only briefly.
       child.once('close', finish);

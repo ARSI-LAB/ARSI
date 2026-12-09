@@ -27,8 +27,6 @@ export interface RecipeLoadOptions {
   lockedEvolution?: boolean;
   rootDirectory?: string;
   runtimeDirectory?: string;
-  /** Private declaration with paths still resolved against the source Recipe. */
-  declaration?: JsonObject;
   /** A locked Policy definition supplied by Runtime during recovery. */
   policy?: Policy;
   /** Supplied by Runtime when loading immutable experiment definitions. */
@@ -128,14 +126,10 @@ export class Recipe {
     registry: Registry,
     options: RecipeLoadOptions = {},
   ): Promise<Recipe> {
-    return Recipe.fromJSON(
-      options.declaration ?? (await readYaml(path)),
-      registry,
-      {
-        ...options,
-        sourcePath: resolve(path),
-      },
-    );
+    return Recipe.fromJSON(await readYaml(path), registry, {
+      ...options,
+      sourcePath: resolve(path),
+    });
   }
 
   static async fromJSON(

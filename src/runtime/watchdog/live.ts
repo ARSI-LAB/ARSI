@@ -6,7 +6,17 @@ import type {
   CallFailedEvent,
   CallUnknownEvent,
   EvolutionRejectedEvent,
+  ExperimentFinishedEvent,
 } from '../../contracts/runtime/events.js';
+
+import type { ManagedEvents } from '../services/events.js';
+
+export interface WatchdogAttempt {
+  dispatch: WatchdogDispatch;
+  prepare(signal: AbortSignal): Promise<JsonObject>;
+  business(): void;
+  terminal(status: ExperimentFinishedEvent['status']): void;
+}
 
 type ProblemEvent = CallFailedEvent | CallUnknownEvent | EvolutionRejectedEvent;
 
@@ -77,6 +87,19 @@ export class WatchdogDispatch {
       signal: AbortSignal,
     ) => Promise<void>,
   ) {}
+
+  subscribe(
+    events: ManagedEvents,
+    terminal: WatchdogAttempt['terminal'],
+  ): void {
+    const scope = events.prepare('_watchdog');
+    const observe = this.observe.bind(this);
+    scope.event.on('rsi/call-failed', observe);
+    scope.event.on('rsi/call-unknown', observe);
+    scope.event.on('rsi/evolution-rejected', observe);
+    scope.event.on('rsi/experiment-finished', ({ status }) => terminal(status));
+    events.activate(scope);
+  }
 
   observe(event: ProblemEvent): void {
     this.pending.set(

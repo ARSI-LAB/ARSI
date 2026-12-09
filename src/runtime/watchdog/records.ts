@@ -1,6 +1,12 @@
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
-import { object } from '../../shared/json.js';
+import { object, string } from '../../shared/json.js';
+import type {
+  WorkerExit,
+  WorkerRequest,
+  WorkerCrash,
+  WorkerResult,
+} from './process.js';
 
 /** Diagnosis needs every unfinished or unsuccessful receipt, including nested plugin calls. */
 export async function interruptedCalls(
@@ -54,4 +60,137 @@ export async function saveIncident(
   if (previous) Object.assign(previous, incident);
   else incidents.push(incident);
   await facts.write('watchdog', id, { experimentId: id, incidents });
+}
+
+async function finishAttempt(
+  facts: FactStore,
+  id: string,
+  incident: JsonObject,
+  end: WorkerExit,
+  cancelled: boolean,
+  redact: (text: string) => string,
+): Promise<void> {
+  const { outcome } = end;
+  incident.outcome = cancelled
+    ? 'cancelled'
+    : outcome.status === 'completed'
+      ? outcome.result.status
+      : end.business
+        ? (end.terminal ?? 'interrupted')
+        : 'blocked';
+  if (outcome.status === 'blocked') incident.error = redact(outcome.error);
+  if (end.business && incident.decision === 'retry') {
+    // This worker loaded the Recipe under its private environment and, on
+    // resume, passed the Manager's definition and checkpoint checks.
+    if (typeof incident.candidateSettings === 'string')
+      incident.settings = incident.candidateSettings;
+    const ids = Array.isArray(incident.interruptedCalls)
+      ? incident.interruptedCalls.filter(
+          (value): value is string => typeof value === 'string',
+        )
+      : [];
+    incident.replayProgress = (await passedInterruptedCalls(facts, ids).catch(
+      () => false,
+    ))
+      ? 'previous calls succeeded'
+      : outcome.status === 'completed' && outcome.result.status === 'succeeded'
+        ? 'experiment completed'
+        : 'unconfirmed';
+  }
+  incident.finishedAt = new Date().toISOString();
+  await saveIncident(facts, id, incident);
+}
+
+type AttemptOutcome =
+  | Exclude<WorkerResult, { status: 'retry' }>
+  | (WorkerCrash & { settings: string })
+  | { status: 'retry'; incident: JsonObject; settings: string };
+
+/** Reconcile only this attempt's durable decision when IPC ended before delivery. */
+async function recoverDecision(
+  facts: FactStore,
+  id: string,
+  incident: JsonObject,
+  cancelled: boolean,
+): Promise<WorkerResult | undefined> {
+  if (incident.outcome === 'resuming' && incident.decision === 'retry')
+    return { status: 'retry', incidentId: string(incident.id) };
+  if (incident.outcome === 'diagnosing') {
+    incident.outcome = cancelled ? 'cancelled' : 'blocked';
+    incident.error = 'Watchdog diagnosis was interrupted before a decision';
+    incident.finishedAt = new Date().toISOString();
+    await saveIncident(facts, id, incident);
+  }
+  if (incident.outcome === 'blocked')
+    return {
+      status: 'blocked',
+      error: String(incident.error ?? 'Watchdog blocked: ' + incident.reason),
+    };
+}
+
+/** The previous retry is settled only once its worker has exited. A new retry
+ * must reference a committed decision before its settings can be handed off. */
+export async function settleAttempt(
+  facts: FactStore,
+  request: WorkerRequest,
+  replay: JsonObject | undefined,
+  end: WorkerExit,
+  signal: AbortSignal,
+  redact: (text: string) => string,
+): Promise<AttemptOutcome> {
+  const { id, incident, attemptId } = request;
+  let { outcome } = end;
+  const history =
+    incident || outcome.status === 'retry' || outcome.status === 'crashed'
+      ? await readWatchdog(facts, id)
+      : [];
+  const prior = incident
+    ? (history.find((item) => item.id === incident.id) ?? incident)
+    : replay;
+  if (outcome.status === 'crashed') {
+    const interrupted =
+      history
+        .slice()
+        .reverse()
+        .find((item) => item.attemptId === attemptId) ??
+      (!end.business && incident ? prior : undefined);
+    if (interrupted)
+      outcome =
+        (await recoverDecision(facts, id, interrupted, signal.aborted)) ??
+        outcome;
+  }
+  const cancelled =
+    signal.aborted ||
+    outcome.status === 'cancelled' ||
+    end.terminal === 'cancelled';
+  if (
+    prior &&
+    (outcome.status !== 'retry' || outcome.incidentId !== prior.id)
+  ) {
+    await finishAttempt(facts, id, prior, end, cancelled, redact);
+  }
+  const activeSettings = string(prior?.settings ?? request.settings);
+  if (outcome.status !== 'retry') {
+    if (cancelled) return { status: 'cancelled' };
+    return outcome.status === 'crashed'
+      ? { ...outcome, settings: activeSettings }
+      : outcome;
+  }
+  const incidentId = outcome.incidentId;
+  const next = history.find((item) => item.id === incidentId);
+  if (
+    next?.decision !== 'retry' ||
+    next.outcome !== 'resuming' ||
+    (next.attemptId !== attemptId && next.id !== incident?.id)
+  )
+    throw new Error('Watchdog retry has no matching committed decision');
+  if (cancelled || signal.aborted) {
+    next.outcome = 'cancelled';
+    next.finishedAt = new Date().toISOString();
+    await saveIncident(facts, id, next);
+    return { status: 'cancelled' };
+  }
+  // A crash diagnosis can repair the environment before any experiment record exists.
+  const settings = next.candidateSettings ?? activeSettings;
+  return { status: 'retry', incident: next, settings: string(settings) };
 }

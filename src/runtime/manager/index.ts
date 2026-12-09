@@ -1,5 +1,5 @@
 import { runWithWatchdog, type WatchdogHost } from '../watchdog/supervisor.js';
-import type { WatchdogDispatch } from '../watchdog/live.js';
+import type { WatchdogAttempt } from '../watchdog/live.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
@@ -23,7 +23,7 @@ import { agentExecutionTimeoutMs } from '../../shared/agent-deadline.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 import { object, string, digest } from '../../shared/json.js';
-import { optionalFact } from '../../shared/optional-fact.js';
+import { readYaml } from '../loaders/yaml.js';
 import {
   callIdentity,
   createCallExecutor,
@@ -91,7 +91,16 @@ import {
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
+// The internal worker enters through run() so cancellation and disposal cover every attempt.
+export const workerAttempt = Symbol('ARSI worker attempt');
+
+export interface RunSession {
+  controller: AbortController;
+  id?: string;
+}
+
 export interface RunOptions {
+  [workerAttempt]?: WatchdogAttempt;
   id?: string;
   signal?: AbortSignal;
   resume?: boolean;
@@ -120,16 +129,9 @@ function publishLogRedactor(
   }
 }
 
-interface WatchdogAttempt {
-  dispatch: WatchdogDispatch;
-  prepare(signal: AbortSignal): Promise<JsonObject>;
-  business(): void;
-  terminal(status: ExperimentFinishedEvent['status']): void;
-}
-interface AttemptOptions extends RunOptions {
+export interface AttemptOptions extends RunOptions {
   gate?: ResourceGate;
   declaration?: JsonObject;
-  watchdogAttempt?: WatchdogAttempt;
 }
 
 export interface RuntimeOptions {
@@ -149,16 +151,12 @@ export class Manager {
   readonly artifacts: ArtifactStore;
   readonly facts: FactStore;
   readonly workspaces: WorkspaceService;
-  private readonly running = new Map<string, AbortController>();
-  private readonly supervisors = new Map<AbortController, string | undefined>();
-  private readonly jobs = new Set<Promise<JsonObject>>();
+  private readonly sessions = new Map<Promise<JsonObject>, RunSession>();
   private readonly cleanups = new Map<string, CleanupLifecycle>();
   async dispose(): Promise<void> {
-    for (const controller of this.supervisors.keys())
+    for (const { controller } of this.sessions.values())
       controller.abort(new Error('Runtime disposed'));
-    for (const controller of this.running.values())
-      controller.abort(new Error('Runtime disposed'));
-    await Promise.allSettled([...this.jobs]);
+    await Promise.allSettled(this.sessions.keys());
     const results = await Promise.allSettled(
       [...this.cleanups.values()].map(async (cleanup) => {
         await cleanup.observe();
@@ -188,21 +186,15 @@ export class Manager {
     if (cleanup && this.cleanups.get(id) === cleanup) this.cleanups.delete(id);
   }
   run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
-    const controller = new AbortController();
-    this.supervisors.set(controller, options.id);
-    const signal = options.signal
-      ? AbortSignal.any([controller.signal, options.signal])
-      : controller.signal;
-    // A directly constructed Manager cannot recreate its in-memory registry in a child.
-    const host = this.options.watchdogHost ?? { customServices: true };
-    const job = runWithWatchdog(
-      this,
-      recipePath,
-      { ...options, signal },
-      host,
-    ).finally(() => this.supervisors.delete(controller));
-    this.jobs.add(job);
-    void job.finally(() => this.jobs.delete(job)).catch(() => {});
+    const session: RunSession = { controller: new AbortController() };
+    const execute = (attempt: AttemptOptions) =>
+      this.execute(recipePath, attempt, session);
+    const job = options[workerAttempt]
+      ? execute(options)
+      : runWithWatchdog(this, recipePath, options, session, execute);
+    this.sessions.set(job, session);
+    const finished = () => this.sessions.delete(job);
+    void job.then(finished, finished);
     return job;
   }
   constructor(readonly options: RuntimeOptions) {
@@ -237,13 +229,12 @@ export class Manager {
         cancel: true,
         requestedAt: new Date().toISOString(),
       });
+      for (const session of this.sessions.values())
+        if (session.id === id)
+          session.controller.abort(new Error('Experiment cancelled'));
     } finally {
       await gate.release();
     }
-    for (const [controller, supervisedId] of this.supervisors)
-      if (supervisedId === id)
-        controller.abort(new Error('Experiment cancelled'));
-    this.running.get(id)?.abort(new Error('Experiment cancelled'));
   }
   async list(): Promise<JsonObject[]> {
     return this.facts.list('experiments');
@@ -312,37 +303,37 @@ export class Manager {
       artifacts: this.artifacts,
     });
   }
-  /** Run one execution in this process, with the experiment lock held through recovery and business. */
-  async runAttempt(
+  private async execute(
     recipePath: string,
-    options: AttemptOptions = {},
+    options: AttemptOptions,
+    session: RunSession,
   ): Promise<JsonObject> {
     const continuing = options.resume === true;
+    const attempt = options[workerAttempt];
+    const { controller } = session;
     const gate = options.gate ?? (await acquireResourceGate(this.directory));
     let recipe!: Recipe;
     let id: string;
-    const controller = new AbortController();
     let releaseLock: () => Promise<void>;
-    const loadRecipe = (declaration?: JsonObject) =>
-      Recipe.load(recipePath, this.options.registry, {
+    const loadRecipe = (declaration: JsonObject) =>
+      Recipe.fromJSON(declaration, this.options.registry, {
+        sourcePath: recipePath,
         rootDirectory: this.rootDirectory,
         runtimeDirectory: this.directory,
-        declaration,
       });
     try {
-      if (continuing || options.watchdogAttempt) {
+      if (continuing || attempt) {
         if (!options.id) throw new Error('Resume requires an experiment id');
         id = safeId(options.id);
       } else {
-        recipe = await loadRecipe(options.declaration);
+        recipe = await loadRecipe(
+          options.declaration ?? (await readYaml(recipePath)),
+        );
         publishLogRedactor(options, recipe);
         id = safeId(options.id ?? `${recipe.id}-${randomUUID().slice(0, 8)}`);
       }
       logger.debug('Resolved experiment {experimentId}', { experimentId: id });
-      if (
-        !options.watchdogAttempt &&
-        (await isWatchdogActive(this.directory, id))
-      )
+      if (!attempt && (await isWatchdogActive(this.directory, id)))
         throw new Error('Experiment execution is active');
       releaseLock = await acquireExecutionLock(
         this.directory,
@@ -350,22 +341,16 @@ export class Manager {
         gate,
         controller,
       );
+      session.id = id;
     } finally {
       await gate.release();
     }
-    if (options.watchdogAttempt) {
+    if (attempt) {
       try {
         const signal = options.signal
           ? AbortSignal.any([options.signal, controller.signal])
           : controller.signal;
-        const checkCancellation = async () => {
-          if ((await optionalFact(this.facts, 'controls', id))?.cancel === true)
-            controller.abort(new Error('Experiment cancelled'));
-          signal.throwIfAborted();
-        };
-        await checkCancellation();
-        const declaration = await options.watchdogAttempt.prepare(signal);
-        await checkCancellation();
+        const declaration = await attempt.prepare(signal);
         options = { ...options, declaration };
         if (!continuing) recipe = await loadRecipe(declaration);
       } catch (error) {
@@ -394,6 +379,7 @@ export class Manager {
     releaseLock: () => Promise<void>,
   ): Promise<JsonObject> {
     const { id, continuing } = identity;
+    const attempt = options[workerAttempt];
     const onReusedCalls = continuing ? options.onReusedCalls : undefined;
     const reported = new Set<string>();
     const reportReused = onReusedCalls
@@ -472,18 +458,22 @@ export class Manager {
             initialState: object(saved.initialState),
           };
         }
-        recipe = await Recipe.load(recipePath, this.options.registry, {
-          rootDirectory: this.rootDirectory,
-          runtimeDirectory: this.directory,
-          declaration: options.declaration,
-          lockedEvolution: true,
-          ...(locked.memory
-            ? { memory: parseLockedMemory(locked.memory) }
-            : {}),
-          ...(locked.reflection
-            ? { reflection: parseLockedReflection(locked.reflection) }
-            : {}),
-        });
+        recipe = await Recipe.fromJSON(
+          options.declaration ?? (await readYaml(recipePath)),
+          this.options.registry,
+          {
+            sourcePath: recipePath,
+            rootDirectory: this.rootDirectory,
+            runtimeDirectory: this.directory,
+            lockedEvolution: true,
+            ...(locked.memory
+              ? { memory: parseLockedMemory(locked.memory) }
+              : {}),
+            ...(locked.reflection
+              ? { reflection: parseLockedReflection(locked.reflection) }
+              : {}),
+          },
+        );
         publishLogRedactor(options, recipe);
         assertRetryShape(locked, recipe.policy);
         retryCalls = await readRetryCalls(this.facts, id);
@@ -550,18 +540,20 @@ export class Manager {
       await releaseLock();
       throw error;
     }
-    options.watchdogAttempt?.business();
-    this.running.set(id, controller);
-    const cancellationPoll = setInterval(() => {
-      void this.facts
-        .read('controls', id)
-        .then((v) => {
-          if (v.cancel === true)
-            controller.abort(new Error('Experiment cancelled'));
-        })
-        .catch(() => {});
-    }, 500);
-    cancellationPoll.unref();
+    attempt?.business();
+    // Supervised workers receive session cancellation over IPC, including between retries.
+    const cancellationPoll = attempt
+      ? undefined
+      : setInterval(() => {
+          void this.facts
+            .read('controls', id)
+            .then((v) => {
+              if (v.cancel === true)
+                controller.abort(new Error('Experiment cancelled'));
+            })
+            .catch(() => {});
+        }, 500);
+    cancellationPoll?.unref();
     const started = Date.now();
     logger.info('{experimentId} (policy {policyId})', {
       stage: 'Preparing',
@@ -581,7 +573,7 @@ export class Manager {
       ...(wallDeadline ? [wallDeadline] : []),
       ...(options.signal ? [options.signal] : []),
     ]);
-    const watchdogDispatch = options.watchdogAttempt?.dispatch;
+    const watchdogDispatch = attempt?.dispatch;
     const dispatch: BusinessDispatch | undefined = watchdogDispatch && {
       run: (operation) => watchdogDispatch.run(operation, signal),
       wait: () => watchdogDispatch.check(signal),
@@ -592,6 +584,16 @@ export class Manager {
       stopping.abort(error);
     });
     let initial: JsonObject = {};
+    const saveRunning = () =>
+      this.facts.write('experiments', id, {
+        id,
+        recipeId: recipe.id,
+        recipePath: recipe.sourcePath,
+        recipe: recipe.toJSON(),
+        status: 'running',
+        startedAt: experimentStartedAt,
+        application: initial,
+      });
     const readPartialOutput = async (): Promise<JsonValue | undefined> => {
       try {
         const snapshot = await checkpoints.restoreOrdered();
@@ -693,18 +695,7 @@ export class Manager {
           listenerId: listenerId ?? null,
         }),
     });
-    if (options.watchdogAttempt) {
-      const attempt = options.watchdogAttempt;
-      const watchdog = events.prepare('_watchdog');
-      const observe = attempt.dispatch.observe.bind(attempt.dispatch);
-      watchdog.event.on('rsi/call-failed', observe);
-      watchdog.event.on('rsi/call-unknown', observe);
-      watchdog.event.on('rsi/evolution-rejected', observe);
-      watchdog.event.on('rsi/experiment-finished', ({ status }) => {
-        attempt.terminal(status);
-      });
-      events.activate(watchdog);
-    }
+    attempt?.dispatch.subscribe(events, attempt.terminal);
     const instances = new Instances(
       this.options.registry,
       events,
@@ -776,7 +767,7 @@ export class Manager {
           wallDeadline = AbortSignal.timeout(remaining);
           signal = AbortSignal.any([signal, wallDeadline]);
         }
-        if (!options.watchdogAttempt)
+        if (!attempt)
           await this.facts.write('controls', id, {
             cancel: false,
             clearedAt: new Date().toISOString(),
@@ -791,16 +782,8 @@ export class Manager {
         );
         definition = locked;
         await this.facts.write('definitions', id, locked);
-        if (options.watchdogAttempt)
-          await this.facts.write('experiments', id, {
-            id,
-            recipeId: recipe.id,
-            recipePath: recipe.sourcePath,
-            recipe: recipe.toJSON(),
-            status: 'running',
-            startedAt: experimentStartedAt,
-            application: initial,
-          });
+        // Make initialization recoverable if the worker dies before returning a candidate.
+        if (attempt) await saveRunning();
         resourceOrigins = readResourceOrigins(locked);
         recipe = await Recipe.fromJSON(locked.recipe, this.options.registry, {
           sourcePath: string(locked.recipeSourcePath),
@@ -1162,15 +1145,7 @@ export class Manager {
           );
         initial = object(await businessWait(admit(initialize)));
       }
-      await this.facts.write('experiments', id, {
-        id,
-        recipeId: recipe.id,
-        recipePath: recipe.sourcePath,
-        status: 'running',
-        application: initial,
-        startedAt: experimentStartedAt,
-        recipe: recipe.toJSON(),
-      });
+      await saveRunning();
       try {
         services.event.emit('rsi/experiment-started', experimentInfo);
       } catch (error) {
@@ -1337,7 +1312,6 @@ export class Manager {
       }
       events.stop();
       clearInterval(cancellationPoll);
-      this.running.delete(id);
       const cleanupJob = cleanup.start(
         drain,
         finalNotification,

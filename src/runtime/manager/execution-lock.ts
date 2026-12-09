@@ -1,4 +1,4 @@
-import { mkdir } from 'node:fs/promises';
+import { mkdir, readdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { check, lock } from 'proper-lockfile';
 import type { ResourceGate } from '../evolution/exclusion.js';
@@ -25,6 +25,32 @@ export function isWatchdogActive(
   id: string,
 ): Promise<boolean> {
   return hasFreshLock(watchdogLockPath(directory, id));
+}
+
+/** Under the resource gate, worker locks require recovery even after expiry.
+ * A guardian protects the gap between workers only while its lease is current. */
+export async function* experimentLocks(
+  directory: string,
+): AsyncGenerator<{ id: string; blocksApply: boolean }> {
+  for (const kind of ['locks', 'watchdogs']) {
+    let entries: string[];
+    try {
+      entries = await readdir(join(directory, kind));
+    } catch (error) {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+        continue;
+      throw error;
+    }
+    for (const entry of entries) {
+      if (!entry.endsWith('.lock')) continue;
+      const id = entry.slice(0, -5);
+      yield {
+        id,
+        blocksApply:
+          kind === 'locks' || (await isWatchdogActive(directory, id)),
+      };
+    }
+  }
 }
 
 /** Establish exclusive ownership while holding the workspace resource gate. */

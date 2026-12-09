@@ -21,10 +21,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     path.join(workspace, 'diagnosis.log'),
     incident.trigger + '\n',
   );
+  fs.writeFileSync(
+    path.join(workspace, 'codex-sandbox.json'),
+    JSON.stringify(process.argv.includes('sandbox_mode="workspace-write"')),
+  );
   const unsafe = fs.existsSync(path.join(workspace, 'remote-job'));
   const actions = [];
   const file = 'settings/recipe.yaml';
   const recipe = JSON.parse(fs.readFileSync(file, 'utf8'));
+  if (recipe.bindings.step.config?.decision === 'stall') return;
   if (mode === 'repair' && !unsafe) {
     recipe.bindings.step.config.timeout = 100;
     fs.writeFileSync(file, JSON.stringify(recipe));

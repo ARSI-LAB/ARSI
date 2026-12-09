@@ -70,6 +70,10 @@ test('Continue releases the next step in the same worker after a handled call fa
   assert.equal(incident.trigger, 'call-failed');
   assert.equal(incident.canContinue, true);
   assert.equal(incident.outcome, 'continued');
+  assert.equal(
+    await readFile(join(root, 'codex-sandbox.json'), 'utf8'),
+    'false',
+  );
   const calls = await manager.facts.list('calls');
   const next = calls.find((call) => call.input.name === 'next');
   const evaluate = calls.find((call) => call.input.name === 'evaluate');
@@ -78,6 +82,44 @@ test('Continue releases the next step in the same worker after a handled call fa
   assert.equal(
     await readFile(join(root, 'business.log'), 'utf8'),
     'prepare\nevaluate\noptional\nnext\n',
+  );
+});
+
+test('Repair requests a writable project and overrides only the diagnostic deadline', async (t) => {
+  const { manager, run, root, recipe, path } = await watchdogFixture(t, {
+    step: step('retry', 'retry'),
+    watchdog: { mode: 'repair', timeoutMs: 60_000 },
+  });
+  recipe.bindings.agent.config.timeoutMs = 1;
+  await writeFile(path, JSON.stringify(recipe));
+  const result = await run();
+  assert.equal(result.status, 'succeeded');
+  assert.equal(
+    await readFile(join(root, 'codex-sandbox.json'), 'utf8'),
+    'true',
+  );
+  assert.equal(result.recipe.bindings.agent.config.timeoutMs, 1);
+  assert.equal(result.recipe.bindings.step.config.timeout, 100);
+  assert.equal((await onlyIncident(manager)).outcome, 'succeeded');
+  assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), recipe);
+});
+
+test('A stalled diagnostic Agent inherits its binding deadline and stops without replay', async (t) => {
+  const { manager, run, root, recipe, path } = await watchdogFixture(t, {
+    step: step('retry', 'stall'),
+  });
+  recipe.bindings.agent.config.timeoutMs = 5_000;
+  await writeFile(path, JSON.stringify(recipe));
+  const timeout =
+    /Watchdog diagnosis timed out after 5000 ms \(agent\.codex\).*watchdog\.timeoutMs/;
+  await assert.rejects(run(), timeout);
+  const incident = await onlyIncident(manager);
+  assert.equal(incident.outcome, 'blocked');
+  assert.match(incident.error, timeout);
+  assert.match(incident.error, /No activity recorded after task submission/);
+  assert.equal(
+    await readFile(join(root, 'business.log'), 'utf8'),
+    'prepare\nevaluate\n',
   );
 });
 

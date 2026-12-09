@@ -140,22 +140,24 @@ Cleanup preserves checkpoints, results, logs, and resources still in use by othe
 
 ## Optional Watchdog recovery
 
-A standard `arsi run` uses `basic` supervision when the Recipe omits `watchdog`. Set `watchdog: false` at the top level to disable it for this experiment. Choose `repair` explicitly to authorize changes.
+`arsi run` enables Watchdog by default. When an experiment reports an error or its process crashes, an Agent decides whether it can continue. For example, once the grading service comes back online, the experiment can retry just the grading step. If the Agent cannot tell whether a submission went through, it should stop to avoid a duplicate.
+
+- **`basic` (default)** keeps the current settings. The Agent can continue the run, retry from a checkpoint, or stop and explain why.
+- **`repair`** lets the Agent change a private copy of the settings and environment variables for this experiment before retrying. The original Recipe stays unchanged.
+- Set `watchdog: false` at the top level of the Recipe to turn off automatic recovery.
+
+In `repair` mode, Codex can write to the working directory for this diagnosis by default. You can list the settings it may change and the budget ceiling in a `watchdog.md` file next to the Recipe. Omit `promptFile` if you have no additional instructions.
 
 ```yaml
 watchdog:
   mode: repair
-  # Optional instructions, relative to the Recipe:
   promptFile: ./watchdog.md
+  timeoutMs: 600000
 ```
 
-Watchdog listens for failed calls, unconfirmed calls and rejected Memory or Reflection updates. The Manager pauses new Policy work while admitted calls finish their fallback and publish receipts. Related notifications are presented together. The Agent can return `continue` to release a running worker, `retry` to restart from the same experiment’s checkpoints, or `blocked` to stop. A restart preserves completed steps and earlier rejected updates. If a required past result cannot be recovered from those checkpoints, the Agent should stop and explain what is missing. A lightweight supervisor replaces the worker on restart and launches diagnosis after a crash or an unhandled experiment failure. External job outcomes must be reconciled before replay.
+Watchdog uses the only Agent declared by the Policy. If the Policy declares none or several, it defaults to `agent.pi`. To select a specific Agent binding, set `watchdog.agentRef`.
 
-`basic` uses the existing settings for continuation or restart. In `repair`, the Agent may update the experiment-private Recipe and environment overrides, including an overall budget increase within the user's authorization. Spell out that ceiling in the optional instructions. The Skill instructs the Agent to preserve framework code, test sets, scoring and evaluation conditions. The Runtime validates the delivered configuration and resume compatibility. The Skill also requires evidence that replay is safe and can make progress, and directs the Agent to stop on a repeated failure with no relevant change. There is no fixed retry count. Relative paths in the private Recipe use the original Recipe directory. Completed work uses the normal Runtime replay semantics.
-
-The supervisor snapshots the Recipe and reads the experiment instructions at startup. An explicit manual resume starts the operator’s requested attempt immediately. If the Recipe is unchanged it reuses the last validated private settings. If the Recipe changed it uses the operator’s version. New failures during that attempt still trigger Watchdog. Set `watchdog.agentRef` to a Policy binding declared with `contract.agent` to select the diagnostic Agent. Like Memory and Reflection, Watchdog reuses the sole declared Agent when the reference is omitted. For zero or multiple declared Agents it uses built-in `agent.pi` with `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY`. Diagnosis uses the selected backend’s credentials. Process supervision requires the local file-backed Runtime and extensions loadable in a new process. Embedded hosts with injected services or in-memory registrations run in process when `watchdog` is omitted. Explicitly enabling supervision on such a host reports a configuration error.
-
-Open **Watchdog** in the experiment sidebar to see its configured recovery mode and incident history. Each incident shows the trigger, decision, changed fields and replay outcome. Expand the investigation details for the Agent’s reported actions and supporting evidence. Successful receipts show when previously interrupted calls have passed. A live call that stalls needs its own timeout to produce a failure event.
+If diagnoses often time out, increase `watchdog.timeoutMs` (milliseconds). This affects Watchdog only. Watchdog cannot detect a call that hangs silently, so set a timeout on the call itself. If you cancel an experiment, Watchdog will leave it stopped.
 
 ## Dashboard
 

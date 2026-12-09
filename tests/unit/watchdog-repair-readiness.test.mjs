@@ -50,6 +50,11 @@ test('Preflight reads a Recipe-relative prompt and checks the effective Policy A
   const executable = checks.find((check) => check.id === 'agent.executable');
   assert.equal(executable.pluginId, 'agent.codex');
   assert.equal(executable.status, 'passed');
+  recipe.watchdog.timeoutMs = 0;
+  const [invalidTimeout] = await validate();
+  assert.equal(invalidTimeout.status, 'failed');
+  assert.match(invalidTimeout.reason, /watchdog.*timeoutMs/);
+  delete recipe.watchdog.timeoutMs;
   recipe.watchdog.agentRef = 'step';
   const [invalid] = await validate();
   assert.equal(invalid.status, 'failed');

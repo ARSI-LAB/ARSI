@@ -140,22 +140,24 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 ## 可选的 Watchdog 恢复
 
-照常执行 `arsi run`，Recipe 省略 `watchdog` 时默认启用 `basic`。在 Recipe 顶层写 `watchdog: false` 可关闭本次实验的守护。允许修改配置时，显式选择 `repair`。
+`arsi run` 默认开启 Watchdog。实验报错或进程崩溃时，Agent 会判断能否继续。比如，评分服务恢复后，可以只重试评分。如果查不清上次提交是否成功，Agent 应停下来，避免重复提交。
+
+- **`basic`（默认）** 保留原配置，继续运行、从检查点重试，或停下来说明原因。
+- **`repair`** 允许 Agent 在重试前修改本次实验的配置副本和环境变量。原 Recipe 保持不变。
+- 在 Recipe 顶层写 `watchdog: false` 可关闭自动恢复。
+
+在 `repair` 模式下，Codex 默认可以写入本次诊断的工作目录。你可以在 Recipe 旁边放一个 `watchdog.md`，写清楚哪些设置可以改、预算最多能加到多少。没有额外要求时，省略 `promptFile` 即可。
 
 ```yaml
 watchdog:
   mode: repair
-  # 可选的本次实验说明，路径相对于 Recipe：
   promptFile: ./watchdog.md
+  timeoutMs: 600000
 ```
 
-Watchdog 监听调用失败、调用结果未知和 Memory 或 Reflection 更新被拒绝的事件。Manager 暂停派发新的 Policy 工作，让已派发的调用完成回退并保存回执，相关事件一起交给 Agent。Agent 返回 `continue` 时原进程继续，返回 `retry` 时从同一实验的检查点重启续跑，返回 `blocked` 时停止。重启保留已完成的步骤和已记为拒绝的更新。如果实验要求补齐某个历史结果，但检查点无法补做，Agent 应停止并说明原因。轻量守护进程负责替换进程，以及在进程崩溃或实验失败且尚未处置时拉起诊断。重试外部任务前需要确认已有提交的结果。
+如果 Policy 只声明了一个 Agent，Watchdog 就用它。否则使用 `agent.pi`。也可以用 `watchdog.agentRef` 指定一个 Agent 绑定。
 
-`basic` 按原条件继续或重启。`repair` 允许 Agent 调整本实验私有的 Recipe 和环境配置，并在用户授权范围内增加实验总预算。可在本次实验说明里写明预算上限。Skill 要求 Agent 保留框架代码、测试集、评分方式和评测条件，Runtime 校验交付的配置及其续跑兼容性。每次重试需要给出可安全重放且有望推进实验的证据。同一错误再次出现且条件没有变化时，Skill 要求停止。框架不设固定重试次数。启动时会复制 Recipe 并读取实验说明。私有 Recipe 中的相对路径仍以原 Recipe 所在目录为基准。手动续跑时直接开始执行。如果 Recipe 内容相同，会沿用上次通过校验的私有设置；如果已经手动修改 Recipe，则使用修改后的版本。续跑中遇到新的异常仍会触发 Watchdog。
-
-可用 `watchdog.agentRef` 指定 Policy 中声明为 `contract.agent` 的绑定。省略时，Watchdog 与 Memory、Reflection 一样，复用 Policy 声明的唯一 Agent；声明了零个或多个时，使用内置 `agent.pi`，并读取 `MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`。诊断沿用所选后端的凭据。进程守护使用本地文件存储，扩展需能由新进程重新加载。嵌入式宿主如果注入了自定义服务或仅在内存中注册的插件，省略 `watchdog` 时沿用进程内执行，显式开启则报告配置错误。
-
-在 Dashboard 的实验侧栏打开 **Watchdog**，可以查看配置的恢复模式与异常记录。每条记录展示触发原因、Agent 决定、实际变更字段和续跑结果。展开诊断详情可查看 Agent 报告的动作和依据。原中断调用出现成功回执后，页面会显示该进展。进程仍存活且没有异常事件时，需要由调用自身超时触发失败处置。
+如果诊断经常超时，可以调大 `watchdog.timeoutMs`（毫秒）。它只影响 Watchdog。业务调用卡住却不报错时，Watchdog 不会介入，需要给调用本身设置超时。你主动取消的实验不会自动重启。
 
 ## 工作台
 

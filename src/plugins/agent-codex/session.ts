@@ -22,6 +22,7 @@ import type {
 } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
 import { isUnknownOutcome } from '../../shared/errors.js';
+import { writableAgentProject } from '../../shared/agent-delivery.js';
 import { runCodexProcess } from './process.js';
 
 function nativeError(value: unknown): string {
@@ -104,11 +105,16 @@ async function runSessionAttempt(
   let result: AgentOutput | undefined;
   const resumable = shouldRetainAgentSession(request, options.context);
   const platform = process.platform;
+  const writable =
+    writableAgentProject in options.context &&
+    options.context[writableAgentProject] === true;
   const launchConfig = [
     'approval_policy="never"',
     `project_root_markers=[${JSON.stringify(projectMarker)}]`,
   ];
-  if (platform === 'win32')
+  // Set the default before explicit CLI options, scoped to this app-server.
+  if (writable) launchConfig.push('sandbox_mode="workspace-write"');
+  else if (platform === 'win32')
     launchConfig.push('sandbox_workspace_write.network_access=true');
   const startThread = (
     send: (message: JsonValue) => void,
@@ -197,7 +203,7 @@ async function runSessionAttempt(
       }
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
-        if (platform === 'win32') {
+        if (platform === 'win32' && !writable) {
           send({
             id: 4,
             method: 'config/read',

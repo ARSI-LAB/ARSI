@@ -10,6 +10,13 @@ import type { WatchdogConfig } from '../../contracts/recipe.js';
 import { parseEditSnapshotItems } from '../../contracts/models/agent-edit-snapshot.js';
 import { object, string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { writableAgentProject } from '../../shared/agent-delivery.js';
+import {
+  agentExecutionDeadline,
+  agentExecutionTimeoutMs,
+  timedAgentCall,
+} from '../../shared/agent-deadline.js';
+import { readAgentRecords } from '../storage/agent-records.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import type { Manager } from '../manager/index.js';
 import { assertDefinitionLock } from '../manager/definition-lock.js';
@@ -29,6 +36,18 @@ interface RecoveryRequest {
   incident: JsonObject;
   settings: string;
   instructions: string;
+}
+
+async function timeoutDetail(directory: string): Promise<string> {
+  // Only inspect metadata on timeout. Never copy model output or tool arguments.
+  const trace = await readAgentRecords(directory, 0, 1, true).catch(() => null);
+  if (!trace) return 'Agent progress unavailable.';
+  if (!trace.submitted) return 'No task submission was recorded.';
+  if (trace.total === trace.submitted.sequence)
+    return 'No activity recorded after task submission.';
+  if (trace.finalResponses.some(({ runId }) => runId === 'main'))
+    return 'Final reply recorded, delivery incomplete.';
+  return 'Agent activity recorded, no final reply.';
 }
 
 // Record changed field names without copying settings or credentials into the Dashboard.
@@ -147,6 +166,10 @@ export async function diagnose(
       2,
     ),
   };
+  const timeoutMs =
+    config.timeoutMs ??
+    agentExecutionTimeoutMs(binding.definition.configSchema, binding.config) ??
+    600_000;
   const op = await binding.definition.create(binding.config, context);
   try {
     const { snapshotRef, ...report } =
@@ -154,7 +177,28 @@ export async function diagnose(
         context,
         config.mode,
         files,
-        (input) => op.execute(input, context),
+        async (input) => {
+          // Own the deadline once, including delivery, without changing the shared binding.
+          using deadline = agentExecutionDeadline(signal, timeoutMs);
+          const scope = context.extend({
+            signal: deadline.signal,
+            [timedAgentCall]: context.callId,
+            [writableAgentProject]: config.mode === 'repair',
+          });
+          try {
+            const result = await op.execute(input, scope);
+            scope.signal.throwIfAborted();
+            return result;
+          } catch (error) {
+            signal.throwIfAborted();
+            if (!scope.signal.aborted) throw error;
+            throw new Error(
+              `Watchdog diagnosis timed out after ${timeoutMs} ms (${binding.pluginId}). ` +
+                (await timeoutDetail(directory)) +
+                ' Set watchdog.timeoutMs to allow more time.',
+            );
+          }
+        },
       );
     if (typeof snapshotRef === 'string') {
       const manifest = object(await artifacts.readJson(snapshotRef));

@@ -9,7 +9,7 @@ config_schema:
 state_schema:
   $ref: ./schemas/state.yaml
 state:
-  fullCallDelivery: false
+  kernelFormat: ${{ if(get(application, 'config', null) == null, null, get(application.config, 'format', null)) }}
   baselineMeasurement: null
   bestCandidateRef: ${{ input.candidateRef }}
   bestMeasurementRef: null
@@ -77,9 +77,9 @@ partial_output:
       finalValidity:
         enum: [valid, invalid, null]
   value:
-    bestCandidateRef: ${{ if(state.fullCallDelivery,
+    bestCandidateRef: ${{ if(state.kernelFormat == 'ascendc',
       if(steps.check_final.output == null, input.candidateRef, steps.check_final.output.selectedCandidateRef), state.bestCandidateRef) }}
-    bestMeasurementRef: ${{ if(state.fullCallDelivery,
+    bestMeasurementRef: ${{ if(state.kernelFormat == 'ascendc',
       if(steps.check_final.output != null, steps.check_final.output.measurementRef,
       if(steps.full_call_baseline.output != null && steps.full_call_baseline.output.precisionPassed,
       steps.full_call_baseline.output.measurementRef, state.baselineMeasurement)), state.bestMeasurementRef) }}
@@ -127,6 +127,13 @@ steps:
       candidateRef: ${{ input.candidateRef }}
       caseIds: ${{ config.caseIds }}
     type: invoke
+  - id: verify_baseline_format
+    type: if
+    if:
+      ${{ get(steps.evaluate_baseline.output, 'format', state.kernelFormat) == null ||
+      (state.kernelFormat != null && get(steps.evaluate_baseline.output, 'format', state.kernelFormat) != state.kernelFormat) }}
+    then:
+      $ref: ./format-failure.yaml
   - id: check_baseline
     use: selector
     with:
@@ -135,7 +142,7 @@ steps:
     type: invoke
   - id: retain_baseline
     state:
-      fullCallDelivery: ${{ get(steps.evaluate_baseline.output, 'format', null) == 'ascendc' }}
+      kernelFormat: ${{ if(state.kernelFormat == null, steps.evaluate_baseline.output.format, state.kernelFormat) }}
       baselineMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
       bestMeasurementRef: ${{ steps.evaluate_baseline.output.measurementRef }}
       currentMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
@@ -202,6 +209,11 @@ steps:
                       candidateRef: ${{ state.currentCandidate }}
                       caseIds: ${{ config.caseIds }}
                     type: invoke
+                  - id: verify_evaluate_format
+                    type: if
+                    if: ${{ get(steps.evaluate.output, 'format', state.kernelFormat) != state.kernelFormat }}
+                    then:
+                      $ref: ./format-failure.yaml
                   - id: select
                     use: selector
                     with:
@@ -255,6 +267,11 @@ steps:
                                 candidateRef: ${{ state.currentCandidate }}
                                 caseIds: ${{ config.caseIds }}
                               type: invoke
+                            - id: verify_repair_evaluate_format
+                              type: if
+                              if: ${{ get(steps.repair_evaluate.output, 'format', state.kernelFormat) != state.kernelFormat }}
+                              then:
+                                $ref: ./format-failure.yaml
                             - id: repair_select
                               use: selector
                               with:
@@ -447,6 +464,11 @@ steps:
                 candidateRef: ${{ state.currentCandidate }}
                 caseIds: ${{ config.caseIds }}
               type: invoke
+            - id: verify_metrics_evaluate_format
+              type: if
+              if: ${{ get(steps.metrics_evaluate.output, 'format', state.kernelFormat) != state.kernelFormat }}
+              then:
+                $ref: ./format-failure.yaml
             - id: metrics_select
               use: selector
               with:
@@ -507,6 +529,11 @@ steps:
                           candidateRef: ${{ state.currentCandidate }}
                           caseIds: ${{ config.caseIds }}
                         type: invoke
+                      - id: verify_metrics_repair_evaluate_format
+                        type: if
+                        if: ${{ get(steps.metrics_repair_evaluate.output, 'format', state.kernelFormat) != state.kernelFormat }}
+                        then:
+                          $ref: ./format-failure.yaml
                       - id: metrics_repair_select
                         use: selector
                         with:
@@ -686,7 +713,7 @@ steps:
         type: if
   - id: full_call_baseline
     type: if
-    if: ${{ state.fullCallDelivery }}
+    if: ${{ state.kernelFormat == 'ascendc' }}
     then:
       steps:
         - id: replay_initial
@@ -700,13 +727,18 @@ steps:
   - id: evaluate_final
     use: evaluator
     with:
-      action: ${{ if(state.fullCallDelivery, 'full-call', 'evaluate') }}
+      action: ${{ if(state.kernelFormat == 'ascendc', 'full-call', 'evaluate') }}
       candidateRef: ${{ state.bestCandidateRef }}
       caseIds: ${{ config.caseIds }}
     type: invoke
+  - id: verify_evaluate_final_format
+    type: if
+    if: ${{ get(steps.evaluate_final.output, 'format', state.kernelFormat) != state.kernelFormat }}
+    then:
+      $ref: ./format-failure.yaml
   - id: check_final
     type: if
-    if: ${{ state.fullCallDelivery }}
+    if: ${{ state.kernelFormat == 'ascendc' }}
     then:
       steps:
         - id: decide_delivery
@@ -737,14 +769,14 @@ steps:
             candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
       output: ${{ steps.check_retest.output }}
 output:
-  bestCandidateRef: ${{ if(state.fullCallDelivery, steps.check_final.output.selectedCandidateRef, state.bestCandidateRef) }}
-  bestMeasurementRef: ${{ if(state.fullCallDelivery, steps.check_final.output.measurementRef, state.bestMeasurementRef) }}
-  delivery: ${{ if(state.fullCallDelivery, steps.check_final.output.delivery, null) }}
+  bestCandidateRef: ${{ if(state.kernelFormat == 'ascendc', steps.check_final.output.selectedCandidateRef, state.bestCandidateRef) }}
+  bestMeasurementRef: ${{ if(state.kernelFormat == 'ascendc', steps.check_final.output.measurementRef, state.bestMeasurementRef) }}
+  delivery: ${{ if(state.kernelFormat == 'ascendc', steps.check_final.output.delivery, null) }}
   finalMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
   finalDecisionRef: ${{ steps.check_final.output.decisionRef }}
   finalValidity: ${{ if(steps.check_final.output.candidateFeasible, 'valid', 'invalid') }}
   finalTimingStable:
-    ${{ if(!state.fullCallDelivery && steps.check_final.output.candidateFeasible,
+    ${{ if(state.kernelFormat != 'ascendc' && steps.check_final.output.candidateFeasible,
     if(steps.check_final.output.candidateValue >= steps.check_final.output.incumbentValue,
     steps.check_final.output.candidateValue - steps.check_final.output.incumbentValue,
     steps.check_final.output.incumbentValue - steps.check_final.output.candidateValue) /

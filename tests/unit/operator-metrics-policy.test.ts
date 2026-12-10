@@ -25,6 +25,9 @@ async function run(
     infrastructureFailure?: boolean;
     invalidFinal?: boolean;
     replayValue?: number | 'unavailable';
+    applicationFormat?: 'ascendc' | 'triton-ascend' | null;
+    observedFormat?: 'ascendc' | 'triton-ascend';
+    conflictAfterBaseline?: boolean;
   } = {},
 ) {
   const registry = new Registry();
@@ -85,7 +88,9 @@ async function run(
       return {
         action: 'evaluate',
         measurementRef: ref,
-        ...(options.replayValue !== undefined && { format: 'ascendc' }),
+        ...(options.observedFormat && { format: options.observedFormat }),
+        ...(options.conflictAfterBaseline &&
+          candidate !== 'baseline' && { format: 'triton-ascend' }),
       };
     }
     if (binding === 'selector' || binding === 'deliverySelector') {
@@ -183,8 +188,13 @@ async function run(
       reasonCode: 'created',
     };
   };
+  const applicationConfig: JsonObject = {};
+  if (options.applicationFormat !== null)
+    applicationConfig.format =
+      options.applicationFormat ??
+      (options.replayValue === undefined ? 'triton-ascend' : 'ascendc');
   const execution = {
-    application: { initialCandidate: 'baseline' },
+    application: { initialCandidate: 'baseline', config: applicationConfig },
     context: new RuntimeContext().extend({
       signal: new AbortController().signal,
     }),
@@ -480,6 +490,43 @@ test('operator checkpoint keeps the selected fifth round after a slower sixth an
     finalDecisionRef: 'd9',
     finalValidity: 'invalid',
   });
+});
+
+test('operator search rejects a baseline format that conflicts with the Application', async () => {
+  await assert.rejects(
+    run({ applicationFormat: 'ascendc', observedFormat: 'triton-ascend' }),
+    /format.*(differ|conflict|match)/i,
+  );
+});
+
+test('a candidate assessment cannot change the established search format', async () => {
+  await assert.rejects(
+    run({
+      replayValue: 9,
+      conflictAfterBaseline: true,
+      values: [8],
+      maxRounds: 1,
+    }),
+    /format.*(differ|conflict|match)/i,
+  );
+});
+
+test('a custom Application without a format needs an observed baseline format', async () => {
+  await assert.rejects(run({ applicationFormat: null }), /format/i);
+  const { calls, output } = await run({
+    applicationFormat: null,
+    observedFormat: 'ascendc',
+    replayValue: 9,
+    values: [8],
+    maxRounds: 1,
+  });
+  assert.deepEqual(
+    calls
+      .filter((call) => call.input.action === 'full-call')
+      .map((call) => call.input.candidateRef),
+    ['baseline', 'c1'],
+  );
+  assert.equal(object(output.delivery).accepted, true);
 });
 
 test('Ascend C independently replays the initial baseline and ranked winner for delivery', async () => {

@@ -1,7 +1,7 @@
 type: object
 properties:
-  fullCallDelivery:
-    type: boolean
+  kernelFormat:
+    enum: [ascendc, triton-ascend, null]
   baselineMeasurement:
     type:
       - string
@@ -156,6 +156,7 @@ properties:
       - $ref: ./result.yaml#/properties/metricsRounds/items
       - type: 'null'
 required:
+  - kernelFormat
   - baselineMeasurement
   - bestCandidateRef
   - bestMeasurementRef

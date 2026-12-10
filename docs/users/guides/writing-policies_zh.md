@@ -65,7 +65,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # 当前共享状态
 
 - 表达式须占据整个字段值，`steps` 只能引用当前区块或外层已完成的步骤。
 - 通过 `steps.<id>.status` 判断能否读取步骤输出。`unavailable` 状态会提供 `reason`；`foreach` 的状态为 `partial` 时，可按索引读取成功项。
-- `application.initialCandidate` 和 `loop.index` 是框架提供的固定属性。
+- `application.initialCandidate` 标识初始候选，`application.config` 提供已校验的 Application 配置，`loop.index` 表示当前迭代索引。续跑时可以修改 Application 配置，但由该配置决定的 Policy 初始状态值须保持一致。
 
 在 Memory 和 Reflection 的外部配置文件中引用串行步骤 ID。Runtime 管理活动 Memory 版本，Policy 无需记录 Memory 状态或输出字段。
 

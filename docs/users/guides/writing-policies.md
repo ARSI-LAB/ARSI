@@ -65,7 +65,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # Current shared state
 
 - Expressions occupy the entire field value. `steps` can reference completed steps in the current or enclosing block.
 - Use `steps.<id>.status` to guard access to step output. `unavailable` exposes a `reason`. For a `partial` `foreach`, read successful items by index.
-- `application.initialCandidate` and `loop.index` are fixed framework properties.
+- `application.initialCandidate` identifies the initial candidate. `application.config` provides the validated Application configuration. `loop.index` is the current iteration index. On resume, Application configuration changes must preserve the initial state values derived from that configuration.
 
 Use serial step IDs in external Memory and Reflection configuration files. The Runtime owns the active Memory version and the Policy needs no Memory state or output field.
 

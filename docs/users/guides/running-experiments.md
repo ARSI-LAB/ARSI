@@ -142,6 +142,8 @@ Cleanup preserves checkpoints, results, logs, and resources still in use by othe
 
 Set `application.config.format: ascendc` and add `"replay": "replay.py"` to the evaluator’s `task.directory/task.json`. Place the adapter beside `problem.py`. It prepares the recorded calls in order and checks writes to the caller’s output buffers. See the [bias-GELU replay adapter](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py).
 
+The validated Application format selects the delivery path even when an evaluator omits `format`. The default for `application.kernel` is `triton-ascend`, which uses a final device evaluation. A custom Application that supplies no format needs the evaluator to report one on the baseline. An unknown format or a conflicting evaluation stops the search. To switch kernel formats after a checkpoint, start a new experiment ID.
+
 Reserve two evaluation runs for delivery. After ranking candidates by device kernel time, `policy.operator-search` replays the frozen baseline and the ranked winner under the same conditions. The default selector accepts the winner if precision passes and its mean full-call time (`fullCallMeanMs`) is at most the baseline’s. Set `bindings.deliverySelector.config.minRelativeImprovement` to require a larger reduction. A slower or incorrect winner falls back to the baseline. An infrastructure error fails the experiment. Until the delivery decision, partial results point to the baseline and use its verified replay measurement when available.
 
 The output’s `delivery` object records the ranked candidate, both replay measurements and the decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate’s replay.

@@ -1,0 +1,9 @@
+steps:
+  - id: fail_format
+    type: control
+    control: fail
+    reason: ${{ if(state.kernelFormat == null,
+      'Operator kernel format is missing from the Application and baseline evaluation.',
+      if(state.kernelFormat == 'ascendc',
+      'Evaluator format conflicts with the expected ascendc kernel format.',
+      'Evaluator format conflicts with the expected triton-ascend kernel format.')) }}

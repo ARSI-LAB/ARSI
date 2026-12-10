@@ -15,6 +15,7 @@ import {
   type OperationDefinition,
   type RuntimeContext,
 } from '../../src/contracts/index.js';
+import { operatorbenchDefinition } from '../../src/plugins/evaluator-operatorbench/index.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { object, string } from '../../src/shared/json.js';
 import {
@@ -1081,6 +1082,121 @@ for (const [marker, milliseconds, accepted] of [
     assert.equal(object(attempt.metrics).latencyMeanMs, undefined);
   });
 }
+
+function omitEvaluatorFormat(t: TestContext): void {
+  const create = operatorbenchDefinition.create;
+  t.mock.method(
+    operatorbenchDefinition,
+    'create',
+    async (...args: Parameters<typeof create>) => {
+      const operation = await create(...args);
+      return {
+        ...operation,
+        async execute(...call: Parameters<typeof operation.execute>) {
+          const output = await operation.execute(...call);
+          if (output.action === 'evaluate') delete output.format;
+          return output;
+        },
+      };
+    },
+  );
+}
+
+for (const format of ['ascendc', 'triton-ascend'] as const) {
+  test(`operator search uses the ${format} Application when the evaluator omits format`, async (t) => {
+    omitEvaluatorFormat(t);
+    const f = await setup(t, {
+      markers: ['fixture:latency=8'],
+      maxAttempts: 1,
+    });
+    const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+    if (format === 'ascendc')
+      object(object(recipe.application).config).format = format;
+    await writeFile(f.recipePath, stringify(recipe));
+    const experiment = await f.manager.run(f.recipePath, {
+      id: 'evaluator-without-format',
+    });
+    const binding = object(object(experiment.recipe).application);
+    assert.equal(object(binding.config).format, format);
+    const output = object(experiment.output);
+    const replays = (await f.manager.facts.list('calls')).filter(
+      (call) =>
+        call.bindingId === 'evaluator' &&
+        object(call.input).action === 'full-call',
+    );
+    if (format === 'ascendc') {
+      const delivery = object(output.delivery);
+      assert.notEqual(
+        delivery.rankedCandidateRef,
+        object(experiment.application).initialCandidateRef,
+      );
+      assert.deepEqual(
+        replays.map((call) => object(call.input).candidateRef).sort(),
+        [
+          object(experiment.application).initialCandidateRef,
+          delivery.rankedCandidateRef,
+        ].sort(),
+      );
+    } else {
+      assert.deepEqual(replays, []);
+      assert.equal(output.delivery, null);
+      assert.equal(output.finalValidity, 'valid');
+    }
+  });
+}
+
+test('resuming a Triton search as Ascend C rejects reuse when the evaluator omits format', async (t) => {
+  omitEvaluatorFormat(t);
+  const f = await setup(t, { noIssues: true });
+  const id = 'format-changed-on-retry';
+  const write = f.manager.facts.write.bind(f.manager.facts);
+  let interrupt = true;
+  t.mock.method(
+    f.manager.facts,
+    'write',
+    async (...args: Parameters<typeof write>) => {
+      if (
+        interrupt &&
+        args[0] === 'experiments' &&
+        args[2].status === 'succeeded'
+      ) {
+        interrupt = false;
+        throw new Error('Delivery publication interrupted');
+      }
+      return write(...args);
+    },
+  );
+  await assert.rejects(
+    f.manager.run(f.recipePath, { id }),
+    /Delivery publication interrupted/,
+  );
+  const lock = await f.manager.facts.read('definitions', id);
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  const application = object(object(recipe.application).config);
+  application.format = 'ascendc';
+  await writeFile(f.recipePath, stringify(recipe));
+  await assert.rejects(
+    f.manager.run(f.recipePath, { id, resume: true }),
+    /format/i,
+  );
+  assert.equal(
+    (await f.manager.facts.read('definitions', id)).digest,
+    lock.digest,
+  );
+
+  const interrupted = await f.manager.get(id);
+  const baseline = await f.manager.facts.read(
+    'candidates',
+    string(object(interrupted.application).initialCandidateRef),
+  );
+  application.format = 'triton-ascend';
+  application.baseline = { artifactRef: baseline.artifactRef };
+  await writeFile(f.recipePath, stringify(recipe));
+  const resumed = await f.manager.run(f.recipePath, { id, resume: true });
+  assert.equal(resumed.status, 'succeeded');
+  assert.equal(object(resumed.output).delivery, null);
+  assert.equal((await f.manager.facts.list('measurements')).length, 2);
+});
 
 test('an unavailable Ascend C delivery replay preserves the independently measured frozen baseline', async (t) => {
   const f = await setup(t, {

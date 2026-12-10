@@ -140,36 +140,11 @@ Cleanup preserves checkpoints, results, logs, and resources still in use by othe
 
 ## Ascend C operator delivery
 
-`policy.operator-search` ranks candidates using the existing all-device kernel assessments. When the evaluated source has format `ascendc`, reserve two additional evaluation runs for delivery. The Policy independently replays the frozen initial candidate and the ranked winner using the same task, case, seed, adapter, hardware and timing protocol.
+Set `application.config.format: ascendc` and add `"replay": "replay.py"` to the evaluator’s `task.directory/task.json`. Place the adapter beside `problem.py`. It prepares the recorded calls in order and checks writes to the caller’s output buffers. See the [bias-GELU replay adapter](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py).
 
-Add `"replay": "replay.py"` to the evaluator's `task.directory/task.json`. Place `replay.py` beside `problem.py`. Both files belong to the task and contribute to its identity. The following example assumes `problem.load_record` returns the recorded input and initial output on the NPU and the candidate exposes the raw in-place ABI `launch(x, out, scale=2)`. Adapt the entrypoint, arguments, output checks and invocation list to the task. A kernel that returns a separate correct-looking tensor without writing into `out` fails the check.
+Reserve two evaluation runs for delivery. After ranking candidates by device kernel time, `policy.operator-search` replays the frozen baseline and the ranked winner under the same conditions. The default selector accepts the winner if precision passes and its mean full-call time (`fullCallMeanMs`) is at most the baseline’s. Set `bindings.deliverySelector.config.minRelativeImprovement` to require a larger reduction. A slower or incorrect winner falls back to the baseline. An infrastructure error fails the experiment. Until the delivery decision, partial results point to the baseline and use its verified replay measurement when available.
 
-```python
-import torch
-from replay_contract import bind_candidate_call
-
-
-def prepare_calls(candidate, problem, *, case_id, seed, rtol, atol):
-    x, initial = problem.load_record(case_id, seed)
-    out = initial.clone()
-    expected = initial + 2 * x
-
-    def reset():
-        out.copy_(initial)
-
-    invoke = bind_candidate_call(candidate, "launch", [x, out], {"scale": 2}, invocation_id="call-0")
-
-    def verify(result):
-        torch.testing.assert_close(out, expected, rtol=rtol, atol=atol)
-
-    return [("call-0", reset, invoke, verify)]
-```
-
-Prepare all inputs, expected values and output buffers before timing. Return each recorded invocation in original order with its own ID and closures. The SDK first checks precision independently. Every timed round uses a single pair of NPU events around all resets and invocations. Only the active rounds contribute to the arithmetic mean.
-
-By default, a precision-passing winner qualifies when its complete-call mean is at most the initial baseline's mean. Its metric selector sets `tieBreak: prefer-candidate` for feasible equal results at zero required improvement. Other selectors retain the incumbent on a tie by default. To require more than a 5% reduction, set `bindings.deliverySelector.config.minRelativeImprovement: 0.05`. A slower or incorrect winner returns the initial candidate and its measured replay. An infrastructure error leaves the experiment failed with its reason and available evidence. Until a decision exists, the partial output points to the frozen initial candidate and its independently verified replay measurement as soon as it is available. Before that it points to the initial search measurement.
-
-The output's `delivery` object records the ranked candidate and search measurement, the baseline and candidate replay measurements, and the acceptance decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate's replay, including a valid but slower replay that fell back to baseline. Open the replay measurement's details or native SDK artifact for the case, ordered invocation IDs, tolerances, environment, warmup, active samples and mean. The `fullCallMeanMs` metric exposes the same mean. Triton searches keep their independent final assessment and stability result.
+The output’s `delivery` object records the ranked candidate, both replay measurements and the decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate’s replay.
 
 ## Dashboard
 

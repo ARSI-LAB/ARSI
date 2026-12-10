@@ -45,7 +45,7 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
            - ./skills/code-editing
    ```
 
-`proposer.operator` 的 `skills` 列表向静态诊断、性能诊断、生成和修复阶段提供本地技能。每个选定目录都要包含 `SKILL.md`。Agent 工作目录下的 `.agents/skills/<技能名>/` 包含该技能的脚本和参考资料。算子 Summarizer 使用自己的提示词。使用 CANNBot 时，需安装查询依赖，并用 `CANNBOT_KNOWLEDGE_ROOT` 指向 Agent 进程可读的独立知识仓。
+`proposer.operator` 的静态诊断、性能诊断、生成和修复阶段共用这份 `skills` 列表。
 
 ### 配置子 Agent
 

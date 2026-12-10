@@ -29,7 +29,7 @@ The six built-in Agent Policies each supply a Reflection configuration; Paramete
 | `policy.operator-search` | Enabled. At `before_metrics_proposal` in each entered metrics round from round 2 onward, Reflection uses cumulative training evidence. It can revise `proposer.promptsDirectory`, `summarizer.promptFile`, the Proposer’s `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
 | `policy.parameter-grid`, `policy.parameter-optuna` | Disabled by default (`defaults.reflection: false`). |
 
-When Reflection changes the operator proposer prompts between static attempts, the next attempt runs diagnosis again. A later static attempt also retries an incomplete diagnosis, including a draft saved by an earlier version. Earlier summaries stay linked to the diagnosis and measurements that produced them.
+Operator Search repeats static diagnosis on the next attempt if Reflection changed the Proposer prompts or the previous diagnosis was incomplete.
 
 ## Configuration file reference
 
@@ -74,7 +74,7 @@ Per-binding selector syntax:
 
 **Shared and nested resources.** When two selected fields refer to the same file, Reflection edits one copy. A selected directory also covers selected files inside it. If the project is reached through a symbolic link, use the same path to the project for all fields that share a resource. For example, a proposer can use `prompts/` while a summarizer uses `prompts/summarize.md`. Editing that file reloads both bindings. Editing another file in the directory reloads only the proposer. Each accepted update produces one joint revision for the experiment, covering all affected bindings.
 
-**Numeric fields.** This example allows Reflection to adjust the operator Proposer's history length and its retrieval threshold. The configured starting value must lie within the declared range, and the range must fit the plugin Schema.
+**Numeric fields.** Choose bounds within the plugin schema that include the configured starting value.
 
 ```yaml
 targets:
@@ -85,7 +85,7 @@ targets:
       /embedding/similarityThreshold: { minimum: 0.4, maximum: 0.9 }
 ```
 
-The Agent edits the existing JSON pointer values in `candidate/parameters/proposer.json`. For example, setting `/historyWindow` to `2` and `/embedding/similarityThreshold` to `0.8` gives the next Proposer call at most two recent round summaries and filters out matches scoring below 0.8. The Runtime checks the complete set of keys, value types and bounds before activating the revision together with its prompt edits. File-only application is unavailable for revisions whose parameter values differ from their initial snapshot.
+The Agent edits the authorized values in `candidate/parameters/proposer.json`. The Runtime validates the keys, types and bounds, then activates parameter and prompt edits together. Revisions that change parameter values cannot be applied in file-only mode.
 
 ### `trigger` fields
 

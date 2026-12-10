@@ -63,7 +63,7 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 
 `summarizer.operator` records distinct insights submitted through `register_insight` and reads the summary from the final reply.
 
-Each metrics-round summary also records an `experience`. Its `condition` identifies the starting candidate, incumbent measurement, comparison key and diagnostic measurement. Its `action` records the model’s account of the edits and the candidate references. Its `result` records correctness, measured latencies, relative improvement, and which candidate the selector retained. The `evidence` section links to the attempt’s measurements and decision. A proposal that produced no measurement has unknown correctness and candidate latency. The summary’s `actionReportRef` points to the original proposal and repair outputs, including each rationale and candidate reference. Before delivering the history to the next Proposer, the reader checks the reported changes against these outputs and the measured results against the assessment conditions, measurements and selector decision. For earlier summaries without an action report, the stored action description supplies the model’s account. Summaries without `experience` remain readable.
+Each metrics-round summary records the starting conditions, proposed edits and measured outcome in `experience`. Before the next proposal, RSI checks reported edits against the proposal and repair reports in `actionReportRef`, and checks outcomes against the measurements and selector decision. Without a measurement, correctness and latency are unknown.
 
 ## Application
 
@@ -73,7 +73,7 @@ For `application.kernel`, set `application.config.format` to `triton-ascend` (de
 
 A recorded kernel task accepts `float16`, `bfloat16`, `float32`, `int32`, and `int64` inputs. Declare each input’s recorded dtype. The output contract accepts `float16`, `bfloat16`, and `float32`.
 
-`policy.operator-search` selects the static diagnosis, generation, repair, metrics diagnosis, metrics generation and summary prompts for the configured format. Triton-Ascend uses `prompts-triton/` and Ascend C uses `prompts-ascendc/`. The packaged defaults come from ngo-agent revision `a50b211`. Ascend C uses its RSI harness templates. Triton-Ascend uses its native optimizer’s static diagnosis, optimization, repair, NPU profiling and reflection guidance. Both sets read RSI’s source snapshots. The Agent submits diagnoses through `submit_diagnosis`, edits candidate files in place, and delivers a text summary with optional `register_insight` calls. To supply your own prompts, set `bindings.proposer.config.promptsDirectory` or `bindings.summarizer.config.promptFile` in the Recipe. Each field independently overrides its default. The Runtime locks the selected files for the experiment. See the [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.md) and [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.md) examples.
+`policy.operator-search` loads prompts from `prompts-triton/` or `prompts-ascendc/` according to the kernel format. To override the Proposer or Summarizer prompts, set `bindings.proposer.config.promptsDirectory` or `bindings.summarizer.config.promptFile` in the Recipe.
 
 ### Change scope (Target)
 
@@ -110,7 +110,7 @@ At a configured serial boundary, the Runtime invokes the Memory plugin, validate
 
 ### Reflection
 
-At a configured boundary, the Runtime invokes the Reflection plugin, validates changes against the authorized resources and activates revisions for later calls. Agent Policies select a named Proposer's local `prompt`, `skills` and `subagents` resources with `proposer: '*'`. Harness² names its Invariant and Domain Proposers separately. Starting with metrics round 2, Operator Search runs Reflection before each new proposal. Reflection can review the completed rounds together and revise the Proposer’s `promptsDirectory`, `historyWindow` and `embedding.similarityThreshold`, and the Summarizer’s `promptFile`. The current round uses any accepted revision. Set `reflection: false` in the Recipe to disable Reflection. See the [Reflection guide](reflection.md).
+At a configured boundary, the Runtime invokes the Reflection plugin, validates changes against the authorized resources and activates revisions for later calls. Agent Policies select a named Proposer's local `prompt`, `skills` and `subagents` resources with `proposer: '*'`. Harness² names its Invariant and Domain Proposers separately. From metrics round 2, Operator Search applies accepted Reflection revisions before generating the next proposal. Set `reflection: false` in the Recipe to disable Reflection. See the [Reflection guide](reflection.md).
 
 ### Inference configuration candidates
 

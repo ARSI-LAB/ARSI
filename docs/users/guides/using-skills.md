@@ -45,7 +45,7 @@ These skills are provided with the Baseline Agent Bundle and read by its Agent p
            - ./skills/code-editing
    ```
 
-For `proposer.operator`, the same `skills` list provides local skills to static and performance diagnosis, generation and repair. Select directories that each contain a `SKILL.md`. The Agent project contains each selected directory, including its scripts and references, under `.agents/skills/<skill-name>/`. The operator Summarizer uses its own prompt. For CANNBot, install the query dependencies and make the separate knowledge repository readable to the Agent process through `CANNBOT_KNOWLEDGE_ROOT`.
+`proposer.operator` uses the same `skills` list for static and performance diagnosis, generation and repair.
 
 ### Configure specialist agents
 

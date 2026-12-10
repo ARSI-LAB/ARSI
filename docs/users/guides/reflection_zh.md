@@ -29,7 +29,7 @@ Policy 通过 `defaults.reflection` 设置默认行为，Recipe 通过 `reflecti
 | `policy.operator-search` | 默认启用。自指标优化第 2 轮起，每个实际进入的轮次在 `before_metrics_proposal` 读取累计训练证据。可修订 `proposer.promptsDirectory`、`summarizer.promptFile`，以及 Proposer 的 `historyWindow`（非负整数）和 `embedding.similarityThreshold`（0 至 1）。 |
 | `policy.parameter-grid`、`policy.parameter-optuna` | 默认关闭（`defaults.reflection: false`）。 |
 
-当 Reflection 在两次静态尝试之间修改算子 proposer 提示词时，下一次尝试会重新诊断。如果此前的诊断尚未完成，下一次静态尝试也会重新诊断，包括旧版本保存的未完成诊断。此前的摘要仍关联各自原有的诊断与测量记录。
+如果 Reflection 修改了 Proposer 提示词，或上一次诊断尚未完成，算子搜索会在下一次静态尝试时重新诊断。
 
 ## 配置文件字段说明
 
@@ -74,7 +74,7 @@ budget: { timeoutSeconds: 3600 }
 
 **共享与嵌套资源。** 两个选中的字段引用同一文件时，Reflection 只编辑一份副本。选中的目录也覆盖其内部被选中的文件。如果通过符号链接访问项目，共享资源的字段应使用同一条项目路径。例如，提案器使用 `prompts/`，总结器使用 `prompts/summarize.md`。修改该文件会重新加载两个绑定，修改目录中的其他文件只会重新加载提案器。每次通过校验的更新只为实验生成一个联合修订版本，涵盖全部受影响的绑定。
 
-**数值字段。** 下例允许 Reflection 调整算子 Proposer 使用的历史轮数和检索相似度门槛。配置初值须在声明的闭区间内，区间也须符合插件 Schema。
+**数值字段。** 设置的范围须符合插件 Schema，并包含配置初值。
 
 ```yaml
 targets:
@@ -85,7 +85,7 @@ targets:
       /embedding/similarityThreshold: { minimum: 0.4, maximum: 0.9 }
 ```
 
-Agent 在 `candidate/parameters/proposer.json` 中编辑已有 JSON 指针对应的值。例如，将 `/historyWindow` 设为 `2`、`/embedding/similarityThreshold` 设为 `0.8`，下一次 Proposer 调用最多读取最近两轮的摘要，并过滤相似度低于 0.8 的匹配项。Runtime 会检查完整键集合、数值类型和范围，再将该修订与提示词改动一起激活。若修订中的参数值与初始快照不同，则无法用仅写入资源文件的方式应用该修订。
+Agent 在 `candidate/parameters/proposer.json` 中编辑获准修改的值。Runtime 校验键、类型和范围，再一并激活参数与提示词的修改。含参数值变更的修订无法按仅写入资源文件的方式应用。
 
 ### `trigger` 字段
 

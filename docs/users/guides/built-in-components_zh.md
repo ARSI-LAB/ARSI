@@ -63,7 +63,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 `summarizer.operator` 通过 `register_insight` 记录去重后的经验，并从最终回复中读取总结。
 
-每轮指标优化的摘要还会记录一条 `experience`。`condition` 标明起始候选、基准测量、比较键和诊断测量。`action` 保存模型对修改的描述以及对应的候选引用。`result` 记录正确性、实测耗时、相对改善幅度和最终保留的候选。`evidence` 列出本次尝试的测量和选择决定引用。提案没有产生测量时，正确性和候选耗时均为未知。摘要中的 `actionReportRef` 指向原始提案和修复输出，包含每次修改的理由与候选引用。历史读取器会用这些原始输出核对模型报告的改动，并用评测条件、测量与选择决定核对实测结果，再将历史交给下一轮 Proposer。没有原始动作报告的旧摘要使用摘要中保存的模型描述。缺少 `experience` 的旧摘要也可读取。
+每轮指标优化的摘要在 `experience` 中记录起始条件、提案改动和实测结果。在下一次提案前，RSI 用 `actionReportRef` 引用的提案和修复报告核对改动描述，用测量和选择决定核对结果。没有测量时，正确性和耗时均为未知。
 
 ## Application
 
@@ -73,7 +73,7 @@ Application 根据初始内容创建候选版本，检查并提交修改，并�
 
 实录算子任务的输入支持 `float16`、`bfloat16`、`float32`、`int32` 和 `int64`。每个输入按录制时的 dtype 声明，输出契约支持 `float16`、`bfloat16` 和 `float32`。
 
-`policy.operator-search` 按配置的格式选择静态诊断、候选生成、修复、指标诊断、指标引导生成和总结六个阶段的提示词。Triton-Ascend 使用 `prompts-triton/`，Ascend C 使用 `prompts-ascendc/`。内置默认值取自 ngo-agent 的 `a50b211` 版本。Ascend C 使用其 RSI harness 模板；Triton-Ascend 使用其原生优化器的静态诊断、优化、修复、NPU 性能分析和复盘指导。两套提示词都读取 RSI 的源码快照。Agent 通过 `submit_diagnosis` 提交诊断，直接编辑候选文件，在最终回复中给出总结，并可调用 `register_insight` 登记经验。若要使用自己的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`，两个字段可分别覆盖各自的默认值。Runtime 会锁定本次实验选用的文件。参见 [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) 和 [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) 示例。
+`policy.operator-search` 按算子格式从 `prompts-triton/` 或 `prompts-ascendc/` 加载提示词。要覆盖 Proposer 或 Summarizer 的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`。
 
 ### 修改范围（Target）
 
@@ -110,7 +110,7 @@ Runtime 在配置的串行边界调用 Memory 插件，校验证据生成的快�
 
 ### Reflection
 
-Runtime 在配置的边界调用 Reflection 插件，校验授权范围内的资源修改，并为后续调用激活修订。使用 `proposer.agent` 的 Policy 通过 `proposer: '*'` 授权该绑定的本地 `prompt`、`skills` 和 `subagents` 资源。Harness² 分别授权 Invariant 与 Domain Proposer。从性能优化第 2 轮起，Operator Search 每次进入新一轮时，都在提案前执行 Reflection。Reflection 可以对照已完成的各轮结果，修订 Proposer 的 `promptsDirectory`、`historyWindow` 和 `embedding.similarityThreshold`，以及 Summarizer 的 `promptFile`。修订获准后在本轮生效。Recipe 可设置 `reflection: false` 关闭 Reflection。参见 [Reflection 使用指南](reflection_zh.md)。
+Runtime 在配置的边界调用 Reflection 插件，校验授权范围内的资源修改，并为后续调用激活修订。使用 `proposer.agent` 的 Policy 通过 `proposer: '*'` 授权该绑定的本地 `prompt`、`skills` 和 `subagents` 资源。Harness² 分别授权 Invariant 与 Domain Proposer。从指标优化第 2 轮起，Operator Search 会在生成本轮提案前应用已获准的 Reflection 修订。Recipe 可设置 `reflection: false` 关闭 Reflection。参见 [Reflection 使用指南](reflection_zh.md)。
 
 ### 推理配置候选
 

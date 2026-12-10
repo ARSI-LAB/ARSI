@@ -3,13 +3,11 @@ allowBuilds:
   '@google/genai': false
   esbuild: true
   protobufjs: false
-  'arsi-evaluator@git+https://github.com/chestnut19981123/ember-evaluator.git': true
+  'arsi-evaluator@git+https://github.com/ARSI-LAB/ARSI-Evaluator.git': true
   'agent-bundle-core@git+https://github.com/ARSI-LAB/agentbundle.git': true
   'agentbundle-workspace@git+https://github.com/ARSI-LAB/agentbundle.git': true
+  arsi-evaluator@https://codeload.github.com/chestnut19981123/ember-evaluator/tar.gz/108c00620647a0c9b858df44f270257f4c6595e6(patch_hash=0201a83c70e38846c7ff979ceab437f614d99885e563a219fcb68fe319346fd5): set this to true or false
 overrides:
   agent-bundle-core: 'git+https://github.com/ARSI-LAB/agentbundle.git#0.0.2&path:/packages/core'
 nodeLinker: hoisted
 blockExoticSubdeps: false
-# The pinned Ascend C SDK declares version 0.1.0 and ships the compiled profiler.
-patchedDependencies:
-  arsi-evaluator@0.1.0: patches/arsi-evaluator-operator-profiling-paths.patch

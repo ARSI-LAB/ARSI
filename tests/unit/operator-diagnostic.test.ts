@@ -159,6 +159,10 @@ test('Ascend C independently profiles the linked assessment hotspot', async (t) 
   );
   const assessment = details.find((d) => d.operation === 'evaluate');
   const diagnostic = details.find((d) => d.operation === 'profile');
+  assert.match(
+    String(object(assessment?.hotspots).candidateTreeSha256),
+    /^[a-f0-9]{64}$/u,
+  );
   assert.deepEqual(object(assessment?.hotspots).kernels, [
     { name: 'TEST-FIXTURE', launchCount: 20, durationUs: 200000, share: 1 },
   ]);

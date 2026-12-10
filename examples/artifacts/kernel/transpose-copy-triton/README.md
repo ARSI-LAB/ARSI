@@ -9,13 +9,16 @@ rounds. `application.kernel` owns source workspaces, `proposer.operator` propose
 edits, `summarizer.operator` records each completed attempt, and the Recipe binds `evaluator.operatorbench` for evaluation.
 For both `evaluate` and `profile`, this RSI plugin calls the Evaluator SDK with
 benchmark `kernel` and solver `kernel-replay`, then records the result as an RSI Measurement.
+The delivery step replays the frozen baseline and the ranked winner with the
+`full-call` protocol; [task/replay.py](./task/replay.py) prepares the recorded
+call and verifies the returned output.
 
 The task takes an FP16 tensor of shape `[381, 51200]` and returns a contiguous,
 independently stored FP16 tensor of shape `[381, 80, 80, 8]`, preserving the input.
 It reshapes the input, swaps the two spatial axes, and materializes a contiguous
 copy of the transposed view.
 The fixed case uses seed 42 and zero numerical tolerance. The entry point is
-`kernel_function`. The frozen reference and contract are in [task](./task/task.json). Task contracts support FP16, BF16, FP32 and scalar tensors. Inputs may declare `contiguous: false`; omission keeps the contiguous-input default.
+`kernel_function`. The frozen reference and contract are in [task](./task/task.json); `task.json` also declares `replay.py`, which prepares the recorded call for full-call delivery. Task contracts support FP16, BF16, FP32 and scalar tensors. Inputs may declare `contiguous: false`; omission keeps the contiguous-input default.
 
 ## Configuration and execution
 
@@ -97,9 +100,10 @@ and current implementations. Completed steps reuse recorded results. Runtime dat
 belongs in `.rsi/`.
 
 The Recipe requires correct candidates and more than 2% lower mean latency for
-selection. `finalValidity` records the independent final assessment, and
-`finalTimingStable` checks whether selected and reassessed latency differ by at
-most 5% of their mean. Treat these as observations under the recorded protocol.
+selection. `finalValidity` records the delivery decision, and
+`finalTimingStable` checks whether the baseline and candidate full-call means
+differ by at most 5% of their mean. Treat these as observations under the
+recorded protocol.
 Repeated real-device measurements are required to establish reliable speedups.
 Manager enforces the Recipe's operation, evaluation, and time budgets.
 Budget exhaustion stops execution through the standard failure/recovery path.
@@ -129,7 +133,7 @@ default; any candidate resets that separate count. Both modes require a complete
 summary and recorded history before promoting a candidate. If summary delivery
 remains incomplete, the experiment stops with the delivery error and keeps the
 previous incumbent, completed measurements, and call receipts. Both modes
-independently reassess the selected source after a completed search.
+replay the selected source with the `full-call` protocol after a completed search.
 
 Generation submits a plausible testable candidate without first proving a speedup;
 formal evaluation and selection decide its outcome. History guidance items contain

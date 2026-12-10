@@ -77,12 +77,11 @@ partial_output:
       finalValidity:
         enum: [valid, invalid, null]
   value:
-    bestCandidateRef: ${{ if(state.kernelFormat == 'ascendc',
-      if(steps.check_final.output == null, input.candidateRef, steps.check_final.output.selectedCandidateRef), state.bestCandidateRef) }}
-    bestMeasurementRef: ${{ if(state.kernelFormat == 'ascendc',
-      if(steps.check_final.output != null, steps.check_final.output.measurementRef,
+    bestCandidateRef: ${{ if(steps.check_final.output == null, input.candidateRef, steps.check_final.output.selectedCandidateRef) }}
+    bestMeasurementRef:
+      ${{ if(steps.check_final.output != null, steps.check_final.output.measurementRef,
       if(steps.full_call_baseline.output != null && steps.full_call_baseline.output.precisionPassed,
-      steps.full_call_baseline.output.measurementRef, state.baselineMeasurement)), state.bestMeasurementRef) }}
+      steps.full_call_baseline.output.measurementRef, state.baselineMeasurement)) }}
     finalMeasurementRef: ${{ if(steps.evaluate_final.output == null, null, steps.evaluate_final.output.measurementRef) }}
     finalDecisionRef: ${{ if(steps.check_final.output == null, null, steps.check_final.output.decisionRef) }}
     finalValidity: ${{ if(steps.check_final.output == null, null, if(steps.check_final.output.candidateFeasible, 'valid', 'invalid')) }}
@@ -712,22 +711,16 @@ steps:
           steps: []
         type: if
   - id: full_call_baseline
-    type: if
-    if: ${{ state.kernelFormat == 'ascendc' }}
-    then:
-      steps:
-        - id: replay_initial
-          type: invoke
-          use: evaluator
-          with:
-            action: full-call
-            candidateRef: ${{ input.candidateRef }}
-            caseIds: ${{ config.caseIds }}
-      output: ${{ steps.replay_initial.output }}
+    type: invoke
+    use: evaluator
+    with:
+      action: full-call
+      candidateRef: ${{ input.candidateRef }}
+      caseIds: ${{ config.caseIds }}
   - id: evaluate_final
     use: evaluator
     with:
-      action: ${{ if(state.kernelFormat == 'ascendc', 'full-call', 'evaluate') }}
+      action: full-call
       candidateRef: ${{ state.bestCandidateRef }}
       caseIds: ${{ config.caseIds }}
     type: invoke
@@ -738,7 +731,7 @@ steps:
       $ref: ./format-failure.yaml
   - id: check_final
     type: if
-    if: ${{ state.kernelFormat == 'ascendc' }}
+    if: ${{ true }}
     then:
       steps:
         - id: decide_delivery
@@ -752,6 +745,8 @@ steps:
         measurementRef: ${{ steps.decide_delivery.output.measurementRef }}
         decisionRef: ${{ steps.decide_delivery.output.decisionRef }}
         candidateFeasible: ${{ steps.decide_delivery.output.candidateFeasible }}
+        candidateValue: ${{ steps.decide_delivery.output.candidateValue }}
+        incumbentValue: ${{ steps.decide_delivery.output.incumbentValue }}
         delivery:
           rankedCandidateRef: ${{ state.bestCandidateRef }}
           rankedMeasurementRef: ${{ state.bestMeasurementRef }}
@@ -759,24 +754,14 @@ steps:
           baselineMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
           candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
           accepted: ${{ steps.decide_delivery.output.accepted }}
-    else:
-      steps:
-        - id: check_retest
-          type: invoke
-          use: selector
-          with:
-            incumbentMeasurementRef: ${{ state.bestMeasurementRef }}
-            candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
-      output: ${{ steps.check_retest.output }}
 output:
-  bestCandidateRef: ${{ if(state.kernelFormat == 'ascendc', steps.check_final.output.selectedCandidateRef, state.bestCandidateRef) }}
-  bestMeasurementRef: ${{ if(state.kernelFormat == 'ascendc', steps.check_final.output.measurementRef, state.bestMeasurementRef) }}
-  delivery: ${{ if(state.kernelFormat == 'ascendc', steps.check_final.output.delivery, null) }}
+  bestCandidateRef: ${{ steps.check_final.output.selectedCandidateRef }}
+  bestMeasurementRef: ${{ steps.check_final.output.measurementRef }}
+  delivery: ${{ steps.check_final.output.delivery }}
   finalMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
   finalDecisionRef: ${{ steps.check_final.output.decisionRef }}
   finalValidity: ${{ if(steps.check_final.output.candidateFeasible, 'valid', 'invalid') }}
-  finalTimingStable:
-    ${{ if(state.kernelFormat != 'ascendc' && steps.check_final.output.candidateFeasible,
+  finalTimingStable: ${{ if(steps.check_final.output.candidateFeasible,
     if(steps.check_final.output.candidateValue >= steps.check_final.output.incumbentValue,
     steps.check_final.output.candidateValue - steps.check_final.output.incumbentValue,
     steps.check_final.output.incumbentValue - steps.check_final.output.candidateValue) /

@@ -8,12 +8,14 @@
 `summarizer.operator` 记录每次尝试的结果，
 Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理 `evaluate` 和 `profile`
 时，都通过 Evaluator SDK 调用 `kernel` benchmark 和 `kernel-replay` solver，并将结果记录为 RSI Measurement。
+交付阶段用 `full-call` 协议回放冻结基线和排名第一的候选；
+[task/replay.py](./task/replay.py) 准备录制调用并校验返回结果。
 
 任务接收形状为 `[381, 51200]` 的 FP16 张量，返回形状为 `[381, 80, 80, 8]`、
 内存连续且独立存储的 FP16 张量，并保持输入不变。计算过程先调整形状，再交换两个
 空间轴，最后将转置视图复制为连续内存。
 固定用例使用种子 42，数值容差为零。入口为 `kernel_function`，
-冻结参考与契约见 [task](./task/task.json)。任务契约支持 FP16、BF16、FP32 和标量，输入可显式声明 `contiguous: false`；省略时保持连续输入。
+冻结参考与契约见 [task](./task/task.json)；`task.json` 同时声明 `replay.py`，用于准备 full-call 交付所需的录制调用。任务契约支持 FP16、BF16、FP32 和标量，输入可显式声明 `contiguous: false`；省略时保持连续输入。
 
 ## 配置与运行
 
@@ -83,8 +85,8 @@ pnpm arsi show transpose-copy-search-001
 已完成步骤会复用已记录结果。
 运行数据存放于 `.rsi/`。
 
-Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录独立最终评测，
-`finalTimingStable` 检查选中结果与复测结果的延迟差是否不超过二者均值的 5%。
+Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录交付决定，
+`finalTimingStable` 检查基线与候选的 full-call 均值差是否不超过二者均值的 5%。
 这些结论只适用于所记录的协议；可靠加速需要在真实设备上重复测量。
 Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 预算耗尽后，通过标准失败与恢复路径停止执行。
@@ -108,7 +110,7 @@ Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`，跳过检索和生成后停止搜索。
 默认连续 3 轮指标提案为空时也停止；产生候选即重置这项独立计数。
 两种模式都在完成总结并记录历史后晋升候选。补交后总结仍不完整时，实验报告交付错误并停止，
-保留之前的最佳候选、已完成的测量和调用记录。搜索正常结束后，两种模式都独立复测选中的源码。
+保留之前的最佳候选、已完成的测量和调用记录。搜索正常结束后，两种模式都用 full-call 协议回放选中的源码。
 
 生成阶段提交合理、可测的候选，不要求提前证明提速，由正式评估和选择决定结果。
 历史经验逐项包含 `text`、`basis`（`evaluation`、`agent-report`、`hypothesis`），

@@ -426,7 +426,7 @@ test('static SDK search summarizes a failed repair chain and delivers it to a fr
   );
   assert.equal(output.stopReason, 'accepted');
   assert.equal(output.finalValidity, 'valid');
-  assert.equal(output.finalTimingStable, true);
+  assert.equal(output.finalTimingStable, false);
   assert.equal(output.historyRef, attempts[1]!.historyRef);
   assert.deepEqual(
     f.requests.map((r) => object(r.input).stage),
@@ -465,7 +465,7 @@ test('static SDK search summarizes a failed repair chain and delivers it to a fr
     winningParent.parentRef,
     object(experiment.application).initialCandidateRef,
   );
-  assert.equal(object(experiment.usage).evaluationRuns, 6);
+  assert.equal(object(experiment.usage).evaluationRuns, 7);
   const calls = await f.manager.facts.list('calls');
   const resumed = await f.manager.run(f.recipePath, {
     id: 'static-search',
@@ -487,7 +487,7 @@ test('empty diagnosis performs only baseline and final SDK measurements without 
   assert.equal(output.stopReason, 'no-static-issues');
   assert.deepEqual(output.attempts, []);
   assert.equal(output.historyRef, null);
-  assert.equal(object(result.usage).evaluationRuns, 2);
+  assert.equal(object(result.usage).evaluationRuns, 3);
   assert.equal(f.requests.length, 1);
 });
 
@@ -500,7 +500,7 @@ test('three unchanged attempts each receive a real summary while SDK only evalua
     (output.attempts as JsonObject[]).map((a) => a.outcome),
     ['no-change', 'no-change', 'no-change'],
   );
-  assert.equal(object(result.usage).evaluationRuns, 2);
+  assert.equal(object(result.usage).evaluationRuns, 3);
   assert.equal(f.requests.length, 7);
 });
 
@@ -571,12 +571,13 @@ test('repeated insight registrations are acknowledged and recorded once across a
   );
 });
 
-test('three attempts with three repairs stay within fourteen SDK runs and restart from entry source', async (t) => {
+test('three attempts with three repairs stay within fifteen SDK runs and restart from entry source', async (t) => {
   const f = await setup(t, {
     markers: Array.from(
       { length: 12 },
       (_, i) => `fixture:incorrect # variant-${i}`,
     ),
+    budget: { evaluationRuns: 15 },
   });
   const result = await f.manager.run(f.recipePath, { id: 'repair-ceiling' });
   const output = object(result.output);
@@ -584,7 +585,7 @@ test('three attempts with three repairs stay within fourteen SDK runs and restar
     (output.attempts as JsonObject[]).map((a) => [a.outcome, a.repairCount]),
     Array.from({ length: 3 }, () => ['verification-failed', 3]),
   );
-  assert.equal(object(result.usage).evaluationRuns, 14);
+  assert.equal(object(result.usage).evaluationRuns, 15);
   assert.equal(f.requests.length, 16);
   const fresh = f.requests.filter((r) => object(r.input).stage === 'generate');
   assert.equal(fresh.length, 3);
@@ -603,7 +604,7 @@ test('configured static attempts and repairs exceed former ceilings and resume r
       { length: 20 },
       (_, i) => `fixture:incorrect # extended-${i}`,
     ),
-    budget: { evaluationRuns: 22 },
+    budget: { evaluationRuns: 23 },
   });
   const result = await f.manager.run(f.recipePath, { id: 'extended-static' });
   const output = object(result.output);
@@ -616,7 +617,7 @@ test('configured static attempts and repairs exceed former ceilings and resume r
       (attempt) => (attempt.candidateRefs as string[]).length === 5,
     ),
   );
-  assert.equal(object(result.usage).evaluationRuns, 22);
+  assert.equal(object(result.usage).evaluationRuns, 23);
   const lastGeneration = f.requests
     .filter((request) => object(request.input).stage === 'generate')
     .at(-1)!;
@@ -847,11 +848,11 @@ const latency = count === 2 ? 10 : Number(`,
       .parentRef,
     object(experiment.application).initialCandidateRef,
   );
-  assert.equal(await readFile(counter, 'utf8'), '3');
+  assert.equal(await readFile(counter, 'utf8'), '4');
   const callsBefore = await f.manager.facts.list('calls');
   await f.manager.run(f.recipePath, { id: 'unstable-final', resume: true });
   assert.deepEqual(await f.manager.facts.list('calls'), callsBefore);
-  assert.equal(await readFile(counter, 'utf8'), '3');
+  assert.equal(await readFile(counter, 'utf8'), '4');
 });
 
 test('SDK infrastructure failure stops static search without being treated as a repairable candidate', async (t) => {
@@ -967,9 +968,10 @@ test('budget failure delivers a materializable incumbent before its final assess
     string(partial.bestMeasurementRef),
   );
   assert.equal(
-    candidate.parentRef,
+    partial.bestCandidateRef,
     object(record.application).initialCandidateRef,
   );
+  assert.equal(candidate.parentRef, null);
   assert.equal(measurement.candidateRef, candidate.ref);
   const exported = join(f.root, 'export');
   await f.manager.artifacts.materialize(
@@ -978,7 +980,7 @@ test('budget failure delivers a materializable incumbent before its final assess
   );
   assert.equal(
     await readFile(join(exported, 'input.py'), 'utf8'),
-    operatorFixtureSource('fixture:latency=8'),
+    operatorFixtureSource('fixture:latency=10'),
   );
 
   // A killed worker leaves the running experiment fact and the committed journal.
@@ -1123,24 +1125,19 @@ for (const format of ['ascendc', 'triton-ascend'] as const) {
         call.bindingId === 'evaluator' &&
         object(call.input).action === 'full-call',
     );
-    if (format === 'ascendc') {
-      const delivery = object(output.delivery);
-      assert.notEqual(
-        delivery.rankedCandidateRef,
+    const delivery = object(output.delivery);
+    assert.notEqual(
+      delivery.rankedCandidateRef,
+      object(experiment.application).initialCandidateRef,
+    );
+    assert.deepEqual(
+      replays.map((call) => object(call.input).candidateRef).sort(),
+      [
         object(experiment.application).initialCandidateRef,
-      );
-      assert.deepEqual(
-        replays.map((call) => object(call.input).candidateRef).sort(),
-        [
-          object(experiment.application).initialCandidateRef,
-          delivery.rankedCandidateRef,
-        ].sort(),
-      );
-    } else {
-      assert.deepEqual(replays, []);
-      assert.equal(output.delivery, null);
-      assert.equal(output.finalValidity, 'valid');
-    }
+        delivery.rankedCandidateRef,
+      ].sort(),
+    );
+    assert.equal(output.finalValidity, 'valid');
   });
 }
 
@@ -1193,8 +1190,8 @@ test('resuming a Triton search as Ascend C rejects reuse when the evaluator omit
   await writeFile(f.recipePath, stringify(recipe));
   const resumed = await f.manager.run(f.recipePath, { id, resume: true });
   assert.equal(resumed.status, 'succeeded');
-  assert.equal(object(resumed.output).delivery, null);
-  assert.equal((await f.manager.facts.list('measurements')).length, 2);
+  assert.notEqual(object(resumed.output).delivery, null);
+  assert.equal((await f.manager.facts.list('measurements')).length, 3);
 });
 
 test('an unavailable Ascend C delivery replay preserves the independently measured frozen baseline', async (t) => {

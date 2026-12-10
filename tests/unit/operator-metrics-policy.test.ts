@@ -65,8 +65,17 @@ async function run(
       if (input.action === 'full-call') {
         if (candidate !== 'baseline' && options.replayValue === 'unavailable')
           throw new Error('Full-call infrastructure failure');
+        const measured = [...measurements.values()]
+          .filter((measurement) => measurement.candidate === candidate)
+          .at(-1)?.value;
         const value =
-          candidate === 'baseline' ? 10 : Number(options.replayValue);
+          candidate === 'baseline'
+            ? 10
+            : options.invalidFinal && path === 'steps/evaluate_final'
+              ? 0
+              : options.replayValue === undefined
+                ? (measured ?? 10)
+                : Number(options.replayValue);
         const ref = `full-call-${candidate}`;
         measurements.set(ref, { candidate, value });
         return {
@@ -261,7 +270,8 @@ test('no new metric hypothesis records its summary, stops search and still asses
   assert.equal(output.stopReason, 'no-new-hypothesis');
   assert.equal((output.metricsRounds as JsonValue[]).length, 1);
   assert.equal(calls.filter((c) => c.binding === 'summarizer').length, 1);
-  assert.equal(calls.filter((c) => c.input.action === 'evaluate').length, 2);
+  assert.equal(calls.filter((c) => c.input.action === 'evaluate').length, 1);
+  assert.equal(calls.filter((c) => c.input.action === 'full-call').length, 2);
   assert.equal(output.finalValidity, 'valid');
 });
 
@@ -271,7 +281,8 @@ test('three consecutive empty metric proposals stop without inventing candidate 
   assert.equal(output.consecutiveNoChangeCount, 3);
   assert.equal(output.noImprovementCount, 0);
   assert.equal((output.metricsRounds as JsonValue[]).length, 3);
-  assert.equal(calls.filter((c) => c.input.action === 'evaluate').length, 2);
+  assert.equal(calls.filter((c) => c.input.action === 'evaluate').length, 1);
+  assert.equal(calls.filter((c) => c.input.action === 'full-call').length, 2);
 });
 
 test('a measured candidate resets consecutive empty proposals even when it is not promoted', async () => {
@@ -424,7 +435,8 @@ test('unavailable entry diagnostics finish without generating metric candidates'
       .length,
     0,
   );
-  assert.equal(calls.filter((c) => c.input.action === 'evaluate').length, 2);
+  assert.equal(calls.filter((c) => c.input.action === 'evaluate').length, 1);
+  assert.equal(calls.filter((c) => c.input.action === 'full-call').length, 2);
 });
 
 test('near misses get bounded diagnostics while the next round keeps its incumbent', async () => {
@@ -473,8 +485,8 @@ test('operator checkpoint keeps the selected fifth round after a slower sixth an
   });
   assert.equal(partialAfter('steps/evaluate_baseline'), undefined);
   const selected = {
-    bestCandidateRef: 'c5',
-    bestMeasurementRef: 'm6',
+    bestCandidateRef: 'baseline',
+    bestMeasurementRef: 'm1',
     finalMeasurementRef: null,
     finalDecisionRef: null,
     finalValidity: null,
@@ -483,11 +495,17 @@ test('operator checkpoint keeps the selected fifth round after a slower sixth an
     partialAfter('steps/metrics_loop/iteration-6/begin_round'),
     selected,
   );
-  const measured = { ...selected, finalMeasurementRef: 'm9' };
+  const measured = {
+    bestCandidateRef: 'baseline',
+    bestMeasurementRef: 'full-call-baseline',
+    finalMeasurementRef: 'full-call-c5',
+    finalDecisionRef: null,
+    finalValidity: null,
+  };
   assert.deepEqual(partialAfter('steps/evaluate_final'), measured);
   assert.deepEqual(partialAfter('steps/check_final'), {
     ...measured,
-    finalDecisionRef: 'd9',
+    finalDecisionRef: 'd8',
     finalValidity: 'invalid',
   });
 });
@@ -529,48 +547,57 @@ test('a custom Application without a format needs an observed baseline format', 
   assert.equal(object(output.delivery).accepted, true);
 });
 
-test('Ascend C independently replays the initial baseline and ranked winner for delivery', async () => {
-  for (const [replayValue, accepted] of [
-    [9, true],
-    [10, true],
-    [12, false],
-    [0, false],
-  ] as const) {
-    const { output, calls, partialAfter } = await run({
-      values: [8],
-      maxRounds: 1,
-      replayValue,
-    });
-    assert.deepEqual(
-      calls
-        .filter((c) => c.input.action === 'full-call')
-        .map((c) => c.input.candidateRef),
-      ['baseline', 'c1'],
-    );
-    assert.equal(
-      object(partialAfter('steps/retain_baseline')).bestMeasurementRef,
-      'm1',
-    );
-    assert.equal(
-      object(partialAfter('steps/full_call_baseline')).bestMeasurementRef,
-      'full-call-baseline',
-    );
-    const selected = accepted ? 'c1' : 'baseline';
-    assert.equal(output.bestCandidateRef, selected);
-    assert.equal(output.bestMeasurementRef, `full-call-${selected}`);
-    assert.equal(output.finalMeasurementRef, 'full-call-c1');
-    assert.equal(output.finalValidity, replayValue === 0 ? 'invalid' : 'valid');
-    assert.equal(output.finalTimingStable, null);
-    assert.equal(object(output.delivery).accepted, accepted);
-    assert.equal(object(output.delivery).rankedMeasurementRef, 'm2');
-    assert.equal(
-      object(partialAfter('steps/evaluate_final')).bestCandidateRef,
-      'baseline',
-    );
-    assert.equal(
-      object(partialAfter('steps/check_final')).bestCandidateRef,
-      selected,
-    );
+test('full-call delivery independently replays the initial baseline and ranked winner for both formats', async () => {
+  for (const format of ['ascendc', 'triton-ascend'] as const) {
+    for (const [replayValue, accepted] of [
+      [9, true],
+      [10, true],
+      [12, false],
+      [0, false],
+    ] as const) {
+      const { output, calls, partialAfter } = await run({
+        values: [8],
+        maxRounds: 1,
+        replayValue,
+        applicationFormat: format,
+      });
+      assert.deepEqual(
+        calls
+          .filter((c) => c.input.action === 'full-call')
+          .map((c) => c.input.candidateRef),
+        ['baseline', 'c1'],
+      );
+      assert.equal(
+        object(partialAfter('steps/retain_baseline')).bestMeasurementRef,
+        'm1',
+      );
+      assert.equal(
+        object(partialAfter('steps/full_call_baseline')).bestMeasurementRef,
+        'full-call-baseline',
+      );
+      const selected = accepted ? 'c1' : 'baseline';
+      assert.equal(output.bestCandidateRef, selected);
+      assert.equal(output.bestMeasurementRef, `full-call-${selected}`);
+      assert.equal(output.finalMeasurementRef, 'full-call-c1');
+      assert.equal(
+        output.finalValidity,
+        replayValue === 0 ? 'invalid' : 'valid',
+      );
+      assert.equal(
+        output.finalTimingStable,
+        replayValue === 10 ? true : replayValue === 0 ? null : false,
+      );
+      assert.equal(object(output.delivery).accepted, accepted);
+      assert.equal(object(output.delivery).rankedMeasurementRef, 'm2');
+      assert.equal(
+        object(partialAfter('steps/evaluate_final')).bestCandidateRef,
+        'baseline',
+      );
+      assert.equal(
+        object(partialAfter('steps/check_final')).bestCandidateRef,
+        selected,
+      );
+    }
   }
   await assert.rejects(
     run({ values: [8], maxRounds: 1, replayValue: 'unavailable' }),

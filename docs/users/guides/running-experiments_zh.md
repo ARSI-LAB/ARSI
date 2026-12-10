@@ -138,13 +138,13 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 清理会保留检查点、结果、日志，以及其他实验仍在使用的资源。之后用 `--resume` 续跑或启动同类实验时，如果需要重新拉取或构建镜像，启动时间可能会变长。
 
-## Ascend C 算子交付
+## 算子交付
 
-设置 `application.config.format: ascendc`，在评测器的 `task.directory/task.json` 中添加 `"replay": "replay.py"`。将适配器放在 `problem.py` 同目录下，按录制顺序准备调用并检查调用方输出缓冲区的写回结果。参见 [bias-GELU 回放适配器](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py)。
+`ascendc` 和 `triton-ascend` 任务都需要在评测器的 `task.directory/task.json` 中添加 `"replay": "replay.py"`。将适配器放在 `problem.py` 同目录下，按录制顺序准备调用、恢复调用方缓冲区并检查每次写回结果。参见 [bias-GELU 回放适配器](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py) 和 [Triton-Ascend 回放适配器](../../../examples/artifacts/kernel/transpose-copy-triton/task/replay.py)。
 
-即使评测器省略 `format`，策略也按已校验的 Application 格式选择交付方式。使用 `application.kernel` 时必须显式设置 `application.config.format`。`triton-ascend` 格式在交付时执行一次设备评测。自定义 Application 未提供格式时，评测器须在基线评测中返回格式。格式无法确定或评测返回的格式有冲突时，搜索会停止。实验产生检查点后如需切换算子格式，请使用新的实验 ID。
+即使评测器省略 `format`，策略也按已校验的 Application 格式选择生成方式。使用 `application.kernel` 时必须显式设置 `application.config.format`。自定义 Application 未提供格式时，评测器须在基线评测中返回格式。格式无法确定或评测返回的格式有冲突时，搜索会停止。实验产生检查点后如需切换算子格式，请使用新的实验 ID。
 
-为交付预留两次评测。`policy.operator-search` 先按设备核耗时对候选排名，再用相同条件分别回放冻结的基线和排名第一的候选。默认选择器在候选通过精度检查、完整调用耗时均值（`fullCallMeanMs`）不高于基线时采纳候选。需要更大降幅时，设置 `bindings.deliverySelector.config.minRelativeImprovement`。候选较慢或精度不符时回退到基线。基础设施故障会使实验失败。交付决定产生前，部分结果指向基线，并在基线回放通过精度检查后引用该次测量。
+为交付预留两次评测。`policy.operator-search` 先按设备核耗时对候选排名，再用相同条件以 full-call 协议分别回放冻结的基线和排名第一的候选。默认选择器在候选通过精度检查、完整调用耗时均值（`fullCallMeanMs`）不高于基线时采纳候选。需要更大降幅时，设置 `bindings.deliverySelector.config.minRelativeImprovement`。候选较慢或精度不符时回退到基线。基础设施故障会使实验失败。交付决定产生前，部分结果指向基线，并在基线回放通过精度检查后引用该次测量。
 
 输出中的 `delivery` 记录排名第一的候选、两次回放的测量和交付决定。`bestCandidateRef` 和 `bestMeasurementRef` 指向交付的候选及其测量。`finalMeasurementRef` 和 `finalValidity` 描述排名第一的候选的回放结果。
 

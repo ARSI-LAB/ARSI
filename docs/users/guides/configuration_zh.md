@@ -174,7 +174,7 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 
 Claude Code 使用原生 Hooks 和 MCP 配置。RSI 通过需要认证的本机 MCP 服务提供任务声明的业务工具。
 
-Codex 将 `submit_diagnosis` 等操作作为动态工具提供给 Agent。对于顶层含 `oneOf` 或 `anyOf` 的工具，Codex 把参数放在单个 `result` 字段中提交。RSI 取出参数，按插件的原始 Schema 校验。
+所有原生 Agent 后端使用同一份业务工具 JSON Schema。Codex 直接将该 Schema 注册为动态工具；RSI 仍按插件的原始契约校验每次提交。
 
 RSI 使用 `approval_policy = "never"` 启动 Codex。沙箱拒绝命令时，Codex 会将失败结果返回给 Agent，无需交互式审批。
 

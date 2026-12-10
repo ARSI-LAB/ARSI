@@ -142,6 +142,23 @@ export const diagnosisResponseSchema = recordSchema({
   issues: staticDiagnosisSchema,
 });
 
+/** Wire schema shared by every native Agent backend; Runtime validates diagnosisResponseSchema. */
+export const diagnosisToolSchema: JsonObject = recordSchema({
+  issues: {
+    type: 'array',
+    items: recordSchema({
+      issue_type: { type: 'string', enum: [...staticIssueTypes] },
+      issue_summary: text,
+      problematic_code: {
+        type: 'array',
+        minItems: 1,
+        items: { type: 'string', minLength: 1 },
+      },
+      evidence: { type: 'array', minItems: 1, items: text },
+    }),
+  },
+});
+
 export const analysisIdentitySchema = recordSchema({
   entryCandidateRef: ref,
   baselineMeasurementRef: ref,
@@ -347,6 +364,37 @@ export const metricsDiagnosisSchema: JsonObject = {
     }),
   ],
 };
+/** Wire schema shared by every native Agent backend; Runtime validates metricsDiagnosisSchema. */
+export const metricsDiagnosisToolSchema: JsonObject = recordSchema(
+  {
+    status: {
+      type: 'string',
+      enum: ['hypothesis', 'no-new-hypothesis'],
+      description:
+        'hypothesis with a measured bottleneck, or no-new-hypothesis with a reason.',
+    },
+    category: {
+      type: 'string',
+      enum: ['scalar', 'vector', 'mte2', 'mte3', 'underutilized', 'tiling'],
+      description: 'Bottleneck category for a hypothesis.',
+    },
+    summary: submittedText,
+    reasoning: submittedText,
+    rootCause: submittedText,
+    recommendedFix: submittedText,
+    reason: {
+      ...submittedText,
+      description: 'Required only for no-new-hypothesis.',
+    },
+    evidence: {
+      type: 'array',
+      minItems: 1,
+      description: 'Observed kernel metric paths and values.',
+      items: recordSchema({ path: ref, value: { type: 'number' } }),
+    },
+  },
+  ['status'],
+);
 export const metricsAnalysisSchema = recordSchema({
   schemaVersion: { const: 'rsi.operator-metrics-analysis/v1' },
   experimentId: ref,

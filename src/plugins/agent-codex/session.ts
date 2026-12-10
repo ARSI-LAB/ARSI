@@ -23,7 +23,6 @@ import type {
 import { object, string } from '../../shared/json.js';
 import { isUnknownOutcome } from '../../shared/errors.js';
 import { runCodexProcess } from './process.js';
-import { codexToolSchema } from './tool-schema.js';
 
 function nativeError(value: unknown): string {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return '';
@@ -104,12 +103,10 @@ async function runSessionAttempt(
   let response = '';
   let result: AgentOutput | undefined;
   const resumable = shouldRetainAgentSession(request, options.context);
-  const wrappedTools = new Set<string>();
-  const dynamicTools = request.tools?.map((tool) => {
-    const { schema, wrapped } = codexToolSchema(tool.inputSchema);
-    if (wrapped) wrappedTools.add(tool.name);
-    return { type: 'function', ...tool, inputSchema: schema };
-  });
+  const dynamicTools = request.tools?.map((tool) => ({
+    type: 'function',
+    ...tool,
+  }));
   const platform = process.platform;
   const launchConfig = [
     'approval_policy="never"',
@@ -276,18 +273,10 @@ async function runSessionAttempt(
           if (params.threadId !== threadId || params.namespace != null)
             throw new Error('Task tool call belongs to a different scope');
           const name = string(params.tool);
-          let input = object(params.arguments);
-          if (wrappedTools.has(name)) {
-            if (
-              Object.keys(input).length !== 1 ||
-              !Object.hasOwn(input, 'result')
-            )
-              throw new Error(
-                'Codex tool arguments must contain only the result field',
-              );
-            input = object(input.result, 'Codex tool result');
-          }
-          const value = await options.context.callAgentTool(name, input);
+          const value = await options.context.callAgentTool(
+            name,
+            object(params.arguments),
+          );
           text = typeof value === 'string' ? value : JSON.stringify(value);
           success = true;
         } catch (error) {

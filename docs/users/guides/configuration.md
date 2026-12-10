@@ -174,7 +174,7 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 
 Claude Code uses its native Hooks and MCP settings. RSI exposes the task’s declared business tools through an authenticated local MCP server.
 
-Codex exposes actions such as `submit_diagnosis` as dynamic tools. For a top-level `oneOf` or `anyOf`, it sends the arguments in a single `result` field. RSI unwraps the arguments and validates them against the plugin’s original schema.
+All native Agent backends receive the same JSON Schema for business tools. Codex registers that schema directly as dynamic tools; RSI validates every submitted call against the plugin’s original contract.
 
 RSI launches Codex with `approval_policy = "never"`. Sandbox failures are returned to the agent without an approval prompt.
 

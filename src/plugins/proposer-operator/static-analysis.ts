@@ -15,7 +15,7 @@ import {
 } from './schema.js';
 import {
   type OperatorAnalysis,
-  diagnosisResponseSchema,
+  diagnosisToolSchema,
 } from '../shared/operator-attempt/schema.js';
 import {
   readOperatorCandidate,
@@ -192,7 +192,7 @@ export async function prepareStatic(
       },
       context,
       config.modelRequestTimeoutMs,
-      diagnosisResponseSchema,
+      diagnosisToolSchema,
       (input) =>
         parseStaticDiagnosis(
           input.issues,

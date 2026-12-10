@@ -15,7 +15,7 @@ import {
 } from './schema.js';
 import {
   type MetricsAnalysis,
-  metricsDiagnosisSchema,
+  metricsDiagnosisToolSchema,
 } from '../shared/operator-attempt/schema.js';
 import {
   readOperatorCandidate,
@@ -156,7 +156,7 @@ export async function prepareMetrics(
       },
       context,
       config.modelRequestTimeoutMs,
-      metricsDiagnosisSchema,
+      metricsDiagnosisToolSchema,
       (input) => parseMetricsDiagnosis(input, profileView),
     );
     analysis.diagnosis = diagnosis;

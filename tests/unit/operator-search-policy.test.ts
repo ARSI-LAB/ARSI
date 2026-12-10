@@ -1110,8 +1110,7 @@ for (const format of ['ascendc', 'triton-ascend'] as const) {
       maxAttempts: 1,
     });
     const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
-    if (format === 'ascendc')
-      object(object(recipe.application).config).format = format;
+    object(object(recipe.application).config).format = format;
     await writeFile(f.recipePath, stringify(recipe));
     const experiment = await f.manager.run(f.recipePath, {
       id: 'evaluator-without-format',

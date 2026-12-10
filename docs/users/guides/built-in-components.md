@@ -69,7 +69,7 @@ Each metrics-round summary records the starting conditions, proposed edits and m
 
 An Application initializes candidate versions, validates and commits changes, and acquires and releases instances for evaluation. `application.agentbundle` manages Agent Bundles, `application.inference` manages inference service configurations and instances, and `application.kernel` manages kernel source code and evaluation workspaces.
 
-For `application.kernel`, set `application.config.format` to `triton-ascend` (default) or `ascendc`. Both formats use the Python `entryFile` in the baseline to expose a callable `kernel_function`. For Ascend C, this adapter builds or loads the implementation and launches the device kernel according to the task's calling convention.
+`application.kernel` requires `application.config.format` to be `triton-ascend` or `ascendc`. Both formats use the Python `entryFile` in the baseline to expose a callable `kernel_function`. For Ascend C, this adapter builds or loads the implementation and launches the device kernel according to the task's calling convention.
 
 A recorded kernel task accepts `float16`, `bfloat16`, `float32`, `int32`, and `int64` inputs. Declare each input’s recorded dtype. The output contract accepts `float16`, `bfloat16`, and `float32`.
 

@@ -27,6 +27,7 @@ import {
 import {
   createApplicationKernel,
   kernelApplicationDefinition,
+  type KernelApplicationConfig,
 } from '../../src/plugins/application-kernel/index.js';
 import {
   FileArtifacts,
@@ -119,11 +120,11 @@ async function fixture(
       return ref;
     },
   });
-  const config = {
+  const config: KernelApplicationConfig = {
     target: { schema: options.target ?? target },
     baseline: { directory: baseline },
     entryFile: options.entryFile ?? sourcePath,
-    ...(options.format && { format: options.format }),
+    format: options.format ?? 'triton-ascend',
   };
   const application = await createApplicationKernel(config, context);
   const initial = await application.execute({ action: 'initialize' }, context);
@@ -235,6 +236,7 @@ test('Application edit preflight checks immutable bytes without consuming commit
   recipe.application = {
     plugin: kernelApplicationDefinition.id,
     config: {
+      format: 'triton-ascend',
       entryFile: 'src/kernel.py',
       target: {
         schema: {
@@ -587,12 +589,21 @@ test('cancelled kernel acquisition removes its materialized workspace and suppor
   assert.deepEqual(await readdir(context.workspaces.directory), []);
 });
 
-test('kernel configuration requires an explicit safe entry path', () => {
+test('kernel configuration requires an explicit format and safe entry path', () => {
+  const config = { target: { schema: target }, baseline: { directory: '.' } };
   assert.throws(
     () =>
       validate(kernelApplicationDefinition.configSchema, {
-        target: { schema: target },
-        baseline: { directory: '.' },
+        ...config,
+        entryFile: sourcePath,
+      }),
+    /format/,
+  );
+  assert.throws(
+    () =>
+      validate(kernelApplicationDefinition.configSchema, {
+        ...config,
+        format: 'triton-ascend',
       }),
     /entryFile/,
   );

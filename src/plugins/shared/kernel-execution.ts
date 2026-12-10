@@ -6,7 +6,6 @@ import { validate } from '../../shared/schema.js';
 
 const formats = ['triton-ascend', 'ascendc'] as const;
 export type KernelFormat = (typeof formats)[number];
-export const defaultKernelFormat: KernelFormat = 'triton-ascend';
 export const kernelFormatSchema = { type: 'string', enum: [...formats] };
 
 export type KernelSourceFile = { path: string; sha256: string };

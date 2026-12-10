@@ -162,6 +162,7 @@ export async function prepareOperatorFixture(): Promise<{
       application: {
         plugin: 'application.kernel',
         config: {
+          format: 'triton-ascend',
           entryFile: 'input.py',
           target: { schema: './target.yaml' },
           baseline: { directory: './baseline' },

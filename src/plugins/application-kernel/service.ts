@@ -9,10 +9,7 @@ import {
 import { string } from '../../shared/json.js';
 import { scanTree } from '../shared/file-application/target.js';
 import type { KernelApplicationConfig } from './schema.js';
-import {
-  defaultKernelFormat,
-  kernelSourcePath,
-} from '../shared/kernel-execution.js';
+import { kernelSourcePath } from '../shared/kernel-execution.js';
 import { checkKernelApplication } from './doctor.js';
 
 export async function createApplicationKernel(
@@ -61,7 +58,7 @@ export async function createApplicationKernel(
       return {
         ...identity,
         kind: 'kernel-source',
-        format: config.format ?? defaultKernelFormat,
+        format: config.format,
         directory,
         sourcePath,
         artifactRef: candidate.artifactRef,

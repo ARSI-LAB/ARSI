@@ -79,7 +79,6 @@ bindings:
         - { metric: ttftP90, max: 1000 }
         - { metric: tpotP90, max: 100 }
 budget:
-  operations: 300
   evaluationRuns: 16
   elapsedWallMs: 14400000
   cleanupReserveMs: 30000

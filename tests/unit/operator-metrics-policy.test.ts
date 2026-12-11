@@ -16,7 +16,7 @@ async function run(
   options: {
     values?: Array<number | null>;
     maxRounds?: number;
-    maxRejectedProfiles?: number;
+    maxNearMissProfiles?: number;
     maxExplorationProfiles?: number;
     staticCandidateValue?: number;
     repeatStaticCandidateValue?: number;
@@ -246,9 +246,9 @@ async function run(
     metricsEnabled: true,
     maxRounds: options.maxRounds ?? 10,
     maxNoImprovement: options.maxNoImprovement ?? 5,
-    ...(options.maxRejectedProfiles === undefined
+    ...(options.maxNearMissProfiles === undefined
       ? {}
-      : { maxRejectedProfiles: options.maxRejectedProfiles }),
+      : { maxNearMissProfiles: options.maxNearMissProfiles }),
     ...(options.maxExplorationProfiles === undefined
       ? {}
       : { maxExplorationProfiles: options.maxExplorationProfiles }),
@@ -497,7 +497,7 @@ test('near misses get bounded diagnostics while the next round keeps its incumbe
   const control = await run({
     values: [9.85],
     maxRounds: 2,
-    maxRejectedProfiles: 0,
+    maxNearMissProfiles: 0,
   });
   assert.equal(
     control.calls.filter(({ input }) => input.action === 'profile').length,
@@ -511,7 +511,7 @@ test('AscendC exploration profiles a slower candidate and gives its measured fee
     applicationFormat: 'ascendc',
     maxRounds: 4,
     maxNoImprovement: 1,
-    maxRejectedProfiles: 0,
+    maxNearMissProfiles: 0,
     maxExplorationProfiles: 1,
   });
   assert.deepEqual(
@@ -525,6 +525,11 @@ test('AscendC exploration profiles a slower candidate and gives its measured fee
   );
   assert.equal(secondRound?.input.parentCandidateRef, 'baseline');
   assert.equal(secondRound?.input.historyRef, 'h1');
+  assert.deepEqual(secondRound?.input.exploration, {
+    candidateRef: 'c1',
+    assessmentMeasurementRef: 'm2',
+    diagnosticMeasurementRef: 'p2',
+  });
   assert.equal(output.stopReason, 'no-improvement');
   const firstRound = object((output.metricsRounds as JsonValue[])[0]);
   assert.equal(firstRound.candidateDiagnosticMeasurementRef, 'p2');

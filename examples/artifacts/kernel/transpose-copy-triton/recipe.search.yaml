@@ -93,7 +93,6 @@ bindings:
           min: 1
       minRelativeImprovement: 0.02
 budget:
-  operations: 4096
   evaluationRuns: 65
   elapsedWallMs: 43200000
   cleanupReserveMs: 60000

@@ -524,7 +524,11 @@ export class Manager {
       ...(options.signal ? [options.signal] : []),
     ]);
     const registrations = new Map<string, () => void>();
-    const budget = new BudgetLedger(id, this.facts, recipe.budget, (error) => {
+    // Operation calls remain usage accounting; they are not an experiment limit.
+    const budgetLimits: Record<string, number> = {};
+    for (const [metric, limit] of Object.entries(recipe.budget))
+      if (metric !== 'operations') budgetLimits[metric] = limit;
+    const budget = new BudgetLedger(id, this.facts, budgetLimits, (error) => {
       failureCause = error;
       stopping.abort(error);
     });

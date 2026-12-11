@@ -146,6 +146,23 @@ properties:
           [candidateRef, assessmentMeasurementRef, diagnosticMeasurementRef]
         additionalProperties: false
       - type: 'null'
+  explorationFeedback:
+    anyOf:
+      - type: object
+        properties:
+          candidateRef:
+            type: string
+            minLength: 1
+          assessmentMeasurementRef:
+            type: string
+            minLength: 1
+          diagnosticMeasurementRef:
+            type: string
+            minLength: 1
+        required:
+          [candidateRef, assessmentMeasurementRef, diagnosticMeasurementRef]
+        additionalProperties: false
+      - type: 'null'
   useExplorationFeedback:
     type: boolean
   rejectedProfiles:
@@ -218,6 +235,7 @@ required:
   - nearMissRatio
   - explorationProfiles
   - staticExploration
+  - explorationFeedback
   - useExplorationFeedback
   - rejectedProfiles
   - rejectedProfileCandidate

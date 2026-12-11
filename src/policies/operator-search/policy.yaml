@@ -47,6 +47,7 @@ state:
   rejectedProfiles: []
   explorationProfiles: 0
   staticExploration: null
+  explorationFeedback: null
   useExplorationFeedback: false
   rejectedProfileCandidate: null
   nearMissRatio: null
@@ -504,7 +505,9 @@ steps:
           diagnosticMeasurementRef: ${{ state.diagnosticMeasurementRef }}
           exploration:
             ${{ if(state.roundCount == 1 && state.staticExploration != null &&
-            state.staticExploration.diagnosticMeasurementRef != null, state.staticExploration, null) }}
+            state.staticExploration.diagnosticMeasurementRef != null,
+            state.staticExploration,
+            if(state.explorationFeedback != null, state.explorationFeedback, null)) }}
           round: ${{ state.roundCount }}
           historyRef: ${{ state.metricHistoryRef }}
           staticHistoryRef: ${{ state.staticHistoryRef }}
@@ -518,6 +521,7 @@ steps:
           currentCandidate: ${{ steps.metrics_propose.output.candidateRef }}
           attemptCandidates:
             - ${{ steps.metrics_propose.output.candidateRef }}
+          explorationFeedback: null
         type: state
       - id: assess_metrics_proposal
         if: ${{ steps.metrics_propose.output.status == 'created' }}
@@ -681,7 +685,7 @@ steps:
           ((state.nearMissRatio <= 1.05 &&
           (state.nearMissRatio < 1 || !some(state.rejectedProfiles, 'nonFasterNearMiss', true)) &&
           state.noImprovementCount + 1 < config.maxNoImprovement &&
-          length(state.rejectedProfiles) - state.explorationProfiles < config.maxRejectedProfiles) ||
+          length(state.rejectedProfiles) - state.explorationProfiles < config.maxNearMissProfiles) ||
           (state.kernelFormat == 'ascendc' && state.latencyObjective && state.nearMissRatio > 1.05 &&
           state.explorationProfiles < config.maxExplorationProfiles)) }}
         then:
@@ -708,6 +712,18 @@ steps:
                 explorationProfiles: ${{ state.explorationProfiles + if(state.nearMissRatio > 1.05, 1, 0) }}
                 useExplorationFeedback: ${{ state.nearMissRatio > 1.05 && steps.collect_near_miss.output.collectionStatus == 'completed' }}
               type: state
+            - id: retain_exploration_feedback
+              type: if
+              if: ${{ state.nearMissRatio > 1.05 && steps.collect_near_miss.output.collectionStatus == 'completed' }}
+              then:
+                steps:
+                  - id: remember_exploration_feedback
+                    type: state
+                    state:
+                      explorationFeedback:
+                        candidateRef: ${{ state.currentCandidate }}
+                        assessmentMeasurementRef: ${{ state.currentMeasurement }}
+                        diagnosticMeasurementRef: ${{ steps.collect_near_miss.output.measurementRef }}
         type: if
       - id: metric_outcome
         state:

@@ -60,7 +60,7 @@ Edit authorized files under `candidate/`. For ranked Proposer batches, edit `can
 
 ## Budgeting real editing calls
 
-A single `agent.pi` invocation can read files, edit a candidate, and reply over multiple model requests. Include baseline and per-round Proposer, Memory, and Reflection operations when setting `budget.operations`. Prefer the smallest mode needed: model-only, Memory-only, Reflection-only, or the combined example. Do not enable Memory merely to test Reflection.
+A single `agent.pi` invocation can read files, edit a candidate, and reply over multiple model requests. The Runtime records baseline and per-round Proposer, Memory, and Reflection operations in `usage.operations`, but the Recipe does not cap them. Prefer the smallest mode needed: model-only, Memory-only, Reflection-only, or the combined example. Do not enable Memory merely to test Reflection.
 
 An edit can fail validation, leave files unchanged, or time out. Follow [bounded recovery](validation-and-troubleshooting.md#bounded-recovery) and retain task-level attempt limits across experiment IDs.
 

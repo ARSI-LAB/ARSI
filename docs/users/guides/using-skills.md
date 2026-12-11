@@ -45,7 +45,7 @@ These skills are provided with the Baseline Agent Bundle and read by its Agent p
            - ./skills/code-editing
    ```
 
-`proposer.operator` uses the same `skills` list for static and performance diagnosis, generation and repair. The built-in Ascend C prompts consult configured CANNBot references for the relevant target chip and operator family. See the [Ascend C bias-GELU example](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.md) for the three local skill paths. RSI uses the Recipe's local directories. A static category absent from the configured retrieval bundle can still guide a proposal using the source and any mounted skills.
+`proposer.operator` uses the same `skills` list for static and performance diagnosis, generation and repair. The Proposer copies the directories into `.agents/skills/` and writes their names and descriptions to `context/skills.json`, so the built-in prompts can consume any configured skill without hardcoded directory names. The built-in Ascend C prompts consult configured CANNBot references for the relevant target chip and operator family. See the [Ascend C bias-GELU example](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.md) for the three local skill paths. RSI uses the Recipe's local directories. A static category absent from the configured retrieval bundle can still guide a proposal using the source and any mounted skills.
 
 ### Configure specialist agents
 

@@ -31,9 +31,11 @@ evaluator and Policy, not to this diagnosis.
 
 ## Use configured CANNBot skills
 
-Read relevant `SKILL.md` files in `.agents/skills/` if configured. Use
-`ascendc-performance-best-practices` for target-specific bottleneck guidance
-and `ascendc-evolution-strategies` to check which techniques can work together.
+Read `context/skills.json` for the configured skill names and descriptions,
+then read the matching `SKILL.md` files in `.agents/skills/`. When the CANNBot
+`ascendc-performance-best-practices` or `ascendc-evolution-strategies` skills
+are present, use them for target-specific bottleneck guidance and to check
+which techniques can work together.
 The supplied profiles establish what occurred in this experiment.
 
 ## Budget and evidence economy

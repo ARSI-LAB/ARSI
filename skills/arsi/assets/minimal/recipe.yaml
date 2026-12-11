@@ -21,6 +21,5 @@ bindings:
     }
 budget:
   evaluationRuns: 3
-  operations: 50
   elapsedWallMs: 60000
   cleanupReserveMs: 5000

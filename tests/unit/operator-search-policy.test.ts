@@ -81,7 +81,6 @@ async function setup(
     },
   };
   recipe.budget = {
-    operations: 256,
     evaluationRuns: 14,
     elapsedWallMs: 2400000,
     cleanupReserveMs: 60000,
@@ -225,11 +224,11 @@ test('operator search shares its benchmark task and scopes default Reflection ed
     object(recipe.bindings.evaluator!.config.task).directory,
     object(recipe.bindings.proposer!.config.task).directory,
   );
-  object(declaration.budget).operations = 1;
+  object(declaration.budget).evaluationRuns = 0;
   await writeFile(f.recipePath, stringify(declaration));
   await assert.rejects(
     f.manager.run(f.recipePath, { id: 'default-evolution' }),
-    /Budget exceeded: operations/,
+    /Budget exceeded: evaluationRuns/,
   );
   const experiment = await f.manager.get('default-evolution');
   assert.ok(object(experiment.application).initialCandidateRef);

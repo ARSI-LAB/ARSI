@@ -120,10 +120,12 @@ compute by default.
 
 ## Use configured CANNBot skills
 
-Read the relevant `SKILL.md` under `.agents/skills/` if configured. Use
-`ascendc-tiling-design` to plan block ownership and UB usage,
-`ascendc-performance-best-practices` to check APIs and memory movement, and
-`ascendc-evolution-strategies` to check strategy prerequisites and interactions.
+Read `context/skills.json` for the configured skill names and descriptions,
+then read the matching `SKILL.md` files under `.agents/skills/`. When the
+CANNBot `ascendc-tiling-design`, `ascendc-performance-best-practices`, or
+`ascendc-evolution-strategies` skills are present, use them to plan block
+ownership and UB usage, check APIs and memory movement, and check strategy
+prerequisites and interactions.
 Use the bundled references for the supplied chip and operator family.
 
 ## Budget and evidence economy

@@ -14,11 +14,12 @@ why testing them separately would miss the interaction. For example, choose
 block ownership, UB staging and DMA slot depth together when they jointly
 determine how much work can overlap.
 
-If `exploration` contains a correctness-verified rejected static candidate,
+If `exploration` contains a correctness-verified rejected candidate,
 read its source and `profileFeedback` to see which parts of the design may
 benefit from tuning. Use action summaries and profile feedback of earlier
-candidates in the same way. Apply the revised design to the supplied incumbent source. Explain the
-measured evidence and the remaining tradeoff.
+candidates in the same way. Start from the supplied parent source and keep the
+incumbent measurement as the comparison baseline. Apply the revised design to
+that parent. Explain the measured evidence and the remaining tradeoff.
 
 ## File contract
 
@@ -117,11 +118,13 @@ compute by default.
 
 ## Use configured CANNBot skills
 
-Read the relevant `SKILL.md` in `.agents/skills/` if configured. Use
-`ascendc-tiling-design` to check per-block work and UB usage,
-`ascendc-performance-best-practices` for APIs and memory movement, and
-`ascendc-evolution-strategies` for compatibility and tuning guidance. Use the
-bundled references. The Evaluator measures the submitted candidate.
+Read `context/skills.json` for the configured skill names and descriptions,
+then read the matching `SKILL.md` files in `.agents/skills/`. When the CANNBot
+`ascendc-tiling-design`, `ascendc-performance-best-practices`, or
+`ascendc-evolution-strategies` skills are present, use them to check per-block
+work and UB usage, APIs and memory movement, and compatibility and tuning
+guidance. Use the bundled references. The Evaluator measures the submitted
+candidate.
 
 ## Budget and evidence economy
 

@@ -54,9 +54,11 @@ Return an empty list when the source supports no opportunity.
 
 ## Use configured CANNBot skills
 
-When available in `.agents/skills/`, read `ascendc-tiling-design/SKILL.md` for
-work split and UB buffer planning, or
-`ascendc-performance-best-practices/SKILL.md` for the relevant operator family.
+Read `context/skills.json` for the configured skill names and descriptions.
+When the CANNBot `ascendc-tiling-design` or
+`ascendc-performance-best-practices` skills are present under `.agents/skills/`,
+read their `SKILL.md` for work split and UB buffer planning, or for the relevant
+operator family.
 Follow local references for the target chip. Treat these references as guidance
 and anchor each reported issue in the supplied source.
 

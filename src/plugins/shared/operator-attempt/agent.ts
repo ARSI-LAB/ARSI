@@ -161,7 +161,7 @@ export async function requestOperatorAgent(
         '\n\n' +
         instructions +
         (request.skills?.length
-          ? '\nConsult the configured skills in .agents/skills/ as needed. Read each SKILL.md before using its scripts and references.'
+          ? '\nConsult the configured skills in .agents/skills/ as needed. context/skills.json lists their names and descriptions. Read each SKILL.md before using its scripts and references.'
           : ''),
       {
         ...request.files,

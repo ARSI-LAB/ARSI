@@ -86,6 +86,20 @@ test('operator stages deliver complete configured skills to native Agent project
         await readFile(join(request.cwd, 'AGENTS.md'), 'utf8'),
         /configured skills/,
       );
+      assert.deepEqual(
+        JSON.parse(
+          await readFile(join(request.cwd, 'context/skills.json'), 'utf8'),
+        ),
+        {
+          skills: [
+            {
+              name: 'npu-arch',
+              description: 'Query measured platform capabilities.',
+              path: '.agents/skills/npu-arch',
+            },
+          ],
+        },
+      );
       return { text: 'Read the configured skill.' };
     },
   });

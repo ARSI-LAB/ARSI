@@ -120,7 +120,6 @@ bindings:
         - { metric: requestLatency, statistic: p99, max: 1500 }
 budget:
   # Allow one baseline evaluation plus up to four candidate evaluations.
-  operations: 100
   evaluationRuns: 5
   # Total experiment wall time (24h) and reserved cleanup time (1min), ms.
   elapsedWallMs: 86400000

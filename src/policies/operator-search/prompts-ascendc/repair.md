@@ -123,9 +123,11 @@ compute by default.
 
 ## Use configured CANNBot skills
 
-Read the relevant `SKILL.md` under `.agents/skills/` if configured. Use
-`ascendc-performance-best-practices` for API and alignment requirements or
-`ascendc-tiling-design` for tail handling, buffer layout and queue ownership.
+Read `context/skills.json` for the configured skill names and descriptions,
+then read the matching `SKILL.md` files under `.agents/skills/`. When the
+CANNBot `ascendc-performance-best-practices` or `ascendc-tiling-design` skills
+are present, use them for API and alignment requirements, or for tail handling,
+buffer layout and queue ownership.
 Only the evaluator can confirm whether the repair passes.
 
 ## Budget and evidence economy

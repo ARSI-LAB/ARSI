@@ -27,10 +27,6 @@ properties:
     type: integer
     minimum: 1
     default: 10
-  maxNearMissProfiles:
-    type: integer
-    minimum: 0
-    default: 2
   maxExplorationProfiles:
     type: integer
     minimum: 0

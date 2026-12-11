@@ -173,9 +173,7 @@ properties:
         candidateRef:
           type: string
           minLength: 1
-        nonFasterNearMiss:
-          type: boolean
-      required: [candidateRef, nonFasterNearMiss]
+      required: [candidateRef]
       additionalProperties: false
   rejectedProfileCandidate:
     anyOf:
@@ -184,9 +182,7 @@ properties:
           candidateRef:
             type: string
             minLength: 1
-          nonFasterNearMiss:
-            type: boolean
-        required: [candidateRef, nonFasterNearMiss]
+        required: [candidateRef]
         additionalProperties: false
       - type: 'null'
   phase:

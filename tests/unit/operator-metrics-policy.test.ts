@@ -15,8 +15,8 @@ import { object, string } from '../../src/shared/json.js';
 async function run(
   options: {
     values?: Array<number | null>;
+    candidateRefs?: string[];
     maxRounds?: number;
-    maxNearMissProfiles?: number;
     maxExplorationProfiles?: number;
     staticCandidateValue?: number;
     repeatStaticCandidateValue?: number;
@@ -216,7 +216,7 @@ async function run(
     return {
       action: 'propose',
       status: 'created',
-      candidateRef: `c${modelRound}`,
+      candidateRef: options.candidateRefs?.[modelRound - 1] ?? `c${modelRound}`,
       diffRef: 'diff',
       rationale: 'metric proposal',
       analysisRef: 'metrics-analysis',
@@ -246,9 +246,6 @@ async function run(
     metricsEnabled: true,
     maxRounds: options.maxRounds ?? 10,
     maxNoImprovement: options.maxNoImprovement ?? 5,
-    ...(options.maxNearMissProfiles === undefined
-      ? {}
-      : { maxNearMissProfiles: options.maxNearMissProfiles }),
     ...(options.maxExplorationProfiles === undefined
       ? {}
       : { maxExplorationProfiles: options.maxExplorationProfiles }),
@@ -468,16 +465,17 @@ test('unavailable entry diagnostics finish without generating metric candidates'
   assert.equal(calls.filter((c) => c.input.action === 'full-call').length, 2);
 });
 
-test('near misses get bounded diagnostics while the next round keeps its incumbent', async () => {
+test('each distinct near miss gets diagnostics while the next round keeps its incumbent', async () => {
   const { output, calls } = await run({
-    values: [10.1, 10.2, 10.6, 9.85, 9.9],
-    maxRounds: 5,
-    maxNoImprovement: 6,
+    values: [10.1, 10.2, 10.6, 9.85, 9.85, 9.9],
+    candidateRefs: ['c1', 'c2', 'c3', 'c4', 'c4', 'c6'],
+    maxRounds: 6,
+    maxNoImprovement: 7,
   });
   const profiles = calls.filter(({ input }) => input.action === 'profile');
   assert.deepEqual(
     profiles.map(({ input }) => input.candidateRef),
-    ['baseline', 'c1', 'c4'],
+    ['baseline', 'c1', 'c2', 'c4'],
   );
   const summaries = calls.filter(
     ({ binding, input }) =>
@@ -485,7 +483,7 @@ test('near misses get bounded diagnostics while the next round keeps its incumbe
   );
   assert.deepEqual(
     summaries.map(({ input }) => input.candidateDiagnosticMeasurementRef),
-    ['p2', null, null, 'p3', null],
+    ['p2', 'p3', null, 'p4', null, null],
   );
   assert.equal(output.bestCandidateRef, 'baseline');
   const next = calls.find(
@@ -493,16 +491,6 @@ test('near misses get bounded diagnostics while the next round keeps its incumbe
   );
   assert.equal(next?.input.diagnosticMeasurementRef, 'p1');
   assert.equal(next?.input.historyRef, 'h1');
-
-  const control = await run({
-    values: [9.85],
-    maxRounds: 2,
-    maxNearMissProfiles: 0,
-  });
-  assert.equal(
-    control.calls.filter(({ input }) => input.action === 'profile').length,
-    1,
-  );
 });
 
 test('AscendC exploration profiles a slower candidate and gives its measured feedback one more round', async () => {
@@ -511,7 +499,6 @@ test('AscendC exploration profiles a slower candidate and gives its measured fee
     applicationFormat: 'ascendc',
     maxRounds: 4,
     maxNoImprovement: 1,
-    maxNearMissProfiles: 0,
     maxExplorationProfiles: 1,
   });
   assert.deepEqual(

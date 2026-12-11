@@ -439,7 +439,6 @@ steps:
                 state:
                   rejectedProfileCandidate:
                     candidateRef: ${{ state.staticExploration.candidateRef }}
-                    nonFasterNearMiss: false
               - id: profile_static_exploration
                 type: invoke
                 use: evaluator
@@ -682,10 +681,7 @@ steps:
           ${{ !state.accepted && state.feasible && state.nearMissRatio != null &&
           state.roundCount < config.maxRounds &&
           !some(state.rejectedProfiles, 'candidateRef', state.currentCandidate) &&
-          ((state.nearMissRatio <= 1.05 &&
-          (state.nearMissRatio < 1 || !some(state.rejectedProfiles, 'nonFasterNearMiss', true)) &&
-          state.noImprovementCount + 1 < config.maxNoImprovement &&
-          length(state.rejectedProfiles) - state.explorationProfiles < config.maxNearMissProfiles) ||
+          ((state.noImprovementCount + 1 < config.maxNoImprovement && state.nearMissRatio <= 1.05) ||
           (state.kernelFormat == 'ascendc' && state.latencyObjective && state.nearMissRatio > 1.05 &&
           state.explorationProfiles < config.maxExplorationProfiles)) }}
         then:
@@ -694,7 +690,6 @@ steps:
               state:
                 rejectedProfileCandidate:
                   candidateRef: ${{ state.currentCandidate }}
-                  nonFasterNearMiss: ${{ state.nearMissRatio >= 1 && state.nearMissRatio <= 1.05 }}
               type: state
             - id: collect_near_miss
               use: evaluator

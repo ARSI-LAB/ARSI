@@ -59,7 +59,7 @@ watchdog:
 | `mode` | Required when supplying a `watchdog` object. Choose `basic` or `repair`. |
 | `agentRef` | Name a `contract.agent` binding declared by the Policy. If omitted, Watchdog uses the sole Agent binding when there is one, and built-in `agent.pi` otherwise. |
 | `promptFile` | Path to additional instructions, relative to the Recipe. Omit it to use the built-in recovery instructions alone. |
-| `timeoutMs` | Positive integer in milliseconds for one diagnosis. Defaults to the selected Agent’s task timeout, or 600000 ms (10 minutes) if unset. See [limits and budgets](configuration.md#limits-and-budgets) for request and experiment timeouts. |
+| `timeoutMs` | Positive integer in milliseconds for one diagnosis. Defaults to 10 minutes or the selected Agent’s task timeout, whichever is longer. Set this field to give diagnosis a shorter or longer deadline. See [limits and budgets](configuration.md#limits-and-budgets) for request and experiment timeouts. |
 
 In `repair` mode, authorized edits go in the private `settings/recipe.yaml` and `settings/environment.json`. A retry loads them after validation. Codex defaults to `workspace-write` in the diagnosis directory. An explicit sandbox setting on its Agent binding takes precedence.
 

@@ -168,8 +168,13 @@ export async function diagnose(
   };
   const timeoutMs =
     config.timeoutMs ??
-    agentExecutionTimeoutMs(binding.definition.configSchema, binding.config) ??
-    600_000;
+    Math.max(
+      600_000,
+      agentExecutionTimeoutMs(
+        binding.definition.configSchema,
+        binding.config,
+      ) ?? 0,
+    );
   const op = await binding.definition.create(binding.config, context);
   try {
     const { snapshotRef, ...report } =

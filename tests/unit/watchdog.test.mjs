@@ -91,6 +91,18 @@ test('Continue releases the next step in the same worker after a handled call fa
   );
 });
 
+test('A short business Agent deadline leaves time for Watchdog diagnosis', async (t) => {
+  const { manager, run, recipe, path } = await watchdogFixture(t, {
+    step: step('retry', 'retry'),
+  });
+  recipe.bindings.agent.config.timeoutMs = 1;
+  await writeFile(path, JSON.stringify(recipe));
+  const result = await run();
+  assert.equal(result.status, 'succeeded');
+  assert.equal(result.recipe.bindings.agent.config.timeoutMs, 1);
+  assert.equal((await onlyIncident(manager)).outcome, 'succeeded');
+});
+
 test('Repair requests a writable project and overrides only the diagnostic deadline', async (t) => {
   const { manager, run, root, recipe, path } = await watchdogFixture(t, {
     step: step('retry', 'retry'),
@@ -110,12 +122,11 @@ test('Repair requests a writable project and overrides only the diagnostic deadl
   assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), recipe);
 });
 
-test('A stalled diagnostic Agent inherits its binding deadline and stops without replay', async (t) => {
-  const { manager, run, root, recipe, path } = await watchdogFixture(t, {
+test('An explicit diagnosis deadline stops a stalled Agent without replay', async (t) => {
+  const { manager, run, root } = await watchdogFixture(t, {
     step: step('retry', 'stall'),
+    watchdog: { mode: 'basic', timeoutMs: 5_000 },
   });
-  recipe.bindings.agent.config.timeoutMs = 5_000;
-  await writeFile(path, JSON.stringify(recipe));
   const timeout =
     /Watchdog diagnosis timed out after 5000 ms \(agent\.codex\).*watchdog\.timeoutMs/;
   await assert.rejects(run(), timeout);

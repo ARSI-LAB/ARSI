@@ -33,5 +33,6 @@ memory: { configFile: ./memory.yaml }
 reflection: false
 budget:
   evaluationRuns: 3
+  operations: 150
   elapsedWallMs: 600000
   cleanupReserveMs: 5000

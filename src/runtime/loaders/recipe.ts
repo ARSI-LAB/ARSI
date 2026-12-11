@@ -56,8 +56,7 @@ function parseBudget(value: unknown): Record<string, number> {
           `recipe.budget.${key}: expected a positive integer within the timer limit`,
         );
     }
-    // Older Recipes may declare operations. The Runtime only records their usage.
-    if (key !== 'operations') budget[key] = limit;
+    budget[key] = limit;
   }
   return budget;
 }

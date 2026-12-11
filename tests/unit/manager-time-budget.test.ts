@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { parse, stringify } from 'yaml';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
@@ -73,12 +75,12 @@ test('Manager records partial Policy output when elapsedWallMs is exhausted', as
   }
 });
 
-test('Manager records operation usage without an operation-call limit', async () => {
+test('Manager enforces and displays an explicit operation limit and counts resumed calls when it is omitted', async () => {
   let calls = 0;
   const fixture = await managerFixture(
     async () => ({ measurementRef: `m${++calls}` }),
     {
-      budget: { operations: 1, evaluationRuns: 4 },
+      budget: { operations: 2, evaluationRuns: 4 },
       policy: {
         state_schema: { type: 'object' },
         state: {},
@@ -91,19 +93,34 @@ test('Manager records operation usage without an operation-call limit', async ()
     },
   );
   try {
-    await fixture.run();
-    assert.equal(calls, 2);
+    await assert.rejects(fixture.run(), /Budget exceeded: operations/);
     const result = await fixture.manager.get('test');
-    assert.equal(result.status, 'succeeded');
-    assert.ok(Number(object(result.usage).operations) >= 2);
-    const overview = await new ObservationQueries(
+    assert.equal(result.stopReason, 'budget-exhausted');
+    assert.equal(result.budgetMetric, 'operations');
+    assert.equal(calls, 1);
+    const queries = new ObservationQueries(
       fixture.manager.facts,
       fixture.manager.artifacts,
       fixture.manager.directory,
-    ).overview('test');
-    assert.equal(overview.usage?.operations, object(result.usage).operations);
-    assert.equal(overview.limits.operations, undefined);
-    assert.equal(overview.limits.evaluationRuns, 4);
+    );
+    const capped = await queries.overview('test');
+    assert.equal(capped.limits.operations, 2);
+    assert.equal(capped.usage?.operations, 2);
+
+    const recipePath = string(result.recipePath);
+    const recipe = object(parse(await readFile(recipePath, 'utf8')));
+    delete object(recipe.budget).operations;
+    await writeFile(recipePath, stringify(recipe));
+    const resumed = await fixture.manager.run(recipePath, {
+      id: 'test',
+      resume: true,
+    });
+    assert.equal(resumed.status, 'succeeded');
+    assert.equal(calls, 2);
+    const uncapped = await queries.overview('test');
+    assert.equal(uncapped.usage?.operations, 3);
+    assert.equal(uncapped.limits.operations, undefined);
+    assert.equal(uncapped.limits.evaluationRuns, 4);
   } finally {
     await fixture.dispose();
   }

@@ -336,7 +336,7 @@ test('Recipe assembles registered definitions, prepares paths/defaults and prese
     },
   });
   assert.equal(recipe.description, 'Assembly test');
-  assert.deepEqual(recipe.budget, { customUnits: 0.5 });
+  assert.deepEqual(recipe.budget, { operations: 10, customUnits: 0.5 });
   assert.deepEqual(recipe.toJSON().policy, {
     id: 'policy.test',
     config: recipe.policyConfig,

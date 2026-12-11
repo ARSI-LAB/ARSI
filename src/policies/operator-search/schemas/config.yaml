@@ -31,6 +31,10 @@ properties:
     type: integer
     minimum: 0
     default: 2
+  maxExplorationProfiles:
+    type: integer
+    minimum: 0
+    default: 0
   maxNoImprovement:
     type: integer
     minimum: 1

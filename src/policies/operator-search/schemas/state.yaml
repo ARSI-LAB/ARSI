@@ -117,6 +117,8 @@ properties:
       - string
       - 'null'
     minLength: 1
+  latencyObjective:
+    type: boolean
   candidateDiagnosticMeasurementRef:
     type:
       - string
@@ -124,6 +126,28 @@ properties:
     minLength: 1
   nearMissRatio:
     type: [number, 'null']
+  explorationProfiles:
+    type: integer
+    minimum: 0
+  staticExploration:
+    anyOf:
+      - type: object
+        properties:
+          candidateRef:
+            type: string
+            minLength: 1
+          assessmentMeasurementRef:
+            type: string
+            minLength: 1
+          diagnosticMeasurementRef:
+            type: [string, 'null']
+            minLength: 1
+        required:
+          [candidateRef, assessmentMeasurementRef, diagnosticMeasurementRef]
+        additionalProperties: false
+      - type: 'null'
+  useExplorationFeedback:
+    type: boolean
   rejectedProfiles:
     type: array
     items:
@@ -132,9 +156,9 @@ properties:
         candidateRef:
           type: string
           minLength: 1
-        nonFaster:
+        nonFasterNearMiss:
           type: boolean
-      required: [candidateRef, nonFaster]
+      required: [candidateRef, nonFasterNearMiss]
       additionalProperties: false
   rejectedProfileCandidate:
     anyOf:
@@ -143,9 +167,9 @@ properties:
           candidateRef:
             type: string
             minLength: 1
-          nonFaster:
+          nonFasterNearMiss:
             type: boolean
-        required: [candidateRef, nonFaster]
+        required: [candidateRef, nonFasterNearMiss]
         additionalProperties: false
       - type: 'null'
   phase:
@@ -189,8 +213,12 @@ required:
   - roundDiagnosticMeasurementRef
   - metricParent
   - metricIncumbent
+  - latencyObjective
   - candidateDiagnosticMeasurementRef
   - nearMissRatio
+  - explorationProfiles
+  - staticExploration
+  - useExplorationFeedback
   - rejectedProfiles
   - rejectedProfileCandidate
   - phase

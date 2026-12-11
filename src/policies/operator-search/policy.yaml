@@ -42,8 +42,12 @@ state:
   roundDiagnosticMeasurementRef: null
   metricParent: ${{ input.candidateRef }}
   metricIncumbent: null
+  latencyObjective: false
   candidateDiagnosticMeasurementRef: null
   rejectedProfiles: []
+  explorationProfiles: 0
+  staticExploration: null
+  useExplorationFeedback: false
   rejectedProfileCandidate: null
   nearMissRatio: null
   phase: static
@@ -163,6 +167,7 @@ steps:
           accepted: false
           noChange: false
           decisionRef: null
+          nearMissRatio: null
         type: state
       - id: propose
         use: proposer
@@ -225,6 +230,12 @@ steps:
                       attemptMeasurements: ${{ append(state.attemptMeasurements, steps.evaluate.output.measurementRef) }}
                       feasible: ${{ steps.select.output.candidateFeasible }}
                       accepted: ${{ steps.select.output.accepted }}
+                      nearMissRatio:
+                        ${{ if(config.metricsEnabled && config.maxExplorationProfiles > 0 && state.kernelFormat == 'ascendc' &&
+                        steps.select.output.candidateFeasible && steps.select.output.metric == 'latencyMeanMs' &&
+                        steps.select.output.incumbentValue > 0 && steps.select.output.candidateValue != null &&
+                        steps.select.output.candidateValue > 0,
+                        steps.select.output.candidateValue / steps.select.output.incumbentValue, null) }}
                       decisionRef: ${{ if(steps.select.output.candidateFeasible, steps.select.output.decisionRef, null) }}
                     type: state
                   - id: repair_loop
@@ -285,6 +296,12 @@ steps:
                                   steps.repair_evaluate.output.measurementRef) }}
                                 feasible: ${{ steps.repair_select.output.candidateFeasible }}
                                 accepted: ${{ steps.repair_select.output.accepted }}
+                                nearMissRatio:
+                                  ${{ if(config.metricsEnabled && config.maxExplorationProfiles > 0 && state.kernelFormat == 'ascendc' &&
+                                  steps.repair_select.output.candidateFeasible && steps.repair_select.output.metric == 'latencyMeanMs' &&
+                                  steps.repair_select.output.incumbentValue > 0 && steps.repair_select.output.candidateValue != null &&
+                                  steps.repair_select.output.candidateValue > 0,
+                                  steps.repair_select.output.candidateValue / steps.repair_select.output.incumbentValue, null) }}
                                 decisionRef:
                                   ${{ if(steps.repair_select.output.candidateFeasible,
                                   steps.repair_select.output.decisionRef, null) }}
@@ -336,6 +353,20 @@ steps:
             accepted: ${{ state.accepted }}
             repairCount: ${{ state.repairCount }}
         type: if
+      - id: consider_static_exploration
+        type: if
+        if:
+          ${{ config.metricsEnabled && config.maxExplorationProfiles > 0 && state.kernelFormat == 'ascendc' &&
+          !state.accepted && state.feasible && state.nearMissRatio != null && state.nearMissRatio > 1.05 }}
+        then:
+          steps:
+            - id: remember_static_exploration
+              type: state
+              state:
+                staticExploration:
+                  candidateRef: ${{ state.currentCandidate }}
+                  assessmentMeasurementRef: ${{ state.currentMeasurement }}
+                  diagnosticMeasurementRef: null
       - id: record_and_adopt
         if: ${{ steps.propose.output.reasonCode != 'no-static-issues' }}
         then:
@@ -396,6 +427,38 @@ steps:
           else:
             steps: []
           type: if
+        - id: collect_static_exploration
+          type: if
+          if: ${{ !state.metricsStopped && state.staticExploration != null &&
+            state.staticExploration.candidateRef != state.bestCandidateRef }}
+          then:
+            steps:
+              - id: mark_static_exploration
+                type: state
+                state:
+                  rejectedProfileCandidate:
+                    candidateRef: ${{ state.staticExploration.candidateRef }}
+                    nonFasterNearMiss: false
+              - id: profile_static_exploration
+                type: invoke
+                use: evaluator
+                with:
+                  action: profile
+                  candidateRef: ${{ state.staticExploration.candidateRef }}
+                  assessmentMeasurementRef: ${{ state.staticExploration.assessmentMeasurementRef }}
+                  caseIds: ${{ config.caseIds }}
+              - id: record_static_exploration
+                type: state
+                state:
+                  staticExploration:
+                    candidateRef: ${{ state.staticExploration.candidateRef }}
+                    assessmentMeasurementRef: ${{ state.staticExploration.assessmentMeasurementRef }}
+                    diagnosticMeasurementRef:
+                      ${{ if(steps.profile_static_exploration.output.collectionStatus == 'completed',
+                      steps.profile_static_exploration.output.measurementRef, null) }}
+                  diagnosticRefs: ${{ append(state.diagnosticRefs, steps.profile_static_exploration.output.measurementRef) }}
+                  explorationProfiles: ${{ state.explorationProfiles + 1 }}
+                  rejectedProfiles: ${{ append(state.rejectedProfiles, state.rejectedProfileCandidate) }}
     else:
       steps: []
     type: if
@@ -420,6 +483,7 @@ steps:
           noChange: false
           decisionRef: null
           candidateDiagnosticMeasurementRef: null
+          useExplorationFeedback: false
           nearMissRatio: null
         type: state
       - id: check_metrics_reflection_round
@@ -438,6 +502,9 @@ steps:
           parentCandidateRef: ${{ state.metricParent }}
           incumbentMeasurementRef: ${{ state.metricIncumbent }}
           diagnosticMeasurementRef: ${{ state.diagnosticMeasurementRef }}
+          exploration:
+            ${{ if(state.roundCount == 1 && state.staticExploration != null &&
+            state.staticExploration.diagnosticMeasurementRef != null, state.staticExploration, null) }}
           round: ${{ state.roundCount }}
           historyRef: ${{ state.metricHistoryRef }}
           staticHistoryRef: ${{ state.staticHistoryRef }}
@@ -481,6 +548,7 @@ steps:
                   steps.metrics_evaluate.output.measurementRef) }}
                 feasible: ${{ steps.metrics_select.output.candidateFeasible }}
                 accepted: ${{ steps.metrics_select.output.accepted }}
+                latencyObjective: ${{ steps.metrics_select.output.metric == 'latencyMeanMs' }}
                 nearMissRatio:
                   ${{ if(steps.metrics_select.output.candidateFeasible,
                   steps.metrics_select.output.candidateValue / steps.metrics_select.output.incumbentValue, null) }}
@@ -547,6 +615,7 @@ steps:
                             steps.metrics_repair_evaluate.output.measurementRef) }}
                           feasible: ${{ steps.metrics_repair_select.output.candidateFeasible }}
                           accepted: ${{ steps.metrics_repair_select.output.accepted }}
+                          latencyObjective: ${{ steps.metrics_repair_select.output.metric == 'latencyMeanMs' }}
                           nearMissRatio:
                             ${{ if(steps.metrics_repair_select.output.candidateFeasible,
                             steps.metrics_repair_select.output.candidateValue / steps.metrics_repair_select.output.incumbentValue, null) }}
@@ -606,19 +675,22 @@ steps:
         type: if
       - id: profile_near_miss
         if:
-          ${{ !state.accepted && state.nearMissRatio != null && state.nearMissRatio <= 1.05 &&
-          (state.nearMissRatio < 1 || !some(state.rejectedProfiles, 'nonFaster', true)) &&
+          ${{ !state.accepted && state.feasible && state.nearMissRatio != null &&
           state.roundCount < config.maxRounds &&
+          !some(state.rejectedProfiles, 'candidateRef', state.currentCandidate) &&
+          ((state.nearMissRatio <= 1.05 &&
+          (state.nearMissRatio < 1 || !some(state.rejectedProfiles, 'nonFasterNearMiss', true)) &&
           state.noImprovementCount + 1 < config.maxNoImprovement &&
-          length(state.rejectedProfiles) < config.maxRejectedProfiles &&
-          !some(state.rejectedProfiles, 'candidateRef', state.currentCandidate) }}
+          length(state.rejectedProfiles) - state.explorationProfiles < config.maxRejectedProfiles) ||
+          (state.kernelFormat == 'ascendc' && state.latencyObjective && state.nearMissRatio > 1.05 &&
+          state.explorationProfiles < config.maxExplorationProfiles)) }}
         then:
           steps:
             - id: remember_near_miss_candidate
               state:
                 rejectedProfileCandidate:
                   candidateRef: ${{ state.currentCandidate }}
-                  nonFaster: ${{ state.nearMissRatio >= 1 }}
+                  nonFasterNearMiss: ${{ state.nearMissRatio >= 1 && state.nearMissRatio <= 1.05 }}
               type: state
             - id: collect_near_miss
               use: evaluator
@@ -633,6 +705,8 @@ steps:
                 candidateDiagnosticMeasurementRef: ${{ steps.collect_near_miss.output.measurementRef }}
                 diagnosticRefs: ${{ append(state.diagnosticRefs, steps.collect_near_miss.output.measurementRef) }}
                 rejectedProfiles: ${{ append(state.rejectedProfiles, state.rejectedProfileCandidate) }}
+                explorationProfiles: ${{ state.explorationProfiles + if(state.nearMissRatio > 1.05, 1, 0) }}
+                useExplorationFeedback: ${{ state.nearMissRatio > 1.05 && steps.collect_near_miss.output.collectionStatus == 'completed' }}
               type: state
         type: if
       - id: metric_outcome
@@ -699,7 +773,7 @@ steps:
           steps: []
         type: if
       - id: check_plateau
-        if: ${{ !state.metricsStopped && state.noImprovementCount >= config.maxNoImprovement }}
+        if: ${{ !state.metricsStopped && !state.useExplorationFeedback && state.noImprovementCount >= config.maxNoImprovement }}
         then:
           steps:
             - id: plateau

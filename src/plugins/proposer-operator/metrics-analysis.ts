@@ -36,6 +36,7 @@ import {
   retrieveMetricsKnowledge,
 } from './resources.js';
 import {
+  candidateMetricFeedback,
   metricEvidenceGuide,
   projectMetricProfile,
 } from '../shared/operator-attempt/metric-evidence.js';
@@ -119,6 +120,47 @@ export async function prepareMetrics(
       ? null
       : await readHistory(input.staticHistoryRef, context);
   const profileView = projectMetricProfile(diagnostic);
+  let exploration: JsonObject | undefined;
+  if (input.action === 'propose' && input.exploration != null) {
+    const seed = await readOperatorCandidate(
+      input.exploration.candidateRef,
+      context,
+    );
+    const assessment = await readAssessment(
+      input.exploration.assessmentMeasurementRef,
+      seed.ref,
+      context,
+    );
+    const latencyMs = operatorScalar(assessment, 'latencyMeanMs');
+    if (
+      seed.ref === parent.ref ||
+      assessment.comparisonKey !== baseline.comparisonKey ||
+      assessment.coverage !== 'complete' ||
+      operatorScalar(assessment, 'candidateValid') !== 1 ||
+      latencyMs === null ||
+      latencyMs <= 0
+    )
+      throw new Error(
+        'Metric exploration requires a distinct correct candidate measured under the incumbent conditions',
+      );
+    const candidateProfile = await profile(
+      input.exploration.diagnosticMeasurementRef,
+      seed,
+      assessment,
+      context,
+    );
+    const source = await readOperatorSource(seed, assessment, context);
+    exploration = {
+      ...input.exploration,
+      latencyMs,
+      sourcePath: source.sourcePath,
+      sourceFiles: Object.entries(source.files).map(([path, content]) => ({
+        path,
+        content,
+      })),
+      profileFeedback: candidateMetricFeedback(diagnostic, candidateProfile),
+    };
+  }
   const metricContext = {
     phase: 'metrics',
     profile: profileView,
@@ -151,6 +193,7 @@ export async function prepareMetrics(
           profile: profileView,
           history: metricContext.history,
           staticHistory: metricContext.staticHistory,
+          ...(exploration === undefined ? {} : { exploration }),
           hardwareContext: hardware?.text ?? null,
         },
       },
@@ -200,6 +243,7 @@ export async function prepareMetrics(
       profile: profileView,
       history: metricContext.history,
       staticHistory: metricContext.staticHistory,
+      ...(exploration === undefined ? {} : { exploration }),
       hardwareContext: hardware?.text ?? null,
     },
     generatePrompt: loaded.metricsGenerate,

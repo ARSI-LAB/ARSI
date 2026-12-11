@@ -17,6 +17,11 @@ async function run(
     values?: Array<number | null>;
     maxRounds?: number;
     maxRejectedProfiles?: number;
+    maxExplorationProfiles?: number;
+    staticCandidateValue?: number;
+    repeatStaticCandidateValue?: number;
+    selectorMetric?: string;
+    baselineValue?: number;
     maxNoImprovement?: number;
     maxConsecutiveNoChange?: number;
     noChangeRounds?: number[];
@@ -89,9 +94,14 @@ async function run(
         options.invalidFinal && path === 'steps/evaluate_final'
           ? 0
           : candidate === 'baseline'
-            ? 10
-            : (options.values?.[round - 1] ??
-              (candidate.startsWith('bad') ? 0 : 10));
+            ? (options.baselineValue ?? 10)
+            : candidate === 'static-candidate'
+              ? evaluation > 1 &&
+                options.repeatStaticCandidateValue !== undefined
+                ? options.repeatStaticCandidateValue
+                : (options.staticCandidateValue ?? 10)
+              : (options.values?.[round - 1] ??
+                (candidate.startsWith('bad') ? 0 : 10));
       const ref = `m${++evaluation}`;
       measurements.set(ref, { candidate, value });
       return {
@@ -127,7 +137,7 @@ async function run(
             ? input.candidateMeasurementRef
             : input.incumbentMeasurementRef,
         ),
-        metric: 'latencyMeanMs',
+        metric: options.selectorMetric ?? 'latencyMeanMs',
         incumbentValue: incumbent.value,
         candidateValue: candidate.value > 0 ? candidate.value : null,
         selectedValue: accepted ? candidate.value : incumbent.value,
@@ -138,6 +148,22 @@ async function run(
         action: 'summarize',
         historyRef: `h${input.round ?? input.attempt}`,
         summaryRef: `s${input.round ?? input.attempt}`,
+      };
+    if (
+      input.phase === 'static' &&
+      input.action === 'propose' &&
+      ((input.attempt === 1 && options.staticCandidateValue !== undefined) ||
+        (input.attempt === 2 &&
+          options.repeatStaticCandidateValue !== undefined))
+    )
+      return {
+        action: 'propose',
+        status: 'created',
+        candidateRef: 'static-candidate',
+        diffRef: 'static-diff',
+        rationale: 'structural static proposal',
+        analysisRef: 'static-analysis',
+        reasonCode: 'created',
       };
     if (input.phase === 'static')
       return {
@@ -223,6 +249,9 @@ async function run(
     ...(options.maxRejectedProfiles === undefined
       ? {}
       : { maxRejectedProfiles: options.maxRejectedProfiles }),
+    ...(options.maxExplorationProfiles === undefined
+      ? {}
+      : { maxExplorationProfiles: options.maxExplorationProfiles }),
     ...(options.maxConsecutiveNoChange === undefined
       ? {}
       : { maxConsecutiveNoChange: options.maxConsecutiveNoChange }),
@@ -474,6 +503,148 @@ test('near misses get bounded diagnostics while the next round keeps its incumbe
     control.calls.filter(({ input }) => input.action === 'profile').length,
     1,
   );
+});
+
+test('AscendC exploration profiles a slower candidate and gives its measured feedback one more round', async () => {
+  const { output, calls } = await run({
+    values: [15, 14],
+    applicationFormat: 'ascendc',
+    maxRounds: 4,
+    maxNoImprovement: 1,
+    maxRejectedProfiles: 0,
+    maxExplorationProfiles: 1,
+  });
+  assert.deepEqual(
+    calls
+      .filter(({ input }) => input.action === 'profile')
+      .map(({ input }) => input.candidateRef),
+    ['baseline', 'c1'],
+  );
+  const secondRound = calls.find(
+    ({ input }) => input.action === 'propose' && input.round === 2,
+  );
+  assert.equal(secondRound?.input.parentCandidateRef, 'baseline');
+  assert.equal(secondRound?.input.historyRef, 'h1');
+  assert.equal(output.stopReason, 'no-improvement');
+  const firstRound = object((output.metricsRounds as JsonValue[])[0]);
+  assert.equal(firstRound.candidateDiagnosticMeasurementRef, 'p2');
+  assert.equal(firstRound.accepted, false);
+  assert.equal(output.bestCandidateRef, 'baseline');
+  assert.deepEqual(
+    calls
+      .filter(({ input }) => input.action === 'full-call')
+      .map(({ input }) => input.candidateRef),
+    ['baseline', 'baseline'],
+  );
+});
+
+test('a slower static candidate is profiled once for the first AscendC metrics proposal', async () => {
+  const { output, calls } = await run({
+    staticCandidateValue: 15,
+    values: [15, 8],
+    applicationFormat: 'ascendc',
+    maxRounds: 3,
+    maxExplorationProfiles: 1,
+  });
+  const proposals = calls.filter(
+    ({ input }) => input.action === 'propose' && input.phase === 'metrics',
+  );
+  assert.equal(proposals[0]?.input.parentCandidateRef, 'baseline');
+  assert.equal(proposals[0]?.input.diagnosticMeasurementRef, 'p1');
+  assert.deepEqual(proposals[0]?.input.exploration, {
+    candidateRef: 'static-candidate',
+    assessmentMeasurementRef: 'm2',
+    diagnosticMeasurementRef: 'p2',
+  });
+  assert.equal(proposals[1]?.input.exploration, null);
+  assert.deepEqual(
+    calls
+      .filter(({ input }) => input.action === 'profile')
+      .map(({ input }) => input.candidateRef),
+    ['baseline', 'static-candidate', 'c2'],
+  );
+  assert.equal(object(output.delivery).rankedCandidateRef, 'c2');
+  assert.equal(output.bestCandidateRef, 'c2');
+});
+
+test('static profiling requires opt-in, a positive comparison and a feasible candidate', async () => {
+  for (const options of [
+    { staticCandidateValue: 15 },
+    { staticCandidateValue: 15, baselineValue: 0, maxExplorationProfiles: 1 },
+    { staticCandidateValue: 0, maxExplorationProfiles: 1 },
+    {
+      staticCandidateValue: 15,
+      maxExplorationProfiles: 1,
+      selectorMetric: 'other-score',
+    },
+  ]) {
+    const { calls } = await run({
+      ...options,
+      applicationFormat: 'ascendc',
+      maxRounds: 1,
+      noHypothesisRound: 1,
+    });
+    assert.deepEqual(
+      calls
+        .filter(({ input }) => input.action === 'profile')
+        .map(({ input }) => input.candidateRef),
+      ['baseline'],
+    );
+  }
+});
+
+test('AscendC exploration applies only to latency comparisons in metrics rounds', async () => {
+  const { output, calls } = await run({
+    values: [15],
+    applicationFormat: 'ascendc',
+    maxNoImprovement: 1,
+    maxExplorationProfiles: 1,
+    selectorMetric: 'other-score',
+  });
+  assert.equal(
+    calls.filter(({ input }) => input.action === 'profile').length,
+    1,
+  );
+  assert.equal(output.stopReason, 'no-improvement');
+});
+
+test('a static seed promoted on remeasurement only gets incumbent diagnostics', async () => {
+  const { calls } = await run({
+    staticCandidateValue: 15,
+    repeatStaticCandidateValue: 8,
+    applicationFormat: 'ascendc',
+    maxRounds: 1,
+    noHypothesisRound: 1,
+    maxExplorationProfiles: 1,
+  });
+  assert.deepEqual(
+    calls
+      .filter(({ input }) => input.action === 'profile')
+      .map(({ input }) => input.candidateRef),
+    ['static-candidate'],
+  );
+  const metrics = calls.find(
+    ({ input }) => input.action === 'propose' && input.phase === 'metrics',
+  );
+  assert.equal(metrics?.input.exploration, null);
+});
+
+test('unavailable AscendC exploration profiles leave the normal stop in effect', async () => {
+  const { output, calls } = await run({
+    values: [15, 14],
+    applicationFormat: 'ascendc',
+    maxRounds: 4,
+    maxNoImprovement: 1,
+    maxExplorationProfiles: 1,
+    profileFailure: 2,
+  });
+  assert.equal(
+    calls.filter(({ input }) => input.action === 'profile').length,
+    2,
+  );
+  assert.equal((output.metricsRounds as JsonValue[]).length, 1);
+  assert.equal(output.stopReason, 'no-improvement');
+  assert.equal(output.bestCandidateRef, 'baseline');
 });
 
 test('operator checkpoint keeps the selected fifth round after a slower sixth and distinguishes the final verdict', async () => {

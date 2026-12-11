@@ -28,6 +28,20 @@ test('metrics proposal contract requires current evidence and a positive round',
   assert.throws(() =>
     validate(operatorProposerContract.input_schema, { ...input, round: 0 }),
   );
+  const exploration = {
+    candidateRef: 'rejected-static',
+    assessmentMeasurementRef: 'static-assessment',
+    diagnosticMeasurementRef: 'static-profile',
+  };
+  assert.doesNotThrow(() =>
+    validate(operatorProposerContract.input_schema, { ...input, exploration }),
+  );
+  assert.throws(() =>
+    validate(operatorProposerContract.input_schema, {
+      ...input,
+      exploration: { ...exploration, assessmentMeasurementRef: '' },
+    }),
+  );
   assert.throws(() =>
     validate(operatorProposerContract.input_schema, {
       ...input,

@@ -17,6 +17,7 @@ async function run(
     values?: Array<number | null>;
     maxRounds?: number;
     maxNearMissProfiles?: number;
+    maxRejectedProfiles?: number;
     maxExplorationProfiles?: number;
     staticCandidateValue?: number;
     repeatStaticCandidateValue?: number;
@@ -249,6 +250,9 @@ async function run(
     ...(options.maxNearMissProfiles === undefined
       ? {}
       : { maxNearMissProfiles: options.maxNearMissProfiles }),
+    ...(options.maxRejectedProfiles === undefined
+      ? {}
+      : { maxRejectedProfiles: options.maxRejectedProfiles }),
     ...(options.maxExplorationProfiles === undefined
       ? {}
       : { maxExplorationProfiles: options.maxExplorationProfiles }),
@@ -503,6 +507,22 @@ test('near misses get bounded diagnostics while the next round keeps its incumbe
     control.calls.filter(({ input }) => input.action === 'profile').length,
     1,
   );
+});
+
+test('a legacy near-miss allowance controls profiling unless the Recipe sets the current field', async () => {
+  for (const [config, expected] of [
+    [{ maxRejectedProfiles: 0 }, ['baseline']],
+    [{ maxRejectedProfiles: 0, maxNearMissProfiles: 1 }, ['baseline', 'c1']],
+    [{ maxRejectedProfiles: 2, maxNearMissProfiles: 0 }, ['baseline']],
+  ] as const) {
+    const { calls } = await run({ ...config, values: [9.85], maxRounds: 2 });
+    assert.deepEqual(
+      calls
+        .filter(({ input }) => input.action === 'profile')
+        .map(({ input }) => input.candidateRef),
+      expected,
+    );
+  }
 });
 
 test('AscendC exploration profiles a slower candidate and gives its measured feedback one more round', async () => {

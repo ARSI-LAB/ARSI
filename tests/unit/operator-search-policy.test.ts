@@ -203,6 +203,7 @@ test('operator search shares its benchmark task and scopes default Reflection ed
   const recipe = await Recipe.fromJSON(declaration, f.registry, {
     sourcePath: f.recipePath,
   });
+  assert.equal(recipe.policyConfig.maxNearMissProfiles, 2);
   assert.equal(recipe.memory?.trigger.on, 'loop-iteration');
   assert.equal(recipe.memory?.evidenceView, 'training');
   assert.equal(recipe.reflection?.evidenceView, 'training');

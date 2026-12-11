@@ -685,7 +685,8 @@ steps:
           ((state.nearMissRatio <= 1.05 &&
           (state.nearMissRatio < 1 || !some(state.rejectedProfiles, 'nonFasterNearMiss', true)) &&
           state.noImprovementCount + 1 < config.maxNoImprovement &&
-          length(state.rejectedProfiles) - state.explorationProfiles < config.maxNearMissProfiles) ||
+          length(state.rejectedProfiles) - state.explorationProfiles <
+          get(config, 'maxNearMissProfiles', get(config, 'maxRejectedProfiles', null))) ||
           (state.kernelFormat == 'ascendc' && state.latencyObjective && state.nearMissRatio > 1.05 &&
           state.explorationProfiles < config.maxExplorationProfiles)) }}
         then:

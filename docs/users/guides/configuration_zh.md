@@ -206,7 +206,7 @@ arsi run path/to/recipe.yaml
 `policy.config.maxTrials` 必须为正整数（默认 8），同时限制提案轮数，避免反复空提案
 形成无限循环。无修改提案的原因会通过 `observations.previousNoChangeReason` 传入
 下一轮，在上限允许时继续基于当前最优候选提案。空提案消耗一轮提案机会，不消耗
-候选次数，也不重启基线。Runtime 的时间、操作次数和评测次数
+候选次数，也不重启基线。Runtime 的时间和评测次数
 预算，以及取消、错误和清理状态不明，仍可独立停止执行。Policy 的 `stopReason`
 在达到候选上限时为 `max-trials`，先达到提案轮数上限时为 `max-proposal-rounds`，
 其他情况为 `null`。预算耗尽原因记录在实验顶层，并通过 `partialOutput` 保留最后
@@ -236,7 +236,7 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 对启用了指标搜索的 Ascend C 算子，可设置 `policy.config.maxExplorationProfiles`，为通过正确性校验但比当前最优慢超过 5% 的候选预留额外 profiling 次数，默认 0。近邻诊断使用单独的 `maxNearMissProfiles` 额度。每次 profiling 仍计入已配置的实验评测预算。第一轮指标提案可以参考一份已 profiling 的未采纳静态候选的源码和 profiling 反馈，并以当前最优的测量作为比较基线。指标轮自身的探索 profiling 成功后，可将无收益早停延后一轮，让下一轮提案使用该候选的源码、profiling 反馈和最近历史。后续提案仍从当前最优版本出发，并受 `maxRounds` 限制。常规选版阈值和最终完整调用验收继续生效。
 
-实验预算耗尽时，Runtime 会记录 `stopReason: budget-exhausted`，并用 `budgetMetric` 标明触及的上限。Runtime 操作调用仍会记录在 `usage.operations` 中，但 Recipe 不再对操作调用次数设上限。使用 `arsi show <experiment-id>` 查看记录。如果能用最近一次已保存的检查点计算并验证 Policy 输出，记录还会包含 `partialOutput`。对于 `policy.parameter-agent`，部分结果会保留已有的当前最优候选和测量，即使 `candidateFeasible` 为 false。实际停止原因以实验记录顶层的 `stopReason` 为准。
+实验预算耗尽时，Runtime 会记录 `stopReason: budget-exhausted`，并用 `budgetMetric` 标明触及的上限。Runtime 在 `usage.operations` 中记录操作调用次数。旧 Recipe 可以保留 `budget.operations`，加载时会从生效的限制中排除该项。使用 `arsi show <experiment-id>` 查看记录。如果能用最近一次已保存的检查点计算并验证 Policy 输出，记录还会包含 `partialOutput`。对于 `policy.parameter-agent`，部分结果会保留已有的当前最优候选和测量，即使 `candidateFeasible` 为 false。实际停止原因以实验记录顶层的 `stopReason` 为准。
 
 声明 `partial_output` 的策略在运行错误或取消得到处理时也会保存部分结果。算子搜索返回的 `bestCandidateRef` 和 `bestMeasurementRef` 指向已确认的最佳候选及其测量。`finalMeasurementRef` 或 `finalDecisionRef` 为 null 表示对应的最终步骤尚无已提交结果。如果进程退出前未能保存终态，使用 `arsi show <experiment-id> --checkpoint` 可以只读查询已提交的检查点，实验状态和执行进度保持不变。
 

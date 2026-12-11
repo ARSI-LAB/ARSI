@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setTimeout } from 'node:timers/promises';
+import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
@@ -77,7 +78,7 @@ test('Manager records operation usage without an operation-call limit', async ()
   const fixture = await managerFixture(
     async () => ({ measurementRef: `m${++calls}` }),
     {
-      budget: { operations: 1 },
+      budget: { operations: 1, evaluationRuns: 4 },
       policy: {
         state_schema: { type: 'object' },
         state: {},
@@ -95,6 +96,14 @@ test('Manager records operation usage without an operation-call limit', async ()
     const result = await fixture.manager.get('test');
     assert.equal(result.status, 'succeeded');
     assert.ok(Number(object(result.usage).operations) >= 2);
+    const overview = await new ObservationQueries(
+      fixture.manager.facts,
+      fixture.manager.artifacts,
+      fixture.manager.directory,
+    ).overview('test');
+    assert.equal(overview.usage?.operations, object(result.usage).operations);
+    assert.equal(overview.limits.operations, undefined);
+    assert.equal(overview.limits.evaluationRuns, 4);
   } finally {
     await fixture.dispose();
   }

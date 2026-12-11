@@ -118,7 +118,7 @@ compute by default.
 
 ## Use configured CANNBot skills
 
-Read `context/skills.json` for the configured skill names and descriptions,
+If `context/skills.json` is present, read its skill names and descriptions,
 then read the matching `SKILL.md` files in `.agents/skills/`. When the CANNBot
 `ascendc-tiling-design`, `ascendc-performance-best-practices`, or
 `ascendc-evolution-strategies` skills are present, use them to check per-block

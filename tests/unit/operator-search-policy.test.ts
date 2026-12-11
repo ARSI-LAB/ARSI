@@ -825,53 +825,59 @@ test('a blank metric diagnosis reason is rejected and a supplement can supply on
   assert.equal(rounds, 2);
 });
 
-test('AscendC metrics use the measured static seed as read-only context', async (t) => {
-  const f = await setup(t, {
-    markers: ['fixture:latency=15', 'fixture:latency=8'],
-    maxAttempts: 1,
-    ascendcExploration: true,
-    async diagnoseMetrics(context, input) {
-      if (input.exploration === undefined) {
+for (const phase of ['static', 'metrics'] as const)
+  test(`AscendC metrics use a rejected ${phase} candidate as read-only context`, async (t) => {
+    const f = await setup(t, {
+      markers: ['fixture:latency=15', 'fixture:latency=8'],
+      maxAttempts: 1,
+      noIssues: phase === 'metrics',
+      ascendcExploration: true,
+      async diagnoseMetrics(context, input) {
+        if (phase === 'static' && input.exploration === undefined) {
+          await context.callAgentTool('submit_diagnosis', {
+            status: 'no-new-hypothesis',
+            reason: 'The subsequent profile offers no new transformation.',
+          });
+          return { text: '' };
+        }
         await context.callAgentTool('submit_diagnosis', {
-          status: 'no-new-hypothesis',
-          reason: 'The subsequent profile offers no new transformation.',
+          status: 'hypothesis',
+          category: 'vector',
+          summary: 'Tune the structural experiment',
+          reasoning:
+            'Use the incumbent vector evidence and the slower alternative',
+          rootCause: 'Speculative vector overhead',
+          recommendedFix: 'Hoist vector work in the alternative layout',
+          evidence: [object(object(input.evidenceGuide).example)],
         });
         return { text: '' };
-      }
-      await context.callAgentTool('submit_diagnosis', {
-        status: 'hypothesis',
-        category: 'vector',
-        summary: 'Tune the structural experiment',
-        reasoning:
-          'Use the incumbent vector evidence and the slower alternative',
-        rootCause: 'Speculative vector overhead',
-        recommendedFix: 'Hoist vector work in the alternative layout',
-        evidence: [object(object(input.evidenceGuide).example)],
-      });
-      return { text: '' };
-    },
+      },
+    });
+    const result = await f.manager.run(f.recipePath, {
+      id: phase + '-exploration',
+    });
+    assert.equal(result.status, 'succeeded');
+    assert.equal(object(result.output).finalValidity, 'valid');
+    const feedbackRound = phase === 'static' ? 0 : 1;
+    const diagnosis = f.requests.filter(
+      ({ input }) => input.stage === 'diagnose-metrics',
+    )[feedbackRound];
+    const generation = f.requests.filter(
+      ({ input }) => input.stage === 'generate' && input.phase === 'metrics',
+    )[feedbackRound];
+    assert.match(diagnosis?.source ?? '', /fixture:latency=10/u);
+    const evidence = object(diagnosis?.input.exploration);
+    assert.equal(evidence.latencyMs, 15);
+    assert.equal(object(evidence.profileFeedback).status, 'completed');
+    assert.deepEqual(evidence.sourceFiles, [
+      {
+        path: 'input.py',
+        content: operatorFixtureSource('fixture:latency=15'),
+      },
+    ]);
+    assert.deepEqual(generation?.input.exploration, evidence);
+    assert.match(generation?.source ?? '', /fixture:latency=10/u);
   });
-  const result = await f.manager.run(f.recipePath, {
-    id: 'static-exploration',
-  });
-  assert.equal(result.status, 'succeeded');
-  assert.equal(object(result.output).finalValidity, 'valid');
-  const diagnosis = f.requests.find(
-    ({ input }) => input.stage === 'diagnose-metrics',
-  );
-  const generation = f.requests
-    .filter(({ input }) => input.stage === 'generate')
-    .at(-1);
-  assert.match(diagnosis?.source ?? '', /fixture:latency=10/u);
-  const evidence = object(diagnosis?.input.exploration);
-  assert.equal(evidence.latencyMs, 15);
-  assert.equal(object(evidence.profileFeedback).status, 'completed');
-  assert.deepEqual(evidence.sourceFiles, [
-    { path: 'input.py', content: operatorFixtureSource('fixture:latency=15') },
-  ]);
-  assert.deepEqual(generation?.input.exploration, evidence);
-  assert.match(generation?.source ?? '', /fixture:latency=10/u);
-});
 
 test('independent timing instability retains the generated candidate and completed search; recovery adds no effects', async (t) => {
   const f = await setup(t, { markers: ['fixture:latency=8'] });

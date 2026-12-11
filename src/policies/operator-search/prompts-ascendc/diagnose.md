@@ -54,7 +54,7 @@ Return an empty list when the source supports no opportunity.
 
 ## Use configured CANNBot skills
 
-Read `context/skills.json` for the configured skill names and descriptions.
+If `context/skills.json` is present, read its skill names and descriptions.
 When the CANNBot `ascendc-tiling-design` or
 `ascendc-performance-best-practices` skills are present under `.agents/skills/`,
 read their `SKILL.md` for work split and UB buffer planning, or for the relevant

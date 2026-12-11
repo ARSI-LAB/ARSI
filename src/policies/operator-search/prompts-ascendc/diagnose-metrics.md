@@ -14,11 +14,11 @@ that can address several interacting bottlenecks together, such as core
 assignment, staging and DMA pipeline depth. Explain the dependency between the
 changes and separate the hypothesis from observed evidence.
 
-When `exploration` gives a precision-valid rejected static design, read its
-source and `profileFeedback` alongside earlier action summaries and
-rejected-candidate profile feedback in the attempt history. Identify what could be tuned and keep each
-observation attached to the candidate it measures. Use the incumbent's current
-`profile` for the numeric pointers in `evidence`.
+When `exploration` is present, read the rejected candidate's source and
+`profileFeedback`. The candidate can come from static search or the previous
+metrics round. Compare its feedback with earlier action summaries, and identify
+what could be tuned. Keep observations attached to their measured candidates.
+Use the incumbent's current `profile` for the numeric pointers in `evidence`.
 
 The profile is the only authority for measurements. Use its observed kernel metrics and the supplied evidence guide.
 
@@ -31,7 +31,7 @@ evaluator and Policy, not to this diagnosis.
 
 ## Use configured CANNBot skills
 
-Read `context/skills.json` for the configured skill names and descriptions,
+If `context/skills.json` is present, read its skill names and descriptions,
 then read the matching `SKILL.md` files in `.agents/skills/`. When the CANNBot
 `ascendc-performance-best-practices` or `ascendc-evolution-strategies` skills
 are present, use them for target-specific bottleneck guidance and to check

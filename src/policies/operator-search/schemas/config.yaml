@@ -30,10 +30,7 @@ properties:
   maxNearMissProfiles:
     type: integer
     minimum: 0
-  maxRejectedProfiles:
-    type: integer
-    minimum: 0
-    deprecated: true
+    default: 2
   maxExplorationProfiles:
     type: integer
     minimum: 0
@@ -46,11 +43,6 @@ properties:
     type: integer
     minimum: 1
     default: 3
-if:
-  not: { required: [maxRejectedProfiles] }
-then:
-  properties:
-    maxNearMissProfiles: { default: 2 }
 required:
   - goal
   - caseIds

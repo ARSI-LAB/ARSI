@@ -5,7 +5,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CommanderError } from 'commander';
-import type { FactStore } from '../../src/contracts/index.js';
+import type { FactStore, JsonObject } from '../../src/contracts/index.js';
 import { runCommand } from '../../src/entries/cli/commands.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
@@ -276,5 +276,228 @@ test('CLI dispatches experiment actions and nested snapshot actions', async (t) 
   await assert.rejects(
     run('reflection', 'apply', ''),
     /Revision ID is required/,
+  );
+});
+
+test('operator usage separates candidate work from supporting Agent calls', async (t) => {
+  const experiment = {
+    id: 'operator-run',
+    status: 'succeeded',
+    output: { metricsRounds: [{ round: 1 }] },
+  };
+  const startedAt = '2026-12-01T01:00:00.000Z';
+  const finishedAt = '2026-12-01T01:00:00.100Z';
+  const call = (
+    callId: string,
+    contractId: string,
+    options: JsonObject = {},
+  ) => ({
+    experimentId: experiment.id,
+    callId,
+    contractId,
+    parentCallId: 'root',
+    status: 'succeeded',
+    startedAt,
+    finishedAt,
+    ...options,
+  });
+  const agent = (
+    id: string,
+    parentCallId: string,
+    input: JsonObject,
+    sessionId: string,
+  ) =>
+    call(id, 'contract.agent', { parentCallId, input, output: { sessionId } });
+  const receipts = [
+    agent('diagnose', 'p1', { tools: [{ name: 'submit_diagnosis' }] }, 'diag'),
+    call('p1', 'contract.proposer-operator', {
+      path: 'steps/metrics_loop/iteration-0/metrics_propose',
+      input: { action: 'propose' },
+      output: { status: 'created', candidateRef: 'c1' },
+    }),
+    agent('generate', 'p1', { capture: ['candidate'] }, 'generation'),
+    call('p2', 'contract.proposer-operator', {
+      input: { action: 'propose' },
+      output: { status: 'no-change', candidateRef: 'c1' },
+    }),
+    call('fix', 'contract.proposer-operator', {
+      input: { action: 'repair' },
+      output: { status: 'created', candidateRef: 'c2' },
+    }),
+    agent('repair', 'fix', { capture: ['candidate'] }, 'generation'),
+    call('s', 'contract.summarizer-operator', {
+      path: 'steps/metrics_loop/iteration-0/metrics_summarize',
+      startedAt: '2026-12-01T03:00:00.000Z',
+      finishedAt: '2026-12-01T03:00:00.250Z',
+    }),
+    agent('summarize', 's', {}, 'summary'),
+    call('m', 'contract.memory'),
+    agent('memory', 'm', {}, 'memory'),
+    call('r', 'contract.reflection'),
+    agent('reflection', 'r', {}, 'reflection'),
+    call('profile', 'contract.operatorbench', { input: { action: 'profile' } }),
+    call('evaluate', 'contract.operatorbench', {
+      input: { action: 'evaluate' },
+    }),
+    agent('reused-session', 'p1', { capture: ['candidate'] }, 'generation'),
+    call('failed-diagnosis', 'contract.agent', {
+      parentCallId: 'p2',
+      input: { tools: [{ name: 'submit_diagnosis' }] },
+      status: 'failed',
+    }),
+    call('foreign', 'contract.proposer-operator', {
+      experimentId: 'foreign',
+      input: { action: 'propose' },
+      output: { status: 'created', candidateRef: 'foreign' },
+    }),
+  ];
+  const store: FactStore = {
+    async read(kind, id) {
+      if (kind === 'experiments' && id === experiment.id) return experiment;
+      throw Object.assign(new Error('Missing fact'), { code: 'ENOENT' });
+    },
+    write: async () => assert.fail('Inspection must not write facts'),
+    async list() {
+      assert.fail('Prefer streaming facts');
+    },
+    async *scan(kind) {
+      assert.equal(kind, 'calls');
+      yield* receipts;
+    },
+  };
+  const { context } = commandFixture(t, store);
+
+  const baseline = await runCommand(['show', experiment.id], context);
+  assert.deepEqual(JSON.parse(baseline.stdout ?? ''), experiment);
+
+  const report = await runCommand(
+    ['show', experiment.id, '--operator-search-usage'],
+    context,
+  );
+  assert.deepEqual(JSON.parse(report.stdout ?? ''), {
+    ...experiment,
+    operatorSearchUsage: {
+      proposals: { calls: 2, candidatesCreated: 1 },
+      repairs: { calls: 1, candidatesCreated: 1 },
+      profiles: { calls: 1, elapsedMs: 100 },
+      metricsRounds: [
+        {
+          round: 1,
+          committed: true,
+          calls: 2,
+          timedCalls: 2,
+          callElapsedMs: 350,
+        },
+      ],
+      agentCalls: {
+        propose: {
+          calls: 2,
+          recordedSessions: 1,
+          callsWithoutSessionId: 0,
+          elapsedMs: 200,
+        },
+        repair: {
+          calls: 1,
+          recordedSessions: 1,
+          callsWithoutSessionId: 0,
+          elapsedMs: 100,
+        },
+        diagnosis: {
+          calls: 2,
+          recordedSessions: 1,
+          callsWithoutSessionId: 1,
+          elapsedMs: 200,
+        },
+        summary: {
+          calls: 1,
+          recordedSessions: 1,
+          callsWithoutSessionId: 0,
+          elapsedMs: 100,
+        },
+        memory: {
+          calls: 1,
+          recordedSessions: 1,
+          callsWithoutSessionId: 0,
+          elapsedMs: 100,
+        },
+        reflection: {
+          calls: 1,
+          recordedSessions: 1,
+          callsWithoutSessionId: 0,
+          elapsedMs: 100,
+        },
+      },
+    },
+  });
+});
+
+test('operator usage identifies checkpointed rounds and untimed calls in an interrupted search', async (t) => {
+  const experiment = { id: 'interrupted', status: 'cancelled' };
+  const first = 'steps/metrics_loop/iteration-0';
+  const second = 'steps/metrics_loop/iteration-1';
+  const checkpoint = {
+    schemaVersion: 'rsi.policy-checkpoint/v1',
+    identity: 'fixture',
+    journal: {
+      [first + '/append_metric_round']: {
+        result: { kind: 'completed', output: null },
+        patch: { metricsRounds: [{ round: 1 }] },
+      },
+    },
+    boundaries: {},
+  };
+  const calls: JsonObject[] = [
+    {
+      experimentId: experiment.id,
+      callId: 'saved',
+      parentCallId: 'root',
+      path: first + '/metrics_propose',
+      startedAt: '2026-12-01T01:00:00.000Z',
+      finishedAt: '2026-12-01T01:00:00.100Z',
+    },
+    {
+      experimentId: experiment.id,
+      callId: 'pending',
+      parentCallId: 'root',
+      path: second + '/metrics_propose',
+      startedAt: '2026-12-01T02:00:00.000Z',
+    },
+  ];
+  const { context } = commandFixture(t, {
+    async read(kind, id) {
+      assert.equal(id, experiment.id);
+      if (kind === 'experiments') return experiment;
+      assert.equal(kind, 'checkpoints');
+      return checkpoint;
+    },
+    write: async () => assert.fail('Inspection must not write facts'),
+    async list(kind) {
+      assert.equal(kind, 'calls');
+      return calls;
+    },
+  });
+
+  const report = await runCommand(
+    ['show', experiment.id, '--operator-search-usage'],
+    context,
+  );
+  assert.deepEqual(
+    JSON.parse(report.stdout ?? '').operatorSearchUsage.metricsRounds,
+    [
+      {
+        round: 1,
+        committed: true,
+        calls: 1,
+        timedCalls: 1,
+        callElapsedMs: 100,
+      },
+      {
+        round: 2,
+        committed: false,
+        calls: 1,
+        timedCalls: 0,
+        callElapsedMs: null,
+      },
+    ],
   );
 });

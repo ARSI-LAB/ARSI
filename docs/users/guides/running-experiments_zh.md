@@ -148,6 +148,8 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 输出中的 `delivery` 记录排名第一的候选、两次回放的测量和交付决定。`bestCandidateRef` 和 `bestMeasurementRef` 指向交付的候选及其测量。`finalMeasurementRef` 和 `finalValidity` 描述排名第一的候选的回放结果。
 
+运行 `arsi show <experiment-id> --operator-search-usage` 可查看 `operatorSearchUsage`。其中 `proposals` 和 `repairs` 分别统计逻辑提案、修复调用，以及实际创建了候选的调用数。`agentCalls` 分别统计生成、修复、诊断、总结、Memory 和 Reflection 的 Agent 调用数、后端在各阶段返回的不同会话 ID 数、没有返回会话 ID 的调用数，以及有计时记录的调用耗时之和。`profiles` 单独记录设备采样的调用数和耗时。`metricsRounds` 逐轮记录有计时的顶层 Policy 调用数和耗时之和，并根据已保存的输出或检查点标记该轮是否提交。耗时之和排除续跑之间的等待时间，Memory 和 Reflection 继续在各自阶段统计。耗时或提交状态为 null 表示缺少相应的记录。各阶段的耗时可能重叠。统计使用每个逻辑调用当前的持久化回执，排除已被替换的早期重试，以及 Agent 内部未记录的模型请求。实验级操作次数和评测次数预算的含义保持不变。
+
 ## 工作台
 
 ```sh

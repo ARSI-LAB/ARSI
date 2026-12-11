@@ -148,6 +148,8 @@ Reserve two evaluation runs for delivery. After ranking candidates by device ker
 
 The output’s `delivery` object records the ranked candidate, both replay measurements and the decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate’s replay.
 
+Use `arsi show <experiment-id> --operator-search-usage` to include an `operatorSearchUsage` report. `proposals` and `repairs` count logical search actions and the actions that created candidates. `agentCalls` separates generation and repair from diagnosis, summarization, Memory and Reflection. Each stage reports the number of Agent calls, distinct session IDs returned by the backend for that stage, calls without a returned session ID and the sum of known call durations. Device profiling calls and durations are reported under `profiles`. Each `metricsRounds` row reports how many top-level Policy calls have timing, their summed durations, and whether saved output or a checkpoint confirms the round was committed. The sum excludes idle gaps during resume and separately accounts for evolution calls in their own stages. A null duration or commitment value marks missing timing or checkpoint evidence. Stages may overlap in time. The report uses the current persisted receipts for each logical call, omits earlier superseded attempts and does not count internal model requests that the Agent did not record. Experiment-wide operation and evaluation budgets keep their existing semantics.
+
 ## Dashboard
 
 ```sh

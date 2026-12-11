@@ -118,8 +118,33 @@ export async function runCommand(
       '--checkpoint',
       'Read committed partial output if the process did not save a terminal result',
     )
-    .action((id: string, options: { checkpoint?: boolean }, command: Command) =>
-      runJson(command, ({ manager }) => manager.get(id, options)),
+    .option(
+      '--operator-search-usage',
+      'Include operator search call counts and timings',
+    )
+    .action(
+      (
+        id: string,
+        options: { checkpoint?: boolean; operatorSearchUsage?: boolean },
+        command: Command,
+      ) =>
+        runJson(command, async ({ manager }) => {
+          const experiment = await manager.get(id, {
+            checkpoint: options.checkpoint,
+          });
+          if (!options.operatorSearchUsage) return experiment;
+          const { readOperatorSearchUsage } = await import(
+            './run/operator-search-usage.js'
+          );
+          return {
+            ...experiment,
+            operatorSearchUsage: await readOperatorSearchUsage(
+              manager.facts,
+              id,
+              experiment.output,
+            ),
+          };
+        }),
     );
   program
     .command('cancel <experiment-id>')

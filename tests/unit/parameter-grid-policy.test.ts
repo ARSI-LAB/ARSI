@@ -329,6 +329,7 @@ for (const strategy of ['grid', 'optuna'] as const) {
     const recipePath = join(root, 'recipe.yaml');
     const recipe = {
       schemaVersion: 'rsi.recipe/v1',
+      watchdog: false,
       id: 'test-autotune',
       application: {
         plugin: 'test.application',

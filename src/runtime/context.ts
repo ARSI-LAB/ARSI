@@ -47,21 +47,7 @@ export async function createRuntime(
     await registry.dispose();
     throw error;
   }
-  const manager = new Manager({
-    ...options,
-    registry,
-    workerRuntime:
-      options.registry ||
-      options.context ||
-      options.facts ||
-      options.artifacts ||
-      options.workspaces
-        ? undefined
-        : {
-            homeDirectory: options.homeDirectory,
-            pluginDirectories: options.pluginDirectories,
-          },
-  });
+  const manager = new Manager({ ...options, registry });
   registry.context.provide('rsiManager', manager);
   registry.context.provide('rsiArtifacts', manager.artifacts);
   return {

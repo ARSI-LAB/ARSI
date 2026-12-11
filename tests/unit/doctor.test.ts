@@ -137,6 +137,7 @@ async function fixture(): Promise<{
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
       id: 'doctor-fixture',
+      watchdog: false,
       application: { plugin: 'test.application', config: {} },
       policy: { id: 'test.doctor' },
       bindings: { right: { config: { direction: 'maximize' } } },

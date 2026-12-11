@@ -2,13 +2,11 @@
 
 [English](watchdog.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-CLI 和 SDK 都可以启动 Watchdog。使用默认运行服务时，`arsi run` 和通过 `createRuntime({ pluginDirectories })` 启动的 `manager.run()` 都默认启用守护。实验遇到异常时，Watchdog 会请 Agent 查看调用回执和检查点，判断实验能否继续、是否需要重试，或是否需要你介入。
+CLI 和 SDK 都可以启动 Watchdog。`arsi run` 和通过 `createRuntime({ pluginDirectories })` 启动的 `manager.run()` 都默认启用守护。实验遇到异常时，Watchdog 会请 Agent 查看调用回执和检查点，判断实验能否继续、是否需要重试，或是否需要你介入。
 
 ## 选择恢复模式
 
-两个入口都读取 Recipe 顶层的 `watchdog`。工作进程会从磁盘重新加载内置插件和扩展。SDK 使用自定义插件时，通过 `pluginDirectories` 传入插件目录。如果实验依赖只在启动进程里注册的插件或 Policy，请设置 `watchdog: false`，让实验在该进程内运行。
-
-如果 SDK 启动时传入了自己的注册表、上下文或存储服务，省略 `watchdog` 会在启动进程内运行。此时显式设置 `basic` 或 `repair` 会报配置错误。
+两个入口都读取 Recipe 顶层的 `watchdog`。工作进程会从磁盘重新加载内置插件和扩展。SDK 使用自定义插件时，通过 `pluginDirectories` 传入插件目录。如果实验依赖只在启动进程中可用的插件、Policy 或服务，请设置 `watchdog: false`，让实验在该进程内运行。
 
 | Recipe 设置 | Watchdog 可以做什么 |
 | --- | --- |

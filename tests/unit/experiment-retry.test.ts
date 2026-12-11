@@ -161,6 +161,7 @@ for (const priorStatus of ['unknown', 'running'])
         path,
         JSON.stringify({
           schemaVersion: 'rsi.recipe/v1',
+          watchdog: false,
           memory: false,
           reflection: false,
           id: 'test',

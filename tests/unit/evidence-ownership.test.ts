@@ -162,6 +162,7 @@ for (const consumer of ['Manager', 'Reflection'] as const) {
         join(root, 'recipe.yaml'),
         stringify({
           schemaVersion: 'rsi.recipe/v1',
+          watchdog: false,
           memory: false,
           reflection: false,
           id: 'ownership',

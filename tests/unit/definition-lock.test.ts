@@ -101,6 +101,7 @@ test('retry preserves completed steps and locks updated resources for unfinished
     recipe,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      watchdog: false,
       memory: false,
       reflection: false,
       id: 'recipe.locked',

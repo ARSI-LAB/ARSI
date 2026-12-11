@@ -751,6 +751,7 @@ export async function runGepa(options: {
     recipePath,
     stringify({
       schemaVersion: 'rsi.recipe/v1',
+      watchdog: false,
       id: 'gepa-runtime-test',
       application: {
         plugin: fakeApplication.id,

@@ -90,7 +90,6 @@ export async function runWithWatchdog(
     supervisionFailed = true;
     owner.abort(error);
   };
-  const workerRuntime = run.context ? undefined : manager.options.workerRuntime;
   const signal = run.signal
     ? AbortSignal.any([run.signal, owner.signal])
     : owner.signal;
@@ -123,11 +122,7 @@ export async function runWithWatchdog(
     }
     source = await readFile(recipePath, 'utf8');
     raw = parseYaml(source, recipePath);
-    if (
-      raw.watchdog === false ||
-      (raw.watchdog === undefined && !workerRuntime)
-    ) {
-      const declaration = { ...raw, watchdog: false };
+    if (raw.watchdog === false) {
       if (
         run.id &&
         (await optionalFact(manager.facts, 'watchdog-startups', run.id)) &&
@@ -138,19 +133,15 @@ export async function runWithWatchdog(
         if (await isExecutionActive(manager.directory, run.id))
           throw new Error('Experiment execution is active');
         await clearCancellation(run.id);
-        return ordinary(declaration, false);
+        return ordinary(raw, false);
       }
-      return ordinary(declaration);
+      return ordinary(raw);
     }
     config = parseConfig<WatchdogConfig>(
       watchdogConfigSchema,
       raw.watchdog === undefined ? defaultWatchdogConfig : raw.watchdog,
       'recipe.watchdog',
     );
-    if (!workerRuntime)
-      throw new Error(
-        'Watchdog requires file-backed runtime services; load extensions with pluginDirectories',
-      );
     if (run.resume && !run.id)
       throw new Error('Resume requires an experiment id');
     id = safeId(run.id ?? string(raw.id) + '-' + randomUUID().slice(0, 8));
@@ -224,7 +215,8 @@ export async function runWithWatchdog(
       ),
       resume: Boolean(run.resume && previous),
       runtime: {
-        ...workerRuntime,
+        homeDirectory: manager.options.homeDirectory,
+        pluginDirectories: manager.options.pluginDirectories,
         directory: manager.directory,
         rootDirectory: manager.rootDirectory,
       },

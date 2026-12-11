@@ -137,8 +137,6 @@ export interface AttemptOptions extends RunOptions {
 
 interface ManagerOptions extends RuntimeOptions {
   registry: Registry;
-  /** Extension locations a supervised worker can reload with standard runtime services. */
-  workerRuntime?: Pick<RuntimeOptions, 'homeDirectory' | 'pluginDirectories'>;
 }
 export class Manager {
   readonly context: RuntimeContext;

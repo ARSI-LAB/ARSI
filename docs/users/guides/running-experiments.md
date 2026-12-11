@@ -98,7 +98,7 @@ Facts and execution records live in `.rsi/facts/`, immutable artifacts in `.rsi/
 
 ## Cancellation and resume
 
-`arsi run` enables Watchdog by default, including when you resume with `--resume` or load extensions with `--plugin-dir`. For automatic recovery and the Recipe settings that control it, see the [Watchdog guide](watchdog.md).
+Watchdog tries to recover failed runs by default. To allow repairs or turn off automatic recovery, see the [Watchdog guide](watchdog.md).
 
 ```sh
 arsi cancel terminal-skills-01
@@ -141,8 +141,6 @@ For custom plugins, pass the same `--plugin-dir` used to run the experiment. A m
 Cleanup preserves checkpoints, results, logs, and resources still in use by other experiments. A later `--resume` or another experiment of the same type may take longer to start if it needs to pull or rebuild images.
 
 ## Dashboard
-
-Start experiments with `arsi run` and resume them with `arsi run <recipe> --id <id> --resume`. Open the dashboard in the same workspace to view their records.
 
 ```sh
 arsi dashboard --port <port>

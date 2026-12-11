@@ -98,7 +98,7 @@ arsi show terminal-skills-01
 
 ## 取消与恢复
 
-`arsi run` 默认启用 Watchdog，使用 `--resume` 续跑或通过 `--plugin-dir` 加载扩展时也一样。自动恢复的行为和相应的 Recipe 设置见 [Watchdog 使用指南](watchdog_zh.md)。
+实验出错时，Watchdog 默认会尝试恢复。需要允许它修改设置或关闭自动恢复时，见 [Watchdog 使用指南](watchdog_zh.md)。
 
 ```sh
 arsi cancel terminal-skills-01
@@ -141,8 +141,6 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 清理会保留检查点、结果、日志，以及其他实验仍在使用的资源。之后用 `--resume` 续跑或启动同类实验时，如果需要重新拉取或构建镜像，启动时间可能会变长。
 
 ## 工作台
-
-用 `arsi run` 启动实验，用 `arsi run <recipe> --id <id> --resume` 续跑。工作台读取同一工作区的实验记录。
 
 ```sh
 arsi dashboard --port <端口号>

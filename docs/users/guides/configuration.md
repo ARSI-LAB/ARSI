@@ -18,7 +18,7 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 | `bindings`      | No       | Specify the plugins and configuration used by actions in the flow.      | Keys match the selected Policy's `require` names. The Policy uses these names to call plugins; the corresponding Recipe entry selects the implementation and parameters through `plugin` and `config`.                                                    |
 | `budget`        | No       | Limit experiment calls, execution time, and other resources.            | For example, `evaluationRuns: 20` or `elapsedWallMs: 21600000`; see [Limits and budgets](#limits-and-budgets) for the fields.                                                                                                                             |
 | `memory` | No | Update experience at a serial boundary. | Use a boolean or `{ configFile: ./memory.yaml }`. See [Memory](memory.md). |
-| `watchdog` | No | Supervise the experiment and handle failures. | CLI and SDK runs default to `{ mode: basic }`. Use `false` to disable Watchdog or `{ mode: repair }` to allow private configuration changes. See the [Watchdog guide](watchdog.md) for permissions and optional fields. |
+| `watchdog` | No | Handle experiment failures automatically. | Defaults to `basic`. Set `false` to turn it off or `{ mode: repair }` to let the Agent adjust this run’s settings. See the [Watchdog guide](watchdog.md). |
 | `reflection` | No | Revise selected binding resources. | Omit it to inherit the Policy setting. `true` requires a Policy configuration file. Use `false` to disable, or `{ configFile: ./reflection.yaml }` to supply a complete file with `targets.include`. See [Reflection](reflection.md). |
 
 - A Recipe's `config` objects configure the selected Application, Policy, or plugin. Each component's configuration Schema defines the fields and their requirements.
@@ -35,6 +35,8 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 ## Agent and environment variables
 
 Configure the optimization Agent and the evaluated system's Evaluator separately; their model settings are independent. Choose Pi to configure model access in the Recipe, or Codex, Claude Code or DSH to use an installed CLI.
+
+Watchdog uses the Policy’s sole Agent by default. With zero or multiple Agents, it uses `agent.pi`. To choose one yourself, set `watchdog.agentRef` to its binding name in the Policy.
 
 ### Environment variables
 
@@ -179,7 +181,7 @@ RSI launches Codex with `approval_policy = "never"`. Sandbox failures are return
 
 On Windows, if the effective Codex configuration explicitly sets `windows.sandbox` to `"elevated"` or `"unelevated"`, RSI starts the session in `workspace-write` mode with network access. Windows without an explicit sandbox and Linux use `danger-full-access`, so commands can access files and resources available to the account running RSI. Other platforms use a read-only project profile.
 
-Watchdog defaults to `workspace-write` in `repair` mode so Codex can edit the settings copy in the diagnosis directory. An explicit sandbox mode in the Codex binding’s `options` takes precedence. Other calls keep their existing permissions.
+Codex uses `workspace-write` for Watchdog repairs unless you specify a sandbox mode in the Codex binding.
 
 On Windows, RSI removes the Desktop-only `CODEX_WINDOWS_REGISTERED_CORE` variable from its standalone Codex child process so workspace commands can use the standalone sandbox.
 
@@ -257,7 +259,7 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | Pi                                    | `timeoutMs`                                        | Duration limit per model request, in milliseconds.                                                                                                                    | The underlying HTTP client uses 600000 ms (10 minutes).                                                           |
 | Pi                                    | `executionTimeoutMs`                               | Duration limit for a complete Agent call in milliseconds, including requests, tools, compaction, retry waits, and subagents.                                          | No separate duration limit for the complete call.                                                                 |
 | Codex / Claude Code / DSH | `timeoutMs`                                        | Duration limit for the complete Agent call, in milliseconds.                                                                                                          | RSI sets no separate timeout for the call.                                                                        |
-| Watchdog | `watchdog.timeoutMs` | Milliseconds per diagnosis. Overrides the Agent task timeout for this call only. Request timeouts and experiment cancellation still apply. | 30 minutes, or the selected Agent’s task timeout if longer. |
+| Watchdog | `watchdog.timeoutMs` | How long the Agent can spend investigating one failure, in milliseconds. | 30 minutes, or the Agent’s task timeout if longer. |
 | Operator Proposer                     | `modelRequestTimeoutMs`                            | Shared duration limit for a complete model stage in milliseconds, including tool continuations and delegated Agents.                                                  | 120000 ms (2 minutes).                                                                                            |
 | AgentBench Evaluator                  | `services.<service>.maxTokens`                     | Per-turn output-token limit for the model service used by the evaluated Agent.                                                                                        | Determined by Solver or model-service defaults.                                                                   |
 | AgentBench / InferenceBench Evaluator | `run.timeoutSeconds`                               | Duration limit for one benchmark task attempt, in seconds.                                                                                                            | Use the SDK benchmark profile's value; fall back to 7200 seconds (2 hours) if the profile omits it.               |

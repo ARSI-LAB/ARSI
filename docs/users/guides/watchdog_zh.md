@@ -1,50 +1,20 @@
-# Watchdog 使用指南
+# 用 Watchdog 恢复实验
 
 [English](watchdog.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-CLI 和 SDK 都可以启动 Watchdog。`arsi run` 和通过 `createRuntime({ pluginDirectories })` 启动的 `manager.run()` 都默认启用守护。实验遇到异常时，Watchdog 会请 Agent 查看调用回执和检查点，判断实验能否继续、是否需要重试，或是否需要你介入。
+用 CLI 或 SDK 启动实验时，Watchdog 默认开启。某一步报错、请求结果无法确认，或实验意外退出时，它会请 Agent 判断能否继续。比如评分服务短暂掉线，如果预测结果已经保存，恢复后可以直接重试评分。
 
-## 选择恢复模式
+## 要让 Agent 改设置吗？
 
-两个入口都读取 Recipe 顶层的 `watchdog`。工作进程会从磁盘重新加载内置插件和扩展。SDK 使用自定义插件时，通过 `pluginDirectories` 传入插件目录。如果实验依赖只在启动进程中可用的插件、Policy 或服务，请设置 `watchdog: false`，让实验在该进程内运行。
+在 Recipe 顶层设置 `watchdog`。
 
-| Recipe 设置 | Watchdog 可以做什么 |
+| 你希望怎么处理 | Recipe 写法 |
 | --- | --- |
-| 省略，或写 `watchdog: { mode: basic }` | 诊断故障，决定继续运行、按当前设置重试或停止。 |
-| `watchdog: { mode: repair }` | 还允许 Agent 在重试前修改本次实验专用的 Recipe 副本和环境变量。 |
-| `watchdog: false` | 关闭自动诊断与恢复。 |
+| 保留原设置，能继续就继续，需要时重试 | 省略 `watchdog`，默认是 `basic` |
+| 允许 Agent 调整本次实验的配置或环境变量，再重试 | `watchdog: { mode: repair }` |
+| 出错时自己处理 | `watchdog: false` |
 
-## 哪些情况会触发诊断
-
-- 插件调用失败（`rsi/call-failed`）或结果未知（`rsi/call-unknown`），即使调用方已经处理了这个错误，也会触发诊断。
-- 实验失败，例如耗尽实验预算。
-- 实验工作进程意外退出。守护进程会记录退出码或信号，并可启动新的工作进程诊断这次中断。
-
-Memory 或 Reflection 拒绝一次更新时，ARSI 会记录原因并继续实验。如果更新期间的插件调用报错或结果未知，Watchdog 仍会收到相应的调用事件。
-
-实验仍在运行时，Watchdog 会暂停新的独立任务，等正在执行的工作走完已有的回退流程，再进行诊断。相关的几个错误可能合并为一条记录。如果调用可能卡住却不报错，请给调用本身设置超时。
-
-## 理解恢复决定
-
-假设预测结果已经保存，随后调用评分服务失败。接下来怎么处理，取决于调用回执里记录了什么。
-
-| 决定 | 适用情况 |
-| --- | --- |
-| `continue`（继续） | Policy 的回退流程已经取得所需评分。暂停的工作进程可以沿用当前设置继续运行。 |
-| `retry`（重试） | 请求在提交前失败，评分服务也已恢复。ARSI 沿用实验 ID 启动新的工作进程，从检查点续跑。已写入检查点的预测结果可直接用于评分。 |
-| `blocked`（停止） | 服务可能已接单，Agent 无法核实结果，也无法排除重复提交。此时停止恢复，由你核查外部任务。如果重试后仍遇到相同故障，也没有证据表明再试会成功，Agent 同样应当停止。 |
-
-在工作台中打开该实验的 **Watchdog** 页面。**Agent decision** 显示决定和理由，**Changed settings** 列出改过的字段。重试后查看 **Replay progress**，可以确认先前中断的调用是否成功、实验是否完成，或进展是否仍待确认。
-
-## 停止或手动恢复实验
-
-在运行 CLI 的终端按 Ctrl+C，或在同一工作区执行 `arsi cancel <experiment-id>`，可以停止实验及其自动恢复。实验正常结束时，守护也随之结束。如果 Agent 返回 `blocked`，或诊断本身失败、超时，自动恢复也会停止。
-
-处理故障并确认重试安全后，在原工作区执行 `arsi run recipe.yaml --id <experiment-id> --resume`。检查点的兼容条件见[取消与恢复](running-experiments_zh.md#取消与恢复)。
-
-## 可选配置与修复权限
-
-需要给 Agent 补充修复说明时，在 Recipe 中加入以下配置，并在旁边创建 `watchdog.md`。例如可以写「如果评分请求在提交前超时，允许将请求超时调高到 120 秒。实验总预算保持不变。」
+用 `repair` 时，可以在 Recipe 旁边放一份 `watchdog.md`，写明允许改什么。例如可以写「评分请求超时，可以把等待时间延长到 120 秒」。如果允许增加实验预算，写明上限。Agent 把修复写进本次实验使用的配置副本。
 
 ```yaml
 watchdog:
@@ -52,13 +22,16 @@ watchdog:
   promptFile: ./watchdog.md
 ```
 
-| 字段 | 用法 |
-| --- | --- |
-| `mode` | 将 `watchdog` 写成对象时必填，可选 `basic` 或 `repair`。 |
-| `agentRef` | 指定 Policy 声明的一个 `contract.agent` 绑定名。省略时优先使用 Policy 唯一的 Agent 绑定。没有或有多个 Agent 绑定时，使用内置的 `agent.pi`。 |
-| `promptFile` | 补充说明文件的路径，相对于 Recipe 解析。省略时只使用内置恢复说明。 |
-| `timeoutMs` | 单次诊断的时限，单位为毫秒，取正整数。默认给诊断 30 分钟。如果所选 Agent 的任务时限更长，则沿用该时限。可显式设置此字段来缩短或延长诊断时间。请求和实验的时限见[限制与预算](configuration_zh.md#限制与预算)。 |
+SDK 使用自定义插件时，用 `pluginDirectories` 指定插件目录。如果插件、Policy 或服务只在启动脚本里注册，请设置 `watchdog: false`。
 
-在 `repair` 模式下，Agent 可以按授权修改私有的 `settings/recipe.yaml` 和 `settings/environment.json`，重试时经校验后生效。Codex 在诊断目录默认使用 `workspace-write`，显式设置的 Agent 绑定沙箱权限优先。
+## 实验停下了怎么办？
 
-在修复说明中写明允许修改的字段，以及允许增加多少预算。这些授权由 Agent 按说明执行。ARSI 校验配置和检查点的兼容性。内置说明把框架代码、原项目文件、数据集、模型、评分规则和已有结果排除在修复范围之外。
+打开实验的 **Watchdog** 页面，可以看到出错原因、Agent 改过的设置和重试结果。看到 `blocked` 表示需要你处理。例如，评分请求超时了，Agent 查不到服务是否已经接单。这时先去评分服务查看任务，避免重复提交。
+
+处理好问题后，在原工作区用原实验 ID 续跑。假设这次的 ID 是 `grading-01`。
+
+```sh
+arsi run recipe.yaml --id grading-01 --resume
+```
+
+要主动停止实验和自动恢复，按 Ctrl+C。遇到一直等待、也没有报错的调用，请给该调用设置超时，Watchdog 才能在超时后介入。

@@ -1,50 +1,20 @@
-# Watchdog guide
+# Recover an experiment with Watchdog
 
 English | [简体中文](watchdog_zh.md) · [Getting started](../getting-started.md)
 
-`arsi run` and SDK experiments started with `createRuntime({ pluginDirectories })` and `manager.run()` enable Watchdog by default. When a problem interrupts an experiment, Watchdog asks an Agent to inspect the call receipts and checkpoints. The Agent decides whether the experiment can continue, needs a retry, or needs your help.
+Watchdog is on by default for CLI and SDK runs. If a step fails, its result is unknown, or the experiment exits unexpectedly, an Agent checks whether the run can continue. For example, if the grading service goes offline after predictions have been saved, ARSI can reuse those predictions and retry grading.
 
-## Choose a recovery mode
+## May the Agent change settings?
 
-Set `watchdog` at the top level of the Recipe for either entrypoint. A worker reloads built-ins and plugins from disk. For custom SDK plugins, pass their directories in `pluginDirectories`. If the experiment relies on plugins, policies, or services available only in the host process, set `watchdog: false` to run it there.
+Set `watchdog` at the top level of the Recipe.
 
-| Recipe setting | What Watchdog can do |
+| What you want | Recipe setting |
 | --- | --- |
-| Omitted or `watchdog: { mode: basic }` | Inspect the failure and continue, retry with the current settings, or stop. |
-| `watchdog: { mode: repair }` | Also let the Agent edit this experiment’s private Recipe copy and environment overrides before a retry. |
-| `watchdog: false` | Run without automatic diagnosis or recovery. |
+| Keep the current settings and continue or retry when possible | Omit `watchdog` to use the default `basic` mode |
+| Let the Agent adjust this run’s configuration or environment variables before retrying | `watchdog: { mode: repair }` |
+| Handle failures yourself | `watchdog: false` |
 
-## When Watchdog steps in
-
-- A plugin call fails (`rsi/call-failed`) or its outcome is unknown (`rsi/call-unknown`), even if its caller handles the error.
-- The experiment fails, for example when it exhausts a budget.
-- The experiment worker exits unexpectedly. The supervising process records the exit code or signal and can start a replacement worker to diagnose the interruption.
-
-When Memory or Reflection rejects an update, ARSI records the reason and continues the experiment. If a plugin call fails during the update or its outcome is unknown, Watchdog still receives the corresponding call event.
-
-During a live run, Watchdog lets work already in progress finish its fallback and pauses new independent work for diagnosis. Related failures can appear in one incident. For a call that might hang silently, set a timeout on the call itself.
-
-## Understand a recovery decision
-
-Suppose a prediction has been saved and a call to the grading service fails. What happens next depends on what the receipts show.
-
-| Decision | When it fits |
-| --- | --- |
-| `continue` | The Policy’s fallback already produced the required grade. A paused worker can proceed with its current settings. |
-| `retry` | The request failed before submission and the grading service is healthy again. A new worker resumes under the same experiment ID. If the prediction step was checkpointed, grading can reuse its result. |
-| `blocked` | The service may have accepted the job, and the Agent cannot verify its outcome or rule out a duplicate. Recovery stops so you can check the external job. A repeated failure with no evidence that another attempt can succeed also calls for stopping. |
-
-In the dashboard, open the experiment’s **Watchdog** page. Check **Agent decision** for the reason and **Changed settings** for any edits. After a retry, **Replay progress** shows whether the interrupted calls succeeded, the experiment completed, or progress is still unconfirmed.
-
-## Stop or resume an experiment
-
-Press Ctrl+C in the running CLI or run `arsi cancel <experiment-id>` from the same workspace to stop the experiment and its recovery. Supervision ends when the experiment completes. Automatic recovery also stops if the Agent returns `blocked` or diagnosis fails or times out.
-
-After you resolve the cause and verify that replay is safe, run `arsi run recipe.yaml --id <experiment-id> --resume` in the original workspace. See [cancellation and resume](running-experiments.md#cancellation-and-resume) for checkpoint compatibility.
-
-## Optional settings and repair permissions
-
-To give the Agent repair instructions, add this to the Recipe and create `watchdog.md` beside it. An instruction might read “If grading times out before submission, you may raise its request timeout to 120 seconds. Keep the experiment budget fixed.”
+With `repair`, you can put a `watchdog.md` file beside the Recipe to say which changes you allow. For example, “If a grading request times out, you may raise its timeout to 120 seconds.” If you allow a budget increase, give an upper limit. The Agent applies repairs to this experiment’s copy of the settings.
 
 ```yaml
 watchdog:
@@ -52,13 +22,16 @@ watchdog:
   promptFile: ./watchdog.md
 ```
 
-| Field | How to use it |
-| --- | --- |
-| `mode` | Required when supplying a `watchdog` object. Choose `basic` or `repair`. |
-| `agentRef` | Name a `contract.agent` binding declared by the Policy. If omitted, Watchdog uses the sole Agent binding when there is one, and built-in `agent.pi` otherwise. |
-| `promptFile` | Path to additional instructions, relative to the Recipe. Omit it to use the built-in recovery instructions alone. |
-| `timeoutMs` | Positive integer in milliseconds for one diagnosis. Defaults to 30 minutes or the selected Agent’s task timeout, whichever is longer. Set this field to give diagnosis a shorter or longer deadline. See [limits and budgets](configuration.md#limits-and-budgets) for request and experiment timeouts. |
+For custom SDK plugins, pass the plugin directories in `pluginDirectories`. If the experiment depends on plugins, policies, or services registered only in your startup script, set `watchdog: false`.
 
-In `repair` mode, authorized edits go in the private `settings/recipe.yaml` and `settings/environment.json`. A retry loads them after validation. Codex defaults to `workspace-write` in the diagnosis directory. An explicit sandbox setting on its Agent binding takes precedence.
+## What if the experiment stops?
 
-Use the instructions to name the fields the Agent may change and any budget increase you authorize. The Agent interprets those limits. ARSI validates the settings and checkpoint compatibility. The recovery instructions keep framework code, original project files, datasets, models, scoring rules and saved results outside the scope of repair.
+Open the experiment’s **Watchdog** page to see what went wrong, which settings the Agent changed, and whether a retry succeeded. A `blocked` decision means you need to step in. For example, the Agent may be unable to tell whether the grading service accepted a request before it timed out. Check the job with the grading service before retrying to avoid submitting it twice.
+
+Once you have resolved the problem, resume from the original workspace using the same experiment ID. For a run named `grading-01`, use the following command.
+
+```sh
+arsi run recipe.yaml --id grading-01 --resume
+```
+
+To stop the experiment and automatic recovery yourself, press Ctrl+C. If a call can hang without reporting an error, set a timeout on that call so Watchdog can respond when it expires.

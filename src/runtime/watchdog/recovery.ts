@@ -169,7 +169,7 @@ export async function diagnose(
   const timeoutMs =
     config.timeoutMs ??
     Math.max(
-      600_000,
+      30 * 60_000,
       agentExecutionTimeoutMs(
         binding.definition.configSchema,
         binding.config,

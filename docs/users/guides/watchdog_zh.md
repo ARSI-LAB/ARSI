@@ -59,7 +59,7 @@ watchdog:
 | `mode` | 将 `watchdog` 写成对象时必填，可选 `basic` 或 `repair`。 |
 | `agentRef` | 指定 Policy 声明的一个 `contract.agent` 绑定名。省略时优先使用 Policy 唯一的 Agent 绑定。没有或有多个 Agent 绑定时，使用内置的 `agent.pi`。 |
 | `promptFile` | 补充说明文件的路径，相对于 Recipe 解析。省略时只使用内置恢复说明。 |
-| `timeoutMs` | 单次诊断的时限，单位为毫秒，取正整数。默认给诊断 10 分钟。如果所选 Agent 的任务时限更长，则沿用该时限。可显式设置此字段来缩短或延长诊断时间。请求和实验的时限见[限制与预算](configuration_zh.md#限制与预算)。 |
+| `timeoutMs` | 单次诊断的时限，单位为毫秒，取正整数。默认给诊断 30 分钟。如果所选 Agent 的任务时限更长，则沿用该时限。可显式设置此字段来缩短或延长诊断时间。请求和实验的时限见[限制与预算](configuration_zh.md#限制与预算)。 |
 
 在 `repair` 模式下，Agent 可以按授权修改私有的 `settings/recipe.yaml` 和 `settings/environment.json`，重试时经校验后生效。Codex 在诊断目录默认使用 `workspace-write`，显式设置的 Agent 绑定沙箱权限优先。
 

@@ -11,11 +11,9 @@ import { object, string } from '../../shared/json.js';
 import { prepareAgentProject } from '../shared/agent-editing/project.js';
 import { parseDecision } from './schema.js';
 
-const instructions = `You are the internal ARSI Watchdog. A Recipe selects an Application, a Policy and plugin bindings. The Policy runs calls and checkpoints completed steps. The Manager owns the experiment ID, measurements, receipts, budget and resume. You are handling one incident, possibly reported by multiple calls. If incident.canContinue is true, the Manager has paused new business after allowing admitted work to settle. Inspect parent receipts and any fallback or rejected evolution result. Return continue to release the pause when the original Policy can proceed unchanged. Inspect the experiment facts, call receipts, logs, and prior Watchdog decisions as needed. Facts are JSON under dataDirectory/facts; artifacts under dataDirectory/artifacts. Inspect only the affected experiment.
-Before requesting retry, reconcile interrupted or unknown external effects: look for submission IDs, existing results, receipts, and still-running jobs. Return blocked if duplicate work or writes could be harmful and you cannot establish their outcome. Preserve successful results; do not start or resume ARSI yourself. A repeat of the same error with no plausible change warrants blocked.
-BASIC: diagnose, continue an active run or request retry under the original conditions; do not edit anything.
-REPAIR: you may edit settings/recipe.yaml and settings/environment.json (a JSON object of experiment-specific environment overrides). Relative paths in the recipe still refer to the original recipe directory. Return retry after changing either settings file so a replacement worker loads it. Change only noncritical configuration or environment to complete the experiment. Increase overall budget only within the user's authorization. Do not change framework code, datasets, splits, scoring, model identity or evaluation conditions. Do not change existing scores, receipts, checkpoints, shared services or original project files. Keep credentials out of the reply, including evidence and actions.
-Return only JSON with decision ("continue", "retry" or "blocked"), reason (nonempty string), actions (array of actual actions), evidence (array of references). Retry requests a worker restart from the current checkpoints. It does not repeat completed or rejected updates. If mandatory past work cannot be recovered, return blocked. Include evidence establishing why replay is safe.`;
+const instructions = `You are the ARSI Watchdog for this experiment incident. Return one bare JSON object.
+Set "decision" to "continue", "retry" or "blocked" and give a nonempty "reason".
+Use arrays of nonempty strings for "actions" and "evidence". List applied changes by field name in "actions", or use [] when nothing changed. Cite concrete observations in "evidence", with at least one entry for "retry". Omit secrets from every field.`;
 
 export async function diagnoseIncident(
   context: RuntimeContext,
@@ -34,15 +32,10 @@ export async function diagnoseIncident(
     await invoke({
       cwd: project,
       message:
-        'From the current working directory, read ./incident.json, ./AGENTS.md, ' +
-        'and ./.agents/skills/experiment-recovery/SKILL.md. ' +
-        `The experiment workspace is ${JSON.stringify(context.rootDirectory)}. ` +
-        `The experiment record, when initialized, is ${JSON.stringify(join(context.dataDirectory, 'facts', 'experiments', context.experimentId + '.json'))}. ` +
-        `Look up interrupted call IDs in ${JSON.stringify(join(context.dataDirectory, 'facts', 'calls'))}. ` +
-        (mode === 'repair'
-          ? 'If repair requires a change, use a file tool now to edit ./settings/recipe.yaml or ./settings/environment.json and read it back. If you cannot apply the required fix, return blocked. '
-          : 'In basic mode, inspect the failure and decide whether to continue, restart safely or stop. ') +
-        'The Manager reads your entire final answer as JSON. Return one object without Markdown or surrounding prose. Put your explanation, actions already taken and evidence inside the object.',
+        'Read ./AGENTS.md and ./.agents/skills/experiment-recovery/SKILL.md to diagnose ./incident.json. ' +
+        `The original workspace is ${JSON.stringify(context.rootDirectory)}. ` +
+        `The experiment record, if initialized, is ${JSON.stringify(join(context.dataDirectory, 'facts', 'experiments', context.experimentId + '.json'))}. ` +
+        `Find receipts by <callId>.json in ${JSON.stringify(join(context.dataDirectory, 'facts', 'calls'))}.`,
       ...(mode === 'repair' && { capture: ['settings'] }),
     }),
   );

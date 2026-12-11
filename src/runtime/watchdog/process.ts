@@ -2,16 +2,19 @@ import { fork } from 'node:child_process';
 import { getLogger, type LogRecord } from '@logtape/logtape';
 import type { JsonObject } from '../../contracts/index.js';
 import type { RuntimeOptions } from '../context.js';
+import type { Registry } from '../registry/index.js';
 import type { WatchdogConfig } from '../../contracts/recipe.js';
 import { object, string } from '../../shared/json.js';
 import type { RunOptions } from '../manager/index.js';
 
+export type WorkerRuntimeOptions = Pick<
+  RuntimeOptions,
+  'rootDirectory' | 'directory' | 'pluginDirectories' | 'homeDirectory'
+>;
+
 export interface WorkerRequest {
   attemptId: string;
-  runtime: Pick<
-    RuntimeOptions,
-    'rootDirectory' | 'directory' | 'pluginDirectories' | 'homeDirectory'
-  >;
+  runtime: WorkerRuntimeOptions;
   id: string;
   recipePath: string;
   config: WatchdogConfig;
@@ -22,6 +25,24 @@ export interface WorkerRequest {
   forwardLogs: boolean;
   incident?: JsonObject;
   settings: string;
+}
+
+/** Snapshot file-backed registrations after startup and recheck them before each run. */
+export function createWorkerRuntimeResolver(
+  options: RuntimeOptions,
+  registry: Registry,
+): (() => WorkerRuntimeOptions | undefined) | undefined {
+  if (
+    options.registry ||
+    options.context ||
+    options.facts ||
+    options.artifacts ||
+    options.workspaces
+  )
+    return undefined;
+  const matches = registry.captureRegistrationState();
+  const { homeDirectory, pluginDirectories } = options;
+  return () => (matches() ? { homeDirectory, pluginDirectories } : undefined);
 }
 
 /** Only decisions that end the worker cross the process boundary. */

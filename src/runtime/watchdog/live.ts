@@ -5,7 +5,6 @@ import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import type {
   CallFailedEvent,
   CallUnknownEvent,
-  EvolutionRejectedEvent,
   ExperimentFinishedEvent,
 } from '../../contracts/runtime/events.js';
 
@@ -18,37 +17,28 @@ export interface WatchdogAttempt {
   terminal(status: ExperimentFinishedEvent['status']): void;
 }
 
-type ProblemEvent = CallFailedEvent | CallUnknownEvent | EvolutionRejectedEvent;
+type ProblemEvent = CallFailedEvent | CallUnknownEvent;
 
 function incidentEvidence(
   events: ProblemEvent[],
   terminal?: { detail: string; budgetMetric?: string },
 ): JsonObject {
-  const calls = events
-    .filter((event) => 'callId' in event)
-    .map(({ callId, parentCallId, bindingId, path, status }) => ({
+  const calls = events.map(
+    ({ callId, parentCallId, bindingId, path, status }) => ({
       callId,
       parentCallId,
       bindingId,
       path,
       status,
-    }));
-  const evolutions = events
-    .filter((event) => 'evolutionId' in event)
-    .map(({ evolutionId, kind, stepPath }) => ({
-      evolutionId,
-      kind,
-      stepPath,
-    }));
+    }),
+  );
   return {
     trigger:
       !events.length || terminal?.budgetMetric
         ? 'experiment-failed'
         : calls.some((call) => call.status === 'unknown')
           ? 'call-unknown'
-          : evolutions.length
-            ? 'evolution-rejected'
-            : 'call-failed',
+          : 'call-failed',
     detail: [
       ...(terminal ? [terminal.detail] : []),
       ...(terminal?.budgetMetric
@@ -57,12 +47,8 @@ function incidentEvidence(
       ...calls.map(
         (call) => call.bindingId + ' at ' + call.path + ': ' + call.status,
       ),
-      ...evolutions.map(
-        (event) => event.kind + ' at ' + event.stepPath + ': rejected',
-      ),
     ].join('\n'),
     calls,
-    evolutions,
     interruptedCalls: calls.map((call) => call.callId),
     ...(terminal?.budgetMetric && {
       stopReason: 'budget-exhausted',
@@ -96,16 +82,12 @@ export class WatchdogDispatch {
     const observe = this.observe.bind(this);
     scope.event.on('rsi/call-failed', observe);
     scope.event.on('rsi/call-unknown', observe);
-    scope.event.on('rsi/evolution-rejected', observe);
     scope.event.on('rsi/experiment-finished', ({ status }) => terminal(status));
     events.activate(scope);
   }
 
   observe(event: ProblemEvent): void {
-    this.pending.set(
-      'callId' in event ? event.callId : event.evolutionId,
-      event,
-    );
+    this.pending.set(event.callId, event);
   }
 
   async failed(

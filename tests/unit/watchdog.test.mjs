@@ -26,11 +26,12 @@ test('A healthy file-backed experiment defaults to basic and never invokes diagn
 });
 
 test('An explicit false disables supervision for a failing file-backed Recipe', async (t) => {
-  const { manager, root, run } = await watchdogFixture(t, {
+  const { manager, root, run, runtime } = await watchdogFixture(t, {
     watchdog: false,
     step: step('retry'),
   });
   await assert.rejects(run(), /Transient worker failure/);
+  assert.equal(runtime.registry.context.get('rsiWatchdog'), undefined);
   assert.equal((await manager.get('wd')).recipe.watchdog, false);
   assert.deepEqual(await manager.facts.list('watchdog-startups'), []);
   assert.deepEqual(await manager.facts.list('watchdog'), []);
@@ -183,26 +184,53 @@ test('A crash during a call restarts from the checkpoint and confirms the interr
   );
 });
 
-test('A rejected Memory update triggers diagnosis once and stays checkpointed on retry', async (t) => {
-  const { root, run, manager } = await watchdogFixture(t, {
+async function memoryFixture(t, config = {}) {
+  const fixture = await watchdogFixture(t, {
     memory: { configFile: './memory.yaml' },
   });
   await writeFile(
-    join(root, 'memory.yaml'),
+    join(fixture.root, 'memory.yaml'),
     JSON.stringify({
       trigger: { on: 'after-step', step: 'first' },
       evidence: { view: 'execution' },
-      implementation: { ref: 'test.watchdog-memory' },
+      implementation: { ref: 'test.watchdog-memory', config },
     }),
   );
+  return fixture;
+}
+
+test('A rejected Memory proposal is persisted without invoking the Watchdog Agent', async (t) => {
+  const { root, run, manager } = await memoryFixture(t);
+  assert.equal((await run()).status, 'succeeded');
+  const updates = await manager.facts.list('evolution-runs');
+  assert.equal(updates.length, 1);
+  const [update] = updates;
+  assert.equal(update.status, 'rejected');
+  assert.equal(update.result.reason, 'Executable Memory file: lesson.md');
+  assert.equal(
+    (await manager.facts.read('calls', update.callId)).status,
+    'succeeded',
+  );
+  assert.deepEqual(await manager.facts.list('watchdog'), []);
+  await assert.rejects(readFile(join(root, 'diagnosis.log')), {
+    code: 'ENOENT',
+  });
+});
+
+test('A failed Memory call triggers diagnosis once and its rejection stays checkpointed on retry', async (t) => {
+  const { root, run, manager } = await memoryFixture(t, { failCall: true });
   assert.equal((await run()).status, 'succeeded');
   const updates = await manager.facts.list('evolution-runs');
   assert.equal(updates.length, 1);
   assert.equal(updates[0].status, 'rejected');
   const incident = await onlyIncident(manager);
-  assert.equal(incident.trigger, 'evolution-rejected');
+  assert.equal(incident.trigger, 'call-failed');
   assert.equal(incident.decision, 'retry');
-  assert.equal(incident.evolutions[0].evolutionId, updates[0].evolutionId);
+  assert.deepEqual(incident.interruptedCalls, [updates[0].callId]);
+  assert.equal(
+    await readFile(join(root, 'diagnosis.log'), 'utf8'),
+    'call-failed\n',
+  );
   assert.equal(
     await readFile(join(root, 'business.log'), 'utf8'),
     'prepare\nmemory\nevaluate\n',

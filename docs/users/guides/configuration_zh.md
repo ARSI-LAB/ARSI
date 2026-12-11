@@ -18,7 +18,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                              |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                    |
 | `memory` | 否 | 按边界更新经验。 | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。 |
-| `watchdog` | 否 | 守护实验进程并处理失败。 | 常规 CLI 运行默认使用 `{ mode: basic }`。设为 `false` 可关闭守护，设为 `{ mode: repair }` 可允许修改实验私有配置。对象还支持 `agentRef`、`promptFile` 和 `timeoutMs`。见 [Watchdog 恢复](running-experiments_zh.md#可选的-watchdog-恢复)。 |
+| `watchdog` | 否 | 守护实验进程并处理失败。 | CLI 运行默认使用 `{ mode: basic }`。设为 `false` 可关闭守护，设为 `{ mode: repair }` 可允许修改实验私有配置。权限和可选字段见 [Watchdog 使用指南](watchdog_zh.md)。 |
 | `reflection` | 否 | 修订指定绑定的资源。 | 省略时沿用 Policy 设置。`true` 要求 Policy 已提供配置文件。可设为 `false` 关闭，或用 `{ configFile: ./reflection.yaml }` 指定含 `targets.include` 的完整配置文件。见 [Reflection](reflection_zh.md)。 |
 
 - Recipe 中的 `config` 用来配置所选的 Application、Policy 或插件，具体字段和填写要求由各自的配置 Schema 定义。

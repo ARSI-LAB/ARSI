@@ -7,6 +7,7 @@ import type {
 import { Registry } from './registry/index.js';
 import { Manager } from './manager/index.js';
 import { registerBuiltins } from './builtins.js';
+import { createWorkerRuntimeResolver } from './watchdog/process.js';
 import {
   homePluginDirectories,
   loadPluginDirectories,
@@ -47,24 +48,10 @@ export async function createRuntime(
     await registry.dispose();
     throw error;
   }
-  // A worker can recreate file-backed extensions, but not services injected by an embedder.
-  const embedded =
-    options.registry ||
-    options.context ||
-    options.facts ||
-    options.artifacts ||
-    options.workspaces;
-  const unchanged = embedded ? undefined : registry.captureRegistrationState();
-  const host = {
-    pluginDirectories: options.pluginDirectories,
-    homeDirectory: options.homeDirectory,
-  };
   const manager = new Manager({
     ...options,
     registry,
-    get watchdogHost() {
-      return unchanged?.() ? host : undefined;
-    },
+    getWorkerRuntime: createWorkerRuntimeResolver(options, registry),
   });
   registry.context.provide('rsiManager', manager);
   registry.context.provide('rsiArtifacts', manager.artifacts);

@@ -38,11 +38,6 @@ import {
   saveIncident,
 } from './records.js';
 
-export interface WatchdogHost {
-  pluginDirectories?: readonly string[];
-  homeDirectory?: string | false;
-}
-
 async function initialSettings(
   directory: string,
   id: string,
@@ -95,7 +90,7 @@ export async function runWithWatchdog(
     supervisionFailed = true;
     owner.abort(error);
   };
-  let host: WatchdogHost | undefined;
+  let workerRuntime: WorkerRequest['runtime'] | undefined;
   const signal = run.signal
     ? AbortSignal.any([run.signal, owner.signal])
     : owner.signal;
@@ -128,11 +123,14 @@ export async function runWithWatchdog(
     }
     source = await readFile(recipePath, 'utf8');
     raw = parseYaml(source, recipePath);
-    host =
+    workerRuntime =
       run.context || raw.watchdog === false
         ? undefined
-        : manager.options.watchdogHost;
-    if (raw.watchdog === false || (raw.watchdog === undefined && !host)) {
+        : manager.options.getWorkerRuntime?.();
+    if (
+      raw.watchdog === false ||
+      (raw.watchdog === undefined && !workerRuntime)
+    ) {
       const declaration = { ...raw, watchdog: false };
       if (
         run.id &&
@@ -153,7 +151,7 @@ export async function runWithWatchdog(
       raw.watchdog === undefined ? defaultWatchdogConfig : raw.watchdog,
       'recipe.watchdog',
     );
-    if (!host)
+    if (!workerRuntime)
       throw new Error(
         'Watchdog requires file-backed runtime services; load extensions with pluginDirectories',
       );
@@ -230,10 +228,9 @@ export async function runWithWatchdog(
       ),
       resume: Boolean(run.resume && previous),
       runtime: {
+        ...workerRuntime,
         directory: manager.directory,
         rootDirectory: manager.rootDirectory,
-        pluginDirectories: host.pluginDirectories,
-        homeDirectory: host.homeDirectory,
       },
     };
     // This observes explicit cross-process cancellation only. It never wakes the Agent.

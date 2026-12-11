@@ -127,9 +127,14 @@ test(
     const running = dispatch.run(() => hung.promise, business.signal);
     try {
       dispatch.observe({
-        evolutionId: 'rejected',
-        kind: 'reflection',
-        stepPath: 'steps/first',
+        experimentId: 'wd',
+        callId: 'failed-call',
+        parentCallId: 'root',
+        bindingId: 'step',
+        bindingRef: 'binding',
+        revisionRef: null,
+        path: 'steps/first',
+        status: 'failed',
       });
       const queued = dispatch.run(
         () => assert.fail('Unexpected admission'),
@@ -142,7 +147,8 @@ test(
       await dispatch.failed(reason.message, supervisor.signal, 'elapsedWallMs');
       assert.equal(incidents.length, 1);
       assert.match(incidents[0].detail, /Deadline reached/);
-      assert.equal(incidents[0].evolutions[0].evolutionId, 'rejected');
+      assert.equal(incidents[0].trigger, 'experiment-failed');
+      assert.deepEqual(incidents[0].interruptedCalls, ['failed-call']);
     } finally {
       hung.resolve();
       await running;

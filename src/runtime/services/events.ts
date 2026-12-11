@@ -65,7 +65,6 @@ const ordinaryNotifications = new Set<keyof Events>([
   'rsi/measurement-recorded',
   'rsi/revision-activated',
   'rsi/memory-activated',
-  'rsi/evolution-rejected',
 ]);
 
 /** One independent Cordis root per experiment, with binding-owned subscriptions. */

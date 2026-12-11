@@ -15,7 +15,7 @@ import type { MemoryConfig, ReflectionConfig } from './schema.js';
 
 type CoordinatorOptions = Pick<
   CycleOptions,
-  'context' | 'directory' | 'getDefinition' | 'callId' | 'invoke' | 'onRejected'
+  'context' | 'directory' | 'getDefinition' | 'callId' | 'invoke'
 > & {
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
@@ -105,7 +105,6 @@ export class RuntimeEvolutionCoordinator {
         ...(attempt ? { attempt } : {}),
       },
       priorAttempts: this.priorRuns.get(stepPath),
-      onRejected: this.options.onRejected,
       context,
       directory,
       invoke,

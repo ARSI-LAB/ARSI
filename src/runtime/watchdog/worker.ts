@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { configureSync } from '@logtape/logtape';
 import { createRuntime } from '../context.js';
+import { registerWorkerWatchdog } from '../builtins.js';
 import { workerAttempt } from '../manager/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
@@ -199,6 +200,7 @@ process.once('message', async (request: WorkerRequest) => {
     );
     let result: JsonObject;
     try {
+      await registerWorkerWatchdog(runtime.registry);
       result = await runtime.manager.run(request.recipePath, {
         id: request.id,
         resume: request.resume,

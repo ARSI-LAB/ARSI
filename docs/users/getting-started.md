@@ -229,6 +229,7 @@ Inspect the saved experiment status, Measurement status and coverage, and scores
 - [Use Skills](guides/using-skills.md) with your personal coding Agent, the evaluated Agent, or the optimizer.
 - [Configure Memory](guides/memory.md) to consolidate execution experience and pass it to later optimization calls.
 - [Configure Reflection](guides/reflection.md) to improve plugins using execution evidence and use plugin revisions in the current or future experiments.
+- [Use Watchdog](guides/watchdog.md) to recover an interrupted experiment and check what happened after a retry.
 - Tune inference service parameters with the [grid](../../examples/artifacts/inference/parameter-grid/README.md) or [Optuna](../../examples/artifacts/inference/parameter-tpe/README.md) example.
 - Optimize Triton-Ascend kernels with the [operator optimization example](../../examples/artifacts/kernel/transpose-copy/README.md), including NPU setup, Recipe fields, and evaluation configuration.
 - [Write a Policy](guides/writing-policies.md) to change the experiment flow or stopping rules.

@@ -229,6 +229,7 @@ arsi show terminal-skills-01 # Inspect the saved status and results
 - [使用 Skill](guides/using-skills_zh.md)，为个人编程 Agent、被评测的 Agent 或优化器配置 Skill。
 - [配置 Memory](guides/memory_zh.md)，整理执行经验并传给后续优化调用。
 - [配置 Reflection](guides/reflection_zh.md)，根据执行证据改进插件，并将插件修订版本用于当前或后续实验。
+- [使用 Watchdog](guides/watchdog_zh.md) 恢复中断的实验，并查看重试结果。
 - 调优推理服务参数：参见[网格搜索](../../examples/artifacts/inference/parameter-grid/README.md)或 [Optuna](../../examples/artifacts/inference/parameter-tpe/README.md) 示例。
 - 优化 Triton-Ascend 算子：参见[算子优化示例](../../examples/artifacts/kernel/transpose-copy/README.zh-CN.md)，了解 NPU 环境、Recipe 与评测配置。
 - [编写 Policy](guides/writing-policies_zh.md)，调整实验流程或停止条件。

@@ -1,4 +1,5 @@
-import { runWithWatchdog, type WatchdogHost } from '../watchdog/supervisor.js';
+import { runWithWatchdog } from '../watchdog/supervisor.js';
+import type { WorkerRuntimeOptions } from '../watchdog/process.js';
 import type { WatchdogAttempt } from '../watchdog/live.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
@@ -135,7 +136,7 @@ export interface AttemptOptions extends RunOptions {
 }
 
 export interface RuntimeOptions {
-  watchdogHost?: WatchdogHost;
+  getWorkerRuntime?(): WorkerRuntimeOptions | undefined;
   context?: RuntimeContext;
   rootDirectory?: string;
   directory?: string;
@@ -1063,13 +1064,6 @@ export class Manager {
       }
       const root = context('_root', 'root');
       const evolution = new RuntimeEvolutionCoordinator({
-        onRejected(event) {
-          try {
-            services.event.emit('rsi/evolution-rejected', event);
-          } catch (error) {
-            diagnose('rsi/evolution-rejected', error);
-          }
-        },
         context: root,
         directory: this.directory,
         dispatch,

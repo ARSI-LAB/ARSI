@@ -73,11 +73,20 @@ export function register(registry) {
     id: 'test.watchdog-memory',
     contract: registry.get('memory.agent').contract,
     configSchema: { type: 'object' },
-    async create() {
+    async create({ failCall }) {
       return {
         async execute(_input, ctx) {
           await appendFile(join(ctx.rootDirectory, 'business.log'), 'memory\n');
-          throw new Error('Learning service unavailable');
+          if (failCall) throw new Error('Learning service unavailable');
+          return {
+            status: 'updated',
+            resourceRef: await ctx.artifacts.putJson({
+              kind: 'file-tree',
+              files: [{ path: 'lesson.md', mode: 0o755, base64: '' }],
+            }),
+            changeRef: await ctx.artifacts.putJson({ added: ['lesson.md'] }),
+            reason: 'Add a lesson',
+          };
         },
         async dispose() {},
       };

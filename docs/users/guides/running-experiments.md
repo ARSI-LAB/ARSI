@@ -98,6 +98,8 @@ Facts and execution records live in `.rsi/facts/`, immutable artifacts in `.rsi/
 
 ## Cancellation and resume
 
+For automatic recovery during a run, see the [Watchdog guide](watchdog.md).
+
 ```sh
 arsi cancel terminal-skills-01
 arsi show terminal-skills-01
@@ -137,27 +139,6 @@ RSI retains reusable resources after every run. When you request cleanup, RSI co
 For custom plugins, pass the same `--plugin-dir` used to run the experiment. A missing plugin or a failed instance initialization is reported as `pending` and other bindings are still checked. Evaluator cleanup uses `EVALUATOR_NETWORK_CONFIG` or `~/.arsi-evaluator/network.yaml`. If the file is missing, the receipt stays `pending`. Restore the configuration and retry.
 
 Cleanup preserves checkpoints, results, logs, and resources still in use by other experiments. A later `--resume` or another experiment of the same type may take longer to start if it needs to pull or rebuild images.
-
-## Optional Watchdog recovery
-
-`arsi run` enables Watchdog by default. When an experiment reports an error or its process crashes, an Agent decides whether it can continue. For example, once the grading service comes back online, the experiment can retry just the grading step. If the Agent cannot tell whether a submission went through, it should stop to avoid a duplicate.
-
-- **`basic` (default)** keeps the current settings. The Agent can continue the run, retry from a checkpoint, or stop and explain why.
-- **`repair`** lets the Agent change a private copy of the settings and environment variables for this experiment before retrying. The original Recipe stays unchanged.
-- Set `watchdog: false` at the top level of the Recipe to turn off automatic recovery.
-
-In `repair` mode, Codex can write to the working directory for this diagnosis by default. You can list the settings it may change and the budget ceiling in a `watchdog.md` file next to the Recipe. Omit `promptFile` if you have no additional instructions.
-
-```yaml
-watchdog:
-  mode: repair
-  promptFile: ./watchdog.md
-  timeoutMs: 600000
-```
-
-Watchdog uses the only Agent declared by the Policy. If the Policy declares none or several, it defaults to `agent.pi`. To select a specific Agent binding, set `watchdog.agentRef`.
-
-If diagnoses often time out, increase `watchdog.timeoutMs` (milliseconds). This affects Watchdog only. Watchdog cannot detect a call that hangs silently, so set a timeout on the call itself. If you cancel an experiment, Watchdog will leave it stopped.
 
 ## Dashboard
 

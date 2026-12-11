@@ -117,12 +117,6 @@ export interface MeasurementRecordedEvent {
   readonly bindingId: string;
   readonly measurementRef: string;
 }
-export interface EvolutionRejectedEvent {
-  readonly experimentId: string;
-  readonly evolutionId: string;
-  readonly kind: 'memory' | 'reflection';
-  readonly stepPath: string;
-}
 export interface RevisionActivatedEvent {
   readonly experimentId: string;
   readonly activationId: string;
@@ -187,8 +181,6 @@ declare module '@deepseek-ai/cordis' {
     'rsi/measurement-recorded'(event: MeasurementRecordedEvent): void;
     /** @mode emit Notify committed activation; errors do not roll it back. */
     'rsi/revision-activated'(event: RevisionActivatedEvent): void;
-    /** @mode emit A new rejected evolution result has been persisted. */
-    'rsi/evolution-rejected'(event: EvolutionRejectedEvent): void;
     /** @mode emit Notify a committed Memory activation; errors are diagnostics. */
     'rsi/memory-activated'(event: MemoryActivatedEvent): void;
   }

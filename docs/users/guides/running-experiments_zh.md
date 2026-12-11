@@ -98,6 +98,8 @@ arsi show terminal-skills-01
 
 ## 取消与恢复
 
+运行期间的自动恢复方式见 [Watchdog 使用指南](watchdog_zh.md)。
+
 ```sh
 arsi cancel terminal-skills-01
 arsi show terminal-skills-01
@@ -137,27 +139,6 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 自定义插件请传入运行实验时使用的 `--plugin-dir`。插件缺失或初始化失败时，该绑定会标为 `pending`，其他绑定仍会继续处理。Evaluator 清理使用 `EVALUATOR_NETWORK_CONFIG` 指定的文件，默认路径为 `~/.arsi-evaluator/network.yaml`。文件缺失时，该条记录保持 `pending`，恢复配置后可重试。
 
 清理会保留检查点、结果、日志，以及其他实验仍在使用的资源。之后用 `--resume` 续跑或启动同类实验时，如果需要重新拉取或构建镜像，启动时间可能会变长。
-
-## 可选的 Watchdog 恢复
-
-`arsi run` 默认开启 Watchdog。实验报错或进程崩溃时，Agent 会判断能否继续。比如，评分服务恢复后，可以只重试评分。如果查不清上次提交是否成功，Agent 应停下来，避免重复提交。
-
-- **`basic`（默认）** 保留原配置，继续运行、从检查点重试，或停下来说明原因。
-- **`repair`** 允许 Agent 在重试前修改本次实验的配置副本和环境变量。原 Recipe 保持不变。
-- 在 Recipe 顶层写 `watchdog: false` 可关闭自动恢复。
-
-在 `repair` 模式下，Codex 默认可以写入本次诊断的工作目录。你可以在 Recipe 旁边放一个 `watchdog.md`，写清楚哪些设置可以改、预算最多能加到多少。没有额外要求时，省略 `promptFile` 即可。
-
-```yaml
-watchdog:
-  mode: repair
-  promptFile: ./watchdog.md
-  timeoutMs: 600000
-```
-
-如果 Policy 只声明了一个 Agent，Watchdog 就用它。否则使用 `agent.pi`。也可以用 `watchdog.agentRef` 指定一个 Agent 绑定。
-
-如果诊断经常超时，可以调大 `watchdog.timeoutMs`（毫秒）。它只影响 Watchdog。业务调用卡住却不报错时，Watchdog 不会介入，需要给调用本身设置超时。你主动取消的实验不会自动重启。
 
 ## 工作台
 

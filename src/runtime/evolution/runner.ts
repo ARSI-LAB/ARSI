@@ -1,4 +1,3 @@
-import type { EvolutionRejectedEvent } from '../../contracts/runtime/events.js';
 import { persistFact, PersistenceError } from '../storage/persistence-error.js';
 import type {
   Binding,
@@ -26,7 +25,6 @@ import {
 import type { MemoryConfig, ReflectionConfig } from './validation.js';
 
 export interface CycleOptions {
-  onRejected?(event: EvolutionRejectedEvent): void;
   config: MemoryConfig | ReflectionConfig;
   invocation: {
     policyScopeId: string;
@@ -160,13 +158,6 @@ export async function runEvolutionCycle(
       memoryRef: data.memoryRef ?? null,
     });
     await save(status, { ...data, result, reason: result.reason });
-    if (status === 'rejected')
-      options.onRejected?.({
-        experimentId,
-        evolutionId: identity,
-        kind,
-        stepPath: invocation.stepPath,
-      });
     return result;
   };
   const elapsed = Date.now() - Date.parse(startedAt);

@@ -1,0 +1,34 @@
+# 复测 batch-128 MMOE Ascend C 算子
+
+[English](README.md) | 简体中文
+
+从 950DT 的 RSI 原生实验分别生成 Embedding-Concat 和 ReLU 的 Recipe。复用原始录制输入、模型、检索配置、精度校验、单次调用超时和两次完整回放。生成的 Recipe 省略顶层 `budget`，Runtime 继续统计操作和评测次数。
+
+原始导出配置为每个算子安排 3 次静态尝试和 10 个指标轮。某轮没有改动、没有新假设或连续未提升时，实验 Policy 会继续后续轮次。必需的 profile 采集失败仍可结束指标搜索。接近在任性能的候选沿用当前 Policy 的 profile 规则。对精度通过、落后超过 5% 的候选，`maxExplorationProfiles: 10` 覆盖本次实验所有机会（1 个静态候选，加上最多 9 个有后续指标轮的候选）。
+
+## 生成配置包
+
+在已安装 pnpm 依赖的本版本 RSI 检出中执行。原实验的结果目录须包含 `evidence/{embedding-concat,relu}/effective-recipe.yaml` 和 `evidence/common/device-mapping.json`。两个提案器使用设备记录里的型号和逻辑设备编号作为硬件上下文。第三个参数为包含提交 `2818cd2159ca0c14d4f30f70a940047862771acb` 的本地 [CANNBot Skills 仓库](https://gitcode.com/cann/cannbot-skills)。
+
+```sh
+node examples/artifacts/kernel/mmoe-950dt/prepare-kit.mjs "$results" "$new_kit" "$cannbot_skills_checkout"
+```
+
+配置包记录两个仓库的版本，从 Git 导出四个完整技能目录。提案器在诊断、生成和修复阶段加载 `ascendc-performance-best-practices`、`ascendc-tiling-design`、`ascendc-evolution-strategies` 和 `knowledge-query`。实验目标要求 Agent 在说明中指出使用的技能或参考文件，并关联到源码或 profile 证据。Ascend C 提示词取自同一版本的 Policy。
+
+## 在 950DT 上准备和运行
+
+将配置包复制到已配置的容器，保留原始录制目录的挂载路径。可将 `ARSI_CHECKOUT` 指向已构建的 `arsi-commit.txt` 对应版本，也可把该版本的 `dist/`、`package.json` 和目标平台的生产依赖放入 `$new_kit/cli/`。历史启动脚本需支持 `@python`，并提供模型、Node 24、CANN 和已准备好的 CANNBot 知识库环境（`CANNBOT_KNOWLEDGE_ROOT`，平台 `950`）。每个算子使用一个新的短路径工作目录。
+
+```sh
+export ARSI_CHECKOUT=/path/to/built/ARSI
+"$new_kit/rerun.sh" --prepare-only embedding "$previous_embedding" "$new_embedding" "$runtime_sh"
+"$new_kit/rerun.sh" --run-prepared embedding "$previous_embedding" "$new_embedding" "$runtime_sh"
+"$new_kit/rerun.sh" relu "$previous_relu" "$new_relu" "$runtime_sh"
+```
+
+首次调用设备前，启动脚本执行随包提供的 knowledge-query 脚本查询 950 索引，响应保存在 `.rsi/cannbot-query.json`。Doctor 检查配置的技能目录，结果保存在 `.rsi/rerun-doctor.json`。搜索期间可以对照原生 Agent 的技能读取记录和提案说明，确认具体采用了哪条建议。进入新工作目录后，可用以下命令查看结果和搜索用量。
+
+```sh
+node "${ARSI_CHECKOUT:-$new_kit/cli}/dist/src/entries/cli/main.js" --plugin-dir "$new_kit/plugin" show "$(cat .rsi/rerun-id)" --operator-search-usage --checkpoint
+```

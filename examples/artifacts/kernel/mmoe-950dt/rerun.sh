@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+set -euo pipefail
+umask 077
+
+die() { printf '%s\n' "$*" >&2; exit 1; }
+usage() {
+  echo 'Usage: rerun.sh [--prepare-only|--run-prepared] {embedding|relu} PREVIOUS_WORKSPACE NEW_WORKSPACE HISTORICAL_RUNTIME_SH'
+  echo 'Use the build under kit/cli, or set ARSI_CHECKOUT to a built checkout at the recorded commit.'
+}
+
+mode=prepare-and-run
+case ${1:-} in
+  --help|-h) usage; exit 0 ;;
+  --prepare-only|--run-prepared) mode=$1; shift ;;
+esac
+[[ $# == 4 ]] || { usage >&2; exit 2; }
+kernel=$1
+case $kernel in
+  embedding) task_id=_ngo_embedding_concat_kernel ;;
+  relu) task_id=_ngo_relu_kernel ;;
+  *) die "Unknown kernel: $kernel" ;;
+esac
+
+kit=$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")
+previous=$(realpath -e -- "$2")
+[[ ! -L $3 ]] || die "Use the physical destination path: $3"
+workspace=$(realpath -m -- "$3")
+runtime=$(realpath -e -- "$4")
+recipe="$kit/$kernel.recipe.yaml"
+state="$workspace/.rsi"
+[[ -d $previous && -d $(dirname -- "$workspace") ]] || die 'Both the previous workspace and destination parent must exist'
+[[ $workspace != "$previous" && $workspace != "$previous/"* && $workspace != "$kit" && $workspace != "$kit/"* ]] || die 'Choose a destination outside the previous workspace and the kit'
+[[ -x $runtime && -r $recipe && -r $kit/plugin/index.mjs && -r $kit/cannbot-skills-commit.txt ]] || die 'Missing historical runtime or kit inputs'
+
+if [[ $mode != --run-prepared ]]; then
+  for entry in baseline/input.py task/problem.py task/replay.py task/task.json target.yaml; do
+    [[ -f $previous/$entry ]] || die "Missing workspace file: $previous/$entry"
+  done
+  recorded=$(realpath -e -- "$previous/recorded-inputs")
+  [[ ! -e $previous/task/records && ! -L $previous/task/records ]] || die 'Use a prepared workspace with frozen recordings outside task/'
+
+  # Both the baseline and replay use the original absolute recording paths.
+  python3 - "$previous" "$task_id" <<'PY'
+import ast
+import json
+from pathlib import Path
+import sys
+
+root = Path(sys.argv[1])
+if json.loads((root / 'task/task.json').read_bytes())['id'] != sys.argv[2]:
+    sys.exit('Selected kernel does not match the historical task')
+problem = ast.parse((root / 'task/problem.py').read_bytes())
+record_paths = [Path(ast.literal_eval(node.value)) for node in problem.body
+                if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == '_DATA_DIR' for t in node.targets)]
+frozen = (root / '.rsi/frozen/task/records').resolve(strict=True)
+if len(record_paths) != 1 or not record_paths[0].is_absolute() or record_paths[0].resolve(strict=True) != frozen:
+    sys.exit('Historical task points outside its frozen recordings')
+if not (frozen / 'ascendc_invocations.json').is_file() or not (frozen / 'output_init.pt').is_file():
+    sys.exit('Frozen invocation manifest or initial output is missing')
+PY
+
+  mkdir -- "$workspace" || die "A fresh workspace is required: $workspace"
+  mkdir -- "$state"
+  cp -RL -- "$previous"/{baseline,task,target.yaml} "$workspace/"
+  cp -R -- "$kit"/{cannbot-skills,hardware-context.md} "$workspace/"
+  cp -- "$kit"/{arsi-commit.txt,cannbot-skills-commit.txt} "$state/"
+  cp -- "$recipe" "$workspace/recipe.yaml"
+  ln -s -- "$recorded" "$workspace/recorded-inputs"
+  ln -s -- "$(realpath -e -- "$previous/.rsi/frozen")" "$state/frozen"
+  printf '%s\n' "mmoe-$kernel-$(date -u +%Y%m%d%H%M%S)-$$" > "$state/rerun-id"
+  printf '%s\n' "$previous" > "$state/rerun-source"
+  if [[ $mode == --prepare-only ]]; then
+    printf 'Prepared %s. Use --run-prepared with the same arguments to start.\n' "$workspace"
+    exit 0
+  fi
+fi
+
+[[ -f $state/rerun-source && $(cat -- "$state/rerun-source") == "$previous" && -s $state/rerun-id ]] || die "No matching prepared workspace: $workspace"
+cmp -- "$recipe" "$workspace/recipe.yaml" || die 'Prepared recipe differs from the kit'
+cmp -- "$kit/arsi-commit.txt" "$state/arsi-commit.txt"
+cmp -- "$kit/cannbot-skills-commit.txt" "$state/cannbot-skills-commit.txt"
+cmp -- "$kit/hardware-context.md" "$workspace/hardware-context.md"
+diff -qr -- "$kit/cannbot-skills" "$workspace/cannbot-skills"
+
+checkout="$kit/cli"
+if [[ -n ${ARSI_CHECKOUT:-} ]]; then
+  checkout=$(realpath -e -- "$ARSI_CHECKOUT")
+  [[ $(git -C "$checkout" rev-parse HEAD) == "$(cat -- "$kit/arsi-commit.txt")" ]] || die 'The RSI checkout and kit revisions differ'
+fi
+cli="$checkout/dist/src/entries/cli/main.js"
+[[ -r $cli ]] || die 'Supply the pinned build in kit/cli or set ARSI_CHECKOUT to the built checkout'
+
+cd -- "$workspace"
+runtime_base=$(dirname -- "$(dirname -- "$runtime")")
+exec 8>>"$runtime_base/.rsi/serial.lock"
+flock -n 8 || die 'Another run is using this experiment device'
+exec 9>"$state/rerun.lock"
+flock -n 9 || die "A run is already active in $workspace"
+[[ ! -e $state/rerun-started ]] || die 'This workspace already started a run. Inspect its experiment before starting another.'
+
+# The recorded runtime's @python entry inherits the model, Node, CANN and knowledge environments.
+"$runtime" @python -B "$workspace/cannbot-skills/infra/knowledge-query/scripts/knowledge_query.py" search \
+  --query DataCopyPad --match literal --domain ops --technology ascendc --platform 950 --status stable -k 3 --json \
+  > "$state/cannbot-query.json"
+run_cli=("$runtime" @python -c 'import os, sys; os.execvp("node", ["node", *sys.argv[1:]])' "$cli" --plugin-dir "$kit/plugin")
+"${run_cli[@]}" doctor recipe.yaml --json | tee "$state/rerun-doctor.json"
+id=$(cat -- "$state/rerun-id")
+printf '%s\n' "$id" > "$state/rerun-started"
+exec "${run_cli[@]}" run recipe.yaml --id "$id"

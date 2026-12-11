@@ -1,6 +1,6 @@
 import { runWithWatchdog } from '../watchdog/supervisor.js';
-import type { WorkerRuntimeOptions } from '../watchdog/process.js';
 import type { WatchdogAttempt } from '../watchdog/live.js';
+import type { RuntimeOptions } from '../context.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
@@ -40,7 +40,7 @@ import {
   FileWorkspaces,
   safeId,
 } from '../storage/index.js';
-import { Registry } from '../registry/index.js';
+import { Registry, type RegistrationSnapshot } from '../registry/index.js';
 import { Recipe } from '../loaders/recipe.js';
 import { Policy } from '../policy/index.js';
 import {
@@ -135,15 +135,10 @@ export interface AttemptOptions extends RunOptions {
   declaration?: JsonObject;
 }
 
-export interface RuntimeOptions {
-  getWorkerRuntime?(): WorkerRuntimeOptions | undefined;
-  context?: RuntimeContext;
-  rootDirectory?: string;
-  directory?: string;
+interface ManagerOptions extends RuntimeOptions {
   registry: Registry;
-  artifacts?: ArtifactStore;
-  facts?: FactStore;
-  workspaces?: WorkspaceService;
+  /** Captured after loading built-ins and extensions for a standard file-backed runtime. */
+  fileRegistrations?: RegistrationSnapshot;
 }
 export class Manager {
   readonly context: RuntimeContext;
@@ -198,7 +193,7 @@ export class Manager {
     void job.then(finished, finished);
     return job;
   }
-  constructor(readonly options: RuntimeOptions) {
+  constructor(readonly options: ManagerOptions) {
     this.rootDirectory = resolve(options.rootDirectory ?? process.cwd());
     this.directory = resolve(
       options.directory ?? join(this.rootDirectory, '.rsi'),

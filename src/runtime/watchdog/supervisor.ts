@@ -123,10 +123,15 @@ export async function runWithWatchdog(
     }
     source = await readFile(recipePath, 'utf8');
     raw = parseYaml(source, recipePath);
-    workerRuntime =
-      run.context || raw.watchdog === false
-        ? undefined
-        : manager.options.getWorkerRuntime?.();
+    const { registry, fileRegistrations, homeDirectory, pluginDirectories } =
+      manager.options;
+    if (
+      !run.context &&
+      raw.watchdog !== false &&
+      fileRegistrations &&
+      registry.matchesRegistrations(fileRegistrations)
+    )
+      workerRuntime = { homeDirectory, pluginDirectories };
     if (
       raw.watchdog === false ||
       (raw.watchdog === undefined && !workerRuntime)

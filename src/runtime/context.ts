@@ -7,7 +7,6 @@ import type {
 import { Registry } from './registry/index.js';
 import { Manager } from './manager/index.js';
 import { registerBuiltins } from './builtins.js';
-import { createWorkerRuntimeResolver } from './watchdog/process.js';
 import {
   homePluginDirectories,
   loadPluginDirectories,
@@ -51,7 +50,14 @@ export async function createRuntime(
   const manager = new Manager({
     ...options,
     registry,
-    getWorkerRuntime: createWorkerRuntimeResolver(options, registry),
+    fileRegistrations:
+      options.registry ||
+      options.context ||
+      options.facts ||
+      options.artifacts ||
+      options.workspaces
+        ? undefined
+        : registry.snapshotRegistrations(),
   });
   registry.context.provide('rsiManager', manager);
   registry.context.provide('rsiArtifacts', manager.artifacts);

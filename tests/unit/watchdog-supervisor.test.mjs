@@ -278,6 +278,7 @@ test('A blocked startup can resume under the same ID with Watchdog disabled', as
   await writeFile(join(root, 'remote-job'), 'unknown');
   await assert.rejects(run(), /Remote job outcome unknown/);
   await assert.rejects(manager.get('wd'), { code: 'ENOENT' });
+  await assert.rejects(manager.run(path, { id: 'wd' }), /already exists/);
   await writeFile(path, JSON.stringify({ ...declaration, watchdog: false }));
   await assert.rejects(run(), /already exists/);
   const result = await run({ resume: true });

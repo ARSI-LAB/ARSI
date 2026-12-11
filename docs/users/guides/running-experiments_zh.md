@@ -2,7 +2,7 @@
 
 [English](running-experiments.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-本指南介绍如何校验、运行、检查、取消及重试实验，以及通过 CLI 与工作台排查问题。
+通过 CLI 校验、运行、取消和续跑实验。使用 CLI 或工作台查看结果。
 
 从应当拥有实验 `.rsi/` 目录的工作区运行命令。Recipe 资源路径按声明文件解析，默认数据存储位置则取决于进程工作目录。分别启动的 CLI 和工作台从同一工作区运行时会读取同一存储。
 
@@ -98,7 +98,7 @@ arsi show terminal-skills-01
 
 ## 取消与恢复
 
-运行期间的自动恢复方式见 [Watchdog 使用指南](watchdog_zh.md)。
+`arsi run` 默认启用 Watchdog，使用 `--resume` 续跑或通过 `--plugin-dir` 加载扩展时也一样。自动恢复的行为和相应的 Recipe 设置见 [Watchdog 使用指南](watchdog_zh.md)。
 
 ```sh
 arsi cancel terminal-skills-01
@@ -141,6 +141,8 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 清理会保留检查点、结果、日志，以及其他实验仍在使用的资源。之后用 `--resume` 续跑或启动同类实验时，如果需要重新拉取或构建镜像，启动时间可能会变长。
 
 ## 工作台
+
+用 `arsi run` 启动实验，用 `arsi run <recipe> --id <id> --resume` 续跑。工作台读取同一工作区的实验记录。
 
 ```sh
 arsi dashboard --port <端口号>

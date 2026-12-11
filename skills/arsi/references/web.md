@@ -6,26 +6,24 @@ From the same workspace as your CLI facts:
 arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 ```
 
-Use the installed `arsi` CLI from an experiment workspace containing a `.rsi` directory. The server binds loopback and serves built Web assets. `pnpm dev:web` starts the Vite frontend and normally still needs a backend on 4317. The current frontend is an observation workspace; do not promise Recipe editing or frontend launch controls. Backend control routes remain available.
+Run the dashboard from the experiment workspace containing `.rsi/`. By default it listens on loopback and serves the built Web assets. For frontend development, `pnpm dev:web` also needs a backend on port 4317.
 
-| Request                          | Meaning                                                |
-| -------------------------------- | ------------------------------------------------------ |
-| GET /api/catalog                 | Registered plugin/Policy ID lists                      |
-| GET /api/experiments             | Experiment list                                        |
-| GET /api/experiments/:id         | Current record, including status/result/error          |
-| POST /api/experiments            | JSON `{ recipePath, id?, resume? }`; HTTP 202 accepted |
-| POST /api/experiments/:id/cancel | Requests cancellation                                  |
+| Request                          | Meaning                                       |
+| -------------------------------- | --------------------------------------------- |
+| GET /api/catalog                 | Registered plugin and Policy IDs              |
+| GET /api/experiments             | Experiments in this workspace                 |
+| GET /api/experiments/:id         | Current record, including status and result   |
+| POST /api/experiments/:id/cancel | Request cancellation of an active experiment |
 
-Example from the same machine, after copying the starter:
+With the dashboard running, start the copied example from another terminal in the same workspace and read its record:
 
 ```sh
-curl -sS -H 'Content-Type: application/json' http://127.0.0.1:4317/api/experiments \
-  -d '{"recipePath":".rsi/skill-demo/recipe.yaml","id":"web-demo-01"}'
+arsi run .rsi/skill-demo/recipe.yaml --id web-demo-01 --plugin-dir .rsi/skill-demo/extension
 curl -sS http://127.0.0.1:4317/api/experiments/web-demo-01
 ```
 
-Paths resolve on the server filesystem. HTTP 202 is not successful initialization; poll until terminal status and inspect output and cleanup. Keep the server process alive while it owns jobs. Restarting the server preserves stored observations but does not automatically resume work. Retry posts the current recipePath and existing id with `resume: true` after checking [recovery requirements](cli.md).
+To resume an experiment, use the CLI with its existing ID and `--resume` as described in [CLI recovery](cli.md).
 
-There is no `/api/v1` prefix, Recipe CRUD, launch-preview digest or pause/continue route. Cancel only an active experiment: this revision's terminal-ID cancel handler can surface an unhandled rejection. A successful POST response alone is not evidence that cancellation completed. If the server exits, inspect persisted facts before deciding to restart or resume.
+There is no `/api/v1` prefix, Recipe CRUD, launch-preview digest or pause/continue route. To cancel an active experiment, send the cancellation request, then check the experiment record for its terminal status. If the dashboard exits, restart it in the same workspace to inspect the experiment.
 
 The observation interface reads facts and artifact previews; missing or truncated evidence remains missing/truncated. Do not infer model use, benchmark quality or cleanup from a chart alone.

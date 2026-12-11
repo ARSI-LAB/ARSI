@@ -9,6 +9,7 @@ Use the complete [recipe](../assets/minimal/recipe.yaml), [Target](../assets/min
 | policy            | `{ id, config, input }`                                                     |
 | bindings          | Binding name → `{ plugin?, config? }`                                       |
 | budget            | Numeric usage limits and durations                                          |
+| watchdog          | CLI and [SDK runs](programmatic.md) with file-backed plugins default to `basic`. Choose `{ mode: repair }` to allow private configuration changes or `false` to disable supervision. |
 | memory, reflection | `false`, `true`, or `{ configFile: ./memory.yaml }` (see [advanced](advanced.md)) |
 
 Omitting a module inherits `defaults.memory` or `defaults.reflection` from the Policy; when omitted in both, Memory runs with built-in defaults while Reflection stays off. Set `memory: false` or `reflection: false` to disable a module. Setting `true` reuses the Policy's `configFile` if declared (or built-in defaults for Memory; `reflection: true` without a Policy file fails validation because `targets.include` is required). Supplying `{ configFile: <path> }` completely replaces the Policy's file without merging nested fields; omitted fields inside that file use built-in defaults. Paths resolve relative to the declaring file.

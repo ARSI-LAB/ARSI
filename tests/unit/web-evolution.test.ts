@@ -45,9 +45,6 @@ test('evolution HTTP projects owned records, previews changes and applies throug
       memory: () => f.memoryApplication,
       list: () => f.facts.list('experiments'),
       get: (id) => f.facts.read('experiments', id),
-      run: async () => {
-        throw new Error('Unexpected run');
-      },
       cancel: async () => {},
     },
     registry: { catalog: () => ({ plugins: [], policies: [] }) },

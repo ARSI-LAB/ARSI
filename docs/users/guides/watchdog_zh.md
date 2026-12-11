@@ -2,11 +2,11 @@
 
 [English](watchdog.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-`arsi run` 默认启用 Watchdog。实验遇到异常时，Watchdog 会请 Agent 查看调用回执和检查点，判断实验能否继续、是否需要重试，或是否需要你介入。
+CLI 和 SDK 都可以启动 Watchdog。使用默认运行服务时，`arsi run` 和通过 `createRuntime({ pluginDirectories })` 启动的 `manager.run()` 都默认启用守护。实验遇到异常时，Watchdog 会请 Agent 查看调用回执和检查点，判断实验能否继续、是否需要重试，或是否需要你介入。
 
 ## 选择恢复模式
 
-在 Recipe 顶层设置 `watchdog`。
+两个入口都读取 Recipe 顶层的 `watchdog`。工作进程会重新加载内置插件和文件插件。如果 SDK 宿主在内存里额外注册了插件，或注入了自定义运行服务，省略 `watchdog` 会在宿主进程内运行；这种情况下显式设置 `basic` 或 `repair` 会报配置错误。
 
 | Recipe 设置 | Watchdog 可以做什么 |
 | --- | --- |

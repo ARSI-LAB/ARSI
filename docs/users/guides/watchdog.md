@@ -2,11 +2,11 @@
 
 English | [简体中文](watchdog_zh.md) · [Getting started](../getting-started.md)
 
-`arsi run` enables Watchdog by default. When a problem interrupts an experiment, Watchdog asks an Agent to inspect the call receipts and checkpoints. The Agent decides whether the experiment can continue, needs a retry, or needs your help.
+`arsi run` and SDK experiments started with `createRuntime({ pluginDirectories })` and `manager.run()` enable Watchdog by default when using the standard runtime services. When a problem interrupts an experiment, Watchdog asks an Agent to inspect the call receipts and checkpoints. The Agent decides whether the experiment can continue, needs a retry, or needs your help.
 
 ## Choose a recovery mode
 
-Set `watchdog` at the top level of the Recipe.
+Set `watchdog` at the top level of the Recipe for either entrypoint. The worker reloads built-ins and file-based extensions. If an SDK host registers additional plugins in memory or injects its own runtime services, omitting `watchdog` runs the experiment in the host process. Explicit `basic` or `repair` reports a configuration error in that case.
 
 | Recipe setting | What Watchdog can do |
 | --- | --- |

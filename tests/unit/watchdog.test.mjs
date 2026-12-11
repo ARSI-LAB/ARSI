@@ -14,11 +14,13 @@ async function onlyIncident(manager) {
   return incidents[0];
 }
 
-test('A healthy file-backed experiment defaults to basic and never invokes diagnosis', async (t) => {
+test('A file-backed SDK run defaults to a supervised worker without invoking diagnosis', async (t) => {
   const { manager, root, run } = await watchdogFixture(t);
   const record = await run();
   assert.equal(record.status, 'succeeded');
   assert.deepEqual(record.recipe.watchdog, { mode: 'basic' });
+  assert.ok(Number.isInteger(record.output.pid));
+  assert.notEqual(record.output.pid, process.pid);
   assert.deepEqual(await manager.facts.list('watchdog'), []);
   await assert.rejects(readFile(join(root, 'diagnosis.log')), {
     code: 'ENOENT',
@@ -33,6 +35,11 @@ test('An explicit false disables supervision for a failing file-backed Recipe', 
   await assert.rejects(run(), /Transient worker failure/);
   assert.equal(runtime.registry.context.get('rsiWatchdog'), undefined);
   assert.equal((await manager.get('wd')).recipe.watchdog, false);
+  const calls = await manager.facts.list('calls');
+  assert.equal(
+    calls.find((call) => call.input.name === 'prepare')?.output.pid,
+    process.pid,
+  );
   assert.deepEqual(await manager.facts.list('watchdog-startups'), []);
   assert.deepEqual(await manager.facts.list('watchdog'), []);
   assert.equal(

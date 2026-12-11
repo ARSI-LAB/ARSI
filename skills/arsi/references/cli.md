@@ -31,11 +31,13 @@ arsi reflection apply <revisionID> [--to <directory>]
 
 Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. There are no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
 
+New runs and resumes use Watchdog in `basic` mode by default. Set `watchdog: false` in the Recipe to disable it. The [SDK entrypoint](programmatic.md) also supports supervised runs.
+
 Output is JSON for ordinary commands, not a versioned CLI envelope. Exit 0 means the command returned normally; inspect the experiment's status separately. Errors return 1 and interruption returns 130. `dashboard` requires a `.rsi` directory in the current working directory, prints its address, and keeps running. For clean machine stdout invoke the supplied binary or `node dist/src/entries/cli/main.js` in a checkout, avoiding package-manager banners.
 
 `doctor` validates the Recipe and dispatches `rsi/doctor` to effective binding instances, including enabled Memory and Reflection modules. It prints a readable summary with failures, unchecked checks and available fixes. Use `--json` for the full report with `recipeId` and `checks`. Count emitted checks by `status` and read `reason` for failures, unchecked scope and fixes. Each binding stops execution at its first failed prerequisite or plugin check; remaining declared checks appear as `unchecked`, and other bindings continue. Exit 1 means at least one failed check. Exit 0 can include unchecked checks, including custom implementations without a handler. Registration or loading failures set `recipeId: null` in JSON. RSI uses isolated temporary storage, and Evaluators delegate to the full SDK doctor and its native download/build probes and time limits. Doctor does not execute Agents, request model inference or record optimization experiments. A passing report does not establish benchmark success. `run` never requires or consumes this report.
 
-The process running the experiment owns execution. Cancellation is a request: observe terminal state and released instances afterward. Do not cancel a terminal experiment; it has no active work, and this supported revision has a known unhandled rejection risk on the HTTP cancel route for terminal IDs.
+The process running the experiment owns execution. Request cancellation for an active experiment, then check its terminal status and instance cleanup.
 
 ## Inspect a checkpoint result
 

@@ -2,36 +2,57 @@
 
 English | [简体中文](watchdog_zh.md) · [Getting started](../getting-started.md)
 
-Watchdog is on by default for CLI and SDK runs. If a step fails, its result is unknown, or the experiment exits unexpectedly, an Agent checks whether the run can continue. For example, if the grading service goes offline after predictions have been saved, ARSI can reuse those predictions and retry grading.
+Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of a request is unknown, or the experiment process exits unexpectedly, Watchdog asks an Agent to check the available results and decide whether the experiment can continue, should retry, or needs your help.
 
-## May the Agent change settings?
+## Choose a recovery mode
 
 Set `watchdog` at the top level of the Recipe.
 
-| What you want | Recipe setting |
+| Recipe setting | What happens if the experiment fails |
 | --- | --- |
-| Keep the current settings and continue or retry when possible | Omit `watchdog` to use the default `basic` mode |
-| Let the Agent adjust this run’s configuration or environment variables before retrying | `watchdog: { mode: repair }` |
-| Handle failures yourself | `watchdog: false` |
+| Omit it, or set `watchdog: { mode: basic }` | The Agent can investigate, then continue or retry with the current settings. Use this for temporary failures when you want to keep the experiment conditions fixed. |
+| `watchdog: { mode: repair }` | The Agent can also adjust this run’s settings or environment variables before retrying. Edits go into this experiment’s own copy of the settings. |
+| `watchdog: false` | Turn off automatic recovery and handle failures yourself. |
 
-With `repair`, you can put a `watchdog.md` file beside the Recipe to say which changes you allow. For example, “If a grading request times out, you may raise its timeout to 120 seconds.” If you allow a budget increase, give an upper limit. The Agent applies repairs to this experiment’s copy of the settings.
+If a call can hang indefinitely, set a timeout on **that call**. Watchdog can act on a stalled call once it reports a failure or times out.
+
+## Configuration reference
+
+To enable repairs, `watchdog: { mode: repair }` is enough. The example below uses all four fields. It assumes your Policy declares an Agent binding named `agent` and gives that Agent up to 10 minutes to investigate each failure.
 
 ```yaml
 watchdog:
   mode: repair
+  agentRef: agent
   promptFile: ./watchdog.md
+  timeoutMs: 600000
 ```
 
-For custom SDK plugins, pass the plugin directories in `pluginDirectories`. If the experiment depends on plugins, policies, or services registered only in your startup script, set `watchdog: false`.
+| Field | When to set it | If omitted |
+| --- | --- | --- |
+| `mode` | Required in a `watchdog` configuration block. Choose `basic` or `repair`. | Omitting the entire `watchdog` block selects `basic`. |
+| `agentRef` | To choose who investigates, enter an Agent **binding name** from the Policy, such as `agent`. | Uses the Policy’s sole Agent if it declares exactly one. Otherwise, uses the built-in `agent.pi`. |
+| `promptFile` | To give the Agent additional instructions, supply a file path. Relative paths start at the Recipe’s directory. | Uses the built-in recovery instructions alone. |
+| `timeoutMs` | To change how long the Agent may spend **investigating one failure**, enter a positive integer in milliseconds. | 30 minutes, or the selected Agent’s task timeout if longer. |
 
-## What if the experiment stops?
+For the example above, create `watchdog.md` beside the Recipe. You might write “If a grading request times out before submission, you may raise the grading service’s request timeout to 120 seconds.” The 120 seconds apply to grading. The 10 minutes in the YAML apply to the Agent’s investigation. If you allow a budget increase, say so explicitly and give an upper limit. Repairs should preserve the test data, model, and grading rules.
 
-Open the experiment’s **Watchdog** page to see what went wrong, which settings the Agent changed, and whether a retry succeeded. A `blocked` decision means you need to step in. For example, the Agent may be unable to tell whether the grading service accepted a request before it timed out. Check the job with the grading service before retrying to avoid submitting it twice.
+For custom SDK plugins, pass their directories in `pluginDirectories`. If the experiment depends on plugins, policies, or services available only in the startup script, set `watchdog: false`.
 
-Once you have resolved the problem, resume from the original workspace using the same experiment ID. For a run named `grading-01`, use the following command.
+## Check the outcome and take over if needed
+
+Open the experiment’s **Watchdog** page to see the failure and the **Agent decision**. **Changed settings** lists any edits, and **Replay progress** shows what happened after a retry. Suppose the grading service timed out.
+
+| Decision | What happens next |
+| --- | --- |
+| **Continue** | A fallback already supplied the required grade, so the experiment moves on to the next step. |
+| **Restart from checkpoint** | The request was never submitted and the service is available again. ARSI resumes under the same experiment ID, reuses saved predictions that are still valid, and retries grading. |
+| **Stop** | The service may already have accepted the job. Automatic recovery stops so you can check the job status before submitting it a second time. |
+
+Automatic recovery also stops if the Agent’s investigation fails or times out. Once you have resolved the problem and confirmed it is safe to retry, resume from the original workspace with the same experiment ID. For a run named `grading-01`, run this command.
 
 ```sh
 arsi run recipe.yaml --id grading-01 --resume
 ```
 
-To stop the experiment and automatic recovery yourself, press Ctrl+C. If a call can hang without reporting an error, set a timeout on that call so Watchdog can respond when it expires.
+To stop the experiment and automatic recovery yourself, press Ctrl+C in the running terminal or run `arsi cancel grading-01` from the same workspace.

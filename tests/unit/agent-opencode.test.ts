@@ -158,6 +158,33 @@ test('OpenCode records its V2 parts and returns only the stopped final message',
   );
 });
 
+test('OpenCode can disable outer workflow plugins for the inner task only', async (t) => {
+  const nativeConfig =
+    '{"plugins":["keep-plugin","rsi-gate"],"instructions":["keep.md"]}';
+  mockAgentEnvironment(t, { OPENCODE_CONFIG_CONTENT: nativeConfig });
+  const f = await agentFixture(async (spec, consume) => {
+    assert.deepEqual(JSON.parse(spec.env?.OPENCODE_CONFIG_CONTENT ?? '{}'), {
+      plugins: ['keep-plugin', 'rsi-gate', '-rsi-gate', '-rsi-tool'],
+      instructions: ['keep.md'],
+    });
+    await consume(
+      JSON.stringify({
+        type: 'step_finish',
+        sessionID: 's1',
+        part: { messageID: 'm1', reason: 'stop' },
+      }),
+      () => {},
+    );
+  });
+  t.after(() => f.close());
+  const agent = await createAgentOpenCode(
+    { executable: process.execPath, disabledPlugins: ['rsi-gate', 'rsi-tool'] },
+    f.context,
+  );
+  await f.execute(agent, f.request);
+  assert.equal(process.env.OPENCODE_CONFIG_CONTENT, nativeConfig);
+});
+
 test('OpenCode captures workspace edits with an empty final reply', async (t) => {
   mockAgentEnvironment(t, {
     OPENCODE_CONFIG: undefined,

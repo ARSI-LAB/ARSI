@@ -1,5 +1,6 @@
 import { object } from '../../shared/json.js';
 import { launchEnvironment } from './session.js';
+import type { AgentOpenCodeConfig } from './schema.js';
 import type {
   DoctorContext,
   DoctorRule,
@@ -10,7 +11,9 @@ import {
   runNativeAgentCommand,
 } from '../shared/doctor/native-agent.js';
 
-export function checkOpenCodeAgent(context: DoctorContext): DoctorRule[] {
+export function checkOpenCodeAgent(
+  context: DoctorContext<AgentOpenCodeConfig>,
+): DoctorRule[] {
   const isExecutableCompatible = (signal: AbortSignal): Promise<boolean> =>
     isNativeAgentCompatible(
       context,
@@ -51,7 +54,7 @@ export function checkOpenCodeAgent(context: DoctorContext): DoctorRule[] {
 }
 
 async function isOpenCodeVersionSupported(
-  context: DoctorContext,
+  context: DoctorContext<AgentOpenCodeConfig>,
   signal: AbortSignal,
 ): Promise<boolean> {
   const version = await runNativeAgentCommand(
@@ -64,7 +67,7 @@ async function isOpenCodeVersionSupported(
 }
 
 async function isOpenCodeConfigurationValid(
-  context: DoctorContext,
+  context: DoctorContext<AgentOpenCodeConfig>,
   signal: AbortSignal,
 ): Promise<boolean> {
   const stdout = await runNativeAgentCommand(
@@ -73,7 +76,10 @@ async function isOpenCodeConfigurationValid(
     ['debug', 'config', '--standalone'],
     signal,
     [0],
-    launchEnvironment(context.directory),
+    launchEnvironment(
+      context.directory,
+      context.binding.config.disabledPlugins,
+    ),
   );
   try {
     const entries: JsonValue = JSON.parse(stdout);

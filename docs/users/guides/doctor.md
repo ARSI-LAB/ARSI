@@ -119,6 +119,10 @@ The following built-in implementations provide a `rsi/doctor` handler. Doctor ch
 
 For `application.inference`, Recipe loading checks that `healthcheck.path` and `endpoint.basePath` begin with a single `/`. Remote mode requires paths without query strings or fragments. These rules apply to both `doctor` and `run` before launch.
 
+### Nested OpenCode workflows
+
+When an outer workflow installs an OpenCode tool or gate that launches RSI, give the inner `agent.opencode` binding the IDs of those outer-only plugins. For the NGO/AGA integration, set `bindings.agent.config.disabledPlugins: [rsi-tool, rsi-gate]` in the inner Recipe. The option applies to the child configuration and the native Doctor check. The outer session retains its Recipe, gate and marker. Shared provider configuration remains in effect. If the inner session reports a missing `NGO_RSI_RECIPE` or `AGA_RSI_RECIPE`, check which plugin registered the recursive tool. [OpenCode plugin configuration](https://opencode.ai/docs/plugins/#control)
+
 ### Proposers, Memory, Reflection and Selectors
 
 Doctor checks the configurations of enabled runtime evolution modules, the Memory source directory when supplied, and the selected Agent. When `memory.agent` or `reflection.agent` omits `implementation.config.agentRef`, Doctor checks the Policy’s sole declared `contract.agent` binding. If the Policy declares zero or multiple Agent bindings, Doctor checks the synthesized `_evolutionAgent` (`agent.pi`) used by that module. Disabled modules skip resource loading. For Reflection, `proposer: '*'` selects the named binding's configured local resources, including `prompt`, `skills` directories and `subagents` prompt files. When the selection includes a built-in resource, Doctor adds an export note to `reflection.targets`.

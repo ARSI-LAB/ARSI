@@ -54,7 +54,7 @@ export const createAgentOpenCode: OperationDefinition<
         );
       return withAgentToolServer(request, context, (endpoint) => {
         const scope = context.extend({ agentProject: request.cwd });
-        const env = launchEnvironment(request.cwd);
+        const env = launchEnvironment(request.cwd, config.disabledPlugins);
         return runSession({
           config: { ...config, options },
           env: endpoint ? addToolConfig(env, endpoint, request.tools!) : env,

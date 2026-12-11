@@ -119,6 +119,10 @@ arsi doctor my-experiment/recipe.yaml --json
 
 对于 `application.inference`，加载 Recipe 时会检查 `healthcheck.path` 和 `endpoint.basePath` 是否以单个 `/` 开头。远程模式要求路径省略查询字符串和片段。`doctor` 和 `run` 都在启动服务前检查这些规则。
 
+### 嵌套 OpenCode 工作流
+
+如果外层工作流用 OpenCode 工具或门禁启动 RSI，在内层 `agent.opencode` 绑定中列出仅供外层使用的插件 ID。对 NGO/AGA 接入，在内层 Recipe 中设置 `bindings.agent.config.disabledPlugins: [rsi-tool, rsi-gate]`。该配置用于内层子进程及 Doctor 的原生检查，外层会话仍使用自己的 Recipe、门禁和标记文件，共用的模型配置也继续生效。内层若报缺少 `NGO_RSI_RECIPE` 或 `AGA_RSI_RECIPE`，先检查递归工具由哪个插件注册。[OpenCode 插件配置](https://opencode.ai/docs/plugins/#control)
+
 ### Proposer、Memory、Reflection 与 Selector
 
 Doctor 检查已启用的运行时演进模块配置、显式指定的 Memory 源目录和选用的 Agent。当 `memory.agent` 或 `reflection.agent` 省略 `implementation.config.agentRef` 时，Doctor 会检查 Policy 声明的唯一 `contract.agent` 绑定。如果 Policy 没有声明或声明了多个这类绑定，Doctor 会检查该模块使用的内部绑定 `_evolutionAgent`（`agent.pi`）。禁用模块跳过资源加载。Reflection 配置中的 `proposer: '*'` 选择该绑定已配置的本地资源，包括 `prompt`、`skills` 目录和 `subagents` 的提示词文件。如果选中的目标包含内置资源，Doctor 会在 `reflection.targets` 检查项中提示如何导出。

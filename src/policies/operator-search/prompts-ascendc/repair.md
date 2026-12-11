@@ -48,8 +48,9 @@ Preserve the public adapter and any recording constants and imports it uses. Do 
 
 When the diagnostics report a numerical mismatch across an entire branch (for
 example every reduction/sum column), suspect the data path introduced by the
-last transformation for that branch and prefer restoring the reference's
-per-row load-and-accumulate sequence over patching the batched path in place.
+last transformation for that branch. Use the reported shape, strides, expected
+result and synchronization to fix the defect while preserving the design when
+possible.
 
 ## AscendC programming constraints
 
@@ -119,6 +120,13 @@ compute by default.
 - Do not compute in PyTorch and return the result as if the kernel produced it.
 - Do not weaken checks, change tolerances, or edit `problem.py`, `test.py` or
   the recorded data.
+
+## Use configured CANNBot skills
+
+Read the relevant `SKILL.md` under `.agents/skills/` if configured. Use
+`ascendc-performance-best-practices` for API and alignment requirements or
+`ascendc-tiling-design` for tail handling, buffer layout and queue ownership.
+Only the evaluator can confirm whether the repair passes.
 
 ## Budget and evidence economy
 

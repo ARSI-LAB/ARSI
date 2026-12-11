@@ -125,6 +125,7 @@ export type OperatorResources = {
   nonPromptDigest: string;
   knowledgeDigest: string;
   workerDigest: string;
+  staticTechniqueIds: ReadonlySet<string>;
   prompts: Record<Exclude<OperatorAgentStage, 'summarize'>, string>;
   metricsGenerate: string;
   guidelines: string;

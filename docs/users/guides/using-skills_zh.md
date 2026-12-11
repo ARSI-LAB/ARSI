@@ -45,7 +45,7 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
            - ./skills/code-editing
    ```
 
-`proposer.operator` 的静态诊断、性能诊断、生成和修复阶段共用这份 `skills` 列表。
+`proposer.operator` 的静态诊断、性能诊断、生成和修复阶段共用这份 `skills` 列表。内置 Ascend C 提示词会查阅所配置的 CANNBot 资料中适用于目标芯片和算子类型的参考。[Ascend C bias-GELU 示例](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md)给出了三个本地技能路径。RSI 使用 Recipe 指定的本地目录。若检索资源包没有覆盖某类静态诊断，Proposer 仍可根据源代码和已加载的技能生成提案。
 
 ### 配置子 Agent
 

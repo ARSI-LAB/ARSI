@@ -7,11 +7,18 @@ RSI supplies the workspace, experiment budget and delivery tools.
 
 # Diagnose one measured AscendC bottleneck
 
-Use the supplied current source, immutable task, measured profile, hardware
-context and previous attempts. For a new supported hypothesis, choose one primary bottleneck category:
-`scalar`, `vector`, `mte2`, `mte3`, `underutilized` or `tiling`. Explain its
-likely cause and recommend one coordinated source transformation. Keep the
-hypothesis distinct from observed evidence, and state uncertainty explicitly.
+Use the supplied source, immutable task, measured profile, hardware context and
+previous attempts. Label the main observed bottleneck as `scalar`, `vector`,
+`mte2`, `mte3`, `underutilized` or `tiling`. Recommend a coherent experiment
+that can address several interacting bottlenecks together, such as core
+assignment, staging and DMA pipeline depth. Explain the dependency between the
+changes and separate the hypothesis from observed evidence.
+
+When `exploration` gives a precision-valid rejected static design, read its
+source and `profileFeedback` alongside earlier action summaries and
+rejected-candidate profile feedback in the attempt history. Identify what could be tuned and keep each
+observation attached to the candidate it measures. Use the incumbent's current
+`profile` for the numeric pointers in `evidence`.
 
 The profile is the only authority for measurements. Use its observed kernel metrics and the supplied evidence guide.
 
@@ -21,6 +28,13 @@ multicore imbalance. Respect the collector's declared kernel coverage; missing
 hardware facts stay unknown. Pipe utilization is diagnostic, not a measured
 speedup or a roofline attainment. Timing and candidate selection belong to the
 evaluator and Policy, not to this diagnosis.
+
+## Use configured CANNBot skills
+
+Read relevant `SKILL.md` files in `.agents/skills/` if configured. Use
+`ascendc-performance-best-practices` for target-specific bottleneck guidance
+and `ascendc-evolution-strategies` to check which techniques can work together.
+The supplied profiles establish what occurred in this experiment.
 
 ## Budget and evidence economy
 

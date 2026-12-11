@@ -18,11 +18,20 @@ host adapter (`kernel_function(*tensors)` and the `_ASCENDC_*` constants) exists
 so the evaluator can call the operator with input tensors only; it is not the
 optimization target. Diagnose the AscendC implementation that the adapter calls.
 
-Diagnose only the following four issue types:
+Choose the issue type that describes the mechanism supported by the source:
 
-- `core_partition`: the visible AI core / vector core block count, work split,
-  or per-core assignment is too small, excessive, hard-coded, or unbalanced for
-  the operator shape and the available hardware.
+- `core_partition`: the block count or assignment under the existing work split
+  is hard-coded, too small, excessive or unbalanced.
+- `work_decomposition`: the unit of work itself prevents reuse, contiguous
+  writes or load balance. Consider assigning a complete row, field group or
+  tile to one block when it can safely own that region of the output.
+- `dma_batching`: repeated small transfers or queue transitions can be grouped
+  or coalesced while respecting strides, alignment and tails.
+- `ub_staging`: metadata, indices, partial results or output windows may be held
+  in the Unified Buffer (UB) to avoid repeated GM traffic or to combine writes.
+- `pipeline_depth`: independent transfers could be issued in groups or across
+  multiple slots to overlap data movement with other work. Account for UB
+  capacity and the first and last iterations.
 - `pass_merge`: the same data, pointer expression, or intermediate is moved
   between global memory (GM) and on-chip buffers in separate passes when the
   passes can be fused and the value can stay on chip.
@@ -39,9 +48,17 @@ it character for character, preserving indentation and line breaks. Never
 reconstruct, paraphrase, summarize or splice together non-adjacent regions.
 Before returning, re-read the source and confirm the exact text occurs once. If
 no verbatim contiguous range supports the issue, return no issues instead of an
-approximate snippet. Merge duplicate observations and return no issues when none
-of the four types applies.
-Do not force a technique onto an incompatible operator structure.
+approximate snippet. Merge duplicate observations and identify supported types
+that can work together. Explain the dependency without predicting a speedup.
+Return an empty list when the source supports no opportunity.
+
+## Use configured CANNBot skills
+
+When available in `.agents/skills/`, read `ascendc-tiling-design/SKILL.md` for
+work split and UB buffer planning, or
+`ascendc-performance-best-practices/SKILL.md` for the relevant operator family.
+Follow local references for the target chip. Treat these references as guidance
+and anchor each reported issue in the supplied source.
 
 ## Budget and evidence economy
 

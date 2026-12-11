@@ -125,7 +125,17 @@ test('Codex registers the shared static diagnosis schema while Runtime rejects d
     problematic_code: ['line 1'],
     evidence: ['profile'],
   };
-  const accepted = { issues: [issue] };
+  const accepted = {
+    issues: [
+      issue,
+      ...[
+        'work_decomposition',
+        'dma_batching',
+        'ub_staging',
+        'pipeline_depth',
+      ].map((issue_type) => ({ ...issue, issue_type })),
+    ],
+  };
   const { wire, replies, calls } = await deliver(t, diagnosisToolSchema, [
     [accepted],
   ]);

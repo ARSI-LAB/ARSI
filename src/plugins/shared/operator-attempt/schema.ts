@@ -23,6 +23,10 @@ export const staticIssueTypes = [
   'pass_merge',
   'loop_invariant_hoisting',
   'masked_accumulator',
+  'work_decomposition',
+  'dma_batching',
+  'ub_staging',
+  'pipeline_depth',
 ] as const;
 export type StaticIssueType = (typeof staticIssueTypes)[number];
 export type StaticIssue = {

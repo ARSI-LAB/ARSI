@@ -411,6 +411,9 @@ export async function loadOperatorResources(
     contents[name] = content;
   }
   const get = (name: string): string => string(contents[name]);
+  const techniques = external.manifest.techniques;
+  if (!Array.isArray(techniques))
+    throw new Error('Knowledge techniques must be an array');
   const context = {
     knowledge: external.digest,
     worker: external.workerDigest,
@@ -423,6 +426,9 @@ export async function loadOperatorResources(
     nonPromptDigest: digest(context),
     knowledgeDigest: external.digest,
     workerDigest: external.workerDigest,
+    staticTechniqueIds: new Set(
+      techniques.map((entry) => string(object(entry).id)),
+    ),
     prompts: {
       diagnose: get('diagnose'),
       'diagnose-metrics': get('diagnose-metrics'),

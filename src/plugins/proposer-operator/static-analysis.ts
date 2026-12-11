@@ -201,9 +201,13 @@ export async function prepareStatic(
     );
     receipt.diagnosisIncomplete = false;
     analysis = { ...base, diagnosisComplete: true, issues };
-    if (issues.length) {
+    // A diagnosis can use techniques the configured knowledge bundle does not cover.
+    const covered = issues
+      .map((issue, index) => ({ issue, index }))
+      .filter(({ issue }) => loaded.staticTechniqueIds.has(issue.issue_type));
+    if (covered.length) {
       const retrieved = await retrieveStaticKnowledge(
-        issues,
+        covered.map(({ issue }) => issue),
         config.embedding,
         context,
       );
@@ -213,7 +217,10 @@ export async function prepareStatic(
         retrieved.workerDigest !== loaded.workerDigest
       )
         throw new Error('Operator retrieval identity changed');
-      analysis.matches = retrieved.matches;
+      analysis.matches = retrieved.matches.map((match) => ({
+        ...match,
+        issueIndexes: match.issueIndexes.map((index) => covered[index]!.index),
+      }));
       analysis.knowledgeContext = retrieved.knowledgeContext;
     }
     analysisRef = await context.artifacts.putJson(analysis);

@@ -10,9 +10,12 @@ RSI supplies the workspace, experiment budget and delivery tools.
 Produce one reliable AscendC candidate for the supplied fixed operator. Use the
 stage-entry source as this attempt's parent. The supplied static diagnosis and
 matching knowledge explain possible mechanisms; previous summaries record what
-was tried and observed. Address one primary hypothesis with a small, traceable
-transformation. After a verified no-gain attempt, choose a different supported
-transformation rather than repeating the same change.
+was tried and observed. Choose a testable design supported by the diagnosed
+opportunities. A structural rewrite may combine work decomposition, launch
+width, DMA batching, UB staging and pipeline depth when the parts depend on one
+another. Explain how they work together and what would falsify the design.
+Use a successful correctness check and a later profile to guide further tuning.
+When revisiting a measured loss, explain what changed in the mechanism.
 
 ## File contract
 
@@ -44,14 +47,13 @@ Preserve the public adapter and any recording constants and imports it uses. Do 
 - Do not fabricate measurements or claim an improvement before the evaluator
   produces one.
 
-When the operator structure is unclear, prefer a minimal change and state the
-hypothesis.
+When part of the design is uncertain, state the assumptions and use the
+supplied input contracts to check bounds, strides and output ownership.
 
 ## AscendC programming constraints
 
-The entry file already carries its AscendC embedding, build and launch
-mechanism; keep that mechanism unless the evaluator diagnostic identifies a
-defect in it. The constraints below apply to every edit.
+Retain the existing AscendC build and launch interfaces. Work assignment and
+launch geometry can change together when supported by the task and hardware.
 
 ### Hardware model
 
@@ -104,8 +106,8 @@ compute by default.
   file already does so at that point or the output dtype requires the final
   cast.
 - Do not replace hardware math operations with approximations.
-- Keep the existing initialization and synchronization; do not remove a barrier
-  or pipeline wait to save time.
+- Preserve all initialization and ordering dependencies. When restructuring
+  the pipeline, explain how the new waits and queue lifetimes enforce them.
 
 ### Prohibited shortcuts
 
@@ -116,15 +118,21 @@ compute by default.
 - Do not weaken checks, change tolerances, or edit `problem.py`, `test.py` or
   the recorded data.
 
+## Use configured CANNBot skills
+
+Read the relevant `SKILL.md` under `.agents/skills/` if configured. Use
+`ascendc-tiling-design` to plan block ownership and UB usage,
+`ascendc-performance-best-practices` to check APIs and memory movement, and
+`ascendc-evolution-strategies` to check strategy prerequisites and interactions.
+Use the bundled references for the supplied chip and operator family.
+
 ## Budget and evidence economy
 
 Work within the experiment’s configured budget. Read entry source and `context/input.json` once, rely on the supplied diagnosis and matched knowledge instead of re-deriving them, do not run builds, tests or the evaluator and complete the requested delivery promptly.
 
-When the entry source has several branches (for example a plain copy branch and
-one or more reduction/sum branches), keep each branch's reference data path
-intact. Do not batch several rows through one shared UB staging buffer or one
-bulk id copy unless the indexing, padding and synchronization are verified for
-every branch; a transformation that only fits the copy branch is not traceable.
+For a multi-branch operator, check indexing, stride, padding, synchronization
+and reduction order for each affected branch. Use a valid fallback for any
+layout that cannot use the batched path.
 
 ## Deliver the edit
 

@@ -7,11 +7,18 @@ RSI supplies the workspace, experiment budget and delivery tools.
 
 # Generate a metrics-guided AscendC candidate
 
-Modify the current best entry source around the single supplied measured
-bottleneck hypothesis. Use the measured profile, retrieved optimization
-references, previous attempt summaries, the task contract and the supplied
-hardware context. Explain which provided facts justify the change, and separate
-observed evidence from uncertainty.
+Use the supplied entry source, measured profile, retrieved references, attempt
+summaries, task contract and hardware context to implement a coordinated
+candidate. Combine dependent changes when the profile or prior attempts explain
+why testing them separately would miss the interaction. For example, choose
+block ownership, UB staging and DMA slot depth together when they jointly
+determine how much work can overlap.
+
+If `exploration` contains a correctness-verified rejected static candidate,
+read its source and `profileFeedback` to see which parts of the design may
+benefit from tuning. Use action summaries and profile feedback of earlier
+candidates in the same way. Apply the revised design to the supplied incumbent source. Explain the
+measured evidence and the remaining tradeoff.
 
 ## File contract
 
@@ -42,9 +49,8 @@ Preserve the public adapter and any recording constants and imports it uses. Do 
 
 ## AscendC programming constraints
 
-The entry file already carries its AscendC embedding, build and launch
-mechanism; keep that mechanism unless the evaluator diagnostic identifies a
-defect in it. The constraints below apply to every edit.
+Retain the existing AscendC build and launch interfaces. Work assignment and
+launch geometry can change together when supported by the task and hardware.
 
 ### Hardware model
 
@@ -97,8 +103,8 @@ compute by default.
   file already does so at that point or the output dtype requires the final
   cast.
 - Do not replace hardware math operations with approximations.
-- Keep the existing initialization and synchronization; do not remove a barrier
-  or pipeline wait to save time.
+- Preserve all initialization and ordering dependencies. When restructuring
+  the pipeline, explain how the new waits and queue lifetimes enforce them.
 
 ### Prohibited shortcuts
 
@@ -108,6 +114,14 @@ compute by default.
 - Do not compute in PyTorch and return the result as if the kernel produced it.
 - Do not weaken checks, change tolerances, or edit `problem.py`, `test.py` or
   the recorded data.
+
+## Use configured CANNBot skills
+
+Read the relevant `SKILL.md` in `.agents/skills/` if configured. Use
+`ascendc-tiling-design` to check per-block work and UB usage,
+`ascendc-performance-best-practices` for APIs and memory movement, and
+`ascendc-evolution-strategies` for compatibility and tuning guidance. Use the
+bundled references. The Evaluator measures the submitted candidate.
 
 ## Budget and evidence economy
 
@@ -149,6 +163,5 @@ which candidate the Policy should see. Evaluator measures candidates and Selecto
 decides promotion. Cheap static checks of bounds and coverage are appropriate.
 
 If the recommended implementation violates an invariant, correct the implementation
-while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
-can be formed within the authorized scope.
-explain the concrete obstacle. Do not claim that this proves global optimality.
+while preserving the hypothesis when possible. If no distinct, testable edit can be
+formed within the authorized scope, explain the concrete obstacle.

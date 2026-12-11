@@ -70,6 +70,7 @@ async function setup(
     hardwareText?: string;
     invalidMetrics?: boolean;
     invalidFirstDiagnosis?: boolean;
+    structuralDiagnosis?: boolean;
     noMetricsHypothesis?: boolean;
     summaryBasis?: 'evaluation' | 'agent-report' | 'hypothesis';
     historyWindow?: number;
@@ -185,6 +186,22 @@ async function setup(
                       ],
                       evidence: ['x does not change in the visible loop'],
                     },
+                    ...(options.structuralDiagnosis
+                      ? [
+                          {
+                            issue_type: 'work_decomposition',
+                            issue_summary: 'Change the unit of work',
+                            problematic_code: ['    for i in range(2):'],
+                            evidence: ['The loop owns the entire output'],
+                          },
+                          {
+                            issue_type: 'core_partition',
+                            issue_summary: 'Distribute work across cores',
+                            problematic_code: ['    for i in range(2):'],
+                            evidence: ['Both iterations run in one loop'],
+                          },
+                        ]
+                      : []),
                   ],
             });
             if (invalid)
@@ -1118,6 +1135,68 @@ test('operator Proposer repairs a failed multi-file candidate and delivers the m
     before.calls,
   );
   assert.equal(fixture.requests.length, 5);
+});
+
+test('static structural hypotheses survive a retrieval worker that only knows the older techniques', async (t) => {
+  const fixture = await setup(
+    async (context, requests) => {
+      const { entry, baselineRef } = await baseline(context);
+      const proposed = await context.invoke('proposer', {
+        action: 'propose',
+        phase: 'static',
+        entryCandidateRef: entry,
+        baselineMeasurementRef: baselineRef,
+        attempt: 1,
+        goal: 'Explore a different decomposition',
+        analysisRef: null,
+        historyRef: null,
+      });
+      assert.equal(object(proposed).status, 'created');
+      const analysis = object(requests.at(-1)?.input.analysis);
+      const issues = analysis.issues as JsonObject[];
+      const matches = analysis.matches as JsonObject[];
+      assert.deepEqual(
+        issues.map((issue) => issue.issue_type),
+        ['loop_invariant_hoisting', 'work_decomposition', 'core_partition'],
+      );
+      assert.deepEqual(matches[0]?.issueIndexes, [2]);
+      return {};
+    },
+    false,
+    { structuralDiagnosis: true, initialValid: true },
+  );
+  t.after(() => fixture.dispose());
+  const body = await readFile(fixture.retrievalScript, 'utf8');
+  const document = await readFile(
+    join(fixture.resourcesDirectory, 'knowledge/technique.json'),
+  );
+  const example = await readFile(
+    join(fixture.resourcesDirectory, 'knowledge/example.txt'),
+  );
+  const match = {
+    techniqueId: 'core_partition',
+    score: 1,
+    issueIndexes: [0],
+    sourceReference: 'fixture/core-partition',
+    documentDigest: createHash('sha256').update(document).digest('hex'),
+    exampleDigest: createHash('sha256').update(example).digest('hex'),
+  };
+  await writeFile(
+    fixture.retrievalScript,
+    body
+      .replace(
+        'await writeFile(arg',
+        "if(request.issues.length!==1 || request.issues[0].issue_type!=='core_partition') throw new Error('Unsupported static issue type');\nawait writeFile(arg",
+      )
+      .replace(
+        "matches:[],knowledgeContext:''",
+        `matches:${JSON.stringify([match])},knowledgeContext:'Fixture reference'`,
+      ),
+  );
+  const result = await fixture.runtime.manager.run(fixture.recipePath, {
+    id: 'structural-static-diagnosis',
+  });
+  assert.equal(result.status, 'succeeded', JSON.stringify(result.error));
 });
 
 test('valid empty static diagnosis skips retrieval and candidate generation', async (t) => {

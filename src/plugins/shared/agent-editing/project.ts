@@ -95,10 +95,11 @@ export async function prepareAgentProject(
           join(staging, native, 'skills', name),
         );
     }
-    await write(
-      'context/skills.json',
-      JSON.stringify({ skills: skillManifest }, null, 2) + '\n',
-    );
+    if (skillManifest.length)
+      await write(
+        'context/skills.json',
+        JSON.stringify({ skills: skillManifest }, null, 2) + '\n',
+      );
     const roleNames = new Set<string>();
     for (const role of roles) {
       if (!validName.test(role.name) || roleNames.has(role.name))

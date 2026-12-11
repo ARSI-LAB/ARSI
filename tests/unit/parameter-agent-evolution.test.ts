@@ -236,6 +236,7 @@ for (const customized of [false, true]) {
       recipe,
       JSON.stringify({
         schemaVersion: 'rsi.recipe/v1',
+        watchdog: false,
         id: 'parameter-evolution',
         application: {
           plugin: 'evolution.application',

@@ -171,6 +171,7 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
       id: 'usage.recipe',
+      watchdog: false,
       application: { plugin: 'usage.application', config: {} },
       policy: { id: 'usage.policy', config: {}, input: {} },
       bindings: {},
@@ -368,6 +369,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
       id: 'comparison',
+      watchdog: false,
       application: { plugin: 'comparison.application', config: {} },
       policy: { id: 'comparison.policy', config: {}, input: {} },
       budget: { operations: 100, elapsedWallMs: 30000 },

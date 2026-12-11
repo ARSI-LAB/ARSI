@@ -379,6 +379,7 @@ test('arsi run reports grid configuration and execution constraint failures dire
       recipePath,
       JSON.stringify({
         schemaVersion: 'rsi.recipe/v1',
+        watchdog: false,
         id: 'grid-cli',
         policy: { id: 'test.grid-cli' },
         application: {

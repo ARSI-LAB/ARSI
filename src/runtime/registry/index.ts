@@ -34,12 +34,6 @@ interface Registration {
   implementationId: string;
 }
 
-export interface RegistrationSnapshot {
-  readonly plugins: ReadonlySet<OperationDefinition>;
-  readonly policies: number;
-  readonly contracts: number;
-}
-
 export class Registry {
   readonly context = new Context();
   private readonly registrations = new Map<string, Registration>();
@@ -233,25 +227,6 @@ export class Registry {
       plugins: [...this.registrations.keys()],
       policies: [...this.policyFiles.keys()],
     };
-  }
-  snapshotRegistrations(): RegistrationSnapshot {
-    return {
-      plugins: new Set(
-        [...this.registrations.values()].map(({ definition }) => definition),
-      ),
-      policies: this.policyFiles.size,
-      contracts: this.contracts.size,
-    };
-  }
-  matchesRegistrations(snapshot: RegistrationSnapshot): boolean {
-    return (
-      this.policyFiles.size === snapshot.policies &&
-      this.contracts.size === snapshot.contracts &&
-      this.registrations.size === snapshot.plugins.size &&
-      [...this.registrations.values()].every(({ definition }) =>
-        snapshot.plugins.has(definition),
-      )
-    );
   }
   identity(id: string): string {
     const registration = this.registration(id);

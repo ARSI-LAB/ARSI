@@ -6,7 +6,9 @@ CLI 和 SDK 都可以启动 Watchdog。使用默认运行服务时，`arsi run` 
 
 ## 选择恢复模式
 
-两个入口都读取 Recipe 顶层的 `watchdog`。工作进程会重新加载内置插件和文件插件。如果 SDK 宿主在内存里额外注册了插件，或注入了自定义运行服务，省略 `watchdog` 会在宿主进程内运行；这种情况下显式设置 `basic` 或 `repair` 会报配置错误。
+两个入口都读取 Recipe 顶层的 `watchdog`。工作进程会从磁盘重新加载内置插件和扩展。SDK 使用自定义插件时，通过 `pluginDirectories` 传入插件目录。如果实验依赖只在启动进程里注册的插件或 Policy，请设置 `watchdog: false`，让实验在该进程内运行。
+
+如果 SDK 启动时传入了自己的注册表、上下文或存储服务，省略 `watchdog` 会在启动进程内运行。此时显式设置 `basic` 或 `repair` 会报配置错误。
 
 | Recipe 设置 | Watchdog 可以做什么 |
 | --- | --- |

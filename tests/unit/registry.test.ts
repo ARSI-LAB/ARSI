@@ -49,24 +49,6 @@ test('Application registration rejects missing handlers before creating an insta
   assert.deepEqual(registry.catalog().plugins, []);
 });
 
-test('file registrations match again after a temporary plugin is removed, but not after a same-ID replacement', async (t) => {
-  const registry = new Registry();
-  t.after(() => registry.dispose());
-  const plugin = definition('file-backed');
-  const unregister = registry.registerOperation(plugin);
-  const loaded = registry.snapshotRegistrations();
-  const removeTemporary = registry.registerOperation({
-    ...plugin,
-    id: 'temporary.worker',
-  });
-  assert.equal(registry.matchesRegistrations(loaded), false);
-  removeTemporary();
-  assert.equal(registry.matchesRegistrations(loaded), true);
-  unregister();
-  registry.registerOperation(plugin);
-  assert.equal(registry.matchesRegistrations(loaded), false);
-});
-
 test('registered Application identity follows the handlers used for dispatch', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());

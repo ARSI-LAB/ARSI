@@ -15,7 +15,11 @@ async function onlyIncident(manager) {
 }
 
 test('A file-backed SDK run defaults to a supervised worker without invoking diagnosis', async (t) => {
-  const { manager, root, run } = await watchdogFixture(t);
+  const { manager, root, run, runtime } = await watchdogFixture(t);
+  runtime.registry.registerOperation({
+    ...runtime.registry.get('test.watchdog-step'),
+    id: 'test.unused-host-step',
+  });
   const record = await run();
   assert.equal(record.status, 'succeeded');
   assert.deepEqual(record.recipe.watchdog, { mode: 'basic' });
@@ -48,24 +52,18 @@ test('An explicit false disables supervision for a failing file-backed Recipe', 
   );
 });
 
-test('An embedded registration disables implicit supervision and rejects an explicit Watchdog', async (t) => {
-  const { runtime, recipe, path, run, manager } = await watchdogFixture(t, {
-    step: step('retry'),
+test('A host-only plugin runs in the SDK process with Watchdog disabled', async (t) => {
+  const { runtime, run } = await watchdogFixture(t, {
+    watchdog: false,
+    step: { plugin: 'test.host-step' },
   });
-  runtime.registry.registerPolicy(
-    'test.embedded',
-    runtime.registry.policy(recipe.policy.id),
-  );
-  await assert.rejects(run(), /Transient worker failure/);
-  assert.equal((await manager.get('wd')).recipe.watchdog, false);
-  await writeFile(
-    path,
-    JSON.stringify({ ...recipe, watchdog: { mode: 'basic' } }),
-  );
-  await assert.rejects(
-    run({ id: 'explicit' }),
-    /Watchdog requires file-backed/,
-  );
+  runtime.registry.registerOperation({
+    ...runtime.registry.get('test.watchdog-step'),
+    id: 'test.host-step',
+  });
+  const record = await run();
+  assert.equal(record.status, 'succeeded');
+  assert.equal(record.output.pid, process.pid);
 });
 
 test('Continue releases the next step in the same worker after a handled call fails', async (t) => {

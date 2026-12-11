@@ -6,7 +6,9 @@ English | [简体中文](watchdog_zh.md) · [Getting started](../getting-started
 
 ## Choose a recovery mode
 
-Set `watchdog` at the top level of the Recipe for either entrypoint. The worker reloads built-ins and file-based extensions. If an SDK host registers additional plugins in memory or injects its own runtime services, omitting `watchdog` runs the experiment in the host process. Explicit `basic` or `repair` reports a configuration error in that case.
+Set `watchdog` at the top level of the Recipe for either entrypoint. A worker reloads built-ins and plugins from disk. For custom SDK plugins, pass their directories in `pluginDirectories`. If the experiment uses a plugin or Policy registered only in the host process, set `watchdog: false` to run it there.
+
+If the SDK host supplies its own registry, context, or storage services, omitting `watchdog` runs the experiment in the host process. Explicit `basic` or `repair` reports a configuration error in that case.
 
 | Recipe setting | What Watchdog can do |
 | --- | --- |

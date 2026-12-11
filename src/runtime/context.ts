@@ -50,14 +50,17 @@ export async function createRuntime(
   const manager = new Manager({
     ...options,
     registry,
-    fileRegistrations:
+    workerRuntime:
       options.registry ||
       options.context ||
       options.facts ||
       options.artifacts ||
       options.workspaces
         ? undefined
-        : registry.snapshotRegistrations(),
+        : {
+            homeDirectory: options.homeDirectory,
+            pluginDirectories: options.pluginDirectories,
+          },
   });
   registry.context.provide('rsiManager', manager);
   registry.context.provide('rsiArtifacts', manager.artifacts);

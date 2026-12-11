@@ -40,7 +40,7 @@ import {
   FileWorkspaces,
   safeId,
 } from '../storage/index.js';
-import { Registry, type RegistrationSnapshot } from '../registry/index.js';
+import type { Registry } from '../registry/index.js';
 import { Recipe } from '../loaders/recipe.js';
 import { Policy } from '../policy/index.js';
 import {
@@ -137,8 +137,8 @@ export interface AttemptOptions extends RunOptions {
 
 interface ManagerOptions extends RuntimeOptions {
   registry: Registry;
-  /** Captured after loading built-ins and extensions for a standard file-backed runtime. */
-  fileRegistrations?: RegistrationSnapshot;
+  /** Extension locations a supervised worker can reload with standard runtime services. */
+  workerRuntime?: Pick<RuntimeOptions, 'homeDirectory' | 'pluginDirectories'>;
 }
 export class Manager {
   readonly context: RuntimeContext;

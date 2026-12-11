@@ -90,7 +90,7 @@ export async function runWithWatchdog(
     supervisionFailed = true;
     owner.abort(error);
   };
-  let workerRuntime: WorkerRequest['runtime'] | undefined;
+  const workerRuntime = run.context ? undefined : manager.options.workerRuntime;
   const signal = run.signal
     ? AbortSignal.any([run.signal, owner.signal])
     : owner.signal;
@@ -123,15 +123,6 @@ export async function runWithWatchdog(
     }
     source = await readFile(recipePath, 'utf8');
     raw = parseYaml(source, recipePath);
-    const { registry, fileRegistrations, homeDirectory, pluginDirectories } =
-      manager.options;
-    if (
-      !run.context &&
-      raw.watchdog !== false &&
-      fileRegistrations &&
-      registry.matchesRegistrations(fileRegistrations)
-    )
-      workerRuntime = { homeDirectory, pluginDirectories };
     if (
       raw.watchdog === false ||
       (raw.watchdog === undefined && !workerRuntime)

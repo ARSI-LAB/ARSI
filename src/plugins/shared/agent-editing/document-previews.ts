@@ -3,7 +3,6 @@ import { fileURLToPath } from 'node:url';
 import ExcelJS from 'exceljs';
 import mammoth from 'mammoth';
 import { Parser } from 'htmlparser2';
-import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
 import type {
   ArtifactStore,
   JsonObject,
@@ -218,6 +217,9 @@ async function word(bytes: Buffer, signal: AbortSignal): Promise<Extracted> {
 }
 
 async function pdf(bytes: Buffer, signal: AbortSignal): Promise<Extracted> {
+  // pdfjs pulls optional native rendering bindings at import time; only load it
+  // when a PDF preview is actually requested so unrelated runs stay portable.
+  const { getDocument } = await import('pdfjs-dist/legacy/build/pdf.mjs');
   const task = getDocument({
     data: new Uint8Array(bytes),
     isEvalSupported: false,

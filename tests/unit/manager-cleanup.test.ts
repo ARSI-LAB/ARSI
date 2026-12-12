@@ -46,7 +46,7 @@ test('Manager refuses cleanup reconciliation while disposal has not settled', as
   });
   let disposals = 0;
   const fixture = await managerFixture(async () => ({}), {
-    budget: { cleanupReserveMs: 20 },
+    budget: { cleanupReserveMs: 1000 },
     async disposeDriver() {
       disposals++;
       await gate;

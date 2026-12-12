@@ -14,7 +14,7 @@
 node examples/artifacts/kernel/mmoe-950dt/prepare-kit.mjs "$results" "$new_kit" "$cannbot_skills_checkout"
 ```
 
-配置包记录两个仓库的版本，从 Git 导出四个完整技能目录。提案器在诊断、生成和修复阶段加载 `ascendc-performance-best-practices`、`ascendc-tiling-design`、`ascendc-evolution-strategies` 和 `knowledge-query`。实验目标要求 Agent 在说明中指出使用的技能或参考文件，并关联到源码或 profile 证据。Ascend C 提示词取自同一版本的 Policy。
+配置包记录两个仓库的版本，从 Git 导出固定版本的 CANNBot Skills 仓库，并按仓库相对路径索引 `SKILL.md`。提案器在诊断、生成和修复阶段使用 `cannbot-catalog` 技能搜索索引，按需读取相关技能和参考文件。实验目标要求 Agent 在说明中引用仓库路径，并将建议与源码或 profile 证据关联。Ascend C 提示词取自同一版本的 Policy。
 
 ## 在 950DT 上准备和运行
 
@@ -27,7 +27,7 @@ export ARSI_CHECKOUT=/path/to/built/ARSI
 "$new_kit/rerun.sh" relu "$previous_relu" "$new_relu" "$runtime_sh"
 ```
 
-首次调用设备前，启动脚本执行随包提供的 knowledge-query 脚本查询 950 索引，响应保存在 `.rsi/cannbot-query.json`。Doctor 检查配置的技能目录，结果保存在 `.rsi/rerun-doctor.json`。搜索期间可以对照原生 Agent 的技能读取记录和提案说明，确认具体采用了哪条建议。进入新工作目录后，可用以下命令查看结果和搜索用量。
+首次调用设备前，启动脚本执行 knowledge-query 脚本查询 950 索引，响应保存在 `.rsi/cannbot-query.json`。启动脚本为 RSI 及其 Agent 设置 `RSI_CANNBOT_SKILLS_ROOT`，指向配置包内共享的 `cannbot-skills` 目录。Doctor 检查配置的目录检索技能，结果保存在 `.rsi/rerun-doctor.json`。搜索期间可以对照 Agent 的索引调用和提案说明，确认具体采用了哪条建议。进入新工作目录后，可用以下命令查看结果和搜索用量。
 
 ```sh
 node "${ARSI_CHECKOUT:-$new_kit/cli}/dist/src/entries/cli/main.js" --plugin-dir "$new_kit/plugin" show "$(cat .rsi/rerun-id)" --operator-search-usage --checkpoint

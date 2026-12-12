@@ -30,7 +30,7 @@ recipe="$kit/$kernel.recipe.yaml"
 state="$workspace/.rsi"
 [[ -d $previous && -d $(dirname -- "$workspace") ]] || die 'Both the previous workspace and destination parent must exist'
 [[ $workspace != "$previous" && $workspace != "$previous/"* && $workspace != "$kit" && $workspace != "$kit/"* ]] || die 'Choose a destination outside the previous workspace and the kit'
-[[ -x $runtime && -r $recipe && -r $kit/plugin/index.mjs && -r $kit/cannbot-skills-commit.txt ]] || die 'Missing historical runtime or kit inputs'
+[[ -x $runtime && -r $recipe && -r $kit/plugin/index.mjs && -r $kit/cannbot-skills-commit.txt && -r $kit/cannbot-skills/rsi-skill-index.json && -r $kit/cannbot-catalog/SKILL.md ]] || die 'Missing historical runtime or kit inputs'
 
 if [[ $mode != --run-prepared ]]; then
   for entry in baseline/input.py task/problem.py task/replay.py task/task.json target.yaml; do
@@ -62,7 +62,7 @@ PY
   mkdir -- "$workspace" || die "A fresh workspace is required: $workspace"
   mkdir -- "$state"
   cp -RL -- "$previous"/{baseline,task,target.yaml} "$workspace/"
-  cp -R -- "$kit"/{cannbot-skills,hardware-context.md} "$workspace/"
+  cp -R -- "$kit"/{cannbot-catalog,hardware-context.md} "$workspace/"
   cp -- "$kit"/{arsi-commit.txt,cannbot-skills-commit.txt} "$state/"
   cp -- "$recipe" "$workspace/recipe.yaml"
   ln -s -- "$recorded" "$workspace/recorded-inputs"
@@ -80,7 +80,7 @@ cmp -- "$recipe" "$workspace/recipe.yaml" || die 'Prepared recipe differs from t
 cmp -- "$kit/arsi-commit.txt" "$state/arsi-commit.txt"
 cmp -- "$kit/cannbot-skills-commit.txt" "$state/cannbot-skills-commit.txt"
 cmp -- "$kit/hardware-context.md" "$workspace/hardware-context.md"
-diff -qr -- "$kit/cannbot-skills" "$workspace/cannbot-skills"
+diff -qr -- "$kit/cannbot-catalog" "$workspace/cannbot-catalog"
 
 checkout="$kit/cli"
 if [[ -n ${ARSI_CHECKOUT:-} ]]; then
@@ -99,10 +99,10 @@ flock -n 9 || die "A run is already active in $workspace"
 [[ ! -e $state/rerun-started ]] || die 'This workspace already started a run. Inspect its experiment before starting another.'
 
 # The recorded runtime's @python entry inherits the model, Node, CANN and knowledge environments.
-"$runtime" @python -B "$workspace/cannbot-skills/infra/knowledge-query/scripts/knowledge_query.py" search \
+"$runtime" @python -B "$kit/cannbot-skills/infra/knowledge-query/scripts/knowledge_query.py" search \
   --query DataCopyPad --match literal --domain ops --technology ascendc --platform 950 --status stable -k 3 --json \
   > "$state/cannbot-query.json"
-run_cli=("$runtime" @python -c 'import os, sys; os.execvp("node", ["node", *sys.argv[1:]])' "$cli" --plugin-dir "$kit/plugin")
+run_cli=("$runtime" @python -c 'import os, sys; os.environ["RSI_CANNBOT_SKILLS_ROOT"] = sys.argv[1]; os.execvp("node", ["node", *sys.argv[2:]])' "$kit/cannbot-skills" "$cli" --plugin-dir "$kit/plugin")
 "${run_cli[@]}" doctor recipe.yaml --json | tee "$state/rerun-doctor.json"
 id=$(cat -- "$state/rerun-id")
 printf '%s\n' "$id" > "$state/rerun-started"

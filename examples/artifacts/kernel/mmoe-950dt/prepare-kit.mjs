@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { copyFile, cp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { parse, stringify } from 'yaml';
@@ -18,12 +18,7 @@ const prCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
   encoding: 'utf8',
 }).trim();
 const skillsCommit = '2818cd2159ca0c14d4f30f70a940047862771acb';
-const skillPaths = [
-  'ops/ascendc-performance-best-practices',
-  'ops/ascendc-tiling-design',
-  'community/ops/ascendc-evolution-strategies',
-  'infra/knowledge-query',
-];
+const skillsDirectory = join(kit, 'cannbot-skills');
 const rounds = 10;
 const policyId = 'policy.mmoe-fixed-rounds';
 const plugin = join(kit, 'plugin');
@@ -65,12 +60,32 @@ try {
     ['policies/operator-search', 'contracts/policies/candidate-input.yaml'],
     plugin,
   );
-  await exportTree(
-    skillsCheckout,
-    skillsCommit,
-    [...skillPaths, 'LICENSE'],
-    join(kit, 'cannbot-skills'),
+  await exportTree(skillsCheckout, skillsCommit, [], skillsDirectory);
+  const skillFiles = execFileSync(
+    'git',
+    ['ls-tree', '-r', '--name-only', '-z', skillsCommit],
+    { cwd: skillsCheckout, encoding: 'utf8' },
+  )
+    .split('\0')
+    .filter((path) => /(^|\/)SKILL\.md$/.test(path));
+  const skillIndex = [];
+  for (const path of skillFiles) {
+    const text = await readFile(join(skillsDirectory, path), 'utf8');
+    const frontmatter = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+    if (!frontmatter) throw new Error('Missing skill frontmatter: ' + path);
+    const { name, description } = parse(frontmatter[1]);
+    if (typeof name !== 'string' || typeof description !== 'string')
+      throw new Error('Expected a skill name and description: ' + path);
+    skillIndex.push({ path, name, description });
+  }
+  await writeFile(
+    join(skillsDirectory, 'rsi-skill-index.json'),
+    JSON.stringify(skillIndex, null, 2) + '\n',
+    { flag: 'wx' },
   );
+  await cp(join(example, 'cannbot-catalog'), join(kit, 'cannbot-catalog'), {
+    recursive: true,
+  });
   await writeFile(
     join(kit, 'hardware-context.md'),
     `The recorded device is ${logicalDeviceName} (npu:${logicalDevice}). Use CANNBot platform 950.\n` +
@@ -153,7 +168,7 @@ try {
       config: {
         goal:
           search.goal +
-          ' Consult the mounted CANNBot skills for the target 950 and the recorded operator. In the rationale, name the skill or reference used and tie its guidance to the source or measured profile. Use knowledge-query for chip-specific API questions.',
+          ' Use the cannbot-catalog skill to find relevant CANNBot guidance for the target 950, the recorded operator and measured bottlenecks. Read the applicable skill and references before applying them. In the rationale, cite the repository path and connect it to the source or measured profile. Use knowledge-query for chip-specific API questions.',
         caseIds: search.caseIds,
         maxAttempts: search.maxAttempts,
         repairLimit: search.repairLimit,
@@ -165,7 +180,7 @@ try {
     };
     const proposer = recipe.bindings.proposer.config;
     proposer.hardwareContextFile = './hardware-context.md';
-    proposer.skills = skillPaths.map((path) => './cannbot-skills/' + path);
+    proposer.skills = ['./cannbot-catalog'];
     // Let the Policy select the prompts from the same revision as its flow.
     delete proposer.promptsDirectory;
     delete recipe.bindings.summarizer.config.promptFile;

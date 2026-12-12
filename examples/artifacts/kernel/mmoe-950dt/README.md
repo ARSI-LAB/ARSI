@@ -14,7 +14,7 @@ Use a checkout of this RSI revision with its pnpm dependencies installed. The pr
 node examples/artifacts/kernel/mmoe-950dt/prepare-kit.mjs "$results" "$new_kit" "$cannbot_skills_checkout"
 ```
 
-The kit records both revisions and exports four complete skill directories from Git. The Proposer receives `ascendc-performance-best-practices`, `ascendc-tiling-design`, `ascendc-evolution-strategies` and `knowledge-query` for diagnosis, generation and repair. The experiment goal asks the Agent to name the reference it used and connect it to source or profile evidence. The Policy supplies this revision's Ascend C prompts.
+The kit records both revisions, exports the pinned CANNBot Skills repository and indexes its `SKILL.md` files by repository path. During diagnosis, generation and repair, the Proposer gets the `cannbot-catalog` skill. It searches the index and reads relevant skills and references on demand. The experiment goal asks the Agent to cite the repository path and connect the guidance to source or profile evidence. The Policy supplies this revision's Ascend C prompts.
 
 ## Prepare and run on the 950DT
 
@@ -27,7 +27,7 @@ export ARSI_CHECKOUT=/path/to/built/ARSI
 "$new_kit/rerun.sh" relu "$previous_relu" "$new_relu" "$runtime_sh"
 ```
 
-Before the first device call, the launcher runs the mounted knowledge-query script against the 950 index and saves its response in `.rsi/cannbot-query.json`. Doctor checks the configured skill directories and writes `.rsi/rerun-doctor.json`. During search, inspect the native Agent's skill reads and proposal rationale to see which guidance it applied. From the new workspace, inspect the result and search accounting with:
+Before the first device call, the launcher runs the knowledge-query script against the 950 index and saves its response in `.rsi/cannbot-query.json`. It sets `RSI_CANNBOT_SKILLS_ROOT` to the shared `cannbot-skills` directory in the kit for RSI and its Agents. Doctor checks the configured catalog skill and writes `.rsi/rerun-doctor.json`. During search, inspect the Agent's catalog calls and proposal rationale to see which guidance it applied. From the new workspace, inspect the result and search accounting with:
 
 ```sh
 node "${ARSI_CHECKOUT:-$new_kit/cli}/dist/src/entries/cli/main.js" --plugin-dir "$new_kit/plugin" show "$(cat .rsi/rerun-id)" --operator-search-usage --checkpoint

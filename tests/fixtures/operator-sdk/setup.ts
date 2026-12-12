@@ -150,6 +150,7 @@ export async function prepareOperatorFixture(): Promise<{
     stringify({
       schemaVersion: 'rsi.recipe/v1',
       id: 'operator-evaluation-fixture',
+      watchdog: false,
       memory: false,
       reflection: false,
       application: {

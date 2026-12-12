@@ -1,6 +1,9 @@
 import { dirname, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
-import { recipeDeclarationSchema } from '../../contracts/recipe.js';
+import {
+  recipeDeclarationSchema,
+  type WatchdogConfig,
+} from '../../contracts/recipe.js';
 import { applicationContract } from '../../contracts/plugin-types/application.js';
 import { object, string, freezeSnapshot } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
@@ -14,6 +17,7 @@ import {
   type ReflectionConfig,
 } from '../evolution/validation.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
+import { selectAgentRef } from './agent-binding.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
 import { readYaml } from './yaml.js';
@@ -75,6 +79,7 @@ export class Recipe {
   readonly budget: Readonly<Record<string, number>>;
   readonly memory: MemoryConfig | undefined;
   readonly reflection: ReflectionConfig | undefined;
+  readonly watchdog: WatchdogConfig | false;
   readonly disabledEvolution: readonly RuntimeEvolutionKind[];
 
   private readonly evolutionDeclarations: JsonObject;
@@ -92,6 +97,7 @@ export class Recipe {
     budget: Record<string, number>;
     memory?: MemoryConfig;
     reflection?: ReflectionConfig;
+    watchdog: WatchdogConfig | false;
     disabledEvolution: RuntimeEvolutionKind[];
   }) {
     this.evolutionDeclarations = freezeSnapshot(options.evolutionDeclarations);
@@ -105,6 +111,7 @@ export class Recipe {
     this.bindings = Object.freeze(options.bindings);
     this.budget = Object.freeze(options.budget);
     this.disabledEvolution = Object.freeze(options.disabledEvolution);
+    this.watchdog = options.watchdog && freezeSnapshot(options.watchdog);
     this.memory =
       options.memory && freezeSnapshot(structuredClone(options.memory));
     this.reflection =
@@ -143,10 +150,6 @@ export class Recipe {
       throw new Error(
         `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
       );
-    const policyDirectory =
-      policy.sourcePath === undefined
-        ? policy.directory
-        : dirname(policy.sourcePath);
     const policyConfig = structuredClone(
       object(selectedPolicy.config ?? {}, 'recipe.policy.config'),
     );
@@ -181,24 +184,18 @@ export class Recipe {
         );
     }
     const bindings: Record<string, Binding> = {};
-    for (const [name, required] of Object.entries(policy.requirements)) {
-      bindings[name] = Binding.resolve({
+    for (const name of Object.keys(policy.requirements)) {
+      bindings[name] = Binding.fromPolicy(
         name,
-        required,
+        policy,
         registry,
-        ...(Object.hasOwn(defaults, name)
-          ? {
-              defaults: {
-                declaration: defaults[name],
-                directory: policyDirectory,
-              },
-            }
-          : {}),
-        ...(Object.hasOwn(provided, name)
-          ? { override: { declaration: provided[name], directory } }
-          : {}),
-      });
+        provided,
+        directory,
+      );
     }
+    const watchdog = data.watchdog as WatchdogConfig | false;
+    if (watchdog && watchdog.agentRef !== undefined)
+      selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
     const application = Binding.resolve({
       name: 'application',
       required: applicationContract,
@@ -261,6 +258,7 @@ export class Recipe {
       bindings,
       budget,
       disabledEvolution,
+      watchdog,
       ...(memory === undefined ? {} : { memory }),
       ...(reflection === undefined ? {} : { reflection }),
     });
@@ -285,6 +283,7 @@ export class Recipe {
           .map(([name, binding]) => [name, { ...binding.toJSON() }]),
       ),
       budget: { ...this.budget },
+      watchdog: this.watchdog && { ...this.watchdog },
       ...structuredClone(this.evolutionDeclarations),
     };
   }

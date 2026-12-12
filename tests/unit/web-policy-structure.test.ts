@@ -121,11 +121,6 @@ async function fixture(
       reflection: () => {
         throw new Error('A structure read must not activate Reflection');
       },
-      run: async () => {
-        throw new Error(
-          'A structure read must not run or resume an experiment',
-        );
-      },
       cancel: async () => {
         throw new Error('A structure read must not cancel an experiment');
       },

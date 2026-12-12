@@ -49,9 +49,6 @@ test('observation HTTP projects existing facts, isolates experiments and never m
       artifacts,
       list: () => facts.list('experiments'),
       get: (id) => facts.read('experiments', id),
-      run: async () => {
-        throw new Error('Observation must not run experiments');
-      },
       cancel: async () => {
         throw new Error('Observation must not cancel experiments');
       },

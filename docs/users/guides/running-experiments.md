@@ -2,7 +2,7 @@
 
 English | [简体中文](running-experiments_zh.md) · [Getting started](../getting-started.md)
 
-This guide explains how to validate, run, inspect, cancel, and retry experiments through the CLI and dashboard.
+Use the CLI to validate, run, cancel, and resume experiments. Use the CLI or dashboard to inspect results.
 
 Run commands from the workspace that should own the experiment's `.rsi/` directory. Recipe resource paths resolve against their declaring files; the default data store follows the process's working directory. Separate CLI and dashboard processes observe the same store when launched from the same workspace.
 
@@ -97,6 +97,8 @@ Facts and execution records live in `.rsi/facts/`, immutable artifacts in `.rsi/
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
 
 ## Cancellation and resume
+
+Watchdog tries to recover failed runs by default. To allow repairs or turn off automatic recovery, see the [Watchdog guide](watchdog.md).
 
 ```sh
 arsi cancel terminal-skills-01

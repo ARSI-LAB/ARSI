@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { appendFile, readFile, utimes } from 'node:fs/promises';
+import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { fileURLToPath } from 'node:url';
+import { OperationRejectedError } from '../../../src/contracts/runtime/errors.ts';
+import {
+  initializeEmptyApplication,
+  unusedApplicationActions,
+} from '../../helpers/application.ts';
+
+async function evaluate(scenario, ctx, log) {
+  if (scenario === 'handled' || scenario === 'operations') {
+    await assert.rejects(
+      ctx.invoke('step', { name: 'optional' }),
+      OperationRejectedError,
+    );
+    if (scenario === 'operations')
+      await ctx.invoke('step', { name: 'exceeds-budget' });
+  }
+  if (scenario === 'unknown')
+    throw Object.assign(new Error('No submission ID'), { status: 'unknown' });
+  if (scenario === 'cancel')
+    await delay(30_000, undefined, { signal: ctx.signal });
+  if (scenario !== 'retry' && scenario !== 'crash') return;
+  const attempts = (await readFile(log, 'utf8'))
+    .split('\n')
+    .filter((line) => line === 'evaluate');
+  if (attempts.length !== 1) return;
+  if (scenario === 'retry') throw new Error('Transient worker failure');
+  // Simulate an expired lease left by a worker killed during the call.
+  await utimes(
+    join(ctx.dataDirectory, 'locks', ctx.experimentId + '.lock'),
+    0,
+    0,
+  );
+  process.kill(process.pid, 'SIGTERM');
+  await delay(30_000);
+}
+
+export function register(registry) {
+  registry.registerApplication({
+    id: 'test.watchdog-app',
+    configSchema: { type: 'object' },
+    actions: {
+      ...unusedApplicationActions,
+      initialize: initializeEmptyApplication,
+    },
+  });
+  registry.registerOperation({
+    id: 'test.watchdog-step',
+    contract: {
+      id: 'contract.watchdog-step',
+      input_schema: { type: 'object' },
+      output_schema: { type: 'object' },
+    },
+    configSchema: { type: 'object' },
+    async create({ scenario }) {
+      return {
+        async execute({ name }, ctx) {
+          const log = join(ctx.rootDirectory, 'business.log');
+          await appendFile(log, name + '\n');
+          if (name === 'optional')
+            throw new OperationRejectedError('Optional result unavailable');
+          if (name === 'evaluate') await evaluate(scenario, ctx, log);
+          return { name, pid: process.pid };
+        },
+        async dispose() {},
+      };
+    },
+  });
+  registry.registerOperation({
+    id: 'test.watchdog-memory',
+    contract: registry.get('memory.agent').contract,
+    configSchema: { type: 'object' },
+    async create({ failCall }) {
+      return {
+        async execute(_input, ctx) {
+          await appendFile(join(ctx.rootDirectory, 'business.log'), 'memory\n');
+          if (failCall) throw new Error('Learning service unavailable');
+          return {
+            status: 'updated',
+            resourceRef: await ctx.artifacts.putJson({
+              kind: 'file-tree',
+              files: [{ path: 'lesson.md', mode: 0o755, base64: '' }],
+            }),
+            changeRef: await ctx.artifacts.putJson({ added: ['lesson.md'] }),
+            reason: 'Add a lesson',
+          };
+        },
+        async dispose() {},
+      };
+    },
+  });
+  for (const [id, file] of [
+    ['policy.watchdog-test', 'policy.yaml'],
+    ['policy.watchdog-live', 'live-policy.yaml'],
+  ]) {
+    registry.registerPolicy(id, fileURLToPath(new URL(file, import.meta.url)));
+  }
+}

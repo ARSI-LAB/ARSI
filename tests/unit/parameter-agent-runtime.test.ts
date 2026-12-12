@@ -199,6 +199,7 @@ test('Manager runs the Agent Policy with direct evaluation, bounded search, and 
       recipe,
       JSON.stringify({
         schemaVersion: 'rsi.recipe/v1',
+        watchdog: false,
         id: 'test-parameter-agent',
         application: {
           plugin: 'test.parameter-application',

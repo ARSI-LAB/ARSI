@@ -21,8 +21,13 @@ export type {
   BindingDeclaration,
   Recipe,
   RecipeDeclaration,
+  WatchdogConfig,
 } from './recipe.js';
-export { bindingDeclarationSchema, recipeDeclarationSchema } from './recipe.js';
+export {
+  bindingDeclarationSchema,
+  recipeDeclarationSchema,
+  watchdogConfigSchema,
+} from './recipe.js';
 export type {
   RuntimeEvolutionKind,
   RuntimeEvolutionEvidenceView,

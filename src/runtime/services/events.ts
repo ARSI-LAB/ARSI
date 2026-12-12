@@ -14,6 +14,8 @@ export interface EventDiagnostic {
   error: unknown;
 }
 export interface ManagedEventsOptions {
+  /** Detached notifications start independent work even inside an admitted call. */
+  runDetached?(notify: () => void): void;
   context(
     bindingId: string,
     listenerId: string,
@@ -83,8 +85,11 @@ export class ManagedEvents {
     const method = <Mode extends DispatchMode>(
       mode: Mode,
     ): EventPublisher[Mode] =>
-      ((...args: unknown[]) =>
-        this.dispatch(mode, args)) as EventPublisher[Mode];
+      ((...args: unknown[]) => {
+        if (mode === 'emit' && options.runDetached)
+          return options.runDetached(() => this.dispatch(mode, args));
+        return this.dispatch(mode, args);
+      }) as EventPublisher[Mode];
     this.event = {
       emit: method('emit'),
       parallel: method('parallel'),

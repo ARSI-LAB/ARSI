@@ -8,6 +8,7 @@
 @import './experiment-details.css';
 
 @import './evolution.css';
+@import './watchdog.css';
 @import './policy-structure.css';
 
 @import './inference-report.css';

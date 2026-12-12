@@ -1,9 +1,14 @@
-import { mkdir, readdir } from 'node:fs/promises';
+import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { recoverSnapshotPublication } from './snapshot-publication.js';
 import { lock } from 'proper-lockfile';
 import type { FactStore } from '../../contracts/index.js';
-import { readExperimentCleanupState } from '../manager/records.js';
+import { optionalFact } from '../../shared/optional-fact.js';
+import { experimentLocks } from '../manager/execution-lock.js';
+import {
+  readExperimentCleanupState,
+  readExperimentRecord,
+} from '../manager/records.js';
 
 /** Short cross-process gate covering ownership establishment and source application. */
 export interface ResourceGate {
@@ -39,22 +44,27 @@ export async function acquireResourceGate(
   }
 }
 
-/** Called while holding the gate. Existing stale ownership requires explicit recovery. */
+/** Called while holding the gate. Unsettled workers and cleanup still require recovery. */
 export async function blockingExperiments(
   directory: string,
   facts: FactStore,
 ): Promise<string[]> {
   const owners = new Set<string>();
   const cleanupOwners = new Set<string>();
-  let entries: string[] = [];
-  try {
-    entries = await readdir(join(directory, 'locks'));
-  } catch (error) {
-    if (!(error instanceof Error && 'code' in error && error.code === 'ENOENT'))
-      throw error;
+  for await (const { id, blocksApply } of experimentLocks(directory)) {
+    if (blocksApply) {
+      owners.add(id);
+      continue;
+    }
+    // list() omits fact keys. Check any recorded owner against the lock ID.
+    const record = await optionalFact(facts, 'experiments', id);
+    if (
+      record &&
+      (record.id !== id || readExperimentRecord(record).status === 'running')
+    )
+      owners.add(id);
+    cleanupOwners.add(id);
   }
-  for (const entry of entries)
-    if (entry.endsWith('.lock')) owners.add(entry.slice(0, -5));
   for (const record of await facts.list('experiments')) {
     if (typeof record.id === 'string') cleanupOwners.add(record.id);
     if (record.status === 'running') {

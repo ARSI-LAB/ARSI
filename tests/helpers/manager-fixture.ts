@@ -126,6 +126,7 @@ export async function managerFixture(
       join(root, 'recipe.yaml'),
       stringify({
         schemaVersion: 'rsi.recipe/v1',
+        watchdog: false,
         id: 'test',
         application: { plugin: 'test.application', config: {} },
         policy: { id: 'test.policy', config: {}, input: {} },

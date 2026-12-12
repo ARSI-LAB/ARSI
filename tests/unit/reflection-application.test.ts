@@ -1038,6 +1038,7 @@ test('separate process active and cleaning-up experiments block apply from any o
     recipe,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      watchdog: false,
       memory: false,
       reflection: false,
       id: 'controlled',
@@ -1246,6 +1247,7 @@ test('a fresh experiment loads and delivers resources explicitly applied from an
     recipe,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      watchdog: false,
       memory: false,
       reflection: false,
       id: 'fresh',

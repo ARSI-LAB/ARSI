@@ -14,12 +14,14 @@ This file defines repository-wide development workflow, engineering conventions,
 | `src/runtime/{registry,loaders,compiler,policy}/`             | Cordis registration, content loading and locking, the sole v1 DSL compiler, pure dataflow execution, and checkpoints |
 | `src/runtime/{manager,services,evolution}/`                   | Sole ownership of facts and budgets, controlled calls and leases, Memory versions, Reflection revisions, activation and recovery            |
 | `src/runtime/services/agent-execution/`                       | Agent rounds, tool validation, file capture, delivery checkpoints, and recovery                                     |
+| `src/runtime/watchdog/`                                      | Supervise experiment workers, coordinate incident handling and checkpoint restarts, and record recovery outcomes     |
 | `src/runtime/storage/`                                        | Immutable artifacts, atomic facts/receipts, and local file storage implementations                                   |
 | `src/plugins/shared/file-application/`                       | Target, editing, and sealing tools shared by file-based Applications                                                |
 | `src/plugins/application-{agentbundle,inference}/`            | Application candidate initialization, validation and commit, plus instance acquisition and release                  |
 | `src/plugins/application-kernel/`                            | Triton-Ascend source candidate validation and workspace lifecycle                                                    |
 | `src/plugins/agent-pi/`                                       | Agent execution backend                                                                                              |
 | `src/plugins/{proposer-agent,memory-agent,reflection-agent}/` | Application candidate proposals, experience consolidation, and plugin resource revision proposals                   |
+| `src/plugins/watchdog-agent/`                                | Prepare the incident and recovery instructions for the selected Agent and validate its decision                     |
 | `src/plugins/proposer-operator/` | Operator candidate proposals using versioned prompts and explicitly supplied external knowledge |
 | `src/plugins/evaluator-{agentbench,inferencebench}/`         | Two SDK-backed evaluation plugins                                                                                   |
 | `src/plugins/shared/evaluator-adapter/`                     | Shared Evaluator SDK execution, configuration/result mapping, metrics, and evidence adapters; not a public plugin    |

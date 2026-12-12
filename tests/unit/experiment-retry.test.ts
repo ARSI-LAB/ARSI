@@ -8,57 +8,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
 import { defineContract, type JsonObject } from '../../src/contracts/index.js';
-import { createServer } from '../../src/entries/web/server.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { object } from '../../src/shared/json.js';
-
-test('HTTP exposes the same single resume option and requires an existing experiment id', async () => {
-  const { managerFixture } = await import('../helpers/manager-fixture.js');
-  const fixture = await managerFixture(async () => ({}));
-  const server = await createServer({
-    manager: fixture.manager,
-    registry: fixture.manager.options.registry,
-  });
-  try {
-    const completed = await fixture.run();
-    const calls = await fixture.manager.facts.list('calls');
-    const request = { recipePath: String(completed.recipePath), id: 'test' };
-    const removed = await server.inject({
-      method: 'POST',
-      url: '/api/experiments',
-      payload: { ...request, retry: true },
-    });
-    assert.equal(removed.statusCode, 400);
-    const missingId = await server.inject({
-      method: 'POST',
-      url: '/api/experiments',
-      payload: { recipePath: request.recipePath, resume: true },
-    });
-    assert.equal(missingId.statusCode, 400);
-    const run = fixture.manager.run.bind(fixture.manager);
-    let job: Promise<JsonObject> | undefined;
-    fixture.manager.run = (path, options) => {
-      assert.equal(options?.resume, true);
-      job = run(path, options);
-      return job;
-    };
-    const accepted = await server.inject({
-      method: 'POST',
-      url: '/api/experiments',
-      payload: { ...request, resume: true },
-    });
-    assert.equal(accepted.statusCode, 202);
-    assert.ok(job);
-    assert.deepEqual(await job, completed);
-    assert.deepEqual(await fixture.manager.facts.list('calls'), calls);
-  } finally {
-    await server.close();
-    await fixture.dispose();
-  }
-});
 
 for (const priorStatus of ['unknown', 'running'])
   test(`retry uses current plugins and data from the failure onward (${priorStatus} receipt)`, async () => {
@@ -207,6 +161,7 @@ for (const priorStatus of ['unknown', 'running'])
         path,
         JSON.stringify({
           schemaVersion: 'rsi.recipe/v1',
+          watchdog: false,
           memory: false,
           reflection: false,
           id: 'test',

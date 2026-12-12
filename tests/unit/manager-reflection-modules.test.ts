@@ -164,6 +164,7 @@ test('Reflection preserves root overrides and resumes from locked definitions wi
   const recipePath = join(root, 'recipe.yaml');
   const recipe: JsonObject = {
     schemaVersion: 'rsi.recipe/v1',
+    watchdog: false,
     id: 'scoped',
     application: { plugin: 'scoped.application', config: {} },
     policy: { id: 'scoped.root', input: {}, config: {} },

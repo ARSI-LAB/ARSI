@@ -5,7 +5,7 @@ For a new installation, use [quickstart](quickstart.md) in an isolated workspace
 | Symptom                                           | Correction                                                                                                                |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------- |
 | Cannot resolve arsi                               | Install the supplied package in the extension's ancestor workspace; cwd alone does not affect ESM lookup                  |
-| Unknown Policy/plugin                             | Pass --plugin-dir to the executing CLI/server, or register in the same embedded Runtime                                   |
+| Unknown Policy/plugin during execution            | Pass `--plugin-dir` to `arsi run`, including on resume, or load or register the extension in the Runtime that calls `manager.run()`. |
 | Definition rejected                               | `contract` is an imported contract object; Policy require uses the contract ID string                                     |
 | Target fields missing                             | Start from bundled target.yaml; id, entries, kind, description and changes are required                                   |
 | bundle.yaml invalid                               | Copy the entire baseline including nonempty plugins, entry, lockfile and plugin metadata                                  |
@@ -25,7 +25,7 @@ For a new installation, use [quickstart](quickstart.md) in an isolated workspace
 | Memory not used                                   | Check the active snapshot, targets and metadata.memoryVersionRef on the later Agent call                                                                  |
 | Budget exhausted                                  | Include baseline, nested Agent/Reflection calls and original elapsed time                                                 |
 | Resume blocks uncertain effects                   | Inspect receipt and external resource state; do not edit facts or blindly retry                                           |
-| HTTP cancellation response but no terminal result | Inspect the owner and persisted state; terminal cancellation has a known rejection risk in this version                   |
+| HTTP cancellation response but no terminal result | Check the process running the experiment and read its latest record with `arsi show <experiment-id>`. |
 
 Claims require distinct evidence: configuration valid (host validation), execution succeeded (terminal record/output), cleanup complete (release/resource records), improved (comparable measurements), online evolution (write/load/delivery/actual later use). A score of zero is not an execution failure. Unknown usage is not zero.
 

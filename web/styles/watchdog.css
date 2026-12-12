@@ -1,0 +1,38 @@
+@layer components {
+  .wd-config {
+    display: flex;
+    align-items: center;
+    gap: var(--space-8);
+    padding: var(--space-4) var(--card-padding);
+    border-left: 3px solid var(--primary);
+    background: var(--secondary);
+  }
+  .wd-outcome {
+    color: var(--secondary-foreground);
+    background: var(--secondary);
+  }
+  .wd-outcome:is([data-status='blocked'], [data-status='interrupted']) {
+    color: var(--warning);
+    background: var(--warning-soft);
+  }
+  .wd-facts {
+    row-gap: var(--space-4);
+    font-size: 14px;
+  }
+  .wd-facts dd {
+    max-width: 78ch;
+  }
+  @media (max-width: 640px) {
+    .wd-config {
+      display: grid;
+      gap: var(--space-2);
+    }
+    .wd-facts {
+      grid-template-columns: minmax(0, 1fr);
+      row-gap: var(--space-1);
+    }
+    .wd-facts dt:not(:first-child) {
+      margin-top: var(--space-3);
+    }
+  }
+}

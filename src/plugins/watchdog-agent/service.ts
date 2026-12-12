@@ -1,0 +1,46 @@
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import type {
+  AgentInput,
+  JsonObject,
+  JsonValue,
+  RuntimeContext,
+} from '../../contracts/index.js';
+import type { WatchdogConfig } from '../../contracts/recipe.js';
+import { object, string } from '../../shared/json.js';
+import { prepareAgentProject } from '../shared/agent-editing/project.js';
+import { parseDecision } from './schema.js';
+
+const instructions = `You are the ARSI Watchdog for this experiment incident. Return one bare JSON object.
+Set "decision" to "continue", "retry" or "blocked" and give a nonempty "reason".
+Use arrays of nonempty strings for "actions" and "evidence". List applied changes by field name in "actions", or use [] when nothing changed. Cite concrete observations in "evidence", with at least one entry for "retry". Omit secrets from every field.`;
+
+export async function diagnoseIncident(
+  context: RuntimeContext,
+  mode: WatchdogConfig['mode'],
+  files: JsonObject,
+  invoke: (input: AgentInput) => Promise<JsonValue>,
+): Promise<JsonObject> {
+  const project = await prepareAgentProject(
+    context,
+    instructions,
+    files,
+    [fileURLToPath(new URL('./skills/experiment-recovery/', import.meta.url))],
+    [],
+  );
+  const result = object(
+    await invoke({
+      cwd: project,
+      message:
+        'Read ./AGENTS.md and ./.agents/skills/experiment-recovery/SKILL.md to diagnose ./incident.json. ' +
+        `The original workspace is ${JSON.stringify(context.rootDirectory)}. ` +
+        `The experiment record, if initialized, is ${JSON.stringify(join(context.dataDirectory, 'facts', 'experiments', context.experimentId + '.json'))}. ` +
+        `Find receipts by <callId>.json in ${JSON.stringify(join(context.dataDirectory, 'facts', 'calls'))}.`,
+      ...(mode === 'repair' && { capture: ['settings'] }),
+    }),
+  );
+  const report = parseDecision(string(result.text));
+  if (report.decision !== 'blocked' && mode === 'repair')
+    report.snapshotRef = string(result.snapshotRef);
+  return report;
+}

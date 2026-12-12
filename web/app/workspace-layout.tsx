@@ -129,6 +129,7 @@ export function WorkspaceLayout({
                 ['candidates', 'Candidates'],
                 ['measurements', 'Measurements'],
                 ['evolution', 'Reflection & Memory'],
+                ['watchdog', 'Watchdog'],
                 ['calls', 'Call history'],
                 ['policy', 'Policy'],
                 ['recipe', 'Recipe'],

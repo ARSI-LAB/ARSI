@@ -21,7 +21,27 @@ export interface JsonPreview {
   text: string;
   truncated: boolean;
 }
+export interface WatchdogIncident {
+  id: string;
+  at: string;
+  mode: string;
+  trigger: string;
+  detail: string;
+  decision: string | null;
+  reason: string | null;
+  actions: string[];
+  changedFields: string[];
+  replayProgress: string | null;
+  evidence: string[];
+  outcome: string;
+  error: string | null;
+}
 export interface ExperimentOverview extends ExperimentSummary {
+  watchdog?: WatchdogIncident[];
+  /** Experiment-local mode and optional overrides recorded at run time. Older runs can omit this. */
+  watchdogConfig?:
+    | false
+    | { mode: string; agentRef: string | null; promptFile: string | null };
   observedAt: string;
   usage: Record<string, number> | null;
   limits: Record<string, number>;

@@ -25,6 +25,15 @@ import { artifactSelectorDefinition } from '../plugins/selector-artifacts/index.
 import { kernelApplicationDefinition } from '../plugins/application-kernel/index.js';
 import { operatorbenchDefinition } from '../plugins/evaluator-operatorbench/index.js';
 import type { OperationDefinition } from '../contracts/index.js';
+
+/** Only supervised workers install the internal diagnosis service. */
+export async function registerWorkerWatchdog(
+  registry: Registry,
+): Promise<void> {
+  const { watchdogPlugin } = await import('../plugins/watchdog-agent/index.js');
+  registry.context.plugin(watchdogPlugin);
+}
+
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.registerApplication(agentbundleDefinition);

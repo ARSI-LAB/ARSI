@@ -2,6 +2,7 @@ import type {
   PolicyBoundaryCompletedEvent,
   EventPipeline,
 } from '../../contracts/runtime/events.js';
+import type { BusinessDispatch } from '../policy/executor.js';
 import type { PolicyCheckpoints } from '../policy/checkpoint.js';
 import type { JsonObject } from '../../contracts/json.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
@@ -22,6 +23,7 @@ type CoordinatorOptions = Pick<
   attempt?: string;
   sourceResources: ReflectionOptions['sourceResources'];
   checkpoints: PolicyCheckpoints;
+  dispatch?: BusinessDispatch;
 };
 
 /** Dispatch serial Policy hooks against the current activation and their durable attempts. */
@@ -53,7 +55,10 @@ export class RuntimeEvolutionCoordinator {
             : `${boundary.stepPath}/iteration-${boundary.iteration}`;
         const key = `${path}/@${boundary.boundary}/${kind}`;
         const count = await this.options.checkpoints.triggerHit(kind, key);
-        if (count % trigger.every === 0) await this.execute(kind, key, path);
+        if (count % trigger.every !== 0) return;
+        const execute = () => this.execute(kind, key, path);
+        if (this.options.dispatch) await this.options.dispatch.run(execute);
+        else await execute();
       });
     }
   }

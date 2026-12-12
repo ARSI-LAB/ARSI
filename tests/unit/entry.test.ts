@@ -57,10 +57,46 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
   }
 });
 
+test('The dashboard lists existing experiments and has no route to start or resume one', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-dashboard-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runtime = await createRuntime({
+    rootDirectory: root,
+    homeDirectory: false,
+  });
+  t.after(() => runtime.dispose());
+  await runtime.manager.facts.write('experiments', 'existing', {
+    id: 'existing',
+    status: 'failed',
+  });
+  const server = await createServer(runtime);
+  t.after(() => server.close());
+  for (const payload of [
+    { recipePath: 'recipe.yaml' },
+    { recipePath: 'recipe.yaml', id: 'existing', resume: true },
+  ]) {
+    const response = await server.inject({
+      method: 'POST',
+      url: '/api/experiments',
+      payload,
+    });
+    assert.equal(response.statusCode, 404);
+  }
+  const list = await server.inject({ url: '/api/experiments' });
+  assert.equal(list.statusCode, 200);
+  assert.deepEqual(
+    list.json().map(({ id }: { id: string }) => id),
+    ['existing'],
+  );
+  const detail = await server.inject({ url: '/api/experiments/existing' });
+  assert.equal(detail.statusCode, 200);
+  assert.equal(detail.json().status, 'failed');
+});
+
 test('HTTP exposes catalog and rejects cross-origin mutation before dispatch', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'rsi-entry-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  let runs = 0;
+  let cancellations = 0;
   const server = await createServer({
     manager: {
       memory: () => {
@@ -73,11 +109,8 @@ test('HTTP exposes catalog and rejects cross-origin mutation before dispatch', a
       artifacts: new FileArtifacts(join(directory, 'artifacts')),
       list: async () => [],
       get: async (id) => ({ id, status: 'succeeded' }),
-      run: async () => {
-        runs++;
-        return { status: 'succeeded' };
-      },
       cancel: async () => {
+        cancellations++;
         throw new Error('Experiment is not running');
       },
     },
@@ -91,35 +124,18 @@ test('HTTP exposes catalog and rejects cross-origin mutation before dispatch', a
     assert.deepEqual(catalog.json().plugins, ['agent.pi']);
     const rejected = await server.inject({
       method: 'POST',
-      url: '/api/experiments',
+      url: '/api/experiments/stopped/cancel',
       headers: { origin: 'https://untrusted.example' },
-      payload: { recipePath: 'recipe.yaml' },
     });
     assert.equal(rejected.statusCode, 403);
-    assert.equal(runs, 0);
+    assert.equal(cancellations, 0);
     const inactive = await server.inject({
       method: 'POST',
       url: '/api/experiments/stopped/cancel',
     });
     assert.equal(inactive.statusCode, 400);
     assert.deepEqual(inactive.json(), { error: 'Experiment is not running' });
-    const unknown = await server.inject({
-      method: 'POST',
-      url: '/api/experiments',
-      payload: { recipePath: 'recipe.yaml', unknown: 'field' },
-    });
-    assert.equal(unknown.statusCode, 400);
-    assert.equal(runs, 0);
-    assert.equal(
-      (
-        await server.inject({
-          method: 'POST',
-          url: '/api/experiments',
-          payload: { unknown: 'field' },
-        })
-      ).statusCode,
-      400,
-    );
+    assert.equal(cancellations, 1);
   } finally {
     await server.close();
   }

@@ -103,9 +103,6 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
       artifacts,
       list: () => facts.list('experiments'),
       get: (id) => facts.read('experiments', id),
-      run: async () => {
-        throw new Error('must not run');
-      },
       cancel: async () => {
         throw new Error('must not cancel');
       },

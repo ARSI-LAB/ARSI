@@ -121,8 +121,41 @@ export function parseExperiment(raw: unknown): ExperimentSummary {
 }
 export function parseOverview(raw: unknown): ExperimentOverview {
   const data = record(raw);
+  const config = data.watchdogConfig;
+  const settings =
+    config === undefined || config === false ? config : record(config);
   return {
     ...parseExperiment(data),
+    ...(settings === false && { watchdogConfig: false as const }),
+    ...(settings && {
+      watchdogConfig: {
+        mode: text(settings.mode),
+        agentRef: nullable(settings.agentRef),
+        promptFile: nullable(settings.promptFile),
+      },
+    }),
+    ...(data.watchdog === undefined
+      ? {}
+      : {
+          watchdog: array(data.watchdog, (value) => {
+            const item = record(value);
+            return {
+              id: text(item.id),
+              at: text(item.at),
+              mode: text(item.mode),
+              trigger: text(item.trigger),
+              detail: text(item.detail),
+              decision: nullable(item.decision),
+              reason: nullable(item.reason),
+              actions: array(item.actions, text),
+              changedFields: array(item.changedFields ?? [], text),
+              replayProgress: nullable(item.replayProgress ?? null),
+              evidence: array(item.evidence, text),
+              outcome: text(item.outcome),
+              error: nullable(item.error),
+            };
+          }),
+        }),
     observedAt: text(data.observedAt),
     usage: data.usage === null ? null : numbers(data.usage),
     limits: numbers(data.limits),

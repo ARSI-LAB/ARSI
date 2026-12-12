@@ -123,6 +123,7 @@ test('Manager loop candidates retain their producer paths through child applicat
     recipe,
     stringify({
       schemaVersion: 'rsi.recipe/v1',
+      watchdog: false,
       memory: false,
       reflection: false,
       id: 'test',

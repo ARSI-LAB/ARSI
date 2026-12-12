@@ -828,6 +828,7 @@ try {
  const recipePath=resolve(${JSON.stringify(outside)},'consumer-recipe.yaml');
  await writeFile(recipePath,JSON.stringify({
   schemaVersion:'rsi.recipe/v1',id:'consumer.recipe',memory:false,reflection:false,application:{plugin:'consumer.application',config:{}},
+  watchdog:false,
   policy:{id:'consumer.policy',config:{},input:{}},budget:{operations:10,elapsedWallMs:10000},
   bindings:{worker:{plugin:'consumer.worker',config:{}},unused:{plugin:'consumer.worker',config:{}}}
  }));

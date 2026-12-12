@@ -1,0 +1,101 @@
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import { parse } from 'yaml';
+import { doctorRecipe } from '../../src/runtime/doctor/index.js';
+import { watchdogFixture } from '../helpers/watchdog-fixture.mjs';
+
+test('Preflight reads a Recipe-relative prompt and checks the effective Policy Agent', async (t) => {
+  const { root, runtime, path, recipe } = await watchdogFixture(t, {
+    watchdog: {
+      mode: 'basic',
+      agentRef: 'agent',
+      promptFile: 'instructions.md',
+    },
+  });
+  const policy = parse(
+    await readFile(runtime.registry.policy(recipe.policy.id), 'utf8'),
+  );
+  policy.id = 'policy.watchdog-default-agent';
+  policy.defaults = {
+    bindings: {
+      agent: {
+        plugin: 'agent.codex',
+        config: { executable: process.execPath },
+      },
+    },
+  };
+  const policyPath = join(root, 'policy.json');
+  await writeFile(policyPath, JSON.stringify(policy));
+  runtime.registry.registerPolicy(policy.id, policyPath);
+  recipe.policy.id = policy.id;
+  delete recipe.bindings.agent;
+  const validate = async () => {
+    await writeFile(path, JSON.stringify(recipe));
+    return (await doctorRecipe(runtime, path)).checks;
+  };
+  const [missing] = await validate();
+  assert.equal(missing.status, 'failed');
+  assert.match(missing.reason, /watchdog\.promptFile.*instructions\.md/);
+  await writeFile(
+    join(root, recipe.watchdog.promptFile),
+    'Recovery instructions',
+  );
+  const checks = await validate();
+  assert.deepEqual(
+    checks.filter((check) => check.status === 'failed'),
+    [],
+  );
+  const executable = checks.find((check) => check.id === 'agent.executable');
+  assert.equal(executable.pluginId, 'agent.codex');
+  assert.equal(executable.status, 'passed');
+  recipe.watchdog.timeoutMs = 0;
+  const [invalidTimeout] = await validate();
+  assert.equal(invalidTimeout.status, 'failed');
+  assert.match(invalidTimeout.reason, /watchdog.*timeoutMs/);
+  delete recipe.watchdog.timeoutMs;
+  recipe.watchdog.agentRef = 'step';
+  const [invalid] = await validate();
+  assert.equal(invalid.status, 'failed');
+  assert.match(invalid.reason, /watchdog\.agentRef.*contract\.agent/);
+});
+
+for (const [id, reason, stages] of [
+  ['schema', /required property 'application'/, ['initial']],
+  ['shape', /same Policy shape/, ['initial', 'repaired']],
+]) {
+  test(`A rejected ${id} repair preserves the last validated settings for same-source resume`, async (t) => {
+    const { root, manager, run, path, recipe } = await watchdogFixture(t, {
+      id,
+      watchdog: { mode: 'repair' },
+      extensions: ['watchdog-repair'],
+      step: { plugin: 'test.repair-step', config: { stage: 'initial' } },
+      agent: { plugin: 'test.repair-agent' },
+    });
+    await assert.rejects(run(), reason);
+    const history = await manager.facts.read('watchdog', id);
+    assert.equal(history.incidents.length, stages.length);
+    const rejected = history.incidents.at(-1);
+    if (id === 'shape')
+      assert.equal(typeof history.incidents[0].settings, 'string');
+    assert.equal(rejected.outcome, 'blocked');
+    assert.match(rejected.error, reason);
+    assert.equal(rejected.settings, undefined);
+    assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), recipe);
+    const attempts = join(root, 'attempts');
+    const executedStages = async () =>
+      (await readFile(attempts, 'utf8')).trim().split('\n');
+    assert.deepEqual(await executedStages(), stages);
+    if (id === 'shape') {
+      // An old worker published its candidate before checking retry compatibility.
+      assert.equal(typeof rejected.candidateSettings, 'string');
+      rejected.settings = rejected.candidateSettings;
+      delete rejected.candidateSettings;
+      await manager.facts.write('watchdog', id, history);
+    }
+    await writeFile(join(root, 'ready'), '');
+    assert.equal((await run({ resume: true })).status, 'succeeded');
+    assert.deepEqual(await executedStages(), [...stages, stages.at(-1)]);
+  });
+}

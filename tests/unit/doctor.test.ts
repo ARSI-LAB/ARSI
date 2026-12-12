@@ -1333,7 +1333,8 @@ test('CLI doctor emits one JSON diagnostic with --json and reports usage separat
     const help = await run(['--help']);
     assert.equal(help.code, 0);
     assert.match(help.stdout, /doctor/);
-    assert.doesNotMatch(help.stdout, /\bvalidate\b/);
+    assert.doesNotMatch(help.stdout, /^\s+validate(?:\s|$)/m);
+    assert.match(help.stdout, /validate-ngo-workflow/);
     const doctorHome = join(f.root, 'doctor-home');
     const secret = 'doctor-summary-secret-fixture';
     const fresh = await run(['doctor', join(f.root, `absent-${secret}.yaml`)], {

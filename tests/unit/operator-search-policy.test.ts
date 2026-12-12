@@ -74,7 +74,7 @@ async function setup(
   await writeFile(fixture.recipePath, stringify(recipe));
   const runtime = await createRuntime({ rootDirectory: fixture.root });
   t.after(() => runtime.dispose());
-  const requests: { input: JsonObject; source: string }[] = [];
+  const requests: { input: JsonObject; source: string; message: string }[] = [];
   let generated = 0;
   const agent: OperationDefinition<AgentInput, AgentOutput, JsonObject> = {
     id: 'agent.operator-policy-fixture',
@@ -90,6 +90,7 @@ async function setup(
           );
           requests.push({
             input,
+            message: request.message,
             source: await readFile(
               join(request.cwd, 'context/sources', string(input.sourcePath)),
               'utf8',
@@ -188,6 +189,19 @@ test('operator search shares its benchmark task and limits default Reflection ed
   );
   assert.equal(initial.kind, 'initial');
   assert.equal(initial.sourceDirectory, null);
+});
+
+test('operator policy delivers NGO stage feedback in its goal to the agent', async (t) => {
+  const f = await setup(t, { noIssues: true });
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  const config = object(object(recipe.policy).config);
+  config.goal =
+    'Optimize the kernel\n\nPrevious NGO workflow stage feedback (JSON):\n{"latency_ratio":1.2}';
+  await writeFile(f.recipePath, stringify(recipe));
+  const result = await f.manager.run(f.recipePath, { id: 'ngo-feedback' });
+  assert.equal(result.status, 'succeeded');
+  assert.equal(f.requests.length, 1);
+  assert.match(f.requests[0]!.message, /"latency_ratio":1\.2/);
 });
 test('operator search inherits policy prompt paths while resolving recipe overrides from the recipe', async (t) => {
   const f = await setup(t);

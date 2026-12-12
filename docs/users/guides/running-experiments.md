@@ -10,25 +10,28 @@ Run commands from the workspace that should own the experiment's `.rsi/` directo
 
 Use `arsi --help` to list commands and `arsi <command> --help` for a command's syntax. From a source checkout without a global install, use `pnpm arsi`.
 
-| Command                                | Purpose                                                                                                                                   |
-| -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `arsi catalog`                         | List registered plugin and Policy IDs.                                                                                                    |
-| `arsi list plugins`                    | Inspect plugin descriptions, contracts, Schemas, and compatible Policy bindings.                                                          |
-| `arsi list policies`                   | Inspect Policy descriptions, Schemas, requirements, and compatible plugins.                                                               |
-| `arsi doctor <recipe.yaml>`            | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                  |
-| `arsi run <recipe.yaml>`               | Start or resume an experiment and persist its records.                                                                                    |
-| `arsi list`                            | List saved experiments.                                                                                                                   |
-| `arsi show <experiment-id>`            | Print saved experiment status, output, and error information.                                                                             |
-| `arsi cancel <experiment-id>`          | Send a cancellation request to the specified experiment.                                                                                  |
-| `arsi cleanup [experiment-id]`         | [Preview or release experiment resources](#clean-up-experiment-resources).                                                                |
-| `arsi dashboard`                       | Serve a local web dashboard for inspecting experiments.                                                                                   |
-| `arsi memory list [experiment-id]` | List the experiment’s Memory snapshots. |
-| `arsi memory show <versionID> [--to <directory>]` | Preview the snapshot and destination changes. |
-| `arsi memory apply <versionID> [--to <directory>]` | Write a snapshot to its configured source directory or the export destination. |
-| `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
-| `arsi reflection show <revisionID> [--to <directory>]` | Preview the revision and changes at the selected destination. |
+| Command                                                 | Purpose                                                                                                                                                           |
+| ------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `arsi catalog`                                          | List registered plugin and Policy IDs.                                                                                                                            |
+| `arsi list plugins`                                     | Inspect plugin descriptions, contracts, Schemas, and compatible Policy bindings.                                                                                  |
+| `arsi list policies`                                    | Inspect Policy descriptions, Schemas, requirements, and compatible plugins.                                                                                       |
+| `arsi doctor <recipe.yaml>`                             | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                                          |
+| `arsi run <recipe.yaml>`                                | Start or resume an experiment and persist its records.                                                                                                            |
+| `arsi list`                                             | List saved experiments.                                                                                                                                           |
+| `arsi show <experiment-id>`                             | Print saved experiment status, output, and error information.                                                                                                     |
+| `arsi export <experiment-id> --dest <directory>`        | Materialize the selected candidate from a successful experiment into a new directory.                                                                             |
+| `arsi validate-ngo-workflow <workflow.yaml>`            | Validate an NGO compile workflow without starting an experiment.                                                                                                  |
+| `arsi next-ngo-stage <workflow.yaml> <decision.json>`   | Select the next NGO stage from a completed result and visit counts.                                                                                               |
+| `arsi cancel <experiment-id>`                           | Send a cancellation request to the specified experiment.                                                                                                          |
+| `arsi cleanup [experiment-id]`                          | [Preview or release experiment resources](#clean-up-experiment-resources).                                                                                        |
+| `arsi dashboard`                                        | Serve a local web dashboard for inspecting experiments.                                                                                                           |
+| `arsi memory list [experiment-id]`                      | List the experiment’s Memory snapshots.                                                                                                                           |
+| `arsi memory show <versionID> [--to <directory>]`       | Preview the snapshot and destination changes.                                                                                                                     |
+| `arsi memory apply <versionID> [--to <directory>]`      | Write a snapshot to its configured source directory or the export destination.                                                                                    |
+| `arsi reflection list [experiment-id]`                  | List persisted revisions, optionally for one experiment.                                                                                                          |
+| `arsi reflection show <revisionID> [--to <directory>]`  | Preview the revision and changes at the selected destination.                                                                                                     |
 | `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md#apply-a-revision-to-future-experiments). |
-| `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
+| `arsi help [command]`                                   | Show the command list or help for a specific command.                                                                                                             |
 
 Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. An Agent Policy using `proposer: '*'` can revise your configured `prompt`, `skills` and `subagents` resources. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
 
@@ -65,8 +68,9 @@ Experiments write to `.rsi/logs/<experiment-id>.log` by default. Other invocatio
 | ----------- | ---------------------- | ------------------------------------------------------------------------------------- |
 | `run`       | `--id <experiment-id>` | Set the experiment ID. New experiments generate one if omitted; resuming requires it. |
 | `run`       | `--resume`             | Continue an existing experiment with the supplied Recipe. Requires `--id`.            |
+| `export`    | `--dest <directory>`   | Write the selected candidate's artifact tree to this destination.                     |
 | `dashboard` | `--port <port>`        | Set the listening port. Defaults to `4317`; accepts values from `1` to `65535`.       |
-| `dashboard` | `--public-read-only` | Listen on all IPv4 interfaces in public read-only mode. |
+| `dashboard` | `--public-read-only`   | Listen on all IPv4 interfaces in public read-only mode.                               |
 
 ## Validate and start
 
@@ -91,6 +95,18 @@ arsi show terminal-skills-01
 ## Read results and evidence
 
 Facts and execution records live in `.rsi/facts/`, immutable artifacts in `.rsi/artifacts/`, and experiment-specific working resources in `.rsi/experiments/<experiment-id>/`.
+
+For a successful experiment whose output contains `bestCandidateRef`, export its selected candidate:
+
+```sh
+arsi export terminal-skills-01 --dest ./selected-candidate
+```
+
+The command prints a `rsi.candidate-export/v1` JSON receipt with the experiment, candidate, artifact, and destination references. It rejects unsuccessful experiments and candidates owned by another experiment. An NGO compile workflow can be checked with `arsi validate-ngo-workflow workflow.yaml`; when NGO supplies `NGO_COMPILE_WORKFLOW` and `NGO_COMPILE_STAGE_REQUEST`, `arsi run` also validates both and checks that the stage request matches its workflow definition before starting the experiment.
+
+Workflow `policy` and `agent` bindings are valid on graph, operator, and compose stages. RSI uses the operator bindings for its recipe and agent. NGO resolves graph and compose policies from its `NGO_COMPILE_STAGE_BINDINGS` file and uses each stage's `agent` as the local model name; those model-bound stages execute in NGO.
+
+With the RSI orchestrator selected, NGO invokes `arsi next-ngo-stage <workflow.yaml> <decision.json>` after each stage. The versioned `ngo.stage-decision/v1` request contains the run ID, completed result, and visit counts. RSI echoes the run ID and returns the next stage selected by the ordered gates; NGO checks both before executing the next model-bound callback. A failed or inconsistent decision stops the workflow and restores the current stage's cache references.
 
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
 
@@ -160,9 +176,9 @@ Metrics that share a display label include their recorded metric names so distin
 
 ## Troubleshooting
 
-| Symptom                                                           | Check                                                                                                                                                                       |
-| ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Unknown plugin, Policy, or undeclared binding                     | Inspect the current catalog, load the extension in this process, and match the Policy's `require`. File presence alone does not register it.                                |
-| Budget exceeded or request timed out                              | Distinguish operation/evaluator/model counters, wall time, individual request time, full Agent time, and benchmark time. See [limits](configuration.md#limits-and-budgets). |
-| Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                |
-| Memory or Reflection rejected an update                          | Inspect saved reasons and subsequent flow. The experiment can continue with the previous Memory snapshot or plugin revision after an update fails. Cancellation and experiment-wide budget exhaustion still stop the experiment.                                   |
+| Symptom                                                           | Check                                                                                                                                                                                                                            |
+| ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Unknown plugin, Policy, or undeclared binding                     | Inspect the current catalog, load the extension in this process, and match the Policy's `require`. File presence alone does not register it.                                                                                     |
+| Budget exceeded or request timed out                              | Distinguish operation/evaluator/model counters, wall time, individual request time, full Agent time, and benchmark time. See [limits](configuration.md#limits-and-budgets).                                                      |
+| Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                                                                     |
+| Memory or Reflection rejected an update                           | Inspect saved reasons and subsequent flow. The experiment can continue with the previous Memory snapshot or plugin revision after an update fails. Cancellation and experiment-wide budget exhaustion still stop the experiment. |

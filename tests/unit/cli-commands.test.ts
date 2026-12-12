@@ -1,7 +1,7 @@
 import test, { after, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CommanderError } from 'commander';
@@ -60,6 +60,60 @@ function commandFixture(t: TestContext, facts?: FactStore) {
     },
   };
 }
+
+test('CLI selects an NGO workflow transition from a stage result', async (t) => {
+  const { context, openRuntime } = commandFixture(t);
+  const directory = await mkdtemp(join(tmpdir(), 'rsi-ngo-decision-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const workflow = join(directory, 'workflow.yaml');
+  const decision = join(directory, 'decision.json');
+  await writeFile(
+    workflow,
+    'schema_version: ngo.workflow/v1\nentry: compose\nstages:\n  - id: compose\n    kind: stageCompose\n    max_visits: 2\n    transitions:\n      - to: compose\n        when: {metric: latency_ratio, op: gt, value: 1}\n      - to: end\n',
+  );
+  await writeFile(
+    decision,
+    JSON.stringify({
+      schema_version: 'ngo.stage-decision/v1',
+      run_id: 'test-run',
+      stage_id: 'compose',
+      result: { latency_ratio: 1.2 },
+      visits: { compose: 1 },
+    }),
+  );
+  const response = await runCommand(
+    ['next-ngo-stage', workflow, decision],
+    context,
+  );
+  assert.equal(response.exitCode, 0);
+  assert.deepEqual(JSON.parse(response.stdout ?? ''), {
+    schema_version: 'ngo.stage-decision/v1',
+    run_id: 'test-run',
+    next_stage: 'compose',
+  });
+  const process = launch('next-ngo-stage', workflow, decision);
+  assert.equal(process.status, 0, process.stderr);
+  assert.deepEqual(JSON.parse(process.stdout), {
+    schema_version: 'ngo.stage-decision/v1',
+    run_id: 'test-run',
+    next_stage: 'compose',
+  });
+  await writeFile(
+    decision,
+    JSON.stringify({
+      schema_version: 'ngo.stage-decision/v1',
+      stage_id: 'compose',
+      result: { latency_ratio: 1.2 },
+      visits: { compose: 1 },
+    }),
+  );
+  await assert.rejects(
+    runCommand(['next-ngo-stage', workflow, decision], context),
+    /Invalid NGO stage decision request/,
+  );
+  // The bounded planner must not boot the experiment runtime.
+  assert.equal(openRuntime.mock.callCount(), 0);
+});
 
 test('workspace cleanup uses the Manager to list experiments in a custom fact store', async (t) => {
   const experiment = { id: 'saved', status: 'failed' };
@@ -122,6 +176,231 @@ test('CLI forwards run options and repeatable global plugin directories', async 
     resolve('recipe.yaml'),
     { id: undefined, resume: false, signal: context.signal },
   ]);
+});
+
+test('CLI rejects a mismatched NGO workflow before starting an experiment', async (t) => {
+  const { manager, context } = commandFixture(t);
+  const run = t.mock.method(manager, 'run', async () => ({ status: 'ok' }));
+  const workflow = join(home, 'invalid-ngo-workflow.yaml');
+  await writeFile(
+    workflow,
+    'schema_version: obsolete\nentry: graph\nstages: []\n',
+  );
+  const previous = process.env.NGO_COMPILE_WORKFLOW;
+  process.env.NGO_COMPILE_WORKFLOW = workflow;
+  try {
+    await assert.rejects(runCommand(['run', 'recipe.yaml'], context));
+  } finally {
+    if (previous === undefined) delete process.env.NGO_COMPILE_WORKFLOW;
+    else process.env.NGO_COMPILE_WORKFLOW = previous;
+  }
+  assert.equal(run.mock.callCount(), 0);
+});
+
+test('CLI validates the NGO stage request before running RSI', async (t) => {
+  const { manager, context } = commandFixture(t);
+  const run = t.mock.method(manager, 'run', async () => ({ status: 'ok' }));
+  const path = join(home, 'ngo-stage-request.json');
+  const request = {
+    schema_version: 'ngo.stage-request/v1',
+    run_id: 'workflow-1',
+    stage_id: 'op',
+    kind: 'stageOp',
+    visit: 1,
+    inputs: {},
+    feedback: null,
+    state: null,
+    config: {
+      budget_s: null,
+      max_latency_ratio: null,
+      policy: null,
+      agent: null,
+    },
+  };
+  const previous = process.env.NGO_COMPILE_STAGE_REQUEST;
+  process.env.NGO_COMPILE_STAGE_REQUEST = path;
+  try {
+    await writeFile(path, JSON.stringify(request));
+    const result = await runCommand(['run', 'recipe.yaml'], context);
+    assert.equal(result.exitCode, 0);
+    assert.equal(run.mock.callCount(), 1);
+    await writeFile(path, JSON.stringify({ ...request, kind: 'stageCompose' }));
+    await assert.rejects(
+      runCommand(['run', 'recipe.yaml'], context),
+      /stageOp/,
+    );
+    assert.equal(run.mock.callCount(), 1);
+  } finally {
+    if (previous === undefined) delete process.env.NGO_COMPILE_STAGE_REQUEST;
+    else process.env.NGO_COMPILE_STAGE_REQUEST = previous;
+  }
+});
+
+test('CLI rejects a stage request that drifts from the workflow', async (t) => {
+  const { manager, context } = commandFixture(t);
+  const run = t.mock.method(manager, 'run', async () => ({ status: 'ok' }));
+  const workflowPath = join(home, 'bound-ngo-workflow.yaml');
+  const requestPath = join(home, 'bound-ngo-stage.json');
+  await writeFile(
+    workflowPath,
+    [
+      'schema_version: ngo.workflow/v1',
+      'entry: op',
+      'stages:',
+      '  - id: op',
+      '    kind: stageOp',
+      '    max_visits: 1',
+      '    budget_s: 30',
+      '    policy: policy.operator-search',
+      '    transitions:',
+      '      - to: end',
+    ].join('\n'),
+  );
+  await writeFile(
+    requestPath,
+    JSON.stringify({
+      schema_version: 'ngo.stage-request/v1',
+      run_id: 'workflow-1',
+      stage_id: 'op',
+      kind: 'stageOp',
+      visit: 1,
+      inputs: {},
+      feedback: null,
+      state: null,
+      config: {
+        budget_s: 60,
+        max_latency_ratio: null,
+        policy: 'policy.operator-search',
+        agent: null,
+      },
+    }),
+  );
+  const previousWorkflow = process.env.NGO_COMPILE_WORKFLOW;
+  const previousRequest = process.env.NGO_COMPILE_STAGE_REQUEST;
+  process.env.NGO_COMPILE_WORKFLOW = workflowPath;
+  process.env.NGO_COMPILE_STAGE_REQUEST = requestPath;
+  try {
+    await assert.rejects(
+      runCommand(['run', 'recipe.yaml'], context),
+      /budget_s differs/,
+    );
+  } finally {
+    if (previousWorkflow === undefined) delete process.env.NGO_COMPILE_WORKFLOW;
+    else process.env.NGO_COMPILE_WORKFLOW = previousWorkflow;
+    if (previousRequest === undefined)
+      delete process.env.NGO_COMPILE_STAGE_REQUEST;
+    else process.env.NGO_COMPILE_STAGE_REQUEST = previousRequest;
+  }
+  assert.equal(run.mock.callCount(), 0);
+});
+
+test('CLI exports the selected candidate through the Manager', async (t) => {
+  const { manager, context } = commandFixture(t);
+  const exportCandidate = t.mock.method(
+    manager,
+    'exportBestCandidate',
+    async () => ({ schemaVersion: 'rsi.candidate-export/v1' }),
+  );
+  const result = await runCommand(
+    ['export', 'experiment', '--dest', 'candidate'],
+    context,
+  );
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(JSON.parse(result.stdout ?? ''), {
+    schemaVersion: 'rsi.candidate-export/v1',
+  });
+  assert.deepEqual(exportCandidate.mock.calls[0].arguments, [
+    'experiment',
+    'candidate',
+  ]);
+});
+
+test('Manager exports only a successful experiment candidate', async (t) => {
+  const { manager } = commandFixture(t);
+  t.mock.method(manager, 'get', async () => ({
+    id: 'experiment',
+    status: 'succeeded',
+    output: { bestCandidateRef: 'best' },
+  }));
+  t.mock.method(manager.facts, 'read', async () => ({
+    experimentId: 'experiment',
+    artifactRef: 'artifact',
+  }));
+  const materialize = t.mock.method(
+    manager.artifacts,
+    'materialize',
+    async () => undefined,
+  );
+  const destination = join(home, 'exported');
+  assert.deepEqual(
+    await manager.exportBestCandidate('experiment', destination),
+    {
+      schemaVersion: 'rsi.candidate-export/v1',
+      experimentId: 'experiment',
+      candidateRef: 'best',
+      artifactRef: 'artifact',
+      destination,
+    },
+  );
+  assert.deepEqual(materialize.mock.calls[0].arguments, [
+    'artifact',
+    destination,
+  ]);
+});
+
+test('Manager refuses a candidate from another experiment', async (t) => {
+  const { manager } = commandFixture(t);
+  t.mock.method(manager, 'get', async () => ({
+    id: 'experiment',
+    status: 'succeeded',
+    output: { bestCandidateRef: 'best' },
+  }));
+  t.mock.method(manager.facts, 'read', async () => ({
+    experimentId: 'other',
+    artifactRef: 'artifact',
+  }));
+  const materialize = t.mock.method(
+    manager.artifacts,
+    'materialize',
+    async () => undefined,
+  );
+  await assert.rejects(
+    manager.exportBestCandidate('experiment', join(home, 'foreign')),
+    /another experiment/,
+  );
+  assert.equal(materialize.mock.callCount(), 0);
+});
+
+test('Manager materializes the selected candidate file tree', async (t) => {
+  const { manager } = commandFixture(t);
+  const directory = await mkdtemp(join(tmpdir(), 'rsi-export-candidate-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const source = join(directory, 'source');
+  await mkdir(source);
+  await writeFile(
+    join(source, 'input.py'),
+    'def kernel_function(): return 1\n',
+  );
+  const artifactRef = await manager.artifacts.capture(source);
+  await manager.facts.write('candidates', 'export-best', {
+    experimentId: 'export-experiment',
+    artifactRef,
+  });
+  await manager.facts.write('experiments', 'export-experiment', {
+    id: 'export-experiment',
+    status: 'succeeded',
+    output: { bestCandidateRef: 'export-best' },
+  });
+  const destination = join(directory, 'candidate');
+  const receipt = await manager.exportBestCandidate(
+    'export-experiment',
+    destination,
+  );
+  assert.equal(receipt.schemaVersion, 'rsi.candidate-export/v1');
+  assert.equal(
+    await readFile(join(destination, 'input.py'), 'utf8'),
+    'def kernel_function(): return 1\n',
+  );
 });
 
 test('CLI preserves errors thrown by command actions', async (t) => {

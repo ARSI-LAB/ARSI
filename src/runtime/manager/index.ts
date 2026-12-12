@@ -242,6 +242,31 @@ export class Manager {
       ? record
       : { ...record, partialOutput: partial };
   }
+  /** Export the terminal policy's selected candidate through the artifact store. */
+  async exportBestCandidate(
+    id: string,
+    destination: string,
+  ): Promise<JsonObject> {
+    safeId(id);
+    const experiment = await this.get(id);
+    if (experiment.status !== 'succeeded')
+      throw new Error('Only a succeeded experiment can export a candidate');
+    const output = object(experiment.output);
+    const candidateRef = string(output.bestCandidateRef);
+    const candidate = await this.facts.read('candidates', candidateRef);
+    if (candidate.experimentId !== id)
+      throw new Error('Candidate belongs to another experiment');
+    const artifactRef = string(candidate.artifactRef);
+    const target = resolve(destination);
+    await this.artifacts.materialize(artifactRef, target);
+    return {
+      schemaVersion: 'rsi.candidate-export/v1',
+      experimentId: id,
+      candidateRef,
+      artifactRef,
+      destination: target,
+    };
+  }
   /** Saved revisions remain inspectable independently of an experiment's lifetime. */
   reflection(): RevisionApplication {
     return new RevisionApplication({

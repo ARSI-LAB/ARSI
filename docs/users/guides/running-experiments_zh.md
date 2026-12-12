@@ -10,25 +10,28 @@
 
 使用 `arsi --help` 查看命令列表，使用 `arsi <command> --help` 查看某个命令的语法。在源码仓库中未全局安装时，可以使用 `pnpm arsi`。
 
-| 命令                                   | 用途                                                                                          |
-| -------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `arsi catalog`                         | 列出已注册插件和 Policy ID。                                                                  |
-| `arsi list plugins`                    | 查看插件描述、契约、Schema 和兼容的 Policy 绑定。                                             |
-| `arsi list policies`                   | 查看 Policy 描述、Schema、依赖和兼容插件。                                                    |
-| `arsi doctor <recipe.yaml>`            | 检查生效配置、本地资源和运行前提，不运行实验。                                                |
-| `arsi run <recipe.yaml>`               | 启动或续跑实验并保存记录。                                                                    |
-| `arsi list`                            | 列出已保存的实验。                                                                            |
-| `arsi show <experiment-id>`            | 输出已保存的实验状态、结果和错误信息。                                                        |
-| `arsi cancel <experiment-id>`          | 向指定实验发送取消请求。                                                                      |
-| `arsi cleanup [experiment-id]`         | [预览或清理实验资源](#清理实验资源)。                                                         |
-| `arsi dashboard`                       | 在本机提供网页版的实验观察界面。                                                              |
-| `arsi memory list [experiment-id]` | 查看实验的 Memory 快照。 |
-| `arsi memory show <versionID> [--to <directory>]` | 预览 Memory 快照和目标文件变更。 |
-| `arsi memory apply <versionID> [--to <directory>]` | 将快照写入配置的源目录或指定导出目录。 |
-| `arsi reflection list [experiment-id]` | 列出持久化版本，可按实验筛选。                                                                |
-| `arsi reflection show <revisionID> [--to <directory>]` | 预览修订内容及所选目标的文件变更。 |
+| 命令                                                    | 用途                                                                                                    |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `arsi catalog`                                          | 列出已注册插件和 Policy ID。                                                                            |
+| `arsi list plugins`                                     | 查看插件描述、契约、Schema 和兼容的 Policy 绑定。                                                       |
+| `arsi list policies`                                    | 查看 Policy 描述、Schema、依赖和兼容插件。                                                              |
+| `arsi doctor <recipe.yaml>`                             | 检查生效配置、本地资源和运行前提，不运行实验。                                                          |
+| `arsi run <recipe.yaml>`                                | 启动或续跑实验并保存记录。                                                                              |
+| `arsi list`                                             | 列出已保存的实验。                                                                                      |
+| `arsi show <experiment-id>`                             | 输出已保存的实验状态、结果和错误信息。                                                                  |
+| `arsi export <experiment-id> --dest <directory>`        | 将成功实验选中的候选产物写入新目录。                                                                    |
+| `arsi validate-ngo-workflow <workflow.yaml>`            | 校验 NGO 编译工作流，不启动实验。                                                                       |
+| `arsi next-ngo-stage <workflow.yaml> <decision.json>`   | 根据已完成阶段的结果和访问次数选择下一阶段。                                                            |
+| `arsi cancel <experiment-id>`                           | 向指定实验发送取消请求。                                                                                |
+| `arsi cleanup [experiment-id]`                          | [预览或清理实验资源](#清理实验资源)。                                                                   |
+| `arsi dashboard`                                        | 在本机提供网页版的实验观察界面。                                                                        |
+| `arsi memory list [experiment-id]`                      | 查看实验的 Memory 快照。                                                                                |
+| `arsi memory show <versionID> [--to <directory>]`       | 预览 Memory 快照和目标文件变更。                                                                        |
+| `arsi memory apply <versionID> [--to <directory>]`      | 将快照写入配置的源目录或指定导出目录。                                                                  |
+| `arsi reflection list [experiment-id]`                  | 列出持久化版本，可按实验筛选。                                                                          |
+| `arsi reflection show <revisionID> [--to <directory>]`  | 预览修订内容及所选目标的文件变更。                                                                      |
 | `arsi reflection apply <revisionID> [--to <directory>]` | 在记录的路径应用修订，或导出到专用目录。参见 [Reflection 指南](reflection_zh.md#将版本应用到后续实验)。 |
-| `arsi help [command]`                  | 显示命令列表或指定命令的帮助。                                                                |
+| `arsi help [command]`                                   | 显示命令列表或指定命令的帮助。                                                                          |
 
 写回 Reflection 修订前，先用 `arsi reflection show <revisionID>` 检查目标路径。使用 `proposer: '*'` 的 Agent Policy 可修订你配置的 `prompt`、`skills` 和 `subagents` 资源。如果变更的资源都属于用户，可以原地应用。对内置提示词的修改可用 `arsi reflection apply <revisionID> --to ./exported-resources` 导出。
 
@@ -65,8 +68,9 @@ arsi [通用选项] <命令> [位置参数] [命令选项]
 | ----------- | ---------------------- | --------------------------------------------------- |
 | `run`       | `--id <experiment-id>` | 指定实验 ID；新实验省略时自动生成，续跑时必须提供。 |
 | `run`       | `--resume`             | 用传入的 Recipe 继续已有实验，必须同时提供 `--id`。 |
+| `export`    | `--dest <directory>`   | 将选中候选的产物目录写到指定位置。                  |
 | `dashboard` | `--port <port>`        | 指定监听端口，默认 `4317`，取值范围为 `1`–`65535`。 |
-| `dashboard` | `--public-read-only` | 以公开只读模式监听全部 IPv4 接口。 |
+| `dashboard` | `--public-read-only`   | 以公开只读模式监听全部 IPv4 接口。                  |
 
 ## 校验与启动
 
@@ -91,6 +95,18 @@ arsi show terminal-skills-01
 ## 读取结果与证据
 
 事实与痕迹位于 `.rsi/facts/`，不可变制品位于 `.rsi/artifacts/`，实验专属工作资源位于 `.rsi/experiments/<experiment-id>/`。
+
+成功实验的输出含 `bestCandidateRef` 时，可导出选中的候选：
+
+```sh
+arsi export terminal-skills-01 --dest ./selected-candidate
+```
+
+命令输出 `rsi.candidate-export/v1` JSON 收据，包含实验、候选、产物和目标目录引用。未成功的实验以及属于其他实验的候选会被拒绝。可用 `arsi validate-ngo-workflow workflow.yaml` 单独校验 NGO 编译工作流；NGO 设置 `NGO_COMPILE_WORKFLOW` 和 `NGO_COMPILE_STAGE_REQUEST` 后，`arsi run` 会在启动实验前校验两者，并确认阶段请求与工作流定义一致。
+
+工作流的融合、算子和回填阶段都可声明 `policy` 与 `agent`。RSI 使用算子阶段的绑定选择 recipe policy 和 agent。融合与回填策略由 NGO 从 `NGO_COMPILE_STAGE_BINDINGS` 文件解析，各阶段的 `agent` 作为 NGO 本地模型名；这两个依赖模型的阶段仍在 NGO 内执行。
+
+选择 RSI 编排器后，NGO 在每个阶段结束时调用 `arsi next-ngo-stage <workflow.yaml> <decision.json>`。版本化的 `ngo.stage-decision/v1` 请求携带运行标识、已完成的阶段结果和各节点访问次数；RSI 回传运行标识并根据有序门禁选择下一阶段，NGO 在执行下一个模型绑定回调前复核两者。决策失败或与工作流不符时，工作流停止并恢复本阶段的缓存引用。
 
 - 重试时需保留存储，并提供有效的 Recipe 及其引用的资源。
 
@@ -165,4 +181,4 @@ arsi dashboard --port <端口号>
 | 未知插件、Policy 或未声明绑定          | 检查当前 catalog，在此进程加载扩展，并匹配 Policy 的 `require`。注意只有文件时并不构成注册。                                 |
 | 预算耗尽或请求超时                     | 区分操作、评测、模型计数，墙钟时长，单请求时长，整个 Agent 时长，以及基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
 | 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                           |
-| Memory 或 Reflection 更新被拒绝        | 检查保存的原因和后续流程。更新失败后，实验可以继续使用之前的 Memory 快照或插件修订。取消或耗尽实验级预算仍会终止实验。                                     |
+| Memory 或 Reflection 更新被拒绝        | 检查保存的原因和后续流程。更新失败后，实验可以继续使用之前的 Memory 快照或插件修订。取消或耗尽实验级预算仍会终止实验。       |

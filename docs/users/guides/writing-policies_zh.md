@@ -31,6 +31,8 @@ Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。�
 
 模板可以读取已提交的状态和顶层步骤结果。尚未结束的步骤在这里为 `status: pending`，`output` 为 `null`。`status: unavailable` 的步骤同样以 `null` 表示输出，并保留 `reason`。条件为 false 时省略部分结果。正常完成仍使用 `output` 及其 Schema。
 
+在 `defaults.bindings` 中，插件配置里标有 `x-rsi-path` 的资源路径可以用占据整个值的 `${{ ... }}` 表达式。Recipe 组装时，表达式可通过 `application.plugin` 和 `application.config` 读取已校验的 Application 绑定，并须返回路径字符串。默认相对路径以 Policy 目录为基准。Recipe 显式配置的路径优先，并以 Recipe 目录为基准。
+
 在 Reflection 文件的 `targets.include` 中列出 Policy 授权的绑定和本地资源字段，例如 `targets: { include: { proposer: [prompt] } }`。绑定名取自 `require`，字段必须已在对应绑定中配置。Recipe 可以替换整个文件。详见 [Reflection 使用指南](reflection_zh.md)。
 
 ## 步骤与数据传递
@@ -63,7 +65,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # 当前共享状态
 
 - 表达式须占据整个字段值，`steps` 只能引用当前区块或外层已完成的步骤。
 - 通过 `steps.<id>.status` 判断能否读取步骤输出。`unavailable` 状态会提供 `reason`；`foreach` 的状态为 `partial` 时，可按索引读取成功项。
-- `application.initialCandidate` 和 `loop.index` 是框架提供的固定属性。
+- `application.initialCandidate` 标识初始候选，`application.config` 提供已校验的 Application 配置，`loop.index` 表示当前迭代索引。续跑时可以修改 Application 配置，但由该配置决定的 Policy 初始状态值须保持一致。
 
 在 Memory 和 Reflection 的外部配置文件中引用串行步骤 ID。Runtime 管理活动 Memory 版本，Policy 无需记录 Memory 状态或输出字段。
 

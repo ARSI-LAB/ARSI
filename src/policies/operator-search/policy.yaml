@@ -9,6 +9,7 @@ config_schema:
 state_schema:
   $ref: ./schemas/state.yaml
 state:
+  kernelFormat: ${{ if(get(application, 'config', null) == null, null, get(application.config, 'format', null)) }}
   baselineMeasurement: null
   bestCandidateRef: ${{ input.candidateRef }}
   bestMeasurementRef: null
@@ -41,8 +42,13 @@ state:
   roundDiagnosticMeasurementRef: null
   metricParent: ${{ input.candidateRef }}
   metricIncumbent: null
+  latencyObjective: false
   candidateDiagnosticMeasurementRef: null
   rejectedProfiles: []
+  explorationProfiles: 0
+  staticExploration: null
+  explorationFeedback: null
+  useExplorationFeedback: false
   rejectedProfileCandidate: null
   nearMissRatio: null
   phase: static
@@ -76,8 +82,11 @@ partial_output:
       finalValidity:
         enum: [valid, invalid, null]
   value:
-    bestCandidateRef: ${{ state.bestCandidateRef }}
-    bestMeasurementRef: ${{ state.bestMeasurementRef }}
+    bestCandidateRef: ${{ if(steps.check_final.output == null, input.candidateRef, steps.check_final.output.selectedCandidateRef) }}
+    bestMeasurementRef:
+      ${{ if(steps.check_final.output != null, steps.check_final.output.measurementRef,
+      if(steps.full_call_baseline.output != null && steps.full_call_baseline.output.precisionPassed,
+      steps.full_call_baseline.output.measurementRef, state.baselineMeasurement)) }}
     finalMeasurementRef: ${{ if(steps.evaluate_final.output == null, null, steps.evaluate_final.output.measurementRef) }}
     finalDecisionRef: ${{ if(steps.check_final.output == null, null, steps.check_final.output.decisionRef) }}
     finalValidity: ${{ if(steps.check_final.output == null, null, if(steps.check_final.output.candidateFeasible, 'valid', 'invalid')) }}
@@ -92,18 +101,28 @@ require:
     contract: contract.operatorbench
   selector:
     contract: contract.selector-metrics
+  deliverySelector:
+    contract: contract.selector-metrics
 defaults:
   reflection: { configFile: ./reflection.yaml }
   bindings:
+    deliverySelector:
+      plugin: selector.metric
+      config:
+        metric: fullCallMeanMs
+        direction: minimize
+        tieBreak: prefer-candidate
+        constraints:
+          - { metric: candidateValid, prerequisite: true, min: 1 }
     proposer:
       plugin: proposer.operator
       config:
-        promptsDirectory: ./prompts
+        promptsDirectory: ${{ if(application.plugin == 'application.kernel' && application.config.format == 'ascendc', './prompts-ascendc', './prompts-triton') }}
     summarizer:
       plugin: summarizer.operator
       config:
         agentRef: agent
-        promptFile: ./prompts/summarize.md
+        promptFile: ${{ if(application.plugin == 'application.kernel' && application.config.format == 'ascendc', './prompts-ascendc/summarize.md', './prompts-triton/summarize.md') }}
 steps:
   - id: evaluate_baseline
     use: evaluator
@@ -112,6 +131,13 @@ steps:
       candidateRef: ${{ input.candidateRef }}
       caseIds: ${{ config.caseIds }}
     type: invoke
+  - id: verify_baseline_format
+    type: if
+    if:
+      ${{ get(steps.evaluate_baseline.output, 'format', state.kernelFormat) == null ||
+      (state.kernelFormat != null && get(steps.evaluate_baseline.output, 'format', state.kernelFormat) != state.kernelFormat) }}
+    then:
+      $ref: ./format-failure.yaml
   - id: check_baseline
     use: selector
     with:
@@ -120,6 +146,7 @@ steps:
     type: invoke
   - id: retain_baseline
     state:
+      kernelFormat: ${{ if(state.kernelFormat == null, steps.evaluate_baseline.output.format, state.kernelFormat) }}
       baselineMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
       bestMeasurementRef: ${{ steps.evaluate_baseline.output.measurementRef }}
       currentMeasurement: ${{ steps.evaluate_baseline.output.measurementRef }}
@@ -141,6 +168,7 @@ steps:
           accepted: false
           noChange: false
           decisionRef: null
+          nearMissRatio: null
         type: state
       - id: propose
         use: proposer
@@ -186,6 +214,11 @@ steps:
                       candidateRef: ${{ state.currentCandidate }}
                       caseIds: ${{ config.caseIds }}
                     type: invoke
+                  - id: verify_evaluate_format
+                    type: if
+                    if: ${{ get(steps.evaluate.output, 'format', state.kernelFormat) != state.kernelFormat }}
+                    then:
+                      $ref: ./format-failure.yaml
                   - id: select
                     use: selector
                     with:
@@ -198,6 +231,12 @@ steps:
                       attemptMeasurements: ${{ append(state.attemptMeasurements, steps.evaluate.output.measurementRef) }}
                       feasible: ${{ steps.select.output.candidateFeasible }}
                       accepted: ${{ steps.select.output.accepted }}
+                      nearMissRatio:
+                        ${{ if(config.metricsEnabled && config.maxExplorationProfiles > 0 && state.kernelFormat == 'ascendc' &&
+                        steps.select.output.candidateFeasible && steps.select.output.metric == 'latencyMeanMs' &&
+                        steps.select.output.incumbentValue > 0 && steps.select.output.candidateValue != null &&
+                        steps.select.output.candidateValue > 0,
+                        steps.select.output.candidateValue / steps.select.output.incumbentValue, null) }}
                       decisionRef: ${{ if(steps.select.output.candidateFeasible, steps.select.output.decisionRef, null) }}
                     type: state
                   - id: repair_loop
@@ -239,6 +278,11 @@ steps:
                                 candidateRef: ${{ state.currentCandidate }}
                                 caseIds: ${{ config.caseIds }}
                               type: invoke
+                            - id: verify_repair_evaluate_format
+                              type: if
+                              if: ${{ get(steps.repair_evaluate.output, 'format', state.kernelFormat) != state.kernelFormat }}
+                              then:
+                                $ref: ./format-failure.yaml
                             - id: repair_select
                               use: selector
                               with:
@@ -253,6 +297,12 @@ steps:
                                   steps.repair_evaluate.output.measurementRef) }}
                                 feasible: ${{ steps.repair_select.output.candidateFeasible }}
                                 accepted: ${{ steps.repair_select.output.accepted }}
+                                nearMissRatio:
+                                  ${{ if(config.metricsEnabled && config.maxExplorationProfiles > 0 && state.kernelFormat == 'ascendc' &&
+                                  steps.repair_select.output.candidateFeasible && steps.repair_select.output.metric == 'latencyMeanMs' &&
+                                  steps.repair_select.output.incumbentValue > 0 && steps.repair_select.output.candidateValue != null &&
+                                  steps.repair_select.output.candidateValue > 0,
+                                  steps.repair_select.output.candidateValue / steps.repair_select.output.incumbentValue, null) }}
                                 decisionRef:
                                   ${{ if(steps.repair_select.output.candidateFeasible,
                                   steps.repair_select.output.decisionRef, null) }}
@@ -304,6 +354,20 @@ steps:
             accepted: ${{ state.accepted }}
             repairCount: ${{ state.repairCount }}
         type: if
+      - id: consider_static_exploration
+        type: if
+        if:
+          ${{ config.metricsEnabled && config.maxExplorationProfiles > 0 && state.kernelFormat == 'ascendc' &&
+          !state.accepted && state.feasible && state.nearMissRatio != null && state.nearMissRatio > 1.05 }}
+        then:
+          steps:
+            - id: remember_static_exploration
+              type: state
+              state:
+                staticExploration:
+                  candidateRef: ${{ state.currentCandidate }}
+                  assessmentMeasurementRef: ${{ state.currentMeasurement }}
+                  diagnosticMeasurementRef: null
       - id: record_and_adopt
         if: ${{ steps.propose.output.reasonCode != 'no-static-issues' }}
         then:
@@ -364,6 +428,37 @@ steps:
           else:
             steps: []
           type: if
+        - id: collect_static_exploration
+          type: if
+          if: ${{ !state.metricsStopped && state.staticExploration != null &&
+            state.staticExploration.candidateRef != state.bestCandidateRef }}
+          then:
+            steps:
+              - id: mark_static_exploration
+                type: state
+                state:
+                  rejectedProfileCandidate:
+                    candidateRef: ${{ state.staticExploration.candidateRef }}
+              - id: profile_static_exploration
+                type: invoke
+                use: evaluator
+                with:
+                  action: profile
+                  candidateRef: ${{ state.staticExploration.candidateRef }}
+                  assessmentMeasurementRef: ${{ state.staticExploration.assessmentMeasurementRef }}
+                  caseIds: ${{ config.caseIds }}
+              - id: record_static_exploration
+                type: state
+                state:
+                  staticExploration:
+                    candidateRef: ${{ state.staticExploration.candidateRef }}
+                    assessmentMeasurementRef: ${{ state.staticExploration.assessmentMeasurementRef }}
+                    diagnosticMeasurementRef:
+                      ${{ if(steps.profile_static_exploration.output.collectionStatus == 'completed',
+                      steps.profile_static_exploration.output.measurementRef, null) }}
+                  diagnosticRefs: ${{ append(state.diagnosticRefs, steps.profile_static_exploration.output.measurementRef) }}
+                  explorationProfiles: ${{ state.explorationProfiles + 1 }}
+                  rejectedProfiles: ${{ append(state.rejectedProfiles, state.rejectedProfileCandidate) }}
     else:
       steps: []
     type: if
@@ -388,8 +483,17 @@ steps:
           noChange: false
           decisionRef: null
           candidateDiagnosticMeasurementRef: null
+          useExplorationFeedback: false
           nearMissRatio: null
         type: state
+      - id: check_metrics_reflection_round
+        type: if
+        if: ${{ state.roundCount > 1 }}
+        then:
+          steps:
+            - id: before_metrics_proposal
+              type: state
+              state: {}
       - id: metrics_propose
         use: proposer
         with:
@@ -398,6 +502,11 @@ steps:
           parentCandidateRef: ${{ state.metricParent }}
           incumbentMeasurementRef: ${{ state.metricIncumbent }}
           diagnosticMeasurementRef: ${{ state.diagnosticMeasurementRef }}
+          exploration:
+            ${{ if(state.roundCount == 1 && state.staticExploration != null &&
+            state.staticExploration.diagnosticMeasurementRef != null,
+            state.staticExploration,
+            if(state.explorationFeedback != null, state.explorationFeedback, null)) }}
           round: ${{ state.roundCount }}
           historyRef: ${{ state.metricHistoryRef }}
           staticHistoryRef: ${{ state.staticHistoryRef }}
@@ -411,6 +520,7 @@ steps:
           currentCandidate: ${{ steps.metrics_propose.output.candidateRef }}
           attemptCandidates:
             - ${{ steps.metrics_propose.output.candidateRef }}
+          explorationFeedback: null
         type: state
       - id: assess_metrics_proposal
         if: ${{ steps.metrics_propose.output.status == 'created' }}
@@ -423,6 +533,11 @@ steps:
                 candidateRef: ${{ state.currentCandidate }}
                 caseIds: ${{ config.caseIds }}
               type: invoke
+            - id: verify_metrics_evaluate_format
+              type: if
+              if: ${{ get(steps.metrics_evaluate.output, 'format', state.kernelFormat) != state.kernelFormat }}
+              then:
+                $ref: ./format-failure.yaml
             - id: metrics_select
               use: selector
               with:
@@ -436,6 +551,7 @@ steps:
                   steps.metrics_evaluate.output.measurementRef) }}
                 feasible: ${{ steps.metrics_select.output.candidateFeasible }}
                 accepted: ${{ steps.metrics_select.output.accepted }}
+                latencyObjective: ${{ steps.metrics_select.output.metric == 'latencyMeanMs' }}
                 nearMissRatio:
                   ${{ if(steps.metrics_select.output.candidateFeasible,
                   steps.metrics_select.output.candidateValue / steps.metrics_select.output.incumbentValue, null) }}
@@ -483,6 +599,11 @@ steps:
                           candidateRef: ${{ state.currentCandidate }}
                           caseIds: ${{ config.caseIds }}
                         type: invoke
+                      - id: verify_metrics_repair_evaluate_format
+                        type: if
+                        if: ${{ get(steps.metrics_repair_evaluate.output, 'format', state.kernelFormat) != state.kernelFormat }}
+                        then:
+                          $ref: ./format-failure.yaml
                       - id: metrics_repair_select
                         use: selector
                         with:
@@ -497,6 +618,7 @@ steps:
                             steps.metrics_repair_evaluate.output.measurementRef) }}
                           feasible: ${{ steps.metrics_repair_select.output.candidateFeasible }}
                           accepted: ${{ steps.metrics_repair_select.output.accepted }}
+                          latencyObjective: ${{ steps.metrics_repair_select.output.metric == 'latencyMeanMs' }}
                           nearMissRatio:
                             ${{ if(steps.metrics_repair_select.output.candidateFeasible,
                             steps.metrics_repair_select.output.candidateValue / steps.metrics_repair_select.output.incumbentValue, null) }}
@@ -556,19 +678,18 @@ steps:
         type: if
       - id: profile_near_miss
         if:
-          ${{ !state.accepted && state.nearMissRatio != null && state.nearMissRatio <= 1.05 &&
-          (state.nearMissRatio < 1 || !some(state.rejectedProfiles, 'nonFaster', true)) &&
+          ${{ !state.accepted && state.feasible && state.nearMissRatio != null &&
           state.roundCount < config.maxRounds &&
-          state.noImprovementCount + 1 < config.maxNoImprovement &&
-          length(state.rejectedProfiles) < config.maxRejectedProfiles &&
-          !some(state.rejectedProfiles, 'candidateRef', state.currentCandidate) }}
+          !some(state.rejectedProfiles, 'candidateRef', state.currentCandidate) &&
+          ((state.noImprovementCount + 1 < config.maxNoImprovement && state.nearMissRatio <= 1.05) ||
+          (state.kernelFormat == 'ascendc' && state.latencyObjective && state.nearMissRatio > 1.05 &&
+          state.explorationProfiles < config.maxExplorationProfiles)) }}
         then:
           steps:
             - id: remember_near_miss_candidate
               state:
                 rejectedProfileCandidate:
                   candidateRef: ${{ state.currentCandidate }}
-                  nonFaster: ${{ state.nearMissRatio >= 1 }}
               type: state
             - id: collect_near_miss
               use: evaluator
@@ -583,7 +704,21 @@ steps:
                 candidateDiagnosticMeasurementRef: ${{ steps.collect_near_miss.output.measurementRef }}
                 diagnosticRefs: ${{ append(state.diagnosticRefs, steps.collect_near_miss.output.measurementRef) }}
                 rejectedProfiles: ${{ append(state.rejectedProfiles, state.rejectedProfileCandidate) }}
+                explorationProfiles: ${{ state.explorationProfiles + if(state.nearMissRatio > 1.05, 1, 0) }}
+                useExplorationFeedback: ${{ state.nearMissRatio > 1.05 && steps.collect_near_miss.output.collectionStatus == 'completed' }}
               type: state
+            - id: retain_exploration_feedback
+              type: if
+              if: ${{ state.nearMissRatio > 1.05 && steps.collect_near_miss.output.collectionStatus == 'completed' }}
+              then:
+                steps:
+                  - id: remember_exploration_feedback
+                    type: state
+                    state:
+                      explorationFeedback:
+                        candidateRef: ${{ state.currentCandidate }}
+                        assessmentMeasurementRef: ${{ state.currentMeasurement }}
+                        diagnosticMeasurementRef: ${{ steps.collect_near_miss.output.measurementRef }}
         type: if
       - id: metric_outcome
         state:
@@ -649,7 +784,7 @@ steps:
           steps: []
         type: if
       - id: check_plateau
-        if: ${{ !state.metricsStopped && state.noImprovementCount >= config.maxNoImprovement }}
+        if: ${{ !state.metricsStopped && !state.useExplorationFeedback && state.noImprovementCount >= config.maxNoImprovement }}
         then:
           steps:
             - id: plateau
@@ -660,22 +795,54 @@ steps:
         else:
           steps: []
         type: if
+  - id: full_call_baseline
+    type: invoke
+    use: evaluator
+    with:
+      action: full-call
+      candidateRef: ${{ input.candidateRef }}
+      caseIds: ${{ config.caseIds }}
   - id: evaluate_final
     use: evaluator
     with:
-      action: evaluate
+      action: full-call
       candidateRef: ${{ state.bestCandidateRef }}
       caseIds: ${{ config.caseIds }}
     type: invoke
+  - id: verify_evaluate_final_format
+    type: if
+    if: ${{ get(steps.evaluate_final.output, 'format', state.kernelFormat) != state.kernelFormat }}
+    then:
+      $ref: ./format-failure.yaml
   - id: check_final
-    use: selector
-    with:
-      incumbentMeasurementRef: ${{ state.bestMeasurementRef }}
-      candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
-    type: invoke
+    type: if
+    if: ${{ true }}
+    then:
+      steps:
+        - id: decide_delivery
+          type: invoke
+          use: deliverySelector
+          with:
+            incumbentMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
+            candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+      output:
+        selectedCandidateRef: ${{ steps.decide_delivery.output.selectedCandidateRef }}
+        measurementRef: ${{ steps.decide_delivery.output.measurementRef }}
+        decisionRef: ${{ steps.decide_delivery.output.decisionRef }}
+        candidateFeasible: ${{ steps.decide_delivery.output.candidateFeasible }}
+        candidateValue: ${{ steps.decide_delivery.output.candidateValue }}
+        incumbentValue: ${{ steps.decide_delivery.output.incumbentValue }}
+        delivery:
+          rankedCandidateRef: ${{ state.bestCandidateRef }}
+          rankedMeasurementRef: ${{ state.bestMeasurementRef }}
+          baselineCandidateRef: ${{ input.candidateRef }}
+          baselineMeasurementRef: ${{ steps.full_call_baseline.output.measurementRef }}
+          candidateMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
+          accepted: ${{ steps.decide_delivery.output.accepted }}
 output:
-  bestCandidateRef: ${{ state.bestCandidateRef }}
-  bestMeasurementRef: ${{ state.bestMeasurementRef }}
+  bestCandidateRef: ${{ steps.check_final.output.selectedCandidateRef }}
+  bestMeasurementRef: ${{ steps.check_final.output.measurementRef }}
+  delivery: ${{ steps.check_final.output.delivery }}
   finalMeasurementRef: ${{ steps.evaluate_final.output.measurementRef }}
   finalDecisionRef: ${{ steps.check_final.output.decisionRef }}
   finalValidity: ${{ if(steps.check_final.output.candidateFeasible, 'valid', 'invalid') }}

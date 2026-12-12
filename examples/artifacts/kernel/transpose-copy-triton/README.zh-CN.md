@@ -8,12 +8,14 @@
 `summarizer.operator` 记录每次尝试的结果，
 Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理 `evaluate` 和 `profile`
 时，都通过 Evaluator SDK 调用 `kernel` benchmark 和 `kernel-replay` solver，并将结果记录为 RSI Measurement。
+交付阶段用 `full-call` 协议回放冻结基线和排名第一的候选；
+[task/replay.py](./task/replay.py) 准备录制调用并校验返回结果。
 
 任务接收形状为 `[381, 51200]` 的 FP16 张量，返回形状为 `[381, 80, 80, 8]`、
 内存连续且独立存储的 FP16 张量，并保持输入不变。计算过程先调整形状，再交换两个
 空间轴，最后将转置视图复制为连续内存。
 固定用例使用种子 42，数值容差为零。入口为 `kernel_function`，
-冻结参考与契约见 [task](./task/task.json)。任务契约支持 FP16、BF16、FP32 和标量，输入可显式声明 `contiguous: false`；省略时保持连续输入。
+冻结参考与契约见 [task](./task/task.json)；`task.json` 同时声明 `replay.py`，用于准备 full-call 交付所需的录制调用。任务契约支持 FP16、BF16、FP32 和标量，输入可显式声明 `contiguous: false`；省略时保持连续输入。
 
 ## 配置与运行
 
@@ -31,14 +33,14 @@ Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理
 路径、模型目录、身份文件、外部知识包和外部检索脚本的占位值。
 [hardware-context.md](./hardware-context.md) 中的硬件描述应与所选设备一致。
 
-Policy 通过 `bindings.proposer.config.promptsDirectory` 提供五份默认提案提示词，
+该算子默认使用 ngo-agent 的 Triton-Ascend 优化指导。Policy 通过 `bindings.proposer.config.promptsDirectory` 提供五份提案提示词，
 通过 `bindings.summarizer.config.promptFile` 提供独立的总结提示词。
-本 Recipe 选择本地 [prompts 目录](./prompts)和[总结提示词](./prompts/summarize.md)。
-相对路径以 Recipe 所在目录为基准解析。Policy 的 [Reflection 默认配置](../../../../src/policies/operator-search/reflection.yaml)将修订范围限定为提案器提示词和总结器提示词。提案器和评估器共用同一份基准任务目录。Memory 和 Reflection 复用 Recipe 的 `agent` 绑定，在每轮静态搜索和已启用的指标优化轮次结束时运行。两者都通过 `training` 证据视图读取脱敏执行证据以及实测性能和正确性指标。
+本 Recipe 选择本地 [prompts-triton 目录](./prompts-triton)和[总结提示词](./prompts-triton/summarize.md)。
+相对路径以 Recipe 所在目录为基准解析。提案器和评估器共用同一份基准任务目录。Memory 和 Reflection 复用 Recipe 的 `agent` 绑定和 `training` 证据视图。Memory 在每轮静态搜索和性能优化结束时运行。从性能优化第 2 轮起，每次进入新一轮时，Reflection 都会在提案前复盘累计证据。它可以修订提案器和总结器的提示词，以及提案器的 `historyWindow` 和 `embedding.similarityThreshold`，供本轮使用。参见 [Reflection 默认配置](../../../../src/policies/operator-search/reflection.yaml)。
 
 自定义提案提示词目录必须包含 `diagnose.md`、`diagnose-metrics.md`、
 `generate.md`、`generate-metrics.md` 和 `repair.md`。复制或部署本例时，
-将 `prompts/` 与 Recipe 一同保留。已安装的 RSI 包提供自己的默认提示词，
+将 `prompts-triton/` 与 Recipe 一同保留。已安装的 RSI 包提供自己的默认提示词，
 不依赖仓库中的 `examples/` 目录。
 
 后端支持范围与联网能力由配置的 Application、Evaluator 和 Agent 决定。
@@ -72,8 +74,8 @@ Embedding 身份文件使用 `rsi.operator-embedding-identity/v1`，包含带 `i
 ```bash
 pnpm install --frozen-lockfile
 pnpm build
-pnpm arsi doctor examples/artifacts/kernel/transpose-copy/recipe.search.yaml
-node --import ./examples/artifacts/kernel/transpose-copy/http-timeout.mjs dist/src/entries/cli/main.js run examples/artifacts/kernel/transpose-copy/recipe.search.yaml --id transpose-copy-search-001
+pnpm arsi doctor examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml
+node --import ./examples/artifacts/kernel/transpose-copy-triton/http-timeout.mjs dist/src/entries/cli/main.js run examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml --id transpose-copy-search-001
 pnpm arsi show transpose-copy-search-001
 ```
 
@@ -83,10 +85,10 @@ pnpm arsi show transpose-copy-search-001
 已完成步骤会复用已记录结果。
 运行数据存放于 `.rsi/`。
 
-Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录独立最终评测，
-`finalTimingStable` 检查选中结果与复测结果的延迟差是否不超过二者均值的 5%。
+Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录交付决定，
+`finalTimingStable` 检查基线与候选的 full-call 均值差是否不超过二者均值的 5%。
 这些结论只适用于所记录的协议；可靠加速需要在真实设备上重复测量。
-Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
+Manager 执行 Recipe 的操作调用次数、评测次数和时间预算限制。
 预算耗尽后，通过标准失败与恢复路径停止执行。
 
 ## 搜索模式与限制
@@ -108,7 +110,7 @@ Manager 执行 Recipe 的操作数、评测次数和时间预算限制。
 Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`，跳过检索和生成后停止搜索。
 默认连续 3 轮指标提案为空时也停止；产生候选即重置这项独立计数。
 两种模式都在完成总结并记录历史后晋升候选。补交后总结仍不完整时，实验报告交付错误并停止，
-保留之前的最佳候选、已完成的测量和调用记录。搜索正常结束后，两种模式都独立复测选中的源码。
+保留之前的最佳候选、已完成的测量和调用记录。搜索正常结束后，两种模式都用 full-call 协议回放选中的源码。
 
 生成阶段提交合理、可测的候选，不要求提前证明提速，由正式评估和选择决定结果。
 历史经验逐项包含 `text`、`basis`（`evaluation`、`agent-report`、`hypothesis`），
@@ -134,7 +136,7 @@ Profiling 不可用时停止指标阶段。诊断可返回 `no-new-hypothesis`�
 | `bindings.evaluator.config.benchmark.config.warmup` / `repeat` | `5` / `20` | 评测预热次数与计时重复次数。                                                         |
 | `bindings.selector.config.minRelativeImprovement`              | `0.02`     | 合格候选平均延迟所需的相对降低比例。                                                 |
 
-Manager 的预算为 4,096 次操作、65 次评测、12 小时总时长，另设 60 秒清理预留。评测次数包含 `evaluate` 和 `profile`。可按设备可用时间调整这些上限。
+Manager 的预算为 4,096 次操作、65 次评测、12 小时总时长，另设 60 秒清理预留。每次 `evaluate`、`profile` 和 `full-call` 调用均计为一次评测。可按设备可用时间调整这些上限。
 
 Proposer 的阶段和检索超时均接受 0 到 2147483647 的整数毫秒数。省略检索字节上限时，不限制对应维度。
 Application 的 [Target](./target.yaml) 控制源码大小与修改字节数上限；

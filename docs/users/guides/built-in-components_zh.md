@@ -24,7 +24,7 @@
 | `policy.parameter-agent` | 先建立可测量的基线，再由 Agent 提出并验证推理引擎参数。 | [README](../../../examples/artifacts/inference/parameter-agent/README.md) |
 | `policy.parameter-grid`                                        | 逐一尝试预设参数组合，选择更好的推理服务配置。       | [README](../../../examples/artifacts/inference/parameter-grid/README.md)    |
 | `policy.parameter-optuna`                                      | 利用评测反馈搜索参数，在有限预算内优化推理服务性能。 | [README](../../../examples/artifacts/inference/parameter-tpe/README.md)     |
-| `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 算子。  | [README](../../../examples/artifacts/kernel/transpose-copy/README.zh-CN.md) |
+| `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 和 Ascend C 算子。  | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) |
 | `policy.gym-rsi`                                               | 运行 Gym 训练搜索，并用 Gym 锁定 holdout 门禁冻结候选。 | [README](../../../examples/harness/dsh-gym-gaia/README.md)                  |
 
 Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供能正常启动的配置，并为基线预留一次 evaluation run。基线评测失败时，实验停止。
@@ -37,7 +37,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------- |
 | Application | [`application.agentbundle`](#application)       | 管理 Agent Bundle 的文件版本和运行实例。                              | 优化提示词、Skill 和 Agent 代码。            |
 | Application | [`application.inference`](#application)         | 管理推理服务的配置版本和运行实例。                                    | 调整批处理、并发等服务参数。                 |
-| Application | [`application.kernel`](#application)            | 管理 Triton-Ascend 算子源码版本和评测工作目录。                       | 优化 NPU 算子代码。                          |
+| Application | [`application.kernel`](#application)            | 管理 Triton-Ascend 和 Ascend C 算子源码版本与评测工作目录。                       | 优化 NPU 算子代码。                          |
 | Proposer    | `proposer.agent`                                | 根据优化目标和执行证据调用模型修改文件。                              | 改进提示词、Skill 或代码。                   |
 | Proposer    | `proposer.operator`                             | 根据源码分析、评测或性能分析结果生成和修复算子候选。                  | 迭代改进算子实现。                           |
 | Proposer    | `proposer.grid`                                 | 按预设取值逐一生成参数组合。                                          | 取值有限、组合较少的参数搜索。               |
@@ -63,9 +63,17 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 `summarizer.operator` 通过 `register_insight` 记录去重后的经验，并从最终回复中读取总结。
 
+每轮指标优化的摘要在 `experience` 中记录起始条件、提案改动和实测结果。在下一次提案前，RSI 用 `actionReportRef` 引用的提案和修复报告核对改动描述，用测量和选择决定核对结果。没有测量时，正确性和耗时均为未知。
+
 ## Application
 
-Application 根据初始内容创建候选版本，检查并提交修改，并为评测准备和释放运行实例。`application.agentbundle` 管理 Agent Bundle，`application.inference` 管理推理服务配置与实例，`application.kernel` 管理 Triton-Ascend 算子源码与评测工作目录。算子基线中由 `entryFile` 指定的入口文件需要提供可调用的 `kernel_function`，环境与配置见[算子优化示例](../../../examples/artifacts/kernel/transpose-copy/README.zh-CN.md)。
+Application 根据初始内容创建候选版本，检查并提交修改，并为评测准备和释放运行实例。`application.agentbundle` 管理 Agent Bundle，`application.inference` 管理推理服务配置与实例，`application.kernel` 管理算子源码与评测工作目录。
+
+使用 `application.kernel` 时，必须将 `application.config.format` 设为 `triton-ascend` 或 `ascendc`。两种格式都通过基线里的 Python 入口文件 `entryFile` 提供可调用的 `kernel_function`。对于 Ascend C，此适配器按任务的调用约定构建或加载实现并启动设备内核。
+
+实录算子任务的输入支持 `float16`、`bfloat16`、`float32`、`int32` 和 `int64`。每个输入按录制时的 dtype 声明，输出契约支持 `float16`、`bfloat16` 和 `float32`。
+
+`policy.operator-search` 按算子格式从 `prompts-triton/` 或 `prompts-ascendc/` 加载提示词。要覆盖 Proposer 或 Summarizer 的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`。
 
 ### 修改范围（Target）
 
@@ -102,7 +110,7 @@ Runtime 在配置的串行边界调用 Memory 插件，校验证据生成的快�
 
 ### Reflection
 
-Runtime 在配置的边界调用 Reflection 插件，校验授权范围内的资源修改，并为后续调用激活修订。使用 `proposer.agent` 的 Policy 通过 `proposer: '*'` 授权该绑定的本地 `prompt`、`skills` 和 `subagents` 资源。Harness² 分别授权 Invariant 与 Domain Proposer。Operator Search 仅授权两个绑定上的 `promptsDirectory` 和 `promptFile`。Recipe 可设置 `reflection: false` 关闭 Reflection。参见 [Reflection 使用指南](reflection_zh.md)。
+Runtime 在配置的边界调用 Reflection 插件，校验授权范围内的资源修改，并为后续调用激活修订。使用 `proposer.agent` 的 Policy 通过 `proposer: '*'` 授权该绑定的本地 `prompt`、`skills` 和 `subagents` 资源。Harness² 分别授权 Invariant 与 Domain Proposer。从指标优化第 2 轮起，Operator Search 会在生成本轮提案前应用已获准的 Reflection 修订。Recipe 可设置 `reflection: false` 关闭 Reflection。参见 [Reflection 使用指南](reflection_zh.md)。
 
 ### 推理配置候选
 

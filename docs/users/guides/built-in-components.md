@@ -24,7 +24,7 @@ Choose a built-in Policy for your optimization needs; see its README for configu
 | `policy.parameter-agent` | Establish a measurable baseline and tune inference-engine parameters with Agent proposals. | [README](../../../examples/artifacts/inference/parameter-agent/README.md) |
 | `policy.parameter-grid`                                        | Try predefined parameter combinations one by one to select a better inference service configuration.            | [README](../../../examples/artifacts/inference/parameter-grid/README.md) |
 | `policy.parameter-optuna`                                      | Use evaluation feedback to search parameters and improve inference service performance within a limited budget. | [README](../../../examples/artifacts/inference/parameter-tpe/README.md)  |
-| `policy.operator-search`                                       | Optimize Triton-Ascend kernels using correctness checks and performance feedback.                               | [README](../../../examples/artifacts/kernel/transpose-copy/README.md)    |
+| `policy.operator-search`                                       | Optimize Triton-Ascend and Ascend C kernels using correctness checks and performance feedback.                               | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.md)    |
 | `policy.gym-rsi`                                               | Run Gym training search, then gate the frozen candidate with Gym's locked holdout.                            | [README](../../../examples/harness/dsh-gym-gaia/README.md)              |
 
 Agent, Grid, and Optuna each evaluate the initial configuration once before search. Supply a configuration that can start the service and reserve one evaluation run for the baseline. A baseline evaluation failure stops the experiment.
@@ -37,7 +37,7 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 | ------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
 | Application   | [`application.agentbundle`](#application)       | Manage Agent Bundle file versions and execution instances.                                                               | Optimize prompts, skills, and Agent code.                                               |
 | Application   | [`application.inference`](#application)         | Manage inference configuration versions and service instances.                                                           | Tune batching, concurrency, and other service parameters.                               |
-| Application   | [`application.kernel`](#application)            | Manage Triton-Ascend source versions and evaluation workspaces.                                                          | Optimize NPU kernel code.                                                               |
+| Application   | [`application.kernel`](#application)            | Manage Triton-Ascend and Ascend C source versions and evaluation workspaces.                                                          | Optimize NPU kernel code.                                                               |
 | Proposer      | `proposer.agent`                                | Use a model to edit files based on optimization goals and execution evidence.                                            | Improve prompts, skills, or code.                                                       |
 | Proposer      | `proposer.operator`                             | Generate and repair kernel candidates using source analysis, evaluation, or profiling results.                           | Improve kernel implementations iteratively.                                             |
 | Proposer      | `proposer.grid`                                 | Generate parameter combinations from predefined values.                                                                  | Search a small parameter space with a finite set of choices.                            |
@@ -63,9 +63,17 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 
 `summarizer.operator` records distinct insights submitted through `register_insight` and reads the summary from the final reply.
 
+Each metrics-round summary records the starting conditions, proposed edits and measured outcome in `experience`. Before the next proposal, RSI checks reported edits against the proposal and repair reports in `actionReportRef`, and checks outcomes against the measurements and selector decision. Without a measurement, correctness and latency are unknown.
+
 ## Application
 
-An Application initializes candidate versions, validates and commits changes, and acquires and releases instances for evaluation. `application.agentbundle` manages Agent Bundles; `application.inference` manages inference service configurations and instances; `application.kernel` manages Triton-Ascend source code and evaluation workspaces. The kernel entry file specified by `entryFile` in the baseline must export a callable `kernel_function`. See the [operator optimization example](../../../examples/artifacts/kernel/transpose-copy/README.md) for setup and configuration.
+An Application initializes candidate versions, validates and commits changes, and acquires and releases instances for evaluation. `application.agentbundle` manages Agent Bundles, `application.inference` manages inference service configurations and instances, and `application.kernel` manages kernel source code and evaluation workspaces.
+
+`application.kernel` requires `application.config.format` to be `triton-ascend` or `ascendc`. Both formats use the Python `entryFile` in the baseline to expose a callable `kernel_function`. For Ascend C, this adapter builds or loads the implementation and launches the device kernel according to the task's calling convention.
+
+A recorded kernel task accepts `float16`, `bfloat16`, `float32`, `int32`, and `int64` inputs. Declare each input’s recorded dtype. The output contract accepts `float16`, `bfloat16`, and `float32`.
+
+`policy.operator-search` loads prompts from `prompts-triton/` or `prompts-ascendc/` according to the kernel format. To override the Proposer or Summarizer prompts, set `bindings.proposer.config.promptsDirectory` or `bindings.summarizer.config.promptFile` in the Recipe.
 
 ### Change scope (Target)
 
@@ -102,7 +110,7 @@ At a configured serial boundary, the Runtime invokes the Memory plugin, validate
 
 ### Reflection
 
-At a configured boundary, the Runtime invokes the Reflection plugin, validates changes against the authorized resources and activates revisions for later calls. Agent Policies select a named Proposer's local `prompt`, `skills` and `subagents` resources with `proposer: '*'`. Harness² names its Invariant and Domain Proposers separately. Operator Search selects just `promptsDirectory` and `promptFile` on its two bindings. Set `reflection: false` in the Recipe to disable Reflection. See the [Reflection guide](reflection.md).
+At a configured boundary, the Runtime invokes the Reflection plugin, validates changes against the authorized resources and activates revisions for later calls. Agent Policies select a named Proposer's local `prompt`, `skills` and `subagents` resources with `proposer: '*'`. Harness² names its Invariant and Domain Proposers separately. From metrics round 2, Operator Search applies accepted Reflection revisions before generating the next proposal. Set `reflection: false` in the Recipe to disable Reflection. See the [Reflection guide](reflection.md).
 
 ### Inference configuration candidates
 

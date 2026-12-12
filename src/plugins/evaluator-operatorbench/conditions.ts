@@ -6,6 +6,7 @@ import type { PreparedOperatorCase } from './kernel-input.js';
 
 type ProfileAssessment = {
   ref: string;
+  hotspots?: JsonObject;
   conditions: JsonObject;
   sourceBundleDigest: string;
   comparisonKey: string;
@@ -13,7 +14,7 @@ type ProfileAssessment = {
 
 export function fixedConditions(
   run: JsonObject,
-  prepared: Pick<PreparedOperatorCase, 'sourceInventory'>,
+  prepared: Pick<PreparedOperatorCase, 'format' | 'sourceInventory'>,
 ): JsonObject & { fixedFiles: { path: string; sha256: string }[] } {
   const files = object(run.source).files;
   if (!Array.isArray(files)) throw new Error('Missing SDK source files');
@@ -22,6 +23,7 @@ export function fixedConditions(
     (path) => `data/candidate/${path}`,
   );
   return {
+    format: prepared.format,
     sdkIdentity: run.identity ?? null,
     pluginVersions: run.pluginVersions ?? null,
     fixedFiles: files
@@ -93,6 +95,16 @@ export async function readProfileAssessment(
     throw new Error('Diagnostic cannot certify another diagnostic');
   return {
     ref,
+    ...(evaluation.format === 'ascendc' && {
+      hotspots: object(
+        object(
+          await context.artifacts.readJson(
+            string(object(measurement.profile).artifactRef),
+          ),
+        ).hotspots,
+        'assessment hotspots',
+      ),
+    }),
     conditions: evaluation,
     sourceBundleDigest: string(provenance.sourceBundleDigest),
     comparisonKey: string(measurement.comparisonKey),

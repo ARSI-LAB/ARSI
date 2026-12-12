@@ -9,13 +9,16 @@ rounds. `application.kernel` owns source workspaces, `proposer.operator` propose
 edits, `summarizer.operator` records each completed attempt, and the Recipe binds `evaluator.operatorbench` for evaluation.
 For both `evaluate` and `profile`, this RSI plugin calls the Evaluator SDK with
 benchmark `kernel` and solver `kernel-replay`, then records the result as an RSI Measurement.
+The delivery step replays the frozen baseline and the ranked winner with the
+`full-call` protocol; [task/replay.py](./task/replay.py) prepares the recorded
+call and verifies the returned output.
 
 The task takes an FP16 tensor of shape `[381, 51200]` and returns a contiguous,
 independently stored FP16 tensor of shape `[381, 80, 80, 8]`, preserving the input.
 It reshapes the input, swaps the two spatial axes, and materializes a contiguous
 copy of the transposed view.
 The fixed case uses seed 42 and zero numerical tolerance. The entry point is
-`kernel_function`. The frozen reference and contract are in [task](./task/task.json). Task contracts support FP16, BF16, FP32 and scalar tensors. Inputs may declare `contiguous: false`; omission keeps the contiguous-input default.
+`kernel_function`. The frozen reference and contract are in [task](./task/task.json); `task.json` also declares `replay.py`, which prepares the recorded call for full-call delivery. Task contracts support FP16, BF16, FP32 and scalar tensors. Inputs may declare `contiguous: false`; omission keeps the contiguous-input default.
 
 ## Configuration and execution
 
@@ -35,14 +38,14 @@ embedding Python path, model directory, identity file, external knowledge bundle
 and external retrieval script placeholders. Keep the hardware description in
 [hardware-context.md](./hardware-context.md) consistent with the selected device.
 
-The Policy supplies five generic proposer prompts through
+The Policy defaults to ngo-agent’s Triton-Ascend guidance for this operator. It supplies five proposer prompts through
 `bindings.proposer.config.promptsDirectory` and a separate summary prompt
 through `bindings.summarizer.config.promptFile`. The Recipe selects the local
-[prompts directory](./prompts) and its [summary prompt](./prompts/summarize.md).
-Relative paths resolve from the Recipe directory. The Policy's [Reflection defaults](../../../../src/policies/operator-search/reflection.yaml) limit revisions to the proposer prompts and the summarizer prompt. The proposer and evaluator share the same benchmark task directory. Memory and Reflection reuse the Recipe's `agent` binding after each static search iteration and each enabled metrics round. Both use `training` to read redacted execution evidence alongside measured performance and correctness.
+[prompts directory](./prompts-triton) and its [summary prompt](./prompts-triton/summarize.md).
+Relative paths resolve from the Recipe directory. The proposer and evaluator share the same benchmark task directory. Memory and Reflection reuse the Recipe’s `agent` binding and `training` evidence view. Memory runs after each static search iteration and each metrics round. When search enters metrics round 2 or later, Reflection reviews the cumulative evidence before the proposer runs. It can revise the proposer and summarizer prompts and the proposer’s `historyWindow` and `embedding.similarityThreshold` for that round. See the [Reflection defaults](../../../../src/policies/operator-search/reflection.yaml).
 
 A custom proposer directory must contain `diagnose.md`, `diagnose-metrics.md`,
-`generate.md`, `generate-metrics.md`, and `repair.md`. Keep `prompts/` alongside the Recipe when copying or
+`generate.md`, `generate-metrics.md`, and `repair.md`. Keep `prompts-triton/` alongside the Recipe when copying or
 deploying this example. The installed RSI package supplies its own defaults and
 does not depend on the repository's `examples/` directory.
 
@@ -84,8 +87,8 @@ a positive `batchSize` (for example `32`), and a `files` inventory of relative p
 ```bash
 pnpm install --frozen-lockfile
 pnpm build
-pnpm arsi doctor examples/artifacts/kernel/transpose-copy/recipe.search.yaml
-node --import ./examples/artifacts/kernel/transpose-copy/http-timeout.mjs dist/src/entries/cli/main.js run examples/artifacts/kernel/transpose-copy/recipe.search.yaml --id transpose-copy-search-001
+pnpm arsi doctor examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml
+node --import ./examples/artifacts/kernel/transpose-copy-triton/http-timeout.mjs dist/src/entries/cli/main.js run examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml --id transpose-copy-search-001
 pnpm arsi show transpose-copy-search-001
 ```
 
@@ -97,11 +100,12 @@ and current implementations. Completed steps reuse recorded results. Runtime dat
 belongs in `.rsi/`.
 
 The Recipe requires correct candidates and more than 2% lower mean latency for
-selection. `finalValidity` records the independent final assessment, and
-`finalTimingStable` checks whether selected and reassessed latency differ by at
-most 5% of their mean. Treat these as observations under the recorded protocol.
+selection. `finalValidity` records the delivery decision, and
+`finalTimingStable` checks whether the baseline and candidate full-call means
+differ by at most 5% of their mean. Treat these as observations under the
+recorded protocol.
 Repeated real-device measurements are required to establish reliable speedups.
-Manager enforces the Recipe's operation, evaluation, and time budgets.
+Manager enforces the Recipe's operation, evaluation and time budgets.
 Budget exhaustion stops execution through the standard failure/recovery path.
 
 ## Search modes and limits
@@ -129,7 +133,7 @@ default; any candidate resets that separate count. Both modes require a complete
 summary and recorded history before promoting a candidate. If summary delivery
 remains incomplete, the experiment stops with the delivery error and keeps the
 previous incumbent, completed measurements, and call receipts. Both modes
-independently reassess the selected source after a completed search.
+replay the selected source with the `full-call` protocol after a completed search.
 
 Generation submits a plausible testable candidate without first proving a speedup;
 formal evaluation and selection decide its outcome. History guidance items contain
@@ -157,7 +161,7 @@ bans on future experiments. A no-change round has no candidate timing evidence.
 | `bindings.evaluator.config.benchmark.config.warmup` / `repeat` | `5` / `20`    | Evaluation warmup and timed repetitions.                                                                                                                   |
 | `bindings.selector.config.minRelativeImprovement`              | `0.02`        | Required relative reduction in eligible candidate mean latency.                                                                                            |
 
-The Manager budget allows 4,096 operations, 65 evaluations and 12 hours of elapsed time, with a 60-second cleanup reserve. Evaluations include both `evaluate` and `profile`. Adjust these limits to the available device time.
+The Manager budget allows 4,096 operations, 65 evaluations and 12 hours of elapsed time, with a 60-second cleanup reserve. Each `evaluate`, `profile` and `full-call` invocation counts as one evaluation. Adjust these limits to the available device time.
 
 The proposer stage and retrieval timeouts accept integer milliseconds from 0 to 2147483647. Omitted retrieval byte limits leave those dimensions unrestricted.
 The Application [Target](./target.yaml) controls source and changed-byte limits;

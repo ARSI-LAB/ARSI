@@ -33,6 +33,7 @@ export const operatorTaskDir = 'context/task/';
 const operatorInputPath = 'context/input.json';
 
 export type OperatorStageInput = {
+  skills?: readonly string[];
   sourcePath: string;
   sourceFiles: string[];
   editablePaths: string[];
@@ -156,12 +157,17 @@ export async function requestOperatorAgent(
     });
     const cwd = await prepareAgentProject(
       context,
-      request.prompt + '\n\n' + instructions,
+      request.prompt +
+        '\n\n' +
+        instructions +
+        (request.skills?.length
+          ? '\nConsult the configured skills in .agents/skills/ as needed. context/skills.json lists their names and descriptions. Read each SKILL.md before using its scripts and references.'
+          : ''),
       {
         ...request.files,
         [operatorInputPath]: JSON.stringify(JSON.parse(input), null, 2) + '\n',
       },
-      [],
+      request.skills ?? [],
       [operatorReviewer],
       request.candidateArtifactRef
         ? { candidate: request.candidateArtifactRef }

@@ -54,7 +54,7 @@
     "@modelcontextprotocol/sdk": "1.32.1",
     "agent-bundle-core": "git+https://github.com/ARSI-LAB/agentbundle.git#0.0.2&path:/packages/core",
     "ajv": "8.20.0",
-    "arsi-evaluator": "git+https://github.com/ARSI-LAB/ARSI-Evaluator.git#0.0.7",
+    "arsi-evaluator": "git+https://github.com/chestnut19981123/ember-evaluator.git#85d9e370223d51bf3fa4ee9597bf82bcc1b92807",
     "boxen": "9.0.0",
     "commander": "15.0.0",
     "exceljs": "4.4.0",

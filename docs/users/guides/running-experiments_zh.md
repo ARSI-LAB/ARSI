@@ -138,6 +138,18 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 清理会保留检查点、结果、日志，以及其他实验仍在使用的资源。之后用 `--resume` 续跑或启动同类实验时，如果需要重新拉取或构建镜像，启动时间可能会变长。
 
+## 算子交付
+
+`ascendc` 和 `triton-ascend` 任务都需要在评测器的 `task.directory/task.json` 中添加 `"replay": "replay.py"`。将适配器放在 `problem.py` 同目录下，按录制顺序准备调用、恢复调用方缓冲区并检查每次写回结果。参见 [bias-GELU 回放适配器](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py) 和 [Triton-Ascend 回放适配器](../../../examples/artifacts/kernel/transpose-copy-triton/task/replay.py)。
+
+即使评测器省略 `format`，策略也按已校验的 Application 格式选择生成方式。使用 `application.kernel` 时必须显式设置 `application.config.format`。自定义 Application 未提供格式时，评测器须在基线评测中返回格式。格式无法确定或评测返回的格式有冲突时，搜索会停止。实验产生检查点后如需切换算子格式，请使用新的实验 ID。
+
+为交付预留两次评测。`policy.operator-search` 先按设备核耗时对候选排名，再用相同条件以 full-call 协议分别回放冻结的基线和排名第一的候选。默认选择器在候选通过精度检查、完整调用耗时均值（`fullCallMeanMs`）不高于基线时采纳候选。需要更大降幅时，设置 `bindings.deliverySelector.config.minRelativeImprovement`。候选较慢或精度不符时回退到基线。基础设施故障会使实验失败。交付决定产生前，部分结果指向基线，并在基线回放通过精度检查后引用该次测量。
+
+输出中的 `delivery` 记录排名第一的候选、两次回放的测量和交付决定。`bestCandidateRef` 和 `bestMeasurementRef` 指向交付的候选及其测量。`finalMeasurementRef` 和 `finalValidity` 描述排名第一的候选的回放结果。
+
+运行 `arsi show <experiment-id> --operator-search-usage` 可查看 `operatorSearchUsage`。其中 `proposals` 和 `repairs` 分别统计逻辑提案、修复调用，以及实际创建了候选的调用数。`agentCalls` 分别统计生成、修复、诊断、总结、Memory 和 Reflection 的 Agent 调用数、后端在各阶段返回的不同会话 ID 数、没有返回会话 ID 的调用数，以及有计时记录的调用耗时之和。`profiles` 单独记录设备采样的调用数和耗时。`metricsRounds` 逐轮记录有计时的顶层 Policy 调用数和耗时之和，并根据已保存的输出或检查点标记该轮是否提交。耗时之和排除续跑之间的等待时间，Memory 和 Reflection 继续在各自阶段统计。耗时或提交状态为 null 表示缺少相应的记录。各阶段的耗时可能重叠。统计使用每个逻辑调用当前的持久化回执，排除已被替换的早期重试，以及 Agent 内部未记录的模型请求。OperatorBench 的常规评测、性能采样和完整调用回放均计入已配置的评测预算。操作调用次数在 `usage.operations` 中累计。Recipe 设置了 `budget.operations` 时，Dashboard 会显示该上限。
+
 ## 工作台
 
 ```sh
@@ -166,6 +178,6 @@ arsi dashboard --port <端口号>
 | 现象                                   | 检查事项                                                                                                                     |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | 未知插件、Policy 或未声明绑定          | 检查当前 catalog，在此进程加载扩展，并匹配 Policy 的 `require`。注意只有文件时并不构成注册。                                 |
-| 预算耗尽或请求超时                     | 区分操作次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
+| 预算耗尽或请求超时                     | 检查操作调用次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
 | 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                           |
 | Memory 或 Reflection 更新被拒绝        | 检查保存的原因和后续流程。更新失败后，实验可以继续使用之前的 Memory 快照或插件修订。取消或耗尽实验级预算仍会终止实验。                                     |

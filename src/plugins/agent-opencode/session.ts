@@ -17,16 +17,27 @@ import { object } from '../../shared/json.js';
 import { runNativeJsonProcess } from '../shared/native-agent/json-process.js';
 import type { AgentOpenCodeConfig } from './schema.js';
 
-/** Retain native provider settings and normal host environment. */
-export function launchEnvironment(directory: string): NodeJS.ProcessEnv {
-  return { ...process.env, PWD: directory };
+/** Retain native provider settings and scope plugin exclusions to this task. */
+export function launchEnvironment(
+  directory: string,
+  disabledPlugins: readonly string[] = [],
+): NodeJS.ProcessEnv {
+  const env = { ...process.env, PWD: directory };
+  if (!disabledPlugins.length) return env;
+  const config = readNativeConfig(env);
+  const plugins = config.plugins ?? [];
+  if (!Array.isArray(plugins))
+    throw new Error('OpenCode plugins must be an array');
+  return {
+    ...env,
+    OPENCODE_CONFIG_CONTENT: JSON.stringify({
+      ...config,
+      plugins: [...plugins, ...disabledPlugins.map((id) => '-' + id)],
+    }),
+  };
 }
 
-export function addToolConfig(
-  env: NodeJS.ProcessEnv,
-  endpoint: import('../shared/native-agent/tool-server.js').AgentToolEndpoint,
-  tools: NonNullable<AgentInput['tools']>,
-): NodeJS.ProcessEnv {
+function readNativeConfig(env: NodeJS.ProcessEnv): JsonObject {
   const content = env.OPENCODE_CONFIG_CONTENT?.trim();
   let config: JsonObject = {};
   if (content) {
@@ -43,10 +54,19 @@ export function addToolConfig(
       config = object(JSON.parse(json));
     } catch {
       throw new Error(
-        'Cannot combine the task MCP configuration with OPENCODE_CONFIG_CONTENT',
+        'Cannot combine task settings with OPENCODE_CONFIG_CONTENT',
       );
     }
   }
+  return config;
+}
+
+export function addToolConfig(
+  env: NodeJS.ProcessEnv,
+  endpoint: import('../shared/native-agent/tool-server.js').AgentToolEndpoint,
+  tools: NonNullable<AgentInput['tools']>,
+): NodeJS.ProcessEnv {
+  const config = readNativeConfig(env);
   const mcp = object(config.mcp ?? {}, 'OpenCode mcp');
   const servers = object(mcp.servers ?? {}, 'OpenCode mcp.servers');
   if (Object.hasOwn(mcp, 'arsi') || Object.hasOwn(servers, 'arsi'))

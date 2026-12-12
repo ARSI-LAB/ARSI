@@ -1,5 +1,9 @@
 import { fullEvidenceText } from '../../shared/evidence-redaction.js';
-import type { RuntimeEvolutionEvidenceView } from '../../contracts/runtime-evolution.js';
+import type {
+  RuntimeEvolutionEvidenceView,
+  ReflectionEvidenceWindow,
+} from '../../contracts/runtime-evolution.js';
+import { revisionParameterPaths } from './parameters.js';
 import { memberPath, parseCoveringRoots } from './resources.js';
 import { parseFileTree } from '../../contracts/index.js';
 import { persistFact } from '../storage/persistence-error.js';
@@ -23,6 +27,10 @@ import { safeId } from '../storage/index.js';
 import type { EvidenceCall } from './evidence-window.js';
 import type { RuntimeEvolutionObserve } from './schema.js';
 import { projectCandidateEvidence } from './candidate-evidence.js';
+import {
+  isOperatorMetricsSummary,
+  readOperatorSummary,
+} from './operator-summary.js';
 import { executionEvidencePackets } from '../services/facts/evidence-packets.js';
 import {
   selectEvidenceWindow,
@@ -44,6 +52,7 @@ export interface EvidenceOptions {
   stepPath?: string;
   directory?: string;
   view?: RuntimeEvolutionEvidenceView;
+  window?: ReflectionEvidenceWindow;
   isAgentBinding?(binding: string): boolean;
   currentRevisionRefs?: JsonObject;
 }
@@ -375,7 +384,26 @@ export async function collectEvolutionEvidence(
         ),
       };
     }
-    if (!includeExecutionDetails) record = summary;
+    if (
+      options.kind === 'reflection' &&
+      includeTrainingFeedback &&
+      isOperatorMetricsSummary(call.record) &&
+      !restrictedWorkspaces.has(id) &&
+      entry.role === 'primary'
+    ) {
+      const body = await readOperatorSummary(context, call);
+      if (body !== undefined) {
+        const summaryPath = `context/evolution/calls/${id}-summary.json`;
+        storeDocument(summaryPath, body, detailLimit - bytes);
+        entry.summaryPath = summaryPath;
+        summary.summaryPath = summaryPath;
+      }
+    }
+    if (
+      !includeExecutionDetails ||
+      (restrictedWorkspaces.has(id) && isOperatorMetricsSummary(call.record))
+    )
+      record = summary;
     store(path, safeText(record));
     if (typeof call.output.diffRef === 'string')
       await artifactText(
@@ -698,6 +726,8 @@ export async function collectEvolutionEvidence(
                     directory: member.kind === 'directory',
                   })),
               );
+        for (const path of revisionParameterPaths(record, bindings))
+          scopes.push({ path, directory: false });
         const tree = parseFileTree(
           await context.artifacts.readJson(record.resourceRef),
         );
@@ -935,6 +965,7 @@ export async function collectEvolutionEvidence(
     sources,
     view: 'evolution-observations/v1',
     evidenceView: view,
+    ...(options.window ? { evidenceWindow: options.window } : {}),
     capturedAt: options.capturedAt,
     boundaryId: options.identity,
     windowStart: Number.isFinite(windowStart)

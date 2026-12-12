@@ -2,7 +2,7 @@
 
 English | [简体中文](reflection_zh.md) · [Getting started](../getting-started.md)
 
-Reflection proposes revisions to plugin resource files. The Runtime validates proposed edits, activates accepted revisions and creates plugin instances with the revised configuration. Subsequent calls record the acquired revision.
+Reflection proposes revisions to plugin resource files and explicitly authorized numeric configuration fields. The Runtime validates proposed edits, activates accepted revisions and creates plugin instances with the revised configuration. Subsequent calls record the acquired revision.
 
 ## Enable or override Reflection
 
@@ -26,8 +26,10 @@ The six built-in Agent Policies each supply a Reflection configuration; Paramete
 | `policy.harness2` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }` (after each task), `evidence.view: execution` (verifier-blind), `targets.include: { invariantProposer: '*', domainProposer: '*' }`, `budget: { timeoutSeconds: 3600 }`. |
 | `policy.gepa` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`, `targets.include: { proposer: '*' }`. |
 | `policy.parameter-agent` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `targets.include: { proposer: '*' }`. |
-| `policy.operator-search` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `targets.include: { proposer: [promptsDirectory], summarizer: [promptFile] }`. |
+| `policy.operator-search` | Enabled. At `before_metrics_proposal` in each entered metrics round from round 2 onward, Reflection uses cumulative training evidence. It can revise `proposer.promptsDirectory`, `summarizer.promptFile`, the Proposer’s `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
 | `policy.parameter-grid`, `policy.parameter-optuna` | Disabled by default (`defaults.reflection: false`). |
+
+Operator Search repeats static diagnosis on the next attempt if Reflection changed the Proposer prompts or the previous diagnosis was incomplete.
 
 ## Configuration file reference
 
@@ -49,7 +51,7 @@ budget: { timeoutSeconds: 3600 }
 
 | Field | Required | Type / Values | Default | Purpose |
 | --- | --- | --- | --- | --- |
-| `targets` | **Yes** | Object (`include` required, `exclude` optional) | None | Select which Policy bindings and local `x-rsi-path` resource fields Reflection may revise. |
+| `targets` | **Yes** | Object (`include` required, `exclude` and `parameters` optional) | None | Select editable resources and numeric fields on Policy bindings. |
 | `trigger` | No | Object | `{ on: 'loop-iteration', every: 1 }` | Serial Policy boundary and cadence for running Reflection. |
 | `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each reflection window. |
 | `goal` | No | Nonempty path string | Built-in [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 nonempty text file describing what Reflection should improve. |
@@ -62,6 +64,7 @@ budget: { timeoutSeconds: 3600 }
 | --- | --- | --- | --- |
 | `targets.include` | **Yes** | Nonempty map of `<bindingName>: '*' \| ['*'] \| string[]` | Grant edit access to configured local `x-rsi-path` resources of each listed Policy binding. |
 | `targets.exclude` | No | Map of `<bindingName>: '*' \| ['*'] \| string[]` | Remove a binding (`'*'` / `['*']`) or specific fields from `targets.include`. At least one editable resource must remain. |
+| `targets.parameters` | No | Map of binding names to numeric JSON pointers and inclusive `minimum` and `maximum` bounds | Grant edits to configured `number` or `integer` fields marked `x-rsi-tunable: true` by the plugin. Each binding must retain an included resource. |
 
 Per-binding selector syntax:
 
@@ -70,6 +73,19 @@ Per-binding selector syntax:
 - Every selected target must exist on disk as a regular local file or directory (symbolic links are rejected).
 
 **Shared and nested resources.** When two selected fields refer to the same file, Reflection edits one copy. A selected directory also covers selected files inside it. If the project is reached through a symbolic link, use the same path to the project for all fields that share a resource. For example, a proposer can use `prompts/` while a summarizer uses `prompts/summarize.md`. Editing that file reloads both bindings. Editing another file in the directory reloads only the proposer. Each accepted update produces one joint revision for the experiment, covering all affected bindings.
+
+**Numeric fields.** Choose bounds within the plugin schema that include the configured starting value.
+
+```yaml
+targets:
+  include: { proposer: [promptsDirectory] }
+  parameters:
+    proposer:
+      /historyWindow: { minimum: 0, maximum: 20 }
+      /embedding/similarityThreshold: { minimum: 0.4, maximum: 0.9 }
+```
+
+The Agent edits the authorized values in `candidate/parameters/proposer.json`. The Runtime validates the keys, types and bounds, then activates parameter and prompt edits together. Revisions that change parameter values cannot be applied in file-only mode.
 
 ### `trigger` fields
 
@@ -86,12 +102,15 @@ Memory runs before Reflection when both match the same boundary.
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
 | `evidence.view` | No | `'training'` \| `'execution'` \| `'training-summary'` | `'training'` | `training`: combines authorized feedback in `context/evolution/training-summary.json` with redacted execution files, call records, eligible child Agent diagnostics and workspaces, and the updated Memory snapshot when available.<br>`execution`: full redacted execution files, call records, eligible child Agent diagnostics/workspaces, and Memory snapshot without scoring feedback. Use for verifier-blind Reflection.<br>`training-summary`: compact call summaries, bounded previews, authorized feedback, and only the Memory update receipt (no snapshot text).<br>See [Evidence](../concepts/architecture.md#evidence). |
+| `evidence.window` | No | `'incremental'` or `'cumulative'` | `'incremental'` | Cumulative mode reselects completed calls up to the current trigger across earlier rounds in the same experiment and Policy scope. Binding, step, visibility and byte limits still apply. |
 | `evidence.includeBindings` | No | Unique `string[]` of Policy binding names and/or `'memory'` | All Policy bindings, plus `'memory'` when Memory is enabled | Restrict observed primary calls to the listed bindings. Explicitly listing `'memory'` requires Memory to be enabled. |
 | `evidence.excludeBindings` | No | Unique `string[]` of Policy binding names and/or `'memory'` | None | Exclude calls from the listed bindings. A shared Reflection file may list `'memory'` in `excludeBindings` even when a Recipe disables Memory. |
 | `evidence.includeSteps` | No | Unique `string[]` of Policy step IDs | All Policy steps | Restrict observed Policy calls to the listed steps (does not filter Memory update receipts). |
 | `evidence.excludeSteps` | No | Unique `string[]` of Policy step IDs | None | Exclude Policy calls from the listed steps (for example, validation or test splits). |
 
 **Memory snapshot isolation.** Both `training` and `execution` views expose the updated Memory snapshot when `memory` is observed. Because Memory may retain observations from its own evidence window, align Memory's filters with Reflection's held-out split or set `excludeBindings: [memory]`. Empty evidence windows skip the generator.
+
+For operator search, training views include a round summary file when its summarizer, proposal, repairs, measurements and decision are in the authorized scope. Follow `summaryPath` in the call index. Completed profile feedback carries an `OPERATOR_PROFILE` diagnostic with measured kernel observations.
 
 ### `implementation` fields
 

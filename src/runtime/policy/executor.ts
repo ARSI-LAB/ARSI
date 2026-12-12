@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util';
 import type {
   JsonObject,
   JsonValue,
@@ -190,6 +191,22 @@ function checkpointIdentity(
   { application, input, config }: ReturnType<typeof initializePolicy>,
 ): string {
   return digest({ policy: policy.digest, input, config, application });
+}
+
+/** A retry may reuse journaled decisions only with the Application-derived state that produced them. */
+export function assertRetryApplicationState(
+  policy: Policy,
+  prior: PolicyInputs,
+  application: JsonObject,
+): void {
+  if (isDeepStrictEqual(prior.application, application)) return;
+  const before = initializePolicy(policy, prior).state;
+  const after = initializePolicy(policy, { ...prior, application }).state;
+  for (const key of Object.keys({ ...before, ...after }))
+    if (!isDeepStrictEqual(before[key], after[key]))
+      throw new Error(
+        `Cannot resume: the Application configuration changes the initial value of policy.state.${key}. Start a new experiment for this configuration.`,
+      );
 }
 
 /** Keep the committed journal identity after Manager has checked the Policy shape. */

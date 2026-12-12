@@ -75,6 +75,7 @@ import {
   readPolicyCheckpoint,
 } from '../policy/checkpoint.js';
 import {
+  assertRetryApplicationState,
   executeControlledPolicy,
   PolicyOutputUnavailableError,
   partialPolicyOutput,
@@ -122,6 +123,19 @@ export interface RuntimeOptions {
   facts?: FactStore;
   workspaces?: WorkspaceService;
 }
+/** Older checkpoints hashed only the initial candidate in the Policy application scope. */
+function policyApplication(
+  locked: JsonObject | undefined,
+  initial: JsonObject,
+): JsonObject {
+  return {
+    ...(locked?.policyApplicationConfig === true && {
+      config: object(object(locked.recipe).application).config,
+    }),
+    initialCandidate: initial.initialCandidateRef,
+  };
+}
+
 export class Manager {
   readonly context: RuntimeContext;
   readonly rootDirectory: string;
@@ -236,9 +250,7 @@ export class Manager {
       {
         input: object(settings.input),
         config: object(settings.config),
-        application: {
-          initialCandidate: object(record.application).initialCandidateRef,
-        },
+        application: policyApplication(locked, object(record.application)),
       },
       snapshot,
       saved && {
@@ -385,10 +397,10 @@ export class Manager {
           return {
             config: object(policy.config),
             input: object(policy.input),
-            application: {
-              initialCandidate: object(resumedRecord!.application)
-                .initialCandidateRef,
-            },
+            application: policyApplication(
+              source,
+              object(resumedRecord!.application),
+            ),
           };
         };
         if (priorRetry.recovery !== undefined) {
@@ -436,6 +448,12 @@ export class Manager {
           },
           locked,
         );
+        if (restore && locked.policyApplicationConfig === true)
+          assertRetryApplicationState(
+            readPolicy(),
+            oldPolicyInputs(locked),
+            policyApplication(definition, object(resumedRecord.application)),
+          );
         recipe = await Recipe.fromJSON(
           definition.recipe,
           this.options.registry,
@@ -520,7 +538,7 @@ export class Manager {
             {
               input: recipe.policyInput,
               config: recipe.policyConfig,
-              application: { initialCandidate: initial.initialCandidateRef },
+              application: policyApplication(definition, initial),
             },
             snapshot,
             recovery,
@@ -1059,7 +1077,7 @@ export class Manager {
         executeControlledPolicy(policy, {
           input: recipe.policyInput,
           config: recipe.policyConfig,
-          application: { initialCandidate: initial.initialCandidateRef },
+          application: policyApplication(definition, initial),
           context: root,
           restore,
           recovery,

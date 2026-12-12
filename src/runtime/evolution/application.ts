@@ -7,6 +7,7 @@ import type {
   FileTreeFile,
 } from '../../contracts/index.js';
 import { parseFileTree } from '../../contracts/index.js';
+import { revisionParameterPaths } from './parameters.js';
 import { canonical, object, string } from '../../shared/json.js';
 import { errorText } from '../../shared/errors.js';
 import { safeId } from '../storage/index.js';
@@ -244,6 +245,8 @@ class SnapshotApplication {
         root.kind !== 'initial' ||
         root.policyScopeId !== record.policyScopeId ||
         canonical(root.sourceRoots ?? null) !== canonical(record.sourceRoots) ||
+        canonical(root.targetRules ?? null) !==
+          canonical(record.targetRules ?? null) ||
         canonical(root.bindings ?? null) !== canonical(record.bindings ?? null)
       )
         throw new Error(
@@ -255,6 +258,25 @@ class SnapshotApplication {
           : parseFileTree(
               await this.options.artifacts.readJson(string(root.resourceRef)),
             ).files;
+      if (initial) {
+        for (const path of revisionParameterPaths(root)) {
+          const before = initial.find((file) => file.path === path);
+          const after = snapshot.find((file) => file.path === path);
+          if (!before || !after)
+            throw new Error('Missing Reflection parameters: ' + path);
+          const values = (file: FileTreeFile) =>
+            canonical(
+              JSON.parse(Buffer.from(file.base64, 'base64').toString('utf8')),
+            );
+          if (
+            before.base64 !== after.base64 &&
+            values(before) !== values(after)
+          )
+            throw new Error(
+              'This revision changes numeric binding parameters. File-only application cannot apply the whole revision.',
+            );
+        }
+      }
       const direct = roots.length === 1 && roots[0]!.kind === 'directory';
       const paths = new Set(snapshot.map((file) => file.path));
       return roots
@@ -558,11 +580,15 @@ class SnapshotApplication {
         ).files;
         // Legacy records may show their own binding tree even when application metadata is absent.
         if (this.collection === 'memory-revisions') snapshot = tree;
-        else if (revision.sourceRoots !== undefined)
-          snapshot = parseCoveringRoots(revision.sourceRoots).flatMap((root) =>
-            snapshotFiles(root, tree),
-          );
-        else if (Array.isArray(revision.sourceResources))
+        else if (revision.sourceRoots !== undefined) {
+          const parameters = new Set(revisionParameterPaths(revision));
+          snapshot = [
+            ...parseCoveringRoots(revision.sourceRoots).flatMap((root) =>
+              snapshotFiles(root, tree),
+            ),
+            ...tree.filter((file) => parameters.has(file.path)),
+          ];
+        } else if (Array.isArray(revision.sourceResources))
           snapshot = this.legacyResources(revision).flatMap((resource) =>
             snapshotFiles(resource, tree),
           );

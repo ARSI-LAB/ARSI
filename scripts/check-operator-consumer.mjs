@@ -65,22 +65,31 @@ assert.deepEqual(request.capture,['candidate']);assert.equal(request.tools,undef
 await writeFile(join(request.cwd,'candidate',input.sourcePath),source('fixture:latency=8'));return{text:'Installed fixture change'};
 },async dispose(){}};}});
 try{
-expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts'));
+expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts-triton'));
 const examplePrompts=await readPrompts(resolve(example,examplePromptsDirectory));
-assert.notEqual(expectedPrompts.generate,examplePrompts.generate,'the packaged default and Ascend example supply distinct generation guidance');
-const result=await runtime.manager.run(path,{id:'installed-static-search'});
-assert.equal(result.status,'succeeded');assert.equal(result.output.stopReason,'accepted');assert.equal(result.output.finalValidity,'valid');assert.equal(result.output.finalTimingStable,true);
-assert.equal(result.usage.evaluationRuns,3);assert.deepEqual(stages,['diagnose','generate','summarize']);
+assert.notEqual(expectedPrompts.generate,examplePrompts.generate,'the packaged default and Triton example supply distinct generation guidance');
+const result=await runtime.manager.run(path,{id:'installed-triton-defaults'});
+assert.equal(result.status,'succeeded');assert.equal(result.output.stopReason,'accepted');assert.equal(result.output.finalValidity,'valid');assert.equal(result.output.delivery.accepted,true);
+assert.equal(result.usage.evaluationRuns,4);assert.deepEqual(stages,['diagnose','generate','summarize']);
 const calls=await runtime.manager.facts.list('calls');await runtime.manager.run(path,{id:result.id,resume:true});assert.deepEqual(await runtime.manager.facts.list('calls'),calls);
 assert.ok((await runtime.manager.facts.list('instances')).every(i=>i.status==='released'));
+const taskFile=join(example,'task/task.json');
+const task=JSON.parse(await readFile(taskFile,'utf8'));
+await writeFile(taskFile,JSON.stringify({...task,replay:'replay.py'}));
+await writeFile(join(example,'task/replay.py'),'# Synthetic worker replay fixture\\n');
+recipe.application.config.format='ascendc';
+expectedPrompts=await readPrompts(join(dirname(runtime.registry.policy('policy.operator-search')),'prompts-ascendc'));
+await writeFile(path,stringify(recipe));stages.length=0;
+const ascendc=await runtime.manager.run(path,{id:'installed-ascendc-defaults'});
+assert.equal(ascendc.status,'succeeded');assert.equal(ascendc.output.delivery.accepted,true);assert.deepEqual(stages,promptStages);
 recipe.bindings.proposer.config.promptsDirectory=examplePromptsDirectory;
 recipe.bindings.summarizer=exampleSummaryBinding;
 await writeFile(path,stringify(recipe));expectedPrompts=examplePrompts;stages.length=0;
-const configured=await runtime.manager.run(path,{id:'installed-ascend-search'});
+const configured=await runtime.manager.run(path,{id:'installed-prompt-overrides'});
 assert.equal(configured.status,'succeeded');assert.equal(configured.output.finalValidity,'valid');
-assert.equal(configured.usage.evaluationRuns,3);assert.deepEqual(stages,promptStages);
+assert.equal(configured.usage.evaluationRuns,4);assert.deepEqual(stages,promptStages);
 assert.ok((await runtime.manager.facts.list('instances')).every(i=>i.status==='released'));
-console.log('Installed operator Proposer: packaged defaults and explicit example prompts reach the Agent; SDK search, final assessment, cleanup and completed resume passed.');
+console.log('Installed operator Proposer: Triton-Ascend and Ascend C packaged defaults and explicit example prompts reach the Agent; SDK search, final assessment, cleanup and completed resume passed.');
 }finally{await runtime.dispose();}
 `,
   );

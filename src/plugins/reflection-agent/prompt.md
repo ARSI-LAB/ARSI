@@ -34,6 +34,10 @@ implementation code, or unrelated configuration. Do not retrieve host files,
 grader internals, dataset answers, or external material. Do not delete files;
 remove obsolete text by replacing their content. Preserve useful existing rules.
 
+If the manifest lists a parameter file under `parameters/`, edit its existing
+JSON pointer values within the declared types and bounds. Use the evidence to
+explain how the change should affect the next call.
+
 Work within the remaining budget and use the inventory to batch relevant reads.
 Apply the changes directly to the authorized resources under `candidate/`.
 In your final reply, briefly explain the observation, intended improvement,

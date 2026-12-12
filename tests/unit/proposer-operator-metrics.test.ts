@@ -28,6 +28,20 @@ test('metrics proposal contract requires current evidence and a positive round',
   assert.throws(() =>
     validate(operatorProposerContract.input_schema, { ...input, round: 0 }),
   );
+  const exploration = {
+    candidateRef: 'rejected-static',
+    assessmentMeasurementRef: 'static-assessment',
+    diagnosticMeasurementRef: 'static-profile',
+  };
+  assert.doesNotThrow(() =>
+    validate(operatorProposerContract.input_schema, { ...input, exploration }),
+  );
+  assert.throws(() =>
+    validate(operatorProposerContract.input_schema, {
+      ...input,
+      exploration: { ...exploration, assessmentMeasurementRef: '' },
+    }),
+  );
   assert.throws(() =>
     validate(operatorProposerContract.input_schema, {
       ...input,
@@ -118,8 +132,9 @@ test('metric diagnosis distinguishes an unsupported search direction from an inv
 
 test('packaged and example summary prompts demonstrate valid insight tool arguments', async () => {
   for (const path of [
-    'src/policies/operator-search/prompts/summarize.md',
-    'examples/artifacts/kernel/transpose-copy/prompts/summarize.md',
+    'src/policies/operator-search/prompts-triton/summarize.md',
+    'src/policies/operator-search/prompts-ascendc/summarize.md',
+    'examples/artifacts/kernel/transpose-copy-triton/prompts-triton/summarize.md',
   ]) {
     const prompt = await readFile(path, 'utf8');
     const example = prompt.match(/```json\n([\s\S]*?)\n```/);

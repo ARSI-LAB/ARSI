@@ -12,11 +12,12 @@ const shape = {
   items: { type: 'integer', minimum: 1 },
 };
 const dtype = { enum: ['float16', 'bfloat16', 'float32'] };
+const inputDtype = { enum: [...dtype.enum, 'int32', 'int64'] };
 const tensorSchema = recordSchema(
-  { shape, dtype, contiguous: { type: 'boolean', default: true } },
+  { shape, dtype: inputDtype, contiguous: { type: 'boolean', default: true } },
   ['shape', 'dtype'],
 );
-const taskSchema = recordSchema({
+const requiredTask = {
   schemaVersion: { const: 'rsi.kernel-task/v1' },
   id: text,
   cases: {
@@ -34,7 +35,11 @@ const taskSchema = recordSchema({
     }),
     inputUnmodified: { type: 'boolean' },
   }),
-});
+};
+const taskSchema = recordSchema(
+  { ...requiredTask, replay: { const: 'replay.py' } },
+  Object.keys(requiredTask),
+);
 
 const sha = (bytes: Uint8Array): string =>
   createHash('sha256').update(bytes).digest('hex');
@@ -48,6 +53,7 @@ async function readTaskFile(directory: string, name: string): Promise<Buffer> {
 export async function loadOperatorTask(directory: string): Promise<{
   definition: JsonObject;
   reference: Buffer;
+  replay?: Buffer;
   taskDigest: string;
   cases: { id: string; seed: number }[];
 }> {
@@ -62,7 +68,12 @@ export async function loadOperatorTask(directory: string): Promise<{
   if (new Set(cases.map((c) => c.id)).size !== cases.length)
     throw new Error('Operator task case IDs must be unique');
   const reference = await readTaskFile(directory, 'problem.py');
+  const replay =
+    definition.replay === undefined
+      ? undefined
+      : await readTaskFile(directory, 'replay.py');
   const files = {
+    ...(replay && { 'replay.py': sha(replay) }),
     'problem.py': sha(reference),
     'test.py': sha(await readTaskFile(directory, 'test.py')),
   };
@@ -70,6 +81,7 @@ export async function loadOperatorTask(directory: string): Promise<{
     definition,
     cases,
     reference,
+    ...(replay && { replay }),
     taskDigest: digest({ definition, files }),
   };
 }

@@ -15,6 +15,7 @@ import {
   type OperationDefinition,
   type RuntimeContext,
 } from '../../src/contracts/index.js';
+import { operatorbenchDefinition } from '../../src/plugins/evaluator-operatorbench/index.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { object, string } from '../../src/shared/json.js';
 import {
@@ -30,6 +31,7 @@ async function setup(
   t: TestContext,
   options: {
     markers?: string[];
+    ascendcExploration?: boolean;
     noIssues?: boolean;
     maxAttempts?: number;
     repairLimit?: number;
@@ -58,6 +60,10 @@ async function setup(
         : {}),
     },
   };
+  if (options.ascendcExploration) {
+    object(object(recipe.application).config).format = 'ascendc';
+    object(object(recipe.policy).config).maxExplorationProfiles = 1;
+  }
   const bindings = object(recipe.bindings);
   bindings.agent = { plugin: 'agent.operator-policy-fixture', config: {} };
   bindings.proposer = {
@@ -75,7 +81,6 @@ async function setup(
     },
   };
   recipe.budget = {
-    operations: 256,
     evaluationRuns: 14,
     elapsedWallMs: 2400000,
     cleanupReserveMs: 60000,
@@ -96,7 +101,11 @@ async function setup(
   await writeFile(fixture.recipePath, stringify(recipe));
   const runtime = await createRuntime({ rootDirectory: fixture.root });
   t.after(() => runtime.dispose());
-  const requests: { input: JsonObject; source: string }[] = [];
+  const requests: {
+    input: JsonObject;
+    source: string;
+    instructions: string;
+  }[] = [];
   let generated = 0;
   const agent: OperationDefinition<AgentInput, AgentOutput, JsonObject> = {
     id: 'agent.operator-policy-fixture',
@@ -112,6 +121,10 @@ async function setup(
           );
           requests.push({
             input,
+            instructions: await readFile(
+              join(request.cwd, 'AGENTS.md'),
+              'utf8',
+            ),
             source: await readFile(
               join(request.cwd, 'context/sources', string(input.sourcePath)),
               'utf8',
@@ -135,6 +148,18 @@ async function setup(
                   ],
             });
             return { text: 'Source diagnosis complete.' };
+          }
+          if (stage === 'diagnose-metrics') {
+            await context.callAgentTool('submit_diagnosis', {
+              status: 'hypothesis',
+              category: 'vector',
+              summary: 'Check the profiled vector operation',
+              reasoning: 'The measured counter supports a bounded experiment',
+              rootCause: 'The input expression repeats vector work',
+              recommendedFix: 'Compute the repeated expression once',
+              evidence: [object(object(input.evidenceGuide).example)],
+            });
+            return { text: 'Measured diagnosis complete.' };
           }
           if (stage === 'summarize') {
             if (options.failSummary) throw new Error('Fixture summary failure');
@@ -170,7 +195,7 @@ async function setup(
   return { ...fixture, ...runtime, requests };
 }
 
-test('operator search shares its benchmark task and limits default Reflection edits to prompts', async (t) => {
+test('operator search shares its benchmark task and scopes default Reflection edits to prompts and two numeric fields', async (t) => {
   const f = await setup(t);
   const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
   delete declaration.memory;
@@ -183,19 +208,27 @@ test('operator search shares its benchmark task and limits default Reflection ed
   assert.equal(recipe.reflection?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');
   assert.equal(recipe.reflection?.config.agentRef, 'agent');
+  assert.equal(recipe.reflection?.trigger.on, 'after-step');
+  assert.equal(recipe.reflection?.evidenceWindow, 'cumulative');
   assert.deepEqual(recipe.reflection?.targets, {
-    proposer: { resources: ['/promptsDirectory'] },
+    proposer: {
+      resources: ['/promptsDirectory'],
+      parameters: {
+        '/historyWindow': { minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
+        '/embedding/similarityThreshold': { minimum: 0, maximum: 1 },
+      },
+    },
     summarizer: { resources: ['/promptFile'] },
   });
   assert.equal(
     object(recipe.bindings.evaluator!.config.task).directory,
     object(recipe.bindings.proposer!.config.task).directory,
   );
-  object(declaration.budget).operations = 1;
+  object(declaration.budget).evaluationRuns = 0;
   await writeFile(f.recipePath, stringify(declaration));
   await assert.rejects(
     f.manager.run(f.recipePath, { id: 'default-evolution' }),
-    /Budget exceeded: operations/,
+    /Budget exceeded: evaluationRuns/,
   );
   const experiment = await f.manager.get('default-evolution');
   assert.ok(object(experiment.application).initialCandidateRef);
@@ -216,14 +249,17 @@ test('operator search inherits policy prompt paths while resolving recipe overri
   assert.equal(
     recipe.bindings.proposer!.config.promptsDirectory,
     fileURLToPath(
-      new URL('../../src/policies/operator-search/prompts', import.meta.url),
+      new URL(
+        '../../src/policies/operator-search/prompts-triton',
+        import.meta.url,
+      ),
     ),
   );
   assert.equal(
     recipe.bindings.summarizer!.config.promptFile,
     fileURLToPath(
       new URL(
-        '../../src/policies/operator-search/prompts/summarize.md',
+        '../../src/policies/operator-search/prompts-triton/summarize.md',
         import.meta.url,
       ),
     ),
@@ -242,6 +278,133 @@ test('operator search inherits policy prompt paths while resolving recipe overri
     join(f.root, 'example/custom-prompts'),
   );
 });
+
+for (const [format, directory, generationGuidance] of [
+  ['triton-ascend', 'prompts-triton', 'GM round-trip consumer tracking'],
+  ['ascendc', 'prompts-ascendc', 'AscendC programming constraints'],
+] as const) {
+  test(`${format} search locks and delivers the ngo-agent stage prompts`, async (t) => {
+    const f = await setup(t, {
+      markers: ['fixture:incorrect', 'fixture:latency=8'],
+    });
+    const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
+    object(object(declaration.application).config).format = format;
+    Object.assign(object(object(declaration.policy).config), {
+      metricsEnabled: true,
+      maxRounds: 1,
+    });
+    const evaluator = object(
+      object(object(declaration.bindings).evaluator).config,
+    );
+    object(object(evaluator.benchmark).config).profiling = {
+      enabled: false,
+      cacheEnabled: false,
+      collection: 'Default',
+      warmup: 25,
+      maxAttempts: 1,
+      attemptTimeoutSeconds: 10,
+      msprofBin: await prepareFixtureProfiler(f.root),
+    };
+    await writeFile(f.recipePath, stringify(declaration));
+    const recipe = await Recipe.load(f.recipePath, f.registry);
+    const prompts = fileURLToPath(
+      new URL(
+        '../../src/policies/operator-search/' + directory,
+        import.meta.url,
+      ),
+    );
+    assert.equal(recipe.bindings.proposer!.config.promptsDirectory, prompts);
+    assert.equal(
+      recipe.bindings.summarizer!.config.promptFile,
+      join(prompts, 'summarize.md'),
+    );
+    const experiment = await f.manager.run(f.recipePath, {
+      id: format + '-prompts',
+    });
+    assert.equal(experiment.status, 'succeeded');
+    for (const measurement of await f.manager.facts.list('measurements')) {
+      const conditions = await f.manager.artifacts.readJson(
+        string(object(measurement.conditions).artifactRef),
+      );
+      assert.equal(object(object(conditions).evaluation).format, format);
+    }
+    const definition = await f.manager.facts.read(
+      'definitions',
+      string(experiment.id),
+    );
+    const locked = object(object(definition.recipe).bindings);
+    const lockedPrompts = string(
+      object(object(locked.proposer).config).promptsDirectory,
+    );
+    const lockedSummary = string(
+      object(object(locked.summarizer).config).promptFile,
+    );
+    assert.notEqual(lockedPrompts, prompts);
+    assert.notEqual(lockedSummary, join(prompts, 'summarize.md'));
+    for (const stage of [
+      'diagnose',
+      'generate',
+      'repair',
+      'diagnose-metrics',
+      'generate-metrics',
+      'summarize',
+    ]) {
+      const selected = await readFile(join(prompts, stage + '.md'), 'utf8');
+      assert.match(selected, /ngo-agent/);
+      if (stage === 'generate')
+        assert.ok(selected.includes(generationGuidance));
+      if (stage === 'diagnose-metrics')
+        assert.match(selected, /no-new-hypothesis/);
+      if (stage === 'summarize') assert.match(selected, /agent-report/);
+      assert.equal(
+        await readFile(
+          stage === 'summarize'
+            ? lockedSummary
+            : join(lockedPrompts, stage + '.md'),
+          'utf8',
+        ),
+        selected,
+      );
+    }
+    const delivered = f.requests.map(({ input, instructions }) => ({
+      stage:
+        input.stage === 'generate' && input.phase === 'metrics'
+          ? 'generate-metrics'
+          : string(input.stage),
+      instructions,
+    }));
+    assert.deepEqual(
+      delivered.map(({ stage }) => stage),
+      [
+        'diagnose',
+        'generate',
+        'repair',
+        'summarize',
+        'diagnose-metrics',
+        'generate-metrics',
+        'summarize',
+      ],
+    );
+    for (const { stage, instructions } of delivered) {
+      const selected = await readFile(join(prompts, stage + '.md'), 'utf8');
+      assert.ok(instructions.startsWith(selected.trimEnd()));
+    }
+    const bindings = object(declaration.bindings);
+    object(object(bindings.proposer).config).promptsDirectory = './own-prompts';
+    bindings.summarizer = { config: { promptFile: './own-summary.md' } };
+    const custom = await Recipe.fromJSON(declaration, f.registry, {
+      sourcePath: f.recipePath,
+    });
+    assert.equal(
+      custom.bindings.proposer!.config.promptsDirectory,
+      join(f.root, 'example/own-prompts'),
+    );
+    assert.equal(
+      custom.bindings.summarizer!.config.promptFile,
+      join(f.root, 'example/own-summary.md'),
+    );
+  });
+}
 
 test('static SDK search summarizes a failed repair chain and delivers it to a fresh entry attempt before adopting and retesting', async (t) => {
   const f = await setup(t, {
@@ -267,7 +430,7 @@ test('static SDK search summarizes a failed repair chain and delivers it to a fr
   );
   assert.equal(output.stopReason, 'accepted');
   assert.equal(output.finalValidity, 'valid');
-  assert.equal(output.finalTimingStable, true);
+  assert.equal(output.finalTimingStable, false);
   assert.equal(output.historyRef, attempts[1]!.historyRef);
   assert.deepEqual(
     f.requests.map((r) => object(r.input).stage),
@@ -306,7 +469,7 @@ test('static SDK search summarizes a failed repair chain and delivers it to a fr
     winningParent.parentRef,
     object(experiment.application).initialCandidateRef,
   );
-  assert.equal(object(experiment.usage).evaluationRuns, 6);
+  assert.equal(object(experiment.usage).evaluationRuns, 7);
   const calls = await f.manager.facts.list('calls');
   const resumed = await f.manager.run(f.recipePath, {
     id: 'static-search',
@@ -328,7 +491,7 @@ test('empty diagnosis performs only baseline and final SDK measurements without 
   assert.equal(output.stopReason, 'no-static-issues');
   assert.deepEqual(output.attempts, []);
   assert.equal(output.historyRef, null);
-  assert.equal(object(result.usage).evaluationRuns, 2);
+  assert.equal(object(result.usage).evaluationRuns, 3);
   assert.equal(f.requests.length, 1);
 });
 
@@ -341,7 +504,7 @@ test('three unchanged attempts each receive a real summary while SDK only evalua
     (output.attempts as JsonObject[]).map((a) => a.outcome),
     ['no-change', 'no-change', 'no-change'],
   );
-  assert.equal(object(result.usage).evaluationRuns, 2);
+  assert.equal(object(result.usage).evaluationRuns, 3);
   assert.equal(f.requests.length, 7);
 });
 
@@ -412,12 +575,13 @@ test('repeated insight registrations are acknowledged and recorded once across a
   );
 });
 
-test('three attempts with three repairs stay within fourteen SDK runs and restart from entry source', async (t) => {
+test('three attempts with three repairs stay within fifteen SDK runs and restart from entry source', async (t) => {
   const f = await setup(t, {
     markers: Array.from(
       { length: 12 },
       (_, i) => `fixture:incorrect # variant-${i}`,
     ),
+    budget: { evaluationRuns: 15 },
   });
   const result = await f.manager.run(f.recipePath, { id: 'repair-ceiling' });
   const output = object(result.output);
@@ -425,7 +589,7 @@ test('three attempts with three repairs stay within fourteen SDK runs and restar
     (output.attempts as JsonObject[]).map((a) => [a.outcome, a.repairCount]),
     Array.from({ length: 3 }, () => ['verification-failed', 3]),
   );
-  assert.equal(object(result.usage).evaluationRuns, 14);
+  assert.equal(object(result.usage).evaluationRuns, 15);
   assert.equal(f.requests.length, 16);
   const fresh = f.requests.filter((r) => object(r.input).stage === 'generate');
   assert.equal(fresh.length, 3);
@@ -444,7 +608,7 @@ test('configured static attempts and repairs exceed former ceilings and resume r
       { length: 20 },
       (_, i) => `fixture:incorrect # extended-${i}`,
     ),
-    budget: { evaluationRuns: 22 },
+    budget: { evaluationRuns: 23 },
   });
   const result = await f.manager.run(f.recipePath, { id: 'extended-static' });
   const output = object(result.output);
@@ -457,7 +621,7 @@ test('configured static attempts and repairs exceed former ceilings and resume r
       (attempt) => (attempt.candidateRefs as string[]).length === 5,
     ),
   );
-  assert.equal(object(result.usage).evaluationRuns, 22);
+  assert.equal(object(result.usage).evaluationRuns, 23);
   const lastGeneration = f.requests
     .filter((request) => object(request.input).stage === 'generate')
     .at(-1)!;
@@ -660,6 +824,60 @@ test('a blank metric diagnosis reason is rejected and a supplement can supply on
   assert.equal(rounds, 2);
 });
 
+for (const phase of ['static', 'metrics'] as const)
+  test(`AscendC metrics use a rejected ${phase} candidate as read-only context`, async (t) => {
+    const f = await setup(t, {
+      markers: ['fixture:latency=15', 'fixture:latency=8'],
+      maxAttempts: 1,
+      noIssues: phase === 'metrics',
+      ascendcExploration: true,
+      async diagnoseMetrics(context, input) {
+        if (phase === 'static' && input.exploration === undefined) {
+          await context.callAgentTool('submit_diagnosis', {
+            status: 'no-new-hypothesis',
+            reason: 'The subsequent profile offers no new transformation.',
+          });
+          return { text: '' };
+        }
+        await context.callAgentTool('submit_diagnosis', {
+          status: 'hypothesis',
+          category: 'vector',
+          summary: 'Tune the structural experiment',
+          reasoning:
+            'Use the incumbent vector evidence and the slower alternative',
+          rootCause: 'Speculative vector overhead',
+          recommendedFix: 'Hoist vector work in the alternative layout',
+          evidence: [object(object(input.evidenceGuide).example)],
+        });
+        return { text: '' };
+      },
+    });
+    const result = await f.manager.run(f.recipePath, {
+      id: phase + '-exploration',
+    });
+    assert.equal(result.status, 'succeeded');
+    assert.equal(object(result.output).finalValidity, 'valid');
+    const feedbackRound = phase === 'static' ? 0 : 1;
+    const diagnosis = f.requests.filter(
+      ({ input }) => input.stage === 'diagnose-metrics',
+    )[feedbackRound];
+    const generation = f.requests.filter(
+      ({ input }) => input.stage === 'generate' && input.phase === 'metrics',
+    )[feedbackRound];
+    assert.match(diagnosis?.source ?? '', /fixture:latency=10/u);
+    const evidence = object(diagnosis?.input.exploration);
+    assert.equal(evidence.latencyMs, 15);
+    assert.equal(object(evidence.profileFeedback).status, 'completed');
+    assert.deepEqual(evidence.sourceFiles, [
+      {
+        path: 'input.py',
+        content: operatorFixtureSource('fixture:latency=15'),
+      },
+    ]);
+    assert.deepEqual(generation?.input.exploration, evidence);
+    assert.match(generation?.source ?? '', /fixture:latency=10/u);
+  });
+
 test('independent timing instability retains the generated candidate and completed search; recovery adds no effects', async (t) => {
   const f = await setup(t, { markers: ['fixture:latency=8'] });
   const counter = join(f.root, 'worker-count');
@@ -688,11 +906,11 @@ const latency = count === 2 ? 10 : Number(`,
       .parentRef,
     object(experiment.application).initialCandidateRef,
   );
-  assert.equal(await readFile(counter, 'utf8'), '3');
+  assert.equal(await readFile(counter, 'utf8'), '4');
   const callsBefore = await f.manager.facts.list('calls');
   await f.manager.run(f.recipePath, { id: 'unstable-final', resume: true });
   assert.deepEqual(await f.manager.facts.list('calls'), callsBefore);
-  assert.equal(await readFile(counter, 'utf8'), '3');
+  assert.equal(await readFile(counter, 'utf8'), '4');
 });
 
 test('SDK infrastructure failure stops static search without being treated as a repairable candidate', async (t) => {
@@ -808,9 +1026,10 @@ test('budget failure delivers a materializable incumbent before its final assess
     string(partial.bestMeasurementRef),
   );
   assert.equal(
-    candidate.parentRef,
+    partial.bestCandidateRef,
     object(record.application).initialCandidateRef,
   );
+  assert.equal(candidate.parentRef, null);
   assert.equal(measurement.candidateRef, candidate.ref);
   const exported = join(f.root, 'export');
   await f.manager.artifacts.materialize(
@@ -819,7 +1038,7 @@ test('budget failure delivers a materializable incumbent before its final assess
   );
   assert.equal(
     await readFile(join(exported, 'input.py'), 'utf8'),
-    operatorFixtureSource('fixture:latency=8'),
+    operatorFixtureSource('fixture:latency=10'),
   );
 
   // A killed worker leaves the running experiment fact and the committed journal.
@@ -838,6 +1057,245 @@ test('budget failure delivers a materializable incumbent before its final assess
     partialOutput: partial,
   });
   assert.deepEqual(await f.manager.get(id), running);
+});
+
+for (const [marker, milliseconds, accepted] of [
+  ['fixture:full-call=9', 9, true],
+  ['fixture:full-call=15', 15, false],
+  ['fixture:full-incorrect', null, false],
+] as const) {
+  test(`Ascend C delivery with ${marker} pairs its selected artifact with its own valid full-call measurement`, async (t) => {
+    const f = await setup(t, {
+      markers: [`fixture:latency=8 ${marker}`],
+    });
+    const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+    object(object(recipe.application).config).format = 'ascendc';
+    await writeFile(f.recipePath, stringify(recipe));
+    const experiment = await f.manager.run(f.recipePath, {
+      id: `full-call-${milliseconds}`,
+    });
+    assert.equal(experiment.status, 'succeeded');
+    const output = object(experiment.output);
+    assert.equal(
+      output.finalValidity,
+      milliseconds === null ? 'invalid' : 'valid',
+    );
+    assert.equal(typeof output.finalDecisionRef, 'string');
+    const delivery = object(output.delivery);
+    const initial = object(experiment.application).initialCandidateRef;
+    assert.equal(delivery.accepted, accepted);
+    assert.notEqual(delivery.rankedCandidateRef, initial);
+    assert.equal(
+      output.bestCandidateRef,
+      accepted ? delivery.rankedCandidateRef : initial,
+    );
+    assert.equal(
+      output.bestMeasurementRef,
+      accepted
+        ? delivery.candidateMeasurementRef
+        : delivery.baselineMeasurementRef,
+    );
+    const candidate = await f.manager.facts.read(
+      'candidates',
+      string(output.bestCandidateRef),
+    );
+    const selected = await f.manager.facts.read(
+      'measurements',
+      string(output.bestMeasurementRef),
+    );
+    assert.equal(candidate.experimentId, experiment.id);
+    assert.equal(selected.experimentId, experiment.id);
+    assert.equal(selected.candidateRef, candidate.ref);
+    const provenance = object(
+      await f.manager.artifacts.readJson(
+        string(object(selected.provenance).artifactRef),
+      ),
+    );
+    assert.equal(provenance.artifactRef, candidate.artifactRef);
+    assert.equal(selected.status, 'succeeded');
+    assert.equal(
+      object(object(object(selected.metrics).candidateValid).value).value,
+      1,
+    );
+    const attempt = await f.manager.facts.read(
+      'measurements',
+      string(delivery.candidateMeasurementRef),
+    );
+    assert.equal(attempt.candidateRef, delivery.rankedCandidateRef);
+    const details = object(
+      await f.manager.artifacts.readJson(
+        string(object(attempt.profile).artifactRef),
+      ),
+    );
+    const replay = object(details.fullCall);
+    assert.deepEqual(replay.invocationIds, ['call-0', 'call-1']);
+    assert.equal(replay.precisionPassed, milliseconds !== null);
+    assert.deepEqual(
+      replay.samplesMs,
+      milliseconds === null ? [] : Array(20).fill(milliseconds),
+    );
+    assert.equal(replay.meanMs, milliseconds);
+    assert.equal(
+      object(object(attempt.metrics).fullCallMeanMs).status,
+      milliseconds === null ? 'unavailable' : 'available',
+    );
+    assert.equal(object(attempt.metrics).latencyMeanMs, undefined);
+  });
+}
+
+function omitEvaluatorFormat(t: TestContext): void {
+  const create = operatorbenchDefinition.create;
+  t.mock.method(
+    operatorbenchDefinition,
+    'create',
+    async (...args: Parameters<typeof create>) => {
+      const operation = await create(...args);
+      return {
+        ...operation,
+        async execute(...call: Parameters<typeof operation.execute>) {
+          const output = await operation.execute(...call);
+          if (output.action === 'evaluate') delete output.format;
+          return output;
+        },
+      };
+    },
+  );
+}
+
+for (const format of ['ascendc', 'triton-ascend'] as const) {
+  test(`operator search uses the ${format} Application when the evaluator omits format`, async (t) => {
+    omitEvaluatorFormat(t);
+    const f = await setup(t, {
+      markers: ['fixture:latency=8'],
+      maxAttempts: 1,
+    });
+    const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+    object(object(recipe.application).config).format = format;
+    await writeFile(f.recipePath, stringify(recipe));
+    const experiment = await f.manager.run(f.recipePath, {
+      id: 'evaluator-without-format',
+    });
+    const binding = object(object(experiment.recipe).application);
+    assert.equal(object(binding.config).format, format);
+    const output = object(experiment.output);
+    const replays = (await f.manager.facts.list('calls')).filter(
+      (call) =>
+        call.bindingId === 'evaluator' &&
+        object(call.input).action === 'full-call',
+    );
+    const delivery = object(output.delivery);
+    assert.notEqual(
+      delivery.rankedCandidateRef,
+      object(experiment.application).initialCandidateRef,
+    );
+    assert.deepEqual(
+      replays.map((call) => object(call.input).candidateRef).sort(),
+      [
+        object(experiment.application).initialCandidateRef,
+        delivery.rankedCandidateRef,
+      ].sort(),
+    );
+    assert.equal(output.finalValidity, 'valid');
+  });
+}
+
+test('resuming a Triton search as Ascend C rejects reuse when the evaluator omits format', async (t) => {
+  omitEvaluatorFormat(t);
+  const f = await setup(t, { noIssues: true });
+  const id = 'format-changed-on-retry';
+  const write = f.manager.facts.write.bind(f.manager.facts);
+  let interrupt = true;
+  t.mock.method(
+    f.manager.facts,
+    'write',
+    async (...args: Parameters<typeof write>) => {
+      if (
+        interrupt &&
+        args[0] === 'experiments' &&
+        args[2].status === 'succeeded'
+      ) {
+        interrupt = false;
+        throw new Error('Delivery publication interrupted');
+      }
+      return write(...args);
+    },
+  );
+  await assert.rejects(
+    f.manager.run(f.recipePath, { id }),
+    /Delivery publication interrupted/,
+  );
+  const lock = await f.manager.facts.read('definitions', id);
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  const application = object(object(recipe.application).config);
+  application.format = 'ascendc';
+  await writeFile(f.recipePath, stringify(recipe));
+  await assert.rejects(
+    f.manager.run(f.recipePath, { id, resume: true }),
+    /format/i,
+  );
+  assert.equal(
+    (await f.manager.facts.read('definitions', id)).digest,
+    lock.digest,
+  );
+
+  const interrupted = await f.manager.get(id);
+  const baseline = await f.manager.facts.read(
+    'candidates',
+    string(object(interrupted.application).initialCandidateRef),
+  );
+  application.format = 'triton-ascend';
+  application.baseline = { artifactRef: baseline.artifactRef };
+  await writeFile(f.recipePath, stringify(recipe));
+  const resumed = await f.manager.run(f.recipePath, { id, resume: true });
+  assert.equal(resumed.status, 'succeeded');
+  assert.notEqual(object(resumed.output).delivery, null);
+  assert.equal((await f.manager.facts.list('measurements')).length, 3);
+});
+
+test('an unavailable Ascend C delivery replay preserves the independently measured frozen baseline', async (t) => {
+  const f = await setup(t, {
+    markers: ['fixture:latency=8 fixture:full-unavailable'],
+  });
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  object(object(recipe.application).config).format = 'ascendc';
+  await writeFile(f.recipePath, stringify(recipe));
+  const id = 'full-call-unavailable';
+  await assert.rejects(
+    f.manager.run(f.recipePath, { id }),
+    /full-call infrastructure (failed|unknown)/i,
+  );
+  const experiment = await f.manager.get(id);
+  assert.equal(experiment.status, 'failed');
+  const partial = object(experiment.partialOutput);
+  assert.equal(
+    partial.bestCandidateRef,
+    object(experiment.application).initialCandidateRef,
+  );
+  assert.equal(partial.finalDecisionRef, null);
+  assert.equal(partial.finalValidity, null);
+  const frozen = await f.manager.facts.read(
+    'measurements',
+    string(partial.bestMeasurementRef),
+  );
+  assert.equal(frozen.candidateRef, partial.bestCandidateRef);
+  assert.equal(
+    object(object(frozen.metrics).fullCallMeanMs).status,
+    'available',
+  );
+  const failed = (await f.manager.facts.list('measurements')).filter(
+    (m) => m.status === 'failed' || m.status === 'unknown',
+  );
+  assert.equal(failed.length, 1);
+  const details = object(
+    await f.manager.artifacts.readJson(
+      string(object(failed[0]!.profile).artifactRef),
+    ),
+  );
+  assert.equal(details.operation, 'full-call');
+  assert.equal(
+    object(object(failed[0]!.metrics).fullCallMeanMs).status,
+    'unavailable',
+  );
 });
 
 for (const unknown of [false, true]) {

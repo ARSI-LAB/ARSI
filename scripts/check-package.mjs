@@ -575,7 +575,7 @@ export function register(registry) {
   }
   const operatorExample = join(outside, 'transpose-copy');
   await cp(
-    join(root, 'examples/artifacts/kernel/transpose-copy'),
+    join(root, 'examples/artifacts/kernel/transpose-copy-triton'),
     operatorExample,
     { recursive: true },
   );
@@ -812,9 +812,11 @@ try {
   if(id==='policy.operator-search'){
    for(const resource of ['schemas/config.yaml','schemas/result.yaml'])assert.ok((await readFile(await packageResource(resolve(dirname(path),resource)),'utf8')).length);
    assert.deepEqual(policy.requirements.summarizer,operatorSummarizerContract);
-   assert.ok((await readFile(await packageResource(resolve(dirname(path),bindings.summarizer.config.promptFile)),'utf8')).trim().length);
-   const promptsDirectory=await packageResource(resolve(dirname(path),bindings.proposer.config.promptsDirectory));
-   for(const prompt of ['diagnose.md','generate.md','diagnose-metrics.md','generate-metrics.md','repair.md'])assert.ok((await readFile(await packageResource(resolve(promptsDirectory,prompt)),'utf8')).trim().length);
+   for(const directory of ['prompts-triton','prompts-ascendc']){
+    for(const stage of ['diagnose','generate','diagnose-metrics','generate-metrics','repair','summarize']){
+     assert.ok((await readFile(await packageResource(resolve(dirname(path),directory,stage+'.md')),'utf8')).trim().length);
+    }
+   }
   }
  }
  register(runtime.registry);
@@ -916,8 +918,8 @@ type Check<T extends true>=T;
 declare const pipeline:EventPipeline;
 type Notice=Parameters<typeof pipeline.on<'consumer/notice'>>[1];
 export type PublicChecks=[
- Check<Equal<OperatorbenchInput,{action:'evaluate';candidateRef:string;caseIds:string[]}|{action:'profile';candidateRef:string;caseIds:string[];assessmentMeasurementRef:string}>>,
- Check<Equal<OperatorbenchOutput,{action:'evaluate';measurementRef:string}|{action:'profile';measurementRef:string;collectionStatus:'completed'|'unavailable'}>>,
+ Check<Equal<OperatorbenchInput,{action:'evaluate';candidateRef:string;caseIds:string[]}|{action:'full-call';candidateRef:string;caseIds:string[]}|{action:'profile';candidateRef:string;caseIds:string[];assessmentMeasurementRef:string}>>,
+ Check<Equal<OperatorbenchOutput,{action:'evaluate';measurementRef:string;format?:'ascendc'|'triton-ascend'}|{action:'full-call';measurementRef:string;precisionPassed:boolean}|{action:'profile';measurementRef:string;collectionStatus:'completed'|'unavailable'}>>,
  Check<Equal<OperatorProposerInput['action'],'propose'|'repair'>>,
  Check<Equal<OperatorProposerOutput['action'],'propose'|'repair'>>,
  Check<Equal<OperatorSummarizerInput['actions'],OperatorProposerOutput[]>>,

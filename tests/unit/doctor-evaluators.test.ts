@@ -486,8 +486,10 @@ test('inferencebench rejects service fields owned by its Application before SDK 
 
 test('operatorbench delegates first-case SDK assessment configuration and rejects invalid task identities', async (t) => {
   const f = await fixture(t);
-  const source = resolve('examples/artifacts/kernel/transpose-copy/task');
-  for (const name of ['task.json', 'problem.py', 'test.py'])
+  const source = resolve(
+    'examples/artifacts/kernel/transpose-copy-triton/task',
+  );
+  for (const name of ['task.json', 'problem.py', 'test.py', 'replay.py'])
     await writeFile(
       join(f.directory, name),
       await readFile(join(source, name)),

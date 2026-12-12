@@ -158,7 +158,7 @@
 
 _Harness² 示例 · Proposer 通过 `agent` 引用绑定。在 Recipe 中修改绑定后，下一次运行时同一个调用就会从 `agent.pi` 切换到 `agent.codex`。_
 
-- **Application（优化目标与实例化）** 是 Recipe 在 `application` 下选择的核心插件。它定义优化什么、允许改动什么，以及如何为评测准备和释放候选实例。内置实现可管理 AgentBundle、推理服务配置或 Triton-Ascend 算子。
+- **Application（优化目标与实例化）** 是 Recipe 在 `application` 下选择的核心插件。它定义优化什么、允许改动什么，以及如何为评测准备和释放候选实例。内置实现可管理 AgentBundle、推理服务配置，以及使用 Triton-Ascend 或 Ascend C 编写的算子。
 - **Policy（优化策略）** 定义 RSI 循环、停止条件，以及各插件绑定所需的契约。
 - **Plugin（插件）** 实现一个契约。契约规定输入和输出，满足同一契约的实现可以替换。
 - **Recipe（实验配方）** 选择 Application 和 Policy，为流程绑定具体插件，并提供配置和预算。
@@ -358,8 +358,8 @@ arsi dashboard
     <tr>
       <td align="center"><strong>算子</strong></td>
       <td><a href="src/policies/operator-search/policy.yaml">operator-search</a></td>
-      <td>搜索 Triton-Ascend 算子改进方案，并独立复评选中的候选方案。</td>
-      <td><a href="examples/artifacts/kernel/transpose-copy/README.zh-CN.md">Transpose-copy 算子优化</a></td>
+      <td>优化 Triton-Ascend 和 Ascend C 算子，并独立评测候选以决定交付结果。</td>
+      <td><a href="examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md">Triton-Ascend transpose-copy</a><br><a href="examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md">Ascend C bias-GELU 实录回放</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>
         <a href="src/plugins/proposer-operator"><code>proposer.operator</code></a><br>

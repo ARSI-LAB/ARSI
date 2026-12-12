@@ -4,6 +4,10 @@ import { digest } from '../../shared/json.js';
 import { safePath } from './file-application/target.js';
 import { validate } from '../../shared/schema.js';
 
+const formats = ['triton-ascend', 'ascendc'] as const;
+export type KernelFormat = (typeof formats)[number];
+export const kernelFormatSchema = { type: 'string', enum: [...formats] };
+
 export type KernelSourceFile = { path: string; sha256: string };
 
 export function kernelSourcePath(value: unknown): string {
@@ -26,7 +30,7 @@ export function kernelBundleDigest(
 /** The Application owns the source workspace until its instance is released. */
 export type KernelExecution = {
   kind: 'kernel-source';
-  format: 'triton-ascend';
+  format: KernelFormat;
   directory: string;
   artifactRef: string;
   sourcePath: string;
@@ -41,7 +45,7 @@ export const kernelExecutionSchema: JsonSchema = {
   type: 'object',
   properties: {
     kind: { const: 'kernel-source' },
-    format: { const: 'triton-ascend' },
+    format: kernelFormatSchema,
     directory: text,
     artifactRef: text,
     sourcePath: text,

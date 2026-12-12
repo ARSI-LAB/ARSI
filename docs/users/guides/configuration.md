@@ -71,7 +71,7 @@ When the optimizer needs the public task prompt, set `run.includeTaskAnswer: tru
 
 InferenceBench takes the workload in `benchmark.workload`, concurrency points in `benchmark.concurrency`, and load-generator settings in `target.load`. ARSI supplies the model, endpoint and credential reference in `target.service` from the active Application instance. The AISBench load generator is reached over SSH. Put additional service options in `target.service` and configure the credential reference under `application.config.credentials.apiKeyEnv`. The [grid Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) shows AgentX replay at concurrency 4.
 
-OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. After selecting the case, RSI builds and checks the final SDK configuration before acquiring the candidate. Kernel replay runs in operator mode. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. RSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy/recipe.search.yaml).
+OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. After selecting the case, RSI builds and checks the final SDK configuration before acquiring the candidate. Kernel replay runs in operator mode. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. OperatorBench includes the kernel format (`triton-ascend` or `ascendc`) in the SDK task manifest, the `evaluate` response and the measurement conditions for completed evaluations. RSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml).
 
 ### Choose and configure an Agent backend
 
@@ -174,6 +174,8 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 
 Claude Code uses its native Hooks and MCP settings. RSI exposes the task’s declared business tools through an authenticated local MCP server.
 
+All native Agent backends receive the same JSON Schema for business tools. Codex registers that schema directly as dynamic tools; RSI validates every submitted call against the plugin’s original contract.
+
 RSI launches Codex with `approval_policy = "never"`. Sandbox failures are returned to the agent without an approval prompt.
 
 On Windows, if the effective Codex configuration explicitly sets `windows.sandbox` to `"elevated"` or `"unelevated"`, RSI starts the session in `workspace-write` mode with network access. Windows without an explicit sandbox and Linux use `danger-full-access`, so commands can access files and resources available to the account running RSI. Other platforms use a read-only project profile.
@@ -237,7 +239,11 @@ When captured files fail validation or a required submission is missing, the Run
 
 ## Limits and budgets
 
-When an experiment budget is exhausted, the Runtime records `stopReason: budget-exhausted` and the limit in `budgetMetric`. Use `arsi show <experiment-id>` to inspect the record. If the Policy output can be evaluated and validated from the last committed checkpoint, the record includes it as `partialOutput`. For `policy.parameter-agent`, this retains the incumbent candidate and its measurement when available, even when `candidateFeasible` is false. Use the experiment record’s top-level `stopReason` to determine why the run ended.
+When another metrics round can run, the policy profiles each distinct feasible candidate that misses the selection threshold and is at most 5% slower than the incumbent. Each profile consumes an evaluation from any configured experiment budget.
+
+With metrics search enabled for Ascend C, set `policy.config.maxExplorationProfiles` to reserve extra profiles for correctness-verified candidates more than 5% slower than the incumbent. The first metrics proposal can use the source and profiling feedback of a profiled rejected static candidate while keeping the incumbent measurement as the comparison baseline. A completed exploratory profile from a metrics round can defer the no-improvement stop by one round so the next proposal can use its source, profiling feedback and recent history. Later proposals start from the incumbent, within `maxRounds`. Both the ordinary selection threshold and final full-call verification apply.
+
+When an experiment budget is exhausted, the Runtime records `stopReason: budget-exhausted` and the limit in `budgetMetric`. The Runtime records operation calls in `usage.operations`. Set `budget.operations` to cap calls across the experiment, or omit it to keep counting them without a cap. Use `arsi show <experiment-id>` to inspect the record. If the Policy output can be evaluated and validated from the last committed checkpoint, the record includes it as `partialOutput`. For `policy.parameter-agent`, this retains the incumbent candidate and its measurement when available, even when `candidateFeasible` is false. Use the experiment record’s top-level `stopReason` to determine why the run ended.
 
 Policies that declare `partial_output` also publish it on handled errors and cancellation. For operator search, `bestCandidateRef` and `bestMeasurementRef` identify the confirmed incumbent. A null `finalMeasurementRef` or `finalDecisionRef` means the corresponding final step has no committed result. If the worker process exits before saving its terminal record, `arsi show <experiment-id> --checkpoint` reads the ordered checkpoint without resuming execution or changing experiment status.
 

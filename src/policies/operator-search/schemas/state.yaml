@@ -1,5 +1,7 @@
 type: object
 properties:
+  kernelFormat:
+    enum: [ascendc, triton-ascend, null]
   baselineMeasurement:
     type:
       - string
@@ -115,6 +117,8 @@ properties:
       - string
       - 'null'
     minLength: 1
+  latencyObjective:
+    type: boolean
   candidateDiagnosticMeasurementRef:
     type:
       - string
@@ -122,6 +126,45 @@ properties:
     minLength: 1
   nearMissRatio:
     type: [number, 'null']
+  explorationProfiles:
+    type: integer
+    minimum: 0
+  staticExploration:
+    anyOf:
+      - type: object
+        properties:
+          candidateRef:
+            type: string
+            minLength: 1
+          assessmentMeasurementRef:
+            type: string
+            minLength: 1
+          diagnosticMeasurementRef:
+            type: [string, 'null']
+            minLength: 1
+        required:
+          [candidateRef, assessmentMeasurementRef, diagnosticMeasurementRef]
+        additionalProperties: false
+      - type: 'null'
+  explorationFeedback:
+    anyOf:
+      - type: object
+        properties:
+          candidateRef:
+            type: string
+            minLength: 1
+          assessmentMeasurementRef:
+            type: string
+            minLength: 1
+          diagnosticMeasurementRef:
+            type: string
+            minLength: 1
+        required:
+          [candidateRef, assessmentMeasurementRef, diagnosticMeasurementRef]
+        additionalProperties: false
+      - type: 'null'
+  useExplorationFeedback:
+    type: boolean
   rejectedProfiles:
     type: array
     items:
@@ -130,9 +173,7 @@ properties:
         candidateRef:
           type: string
           minLength: 1
-        nonFaster:
-          type: boolean
-      required: [candidateRef, nonFaster]
+      required: [candidateRef]
       additionalProperties: false
   rejectedProfileCandidate:
     anyOf:
@@ -141,9 +182,7 @@ properties:
           candidateRef:
             type: string
             minLength: 1
-          nonFaster:
-            type: boolean
-        required: [candidateRef, nonFaster]
+        required: [candidateRef]
         additionalProperties: false
       - type: 'null'
   phase:
@@ -154,6 +193,7 @@ properties:
       - $ref: ./result.yaml#/properties/metricsRounds/items
       - type: 'null'
 required:
+  - kernelFormat
   - baselineMeasurement
   - bestCandidateRef
   - bestMeasurementRef
@@ -186,8 +226,13 @@ required:
   - roundDiagnosticMeasurementRef
   - metricParent
   - metricIncumbent
+  - latencyObjective
   - candidateDiagnosticMeasurementRef
   - nearMissRatio
+  - explorationProfiles
+  - staticExploration
+  - explorationFeedback
+  - useExplorationFeedback
   - rejectedProfiles
   - rejectedProfileCandidate
   - phase

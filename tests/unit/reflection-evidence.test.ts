@@ -1190,6 +1190,71 @@ test('an observed binding with no new current-version call exposes only its dire
   );
 });
 
+test('numeric-only revision history exposes the previous and current values of observed bindings', async (t) => {
+  const f = await fixture(t);
+  const proposer = 'parameters/proposer.json';
+  for (const [ref, parentRef, value] of [
+    ['initial-numeric', null, 5],
+    ['next-numeric', 'initial-numeric', 2],
+  ] as const) {
+    const resourceRef = await f.artifacts.putJson({
+      kind: 'file-tree',
+      files: [
+        {
+          path: proposer,
+          mode: 0o644,
+          base64: Buffer.from(
+            JSON.stringify({ '/historyWindow': value }),
+          ).toString('base64'),
+        },
+        {
+          path: 'parameters/other.json',
+          mode: 0o644,
+          base64: Buffer.from('unobserved parameter').toString('base64'),
+        },
+      ],
+    });
+    await f.facts.write('revisions', ref, {
+      ref,
+      parentRef,
+      rootRef: 'initial-numeric',
+      experimentId: 'experiment',
+      kind: parentRef ? 'generated' : 'initial',
+      bindings: ['proposer', 'other'],
+      sourceRoots: [],
+      targetRules: {
+        proposer: {
+          parameters: { '/historyWindow': { minimum: 0, maximum: 10 } },
+        },
+        other: { parameters: { '/threshold': { minimum: 0, maximum: 1 } } },
+      },
+      resourceRef,
+    });
+  }
+  const result = await f.collect('compare-numeric', 1, {
+    observe: { bindings: ['proposer'] },
+    currentRevisionRefs: { proposer: 'next-numeric', other: 'next-numeric' },
+  });
+  const files = object(result.snapshot.files);
+  assert.equal(
+    files['context/evolution/versions/initial-numeric/' + proposer],
+    '{"/historyWindow":5}',
+  );
+  assert.equal(
+    files['context/evolution/versions/next-numeric/' + proposer],
+    '{"/historyWindow":2}',
+  );
+  const patch = string(
+    files['context/evolution/versions/next-numeric-difference.patch'],
+  );
+  assert.match(patch, /historyWindow":5/);
+  assert.match(patch, /historyWindow":2/);
+  assert.doesNotMatch(
+    JSON.stringify(files),
+    /unobserved parameter|parameters\/other/,
+  );
+});
+
 test('a joint revision comparison emits one patch restricted to observed resource members', async (t) => {
   const f = await fixture(t);
   const roots = await resolveCoveringRoots([
@@ -1338,4 +1403,201 @@ test('Reflection reads the current retry conversation and its payloads', async (
     ),
     /CURRENT_RETRY_TAIL/,
   );
+});
+
+test('cumulative Reflection rereads earlier completed rounds and freezes each scoped boundary', async (t) => {
+  const f = await fixture(t);
+  const options = { window: 'cumulative' as const, policyScopeId: 'scope' };
+  await f.call('early', 'proposer', 1, { parentCallId: 'scope' });
+  await f.call('other', 'proposer', 2, { parentCallId: 'other-scope' });
+  await f.collect('first', 2, options);
+  await f.call('later', 'proposer', 3, { parentCallId: 'scope' });
+  await f.call('future', 'proposer', 5, { parentCallId: 'scope' });
+  const second = await f.collect('second', 4, options);
+  assert.deepEqual(second.result.callIds, ['early', 'later']);
+  assert.equal(second.snapshot.windowStart, null);
+  assert.deepEqual(await f.collect('second', 4, options), second);
+  await assert.rejects(
+    f.collect('second', 4, {
+      ...options,
+      window: 'incremental',
+      priorRef: string(second.result.ref),
+    }),
+    /ownership mismatch/,
+  );
+});
+
+test('Reflection mounts scoped operator round summaries only in training views with access to their sources', async (t) => {
+  const f = await fixture(t);
+  for (const [id, measurementRef] of [
+    ['assess', 'm0'],
+    ['profile', 'p0'],
+    ['failed-evaluation', 'm1'],
+  ]) {
+    await f.call(id, 'eval', 1, {
+      path: 'steps/' + id,
+      contractId: 'contract.operatorbench',
+      output: { measurementRef },
+    });
+  }
+  const proposal = {
+    action: 'propose',
+    status: 'created',
+    candidateRef: 'candidate',
+    analysisRef: 'analysis',
+    rationale: 'Try a tile change',
+  };
+  const repair = {
+    action: 'repair',
+    status: 'failed',
+    candidateRef: 'candidate',
+    analysisRef: 'analysis',
+    rationale: 'REPAIR_RATIONALE',
+  };
+  await f.call('propose', 'proposer', 2, {
+    contractId: 'contract.proposer-operator',
+    input: {
+      action: 'propose',
+      phase: 'metrics',
+      round: 1,
+      parentCandidateRef: 'base',
+      incumbentMeasurementRef: 'm0',
+      diagnosticMeasurementRef: 'p0',
+    },
+    output: proposal,
+  });
+  const repairReceipt = {
+    contractId: 'contract.proposer-operator',
+    input: {
+      action: 'repair',
+      phase: 'metrics',
+      round: 1,
+      analysisRef: 'analysis',
+      failedCandidateRef: 'candidate',
+      measurementRef: 'm1',
+      repairIndex: 1,
+    },
+    output: repair,
+  };
+  await f.call('repair', 'proposer', 2, {
+    ...repairReceipt,
+    path: 'steps/repair',
+  });
+  // An identical action emitted by a different scoped call cannot authorize the hidden repair.
+  await f.call('another-repair', 'proposer', 2, {
+    ...repairReceipt,
+    parentCallId: 'another-policy',
+  });
+  const identity = {
+    round: 1,
+    parentCandidateRef: 'base',
+    analysisRef: 'analysis',
+    candidateDiagnosticMeasurementRef: null,
+    incumbentMeasurementRef: 'm0',
+    decisionRef: null,
+    measurementRefs: ['m1'],
+    candidateRefs: ['candidate'],
+  };
+  const summary = {
+    ...identity,
+    schemaVersion: 'rsi.operator-metrics-summary/v1',
+    experimentId: 'experiment',
+    actionSummary:
+      'propose: created; Try a tile change\nrepair: failed; REPAIR_RATIONALE',
+    facts: { baselineMs: 5, candidateMs: null, outcome: 'verification-failed' },
+  };
+  const receipt = {
+    contractId: 'contract.summarizer-operator',
+    input: { ...identity, phase: 'metrics', actions: [proposal, repair] },
+  };
+  await f.call('round', 'summary', 3, {
+    ...receipt,
+    output: { summaryRef: await f.artifacts.putJson(summary) },
+  });
+  const agentProjectArtifactRef = await f.artifacts.putJson({
+    kind: 'file-tree',
+    files: [
+      {
+        path: 'context/input.json',
+        mode: 0o644,
+        base64: Buffer.from('SUMMARY_WORKSPACE').toString('base64'),
+      },
+    ],
+  });
+  await f.call('summarizer-agent', 'agent', 3, {
+    parentCallId: 'round',
+    input: { message: 'SUMMARY_CHILD' },
+    agentProjectArtifactRef,
+  });
+  const agentDirectory = join(
+    f.root,
+    'experiments/experiment/calls/summarizer-agent',
+  );
+  await mkdir(agentDirectory, { recursive: true });
+  const recorder = new FileAgentRecorder(agentDirectory);
+  recorder.record({
+    runId: 'main',
+    event: { type: 'task.submitted', text: 'SUMMARY_TRACE' },
+  });
+  recorder.close();
+  const withheld = {
+    foreign: { ...summary, experimentId: 'other' },
+    mismatched: { ...summary, candidateRefs: ['other-candidate'] },
+    differentActions: {
+      ...summary,
+      actionReportRef: await f.artifacts.putJson({ actions: [proposal] }),
+    },
+    private: { ...summary, access: 'private' },
+  };
+  for (const [id, body] of Object.entries(withheld)) {
+    await f.call(id, 'summary', 3, {
+      ...receipt,
+      output: { summaryRef: await f.artifacts.putJson(body) },
+    });
+  }
+  const bindings = ['eval', 'proposer', 'summary', 'agent'];
+  const options = {
+    view: 'training-summary' as const,
+    window: 'cumulative' as const,
+    observe: { bindings },
+  };
+  const files = object((await f.collect('full', 4, options)).snapshot.files);
+  const path = 'context/evolution/calls/round-summary.json';
+  assert.deepEqual(JSON.parse(string(files[path])), summary);
+  for (const id of Object.keys(withheld))
+    assert.equal(
+      files[`context/evolution/calls/${id}-summary.json`],
+      undefined,
+    );
+  const blind = await f.collect('execution', 4, {
+    ...options,
+    view: 'execution',
+  });
+  assert.equal(object(blind.snapshot.files)[path], undefined);
+  assert.match(JSON.stringify(blind.snapshot.files), /SUMMARY_CHILD/);
+  assert.match(JSON.stringify(blind.snapshot.files), /SUMMARY_WORKSPACE/);
+  assert.match(JSON.stringify(blind.snapshot.files), /SUMMARY_TRACE/);
+  const hidden = await f.collect('hidden', 4, {
+    ...options,
+    observe: { bindings, excludeSteps: ['steps/profile'] },
+  });
+  assert.equal(object(hidden.snapshot.files)[path], undefined);
+  for (const view of ['training', 'execution', 'training-summary'] as const) {
+    const hiddenRepair = await f.collect('hidden-repair-' + view, 4, {
+      ...options,
+      view,
+      observe: { bindings, excludeSteps: ['steps/repair'] },
+    });
+    assert.equal(object(hiddenRepair.snapshot.files)[path], undefined);
+    for (const [file, content] of Object.entries(
+      object(hiddenRepair.snapshot.files),
+    )) {
+      if (file === 'context/evolution/calls/another-repair.json') continue;
+      assert.doesNotMatch(
+        string(content),
+        /REPAIR_RATIONALE|SUMMARY_CHILD|SUMMARY_WORKSPACE|SUMMARY_TRACE/,
+        file,
+      );
+    }
+  }
 });

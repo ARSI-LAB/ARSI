@@ -31,6 +31,8 @@ Policies use `rsi.policy/v1` with `rsi.recipe/v1` Recipes. The main fields are:
 
 The projection reads committed state and top-level step results. An unfinished step has `status: pending` and `output: null` here. A step with `status: unavailable` also has `output: null` and retains its `reason`. A false `when` omits the partial result. The normal `output` and its schema still apply to completed runs.
 
+An inherited resource path in `defaults.bindings` (a plugin configuration field marked `x-rsi-path`) can be a whole-scalar `${{ ... }}` expression. During Recipe assembly, `application.plugin` and `application.config` provide the validated Application binding. The expression must return a path string. Relative defaults resolve from the Policy directory. An explicit Recipe path takes precedence and resolves from the Recipe directory.
+
 In the Reflection file, list the bindings and local resource fields the Policy authorizes under `targets.include`, for example `targets: { include: { proposer: [prompt] } }`. Use the binding names from `require` and fields configured for those bindings. A Recipe can replace this file. See the [Reflection guide](reflection.md).
 
 ## Steps and data flow
@@ -63,7 +65,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # Current shared state
 
 - Expressions occupy the entire field value. `steps` can reference completed steps in the current or enclosing block.
 - Use `steps.<id>.status` to guard access to step output. `unavailable` exposes a `reason`. For a `partial` `foreach`, read successful items by index.
-- `application.initialCandidate` and `loop.index` are fixed framework properties.
+- `application.initialCandidate` identifies the initial candidate. `application.config` provides the validated Application configuration. `loop.index` is the current iteration index. On resume, Application configuration changes must preserve the initial state values derived from that configuration.
 
 Use serial step IDs in external Memory and Reflection configuration files. The Runtime owns the active Memory version and the Policy needs no Memory state or output field.
 

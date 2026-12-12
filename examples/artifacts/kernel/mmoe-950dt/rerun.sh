@@ -4,7 +4,8 @@ umask 077
 
 die() { printf '%s\n' "$*" >&2; exit 1; }
 usage() {
-  echo 'Usage: rerun.sh [--prepare-only|--run-prepared] {embedding|relu} PREVIOUS_WORKSPACE NEW_WORKSPACE HISTORICAL_RUNTIME_SH'
+  echo 'Usage: rerun.sh [--prepare-only|--run-prepared] {embedding|relu} PREVIOUS_WORKSPACE NEW_WORKSPACE [RUNTIME_SH]'
+  echo 'The kit runtime.example.sh is the default. Set MMOE_RUNTIME_ENV to your site environment file.'
   echo 'Use the build under kit/cli, or set ARSI_CHECKOUT to a built checkout at the recorded commit.'
 }
 
@@ -13,7 +14,7 @@ case ${1:-} in
   --help|-h) usage; exit 0 ;;
   --prepare-only|--run-prepared) mode=$1; shift ;;
 esac
-[[ $# == 4 ]] || { usage >&2; exit 2; }
+[[ $# == 3 || $# == 4 ]] || { usage >&2; exit 2; }
 kernel=$1
 case $kernel in
   embedding) task_id=_ngo_embedding_concat_kernel ;;
@@ -25,12 +26,12 @@ kit=$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")
 previous=$(realpath -e -- "$2")
 [[ ! -L $3 ]] || die "Use the physical destination path: $3"
 workspace=$(realpath -m -- "$3")
-runtime=$(realpath -e -- "$4")
+runtime=$(realpath -e -- "${4:-"$kit/runtime.example.sh"}")
 recipe="$kit/$kernel.recipe.yaml"
 state="$workspace/.rsi"
 [[ -d $previous && -d $(dirname -- "$workspace") ]] || die 'Both the previous workspace and destination parent must exist'
 [[ $workspace != "$previous" && $workspace != "$previous/"* && $workspace != "$kit" && $workspace != "$kit/"* ]] || die 'Choose a destination outside the previous workspace and the kit'
-[[ -x $runtime && -r $recipe && -r $kit/plugin/index.mjs && -r $kit/cannbot-skills-commit.txt && -r $kit/cannbot-skills/rsi-skill-index.json && -r $kit/cannbot-catalog/SKILL.md ]] || die 'Missing historical runtime or kit inputs'
+[[ -x $runtime && -r $recipe && -r $kit/plugin/index.mjs && -r $kit/cannbot-skills-commit.txt && -r $kit/cannbot-skills/rsi-skill-index.json && -r $kit/cannbot-catalog/SKILL.md ]] || die 'Missing runtime or kit inputs'
 
 if [[ $mode != --run-prepared ]]; then
   for entry in baseline/input.py task/problem.py task/replay.py task/task.json target.yaml; do
@@ -90,18 +91,20 @@ fi
 cli="$checkout/dist/src/entries/cli/main.js"
 [[ -r $cli ]] || die 'Supply the pinned build in kit/cli or set ARSI_CHECKOUT to the built checkout'
 
-cd -- "$workspace"
 runtime_base=$(dirname -- "$(dirname -- "$runtime")")
-exec 8>>"$runtime_base/.rsi/serial.lock"
+device_lock=$(realpath -m -- "${MMOE_DEVICE_LOCK:-"$runtime_base/.rsi/serial.lock"}")
+mkdir -p -- "$(dirname -- "$device_lock")"
+cd -- "$workspace"
+exec 8>>"$device_lock"
 flock -n 8 || die 'Another run is using this experiment device'
 exec 9>"$state/rerun.lock"
 flock -n 9 || die "A run is already active in $workspace"
 [[ ! -e $state/rerun-started ]] || die 'This workspace already started a run. Inspect its experiment before starting another.'
 
-# The recorded runtime's @python entry inherits the model, Node, CANN and knowledge environments.
-"$runtime" @python -B "$kit/cannbot-skills/infra/knowledge-query/scripts/knowledge_query.py" search \
-  --query DataCopyPad --match literal --domain ops --technology ascendc --platform 950 --status stable -k 3 --json \
+# Check the available knowledge coverage before making device-specific queries.
+"$runtime" @python -B "$kit/cannbot-skills/infra/knowledge-query/scripts/knowledge_query.py" discover --json \
   > "$state/cannbot-query.json"
+# Set the pinned catalog after the runtime has loaded its site environment.
 run_cli=("$runtime" @python -c 'import os, sys; os.environ["RSI_CANNBOT_SKILLS_ROOT"] = sys.argv[1]; os.execvp("node", ["node", *sys.argv[2:]])' "$kit/cannbot-skills" "$cli" --plugin-dir "$kit/plugin")
 "${run_cli[@]}" doctor recipe.yaml --json | tee "$state/rerun-doctor.json"
 id=$(cat -- "$state/rerun-id")

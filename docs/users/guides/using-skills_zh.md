@@ -47,7 +47,7 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
 
 `proposer.operator` 的静态诊断、性能诊断、生成和修复阶段共用这份 `skills` 列表。配置了技能时，Proposer 会把相应目录复制到 `.agents/skills/`，并把名称和描述写入 `context/skills.json`。技能列表为空时，内置提示词直接使用提供的源码和任务证据。内置 Ascend C 提示词会查阅所配置的 CANNBot 资料中适用于目标芯片和算子类型的参考。[Ascend C bias-GELU 示例](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md)给出了三个本地技能路径。RSI 使用 Recipe 指定的本地目录。若检索资源包没有覆盖某类静态诊断，Proposer 仍可根据源代码和已加载的技能生成提案。
 
-参见 [MMOE 950DT 示例](../../../examples/artifacts/kernel/mmoe-950dt/README.zh-CN.md)，了解如何为两个录制算子提供固定版本的 CANNBot 技能目录，供提案器检索和按需读取。启动脚本也会在搜索前执行目标平台的知识检索。
+参见 [MMOE Ascend C 示例](../../../examples/artifacts/kernel/mmoe-950dt/README.zh-CN.md)，了解如何为两个录制算子提供固定版本的 CANNBot 技能目录，供提案器检索和按需读取。启动脚本会在搜索前检查知识库的覆盖范围。
 
 ### 配置子 Agent
 

@@ -17,7 +17,14 @@ const prCommit = execFileSync('git', ['rev-parse', 'HEAD'], {
   cwd: repo,
   encoding: 'utf8',
 }).trim();
-const skillsCommit = '2818cd2159ca0c14d4f30f70a940047862771acb';
+const skillsRevision =
+  process.env.CANNBOT_SKILLS_REVISION ||
+  '2818cd2159ca0c14d4f30f70a940047862771acb';
+const skillsCommit = execFileSync(
+  'git',
+  ['rev-parse', '--verify', '--end-of-options', `${skillsRevision}^{commit}`],
+  { cwd: skillsCheckout, encoding: 'utf8' },
+).trim();
 const skillsDirectory = join(kit, 'cannbot-skills');
 const rounds = 10;
 const policyId = 'policy.mmoe-fixed-rounds';
@@ -31,12 +38,12 @@ const { logicalDevice, logicalDeviceName } = await readYaml(
 );
 if (
   typeof logicalDeviceName !== 'string' ||
-  !/^Ascend950DT(?:_\d+)?$/.test(logicalDeviceName) ||
+  logicalDeviceName.trim() === '' ||
   !Number.isSafeInteger(logicalDevice) ||
   logicalDevice < 0
 ) {
   throw new Error(
-    'Expected a recorded 950DT logical device in evidence/common/device-mapping.json',
+    'Expected a device name and logical index in evidence/common/device-mapping.json',
   );
 }
 
@@ -88,7 +95,7 @@ try {
   });
   await writeFile(
     join(kit, 'hardware-context.md'),
-    `The recorded device is ${logicalDeviceName} (npu:${logicalDevice}). Use CANNBot platform 950.\n` +
+    `The recorded device is ${logicalDeviceName} (npu:${logicalDevice}).\n` +
       'Use the recorded operator, source and measured profile to plan work distribution and UB usage.\n',
   );
 
@@ -163,12 +170,13 @@ try {
       );
     delete recipe.budget;
     delete recipe.bindings.deliveryBudget;
+    delete recipe.bindings.agent.config.timeoutMs;
     recipe.policy = {
       id: policyId,
       config: {
         goal:
           search.goal +
-          ' Use the cannbot-catalog skill to find relevant CANNBot guidance for the target 950, the recorded operator and measured bottlenecks. Read the applicable skill and references before applying them. In the rationale, cite the repository path and connect it to the source or measured profile. Use knowledge-query for chip-specific API questions.',
+          ' Use the cannbot-catalog skill to find relevant CANNBot guidance for the target device, the recorded operator and measured bottlenecks. Read the applicable skill and references before applying them. In the rationale, cite the repository path and connect it to the source or measured profile. Use knowledge-query for chip-specific API questions.',
         caseIds: search.caseIds,
         maxAttempts: search.maxAttempts,
         repairLimit: search.repairLimit,
@@ -188,7 +196,12 @@ try {
   }
   await writeFile(join(kit, 'arsi-commit.txt'), prCommit + '\n');
   await writeFile(join(kit, 'cannbot-skills-commit.txt'), skillsCommit + '\n');
-  for (const file of ['rerun.sh', 'README.md', 'README.zh-CN.md']) {
+  for (const file of [
+    'rerun.sh',
+    'runtime.example.sh',
+    'README.md',
+    'README.zh-CN.md',
+  ]) {
     await copyFile(join(example, file), join(kit, file));
   }
 } catch (error) {

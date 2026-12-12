@@ -146,6 +146,44 @@ try {
   assert.deepEqual(installedManifest.bin, {
     arsi: './dist/src/entries/cli/main.js',
   });
+  const ngoContractConsumer = join(consumer, 'verify-ngo-contract.mjs');
+  await writeFile(
+    ngoContractConsumer,
+    `import {
+  validateNgoWorkflow,
+  validateNgoStageRequest,
+  validateNgoStageRequestForWorkflow,
+  chooseNgoNextStage,
+} from 'arsi/contracts';
+const workflow = {
+  schema_version: 'ngo.workflow/v1',
+  entry: 'op',
+  stages: [{ id: 'op', kind: 'stageOp', max_visits: 1, transitions: [{ to: 'end' }] }],
+};
+const request = {
+  schema_version: 'ngo.stage-request/v1',
+  run_id: 'consumer-run',
+  stage_id: 'op',
+  kind: 'stageOp',
+  visit: 1,
+  inputs: {},
+  feedback: null,
+  state: null,
+  config: { budget_s: null, max_latency_ratio: null, policy: null, agent: null },
+};
+validateNgoWorkflow(workflow);
+validateNgoStageRequest(request);
+validateNgoStageRequestForWorkflow(request, workflow);
+if (chooseNgoNextStage(workflow, 'op', { status: 'ok' }, { op: 1 }) !== 'end') {
+  throw new Error('Installed NGO transition planner returned an unexpected target');
+}
+`,
+  );
+  execFileSync(process.execPath, [ngoContractConsumer], {
+    env: consumerEnv,
+    cwd: consumer,
+    timeout: 30000,
+  });
   const installedBin = join(
     consumer,
     'node_modules/.bin',

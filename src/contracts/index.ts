@@ -23,6 +23,20 @@ export type {
   RecipeDeclaration,
 } from './recipe.js';
 export { bindingDeclarationSchema, recipeDeclarationSchema } from './recipe.js';
+export {
+  ngoWorkflowSchema,
+  validateNgoWorkflow,
+  chooseNgoNextStage,
+} from './ngo-workflow.js';
+export {
+  ngoStageRequestSchema,
+  ngoStageStateSchema,
+  ngoStageResultSchema,
+  validateNgoStageRequest,
+  validateNgoStageState,
+  validateNgoStageRequestForWorkflow,
+  validateNgoStageResult,
+} from './ngo-stage.js';
 export type {
   RuntimeEvolutionKind,
   RuntimeEvolutionEvidenceView,

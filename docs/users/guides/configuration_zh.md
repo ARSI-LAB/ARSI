@@ -143,8 +143,6 @@ settings:
 | OpenCode V2 | [官方文档](https://opencode.ai/docs/cli/)；`npm install -g @opencode/cli` | 运行 `opencode` 配置并验证模型 | `agent.opencode` |
 | TRAE CLI | [2.0 官方安装指南](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | 在 CLI 中配置模型访问。使用账号登录时，可运行 `traecli login status` 检查。 | `agent.trae` |
 
-ARSI 沿用 TRAE CLI 的运行环境，包括已设置的 `TRAECLI_HOME`。只要 CLI 兼容 `app-server --stdio` 协议，就可以使用 `agent.trae`，无需指定地区、账号类型或登录方式。如果模型能回答问题却无法调用 ARSI 工具，请检查当前凭据和模型是否允许调用外部工具。
-
 使用自定义模型服务时，按所选 CLI 的官方说明配置，不必使用账号登录。登录状态检查不等于模型调用成功；请确认 CLI 能正常回答问题。DSH 需要验证 **headless** profile，只配置 Web 界面不够。
 
 然后修改 Recipe 中的 Agent 绑定，`plugin` 换成表中所选后端：

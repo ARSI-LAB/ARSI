@@ -143,8 +143,6 @@ settings:
 | OpenCode V2 | [Official guide](https://opencode.ai/docs/cli/); `npm install -g @opencode/cli` | Run `opencode` to configure and verify model access | `agent.opencode` |
 | TRAE CLI | [Official setup guide for 2.0](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | Configure model access in the CLI. For account sign-in, check `traecli login status`. | `agent.trae` |
 
-ARSI uses the existing TRAE CLI environment, including `TRAECLI_HOME` if set. Any edition with a compatible `app-server --stdio` protocol can use `agent.trae` regardless of region, account type or sign-in method. If the model replies but cannot call ARSI tools, check whether your credentials and model allow external tool calls.
-
 For a custom model service, follow the CLI's official configuration instructions instead of account sign-in. Authentication status alone does not confirm model access: verify that the CLI can answer a message. DSH requires a working **headless** profile, not just Web UI configuration.
 
 Then update the Agent binding in your Recipe, replacing `plugin` with your chosen backend from the table:

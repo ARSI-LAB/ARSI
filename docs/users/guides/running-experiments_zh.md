@@ -20,8 +20,6 @@
 | `arsi list`                                             | 列出已保存的实验。                                                                                      |
 | `arsi show <experiment-id>`                             | 输出已保存的实验状态、结果和错误信息。                                                                  |
 | `arsi export <experiment-id> --dest <directory>`        | 将成功实验选中的候选产物写入新目录。                                                                    |
-| `arsi validate-ngo-workflow <workflow.yaml>`            | 校验 NGO 编译工作流，不启动实验。                                                                       |
-| `arsi next-ngo-stage <workflow.yaml> <decision.json>`   | 根据已完成阶段的结果和访问次数选择下一阶段。                                                            |
 | `arsi cancel <experiment-id>`                           | 向指定实验发送取消请求。                                                                                |
 | `arsi cleanup [experiment-id]`                          | [预览或清理实验资源](#清理实验资源)。                                                                   |
 | `arsi dashboard`                                        | 在本机提供网页版的实验观察界面。                                                                        |
@@ -102,11 +100,7 @@ arsi show terminal-skills-01
 arsi export terminal-skills-01 --dest ./selected-candidate
 ```
 
-命令输出 `rsi.candidate-export/v1` JSON 收据，包含实验、候选、产物和目标目录引用。未成功的实验以及属于其他实验的候选会被拒绝。可用 `arsi validate-ngo-workflow workflow.yaml` 单独校验 NGO 编译工作流；NGO 设置 `NGO_COMPILE_WORKFLOW` 和 `NGO_COMPILE_STAGE_REQUEST` 后，`arsi run` 会在启动实验前校验两者，并确认阶段请求与工作流定义一致。
-
-工作流的融合、算子和回填阶段都可声明 `policy` 与 `agent`。RSI 使用算子阶段的绑定选择 recipe policy 和 agent。融合与回填策略由 NGO 从 `NGO_COMPILE_STAGE_BINDINGS` 文件解析，各阶段的 `agent` 作为 NGO 本地模型名；这两个依赖模型的阶段仍在 NGO 内执行。
-
-选择 RSI 编排器后，NGO 在每个阶段结束时调用 `arsi next-ngo-stage <workflow.yaml> <decision.json>`。版本化的 `ngo.stage-decision/v1` 请求携带运行标识、已完成的阶段结果和各节点访问次数；RSI 回传运行标识并根据有序门禁选择下一阶段，NGO 在执行下一个模型绑定回调前复核两者。决策失败或与工作流不符时，工作流停止并恢复本阶段的缓存引用。
+命令输出 `rsi.candidate-export/v1` JSON 收据，包含实验、候选、产物和目标目录引用。未成功的实验以及属于其他实验的候选会被拒绝。
 
 - 重试时需保留存储，并提供有效的 Recipe 及其引用的资源。
 

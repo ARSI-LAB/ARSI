@@ -20,8 +20,6 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi list`                                             | List saved experiments.                                                                                                                                           |
 | `arsi show <experiment-id>`                             | Print saved experiment status, output, and error information.                                                                                                     |
 | `arsi export <experiment-id> --dest <directory>`        | Materialize the selected candidate from a successful experiment into a new directory.                                                                             |
-| `arsi validate-ngo-workflow <workflow.yaml>`            | Validate an NGO compile workflow without starting an experiment.                                                                                                  |
-| `arsi next-ngo-stage <workflow.yaml> <decision.json>`   | Select the next NGO stage from a completed result and visit counts.                                                                                               |
 | `arsi cancel <experiment-id>`                           | Send a cancellation request to the specified experiment.                                                                                                          |
 | `arsi cleanup [experiment-id]`                          | [Preview or release experiment resources](#clean-up-experiment-resources).                                                                                        |
 | `arsi dashboard`                                        | Serve a local web dashboard for inspecting experiments.                                                                                                           |
@@ -102,11 +100,7 @@ For a successful experiment whose output contains `bestCandidateRef`, export its
 arsi export terminal-skills-01 --dest ./selected-candidate
 ```
 
-The command prints a `rsi.candidate-export/v1` JSON receipt with the experiment, candidate, artifact, and destination references. It rejects unsuccessful experiments and candidates owned by another experiment. An NGO compile workflow can be checked with `arsi validate-ngo-workflow workflow.yaml`; when NGO supplies `NGO_COMPILE_WORKFLOW` and `NGO_COMPILE_STAGE_REQUEST`, `arsi run` also validates both and checks that the stage request matches its workflow definition before starting the experiment.
-
-Workflow `policy` and `agent` bindings are valid on graph, operator, and compose stages. RSI uses the operator bindings for its recipe and agent. NGO resolves graph and compose policies from its `NGO_COMPILE_STAGE_BINDINGS` file and uses each stage's `agent` as the local model name; those model-bound stages execute in NGO.
-
-With the RSI orchestrator selected, NGO invokes `arsi next-ngo-stage <workflow.yaml> <decision.json>` after each stage. The versioned `ngo.stage-decision/v1` request contains the run ID, completed result, and visit counts. RSI echoes the run ID and returns the next stage selected by the ordered gates; NGO checks both before executing the next model-bound callback. A failed or inconsistent decision stops the workflow and restores the current stage's cache references.
+The command prints a `rsi.candidate-export/v1` JSON receipt with the experiment, candidate, artifact, and destination references. It rejects unsuccessful experiments and candidates owned by another experiment.
 
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
 

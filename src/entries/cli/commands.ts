@@ -1,5 +1,4 @@
 import { statSync } from 'node:fs';
-import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { aborted } from 'node:util';
 import {
@@ -10,15 +9,6 @@ import {
   type CommanderError,
 } from 'commander';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
-import {
-  chooseNgoNextStage,
-  validateNgoWorkflow,
-} from '../../contracts/ngo-workflow.js';
-import {
-  validateNgoStageRequest,
-  validateNgoStageRequestForWorkflow,
-} from '../../contracts/ngo-stage.js';
-import { readYaml } from '../../runtime/loaders/yaml.js';
 import type { Runtime } from '../../runtime/context.js';
 import { formatDoctorSummary } from '../../runtime/doctor/report.js';
 import {
@@ -137,69 +127,6 @@ export async function runCommand(
       runJson(command, ({ manager }) =>
         manager.exportBestCandidate(id, options.dest),
       ),
-    );
-  // The NGO transition planner runs inside a bounded ngo subprocess with no
-  // experiment to manage; it only reads versioned files, so it must not pay
-  // for opening the full runtime (plugins, evaluators, renderers).
-  program
-    .command('validate-ngo-workflow <workflow.yaml>')
-    .description('Validate a versioned NGO compile workflow')
-    .action((file: string, _options: unknown, command: Command) =>
-      runAction(command, async () => {
-        validateNgoWorkflow(await readYaml(resolve(file)));
-        return {
-          exitCode: 0,
-          stdout:
-            JSON.stringify({ schemaVersion: 'ngo.workflow/v1', valid: true }) +
-            '\n',
-        };
-      }),
-    );
-  program
-    .command('next-ngo-stage <workflow.yaml> <decision.json>')
-    .description('Select the next NGO compile stage from a completed result')
-    .action(
-      (
-        file: string,
-        decisionFile: string,
-        _options: unknown,
-        command: Command,
-      ) =>
-        runAction(command, async () => {
-          const workflow = await readYaml(resolve(file));
-          const decision = JSON.parse(
-            await readFile(resolve(decisionFile), 'utf8'),
-          ) as {
-            schema_version?: string;
-            run_id?: string;
-            stage_id?: string;
-            result?: Record<string, unknown>;
-            visits?: Record<string, number>;
-          };
-          if (
-            decision.schema_version !== 'ngo.stage-decision/v1' ||
-            typeof decision.run_id !== 'string' ||
-            !decision.run_id.trim() ||
-            typeof decision.stage_id !== 'string' ||
-            !decision.result ||
-            !decision.visits
-          )
-            throw new Error('Invalid NGO stage decision request');
-          return {
-            exitCode: 0,
-            stdout:
-              JSON.stringify({
-                schema_version: 'ngo.stage-decision/v1',
-                run_id: decision.run_id,
-                next_stage: chooseNgoNextStage(
-                  workflow,
-                  decision.stage_id,
-                  decision.result,
-                  decision.visits,
-                ),
-              }) + '\n',
-          };
-        }),
     );
   program
     .command('cancel <experiment-id>')
@@ -336,23 +263,6 @@ export async function runCommand(
   ): Promise<void> {
     if (resume && !id) command.error('--resume requires --id');
     return runJson(command, async ({ manager }) => {
-      const ngoWorkflow = process.env.NGO_COMPILE_WORKFLOW;
-      const workflow = ngoWorkflow
-        ? await readYaml(resolve(ngoWorkflow))
-        : undefined;
-      if (workflow) validateNgoWorkflow(workflow);
-      const ngoStageRequest = process.env.NGO_COMPILE_STAGE_REQUEST;
-      if (ngoStageRequest) {
-        const request = JSON.parse(
-          await readFile(resolve(ngoStageRequest), 'utf8'),
-        ) as unknown;
-        validateNgoStageRequest(request);
-        if (workflow) validateNgoStageRequestForWorkflow(request, workflow);
-        if ((request as { kind: string }).kind !== 'stageOp')
-          throw new Error(
-            'NGO stage request must target stageOp for an RSI experiment',
-          );
-      }
       const { executeRun } = await import('./run/index.js');
       return executeRun(manager, resolve(file), {
         id,

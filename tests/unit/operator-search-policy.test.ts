@@ -191,18 +191,18 @@ test('operator search shares its benchmark task and limits default Reflection ed
   assert.equal(initial.sourceDirectory, null);
 });
 
-test('operator policy delivers NGO stage feedback in its goal to the agent', async (t) => {
+test('operator policy delivers its goal to the agent', async (t) => {
   const f = await setup(t, { noIssues: true });
   const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
   const config = object(object(recipe.policy).config);
-  config.goal =
-    'Optimize the kernel\n\nPrevious NGO workflow stage feedback (JSON):\n{"latency_ratio":1.2}';
+  config.goal = 'Optimize the kernel\n\nSearch notes:\n{"latency_ratio":1.2}';
   await writeFile(f.recipePath, stringify(recipe));
-  const result = await f.manager.run(f.recipePath, { id: 'ngo-feedback' });
+  const result = await f.manager.run(f.recipePath, { id: 'policy-goal' });
   assert.equal(result.status, 'succeeded');
   assert.equal(f.requests.length, 1);
   assert.match(f.requests[0]!.message, /"latency_ratio":1\.2/);
 });
+
 test('operator search inherits policy prompt paths while resolving recipe overrides from the recipe', async (t) => {
   const f = await setup(t);
   const recipe = await Recipe.load(f.recipePath, f.registry);

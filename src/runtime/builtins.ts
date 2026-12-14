@@ -8,6 +8,7 @@ import { claudeCodeDefinition } from '../plugins/agent-claudecode/index.js';
 import { openCodeDefinition } from '../plugins/agent-opencode/index.js';
 import { dshDefinition } from '../plugins/agent-dsh/index.js';
 import { codexDefinition } from '../plugins/agent-codex/index.js';
+import { traeDefinition } from '../plugins/agent-trae/index.js';
 import { proposerDefinition } from '../plugins/proposer-agent/index.js';
 import { operatorProposerDefinition } from '../plugins/proposer-operator/index.js';
 import { operatorSummarizerDefinition } from '../plugins/summarizer-operator/index.js';
@@ -42,6 +43,7 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
   const definitions: OperationDefinition[] = [
     piDefinition,
     codexDefinition,
+    traeDefinition,
     claudeCodeDefinition,
     dshDefinition,
     openCodeDefinition,

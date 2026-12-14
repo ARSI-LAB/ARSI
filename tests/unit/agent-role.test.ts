@@ -2,12 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { agentFixture } from '../fixtures/agent-execution.js';
 import { createAgentCodex } from '../../src/plugins/agent-codex/service.js';
+import { createAgentTrae } from '../../src/plugins/agent-trae/service.js';
 import { createAgentClaudeCode } from '../../src/plugins/agent-claudecode/service.js';
 import { createAgentDsh } from '../../src/plugins/agent-dsh/service.js';
 import { createAgentOpenCode } from '../../src/plugins/agent-opencode/service.js';
 
 for (const [name, create] of [
   ['Codex', createAgentCodex],
+  ['TRAE', createAgentTrae],
   ['Claude Code', createAgentClaudeCode],
   ['DSH', createAgentDsh],
   ['OpenCode', createAgentOpenCode],

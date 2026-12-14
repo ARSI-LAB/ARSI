@@ -34,7 +34,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 
 ## Agent 与环境变量
 
-分别配置优化流程使用的 Agent 和被测系统使用的 Evaluator，两者的模型设置互不替代。Agent 可选 Pi（在 Recipe 中配置模型服务）或 Codex、Claude Code、DSH（使用已安装的 CLI）。
+分别配置优化流程使用的 Agent 和被测系统使用的 Evaluator。Agent 可选 Pi（在 Recipe 中配置模型服务）或本机已安装的 Codex、Claude Code、DSH、OpenCode 或 TRAE CLI。
 
 Watchdog 默认使用 Policy 中唯一的 Agent。如果有多个或一个都没有，默认使用 `agent.pi`。要自行选择，请把 `watchdog.agentRef` 设为 Policy 中的 Agent 绑定名。
 
@@ -78,7 +78,7 @@ OperatorBench 使用 SDK 的 `kernel` benchmark 和 RSI 的 `task.directory`。�
 
 ### 选择并配置 Agent 后端
 
-只需配置下面后端中的一种。Pi 直接使用 Recipe 中的模型配置；Codex、Claude Code、DSH 和 OpenCode 调用本机已安装的 CLI。
+只需配置下面后端中的一种。Pi 直接使用 Recipe 中的模型配置。Codex、Claude Code、DSH、OpenCode 和 TRAE CLI 调用运行 ARSI 的机器上已安装的 CLI。
 
 以下 YAML 都是**已有 Recipe 的局部配置**：替换 `bindings.agent`，保留 Application、Policy 和其他绑定。自定义 Policy 如果使用其他 Agent 绑定名，请使用对应名称。Agent 配置不会替你配置 Evaluator 的模型。
 
@@ -141,6 +141,9 @@ settings:
 | Claude Code 2.1.248 或更高版本 | [官方文档](https://code.claude.com/docs/en/setup) | `claude auth login` 登录，`claude auth status` 检查；运行 `claude` 验证模型 | `agent.claudecode` |
 | DSH | [官方文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | 配置 headless profile 后，运行 `dsh --profile headless "Reply with OK."` 验证模型 | `agent.dsh` |
 | OpenCode V2 | [官方文档](https://opencode.ai/docs/cli/)；`npm install -g @opencode/cli` | 运行 `opencode` 配置并验证模型 | `agent.opencode` |
+| TRAE CLI 2.0 国内版 | [官方文档](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | 在独立 CLI 中直接登录，运行 `traecli login status` 检查 | `agent.trae` |
+
+国内版 TRAE CLI 0.221.0 的个人账号可运行一次 `traecli --enable personal_user_login login --personal` 直接登录。个人登录开关属于实验功能，可能随版本变化。ARSI 沿用 CLI 的运行环境，包括已设置的 `TRAECLI_HOME`。通过 `--from-app` 导入的凭据即使显示已登录，也可能限制外部工具。需要调用 ARSI 工具的任务请使用 CLI 独立登录。
 
 使用自定义模型服务时，按所选 CLI 的官方说明配置，不必使用账号登录。登录状态检查不等于模型调用成功；请确认 CLI 能正常回答问题。DSH 需要验证 **headless** profile，只配置 Web 界面不够。
 
@@ -153,9 +156,9 @@ bindings:
     config: {}
 ```
 
-`config: {}` 使用原生默认模型。四个后端都支持 `executable` 指定 CLI 路径、`timeoutMs` 设置单次 Agent 任务的毫秒期限，以及 `options` 传入额外的原生 CLI 参数。`options` 的每一项都是一个字符串参数，包含空格的参数值也写在同一项里。RSI 在每次 Agent 调用开始时展开 `${NAME}` 环境变量引用，并将 `$${NAME}` 转为字面文本 `${NAME}`。展开时遇到未定义的变量，调用会在 CLI 启动前报错。RSI 按原顺序将参数直接传给 CLI，shell 不参与展开。CLI 以 Agent 工作目录为基准解析参数中的相对路径。
+`config: {}` 使用原生默认模型。五个 CLI 后端都支持 `executable` 指定 CLI 路径、`timeoutMs` 设置单次 Agent 任务的毫秒期限，以及 `options` 传入额外的原生 CLI 参数。`options` 的每一项都是一个字符串参数，包含空格的参数值也写在同一项里。RSI 在每次 Agent 调用开始时展开 `${NAME}` 环境变量引用，并将 `$${NAME}` 转为字面文本 `${NAME}`。展开时遇到未定义的变量，调用会在 CLI 启动前报错。RSI 按原顺序将参数直接传给 CLI，shell 不参与展开。CLI 以 Agent 工作目录为基准解析参数中的相对路径。
 
-Codex 接收 `codex app-server --help` 列出的参数。RSI 将 Claude Code 参数用于打印模式，将 DSH 参数放在读取标准输入的任务标记 `-` 前，并将 OpenCode 参数传给独立实例的 `run` 命令。
+Codex 和 TRAE CLI 的原生参数分别见 `codex app-server --help` 和 `traecli app-server --help`。RSI 将 Claude Code 参数用于打印模式，将 DSH 参数放在读取标准输入的任务标记 `-` 前，并将 OpenCode 参数传给独立实例的 `run` 命令。
 
 | 后端 | 模型与推理配置写法 |
 | --- | --- |
@@ -163,6 +166,7 @@ Codex 接收 `codex app-server --help` 列出的参数。RSI 将 Claude Code 参
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
 | DSH | 在 headless profile 中设置模型。启用会话持久化后，`options: ["--session-id", "existing-session-id"]` 可续接同一数据目录中此前未要求文件交付的 RSI 会话。 |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`，其中 `#variant` 后缀可省略。 |
+| TRAE CLI | 选择 `plugin: agent.trae`，用 `config: {}` 沿用默认模型。也可以在 `config` 下设置 `options: ["-c", 'model="Seed-Code"']` 指定模型。 |
 
 交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
@@ -174,6 +178,9 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 | Claude Code | `-p` / `--print`、`--input-format`、`--output-format`、`--verbose`、`--no-session-persistence`、`--forward-subagent-text`、`--json-schema`、`-v`。 |
 | DSH | `--profile`、`--from-default-profile`、`--patch`、`--json`、`--dump-config`、`--dump-config-schema`、`--dump-default-config`。 |
 | OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。 |
+| TRAE CLI | `-v`、`-w` / `--worktree`、`--stdio`、`--listen`、`--ws-*`、`--session-source`、`--code-mode-host` 以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`sandbox_mode`、`sandbox_workspace_write`、`project_root_markers`、`agents` 及其子项。 |
+
+ARSI 使用 `traecli app-server --stdio`，关闭交互审批。需要捕获文件或执行 Watchdog 修复时请求 `workspace-write` 权限，其他任务请求 `read-only`。TRAE 直接编辑准备好的工作区文件。主 Agent 可通过 `dynamicTools` 调用任务声明的工具。ARSI 校验每次提交，需要补交时续接原会话。
 
 Claude Code 使用原生 Hooks 和 MCP 配置。RSI 通过需要认证的本机 MCP 服务提供任务声明的业务工具。
 
@@ -253,7 +260,7 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Pi                                    | `contextWindow`                                    | Pi 用于上下文管理的窗口大小，单位 Token，应与模型能力匹配。                                             | 262144 Token。                                                                    |
 | Pi                                    | `timeoutMs`                                        | 单次模型请求的时长上限，单位毫秒。                                                                      | 底层 HTTP 客户端使用 600000 毫秒（10 分钟）。                                     |
 | Pi                                    | `executionTimeoutMs`                               | 完整 Agent 调用的时长上限，单位毫秒，包含请求、工具、压缩、重试等待和子 Agent。                         | 无整次调用的独立时长上限。                                                        |
-| Codex / Claude Code / DSH | `timeoutMs`                                        | 完整 Agent 调用的时长上限，单位毫秒。                                                                   | RSI 不为该调用设置独立超时。                                                      |
+| Codex / Claude Code / DSH / OpenCode / TRAE CLI | `timeoutMs`                                        | 完整 Agent 调用的时长上限，单位毫秒。                                                                   | RSI 不为该调用设置独立超时。                                                      |
 | Watchdog | `watchdog.timeoutMs` | Agent 每次排查故障最多可用多少毫秒。 | 默认 30 分钟。如果 Agent 的任务时限更长，则沿用该时限。 |
 | Operator Proposer                     | `modelRequestTimeoutMs`                            | 一个完整模型阶段的共享时长上限，单位毫秒，包含工具续调与子 Agent。                                      | 120000 毫秒（2 分钟）。                                                           |
 | AgentBench Evaluator                  | `services.<service>.maxTokens`                     | 被测 Agent 所用模型服务的每轮输出 Token 上限。                                                          | 由 Solver 或模型服务的默认设置决定。                                              |

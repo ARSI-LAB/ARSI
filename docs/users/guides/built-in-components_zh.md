@@ -56,6 +56,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | Agent 后端  | [`agent.claudecode`](configuration_zh.md#原生-cli-后端) | 通过本机 Claude Code CLI 执行 Agent 任务。                            | 用原生 Skills 和子 Agent 执行编辑任务。 |
 | Agent 后端  | [`agent.dsh`](configuration_zh.md#原生-cli-后端)     | 通过官方 DSH headless CLI 执行优化 Agent 任务。                       | 复用 DSH 原生配置和工具。                    |
 | Agent 后端 | [`agent.opencode`](configuration_zh.md#原生-cli-后端) | 通过本机 OpenCode V2 CLI 执行 Agent 任务。 | 用原生模型配置和工具编辑候选文件。 |
+| Agent 后端 | [`agent.trae`](configuration_zh.md#原生-cli-后端) | 通过国内版 TRAE CLI 2.0 执行 Agent 任务。 | 使用 CLI 独立登录、原生文件编辑、子 Agent 和 ARSI 任务工具。 |
 
 `proposer.agent` 默认使用 `evidenceView: execution`。设置 `evidenceView: training` 后，可从 `context/runs/` 读取脱敏轨迹，从 `context/measurements.json` 读取反馈及轨迹路径，从 `context/metrics.json` 读取指标值和单位。`training-summary` 保留反馈和指标，并提供有界执行预览。Memory 和 Reflection 默认使用 `training`，Harness² 显式选择 `execution` 以保持对评判结果盲测。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
 

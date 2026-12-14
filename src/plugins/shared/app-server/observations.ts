@@ -2,14 +2,17 @@ import type {
   AgentObservation,
   JsonObject,
   JsonValue,
-} from '../../contracts/index.js';
-import { object } from '../../shared/json.js';
+} from '../../../contracts/index.js';
+import { object } from '../../../shared/json.js';
 
-export function codexObservations(
+export function appServerObservations(
+  backend: string,
   record: (event: AgentObservation) => void,
 ): (message: JsonObject, mainThread: string) => void {
   const children = new Set<string>();
   const activities = new Set<string>();
+  // TRAE can omit the phase. The next item or turn boundary resolves it per thread.
+  const pending = new Map<string, (phase: string) => void>();
   const relationships = new Map<
     string,
     { parentRunId: string; role?: string; name?: string }
@@ -92,7 +95,7 @@ export function codexObservations(
         native,
         event: {
           type: 'run.started',
-          backend: 'agent.codex',
+          backend,
           parentRunId: null,
           ...relationships.get(runId),
         },
@@ -124,6 +127,10 @@ export function codexObservations(
     }
     if (message.method === 'turn/completed') {
       const turn = object(params.turn);
+      pending.get(runId)?.(
+        turn.status === 'completed' ? 'final_answer' : 'commentary',
+      );
+      pending.delete(runId);
       record({
         runId,
         native: {
@@ -154,6 +161,8 @@ export function codexObservations(
     )
       return;
     if (typeof item?.id !== 'string') return;
+    pending.get(runId)?.('commentary');
+    pending.delete(runId);
     const completed = message.method === 'item/completed';
     if (item.type === 'subAgentActivity') {
       const { kind, agentThreadId, agentPath } = item;
@@ -189,15 +198,22 @@ export function codexObservations(
       item.type === 'agentMessage' &&
       completed &&
       typeof item.text === 'string'
-    )
-      emit({
-        type: 'message.completed',
-        messageId: item.id,
-        role: 'assistant',
-        text: item.text,
-        ...(typeof item.phase === 'string' ? { phase: item.phase } : {}),
-      });
-    else if (item.type === 'reasoning' && completed) {
+    ) {
+      const { id, text, phase } = item;
+      const complete = (resolvedPhase?: string): void =>
+        emit({
+          type: 'message.completed',
+          messageId: id,
+          role: 'assistant',
+          text,
+          ...(resolvedPhase === undefined ? {} : { phase: resolvedPhase }),
+        });
+      if (backend === 'agent.trae' && phase == null)
+        pending.set(runId, complete);
+      else if (backend === 'agent.trae' && phase === 'partial_answer')
+        complete('commentary');
+      else complete(typeof phase === 'string' ? phase : undefined);
+    } else if (item.type === 'reasoning' && completed) {
       const text = (value: JsonValue | undefined): string =>
         Array.isArray(value)
           ? value.filter((v): v is string => typeof v === 'string').join('\n')
@@ -226,7 +242,15 @@ export function codexObservations(
         Array.isArray(item.receiverThreadIds)
       )
         for (const child of item.receiverThreadIds)
-          if (typeof child === 'string') linkChild(child, thread, mainThread);
+          if (typeof child === 'string')
+            linkChild(
+              child,
+              thread,
+              mainThread,
+              typeof item.agentRole === 'string' && item.agentRole
+                ? { role: item.agentRole }
+                : {},
+            );
       if (!completed)
         emit({
           type: 'tool.started',

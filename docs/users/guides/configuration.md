@@ -34,7 +34,7 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 
 ## Agent and environment variables
 
-Configure the optimization Agent and the evaluated system's Evaluator separately; their model settings are independent. Choose Pi to configure model access in the Recipe, or Codex, Claude Code or DSH to use an installed CLI.
+Configure the optimization Agent and the evaluated system's Evaluator separately. Choose Pi to configure the Agent model in the Recipe, or use an installed CLI such as Codex, Claude Code, DSH, OpenCode or TRAE CLI.
 
 Watchdog uses the Policy’s sole Agent by default. With zero or multiple Agents, it uses `agent.pi`. To choose one yourself, set `watchdog.agentRef` to its binding name in the Policy.
 
@@ -78,7 +78,7 @@ OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. After
 
 ### Choose and configure an Agent backend
 
-Configure just one of the backends below. Pi uses the model settings in your Recipe; Codex, Claude Code, DSH and OpenCode call a CLI installed on the computer running RSI.
+Configure one backend below. Pi uses the model settings in your Recipe. Codex, Claude Code, DSH, OpenCode and TRAE CLI use the CLI installed on the computer running ARSI.
 
 The YAML examples are **fragments of an existing Recipe**: replace `bindings.agent`, keeping your Application, Policy and other bindings. If a custom Policy uses a different Agent binding name, use that name instead. Agent settings do not configure the Evaluator's model.
 
@@ -141,6 +141,9 @@ settings:
 | Claude Code 2.1.248 or newer | [Official guide](https://code.claude.com/docs/en/setup) | Sign in with `claude auth login`, check with `claude auth status`, then verify the model in `claude` | `agent.claudecode` |
 | DSH | [Official guide](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | Configure the headless profile, then verify with `dsh --profile headless "Reply with OK."` | `agent.dsh` |
 | OpenCode V2 | [Official guide](https://opencode.ai/docs/cli/); `npm install -g @opencode/cli` | Run `opencode` to configure and verify model access | `agent.opencode` |
+| TRAE CLI 2.0 (China) | [Official guide](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | Sign in directly to the standalone CLI and check `traecli login status` | `agent.trae` |
+
+For a personal account on TRAE CLI 0.221.0, run `traecli --enable personal_user_login login --personal` once. The personal login switch is experimental and may vary by version. ARSI inherits the CLI environment, including `TRAECLI_HOME` if set. App credentials imported with `--from-app` can show a successful login while blocking external tools. Use direct CLI login for tasks that call ARSI tools.
 
 For a custom model service, follow the CLI's official configuration instructions instead of account sign-in. Authentication status alone does not confirm model access: verify that the CLI can answer a message. DSH requires a working **headless** profile, not just Web UI configuration.
 
@@ -153,9 +156,9 @@ bindings:
     config: {}
 ```
 
-`config: {}` uses the native default model. All four backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. At the start of each Agent call, RSI expands `${NAME}` environment references and converts `$${NAME}` to literal `${NAME}`. An undefined variable during expansion stops the call before the CLI starts. RSI passes the arguments to the CLI in array order without a shell. The CLI interprets relative argument paths from the Agent workspace.
+`config: {}` uses the native default model. All five CLI backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. At the start of each Agent call, RSI expands `${NAME}` environment references and converts `$${NAME}` to literal `${NAME}`. An undefined variable during expansion stops the call before the CLI starts. RSI passes the arguments to the CLI in array order without a shell. The CLI interprets relative argument paths from the Agent workspace.
 
-Codex receives options supported by `codex app-server --help`. Claude Code receives them in print mode, DSH receives them before the stdin task marker `-`, and OpenCode receives them as options to `run` in standalone mode.
+For Codex and TRAE CLI, see `codex app-server --help` and `traecli app-server --help` for native options. Claude Code receives them in print mode, DSH receives them before the stdin task marker `-`, and OpenCode receives them as options to `run` in standalone mode.
 
 | Backend | How to configure model and reasoning |
 | --- | --- |
@@ -163,6 +166,7 @@ Codex receives options supported by `codex app-server --help`. Claude Code recei
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
 | DSH | Set the model in the headless profile. With session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes an earlier RSI session that used the same data directory without file capture. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
+| TRAE CLI | Set `plugin: agent.trae` and use `config: {}` for the default model, or set `options: ["-c", 'model="Seed-Code"']` under `config` to select a model. |
 
 File capture starts a fresh session in the prepared workspace. Omit native options that resume a session or switch workspaces, such as DSH’s `--session-id`, OpenCode’s `--session` and Claude Code’s `--worktree`.
 
@@ -174,6 +178,9 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 | Claude Code | `-p` / `--print`, `--input-format`, `--output-format`, `--verbose`, `--no-session-persistence`, `--forward-subagent-text`, `--json-schema`, `-v`. |
 | DSH | `--profile`, `--from-default-profile`, `--patch`, `--json`, `--dump-config`, `--dump-config-schema`, `--dump-default-config`. |
 | OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles. |
+| TRAE CLI | `-v`, `-w` / `--worktree`, `--stdio`, `--listen`, `--ws-*`, `--session-source`, `--code-mode-host` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema` and `help` subcommands. Reserved config keys include `approval_policy`, `sandbox_mode`, `sandbox_workspace_write`, `project_root_markers`, `agents` and their nested keys. |
+
+ARSI runs `traecli app-server --stdio` without interactive approvals. It requests `workspace-write` for file capture and Watchdog repairs, and `read-only` otherwise. TRAE edits files directly in the prepared workspace. The main agent can call the task’s declared tools through `dynamicTools`. ARSI validates each submission and resumes the thread when it requests a correction.
 
 Claude Code uses its native Hooks and MCP settings. RSI exposes the task’s declared business tools through an authenticated local MCP server.
 
@@ -258,7 +265,7 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | Pi                                    | `contextWindow`                                    | Context-window size in tokens used by Pi for context management; match it to the model's capabilities.                                                                | 262144 tokens.                                                                                                    |
 | Pi                                    | `timeoutMs`                                        | Duration limit per model request, in milliseconds.                                                                                                                    | The underlying HTTP client uses 600000 ms (10 minutes).                                                           |
 | Pi                                    | `executionTimeoutMs`                               | Duration limit for a complete Agent call in milliseconds, including requests, tools, compaction, retry waits, and subagents.                                          | No separate duration limit for the complete call.                                                                 |
-| Codex / Claude Code / DSH | `timeoutMs`                                        | Duration limit for the complete Agent call, in milliseconds.                                                                                                          | RSI sets no separate timeout for the call.                                                                        |
+| Codex / Claude Code / DSH / OpenCode / TRAE CLI | `timeoutMs`                                        | Duration limit for the complete Agent call, in milliseconds.                                                                                                          | RSI sets no separate timeout for the call.                                                                        |
 | Watchdog | `watchdog.timeoutMs` | How long the Agent can spend investigating one failure, in milliseconds. | 30 minutes, or the Agent’s task timeout if longer. |
 | Operator Proposer                     | `modelRequestTimeoutMs`                            | Shared duration limit for a complete model stage in milliseconds, including tool continuations and delegated Agents.                                                  | 120000 ms (2 minutes).                                                                                            |
 | AgentBench Evaluator                  | `services.<service>.maxTokens`                     | Per-turn output-token limit for the model service used by the evaluated Agent.                                                                                        | Determined by Solver or model-service defaults.                                                                   |

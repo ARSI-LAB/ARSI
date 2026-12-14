@@ -100,13 +100,17 @@ export async function prepareAgentProject(
         `.claude/agents/${role.name}.md`,
         `---\n${stringify({ name: role.name, description: role.description })}---\n${body}\n`,
       );
+      const roleConfig = `name = ${toml(role.name)}\ndescription = ${toml(role.description)}\ndeveloper_instructions = ${toml(body)}\n`;
+      await write(`.codex/agents/${role.name}.toml`, roleConfig);
+      // TRAE children inherit AGENTS.md and can repeat the parent's delegation.
       await write(
-        `.codex/agents/${role.name}.toml`,
-        `name = ${toml(role.name)}\ndescription = ${toml(role.description)}\ndeveloper_instructions = ${toml(body)}\n`,
+        `.trae/agents/${role.name}.toml`,
+        roleConfig +
+          '\n[features]\nmulti_agent = false\nmulti_agent_v2 = false\n',
       );
     }
     const catalog = roles.length
-      ? '\n\n## Delegation\n\nDelegate self-contained tasks with subagent in Pi, spawn_agent in Codex, Agent in Claude Code, or native DSH subagents reading roles/<name>.md. Subagents share this project and return findings. Only the main agent proposes final edits.\n\n' +
+      ? '\n\n## Delegation\n\nDelegate self-contained tasks with subagent in Pi, spawn_agent in Codex, Agent in Claude Code, or native DSH subagents reading roles/<name>.md. In TRAE CLI, the main agent delegates using the named role as the agent type. If you are a TRAE subagent, follow roles/<name>.md and your assigned task directly. Do not repeat the main task or delegate again. Subagents share this project and return findings. Only the main agent proposes final edits.\n\n' +
         roles
           .map(({ name, description }) => `- ${name}: ${description}`)
           .join('\n')

@@ -75,6 +75,23 @@ test('native Agent bindings accept argv and reject reserved options and removed 
       ],
     ],
     [
+      'trae',
+      ['-c', 'model="Seed-Code"', '--enable', 'personal_user_login'],
+      [
+        ['--listen=off'],
+        ['--stdio'],
+        ['daemon'],
+        ['--worktree'],
+        ['-wbranch'],
+        ['--code-mode-host=ws://localhost'],
+        ['--session-source', 'cli'],
+        ['-c', 'approval_policy="on-request"'],
+        ['-cproject_root_markers=[]'],
+        ['--config="sandbox_mode"="danger-full-access"'],
+        ['-c', "agents.'scout'.config_file='other.toml'"],
+      ],
+    ],
+    [
       'claudecode',
       ['--model', 'sonnet', '--effort', 'low', '-npreview'],
       [
@@ -141,7 +158,7 @@ test('native Agents reject unresolved and reserved arguments before launch', asy
   });
   t.after(() => fixture.close());
 
-  for (const backend of ['codex', 'claudecode', 'dsh', 'opencode']) {
+  for (const backend of ['codex', 'trae', 'claudecode', 'dsh', 'opencode']) {
     for (const [option, expected, target] of [
       ['${RSI_TEST_UNSET_ARG}', /options\[0\].*RSI_TEST_UNSET_ARG/],
       ['${RSI_TEST_RESERVED_ARG}', /options.*\/0.*must match pattern/],

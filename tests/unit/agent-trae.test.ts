@@ -86,14 +86,28 @@ test('TRAE edits a private project and records unphased replies separately for e
         });
     };
     await spawn('parent', 'child');
-    await spawn('parent', 'sibling');
+    await spawn('sibling', 'early');
     await spawn('unrelated', 'outside');
+    assert(!sent.some((m) => m.method === 'thread/agent/close'));
+    await spawn('parent', 'sibling');
     await spawn('child', 'nested');
+    await emit({
+      method: 'thread/started',
+      params: { thread: { id: 'nested', parentThreadId: 'child' } },
+    });
+    await emit({
+      method: 'thread/started',
+      params: { thread: { id: 'other', parentThreadId: 'sibling' } },
+    });
     assert.deepEqual(
       sent
         .filter((m) => m.method === 'thread/agent/close')
         .map((m) => m.params),
-      [{ threadId: 'parent', targetAgentThreadId: 'nested' }],
+      [
+        { threadId: 'parent', targetAgentThreadId: 'early' },
+        { threadId: 'parent', targetAgentThreadId: 'nested' },
+        { threadId: 'parent', targetAgentThreadId: 'other' },
+      ],
     );
     await reply('parent', 'reading', null);
     await emit({
@@ -104,6 +118,13 @@ test('TRAE edits a private project and records unphased replies separately for e
     await reply('parent', 'progress', 'partial_answer');
     await reply('parent', 'done', null);
     await reply('child', 'child reply', null);
+    await emit({
+      method: 'item/completed',
+      params: {
+        threadId: 'parent',
+        item: { id: 'edit', type: 'fileChange', status: 'completed' },
+      },
+    });
     await complete('child');
     await complete('parent');
   });
@@ -156,6 +177,55 @@ test('TRAE edits a private project and records unphased replies separately for e
     ['reading', 'progress'],
   );
 });
+
+for (const mode of ['exit', 'cancel'] as const) {
+  test(`TRAE records completed messages as commentary on ${mode} before turn completion`, async (t) => {
+    const controller = new AbortController();
+    const failure = new Error(`fixture ${mode}`);
+    const f = await agentFixture(async (_, consume) => {
+      for (const message of [
+        { id: 1, result: {} },
+        { id: 2, result: { thread: { id: 'parent' } } },
+        ...['parent', 'child'].map((threadId) => ({
+          method: 'item/completed',
+          params: {
+            threadId,
+            item: { id: 'm', type: 'agentMessage', text: threadId },
+          },
+        })),
+      ])
+        await consume(JSON.stringify(message), () => {});
+      if (mode === 'cancel') controller.abort(failure);
+      throw failure;
+    });
+    t.after(f.close);
+    const agent = await createAgentTrae(
+      { executable: process.execPath },
+      f.context,
+    );
+    await assert.rejects(
+      f.execute(
+        agent,
+        f.request,
+        f.context.extend({ signal: controller.signal }),
+      ),
+      (error) => error === failure,
+    );
+    const records = await readAgentRecords(f.context.directory, 0, 100, true);
+    assert.deepEqual(records.finalResponses, []);
+    assert.deepEqual(
+      records.items.flatMap(({ runId, event }) =>
+        event.type === 'message.completed'
+          ? [[runId, event.phase, event.text]]
+          : [],
+      ),
+      [
+        ['main', 'commentary', 'parent'],
+        ['child', 'commentary', 'child'],
+      ],
+    );
+  });
+}
 
 test('TRAE keeps incomplete replies out of final responses and redacts errors without replaying a submitted turn', async (t) => {
   mockAgentEnvironment(t, { RSI_TEST_TRAE_MODEL: 'private-model' });

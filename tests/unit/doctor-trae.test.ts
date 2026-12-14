@@ -43,6 +43,10 @@ test('TRAE doctor checks local credentials independently of region and login met
     [{ status: 'env_key_missing' }, 'failed'],
     [{ status: 'not_logged_in', required_provider: 'trae' }, 'failed'],
     [{ status: 'not_logged_in', required_provider: 'auth_json' }, 'unchecked'],
+    [undefined, 'unchecked'],
+    [{}, 'unchecked'],
+    [{ status: '' }, 'unchecked'],
+    [{ error: 'private-error' }, 'failed'],
     [{ status: 'unknown_status' }, 'unchecked'],
     [{ status: 'unknown_status', error: 'private-error' }, 'failed'],
     [
@@ -58,12 +62,14 @@ test('TRAE doctor checks local credentials independently of region and login met
     const report = {
       product: 'TRAE CLI (test region)',
       config: { load_error: null },
-      auth: { ...auth, account: 'private-account' },
+      auth,
+      account: 'private-account',
     };
     await writeFile(
       executable,
       `const args = process.argv.slice(2);
-if (args.join(' ') === 'app-server --help') console.log('--stdio --config');
+if (args.join(' ') === 'app-server --help' ||
+    args.join(' ') === 'app-server --stdio --strict-config -c model="demo" --help') console.log('--stdio --config');
 else if (args.slice(0,3).join(' ') === 'doctor --json --no-network' &&
          args.includes('model="demo"') && !args.includes('--strict-config')) console.log(JSON.stringify(${JSON.stringify(report)}));
 else process.exitCode = 1;`,
@@ -84,4 +90,7 @@ else process.exitCode = 1;`,
       /private-account|private-error|--personal|personal_user_login|--from-app/,
     );
   }
+  binding.config.options.push('--strict-confg');
+  const { checks } = await diagnose();
+  assert.equal(checks.find((c) => c.id === 'options')?.status, 'failed');
 });

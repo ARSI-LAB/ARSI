@@ -1,9 +1,9 @@
 import type {
   DoctorContext,
   DoctorRule,
-  JsonObject,
+  JsonValue,
 } from '../../contracts/index.js';
-import { object, string } from '../../shared/json.js';
+import { object } from '../../shared/json.js';
 import { projectMarker } from '../shared/agent-editing/project.js';
 import {
   isNativeAgentCompatible,
@@ -33,7 +33,7 @@ export function checkTraeAgent(
     },
     {
       id: 'options',
-      check(signal) {
+      async check(signal) {
         signal.throwIfAborted();
         const { args } = resolveNativeOptions(
           context.binding.config.options,
@@ -52,6 +52,14 @@ export function checkTraeAgent(
             options.push(flag);
           }
         }
+        // Let the installed CLI parse app-server-only flags without starting a session.
+        if (args.length)
+          await runNativeAgentCommand(
+            context,
+            'traecli',
+            ['app-server', '--stdio', ...args, '--help'],
+            signal,
+          );
         return true;
       },
       reason: 'Correct the TRAE CLI options and their environment references.',
@@ -76,7 +84,7 @@ export function checkTraeAgent(
         try {
           const report = object(JSON.parse(stdout));
           if (object(report.config).load_error !== null) return false;
-          authenticated = credentialStatus(object(report.auth));
+          authenticated = credentialStatus(report.auth);
           return true;
         } catch {
           return false;
@@ -105,9 +113,11 @@ export function checkTraeAgent(
   ];
 }
 
-function credentialStatus(auth: JsonObject): boolean | undefined {
+function credentialStatus(auth: JsonValue | undefined): boolean | undefined {
+  if (!auth || typeof auth !== 'object' || Array.isArray(auth))
+    return undefined;
   if (auth.error != null) return false;
-  switch (string(auth.status)) {
+  switch (auth.status) {
     case 'logged_in':
       return (
         auth.trae_token_expired !== true || auth.trae_token_refreshable === true

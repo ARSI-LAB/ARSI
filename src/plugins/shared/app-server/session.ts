@@ -95,11 +95,8 @@ async function runSessionAttempt(
   const { request, record, redact, backend } = options;
   const name = backendNames[backend];
   const trae = backend === 'agent.trae';
-  const observe = observeNative(
-    appServerObservations(backend, record),
-    record,
-    options.signal,
-  );
+  const observations = appServerObservations(backend, record);
+  const observe = observeNative(observations.observe, record, options.signal);
   let threadId = '';
   let response = '';
   let provisional = false;
@@ -179,41 +176,42 @@ async function runSessionAttempt(
   // Only the root can close them. Track this launch's own spawn notifications.
   const children = new Set<string>();
   const closing = new Set<string>();
-  const limitDelegation = (
-    item: JsonObject,
+  const unresolved = new Map<string, Set<string>>();
+  const trackChild = (
+    parent: JsonValue | undefined,
+    child: JsonValue | undefined,
     send: (message: JsonValue) => void,
   ): void => {
     if (
       !threadId ||
-      item.type !== 'collabAgentToolCall' ||
-      item.tool !== 'spawnAgent' ||
-      typeof item.senderThreadId !== 'string' ||
-      !Array.isArray(item.receiverThreadIds)
+      typeof parent !== 'string' ||
+      !parent ||
+      typeof child !== 'string' ||
+      !child ||
+      child === threadId ||
+      child === parent
     )
       return;
-    for (const child of item.receiverThreadIds) {
-      if (
-        typeof child !== 'string' ||
-        !child ||
-        child === threadId ||
-        child === item.senderThreadId
-      )
-        continue;
-      if (item.senderThreadId === threadId) children.add(child);
-      else if (
-        children.has(item.senderThreadId) &&
-        !children.has(child) &&
-        !closing.has(child)
-      ) {
-        closing.add(child);
-        send({
-          id: `close-${child}`,
-          method: 'thread/agent/close',
-          params: { threadId, targetAgentThreadId: child },
-        });
-      }
+    if (parent === threadId) {
+      children.add(child);
+      // A child's spawn can arrive before the root reports that child.
+      for (const nested of unresolved.get(child) ?? [])
+        trackChild(child, nested, send);
+      unresolved.delete(child);
+    } else if (!children.has(parent)) {
+      const targets = unresolved.get(parent) ?? new Set<string>();
+      targets.add(child);
+      unresolved.set(parent, targets);
+    } else if (!children.has(child) && !closing.has(child)) {
+      closing.add(child);
+      send({
+        id: `close-${child}`,
+        method: 'thread/agent/close',
+        params: { threadId, targetAgentThreadId: child },
+      });
     }
   };
+  const activeItems = new Map<string, Set<string>>();
   await runAppServerProcess(
     options.command,
     backend,
@@ -227,7 +225,38 @@ async function runSessionAttempt(
     }) + '\n',
     async (line, send) => {
       const message = object(JSON.parse(line));
-      observe(message, threadId);
+      let trailing = false;
+      if (
+        trae &&
+        (message.method === 'item/started' ||
+          message.method === 'item/completed')
+      ) {
+        const params = object(message.params);
+        const item = object(params.item);
+        if (
+          hasRoles &&
+          item.type === 'collabAgentToolCall' &&
+          item.tool === 'spawnAgent' &&
+          Array.isArray(item.receiverThreadIds)
+        )
+          for (const child of item.receiverThreadIds)
+            trackChild(item.senderThreadId, child, send);
+        // Finishing an earlier tool does not move a phase-less answer back to commentary.
+        if (typeof item.id === 'string' && item.type !== 'agentMessage') {
+          const thread =
+            typeof params.threadId === 'string' ? params.threadId : threadId;
+          const active = activeItems.get(thread);
+          if (message.method === 'item/started') {
+            if (active) active.add(item.id);
+            else activeItems.set(thread, new Set([item.id]));
+          } else trailing = active?.delete(item.id) ?? false;
+        }
+      } else if (trae && hasRoles && message.method === 'thread/started') {
+        const thread = object(message.params).thread;
+        if (thread && typeof thread === 'object' && !Array.isArray(thread))
+          trackChild(thread.parentThreadId, thread.id, send);
+      }
+      observe(message, threadId, trailing);
       if (
         request.sessionId &&
         !threadId &&
@@ -357,16 +386,14 @@ async function runSessionAttempt(
         });
       } else if (
         message.method === 'item/completed' ||
-        ((provisional || (trae && hasRoles)) &&
-          message.method === 'item/started')
+        (provisional && message.method === 'item/started')
       ) {
         const params = object(message.params);
         const item = object(params.item);
-        if (trae && hasRoles) limitDelegation(item, send);
         if (typeof params.threadId === 'string' && params.threadId !== threadId)
           return;
         // A later item makes an unphased TRAE message a progress update.
-        if (provisional) {
+        if (provisional && !trailing) {
           response = '';
           provisional = false;
         }
@@ -404,7 +431,7 @@ async function runSessionAttempt(
     options.launch,
     launchConfig,
     options.options,
-  );
+  ).finally(observations.flush);
   if (!result) throw new Error(`${name} returned no completed turn`);
   return result;
 }

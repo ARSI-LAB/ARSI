@@ -8,7 +8,10 @@ import { object } from '../../../shared/json.js';
 export function appServerObservations(
   backend: string,
   record: (event: AgentObservation) => void,
-): (message: JsonObject, mainThread: string) => void {
+): {
+  observe(message: JsonObject, mainThread: string, trailing: boolean): void;
+  flush(): void;
+} {
   const children = new Set<string>();
   const activities = new Set<string>();
   // TRAE can omit the phase. The next item or turn boundary resolves it per thread.
@@ -44,7 +47,11 @@ export function appServerObservations(
         event: { type: 'run.linked', ...relationship },
       });
   };
-  return (message, mainThread) => {
+  const observe = (
+    message: JsonObject,
+    mainThread: string,
+    trailing: boolean,
+  ): void => {
     if (
       !message.params ||
       typeof message.params !== 'object' ||
@@ -161,8 +168,10 @@ export function appServerObservations(
     )
       return;
     if (typeof item?.id !== 'string') return;
-    pending.get(runId)?.('commentary');
-    pending.delete(runId);
+    if (!trailing) {
+      pending.get(runId)?.('commentary');
+      pending.delete(runId);
+    }
     const completed = message.method === 'item/completed';
     if (item.type === 'subAgentActivity') {
       const { kind, agentThreadId, agentPath } = item;
@@ -281,5 +290,13 @@ export function appServerObservations(
         });
       }
     }
+  };
+  return {
+    observe,
+    flush() {
+      // A process can exit without a turn boundary, including on cancellation.
+      for (const complete of pending.values()) complete('commentary');
+      pending.clear();
+    },
   };
 }

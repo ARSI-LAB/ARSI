@@ -92,5 +92,12 @@ else process.exitCode = 1;`,
   }
   binding.config.options.push('--strict-confg');
   const { checks } = await diagnose();
-  assert.equal(checks.find((c) => c.id === 'options')?.status, 'failed');
+  const options = checks.find((c) => c.id === 'options');
+  assert.equal(options?.status, 'failed');
+  assert.match(options.reason ?? '', /agent\.config\.options/);
+  assert.match(options.reason ?? '', /traecli app-server --help/);
+  assert.doesNotMatch(
+    options.reason ?? '',
+    /installation|credentials|profile/i,
+  );
 });

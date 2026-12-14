@@ -15,6 +15,7 @@ import { configSchema, type AgentTraeConfig } from './schema.js';
 export function checkTraeAgent(
   context: DoctorContext<AgentTraeConfig>,
 ): DoctorRule[] {
+  const optionsField = `${context.binding.name}.config.options`;
   let options: string[] = [];
   let authenticated: boolean | undefined;
   return [
@@ -38,7 +39,7 @@ export function checkTraeAgent(
         const { args } = resolveNativeOptions(
           context.binding.config.options,
           configSchema.properties.options,
-          `${context.binding.name}.config.options`,
+          optionsField,
         );
         // Only forward config overrides shared by app-server and doctor.
         options = [];
@@ -53,16 +54,21 @@ export function checkTraeAgent(
           }
         }
         // Let the installed CLI parse app-server-only flags without starting a session.
-        if (args.length)
+        if (!args.length) return true;
+        try {
           await runNativeAgentCommand(
             context,
             'traecli',
             ['app-server', '--stdio', ...args, '--help'],
             signal,
           );
-        return true;
+          return true;
+        } catch {
+          signal.throwIfAborted();
+          return false;
+        }
       },
-      reason: 'Correct the TRAE CLI options and their environment references.',
+      reason: `Check ${optionsField} and its environment references. Run traecli app-server --help for supported options.`,
     },
     {
       id: 'configuration',

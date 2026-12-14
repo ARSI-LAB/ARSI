@@ -1,5 +1,9 @@
-import type { DoctorContext, DoctorRule } from '../../contracts/index.js';
-import { object } from '../../shared/json.js';
+import type {
+  DoctorContext,
+  DoctorRule,
+  JsonObject,
+} from '../../contracts/index.js';
+import { object, string } from '../../shared/json.js';
 import { projectMarker } from '../shared/agent-editing/project.js';
 import {
   isNativeAgentCompatible,
@@ -12,7 +16,7 @@ export function checkTraeAgent(
   context: DoctorContext<AgentTraeConfig>,
 ): DoctorRule[] {
   let options: string[] = [];
-  let authenticated = false;
+  let authenticated: boolean | undefined;
   return [
     {
       id: 'executable',
@@ -25,7 +29,7 @@ export function checkTraeAgent(
           signal,
         ),
       reason:
-        'Install TRAE CLI 2.0 with app-server support and check the executable path.',
+        'Check the TRAE CLI executable path and support for app-server --stdio and --config.',
     },
     {
       id: 'options',
@@ -71,16 +75,8 @@ export function checkTraeAgent(
         // Never include native diagnostics, environment or account details in reports.
         try {
           const report = object(JSON.parse(stdout));
-          if (
-            report.product !== 'TRAE CLI' ||
-            object(report.config).load_error !== null
-          )
-            return false;
-          const auth = object(report.auth);
-          authenticated =
-            auth.status === 'logged_in' &&
-            (auth.trae_token_expired !== true ||
-              auth.trae_token_refreshable === true);
+          if (object(report.config).load_error !== null) return false;
+          authenticated = credentialStatus(object(report.auth));
           return true;
         } catch {
           return false;
@@ -91,14 +87,40 @@ export function checkTraeAgent(
     },
     {
       id: 'authentication',
-      check: () => authenticated,
-      reason:
-        'Sign in directly to TRAE CLI and check traecli login status in the same environment.',
+      get check() {
+        const result = authenticated;
+        return result === undefined ? undefined : () => result;
+      },
+      get reason() {
+        return authenticated === undefined
+          ? 'Local TRAE CLI diagnostics cannot confirm credentials for this provider. Verify model access in the same environment.'
+          : 'Check the credentials for the configured provider in the environment that runs ARSI.';
+      },
     },
     {
       id: 'model-access',
       reason:
-        'Local diagnostics do not verify model access or task tools. For personal accounts use traecli --enable personal_user_login login --personal. App login may block external tools.',
+        'Local diagnostics do not verify model access or permission to call external tools.',
     },
   ];
+}
+
+function credentialStatus(auth: JsonObject): boolean | undefined {
+  if (auth.error != null) return false;
+  switch (string(auth.status)) {
+    case 'logged_in':
+      return (
+        auth.trae_token_expired !== true || auth.trae_token_refreshable === true
+      );
+    case 'env_key_configured':
+      return true;
+    case 'not_logged_in':
+    case 'logged_out':
+      // A provider using its own HTTP headers can work without an auth.json login.
+      return auth.required_provider === 'auth_json' ? undefined : false;
+    case 'env_key_missing':
+      return false;
+    default:
+      return undefined;
+  }
 }

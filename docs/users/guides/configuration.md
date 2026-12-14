@@ -141,9 +141,9 @@ settings:
 | Claude Code 2.1.248 or newer | [Official guide](https://code.claude.com/docs/en/setup) | Sign in with `claude auth login`, check with `claude auth status`, then verify the model in `claude` | `agent.claudecode` |
 | DSH | [Official guide](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | Configure the headless profile, then verify with `dsh --profile headless "Reply with OK."` | `agent.dsh` |
 | OpenCode V2 | [Official guide](https://opencode.ai/docs/cli/); `npm install -g @opencode/cli` | Run `opencode` to configure and verify model access | `agent.opencode` |
-| TRAE CLI 2.0 (China) | [Official guide](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | Sign in directly to the standalone CLI and check `traecli login status` | `agent.trae` |
+| TRAE CLI | [Official setup guide for 2.0](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | Configure model access in the CLI. For account sign-in, check `traecli login status`. | `agent.trae` |
 
-For a personal account on TRAE CLI 0.221.0, run `traecli --enable personal_user_login login --personal` once. The personal login switch is experimental and may vary by version. ARSI inherits the CLI environment, including `TRAECLI_HOME` if set. App credentials imported with `--from-app` can show a successful login while blocking external tools. Use direct CLI login for tasks that call ARSI tools.
+ARSI uses the existing TRAE CLI environment, including `TRAECLI_HOME` if set. Any edition with a compatible `app-server --stdio` protocol can use `agent.trae` regardless of region, account type or sign-in method. If the model replies but cannot call ARSI tools, check whether your credentials and model allow external tool calls.
 
 For a custom model service, follow the CLI's official configuration instructions instead of account sign-in. Authentication status alone does not confirm model access: verify that the CLI can answer a message. DSH requires a working **headless** profile, not just Web UI configuration.
 
@@ -166,7 +166,7 @@ For Codex and TRAE CLI, see `codex app-server --help` and `traecli app-server --
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
 | DSH | Set the model in the headless profile. With session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes an earlier RSI session that used the same data directory without file capture. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
-| TRAE CLI | Set `plugin: agent.trae` and use `config: {}` for the default model, or set `options: ["-c", 'model="Seed-Code"']` under `config` to select a model. |
+| TRAE CLI | Use `config: {}` for the CLI default model or set `options: ["-c", 'model="your-model"']` under `config` to select a model. |
 
 File capture starts a fresh session in the prepared workspace. Omit native options that resume a session or switch workspaces, such as DSH’s `--session-id`, OpenCode’s `--session` and Claude Code’s `--worktree`.
 
@@ -181,6 +181,19 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 | TRAE CLI | `-v`, `-w` / `--worktree`, `--stdio`, `--listen`, `--ws-*`, `--session-source`, `--code-mode-host` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema` and `help` subcommands. Reserved config keys include `approval_policy`, `sandbox_mode`, `sandbox_workspace_write`, `project_root_markers`, `agents` and their nested keys. |
 
 ARSI runs `traecli app-server --stdio` without interactive approvals. It requests `workspace-write` for file capture and Watchdog repairs, and `read-only` otherwise. TRAE edits files directly in the prepared workspace. The main agent can call the task’s declared tools through `dynamicTools`. ARSI validates each submission and resumes the thread when it requests a correction.
+
+If TRAE CLI already uses a custom API, select `plugin: agent.trae` and `config: {}` to reuse it without a TRAE account login. For a service that supports the Responses API, the following example goes in the CLI configuration (by default `~/.trae/traecli.toml`). Replace the model and URL, then set `DEMO_MODEL_API_KEY` in the environment that starts ARSI. Keep the key value out of the Recipe and CLI arguments.
+
+```toml
+model = "your-model"
+model_provider = "demo"
+
+[model_providers.demo]
+name = "Demo"
+base_url = "https://api.example.com/v1"
+env_key = "DEMO_MODEL_API_KEY"
+wire_api = "responses"
+```
 
 Claude Code uses its native Hooks and MCP settings. RSI exposes the task’s declared business tools through an authenticated local MCP server.
 

@@ -13,7 +13,7 @@ export const traeDefinition: OperationDefinition<
   AgentTraeConfig
 > = {
   id: 'agent.trae',
-  description: 'Execute agent tasks through TRAE CLI 2.0.',
+  description: 'Execute agent tasks through the TRAE CLI app-server.',
   contract: agentContract,
   configSchema,
   create: createAgentTrae,

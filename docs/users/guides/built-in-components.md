@@ -56,7 +56,7 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 | Agent backend | [`agent.claudecode`](configuration.md#native-cli-backends) | Run Agent tasks through the local Claude Code CLI.                                                                       | Use native Skills and subagents for editing tasks.                   |
 | Agent backend | [`agent.dsh`](configuration.md#native-cli-backends)     | Run optimization Agent tasks through the official DSH headless CLI.                                                      | Reuse native DSH configuration and tools.                                               |
 | Agent backend | [`agent.opencode`](configuration.md#native-cli-backends) | Run Agent tasks through the local OpenCode V2 CLI. | Use native model settings and tools to edit candidate files. |
-| Agent backend | [`agent.trae`](configuration.md#native-cli-backends) | Run Agent tasks through TRAE CLI 2.0 (China). | Use direct CLI login, native file editing, subagents and ARSI task tools. |
+| Agent backend | [`agent.trae`](configuration.md#native-cli-backends) | Run Agent tasks through the local TRAE CLI. | Reuse your CLI configuration for file editing, subagents and ARSI task tools. |
 
 `proposer.agent` defaults to `evidenceView: execution`. With `evidenceView: training`, it provides redacted traces in `context/runs/`, feedback and trace paths in `context/measurements.json`, and metric values and units in `context/metrics.json`. `training-summary` keeps the feedback and metrics with bounded execution previews. Memory and Reflection default to `training`; Harness² explicitly selects `execution` for verifier-blind evolution. See [Evidence](../concepts/architecture.md#evidence).
 

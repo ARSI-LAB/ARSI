@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { createRuntime } from '../../src/runtime/context.js';
 import { diagnoseBinding } from '../../src/runtime/doctor/index.js';
 
-test('TRAE doctor checks local configuration and login without claiming model or tool access', async (t) => {
+test('TRAE doctor checks local credentials independently of region and login method', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'trae-doctor-'));
   const runtime = await createRuntime({
     homeDirectory: false,
@@ -37,7 +37,14 @@ test('TRAE doctor checks local configuration and login without claiming model or
       signal: AbortSignal.timeout(15000),
     });
   for (const [auth, expected] of [
-    [{ status: 'logged_in' }, 'passed'],
+    [{ status: 'logged_in', mode: 'enterprise' }, 'passed'],
+    [{ status: 'logged_in', mode: 'from_app' }, 'passed'],
+    [{ status: 'env_key_configured' }, 'passed'],
+    [{ status: 'env_key_missing' }, 'failed'],
+    [{ status: 'not_logged_in', required_provider: 'trae' }, 'failed'],
+    [{ status: 'not_logged_in', required_provider: 'auth_json' }, 'unchecked'],
+    [{ status: 'unknown_status' }, 'unchecked'],
+    [{ status: 'unknown_status', error: 'private-error' }, 'failed'],
     [
       {
         status: 'logged_in',
@@ -49,7 +56,7 @@ test('TRAE doctor checks local configuration and login without claiming model or
     [{ status: 'logged_out' }, 'failed'],
   ] as const) {
     const report = {
-      product: 'TRAE CLI',
+      product: 'TRAE CLI (test region)',
       config: { load_error: null },
       auth: { ...auth, account: 'private-account' },
     };
@@ -72,6 +79,9 @@ else process.exitCode = 1;`,
         ['model-access', 'unchecked'],
       ],
     );
-    assert.doesNotMatch(JSON.stringify(result), /private-account/);
+    assert.doesNotMatch(
+      JSON.stringify(result),
+      /private-account|private-error|--personal|personal_user_login|--from-app/,
+    );
   }
 });

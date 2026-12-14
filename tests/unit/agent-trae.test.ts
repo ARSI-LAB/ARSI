@@ -14,11 +14,21 @@ import {
 } from '../fixtures/agent-execution.js';
 
 test('TRAE edits a private project and records unphased replies separately for each thread', async (t) => {
-  const options = ['-c', 'model="Seed-Code"'];
+  mockAgentEnvironment(t, {
+    TRAECLI_HOME: 'custom-cli-home',
+    TRAECLI_HOST: 'https://trae.example.org',
+    DEMO_MODEL_API_KEY: 'fixture-only',
+  });
+  const options = ['-c', 'model_provider="demo"', '-c', 'model="demo-model"'];
   const f = await agentFixture(async (spec, consume, scope) => {
     const project = scope.agentProject;
     assert(project);
-    assert.deepEqual(spec.args.slice(-4), [
+    assert.equal(spec.env?.TRAECLI_HOME, 'custom-cli-home');
+    assert.equal(spec.env?.TRAECLI_HOST, 'https://trae.example.org');
+    assert.equal(spec.env?.DEMO_MODEL_API_KEY, 'fixture-only');
+    assert(!spec.args.join(' ').includes('fixture-only'));
+    assert(!spec.args.includes('personal_user_login'));
+    assert.deepEqual(spec.args.slice(-options.length - 2), [
       'app-server',
       '--stdio',
       ...options,
@@ -55,7 +65,7 @@ test('TRAE edits a private project and records unphased replies separately for e
     assert.equal(start.cwd, project);
     await emit({
       id: 2,
-      result: { thread: { id: 'parent' }, model: 'Seed-Code' },
+      result: { thread: { id: 'parent' }, model: 'demo-model' },
     });
     assert.equal(sent.at(-1)?.method, 'turn/start');
     const spawn = async (senderThreadId: string, child: string) => {

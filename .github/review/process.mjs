@@ -3,6 +3,17 @@ import { existsSync } from 'node:fs';
 import { delimiter, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 
+// On macOS a group containing only an unreaped child can reject SIGKILL
+// with EPERM. After close, signal 0 checks for survivors without killing them.
+function groupIsGone(pid) {
+  try {
+    process.kill(-pid, 0);
+    return false;
+  } catch (error) {
+    return error.code === 'ESRCH';
+  }
+}
+
 export async function command(
   file,
   args,
@@ -30,6 +41,7 @@ export async function command(
     const out = [];
     let errors = '';
     let failure;
+    let groupPermissionError;
     let terminating;
     // Codex npm launchers and Git transports own subprocesses. Wait for the
     // whole tree before removing the snapshot or starting another round.
@@ -56,7 +68,8 @@ export async function command(
         try {
           process.kill(-child.pid, 'SIGKILL');
         } catch (error) {
-          if (error.code !== 'ESRCH') failure = error;
+          if (error.code === 'EPERM') groupPermissionError = error;
+          else if (error.code !== 'ESRCH') failure = error;
         }
       }
     };
@@ -83,6 +96,8 @@ export async function command(
       await reading;
       await terminating;
       if (combined.aborted) reject(combined.reason);
+      else if (groupPermissionError && !groupIsGone(child.pid))
+        reject(groupPermissionError);
       else if (failure) reject(failure);
       else if (status !== 0)
         reject(new Error(file + ' exited ' + status + ': ' + errors.trim()));

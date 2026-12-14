@@ -47,7 +47,7 @@ These skills are provided with the Baseline Agent Bundle and read by its Agent p
 
 ### Configure specialist agents
 
-Set `subagents` in the same `proposer.agent` binding. RSI locks role prompts and skills with the Recipe. Parent and child sessions share the project directory. Pi delegates through the RSI `subagent` tool. Codex and TRAE CLI use native delegation with role files generated in `.codex/agents/` and `.trae/agents/` respectively. ARSI configures one level of delegation for TRAE roles. If TRAE reports a further delegation by a child created in this call, ARSI asks the main thread to close that nested agent. The Pi workspace `bash` tool uses `sandbox-exec` on macOS and requires `bubblewrap` on Linux.
+Set `subagents` in the same `proposer.agent` binding. RSI locks role prompts and skills with the Recipe. Parent and child sessions share the project directory. Pi delegates through the RSI `subagent` tool. Codex and TRAE CLI use native delegation with role files generated in `.codex/agents/` and `.trae/agents/` respectively. ARSI configures one level of delegation for TRAE roles. The Pi workspace `bash` tool uses `sandbox-exec` on macOS and requires `bubblewrap` on Linux.
 
 ```yaml
 subagents:

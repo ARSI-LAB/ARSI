@@ -141,7 +141,7 @@ settings:
 | Claude Code 2.1.248 或更高版本 | [官方文档](https://code.claude.com/docs/en/setup) | `claude auth login` 登录，`claude auth status` 检查；运行 `claude` 验证模型 | `agent.claudecode` |
 | DSH | [官方文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | 配置 headless profile 后，运行 `dsh --profile headless "Reply with OK."` 验证模型 | `agent.dsh` |
 | OpenCode V2 | [官方文档](https://opencode.ai/docs/cli/)；`npm install -g @opencode/cli` | 运行 `opencode` 配置并验证模型 | `agent.opencode` |
-| TRAE CLI | [2.0 官方安装指南](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | 在 CLI 中配置模型访问。使用账号登录时，可运行 `traecli login status` 检查。 | `agent.trae` |
+| TRAE CLI | [官方文档](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | 沿用 CLI 的 API 配置，或用 `traecli login status` 检查账号登录状态 | `agent.trae` |
 
 使用自定义模型服务时，按所选 CLI 的官方说明配置，不必使用账号登录。登录状态检查不等于模型调用成功；请确认 CLI 能正常回答问题。DSH 需要验证 **headless** profile，只配置 Web 界面不够。
 
@@ -164,7 +164,7 @@ Codex 和 TRAE CLI 的原生参数分别见 `codex app-server --help` 和 `traec
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
 | DSH | 在 headless profile 中设置模型。启用会话持久化后，`options: ["--session-id", "existing-session-id"]` 可续接同一数据目录中此前未要求文件交付的 RSI 会话。 |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`，其中 `#variant` 后缀可省略。 |
-| TRAE CLI | 用 `config: {}` 沿用 CLI 默认模型，也可以在 `config` 下设置 `options: ["-c", 'model="your-model"']` 指定模型。 |
+| TRAE CLI | `options: ["-c", 'model="your-model"']` |
 
 交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
@@ -178,20 +178,7 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 | OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。 |
 | TRAE CLI | `-v`、`-w` / `--worktree`、`--stdio`、`--listen`、`--ws-*`、`--session-source`、`--code-mode-host` 以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`sandbox_mode`、`sandbox_workspace_write`、`project_root_markers`、`agents` 及其子项。 |
 
-ARSI 使用 `traecli app-server --stdio`，关闭交互审批。需要捕获文件或执行 Watchdog 修复时请求 `workspace-write` 权限，其他任务请求 `read-only`。TRAE 直接编辑准备好的工作区文件。主 Agent 可通过 `dynamicTools` 调用任务声明的工具。ARSI 校验每次提交，需要补交时续接原会话。
-
-如果 TRAE CLI 已配置自定义 API，在 Recipe 中选择 `plugin: agent.trae` 和 `config: {}` 即可沿用，无需额外登录 TRAE 账号。以下示例适用于支持 Responses API 的服务。将配置写入 CLI 配置文件（默认为 `~/.trae/traecli.toml`），替换模型名和服务地址，再在启动 ARSI 的环境中设置 `DEMO_MODEL_API_KEY`。请勿将密钥值写入 Recipe 或命令行参数。
-
-```toml
-model = "your-model"
-model_provider = "demo"
-
-[model_providers.demo]
-name = "Demo"
-base_url = "https://api.example.com/v1"
-env_key = "DEMO_MODEL_API_KEY"
-wire_api = "responses"
-```
+ARSI 以非交互方式运行 `traecli app-server --stdio`。文件交付和 Watchdog 修复请求 `workspace-write`，其他任务请求 `read-only`。
 
 Claude Code 使用原生 Hooks 和 MCP 配置。RSI 通过需要认证的本机 MCP 服务提供任务声明的业务工具。
 

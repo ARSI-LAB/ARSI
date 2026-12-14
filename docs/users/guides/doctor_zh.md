@@ -116,7 +116,7 @@ arsi doctor my-experiment/recipe.yaml --json
 | `agent.claudecode`        | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                       |
 | `agent.dsh`               | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                             |
 | `agent.opencode`          | 检查 V2 CLI 版本、必要参数，以及原生配置能否与 RSI 只读 Agent 组合。使用独立实例，可能刷新原生缓存。                                                          |
-| `agent.trae` | 检查 `app-server` 支持和 `options`，带上原生配置覆盖参数运行 `traecli doctor --json --no-network`。已登录或已配置环境变量密钥时，本地凭据检查通过。缺少必需密钥或 CLI 明确报告认证错误时，检查失败。自定义 HTTP 请求头等无法确认的凭据，以及模型和外部工具访问权限，均标为 `unchecked`。 |
+| `agent.trae` | 检查 `app-server` 和 `options`，运行 `traecli doctor --json --no-network` 检查本地配置和凭据。无法确认的凭据、模型访问和外部工具权限标为 `unchecked`。 |
 
 对于 `application.inference`，加载 Recipe 时会检查 `healthcheck.path` 和 `endpoint.basePath` 是否以单个 `/` 开头。远程模式要求路径省略查询字符串和片段。`doctor` 和 `run` 都在启动服务前检查这些规则。
 

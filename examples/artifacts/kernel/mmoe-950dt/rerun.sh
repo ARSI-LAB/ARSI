@@ -22,11 +22,24 @@ case $kernel in
   *) die "Unknown kernel: $kernel" ;;
 esac
 
-kit=$(dirname -- "$(realpath -e -- "${BASH_SOURCE[0]}")")
-previous=$(realpath -e -- "$2")
+resolve_path() {
+  python3 - "$@" <<'PY'
+from pathlib import Path
+import sys
+
+mode, path = sys.argv[1:]
+if not path:
+    sys.exit('Expected a nonempty path')
+print(Path(path).resolve(strict=mode == 'existing'))
+PY
+}
+
+launcher=$(resolve_path existing "${BASH_SOURCE[0]}")
+kit=$(dirname -- "$launcher")
+previous=$(resolve_path existing "$2")
 [[ ! -L $3 ]] || die "Use the physical destination path: $3"
-workspace=$(realpath -m -- "$3")
-runtime=$(realpath -e -- "${4:-"$kit/runtime.example.sh"}")
+workspace=$(resolve_path allow-missing "$3")
+runtime=$(resolve_path existing "${4:-"$kit/runtime.example.sh"}")
 recipe="$kit/$kernel.recipe.yaml"
 state="$workspace/.rsi"
 [[ -d $previous && -d $(dirname -- "$workspace") ]] || die 'Both the previous workspace and destination parent must exist'
@@ -37,7 +50,8 @@ if [[ $mode != --run-prepared ]]; then
   for entry in baseline/input.py task/problem.py task/replay.py task/task.json target.yaml; do
     [[ -f $previous/$entry ]] || die "Missing workspace file: $previous/$entry"
   done
-  recorded=$(realpath -e -- "$previous/recorded-inputs")
+  recorded=$(resolve_path existing "$previous/recorded-inputs")
+  frozen=$(resolve_path existing "$previous/.rsi/frozen")
   [[ ! -e $previous/task/records && ! -L $previous/task/records ]] || die 'Use a prepared workspace with frozen recordings outside task/'
 
   # Both the baseline and replay use the original absolute recording paths.
@@ -67,7 +81,7 @@ PY
   cp -- "$kit"/{arsi-commit.txt,cannbot-skills-commit.txt} "$state/"
   cp -- "$recipe" "$workspace/recipe.yaml"
   ln -s -- "$recorded" "$workspace/recorded-inputs"
-  ln -s -- "$(realpath -e -- "$previous/.rsi/frozen")" "$state/frozen"
+  ln -s -- "$frozen" "$state/frozen"
   printf '%s\n' "mmoe-$kernel-$(date -u +%Y%m%d%H%M%S)-$$" > "$state/rerun-id"
   printf '%s\n' "$previous" > "$state/rerun-source"
   if [[ $mode == --prepare-only ]]; then
@@ -85,20 +99,30 @@ diff -qr -- "$kit/cannbot-catalog" "$workspace/cannbot-catalog"
 
 checkout="$kit/cli"
 if [[ -n ${ARSI_CHECKOUT:-} ]]; then
-  checkout=$(realpath -e -- "$ARSI_CHECKOUT")
+  checkout=$(resolve_path existing "$ARSI_CHECKOUT")
   [[ $(git -C "$checkout" rev-parse HEAD) == "$(cat -- "$kit/arsi-commit.txt")" ]] || die 'The RSI checkout and kit revisions differ'
 fi
 cli="$checkout/dist/src/entries/cli/main.js"
 [[ -r $cli ]] || die 'Supply the pinned build in kit/cli or set ARSI_CHECKOUT to the built checkout'
 
 runtime_base=$(dirname -- "$(dirname -- "$runtime")")
-device_lock=$(realpath -m -- "${MMOE_DEVICE_LOCK:-"$runtime_base/.rsi/serial.lock"}")
+device_lock=$(resolve_path allow-missing "${MMOE_DEVICE_LOCK:-"$runtime_base/.rsi/serial.lock"}")
 mkdir -p -- "$(dirname -- "$device_lock")"
 cd -- "$workspace"
 exec 8>>"$device_lock"
-flock -n 8 || die 'Another run is using this experiment device'
-exec 9>"$state/rerun.lock"
-flock -n 9 || die "A run is already active in $workspace"
+exec 9>>"$state/rerun.lock"
+# The shell keeps both descriptors open through the final exec.
+python3 - "$workspace" <<'PY'
+import fcntl
+import sys
+
+for fd, reason in [(8, 'Another run is using this experiment device'),
+                   (9, f'A run is already active in {sys.argv[1]}')]:
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit(reason)
+PY
 [[ ! -e $state/rerun-started ]] || die 'This workspace already started a run. Inspect its experiment before starting another.'
 
 # Check the available knowledge coverage before making device-specific queries.

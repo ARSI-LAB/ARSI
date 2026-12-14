@@ -51,11 +51,15 @@ test('operator task loader accepts mixed floating dtypes and scalar shapes', asy
     inputUnmodified: true,
   });
   for (const invalid of [
-    { dtype: 'int32' },
+    { dtype: 'int16' },
     { shape: [0] },
     { contiguous: 'false' },
   ])
     await assert.rejects(load([{ ...fp16, ...invalid }]), /operator task/);
+  await assert.rejects(
+    load([fp16], { ...output, dtype: 'int64' }),
+    /operator task/,
+  );
   await assert.rejects(
     load([fp16], { ...output, dtype: 'float64' }),
     /operator task/,
@@ -72,7 +76,12 @@ test('operator task identity and SDK manifest honor omitted and explicit input l
     (await load([fp16])).taskDigest,
     (await load([{ ...fp16, contiguous: false }])).taskDigest,
   );
-  const task = await load([fp16, { ...fp16, contiguous: false }]);
+  const ids = { shape: [2], dtype: 'int64', contiguous: false };
+  const task = await load([fp16, ids]);
+  assert.notEqual(
+    task.taskDigest,
+    (await load([fp16, { ...ids, dtype: 'int32' }])).taskDigest,
+  );
   const sourcePath = 'kernels/source.py';
   const source = Buffer.from(
     '# λ\r\ndef kernel_function(*args): return args[0]\r\n',
@@ -112,7 +121,7 @@ test('operator task identity and SDK manifest honor omitted and explicit input l
   );
   assert.deepEqual(manifest.tasks[0].contract.inputs, [
     { ...fp16, contiguous: true },
-    { ...fp16, contiguous: false },
+    ids,
   ]);
   const kernels = join(directory, 'kernels');
   const relocated = join(directory, 'relocated-kernels');
@@ -123,4 +132,52 @@ test('operator task identity and SDK manifest honor omitted and explicit input l
     process.platform === 'win32' ? 'junction' : 'dir',
   );
   await assert.rejects(prepare(), /symbolic link/);
+});
+
+test('full-call replay bytes belong to the task digest and are staged outside candidate sources', async (t) => {
+  const { load, directory } = await taskFiles(t);
+  const original = await load([fp16]);
+  await writeFile(
+    join(directory, 'task.json'),
+    JSON.stringify({ ...original.definition, replay: 'replay.py' }),
+  );
+  await writeFile(join(directory, 'replay.py'), '# immutable adapter');
+  const task = await loadOperatorTask(directory);
+  const source = 'def kernel_function(): pass';
+  const sourcePath = 'kernel.py';
+  await writeFile(join(directory, sourcePath), source);
+  await prepareOperatorCase({
+    task,
+    selected,
+    operation: 'full-call',
+    editablePaths: [sourcePath],
+    execution: parseKernelExecution({
+      kind: 'kernel-source',
+      format: 'ascendc',
+      entryPoint: 'kernel_function',
+      artifactRef: 'source',
+      sourcePath,
+      directory,
+      sourceFiles: [
+        {
+          path: sourcePath,
+          sha256: createHash('sha256').update(source).digest('hex'),
+        },
+      ],
+    }),
+    manifest: join(directory, 'sdk-input', 'manifest.json'),
+  });
+  const staged = JSON.parse(
+    await readFile(join(directory, 'sdk-input/manifest.json'), 'utf8'),
+  );
+  assert.equal(staged.tasks[0].replay, 'replay.py');
+  assert.equal(
+    await readFile(join(directory, 'sdk-input/replay.py'), 'utf8'),
+    '# immutable adapter',
+  );
+  await writeFile(join(directory, 'replay.py'), '# different');
+  assert.notEqual(
+    task.taskDigest,
+    (await loadOperatorTask(directory)).taskDigest,
+  );
 });

@@ -3,6 +3,7 @@ id: operator-transpose-copy-metrics-search
 application:
   plugin: application.kernel
   config:
+    format: triton-ascend
     entryFile: input.py
     target:
       schema: ./target.yaml
@@ -34,7 +35,7 @@ bindings:
   proposer:
     plugin: proposer.operator
     config:
-      promptsDirectory: ./prompts
+      promptsDirectory: ./prompts-triton
       hardwareContextFile: ./hardware-context.md
       modelRequestTimeoutMs: 0
       agentRef: agent
@@ -54,7 +55,7 @@ bindings:
     config:
       agentRef: agent
       modelRequestTimeoutMs: 0
-      promptFile: ./prompts/summarize.md
+      promptFile: ./prompts-triton/summarize.md
   evaluator:
     plugin: evaluator.operatorbench
     config:

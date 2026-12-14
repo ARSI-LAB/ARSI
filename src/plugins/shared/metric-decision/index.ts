@@ -35,7 +35,7 @@ type MetricDecision = {
   minRelativeImprovement: number;
   constraints: ConstraintCheck[];
   accepted: boolean;
-  tieBreak: 'retain-incumbent';
+  tieBreak: 'retain-incumbent' | 'prefer-candidate';
   reason: string;
 };
 const ref = { type: 'string', minLength: 1 };
@@ -82,7 +82,7 @@ export const metricDecisionSchema: JsonSchema = recordSchema({
   minRelativeImprovement: { type: 'number', minimum: 0, exclusiveMaximum: 1 },
   constraints: checks,
   accepted: { type: 'boolean' },
-  tieBreak: { const: 'retain-incumbent' },
+  tieBreak: { enum: ['retain-incumbent', 'prefer-candidate'] },
   reason: { type: 'string' },
 });
 

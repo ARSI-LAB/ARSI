@@ -10,11 +10,11 @@ import { prepareEvaluationConfig } from './service.js';
 async function prepareOperatorbenchConfig(
   context: DoctorContext,
 ): Promise<SdkEvaluatorConfig> {
-  const directory = string(
-    object(context.binding.config.task, 'task').directory,
-    'task.directory',
+  const config = object(context.binding.config.task, 'task');
+  const task = await loadOperatorTask(
+    string(config.directory, 'task.directory'),
+    config.requireReplay === true,
   );
-  const task = await loadOperatorTask(directory);
   return prepareEvaluationConfig(context.binding.config, {
     selected: task.cases[0]!,
     operation: 'evaluate',

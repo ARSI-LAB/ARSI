@@ -117,3 +117,39 @@ test('explicit parameter-search deliveries exclude baseline and historical trial
     ['best'],
   );
 });
+
+test('a rejected replay stays separate from the delivered pair even with only top-level references', () => {
+  const pair: ResultReference[] = [
+    { kind: 'candidate', ref: 'baseline', path: '/bestCandidateRef' },
+    { kind: 'measurement', ref: 'base', path: '/bestMeasurementRef' },
+    { kind: 'measurement', ref: 'slower', path: '/finalMeasurementRef' },
+  ];
+  const baseline = measurement('base', 'baseline', 10);
+  const slower = measurement('slower', 'ranked', 15);
+  const full: ResultReference[] = [
+    ...pair,
+    {
+      kind: 'measurement',
+      ref: 'slower',
+      path: '/delivery/candidateMeasurementRef',
+    },
+  ];
+  for (const references of [pair, full]) {
+    const result = finalResults(references, [baseline, slower]);
+    assert.deepEqual(result.candidates, ['baseline']);
+    assert.deepEqual(result.scores, [
+      { measurement: baseline, paths: ['/bestMeasurementRef'] },
+    ]);
+    assert.equal(result.retestRef, 'slower');
+    const missing = finalResults(references, [slower]);
+    assert.deepEqual(missing.candidates, ['baseline']);
+    assert.deepEqual(missing.missingMeasurements, ['base']);
+  }
+  assert.equal(
+    finalResults(
+      [{ kind: 'measurement', ref: 'base', path: '/finalMeasurementRef' }],
+      [baseline],
+    ).scores.length,
+    1,
+  );
+});

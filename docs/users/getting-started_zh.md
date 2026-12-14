@@ -12,7 +12,7 @@
 
 ## 0. 安装并准备环境
 
-使用 Node.js 24（至少 24.19.0）、pnpm 11.22.0、Git，并确保可以访问锁定的 Git 依赖。**在源码仓库中执行**：
+使用 Node.js 24（至少 24.22.1）、pnpm 11.22.0、Git，并确保可以访问锁定的 Git 依赖。**在源码仓库中执行**：
 
 ```sh
 pnpm install --frozen-lockfile
@@ -231,7 +231,7 @@ arsi show terminal-skills-01 # Inspect the saved status and results
 - [配置 Reflection](guides/reflection_zh.md)，根据执行证据改进插件，并将插件修订版本用于当前或后续实验。
 - [使用 Watchdog](guides/watchdog_zh.md) 恢复中断的实验，并查看重试结果。
 - 调优推理服务参数：参见[网格搜索](../../examples/artifacts/inference/parameter-grid/README.md)或 [Optuna](../../examples/artifacts/inference/parameter-tpe/README.md) 示例。
-- 优化 Triton-Ascend 算子：参见[算子优化示例](../../examples/artifacts/kernel/transpose-copy/README.zh-CN.md)，了解 NPU 环境、Recipe 与评测配置。
+- 算子优化可参考 [Triton-Ascend 的 transpose-copy 示例](../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md)和 [Ascend C 的 bias-GELU 实录回放示例](../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md)。
 - [编写 Policy](guides/writing-policies_zh.md)，调整实验流程或停止条件。
 - [编写并注册插件](guides/writing-plugins_zh.md)，供 Policy 调用。
 - [订阅或发布 Runtime 事件](guides/runtime-events_zh.md)，在扩展中观察实验进度或发布自定义事件。

@@ -53,7 +53,10 @@ export async function createOperatorbench(
     cleanupEvaluatorBinding(request, 'kernel'),
   );
   const taskDirectory = config.task.directory;
-  const { cases, taskDigest } = await loadOperatorTask(taskDirectory);
+  const { cases, taskDigest } = await loadOperatorTask(
+    taskDirectory,
+    config.task.requireReplay,
+  );
   const adapterDigest = await sourceIdentity(import.meta.url, [
     './service',
     './schema',
@@ -125,7 +128,12 @@ export async function createOperatorbench(
           const target = parseTarget(
             (await context.applicationMetadata()).target,
           );
+          const assessedHotspots =
+            assessment && execution.format === 'ascendc'
+              ? object(assessment.hotspots, 'assessment hotspots')
+              : undefined;
           const prepared = await prepareOperatorCase({
+            ...(assessedHotspots && { assessedHotspots }),
             task,
             selected,
             execution,
@@ -235,7 +243,11 @@ export async function createOperatorbench(
           );
           if (result.status !== 'completed' || result.cleanup !== 'confirmed')
             throw Object.assign(
-              new Error(`Operator SDK assessment ${result.status}`),
+              new Error(
+                input.action === 'full-call'
+                  ? `Full-call infrastructure ${result.status}: ${result.diagnostics[0]?.message ?? 'No confirmed SDK verdict'}`
+                  : `Operator SDK assessment ${result.status}`,
+              ),
               { measurementRef, status: result.status },
             );
           return input.action === 'profile'
@@ -247,7 +259,17 @@ export async function createOperatorbench(
                     ? 'completed'
                     : 'unavailable',
               }
-            : { action: 'evaluate', measurementRef };
+            : input.action === 'full-call'
+              ? {
+                  action: 'full-call',
+                  measurementRef,
+                  precisionPassed: result.valid === true,
+                }
+              : {
+                  action: 'evaluate',
+                  measurementRef,
+                  format: execution.format,
+                };
         },
       );
     },
@@ -297,6 +319,8 @@ export function prepareEvaluationConfig(
     throw new Error('store.config.runIndexDirectory is owned by RSI');
   if (output.directory !== undefined)
     throw new Error('output.directory is owned by RSI');
+  if (operation === 'full-call')
+    kernel.profiling = { ...plain(kernel.profiling), enabled: false };
   if (operation === 'profile')
     kernel.profiling = {
       ...plain(kernel.profiling),

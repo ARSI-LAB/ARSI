@@ -20,7 +20,7 @@ export function evaluatorNetworkConfigPath(): string {
 export type EvaluatorConfig = {
   [K in keyof Omit<SdkEvaluatorConfig, 'services'>]: SdkEvaluatorConfig[K] &
     JsonValue;
-} & { services?: Record<string, Partial<ServiceInput>> };
+} & { services?: Record<string, Partial<ServiceInput> & JsonObject> };
 export const configSchema: JsonObject = { type: 'object' };
 
 export function parseEvaluatorConfig(value: unknown): SdkEvaluatorConfig {

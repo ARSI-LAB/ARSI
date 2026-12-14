@@ -411,17 +411,24 @@ export async function loadOperatorResources(
     contents[name] = content;
   }
   const get = (name: string): string => string(contents[name]);
+  const techniques = external.manifest.techniques;
+  if (!Array.isArray(techniques))
+    throw new Error('Knowledge techniques must be an array');
+  const context = {
+    knowledge: external.digest,
+    worker: external.workerDigest,
+    taskModel: await sourceIdentity(import.meta.url, [
+      '../shared/operator-task',
+    ]),
+  };
   return {
-    digest: digest({
-      prompts: contents,
-      knowledge: external.digest,
-      worker: external.workerDigest,
-      taskModel: await sourceIdentity(import.meta.url, [
-        '../shared/operator-task',
-      ]),
-    }),
+    digest: digest({ prompts: contents, ...context }),
+    nonPromptDigest: digest(context),
     knowledgeDigest: external.digest,
     workerDigest: external.workerDigest,
+    staticTechniqueIds: new Set(
+      techniques.map((entry) => string(object(entry).id)),
+    ),
     prompts: {
       diagnose: get('diagnose'),
       'diagnose-metrics': get('diagnose-metrics'),

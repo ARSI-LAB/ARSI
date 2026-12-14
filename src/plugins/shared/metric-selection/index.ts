@@ -346,7 +346,7 @@ export async function createMetricSelection(
         (config.direction === 'minimize'
           ? objective.after < objective.before - requiredImprovement
           : objective.after > objective.before + requiredImprovement);
-      const { accepted, reason } = decide({
+      const selection = decide({
         eligible,
         feasible,
         improved,
@@ -355,6 +355,16 @@ export async function createMetricSelection(
         constraints: [...prerequisiteChecks, ...ordinaryChecks],
         minRelativeImprovement: config.minRelativeImprovement,
       });
+      const preferTie =
+        !selection.accepted &&
+        feasible &&
+        config.tieBreak === 'prefer-candidate' &&
+        config.minRelativeImprovement === 0 &&
+        objective.after === objective.before;
+      const accepted = selection.accepted || preferTie;
+      const reason = preferTie
+        ? 'Equal metrics satisfy the delivery threshold'
+        : selection.reason;
       const selected = accepted ? after : before;
       const decision = {
         kind: 'metric-decision',

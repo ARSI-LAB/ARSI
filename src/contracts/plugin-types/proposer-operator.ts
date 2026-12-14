@@ -29,6 +29,11 @@ export type OperatorProposerInput =
       parentCandidateRef: string;
       incumbentMeasurementRef: string;
       diagnosticMeasurementRef: string;
+      exploration?: {
+        candidateRef: string;
+        assessmentMeasurementRef: string;
+        diagnosticMeasurementRef: string;
+      } | null;
       round: number;
       historyRef: string | null;
       staticHistoryRef: string | null;
@@ -166,6 +171,25 @@ export const operatorProposerContract = defineContract({
           parentCandidateRef: { type: 'string', minLength: 1 },
           incumbentMeasurementRef: { type: 'string', minLength: 1 },
           diagnosticMeasurementRef: { type: 'string', minLength: 1 },
+          exploration: {
+            anyOf: [
+              {
+                type: 'object',
+                properties: {
+                  candidateRef: { type: 'string', minLength: 1 },
+                  assessmentMeasurementRef: { type: 'string', minLength: 1 },
+                  diagnosticMeasurementRef: { type: 'string', minLength: 1 },
+                },
+                required: [
+                  'candidateRef',
+                  'assessmentMeasurementRef',
+                  'diagnosticMeasurementRef',
+                ],
+                additionalProperties: false,
+              },
+              { type: 'null' },
+            ],
+          },
           round: { type: 'integer', minimum: 1 },
           historyRef: {
             anyOf: [{ type: 'string', minLength: 1 }, { type: 'null' }],

@@ -26,6 +26,7 @@ import { readProfileAssessment } from '../../src/plugins/evaluator-operatorbench
 import { recordSdkMeasurement } from '../../src/plugins/evaluator-operatorbench/measurement.js';
 import { validate } from '../../src/shared/schema.js';
 import { object } from '../../src/shared/json.js';
+import { projectEvidence } from '../../src/runtime/services/facts/evidence.js';
 
 useOperatorSdkTestEnvironment();
 
@@ -82,7 +83,16 @@ for (const sdkStatus of ['completed', 'cancelled', 'unknown'] as const)
         native: {},
         assessment: null,
         conditions: sdkStatus === 'completed' ? { operation: 'profile' } : null,
-        profile: { status: 'completed', kernels: [], metadata: {} },
+        profile: {
+          status: 'completed',
+          kernels: [
+            {
+              name: 'kernel',
+              metrics: { '0|vector0': { aiv_vec_ratio: 0.4 } },
+            },
+          ],
+          metadata: {},
+        },
         runId: 'run',
         attemptId: 'attempt',
         diagnostics: [],
@@ -118,6 +128,25 @@ for (const sdkStatus of ['completed', 'cancelled', 'unknown'] as const)
     assert.equal(object(profile.profile).status, 'completed');
     if (sdkStatus === 'completed')
       assert.notEqual(recorded.comparisonKey, null);
+    const execution = await projectEvidence({
+      measurements: [recorded],
+      artifacts,
+      view: 'execution',
+    });
+    assert.doesNotMatch(
+      JSON.stringify(execution),
+      /aiv_vec_ratio|OPERATOR_PROFILE/,
+    );
+    const training = await projectEvidence({
+      measurements: [recorded],
+      artifacts,
+      view: 'training-summary',
+    });
+    if (sdkStatus === 'completed') {
+      assert.match(JSON.stringify(training), /OPERATOR_PROFILE/);
+      assert.match(JSON.stringify(training), /aiv_vec_ratio/);
+      assert.match(JSON.stringify(training), /0\|vector0/);
+    } else assert.doesNotMatch(JSON.stringify(training), /aiv_vec_ratio/);
   });
 
 test('diagnostic calls reject assessments of another source or experiment', async () => {

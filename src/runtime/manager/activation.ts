@@ -125,6 +125,7 @@ export class RuntimeEvolutionActivation {
     revisions: JsonObject,
     memory: ActiveMemory | null,
     reflectionRevisionRef = this.reflectionHead,
+    assertScope?: () => void,
   ): Promise<void> {
     const record = {
       activationId,
@@ -137,6 +138,8 @@ export class RuntimeEvolutionActivation {
         : {}),
     };
     const { facts, id } = this.options;
+    // Slow replacement preparation may have exhausted the Reflection deadline.
+    assertScope?.();
     try {
       await persistFact(facts, 'activations', id, record);
     } catch (error) {
@@ -222,9 +225,10 @@ export class RuntimeEvolutionActivation {
     revisions: JsonObject,
     activationId: string,
     head: string,
+    assertScope: () => void,
   ): Promise<void> {
     return this.serialize(() =>
-      this.replace(changes, revisions, activationId, head),
+      this.replace(changes, revisions, activationId, head, assertScope),
     );
   }
   private async replace(
@@ -232,12 +236,14 @@ export class RuntimeEvolutionActivation {
     revisions: JsonObject,
     activationId: string,
     head: string,
+    assertScope: () => void,
   ): Promise<void> {
     const { id, registry, instances, cleanup, event, diagnose } = this.options;
     const prepared = new Map<string, PreparedInstance>();
     const previous = new Map<string, Promise<PreparedInstance>>();
     try {
       for (const [target, binding] of Object.entries(changes)) {
+        assertScope();
         const definition = registry.get(binding.plugin);
         validate(definition.configSchema, binding.config, 'revision config');
         prepared.set(target, await instances.prepare(target, binding));
@@ -248,6 +254,7 @@ export class RuntimeEvolutionActivation {
         { ...this.revisionState, ...revisions },
         this.memoryState,
         head,
+        assertScope,
       );
     } catch (error) {
       for (const [target, instance] of prepared)

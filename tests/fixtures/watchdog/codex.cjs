@@ -29,9 +29,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const actions = [];
   const file = 'settings/recipe.yaml';
   const recipe = JSON.parse(fs.readFileSync(file, 'utf8'));
-  if (recipe.bindings.step.config?.decision === 'stall') return;
-  if (mode === 'repair' && !unsafe) {
-    recipe.bindings.step.config.timeout = 100;
+  const { step } = recipe.bindings;
+  if (step?.config?.decision === 'stall') return;
+  if (mode === 'repair' && !unsafe && step) {
+    step.config.timeout = 100;
     fs.writeFileSync(file, JSON.stringify(recipe));
     fs.writeFileSync(
       'settings/environment.json',
@@ -40,9 +41,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     actions.push('Updated worker timeout and environment');
   }
   const text = JSON.stringify({
-    decision: unsafe
-      ? 'blocked'
-      : (recipe.bindings.step.config?.decision ?? 'retry'),
+    decision: unsafe || !step ? 'blocked' : (step.config?.decision ?? 'retry'),
     reason: unsafe
       ? 'Remote job outcome unknown'
       : 'Reviewed business receipts',

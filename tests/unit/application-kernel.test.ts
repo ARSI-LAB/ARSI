@@ -27,6 +27,7 @@ import {
 import {
   createApplicationKernel,
   kernelApplicationDefinition,
+  type KernelApplicationConfig,
 } from '../../src/plugins/application-kernel/index.js';
 import {
   FileArtifacts,
@@ -58,6 +59,7 @@ async function fixture(
   t: TestContext,
   options: {
     entryFile?: string;
+    format?: 'ascendc';
     target?: JsonObject;
   } = {},
 ) {
@@ -118,10 +120,11 @@ async function fixture(
       return ref;
     },
   });
-  const config = {
+  const config: KernelApplicationConfig = {
     target: { schema: options.target ?? target },
     baseline: { directory: baseline },
     entryFile: options.entryFile ?? sourcePath,
+    format: options.format ?? 'triton-ascend',
   };
   const application = await createApplicationKernel(config, context);
   const initial = await application.execute({ action: 'initialize' }, context);
@@ -233,6 +236,7 @@ test('Application edit preflight checks immutable bytes without consuming commit
   recipe.application = {
     plugin: kernelApplicationDefinition.id,
     config: {
+      format: 'triton-ascend',
       entryFile: 'src/kernel.py',
       target: {
         schema: {
@@ -312,6 +316,39 @@ test('kernel source leases preserve artifact identity and raw UTF-8 bytes until 
     code: 'ENOENT',
   });
   assert.deepEqual(await readdir(context.workspaces.directory), []);
+});
+
+test('Ascend C leases expose the selected format with the same source bundle and caller ABI', async (t) => {
+  const { application, context, initial, config } = await fixture(t, {
+    format: 'ascendc',
+  });
+  validate(kernelApplicationDefinition.configSchema, config);
+  assert.throws(
+    () =>
+      validate(kernelApplicationDefinition.configSchema, {
+        ...config,
+        format: 'cuda',
+      }),
+    /format/,
+  );
+  const lease = await application.execute(
+    {
+      action: 'acquire',
+      candidateRef: initial.initialCandidateRef,
+      instanceId: 'ascendc-source',
+      capability: 'kernel-source',
+    },
+    context,
+  );
+  assert.ok(lease.action === 'acquire');
+  const execution = parseKernelExecution(lease.execution);
+  assert.equal(execution.format, 'ascendc');
+  assert.equal(execution.entryPoint, 'kernel_function');
+  assert.ok(execution.sourceFiles.some((file) => file.path === sourcePath));
+  await application.execute(
+    { action: 'release', instanceId: 'ascendc-source' },
+    context,
+  );
 });
 
 test('kernel bundle supports a read-only entry and helper-only edits', async (t) => {
@@ -552,12 +589,21 @@ test('cancelled kernel acquisition removes its materialized workspace and suppor
   assert.deepEqual(await readdir(context.workspaces.directory), []);
 });
 
-test('kernel configuration requires an explicit safe entry path', () => {
+test('kernel configuration requires an explicit format and safe entry path', () => {
+  const config = { target: { schema: target }, baseline: { directory: '.' } };
   assert.throws(
     () =>
       validate(kernelApplicationDefinition.configSchema, {
-        target: { schema: target },
-        baseline: { directory: '.' },
+        ...config,
+        entryFile: sourcePath,
+      }),
+    /format/,
+  );
+  assert.throws(
+    () =>
+      validate(kernelApplicationDefinition.configSchema, {
+        ...config,
+        format: 'triton-ascend',
       }),
     /entryFile/,
   );

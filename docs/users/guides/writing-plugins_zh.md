@@ -132,11 +132,13 @@ export function register(registry: Registry): void {
 | `items` / `minItems` / `uniqueItems` | 指定数组元素类型、最少数量及是否允许重复。 | `items: { type: 'string' }, minItems: 1, uniqueItems: true`。         |
 | `oneOf`                              | 定义只能满足其中一种的结构。               | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                  |
 | `x-rsi-path`                         | 标记配置中的文件或目录路径。               | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。          |
+| `x-rsi-tunable` | 允许 Reflection 在 Policy 或 Recipe 授权对应 JSON 指针后调整标量。 | `{ type: 'boolean', 'x-rsi-tunable': true }` |
 | `x-rsi-binding`                      | 声明绑定引用所需的契约。                   | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。 |
 | `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
 
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
+- 只给不含敏感信息的标量字段标记 `x-rsi-tunable`。即使插件没有可编辑的文件，[Reflection](reflection_zh.md#targets-字段) 也可以通过 `targets.parameters` 调整这些字段。在 `create` 中读取修订后的配置。
 - Runtime 根据 `x-rsi-path` 按声明配置的文件解析相对路径，Doctor 据此检查路径，定义锁据此保存恢复实验所需的本地资源。Reflection 的编辑权限由其配置文件中的 `targets.include` 显式授予具体绑定和资源字段。
 - 要求本地文件或目录的输入使用 `'local-file'` 或 `'local-directory'`。对于这些声明，doctor 会拒绝 URL 以及本身是符号链接的路径。
 

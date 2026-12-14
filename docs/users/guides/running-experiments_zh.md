@@ -140,6 +140,36 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 清理会保留检查点、结果、日志，以及其他实验仍在使用的资源。之后用 `--resume` 续跑或启动同类实验时，如果需要重新拉取或构建镜像，启动时间可能会变长。
 
+## 算子交付
+
+`ascendc` 和 `triton-ascend` 任务都需要在评测器的 `task.directory/task.json` 中添加 `"replay": "replay.py"`。将适配器放在 `problem.py` 同目录下，按录制顺序准备调用、恢复调用方缓冲区并检查每次写回结果。参见 [bias-GELU 回放适配器](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py) 和 [Triton-Ascend 回放适配器](../../../examples/artifacts/kernel/transpose-copy-triton/task/replay.py)。
+
+即使评测器省略 `format`，策略也按已校验的 Application 格式选择生成方式。使用 `application.kernel` 时必须显式设置 `application.config.format`。自定义 Application 未提供格式时，评测器须在基线评测中返回格式。格式无法确定或评测返回的格式有冲突时，搜索会停止。实验产生检查点后如需切换算子格式，请使用新的实验 ID。
+
+为 full-call 回放预留两次评测。`policy.operator-search` 在常规基线评测后立即回放冻结的基线。若精度检查失败，实验在搜索开始前终止，保留失败测量，不再将基线列为部分结果中的最佳候选。续跑会复用该判定，因此修复基线或回放适配器后，请使用新的实验 ID。搜索期间，部分结果指向基线及其已通过精度检查的回放测量。
+
+按设备核耗时对候选排名后，策略回放排名第一的候选，与已保存的基线回放结果比较。交付选择器在候选通过精度检查、完整调用耗时均值（`fullCallMeanMs`）不高于基线时采纳候选。需要更大降幅时，设置 `bindings.deliverySelector.config.minRelativeImprovement`。这是交付阶段唯一可调的设置。Recipe 不能更换交付选择器，也不能修改目标指标、优化方向、精度检查或平局规则。候选较慢或精度不符时回退到基线。基础设施故障会使实验失败。
+
+输出中的 `delivery` 记录排名第一的候选、两次回放的测量和交付决定。`bestCandidateRef` 和 `bestMeasurementRef` 指向交付的候选及其测量。`finalMeasurementRef` 和 `finalValidity` 描述排名第一的候选的回放结果。回退时，Dashboard 只将基线列为交付结果，并单独提供排名第一的候选的回放链接。
+
+OperatorBench 的常规评测、性能采样和完整调用回放均计入已配置的评测预算。操作调用次数在 `usage.operations` 中累计。Recipe 设置了 `budget.operations` 时，Dashboard 会显示该上限。
+
+## 查看算子搜索用量
+
+在实验工作目录中运行[分析脚本](../../../src/entries/operator-search-usage.ts)。将 `ARSI_CHECKOUT` 设为已执行 `pnpm build` 的仓库绝对路径，并将 `operator-01` 替换为实验 ID。第一条命令查看实验结果。第二条命令读取本地 `.rsi/` 记录，单独输出包含 `id` 和 `operatorSearchUsage` 的 JSON 报告，无需指定插件目录。
+
+```sh
+arsi show operator-01 --checkpoint
+node "$ARSI_CHECKOUT/dist/src/entries/operator-search-usage.js" operator-01
+```
+
+- `proposals` 和 `repairs` 分别统计逻辑提案、修复次数以及其中实际创建候选的次数。
+- `agentCalls` 按生成、修复、诊断、总结、Memory 和 Reflection 分组。每个阶段列出调用次数、后端返回的不同会话 ID 数、未返回会话 ID 的调用次数及已知耗时之和。
+- `profiles` 记录设备采样的调用次数和耗时。
+- `metricsRounds` 逐轮统计顶层 Policy 调用总数、有计时记录的调用数及其耗时之和。脚本根据已保存的输出或检查点判断每轮是否已提交。耗时或提交状态为 null 表示缺少相应的记录。
+
+耗时排除续跑之间的等待时间。各阶段可能重叠，演进调用单独统计。脚本使用每个逻辑调用当前保存的回执，排除已被替换的重试记录和 Agent 未记录的内部模型请求。
+
 ## 工作台
 
 ```sh
@@ -168,6 +198,6 @@ arsi dashboard --port <端口号>
 | 现象                                   | 检查事项                                                                                                                     |
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | 未知插件、Policy 或未声明绑定          | 检查当前 catalog，在此进程加载扩展，并匹配 Policy 的 `require`。注意只有文件时并不构成注册。                                 |
-| 预算耗尽或请求超时                     | 区分操作次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
+| 预算耗尽或请求超时                     | 检查操作调用次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
 | 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                           |
 | Memory 或 Reflection 更新被拒绝        | 检查保存的原因和后续流程。更新失败后，实验可以继续使用之前的 Memory 快照或插件修订。取消或耗尽实验级预算仍会终止实验。                                     |

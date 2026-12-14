@@ -9,6 +9,12 @@ import {
   type JsonValue,
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
+import {
+  applyParameterEdits,
+  parameterPath,
+  selectParameters,
+  type SelectedParameters,
+} from './parameters.js';
 import { validate } from '../../shared/schema.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { persistFact } from '../storage/persistence-error.js';
@@ -42,6 +48,7 @@ export interface ReflectionOptions extends CycleOptions {
     revisions: JsonObject,
     activationId: string,
     reflectionRevisionRef: string,
+    assertScope: () => void,
   ): Promise<void>;
 }
 
@@ -57,7 +64,12 @@ function covers(
   );
 }
 
-function manifestFor(roots: CoveringRoot[]): JsonObject {
+type ParameterFiles = Map<string, SelectedParameters & { binding: string }>;
+
+function manifestFor(
+  roots: CoveringRoot[],
+  parameters: ParameterFiles,
+): JsonObject {
   const manifest: JsonObject = {};
   for (const root of roots) {
     for (const member of root.members) {
@@ -74,29 +86,41 @@ function manifestFor(roots: CoveringRoot[]): JsonObject {
         };
     }
   }
+  for (const [path, { binding, fields }] of parameters)
+    manifest[path] = {
+      kind: 'parameters',
+      owners: [{ binding }],
+      fields,
+      changes: ['modify'],
+    };
   return manifest;
 }
 
-function selectedEntries(
+function selectTargets(
   options: ReflectionOptions,
   bindings: string[],
-): EditableRoot[] {
-  return bindings.flatMap((key) => {
-    const binding = options.bindings[key]!;
-    const fields = selectedResourceFields(
-      options.getDefinition(binding.plugin).configSchema,
-      binding.config,
-      options.config.targets[key]!.resources,
-    );
-    return fields.map(({ pointer, kind }) => ({
-      binding: key,
-      pointer,
-      kind,
-      path:
-        options.sourceResources?.[key]?.[pointer] ??
-        string(pointerValue(binding.config, pointer)),
-    }));
-  });
+): { entries: EditableRoot[]; parameters: ParameterFiles } {
+  const entries: EditableRoot[] = [];
+  const parameters: ParameterFiles = new Map();
+  for (const key of bindings) {
+    const { plugin, config } = options.bindings[key]!;
+    const schema = options.getDefinition(plugin).configSchema;
+    const { resources, parameters: rules } = options.config.targets[key]!;
+    const fields = selectedResourceFields(schema, config, resources);
+    for (const { pointer, kind, reference } of fields)
+      entries.push({
+        binding: key,
+        pointer,
+        kind,
+        path: options.sourceResources?.[key]?.[pointer] ?? string(reference),
+      });
+    if (rules)
+      parameters.set(parameterPath(key), {
+        binding: key,
+        ...selectParameters(schema, config, rules),
+      });
+  }
+  return { entries, parameters };
 }
 
 function selection(
@@ -113,6 +137,7 @@ async function initialSnapshot(
   options: ReflectionOptions,
   bindings: string[],
   entries: EditableRoot[],
+  parameters: ParameterFiles,
 ): Promise<JsonObject> {
   // Identity uses the original locations. Contents come from the locked (or restored) bindings.
   const roots = await resolveCoveringRoots(entries);
@@ -140,10 +165,19 @@ async function initialSnapshot(
       });
     }
   }
+  const mode = process.platform === 'win32' ? 0o666 : 0o644;
+  for (const [path, { values }] of parameters)
+    files.push({
+      path,
+      base64: Buffer.from(canonical(values)).toString('base64'),
+      mode,
+    });
   files.push({
     path: 'manifest.json',
-    base64: Buffer.from(canonical(manifestFor(roots))).toString('base64'),
-    mode: process.platform === 'win32' ? 0o666 : 0o644,
+    base64: Buffer.from(canonical(manifestFor(roots, parameters))).toString(
+      'base64',
+    ),
+    mode,
   });
   const tree = { kind: 'file-tree', files };
   checkMembers(roots, parseFiles(tree));
@@ -168,6 +202,7 @@ async function initialSnapshot(
     policyScopeId,
     bindings,
     sourceRoots: roots,
+    ...(parameters.size ? { targetRules: options.config.targets } : {}),
     resourceRef,
   };
   await persistFact(options.context.facts, 'revisions', ref, initial);
@@ -258,12 +293,16 @@ function checkMembers(
             );
     }
 }
-function changedOwners(
+function changedConfigs(
+  options: ReflectionOptions,
   roots: CoveringRoot[],
+  parameters: ParameterFiles,
   oldFiles: Map<string, FileTreeFile>,
   newFiles: Map<string, FileTreeFile>,
-): string[] {
-  const changed = new Set<string>();
+): Map<string, JsonObject> {
+  const configs = new Map<string, JsonObject>();
+  const draft = (key: string) =>
+    configs.get(key) ?? structuredClone(options.bindings[key]!.config);
   checkMembers(roots, newFiles);
   for (const path of new Set([...oldFiles.keys(), ...newFiles.keys()])) {
     const before = oldFiles.get(path),
@@ -274,20 +313,22 @@ function changedOwners(
         path === root.artifactPath ||
         (root.kind === 'directory' && path.startsWith(root.artifactPath + '/')),
     );
-    if (!root)
+    const parameter = parameters.get(path);
+    if (!root && !parameter)
       throw new OperationRejectedError(
         'Reflection edit outside authorized resource: ' + path,
       );
     if (!after)
       throw new OperationRejectedError('Reflection delete denied: ' + path);
-    if (root.kind === 'directory')
+    if (root?.kind === 'directory')
       validateSnapshotFile(path.slice(root.artifactPath.length + 1));
     if ((after.mode & 0o111) !== 0 || (before && after.mode !== before.mode))
       throw new OperationRejectedError(
         'Reflection resource mode change denied: ' + path,
       );
+    let content: string;
     try {
-      new TextDecoder('utf-8', { fatal: true }).decode(
+      content = new TextDecoder('utf-8', { fatal: true }).decode(
         Buffer.from(after.base64, 'base64'),
       );
     } catch (cause) {
@@ -296,10 +337,17 @@ function changedOwners(
         { cause },
       );
     }
-    for (const member of root.members)
-      if (covers(root, member, path)) changed.add(member.binding);
+    if (parameter) {
+      const config = draft(parameter.binding);
+      if (applyParameterEdits(content, parameter, config))
+        configs.set(parameter.binding, config);
+    } else if (root) {
+      for (const member of root.members)
+        if (covers(root, member, path))
+          configs.set(member.binding, draft(member.binding));
+    }
   }
-  return [...changed].sort();
+  return configs;
 }
 
 /** Publish only complete projection directories so interruption cannot strand a partial revision. */
@@ -375,6 +423,7 @@ async function reviseResources(
         object(prior.revisions),
         identity,
         string(prior.reflectionRevisionRef),
+        assertScope,
       );
     }
     return finish('activated', prior);
@@ -382,18 +431,20 @@ async function reviseResources(
   const collected = await cycle.evidence();
   const bindings = Object.keys(options.config.targets).sort();
   if (!bindings.length)
-    return finish('skipped', { reason: 'no editable resources' });
+    return finish('skipped', { reason: 'no editable resources or parameters' });
   const existingHead = options.reflectionRevisionRef;
   let parent = existingHead
     ? await options.context.facts.read('revisions', existingHead)
     : null;
-  const entries = selectedEntries(options, bindings);
+  const { entries, parameters } = selectTargets(options, bindings);
+  const targetRules = parameters.size ? options.config.targets : null;
   let roots = parent ? parseCoveringRoots(parent.sourceRoots) : [];
   if (
     !parent ||
+    canonical(parent.targetRules ?? null) !== canonical(targetRules) ||
     selection(roots.flatMap((root) => root.members)) !== selection(entries)
   ) {
-    parent = await initialSnapshot(options, bindings, entries);
+    parent = await initialSnapshot(options, bindings, entries, parameters);
     roots = parseCoveringRoots(parent.sourceRoots);
   }
   const parentRef = string(parent.ref),
@@ -418,9 +469,14 @@ async function reviseResources(
     resourceRef: before,
     evidenceRefs: collected.ref ? [collected.ref] : [],
     editConstraints: {
-      allowedPaths: roots.map((root) =>
-        root.kind === 'file' ? root.artifactPath : root.artifactPath + '/**/*',
-      ),
+      allowedPaths: [
+        ...roots.map((root) =>
+          root.kind === 'file'
+            ? root.artifactPath
+            : root.artifactPath + '/**/*',
+        ),
+        ...parameters.keys(),
+      ],
     },
   };
   if (prior?.status === 'prepared') {
@@ -443,9 +499,11 @@ async function reviseResources(
   assertScope();
   const artifacts = options.context.artifacts;
   const oldFiles = parseFiles(await artifacts.readJson(before));
-  async function owners(artifactRef: string): Promise<string[]> {
-    return changedOwners(
+  async function readChanges(artifactRef: string) {
+    return changedConfigs(
+      options,
       roots,
+      parameters,
       oldFiles,
       parseFiles(await artifacts.readJson(artifactRef)),
     );
@@ -456,7 +514,7 @@ async function reviseResources(
     .map((root) => root.artifactPath);
   const validateResourceEdit = Object.assign(
     async (artifactRef: string) => {
-      await owners(artifactRef);
+      await readChanges(artifactRef);
     },
     {
       directoryRootsFor(constraints: JsonObject) {
@@ -478,23 +536,26 @@ async function reviseResources(
   if (canonical(proposal.parentRevisionRefs) !== canonical(parents))
     throw new Error('Reflection parent revisions differ');
   const after = string(proposal.resourceRef);
-  const changedBindings = await owners(after);
-  if (!changedBindings.length) return finish('no-change', { parents, reason });
+  const configs = await readChanges(after);
+  if (!configs.size) return finish('no-change', { parents, reason });
   const revision =
     'revision-' + digest({ parentRef, after, evolutionId: identity });
   const permanent = await materializeRevision(options, revision, after, roots);
+  for (const root of roots)
+    for (const member of root.members) {
+      const config = configs.get(member.binding);
+      if (config)
+        assignPointer(
+          config,
+          member.pointer,
+          join(permanent, memberPath(root, member)),
+        );
+    }
+  const changedBindings = [...configs.keys()].sort();
   const changes: Record<string, Binding> = {};
   for (const key of changedBindings) {
-    const binding = options.bindings[key]!,
-      config = structuredClone(binding.config);
-    for (const root of roots)
-      for (const member of root.members)
-        if (member.binding === key)
-          assignPointer(
-            config,
-            member.pointer,
-            join(permanent, memberPath(root, member)),
-          );
+    const binding = options.bindings[key]!;
+    const config = configs.get(key)!;
     validate(
       options.getDefinition(binding.plugin).configSchema,
       config,
@@ -517,6 +578,7 @@ async function reviseResources(
     bindings,
     changedBindings,
     sourceRoots: roots,
+    ...(targetRules ? { targetRules } : {}),
     resourceRef: after,
     evolutionId: identity,
     reason: generationReason,
@@ -536,6 +598,6 @@ async function reviseResources(
   };
   await save('validated', prepared);
   assertScope();
-  await options.save(changes, revisions, identity, revision);
+  await options.save(changes, revisions, identity, revision, assertScope);
   return finish('activated', prepared);
 }

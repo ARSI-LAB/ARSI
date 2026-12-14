@@ -537,7 +537,7 @@ test('operator cleanup uses its call-owned kernel manifest and local evaluations
   const owner = cleanupContext(context, 'evaluator.operatorbench');
   const task = join(
     process.cwd(),
-    'examples/artifacts/kernel/transpose-copy/task',
+    'examples/artifacts/kernel/transpose-copy-triton/task',
   );
   await withBindingInstance(
     registry,

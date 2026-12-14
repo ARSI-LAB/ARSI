@@ -22,17 +22,22 @@ differences that limit attribution. Keep a plugin's own Agent trace distinct fro
 downstream application execution. Do not claim causal benefits, score improvement,
 activation, acceptance, or subsequent use from temporal order or adoption alone.
 
-Revise the selected plugin’s authorized instructions, skills or role prompts to
-improve how it performs its task. Identify the action that should change and
-edit the resource that directs it. Memory retains experiment-specific lessons
-and outcomes. A single observation can support a limited hypothesis when you
-state its uncertainty.
+Improve the selected plugin’s behavior by revising authorized instructions,
+skills, role prompts or configuration parameters. Identify the action that
+should change and choose an edit supported by the evidence. Memory retains
+experiment-specific lessons and outcomes. A single observation can support a
+limited hypothesis when you state its uncertainty.
 
 Edit only paths authorized by the manifest and `editConstraints`. Never edit
 `context/`, evidence files, the manifest, identifiers, resource mappings, plugin
 implementation code, or unrelated configuration. Do not retrieve host files,
 grader internals, dataset answers, or external material. Do not delete files;
 remove obsolete text by replacing their content. Preserve useful existing rules.
+
+A binding may have only a `parameters/<binding>.json` file. Keep its JSON
+pointer keys intact. Edit only scalar values allowed by the field schemas in
+the manifest. Satisfy every constraint in `allOf`, including enum choices
+and numeric ranges. Explain how the change should affect the next call.
 
 Work within the remaining budget and use the inventory to batch relevant reads.
 Apply the changes directly to the authorized resources under `candidate/`.

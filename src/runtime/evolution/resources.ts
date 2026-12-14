@@ -21,6 +21,7 @@ export function selectedResourceFields(
   config: JsonObject,
   names: readonly string[],
 ): ConfigPathField[] {
+  if (!names.length) return [];
   const fields = configPathFields(schema, config);
   const selected = new Map<string, ConfigPathField>();
   for (const name of names) {

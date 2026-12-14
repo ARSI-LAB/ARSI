@@ -11,9 +11,34 @@ export function finalResults(
   candidates: string[];
   scores: { measurement: MeasurementSummary; paths: string[] }[];
   missingMeasurements: string[];
+  retestRef?: string;
 } {
   // Built-in Policies return deliveries at these explicit top-level paths.
   // Their baseline and search-history references are evidence, not deliveries.
+  const bestCandidate = references.find(
+    (ref) => ref.path === '/bestCandidateRef' && ref.kind === 'candidate',
+  );
+  const bestMeasurement = references.find(
+    (ref) => ref.path === '/bestMeasurementRef' && ref.kind === 'measurement',
+  );
+  if (bestCandidate && bestMeasurement) {
+    const selected = measurements.find(
+      (item) => item.ref === bestMeasurement.ref,
+    );
+    const retest = references.find(
+      (ref) =>
+        ref.path === '/finalMeasurementRef' && ref.kind === 'measurement',
+    );
+    return {
+      candidates: [bestCandidate.ref],
+      scores: selected
+        ? [{ measurement: selected, paths: [bestMeasurement.path] }]
+        : [],
+      missingMeasurements: selected ? [] : [bestMeasurement.ref],
+      ...(retest &&
+        retest.ref !== bestMeasurement.ref && { retestRef: retest.ref }),
+    };
+  }
   const deliveryPaths = new Set([
     '/candidateRef',
     '/measurementRef',

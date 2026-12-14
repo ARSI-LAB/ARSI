@@ -96,6 +96,10 @@ test('SDK staging retains the candidate tree and compares only read-only source 
     },
   };
   const before = fixedConditions(run, prepared);
+  assert.notDeepEqual(
+    fixedConditions(run, { ...prepared, format: 'ascendc' }),
+    before,
+  );
   const changed = structuredClone(run);
   const helper = changed.source.files.find((file) =>
     file.path.endsWith('/tiling.py'),
@@ -124,6 +128,7 @@ test('bundle and fixed inventory ordering distinguish byte-distinct Unicode path
     kernelBundleDigest('\u00e9.py', [...files].reverse()),
   );
   const prepared = {
+    format: 'triton-ascend' as const,
     sourceInventory: { entryFile: 'é.py', files, mutablePaths: [] },
   };
   const run = (entries: typeof files) => ({ source: { files: entries } });
@@ -207,6 +212,7 @@ test('single-file candidates retain their path and read-only identity', async (t
   );
   assert.ok(readonly.sourceInventory);
   const otherLayout = {
+    ...readonly,
     sourceInventory: { ...readonly.sourceInventory, entryFile: 'different.py' },
   };
   assert.notDeepEqual(

@@ -486,8 +486,10 @@ test('inferencebench rejects service fields owned by its Application before SDK 
 
 test('operatorbench delegates first-case SDK assessment configuration and rejects invalid task identities', async (t) => {
   const f = await fixture(t);
-  const source = resolve('examples/artifacts/kernel/transpose-copy/task');
-  for (const name of ['task.json', 'problem.py', 'test.py'])
+  const source = resolve(
+    'examples/artifacts/kernel/transpose-copy-triton/task',
+  );
+  for (const name of ['task.json', 'problem.py', 'test.py', 'replay.py'])
     await writeFile(
       join(f.directory, name),
       await readFile(join(source, name)),
@@ -523,6 +525,18 @@ test('operatorbench delegates first-case SDK assessment configuration and reject
   const path = join(f.directory, 'task.json');
   const definition = object(JSON.parse(await readFile(path, 'utf8')));
   assert.ok(Array.isArray(definition.cases));
+  delete definition.replay;
+  await writeFile(path, JSON.stringify(definition));
+  const replayRequired = f.context(
+    { ...config, task: { ...config.task, requireReplay: true } },
+    'evaluator.operatorbench',
+  );
+  const checkReplay = createOperatorbenchDoctor(async () => nativeReport());
+  const missing = await checkReplay(replayRequired);
+  assert.equal(missing.checks[0]!.status, 'failed');
+  assert.match(missing.checks[0]!.reason ?? '', /task\.replay/);
+  const standalone = await checkReplay(positive);
+  assert.equal(standalone.checks[0]!.status, 'passed');
   definition.cases.push(definition.cases[0]);
   await writeFile(path, JSON.stringify(definition));
   const broken = f.context(config, 'evaluator.operatorbench');

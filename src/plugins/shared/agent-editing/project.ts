@@ -55,6 +55,11 @@ export async function prepareAgentProject(
   };
   try {
     const skillNames = new Set<string>();
+    const skillManifest: Array<{
+      name: string;
+      description: string;
+      path: string;
+    }> = [];
     for (const directory of skills) {
       const root = await lstat(directory);
       if (!root.isDirectory())
@@ -78,6 +83,11 @@ export async function prepareAgentProject(
       if (skillNames.has(name))
         throw new Error(`Duplicate skill name: ${name}`);
       skillNames.add(name);
+      skillManifest.push({
+        name,
+        description,
+        path: `.agents/skills/${name}`,
+      });
       const artifact = await context.artifacts.capture(directory);
       for (const native of ['.agents', '.claude'])
         await context.artifacts.materialize(
@@ -85,6 +95,11 @@ export async function prepareAgentProject(
           join(staging, native, 'skills', name),
         );
     }
+    if (skillManifest.length)
+      await write(
+        'context/skills.json',
+        JSON.stringify({ skills: skillManifest }, null, 2) + '\n',
+      );
     const roleNames = new Set<string>();
     for (const role of roles) {
       if (!validName.test(role.name) || roleNames.has(role.name))

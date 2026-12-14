@@ -400,6 +400,7 @@ test('arsi run reports grid configuration and execution constraint failures dire
               },
             },
             baseline: { directory: './baseline' },
+            format: 'triton-ascend',
             entryFile: 'kernel.py',
           },
         },

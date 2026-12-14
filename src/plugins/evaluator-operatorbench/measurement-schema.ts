@@ -22,12 +22,20 @@ export const sdkProvenanceSchema = recordSchema({
   realNpuRuns: { type: 'null' },
   cleanup: { enum: ['confirmed', 'unknown'] },
 });
-export const sdkDetailsSchema = recordSchema({
+const requiredDetails = {
   mode: { const: 'sdk' },
-  operation: { enum: ['evaluate', 'profile'] },
+  operation: { enum: ['evaluate', 'profile', 'full-call'] },
   sourceDigest: hashSchema,
   sourceBundleDigest: hashSchema,
   caseId: text,
   assessment: { type: ['object', 'null'] },
   profile: { type: ['object', 'null'] },
-});
+};
+export const sdkDetailsSchema = recordSchema(
+  {
+    ...requiredDetails,
+    hotspots: { type: 'object' },
+    fullCall: { type: 'object' },
+  },
+  Object.keys(requiredDetails),
+);

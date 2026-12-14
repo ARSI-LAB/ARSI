@@ -165,12 +165,13 @@ async function fixture(
     notifications,
     restore: () => activation.restore(),
     disposedVersion: (version: number) => disposal.get(version)!.promise,
-    save: () =>
+    save: (assertScope = () => t.signal.throwIfAborted()) =>
       activation.saveRevisions(
         { worker: newBinding },
         { worker: 'revision-new' },
         'activation-new',
         'revision-new',
+        assertScope,
       ),
   };
 }
@@ -387,6 +388,29 @@ test(
     }
   },
 );
+
+test('Reflection retires a prepared replacement when the scope expires before activation', async (t) => {
+  let expired = false;
+  const f = await fixture(t, {
+    create: async (version) => {
+      if (version === 2) expired = true;
+    },
+  });
+  f.commit.release();
+  await assert.rejects(
+    f.save(() => {
+      if (expired) throw new Error('scope expired');
+    }),
+    /scope expired/,
+  );
+  await f.disposedVersion(2);
+  assert.equal(f.revisionRefs.worker, 'revision-old');
+  assert.equal(
+    (await f.facts.read('activations', 'activation-race'))
+      .reflectionRevisionRef,
+    'revision-old',
+  );
+});
 
 for (const failure of ['prepare', 'commit'] as const) {
   test(`failed cold-target activation ${failure} leaves the old binding and revision live`, async (t) => {

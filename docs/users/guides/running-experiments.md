@@ -140,6 +140,36 @@ For custom plugins, pass the same `--plugin-dir` used to run the experiment. A m
 
 Cleanup preserves checkpoints, results, logs, and resources still in use by other experiments. A later `--resume` or another experiment of the same type may take longer to start if it needs to pull or rebuild images.
 
+## Operator delivery
+
+Both `ascendc` and `triton-ascend` tasks need `"replay": "replay.py"` in the evaluator’s `task.directory/task.json`. Place the adapter beside `problem.py`. It prepares the recorded calls in order, restores caller buffers and verifies every write. See the [bias-GELU replay adapter](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py) and the [Triton-Ascend replay adapter](../../../examples/artifacts/kernel/transpose-copy-triton/task/replay.py).
+
+The validated Application format selects the generation path even when an evaluator omits `format`. Set `application.config.format` explicitly for `application.kernel`. A custom Application that supplies no format needs the evaluator to report one on the baseline. An unknown format or a conflicting evaluation stops the search. To switch kernel formats after a checkpoint, start a new experiment ID.
+
+Allow two evaluation runs for full-call replay. Immediately after the ordinary baseline assessment, `policy.operator-search` replays the frozen baseline. If it fails precision checks, the experiment stops before search and keeps the failed measurement without reporting a partial best candidate. Resume reuses that verdict, so start a new experiment ID after correcting the baseline or replay adapter. During search, partial results point to the baseline and its verified replay measurement.
+
+After ranking candidates by device kernel time, the Policy replays the winner and compares it with the saved baseline replay. The delivery selector accepts the winner if precision passes and its mean full-call time (`fullCallMeanMs`) is at most the baseline’s. Set `bindings.deliverySelector.config.minRelativeImprovement` to require a larger reduction. This is the only adjustable delivery setting. The Recipe cannot change the selector, objective, direction, precision check or tie rule. A slower or incorrect winner falls back to the baseline. An infrastructure error fails the experiment.
+
+The output’s `delivery` object records the ranked candidate, both replay measurements and the decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate’s replay. When the baseline wins, the Dashboard shows only the baseline as delivered and links the ranked candidate’s replay separately.
+
+OperatorBench charges each assessment, profile and full-call replay to the configured evaluation budget. Operation calls accumulate in `usage.operations`. The Dashboard shows the configured limit when the Recipe specifies `budget.operations`.
+
+## Inspect operator search usage
+
+Run the [analysis script](../../../src/entries/operator-search-usage.ts) from the experiment workspace. Set `ARSI_CHECKOUT` to the absolute path of a checkout built with `pnpm build`. Replace `operator-01` with your experiment ID. The first command shows the experiment result. The second reads the local `.rsi/` records and prints a separate JSON report with `id` and `operatorSearchUsage`. It needs no plugin directories.
+
+```sh
+arsi show operator-01 --checkpoint
+node "$ARSI_CHECKOUT/dist/src/entries/operator-search-usage.js" operator-01
+```
+
+- `proposals` and `repairs` count logical actions and how many created candidates.
+- `agentCalls` groups calls by generation, repair, diagnosis, summarization, Memory and Reflection. Each stage reports calls, distinct backend session IDs, calls without a session ID and the sum of known durations.
+- `profiles` reports device profiling calls and their recorded durations.
+- `metricsRounds` counts top-level Policy calls per round, including how many have timing, and sums their recorded durations. The script checks the saved output or checkpoint to determine whether each round was committed. A null duration or commitment value indicates missing evidence.
+
+Durations exclude idle gaps between runs. Stages can overlap, and evolution calls are counted separately. The script uses the current receipt for each logical call, excluding superseded attempts and internal model requests that the Agent did not record.
+
 ## Dashboard
 
 ```sh
@@ -168,6 +198,6 @@ Metrics that share a display label include their recorded metric names so distin
 | Symptom                                                           | Check                                                                                                                                                                       |
 | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Unknown plugin, Policy, or undeclared binding                     | Inspect the current catalog, load the extension in this process, and match the Policy's `require`. File presence alone does not register it.                                |
-| Budget exceeded or request timed out                              | Distinguish operation and evaluation counts, wall time, individual request time, full Agent time, and benchmark time. See [limits](configuration.md#limits-and-budgets). |
+| Budget exceeded or request timed out                              | Check the operation and evaluation counts, wall time, individual request time, full Agent time and benchmark time. See [limits](configuration.md#limits-and-budgets). |
 | Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                |
 | Memory or Reflection rejected an update                          | Inspect saved reasons and subsequent flow. The experiment can continue with the previous Memory snapshot or plugin revision after an update fails. Cancellation and experiment-wide budget exhaustion still stop the experiment.                                   |

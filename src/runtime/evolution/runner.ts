@@ -7,6 +7,7 @@ import type {
   OperationDefinition,
   RuntimeContext,
 } from '../../contracts/index.js';
+import type { SummaryEvidence } from '../../contracts/models/summary-evidence.js';
 import { digest, string } from '../../shared/json.js';
 import { errorText } from '../../shared/errors.js';
 import { optionalFact } from '../../shared/optional-fact.js';
@@ -35,6 +36,7 @@ export interface CycleOptions {
   priorAttempts?: readonly JsonObject[];
   context: RuntimeContext;
   directory: string;
+  summaryEvidence?: SummaryEvidence;
   revisionRefs: Readonly<JsonObject>;
   bindings: Readonly<Record<string, Binding>>;
   getDefinition(id: string): OperationDefinition;
@@ -212,7 +214,9 @@ export async function runEvolutionCycle(
         stepPath: invocation.stepPath,
         directory: options.directory,
         currentRevisionRefs: options.revisionRefs,
+        summaryEvidence: options.summaryEvidence,
         view: config.evidenceView,
+        window: 'evidenceWindow' in config ? config.evidenceWindow : undefined,
         isAgentBinding: (name) => {
           const binding = options.bindings[name];
           return (

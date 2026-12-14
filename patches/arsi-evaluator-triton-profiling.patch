@@ -20,7 +20,7 @@ diff --git a/install-operator-profile.mjs b/install-operator-profile.mjs
 new file mode 100644
 --- /dev/null
 +++ b/install-operator-profile.mjs
-@@ -0,0 +1,41 @@
+@@ -0,0 +1,42 @@
 +import { createHash, randomUUID } from 'node:crypto';
 +import { readFile, rename, rm, writeFile } from 'node:fs/promises';
 +import { loadPackageDigest } from './dist/infrastructure/provenance/package.js';
@@ -42,11 +42,12 @@ new file mode 100644
 +  }
 +}
 +
-+const oldCall = 'out.push(resolve(path).replace(`${resolve(root)}/`, ""));';
-+const newCall = 'out.push(relative(root, path).split(sep).join("/"));';
++// Some Triton-Ascend toolchains reject --enable-print-memory-allocated-size.
++const originalFlag = 'ENABLE_PRINT_UB_BITS: "true"';
++const compatibleFlag = 'ENABLE_PRINT_UB_BITS: "false"';
 +const source = await readFile(profileFile, 'utf8');
-+const original = source.replace(newCall, oldCall);
-+const fixed = original.replace(oldCall, newCall);
++const original = source.replace(compatibleFlag, originalFlag);
++const fixed = original.replace(originalFlag, compatibleFlag);
 +const { digest, ...manifest } = JSON.parse(await readFile(manifestFile, 'utf8'));
 +const recorded = manifest.files[entry];
 +if (original === fixed || digest !== hash(JSON.stringify(manifest)) ||

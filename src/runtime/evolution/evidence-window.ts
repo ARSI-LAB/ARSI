@@ -1,15 +1,8 @@
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
+import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
 import { matchesStepPath } from './trigger.js';
 import { digest, string, strings } from '../../shared/json.js';
 import type { EvidenceOptions, EvolutionEvidence } from './evidence.js';
-
-export interface EvidenceCall {
-  record: JsonObject;
-  input: JsonObject;
-  output: JsonObject;
-  frame: string;
-  parent: string;
-}
 
 export const asObject = (value: JsonValue | undefined): JsonObject =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -51,6 +44,7 @@ type EvidenceWindow =
       excludedMeasurements: Set<string>;
       excludedProducers: Set<string>;
       withheldSelections: Set<string>;
+      summaryIds: Set<string>;
       restrictedWorkspaces: Set<string>;
     };
 /** Select one durable observation window before expanding authorized references. */
@@ -71,7 +65,9 @@ export async function selectEvidenceWindow(
       saved.policyScopeId !== policyScopeId ||
       saved.moduleKind !== kind ||
       saved.configDigest !== (options.configDigest ?? null) ||
-      saved.evidenceView !== (options.view ?? 'training')
+      saved.evidenceView !== (options.view ?? 'training') ||
+      (saved.evidenceWindow ?? 'incremental') !==
+        (options.window ?? 'incremental')
     )
       throw new Error('Runtime evolution evidence snapshot ownership mismatch');
     return {
@@ -102,7 +98,9 @@ export async function selectEvidenceWindow(
       refs.size !== 1 ||
       prepared[0]!.capturedAt !== options.capturedAt ||
       prepared[0]!.configDigest !== (options.configDigest ?? null) ||
-      prepared[0]!.evidenceView !== (options.view ?? 'training')
+      prepared[0]!.evidenceView !== (options.view ?? 'training') ||
+      (prepared[0]!.evidenceWindow ?? 'incremental') !==
+        (options.window ?? 'incremental')
     )
       throw new Error(
         'Runtime evolution invocation has inconsistent persisted evidence snapshots',
@@ -116,7 +114,8 @@ export async function selectEvidenceWindow(
       },
     };
   }
-  const runs = await ownedFacts(options, 'evolution-runs');
+  const incremental = options.window !== 'cumulative';
+  const runs = incremental ? await ownedFacts(options, 'evolution-runs') : [];
   // Evidence from a failed attempt is still available to this Policy step.
   const sameStepAttempts = new Set(
     runs
@@ -131,6 +130,7 @@ export async function selectEvidenceWindow(
   );
   const previous = snapshots.filter(
     (record) =>
+      incremental &&
       record.view === 'evolution-observations/v1' &&
       record.policyScopeId === policyScopeId &&
       record.moduleKind === kind &&
@@ -318,9 +318,11 @@ export async function selectEvidenceWindow(
   const unsafeEvidence = new Map<string, boolean>();
   for (const call of calls) {
     const refs = [
-      call.input.measurementRef,
-      call.input.incumbentMeasurementRef,
-      call.input.candidateMeasurementRef,
+      ...Object.entries(call.input)
+        .filter(
+          ([key]) => key === 'measurementRef' || key.endsWith('MeasurementRef'),
+        )
+        .map(([, ref]) => ref),
       call.output.measurementRef,
       ...(Array.isArray(call.input.measurementRefs)
         ? call.input.measurementRefs
@@ -369,6 +371,32 @@ export async function selectEvidenceWindow(
       }
     }
   }
+  // A summarizer and its Agent can repeat text from any of their sources.
+  const rules = options.summaryEvidence;
+  const summaryIds = new Set<string>();
+  for (const record of allRecords) {
+    // Without built-in rules, even an unfinished summarizer must not expose its children.
+    if (
+      rules?.matches(record) ??
+      String(record.contractId).startsWith('contract.summarizer-')
+    )
+      summaryIds.add(string(record.callId));
+  }
+  if (summaryIds.size) {
+    const sourcesAllowed = rules?.sourcesAllowed(
+      calls.filter(
+        (call) =>
+          !excludedProducers.has(String(call.record.callId)) &&
+          !belongsTo(String(call.record.callId), restrictedWorkspaces),
+      ),
+    );
+    const unverified = new Set(summaryIds);
+    for (const call of calls) {
+      const id = String(call.record.callId);
+      if (unverified.has(id) && sourcesAllowed?.(call)) unverified.delete(id);
+    }
+    for (const id of unverified) restrictedWorkspaces.add(id);
+  }
   const allowed = calls.filter(
     (call) =>
       !belongsTo(String(call.record.callId), excludedIds) &&
@@ -399,6 +427,7 @@ export async function selectEvidenceWindow(
     excludedMeasurements,
     excludedProducers,
     withheldSelections,
+    summaryIds,
     restrictedWorkspaces,
   };
 }

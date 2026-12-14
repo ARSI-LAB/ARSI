@@ -9,9 +9,11 @@ import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { object, string, digest } from '../../src/shared/json.js';
 import {
   parseStaticDiagnosis,
+  priorHistory,
   readAnalysis,
   readHistory,
 } from '../../src/plugins/shared/operator-attempt/service.js';
+import { createOperatorSummarizer } from '../../src/plugins/summarizer-operator/service.js';
 import {
   configSchema,
   type OperatorProposerConfig,
@@ -361,6 +363,179 @@ async function fixture() {
     summary,
   };
 }
+
+test('metrics experience preserves a correct gain below the selection threshold and checks the measured conditions', async (t) => {
+  const f = await fixture();
+  t.after(() => rm(f.directory, { recursive: true, force: true }));
+  const baseline = await f.context.readMeasurement('baseline');
+  const conditions = object(
+    await f.artifacts.readJson(string(object(baseline.conditions).artifactRef)),
+  );
+  const diagnosticRef = 'incumbent-profile';
+  await f.facts.write('measurements', diagnosticRef, {
+    ...baseline,
+    ref: diagnosticRef,
+    conditions: {
+      ...object(baseline.conditions),
+      artifactRef: await f.artifacts.putJson({
+        ...conditions,
+        evaluation: {
+          ...object(conditions.evaluation),
+          operation: 'profile',
+          assessmentMeasurementRef: baseline.ref,
+          assessmentComparisonKey: baseline.comparisonKey,
+        },
+      }),
+    },
+    profile: {
+      ...object(baseline.profile),
+      artifactRef: await f.artifacts.putJson({
+        operation: 'profile',
+        profile: { status: 'completed', kernels: [] },
+      }),
+    },
+  });
+  const analysisRef = await f.artifacts.putJson({
+    schemaVersion: 'rsi.operator-metrics-analysis/v1',
+    experimentId: f.context.experimentId,
+    round: 1,
+    parentCandidateRef: 'entry',
+    incumbentMeasurementRef: 'baseline',
+    diagnosticMeasurementRef: diagnosticRef,
+    sourceDigest: f.identity.sourceDigest,
+    sourceBundleDigest: f.identity.sourceBundleDigest,
+    resourcesDigest: f.identity.resourcesDigest,
+    embeddingDigest: f.identity.embeddingDigest,
+    hardwareDigest: null,
+    diagnosis: null,
+    knowledgeContext: '',
+    retrievalRef: null,
+    retrievalStatus: 'skipped',
+  });
+  const candidate = await f.context.readMeasurement('candidate-measurement');
+  object(object(candidate.metrics).latencyMeanMs).value = {
+    kind: 'scalar',
+    value: 9.9,
+  };
+  await f.facts.write('measurements', 'candidate-measurement', candidate);
+  const decisionRef = await f.artifacts.putJson({
+    ...object(await f.artifacts.readJson(f.summary.decisionRef)),
+    candidateValue: 9.9,
+    minRelativeImprovement: 0.02,
+    reason: 'Below the promotion threshold',
+  });
+  const context = f.context.extend({
+    callId: 'summarize',
+    directory: f.directory,
+    async readEvidence() {
+      return [];
+    },
+    async invokeAgent() {
+      return { text: 'Keep the incumbent.' };
+    },
+  });
+  const summarizer = await createOperatorSummarizer(
+    {
+      agentRef: 'agent',
+      promptFile: 'src/policies/operator-search/prompts-triton/summarize.md',
+    },
+    new RuntimeContext(),
+  );
+  const { historyRef } = await summarizer.execute(
+    {
+      phase: 'metrics',
+      action: 'summarize',
+      round: 1,
+      parentCandidateRef: 'entry',
+      incumbentMeasurementRef: 'baseline',
+      candidateDiagnosticMeasurementRef: null,
+      analysisRef,
+      historyRef: null,
+      actions: [
+        {
+          action: 'propose',
+          status: 'created',
+          reasonCode: 'created',
+          analysisRef,
+          candidateRef: 'candidate',
+          diffRef: 'diff',
+          rationale: 'Double the tile size',
+        },
+      ],
+      candidateRefs: ['candidate'],
+      measurementRefs: ['candidate-measurement'],
+      decisionRef,
+      outcome: 'verified-no-gain',
+    },
+    context,
+  );
+  const {
+    history,
+    summaries: [record],
+  } = await priorHistory(historyRef, 2, 'entry', context);
+  assert.ok(record?.experience);
+  const { result, action, condition, evidence } = record.experience;
+  assert.equal(result.wasTransformCorrect, true);
+  assert.equal(result.baselineMs, 10);
+  assert.equal(result.candidateMs, 9.9);
+  assert.ok(
+    result.improvement !== null && Math.abs(result.improvement - 0.01) < 1e-12,
+  );
+  assert.equal(result.accepted, false);
+  assert.equal(result.selectedCandidateRef, 'entry');
+  assert.equal(action.description, 'propose: created; Double the tile size');
+  assert.equal(condition.comparisonKey, baseline.comparisonKey);
+  assert.deepEqual(evidence, {
+    measurementRefs: ['candidate-measurement'],
+    decisionRef,
+  });
+  const claimed = 'propose: created; Halve the tile size';
+  const forgedRef = await f.artifacts.putJson({
+    ...record,
+    actionSummary: claimed,
+    experience: {
+      ...record.experience,
+      action: { ...action, description: claimed },
+    },
+  });
+  const forgedHistory = await f.artifacts.putJson({
+    ...history,
+    summaryRefs: [forgedRef],
+  });
+  await assert.rejects(
+    priorHistory(forgedHistory, 2, 'entry', context),
+    /original action report/i,
+  );
+  const { experience, actionReportRef, ...legacy } = record;
+  assert.ok(actionReportRef);
+  for (const previous of [legacy, { ...legacy, experience }]) {
+    const oldHistory = await f.artifacts.putJson({
+      ...history,
+      summaryRefs: [await f.artifacts.putJson(previous)],
+    });
+    assert.deepEqual(
+      (await priorHistory(oldHistory, 2, 'entry', context)).summaries,
+      [previous],
+    );
+  }
+
+  // A matching comparison key in both measurements cannot override differing actual protocols.
+  const changed = await f.artifacts.putJson({
+    ...conditions,
+    evaluation: {
+      ...object(conditions.evaluation),
+      protocol: { warmup: 1, repeat: 1 },
+    },
+  });
+  await f.facts.write('measurements', 'baseline', {
+    ...baseline,
+    conditions: { ...object(baseline.conditions), artifactRef: changed },
+  });
+  await assert.rejects(
+    priorHistory(historyRef, 2, 'entry', context),
+    /baseline.*condition/i,
+  );
+});
 
 test('analysis binds the explicit baseline measurement to its owned entry and effective conditions', async (t) => {
   const f = await fixture();

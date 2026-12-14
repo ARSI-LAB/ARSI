@@ -58,7 +58,7 @@ export async function createApplicationKernel(
       return {
         ...identity,
         kind: 'kernel-source',
-        format: 'triton-ascend',
+        format: config.format,
         directory,
         sourcePath,
         artifactRef: candidate.artifactRef,

@@ -42,7 +42,7 @@ test('operatorbench rejects invalid bound configs before acquiring a candidate, 
   const task = {
     directory: fileURLToPath(
       new URL(
-        '../../examples/artifacts/kernel/transpose-copy/task/',
+        '../../examples/artifacts/kernel/transpose-copy-triton/task/',
         import.meta.url,
       ),
     ),

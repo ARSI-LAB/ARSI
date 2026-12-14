@@ -103,7 +103,9 @@ async function fixture(t: TestContext, agents = ['backend']) {
     instructions: { type: 'string', 'x-rsi-path': 'directory' },
     prompt: file,
   });
-  register('agent.test', agentContract);
+  register('agent.test', agentContract, {
+    mode: { type: 'string', enum: ['fast', 'precise'], 'x-rsi-tunable': true },
+  });
   register('memory.test', memoryContract, {
     goalFile: file,
     resources: { type: 'object', properties: { a: file, b: file } },
@@ -308,7 +310,7 @@ test('Recipe Reflection declarations disable, inherit or replace the Policy targ
   }
 });
 
-test('Reflection requires a nonempty include and a local resource after exclusions', async (t) => {
+test('Reflection requires a resource or parameter after exclusions', async (t) => {
   const f = await fixture(t);
   const file = join(f.recipeDir, reflectionFile.configFile);
   for (const [declaration, reason] of [
@@ -319,6 +321,33 @@ test('Reflection requires a nonempty include and a local resource after exclusio
       /required property 'include'/,
     ],
     [{ targets: { include: {} } }, /fewer than 1 properties/],
+    [{ targets: { parameters: {} } }, /fewer than 1 properties/],
+    [{ targets: { parameters: { proposer: {} } } }, /fewer than 1 properties/],
+    [
+      { targets: { parameters: { unknown: { '/count': {} } } } },
+      /parameters: unknown binding unknown/,
+    ],
+    [
+      { targets: { parameters: { proposer: { '/prompt': {} } } } },
+      /Resource paths/,
+    ],
+    [
+      { targets: { parameters: { proposer: { '/prompt': { minimun: 0 } } } } },
+      /property name|additional properties/,
+    ],
+    [
+      { targets: { parameters: { backend: { '/mode': { enum: 'fast' } } } } },
+      /must be array/,
+    ],
+    [
+      {
+        targets: {
+          exclude: { backend: '*' },
+          parameters: { backend: { '/mode': {} } },
+        },
+      },
+      /excluded binding backend/,
+    ],
     [{ targets: { include: [] } }, /must be object/],
     [{ targets: { include: null } }, /must be object/],
     [
@@ -355,6 +384,33 @@ test('Reflection requires a nonempty include and a local resource after exclusio
     await writeFile(file, JSON.stringify(declaration));
     await assert.rejects(f.load({ reflection: reflectionFile }), reason);
   }
+});
+
+test('Reflection locks independent file and parameter permissions for different bindings', async (t) => {
+  const f = await fixture(t);
+  const defaults = object(f.policy.defaults);
+  object(object(defaults.bindings).backend).config = { mode: 'fast' };
+  const parameters = { '/mode': { enum: ['fast', 'precise'] } };
+  await writeFile(
+    join(f.recipeDir, reflectionFile.configFile),
+    JSON.stringify({
+      targets: {
+        include: { proposer: ['prompt'] },
+        parameters: { backend: parameters },
+      },
+    }),
+  );
+  const recipe = await f.load({ reflection: reflectionFile });
+  const locked = await lockDefinition(
+    recipe,
+    f.registry,
+    new FileArtifacts(join(f.root, 'artifacts')),
+    join(f.root, 'lock'),
+  );
+  assert.deepEqual(parseLockedReflection(locked.reflection!).targets, {
+    proposer: { resources: ['/prompt'] },
+    backend: { resources: [], parameters },
+  });
 });
 
 test('Reflection rejects explicitly included URLs and binding wildcards only select local paths', async (t) => {
@@ -530,6 +586,13 @@ test('definition locks preserve evolution configurations, source directories, se
     join(f.recipeDir, 'memory.yaml'),
     JSON.stringify({ directory: './seed' }),
   );
+  await writeFile(
+    join(f.policyDir, 'reflection.yaml'),
+    JSON.stringify({
+      targets: proposerTargets,
+      evidence: { window: 'cumulative' },
+    }),
+  );
   const recipe = await f.load({ memory: { configFile: './memory.yaml' } });
   const store = new FileArtifacts(join(f.root, 'artifacts'));
   const dir = join(f.root, 'lock');
@@ -544,6 +607,7 @@ test('definition locks preserve evolution configurations, source directories, se
   );
   assert.equal(memory.evidenceView, 'training');
   assert.equal(reflection.evidenceView, 'training');
+  assert.equal(reflection.evidenceWindow, 'cumulative');
   assert.equal(
     readResourceOrigins(locked)._memory!['/directory'],
     join(f.recipeDir, 'seed'),
@@ -576,6 +640,7 @@ test('definition locks preserve evolution configurations, source directories, se
   );
   assert.deepEqual(retried.memory, locked.memory);
   assert.equal(recovered.reflection?.evidenceView, 'training');
+  assert.equal(recovered.reflection?.evidenceWindow, 'cumulative');
   assert.deepEqual(retried.reflection, locked.reflection);
   assert.equal(
     recovered.bindings._evolutionAgent!.config.model,
@@ -625,6 +690,12 @@ test('invalid evolution declarations, resources, filters and parallel triggers r
       /step|required/,
     ],
     ['memory', { trigger: { every: 0 } }, /every/],
+    ['memory', { evidence: { window: 'cumulative' } }, /window/],
+    [
+      'reflection',
+      { targets: proposerTargets, evidence: { window: 'unknown' } },
+      /window/,
+    ],
     [
       'memory',
       { evidence: { excludeSteps: ['absent'] } },

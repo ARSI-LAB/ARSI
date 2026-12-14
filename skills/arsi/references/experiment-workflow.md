@@ -64,7 +64,7 @@ The CLI `run` command remains independent of doctor. This review is the skill's 
 
 ## Run bounded stages
 
-After the readiness review and execution authorization, establish a measured, correct baseline before search. Use small stages for feasibility, baseline/profile, a specific bottleneck, combination/regression checks and final end-to-end acceptance. Set explicit per-stage rounds, evaluation/model/operation budgets, elapsed bounds and cleanup reserve; include baseline and failed evaluations in estimates.
+After the readiness review and execution authorization, establish a measured, correct baseline before search. Use small stages for feasibility, baseline/profile, a specific bottleneck, combination/regression checks and final end-to-end acceptance. Set explicit per-stage rounds, evaluation and model budgets, elapsed bounds and cleanup reserve; include baseline and failed evaluations in estimates.
 
 Before each attempt read historical evidence and write the bottleneck, hypothesis, proposed change and expected effect. Prefer one interpretable change or a justified coupled set. Record candidate lineage, change, profile, correctness, performance, environment, usage and conclusion. After failure, classify infrastructure, correctness, capacity, noise or hypothesis failure; refine within a bounded budget. Revisit a failed approach only with a stated changed condition or new evidence.
 

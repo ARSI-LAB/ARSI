@@ -120,6 +120,47 @@ test('Binding merges nested declarations before applying defaults and keeps leaf
   assert.notDeepEqual(saved.config, binding.config);
 });
 
+test('only inherited policy resource paths evaluate against the application, even with a shared source directory', async (t) => {
+  const registry = new Registry();
+  t.after(() => registry.dispose());
+  register(registry, 'worker', {
+    type: 'object',
+    properties: {
+      inherited: { type: 'string', 'x-rsi-path': 'file' },
+      replaced: { type: 'string', 'x-rsi-path': 'file' },
+      message: { type: 'string' },
+    },
+  });
+  const pathExpression = '${{ application.config.path }}';
+  const literal = '${{ this.is.literal }}';
+  const binding = Binding.resolve({
+    name: 'worker',
+    required: contract,
+    registry,
+    application: { plugin: 'app', config: { path: './selected' } },
+    defaults: {
+      declaration: {
+        plugin: 'worker',
+        config: {
+          inherited: pathExpression,
+          replaced: literal,
+          message: literal,
+        },
+      },
+      directory: '.',
+    },
+    override: {
+      declaration: { config: { replaced: pathExpression } },
+      directory: '.',
+    },
+  });
+  assert.deepEqual(binding.config, {
+    inherited: resolve('selected'),
+    replaced: pathExpression,
+    message: literal,
+  });
+});
+
 test('Binding switches discard incompatible old config and withConfig validates a full immutable replacement', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
@@ -319,7 +360,7 @@ test('Operator message template overrides keep each declaration directory', asyn
   const registry = new Registry();
   t.after(() => registry.dispose());
   registry.registerOperation(operatorProposerDefinition);
-  const example = resolve('examples/artifacts/kernel/transpose-copy');
+  const example = resolve('examples/artifacts/kernel/transpose-copy-triton');
   const recipe = await readYaml(join(example, 'recipe.search.yaml'));
   const proposer = object(object(recipe.bindings).proposer);
   const defaults = {
@@ -791,3 +832,84 @@ test('Recipe rejects missing bindings and unavailable input roots during assembl
   );
   await assert.rejects(Recipe.load(path, registry), /state/);
 });
+
+for (const keyword of ['oneOf', 'anyOf']) {
+  test(`inherited paths resolve before ${keyword} constraints without evaluating inactive fields`, async (t) => {
+    const registry = new Registry();
+    t.after(() => registry.dispose());
+    register(registry, 'worker', {
+      type: 'object',
+      definitions: {
+        manifest: { type: 'string', pattern: '\\.json$', 'x-rsi-path': 'file' },
+      },
+      properties: {
+        source: {
+          [keyword]: [
+            {
+              type: 'object',
+              properties: {
+                kind: { const: 'file' },
+                value: { $ref: '#/definitions/manifest' },
+              },
+            },
+            {
+              type: 'object',
+              properties: {
+                kind: { const: 'text' },
+                value: { type: 'string' },
+              },
+            },
+          ],
+        },
+        resources: {
+          type: 'array',
+          items: {
+            [keyword]: [
+              { $ref: '#/definitions/manifest' },
+              { type: 'string', pattern: '/$', 'x-rsi-path': 'directory' },
+              { type: 'boolean' },
+            ],
+          },
+        },
+      },
+    });
+    const expression = '${{ application.config.path }}';
+    const load = (path: string, override: Record<string, string> = {}) =>
+      Binding.resolve({
+        name: 'worker',
+        registry,
+        required: contract,
+        application: { plugin: 'app', config: { path } },
+        defaults: {
+          directory: resolve('policy'),
+          declaration: {
+            plugin: 'worker',
+            config: {
+              source: { value: expression, kind: 'file' },
+              resources: [expression, false],
+            },
+          },
+        },
+        override: {
+          directory: resolve('recipe'),
+          declaration: { config: { source: override } },
+        },
+      }).config;
+    assert.deepEqual(load('./manifest.json'), {
+      source: { kind: 'file', value: resolve('policy/manifest.json') },
+      resources: [resolve('policy/manifest.json'), false],
+    });
+    assert.deepEqual(load('./manifest.json', { kind: 'text' }).source, {
+      kind: 'text',
+      value: expression,
+    });
+    assert.deepEqual(
+      load('./manifest.json', { value: './override.json' }).source,
+      { kind: 'file', value: resolve('recipe/override.json') },
+    );
+    assert.throws(
+      () => load('./invalid.txt'),
+      /Binding worker.config.*pattern/,
+    );
+  });
+}

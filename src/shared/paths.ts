@@ -1,5 +1,5 @@
 import type { JsonSchema, JsonValue } from '../contracts/index.js';
-import { visitConfigStrings } from './config-fields.js';
+import { visitConfigValues } from './config-fields.js';
 
 export interface ConfigPathField {
   pointer: string;
@@ -12,24 +12,31 @@ export interface ConfigPathField {
 export function configPathFields(
   schema: JsonSchema,
   value: JsonValue,
+  pending?: ReadonlySet<string>,
 ): ConfigPathField[] {
   const fields = new Map<string, ConfigPathField>();
-  visitConfigStrings(schema, value, (pointer, reference, shape) => {
-    const declaration = shape['x-rsi-path'];
-    const localOnly =
-      declaration === 'local-file' || declaration === 'local-directory';
-    const kind = localOnly ? declaration.slice('local-'.length) : declaration;
-    if (kind !== 'file' && kind !== 'directory') return;
-    const previous = fields.get(pointer);
-    if (previous && previous.kind !== kind)
-      throw new Error(`Conflicting path declarations at ${pointer}`);
-    fields.set(pointer, {
-      pointer,
-      kind,
-      reference,
-      localOnly: localOnly || previous?.localOnly === true,
-    });
-  });
+  visitConfigValues(
+    schema,
+    value,
+    (pointer, reference, shape) => {
+      if (typeof reference !== 'string') return;
+      const declaration = shape['x-rsi-path'];
+      const localOnly =
+        declaration === 'local-file' || declaration === 'local-directory';
+      const kind = localOnly ? declaration.slice('local-'.length) : declaration;
+      if (kind !== 'file' && kind !== 'directory') return;
+      const previous = fields.get(pointer);
+      if (previous && previous.kind !== kind && !pending?.has(pointer))
+        throw new Error(`Conflicting path declarations at ${pointer}`);
+      fields.set(pointer, {
+        pointer,
+        kind,
+        reference,
+        localOnly: localOnly || previous?.localOnly === true,
+      });
+    },
+    pending,
+  );
   return [...fields.values()];
 }
 

@@ -12,7 +12,7 @@ This tutorial shows how to configure an Application, choose a built-in Policy, a
 
 ## 0. Install and prepare the environment
 
-Use Node.js 24 (at least 24.19.0), pnpm 11.22.0, Git, and access to the pinned Git dependencies. **Run these commands from the source checkout**:
+Use Node.js 24 (at least 24.22.1), pnpm 11.22.0, Git, and access to the pinned Git dependencies. **Run these commands from the source checkout**:
 
 ```sh
 pnpm install --frozen-lockfile
@@ -231,7 +231,7 @@ Inspect the saved experiment status, Measurement status and coverage, and scores
 - [Configure Reflection](guides/reflection.md) to improve plugins using execution evidence and use plugin revisions in the current or future experiments.
 - [Use Watchdog](guides/watchdog.md) to recover an interrupted experiment and check what happened after a retry.
 - Tune inference service parameters with the [grid](../../examples/artifacts/inference/parameter-grid/README.md) or [Optuna](../../examples/artifacts/inference/parameter-tpe/README.md) example.
-- Optimize Triton-Ascend kernels with the [operator optimization example](../../examples/artifacts/kernel/transpose-copy/README.md), including NPU setup, Recipe fields, and evaluation configuration.
+- For operator optimization, see the [Triton-Ascend transpose-copy example](../../examples/artifacts/kernel/transpose-copy-triton/README.md) and the [Ascend C bias-GELU replay example](../../examples/artifacts/kernel/bias-gelu-ascendc/README.md).
 - [Write a Policy](guides/writing-policies.md) to change the experiment flow or stopping rules.
 - [Write and register a plugin](guides/writing-plugins.md) for a Policy to call.
 - [Subscribe to or publish Runtime events](guides/runtime-events.md) from an extension.

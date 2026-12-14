@@ -183,6 +183,13 @@ export class Recipe {
           `Binding ${name} is not declared in Policy ${policy.id} require`,
         );
     }
+    const application = Binding.resolve({
+      name: 'application',
+      required: applicationContract,
+      registry,
+      override: { declaration: data.application, directory },
+    });
+    const applicationData = application.toJSON();
     const bindings: Record<string, Binding> = {};
     for (const name of Object.keys(policy.requirements)) {
       bindings[name] = Binding.fromPolicy(
@@ -191,17 +198,12 @@ export class Recipe {
         registry,
         provided,
         directory,
+        applicationData,
       );
     }
     const watchdog = data.watchdog as WatchdogConfig | false;
     if (watchdog && watchdog.agentRef !== undefined)
       selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
-    const application = Binding.resolve({
-      name: 'application',
-      required: applicationContract,
-      registry,
-      override: { declaration: data.application, directory },
-    });
     const budget = parseBudget(data.budget);
     const source = {
       policy,

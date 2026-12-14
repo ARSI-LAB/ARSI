@@ -8,10 +8,10 @@ This example optimizes the Office discipline prompt with GEPA v2. The
 
 ## Running
 
-Prepare Node 24.19 or newer within the Node 24 release line, install the project
-dependencies, and configure the Evaluator's WorkBuddy Office execution
-environment. The pinned Evaluator SDK requires Node >=24.19.0. Run the following
-commands from the repository root.
+Use Node.js 24.22.1 or later in the Node.js 24 release line, as required by the
+pinned Evaluator SDK. Install the project dependencies and configure the
+Evaluator's WorkBuddy Office environment. Run the following commands from the
+repository root.
 
 Configure `MODEL_ENDPOINT`, `MODEL_API_KEY`, `GEPA_WORKBUDDY_SOURCE` and
 `GEPA_WORKBUDDY_CACHE` in the execution environment. The model name is a proxy

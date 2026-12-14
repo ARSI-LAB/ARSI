@@ -2,6 +2,7 @@ import type { DoctorContext, DoctorRule } from '../../contracts/index.js';
 import { missingInputError } from '../../shared/doctor-check.js';
 import { parseConfig } from '../../shared/schema.js';
 import { missingPath } from '../shared/doctor/checks.js';
+import { prepareAgentProject } from '../shared/agent-editing/project.js';
 import { loadOperatorTask } from '../shared/operator-task.js';
 import type { OperatorProposerConfig } from './schema.js';
 import { loadOperatorResources, readHardwareContext } from './resources.js';
@@ -42,6 +43,25 @@ export function checkOperatorProposer(context: DoctorContext): DoctorRule[] {
       reason:
         'Restore the configured prompts and external operator knowledge inputs.',
     },
+    ...(config.skills?.length
+      ? [
+          {
+            id: 'operator-skills',
+            check: async (signal: AbortSignal) => {
+              await prepareAgentProject(
+                context.runtime.extend({ signal }),
+                'Inspect configured operator skills.',
+                {},
+                config.skills ?? [],
+                [],
+              );
+              return true;
+            },
+            reason:
+              'Restore configured skill directories, SKILL.md and their referenced files.',
+          },
+        ]
+      : []),
     {
       id: 'hardware-context',
       check: config.hardwareContextFile ? isHardwareContextReadable : undefined,

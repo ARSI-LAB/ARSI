@@ -1,5 +1,9 @@
 import { fullEvidenceText } from '../../shared/evidence-redaction.js';
-import type { RuntimeEvolutionEvidenceView } from '../../contracts/runtime-evolution.js';
+import type {
+  RuntimeEvolutionEvidenceView,
+  ReflectionEvidenceWindow,
+} from '../../contracts/runtime-evolution.js';
+import { revisionParameterPaths } from './parameters.js';
 import { memberPath, parseCoveringRoots } from './resources.js';
 import { parseFileTree } from '../../contracts/index.js';
 import { persistFact } from '../storage/persistence-error.js';
@@ -20,7 +24,11 @@ import {
 import { projectEvidence } from '../services/facts/evidence.js';
 import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
 import { safeId } from '../storage/index.js';
-import type { EvidenceCall } from './evidence-window.js';
+import type {
+  EvidenceCall,
+  SummaryEvidence,
+} from '../../contracts/models/summary-evidence.js';
+import { redactJsonSecrets, secretValues } from '../../shared/secrets.js';
 import type { RuntimeEvolutionObserve } from './schema.js';
 import { projectCandidateEvidence } from './candidate-evidence.js';
 import { executionEvidencePackets } from '../services/facts/evidence-packets.js';
@@ -44,6 +52,8 @@ export interface EvidenceOptions {
   stepPath?: string;
   directory?: string;
   view?: RuntimeEvolutionEvidenceView;
+  window?: ReflectionEvidenceWindow;
+  summaryEvidence?: SummaryEvidence;
   isAgentBinding?(binding: string): boolean;
   currentRevisionRefs?: JsonObject;
 }
@@ -55,6 +65,39 @@ export interface EvolutionEvidence {
 function task(call: EvidenceCall): JsonValue {
   const value = call.input.taskId ?? call.input.task ?? call.input.dataset;
   return typeof value === 'string' || typeof value === 'number' ? value : null;
+}
+
+async function readSummary(
+  context: RuntimeContext,
+  call: EvidenceCall,
+  rules: SummaryEvidence,
+): Promise<string | undefined> {
+  const { output } = call;
+  if (
+    call.record.status !== 'succeeded' ||
+    typeof output.summaryRef !== 'string' ||
+    !output.summaryRef.startsWith('artifact:')
+  )
+    return;
+  let value: JsonValue;
+  try {
+    value = await context.artifacts.readJson(output.summaryRef);
+  } catch (error) {
+    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      return;
+    throw error;
+  }
+  if (
+    value === null ||
+    typeof value !== 'object' ||
+    Array.isArray(value) ||
+    value.access === 'private' ||
+    value.visibility === 'private' ||
+    value.experimentId !== context.experimentId ||
+    !rules.matchesArtifact(call, value)
+  )
+    return;
+  return canonical(redactJsonSecrets(value, secretValues()));
 }
 
 /** A persisted, scope-local trigger snapshot. References, not arbitrary strings, authorize expansion. */
@@ -82,6 +125,7 @@ export async function collectEvolutionEvidence(
     excludedMeasurements,
     excludedProducers,
     withheldSelections,
+    summaryIds,
     restrictedWorkspaces,
   } = window;
   const files: JsonObject = {};
@@ -375,7 +419,25 @@ export async function collectEvolutionEvidence(
         ),
       };
     }
-    if (!includeExecutionDetails) record = summary;
+    const isSummary = summaryIds.has(id);
+    if (
+      options.kind === 'reflection' &&
+      includeTrainingFeedback &&
+      isSummary &&
+      options.summaryEvidence &&
+      !restrictedWorkspaces.has(id) &&
+      entry.role === 'primary'
+    ) {
+      const body = await readSummary(context, call, options.summaryEvidence);
+      if (body !== undefined) {
+        const summaryPath = `context/evolution/calls/${id}-summary.json`;
+        storeDocument(summaryPath, body, detailLimit - bytes);
+        entry.summaryPath = summaryPath;
+        summary.summaryPath = summaryPath;
+      }
+    }
+    if (!includeExecutionDetails || (restrictedWorkspaces.has(id) && isSummary))
+      record = summary;
     store(path, safeText(record));
     if (typeof call.output.diffRef === 'string')
       await artifactText(
@@ -698,6 +760,8 @@ export async function collectEvolutionEvidence(
                     directory: member.kind === 'directory',
                   })),
               );
+        for (const path of revisionParameterPaths(record, bindings))
+          scopes.push({ path, directory: false });
         const tree = parseFileTree(
           await context.artifacts.readJson(record.resourceRef),
         );
@@ -935,6 +999,7 @@ export async function collectEvolutionEvidence(
     sources,
     view: 'evolution-observations/v1',
     evidenceView: view,
+    ...(options.window ? { evidenceWindow: options.window } : {}),
     capturedAt: options.capturedAt,
     boundaryId: options.identity,
     windowStart: Number.isFinite(windowStart)

@@ -18,6 +18,7 @@ import {
   sdkProvenanceSchema,
   sdkDetailsSchema,
 } from './measurement-schema.js';
+import { projectMetricProfile } from '../shared/operator-attempt/metric-evidence.js';
 import type { SdkOperatorResult } from './result.js';
 
 export async function recordSdkMeasurement(
@@ -32,12 +33,13 @@ export async function recordSdkMeasurement(
   conditions: JsonObject,
   entries: JsonValue[],
   context: RuntimeContext,
-  operation: 'evaluate' | 'profile',
+  operation: 'evaluate' | 'profile' | 'full-call',
 ): Promise<string> {
   const rawRef = await context.artifacts.putJson(result.native);
   const completed =
     result.status === 'completed' && result.cleanup === 'confirmed';
   const isProfile = operation === 'profile';
+  const isFullCall = operation === 'full-call';
   const valid =
     completed &&
     (isProfile
@@ -61,7 +63,7 @@ export async function recordSdkMeasurement(
       id,
       unit,
       'scalar',
-      `kernel-v1 ${id}`,
+      `${isFullCall ? 'kernel-full-call/v1' : 'kernel-v1'} ${id}`,
       'single fixed case; native mean',
     );
     return value === null
@@ -87,26 +89,38 @@ export async function recordSdkMeasurement(
           'candidateValid',
           'boolean',
           completed && result.valid !== null ? Number(result.valid) : null,
-          pointer + '/assessment/checks',
+          pointer +
+            (isFullCall ? '/fullCall/precisionPassed' : '/assessment/checks'),
         ),
-        latencyMeanMs: await scalar(
-          'latencyMeanMs',
-          'ms',
-          valid ? result.candidateMs : null,
-          pointer + '/candidateMs',
-        ),
-        referenceMeanMs: await scalar(
-          'referenceMeanMs',
-          'ms',
-          valid ? result.referenceMs : null,
-          pointer + '/referenceMs',
-        ),
-        speedupVsReference: await scalar(
-          'speedupVsReference',
-          'ratio',
-          valid ? result.speedup : null,
-          pointer + '/speedup',
-        ),
+        ...(isFullCall
+          ? {
+              fullCallMeanMs: await scalar(
+                'fullCallMeanMs',
+                'ms',
+                valid ? result.candidateMs : null,
+                pointer + '/fullCall/meanMs',
+              ),
+            }
+          : {
+              latencyMeanMs: await scalar(
+                'latencyMeanMs',
+                'ms',
+                valid ? result.candidateMs : null,
+                pointer + '/candidateMs',
+              ),
+              referenceMeanMs: await scalar(
+                'referenceMeanMs',
+                'ms',
+                valid ? result.referenceMs : null,
+                pointer + '/referenceMs',
+              ),
+              speedupVsReference: await scalar(
+                'speedupVsReference',
+                'ratio',
+                valid ? result.speedup : null,
+                pointer + '/speedup',
+              ),
+            }),
       };
   entries.push({
     id: 'native-sdk',
@@ -123,6 +137,28 @@ export async function recordSdkMeasurement(
     schemaVersion: 'rsi.measurement-evidence/v1',
     entries,
   });
+  const diagnostics = result.diagnostics.map((d) => ({
+    kind: 'operator',
+    code: d.code,
+    message: d.message,
+    source: {
+      artifactRef: rawRef,
+      pointer: d.sourcePointer ?? '/snapshot/records/0',
+    },
+    truncated: d.truncated ?? false,
+  }));
+  // Normalized training feedback carries public profile observations without exposing native SDK internals.
+  if (completed && result.profile !== null)
+    diagnostics.unshift({
+      kind: 'operator',
+      code: 'OPERATOR_PROFILE',
+      message: JSON.stringify({
+        ...projectMetricProfile(result.profile),
+        error: result.profile.error ?? null,
+      }),
+      source: { artifactRef: rawRef, pointer: pointer + '/profiling' },
+      truncated: false,
+    });
   const feedback = object({
     schemaVersion: 'rsi.evaluation-feedback/v1',
     itemId: caseId,
@@ -130,7 +166,11 @@ export async function recordSdkMeasurement(
     executionStatus: result.status,
     scoreStatus: completed ? 'valid' : 'unknown',
     passed: completed ? result.valid : null,
-    primaryReward: isProfile ? null : 'latencyMeanMs',
+    primaryReward: isProfile
+      ? null
+      : isFullCall
+        ? 'fullCallMeanMs'
+        : 'latencyMeanMs',
     passThreshold: null,
     checks: (result.assessment?.checks ?? []).map((c, i) => ({
       id: `${c.id}/seed-${c.seed}/call-${c.call}`,
@@ -143,27 +183,20 @@ export async function recordSdkMeasurement(
       },
     })),
     checksComplete: completed && result.valid === true,
-    diagnostics: result.diagnostics.slice(0, 32).map((d) => ({
-      kind: 'operator',
-      code: d.code,
-      message: d.message,
-      source: {
-        artifactRef: rawRef,
-        pointer: d.sourcePointer ?? '/snapshot/records/0',
-      },
-      truncated: d.truncated ?? false,
-    })),
-    truncated: result.diagnostics.length > 32,
+    diagnostics: diagnostics.slice(0, 32),
+    truncated: diagnostics.length > 32,
     source: { artifactRef: rawRef, pointer },
   });
   const details = object({
     mode: 'sdk',
-    operation: isProfile ? 'profile' : 'evaluate',
+    operation,
+    ...(result.fullCall && { fullCall: result.fullCall }),
     sourceDigest: source.sourceDigest,
     sourceBundleDigest: source.sourceBundleDigest,
     caseId,
     assessment: result.assessment,
     profile: result.profile,
+    ...(result.hotspots && { hotspots: result.hotspots }),
   });
   const detailRef = await typed(
     context,

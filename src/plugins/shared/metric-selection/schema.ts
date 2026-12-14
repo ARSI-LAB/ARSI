@@ -15,7 +15,7 @@ export type MetricSelectorConfig = {
   statistic?: MetricStatistic;
   constraints?: MetricConstraint[];
   minRelativeImprovement?: number;
-  tieBreak?: 'retain-incumbent';
+  tieBreak?: 'retain-incumbent' | 'prefer-candidate';
 };
 export type ResolvedMetricSelectorConfig = MetricSelectorConfig &
   Required<
@@ -58,7 +58,10 @@ export const configSchema: JsonSchema = recordSchema(
       exclusiveMaximum: 1,
       default: 0,
     },
-    tieBreak: { const: 'retain-incumbent', default: 'retain-incumbent' },
+    tieBreak: {
+      enum: ['retain-incumbent', 'prefer-candidate'],
+      default: 'retain-incumbent',
+    },
   },
   [],
 );

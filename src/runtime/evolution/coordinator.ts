@@ -15,7 +15,12 @@ import type { MemoryConfig, ReflectionConfig } from './schema.js';
 
 type CoordinatorOptions = Pick<
   CycleOptions,
-  'context' | 'directory' | 'getDefinition' | 'callId' | 'invoke'
+  | 'context'
+  | 'directory'
+  | 'getDefinition'
+  | 'callId'
+  | 'invoke'
+  | 'summaryEvidence'
 > & {
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
@@ -110,6 +115,7 @@ export class RuntimeEvolutionCoordinator {
       invoke,
       callId,
       getDefinition,
+      summaryEvidence: this.options.summaryEvidence,
       bindings: activation.bindings,
       revisionRefs: activation.revisionRefs,
     };
@@ -120,8 +126,8 @@ export class RuntimeEvolutionCoordinator {
         sourceResources,
         reflectionRevisionRef: activation.reflectionRevisionRef,
         initialize: (parents, head) => activation.initialize(parents, head),
-        save: (changes, revisions, id, head) =>
-          activation.saveRevisions(changes, revisions, id, head),
+        save: (changes, revisions, id, head, assertScope) =>
+          activation.saveRevisions(changes, revisions, id, head, assertScope),
       });
     if (kind !== 'memory' || !this.memory)
       throw new Error('Unknown runtime evolution module ' + kind);

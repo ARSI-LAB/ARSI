@@ -8,7 +8,7 @@ import {
   type OperatorSummarizerOutput,
   type RuntimeContext,
 } from '../../contracts/index.js';
-import { canonical, strings } from '../../shared/json.js';
+import { strings } from '../../shared/json.js';
 import { parseConfig, validate } from '../../shared/schema.js';
 import {
   requestOperatorAgent,
@@ -16,6 +16,8 @@ import {
   type OperatorStageInput,
 } from '../shared/operator-attempt/agent.js';
 import {
+  describeAttemptActions,
+  operatorExperience,
   readMetricsAnalysis,
   priorHistory,
   profile,
@@ -44,36 +46,6 @@ import {
   candidateMetricFeedback,
   projectMetricProfile,
 } from '../shared/operator-attempt/metric-evidence.js';
-
-function validateActions(
-  input: OperatorSummarizerInput,
-  parentRef: string,
-): void {
-  let current = parentRef;
-  const created: string[] = [];
-  for (const [index, action] of input.actions.entries()) {
-    if (
-      action.analysisRef !== input.analysisRef ||
-      action.action !== (index === 0 ? 'propose' : 'repair')
-    )
-      throw new Error('Operator summary action order or analysis mismatch');
-    if (action.status === 'created') {
-      current = action.candidateRef;
-      created.push(current);
-    } else if (
-      index !== input.actions.length - 1 ||
-      action.candidateRef !== current
-    )
-      throw new Error('Operator summary terminal action mismatch');
-  }
-  const first = input.actions[0]!;
-  if (
-    (first.status === 'failed') !== (input.outcome === 'proposal-failed') ||
-    (first.status === 'no-change') !== (input.outcome === 'no-change') ||
-    (created.length && canonical(created) !== canonical(input.candidateRefs))
-  )
-    throw new Error('Operator summary action results differ from attempt');
-}
 
 async function summaryExplanation(
   agentRef: string,
@@ -199,6 +171,7 @@ export const createOperatorSummarizer: OperationDefinition<
     input: OperatorSummarizerInput,
     parentRef: string,
     baselineMeasurementRef: string,
+    actionSummary: string,
     details: JsonObject & { facts: { baselineMs: number } },
     context: RuntimeContext,
   ) {
@@ -212,13 +185,6 @@ export const createOperatorSummarizer: OperationDefinition<
       context,
     );
     const source = await readOperatorSource(candidate, measurement, context);
-    const actionSummary = input.actions
-      .map((action) =>
-        input.phase === 'static'
-          ? action.rationale
-          : `${action.action}: ${action.status}; ${action.rationale}`,
-      )
-      .join('\n');
     const evidence = input.measurementRefs.length
       ? await context.readEvidence(input.measurementRefs, {
           view: 'training-summary',
@@ -286,8 +252,13 @@ export const createOperatorSummarizer: OperationDefinition<
     async execute(input, context) {
       context.signal.throwIfAborted();
       const prompt = await readSummaryPrompt(config.promptFile, context.signal);
+      const actionSummary = describeAttemptActions(
+        input,
+        input.phase === 'static'
+          ? input.entryCandidateRef
+          : input.parentCandidateRef,
+      );
       if (input.phase === 'static') {
-        validateActions(input, input.entryCandidateRef);
         const analysis = await readAnalysis(input.analysisRef, null, context);
         if (input.entryCandidateRef !== analysis.identity.entryCandidateRef)
           throw new Error('Operator summary entry mismatch');
@@ -313,6 +284,7 @@ export const createOperatorSummarizer: OperationDefinition<
           input,
           input.entryCandidateRef,
           baselineMeasurementRef,
+          actionSummary,
           {
             analysis,
             facts,
@@ -338,12 +310,8 @@ export const createOperatorSummarizer: OperationDefinition<
           context,
         );
       }
-      validateActions(input, input.parentCandidateRef);
-      const { analysis, parent, diagnostic } = await readMetricsAnalysis(
-        input.analysisRef,
-        input.round,
-        context,
-      );
+      const { analysis, parent, baseline, diagnostic } =
+        await readMetricsAnalysis(input.analysisRef, input.round, context);
       if (
         analysis.parentCandidateRef !== input.parentCandidateRef ||
         analysis.incumbentMeasurementRef !== input.incumbentMeasurementRef
@@ -394,6 +362,7 @@ export const createOperatorSummarizer: OperationDefinition<
         input,
         parent.ref,
         input.incumbentMeasurementRef,
+        actionSummary,
         {
           analysis,
           facts,
@@ -402,21 +371,26 @@ export const createOperatorSummarizer: OperationDefinition<
         },
         context,
       );
-      return storeSummary(
-        {
-          schemaVersion: 'rsi.operator-metrics-summary/v1',
-          ...content,
-          facts,
-          round: input.round,
-          parentCandidateRef: parent.ref,
-          incumbentMeasurementRef: input.incumbentMeasurementRef,
-          candidateDiagnosticMeasurementRef:
-            input.candidateDiagnosticMeasurementRef,
-          ...(feedback === null ? {} : { candidateProfileFeedback: feedback }),
-        },
-        prior.history,
-        context,
+      const summary: MetricsSummary = {
+        schemaVersion: 'rsi.operator-metrics-summary/v1',
+        ...content,
+        facts,
+        round: input.round,
+        actionReportRef: await context.artifacts.putJson({
+          actions: input.actions,
+        }),
+        parentCandidateRef: parent.ref,
+        incumbentMeasurementRef: input.incumbentMeasurementRef,
+        candidateDiagnosticMeasurementRef:
+          input.candidateDiagnosticMeasurementRef,
+        ...(feedback === null ? {} : { candidateProfileFeedback: feedback }),
+      };
+      summary.experience = operatorExperience(
+        summary,
+        baseline,
+        analysis.diagnosticMeasurementRef,
       );
+      return storeSummary(summary, prior.history, context);
     },
     async dispose() {},
   };

@@ -84,6 +84,11 @@ async function fixture(t: TestContext) {
     target: { schema: target('input.py') },
     baseline: { directory: baseline },
   };
+  const kernelConfig = {
+    ...config,
+    format: 'triton-ascend',
+    entryFile: 'input.py',
+  };
   const policy = new Policy({
     schemaVersion: 'rsi.policy/v1',
     id: 'doctor.fixture',
@@ -98,7 +103,7 @@ async function fixture(t: TestContext) {
       id: 'doctor-fixture',
       application: {
         plugin: 'application.kernel',
-        config: { ...config, entryFile: 'input.py' },
+        config: kernelConfig,
       },
       policy: { id: policy.id },
     },
@@ -121,11 +126,11 @@ async function fixture(t: TestContext) {
     };
     return diagnoseBinding(registry, context);
   };
-  return { root, baseline, config, runtime, controller, run };
+  return { root, baseline, config, kernelConfig, runtime, controller, run };
 }
 
 test('doctor verifies a configured kernel entry with an editable helper and reports a missing entry', async (t) => {
-  const { baseline, config, runtime, run } = await fixture(t);
+  const { baseline, kernelConfig, runtime, run } = await fixture(t);
   await mkdir(join(baseline, 'pkg'));
   await writeFile(
     join(baseline, 'pkg/entry.py'),
@@ -137,7 +142,7 @@ test('doctor verifies a configured kernel entry with an editable helper and repo
   );
   await rm(join(baseline, 'input.py'));
   const settings = {
-    ...config,
+    ...kernelConfig,
     entryFile: 'pkg/entry.py',
     target: { schema: target('helper.py') },
   };
@@ -622,7 +627,7 @@ else setInterval(() => {}, 1000);
 });
 
 test('doctor disposes a cancelled application acquisition and leaves no workspace', async (t) => {
-  const { config, runtime, controller, run } = await fixture(t);
+  const { kernelConfig, runtime, controller, run } = await fixture(t);
   const create = runtime.workspaces.create.bind(runtime.workspaces);
   let calls = 0;
   runtime.workspaces.create = async (...args) => {
@@ -632,7 +637,7 @@ test('doctor disposes a cancelled application acquisition and leaves no workspac
     return result;
   };
   await assert.rejects(
-    run('application.kernel', { ...config, entryFile: 'input.py' }),
+    run('application.kernel', kernelConfig),
     /cancelled after materialization/,
   );
   assert.deepEqual(await readdir(runtime.workspaces.directory), []);
@@ -644,7 +649,7 @@ test('doctor disposes a cancelled application acquisition and leaves no workspac
 });
 
 test('doctor releases an application lease after its probe deadline while the command remains active', async (t) => {
-  const { config, runtime, controller, run } = await fixture(t);
+  const { kernelConfig, runtime, controller, run } = await fixture(t);
   const create = runtime.workspaces.create.bind(runtime.workspaces);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   let calls = 0;
@@ -653,10 +658,7 @@ test('doctor releases an application lease after its probe deadline while the co
     if (++calls === 2) t.mock.timers.tick(60_000);
     return result;
   };
-  const result = await run('application.kernel', {
-    ...config,
-    entryFile: 'input.py',
-  });
+  const result = await run('application.kernel', kernelConfig);
   assert.match(
     result.checks.find((check) => check.id === 'acquire-instance')?.reason ??
       '',
@@ -673,17 +675,14 @@ test('doctor releases an application lease after its probe deadline while the co
 });
 
 test('doctor retains release failure and unconfirmed cleanup in its first failed instance check', async (t) => {
-  const { config, runtime, run } = await fixture(t);
+  const { kernelConfig, runtime, run } = await fixture(t);
   const release = runtime.workspaces.release.bind(runtime.workspaces);
   let calls = 0;
   t.mock.method(runtime.workspaces, 'release', async (ref: string) => {
     if (++calls === 2) throw new Error('release-probe-fixture');
     await release(ref);
   });
-  const result = await run('application.kernel', {
-    ...config,
-    entryFile: 'input.py',
-  });
+  const result = await run('application.kernel', kernelConfig);
   assert.equal(result.checks.length, 3);
   assert.deepEqual(
     result.checks.map(({ id, status }) => ({ id, status })),

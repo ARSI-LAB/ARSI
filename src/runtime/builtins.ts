@@ -11,6 +11,7 @@ import { codexDefinition } from '../plugins/agent-codex/index.js';
 import { traeDefinition } from '../plugins/agent-trae/index.js';
 import { proposerDefinition } from '../plugins/proposer-agent/index.js';
 import { operatorProposerDefinition } from '../plugins/proposer-operator/index.js';
+import { operatorSummaryEvidence } from '../plugins/summarizer-operator/evidence.js';
 import { operatorSummarizerDefinition } from '../plugins/summarizer-operator/index.js';
 import { gridProposerDefinition } from '../plugins/proposer-grid/index.js';
 import { optunaProposerDefinition } from '../plugins/proposer-optuna/index.js';
@@ -26,6 +27,13 @@ import { artifactSelectorDefinition } from '../plugins/selector-artifacts/index.
 import { kernelApplicationDefinition } from '../plugins/application-kernel/index.js';
 import { operatorbenchDefinition } from '../plugins/evaluator-operatorbench/index.js';
 import type { OperationDefinition } from '../contracts/index.js';
+import type { SummaryEvidence } from '../contracts/models/summary-evidence.js';
+
+declare module '@deepseek-ai/cordis' {
+  interface Context {
+    rsiSummaryEvidence: SummaryEvidence;
+  }
+}
 
 /** Only supervised workers install the internal diagnosis service. */
 export async function registerWorkerWatchdog(
@@ -37,6 +45,7 @@ export async function registerWorkerWatchdog(
 
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
+  registry.context.provide('rsiSummaryEvidence', operatorSummaryEvidence);
   registry.registerApplication(agentbundleDefinition);
   registry.registerApplication(inferenceDefinition);
   registry.registerApplication(kernelApplicationDefinition);

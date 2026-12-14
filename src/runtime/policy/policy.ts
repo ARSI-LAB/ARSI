@@ -58,6 +58,7 @@ export class Policy {
   readonly inputDefaults: JsonObject;
   readonly stateInitial: JsonObject;
   readonly requirements: Readonly<Record<string, PluginContract>>;
+  readonly bindingSchemas: Readonly<Record<string, JsonSchema>>;
   readonly defaults: JsonObject;
   readonly steps: readonly Step[];
   readonly flowIndex: FlowIndex;
@@ -128,6 +129,7 @@ export class Policy {
       object(policy.state === undefined ? {} : policy.state, 'policy.state'),
     );
     const requirements: Record<string, PluginContract> = {};
+    const bindingSchemas: Record<string, JsonSchema> = {};
     for (const [name, raw] of Object.entries(
       object(policy.require === undefined ? {} : policy.require, 'require'),
     )) {
@@ -138,7 +140,13 @@ export class Policy {
       )
         throw new Error(`require: invalid or reserved dependency ${name}`);
       const entry = object(raw, `require.${name}`);
-      unknownKeys(entry, ['contract'], `require.${name}`);
+      unknownKeys(entry, ['contract', 'binding_schema'], `require.${name}`);
+      if (entry.binding_schema !== undefined)
+        bindingSchemas[name] = schema(
+          entry.binding_schema,
+          `require.${name}.binding_schema`,
+          true,
+        );
       const contractId = string(entry.contract, `require.${name}.contract`);
       if (!options.contracts)
         throw new Error(
@@ -156,6 +164,7 @@ export class Policy {
       }
     }
     this.requirements = Object.freeze(requirements);
+    this.bindingSchemas = Object.freeze(bindingSchemas);
     this.defaults = freezeSnapshot(
       object(policy.defaults === undefined ? {} : policy.defaults, 'defaults'),
     );
@@ -240,7 +249,12 @@ export class Policy {
       require: Object.fromEntries(
         Object.entries(this.requirements).map(([name, contract]) => [
           name,
-          { contract: contract.id },
+          {
+            contract: contract.id,
+            ...(Object.hasOwn(this.bindingSchemas, name) && {
+              binding_schema: this.bindingSchemas[name],
+            }),
+          },
         ]),
       ),
       defaults: this.defaults,

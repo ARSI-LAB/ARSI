@@ -1,6 +1,7 @@
 {
   "schemaVersion": "rsi.kernel-task/v1",
   "id": "transpose-copy",
+  "replay": "replay.py",
   "cases": [
     {
       "id": "fixed",

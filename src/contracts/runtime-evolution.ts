@@ -20,6 +20,13 @@ export const runtimeEvolutionEvidenceViews = [
 export type RuntimeEvolutionEvidenceView =
   (typeof runtimeEvolutionEvidenceViews)[number];
 
+export const runtimeEvolutionEvidenceWindows = [
+  'incremental',
+  'cumulative',
+] as const;
+export type ReflectionEvidenceWindow =
+  (typeof runtimeEvolutionEvidenceWindows)[number];
+
 export type EvidenceDeclaration = {
   view?: RuntimeEvolutionEvidenceView;
   includeBindings?: string[];
@@ -39,8 +46,39 @@ export type MemoryConfiguration = RuntimeEvolutionFile & {
   targets?: { include?: string[]; exclude?: string[] };
 };
 export type ResourceSelection = Record<string, string[] | '*'>;
+export type ReflectionParameterRules = Record<string, JsonObject>;
+
+/** Scalar assertions only. Defaults and resource annotations belong to the plugin. */
+export const reflectionParameterKeywords = [
+  'type',
+  'enum',
+  'const',
+  'minimum',
+  'maximum',
+  'exclusiveMinimum',
+  'exclusiveMaximum',
+  'multipleOf',
+  'minLength',
+  'maxLength',
+  'pattern',
+];
+export const reflectionParameterRulesSchema = {
+  type: 'object',
+  minProperties: 1,
+  propertyNames: { pattern: '^/' },
+  additionalProperties: {
+    type: 'object',
+    propertyNames: { enum: reflectionParameterKeywords },
+    allOf: [{ $ref: 'http://json-schema.org/draft-07/schema#' }],
+  },
+};
+type ParameterSelection = Record<string, ReflectionParameterRules>;
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
-  targets: { include: ResourceSelection; exclude?: ResourceSelection };
+  evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
+  targets: { exclude?: ResourceSelection } & (
+    | { include: ResourceSelection; parameters?: ParameterSelection }
+    | { include?: ResourceSelection; parameters: ParameterSelection }
+  );
 };
 
 const name = { type: 'string', minLength: 1, pattern: '\\S' };
@@ -78,17 +116,6 @@ export const runtimeEvolutionDeclarationSchema: JsonObject = {
 };
 const common = {
   trigger: runtimeEvolutionTriggerSchema,
-  evidence: {
-    type: 'object',
-    properties: {
-      view: { enum: [...runtimeEvolutionEvidenceViews] },
-      includeBindings: runtimeEvolutionNames,
-      excludeBindings: runtimeEvolutionNames,
-      includeSteps: runtimeEvolutionNames,
-      excludeSteps: runtimeEvolutionNames,
-    },
-    additionalProperties: false,
-  },
   goal: name,
   budget: {
     type: 'object',
@@ -122,6 +149,20 @@ export function runtimeEvolutionFileSchema(
     ...(kind === 'reflection' ? { required: ['targets'] } : {}),
     properties: {
       ...common,
+      evidence: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          view: { enum: [...runtimeEvolutionEvidenceViews] },
+          ...(kind === 'reflection'
+            ? { window: { enum: [...runtimeEvolutionEvidenceWindows] } }
+            : {}),
+          includeBindings: runtimeEvolutionNames,
+          excludeBindings: runtimeEvolutionNames,
+          includeSteps: runtimeEvolutionNames,
+          excludeSteps: runtimeEvolutionNames,
+        },
+      },
       implementation: {
         type: 'object',
         properties: {
@@ -143,10 +184,15 @@ export function runtimeEvolutionFileSchema(
               },
             }
           : {
-              required: ['include'],
+              anyOf: [{ required: ['include'] }, { required: ['parameters'] }],
               properties: {
                 include: { ...resources, minProperties: 1 },
                 exclude: resources,
+                parameters: {
+                  type: 'object',
+                  minProperties: 1,
+                  additionalProperties: reflectionParameterRulesSchema,
+                },
               },
             }),
       },

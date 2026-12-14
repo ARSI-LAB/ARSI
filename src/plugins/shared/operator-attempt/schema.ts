@@ -4,6 +4,10 @@ import {
   type OperatorAttemptOutcome,
 } from '../../../contracts/plugin-types/summarizer-operator.js';
 import { recordSchema } from '../../../contracts/models/measurement.js';
+import {
+  operatorProposerContract,
+  type OperatorProposerOutput,
+} from '../../../contracts/plugin-types/proposer-operator.js';
 
 export type OperatorAgentStage =
   | 'diagnose'
@@ -19,6 +23,10 @@ export const staticIssueTypes = [
   'pass_merge',
   'loop_invariant_hoisting',
   'masked_accumulator',
+  'work_decomposition',
+  'dma_batching',
+  'ub_staging',
+  'pipeline_depth',
 ] as const;
 export type StaticIssueType = (typeof staticIssueTypes)[number];
 export type StaticIssue = {
@@ -51,6 +59,8 @@ export type StaticKnowledgeMatch = {
   exampleDigest: string;
 };
 export type OperatorAnalysis = {
+  previousAnalysisRef?: string;
+  nonPromptResourcesDigest?: string;
   schemaVersion: 'rsi.operator-analysis/v1';
   diagnosisComplete: boolean;
   experimentId: string;
@@ -136,6 +146,23 @@ export const diagnosisResponseSchema = recordSchema({
   issues: staticDiagnosisSchema,
 });
 
+/** Wire schema shared by every native Agent backend; Runtime validates diagnosisResponseSchema. */
+export const diagnosisToolSchema: JsonObject = recordSchema({
+  issues: {
+    type: 'array',
+    items: recordSchema({
+      issue_type: { type: 'string', enum: [...staticIssueTypes] },
+      issue_summary: text,
+      problematic_code: {
+        type: 'array',
+        minItems: 1,
+        items: { type: 'string', minLength: 1 },
+      },
+      evidence: { type: 'array', minItems: 1, items: text },
+    }),
+  },
+});
+
 export const analysisIdentitySchema = recordSchema({
   entryCandidateRef: ref,
   baselineMeasurementRef: ref,
@@ -150,7 +177,7 @@ export const analysisIdentitySchema = recordSchema({
   embeddingDigest: hash,
   retrievalDigest: hash,
 });
-export const analysisSchema = recordSchema({
+const requiredAnalysis = {
   schemaVersion: { const: 'rsi.operator-analysis/v1' },
   diagnosisComplete: { type: 'boolean' },
   experimentId: ref,
@@ -174,7 +201,15 @@ export const analysisSchema = recordSchema({
     }),
   },
   knowledgeContext: { type: 'string' },
-});
+};
+export const analysisSchema = recordSchema(
+  {
+    ...requiredAnalysis,
+    previousAnalysisRef: ref,
+    nonPromptResourcesDigest: hash,
+  },
+  Object.keys(requiredAnalysis),
+);
 const assessmentFactProperties = {
   outcome: { enum: [...operatorAttemptOutcomes] },
   wasTransformCorrect: { type: ['boolean', 'null'] },
@@ -265,6 +300,33 @@ export type MetricsAnalysis = {
   retrievalRef: string | null;
   retrievalStatus: 'skipped' | 'available' | 'unavailable';
 };
+type MetricsAttemptFacts = AttemptFacts & {
+  improvement: number | null;
+  selectedCandidateRef: string;
+};
+export type OperatorActionReport = { actions: OperatorProposerOutput[] };
+export const operatorActionReportSchema = recordSchema({
+  actions: {
+    type: 'array',
+    minItems: 1,
+    items: operatorProposerContract.output_schema,
+  },
+});
+export type MetricsExperience = {
+  condition: {
+    comparisonKey: string;
+    parentCandidateRef: string;
+    incumbentMeasurementRef: string;
+    diagnosticMeasurementRef: string;
+  };
+  action: {
+    basis: 'agent-report';
+    description: string;
+    candidateRefs: string[];
+  };
+  result: MetricsAttemptFacts;
+  evidence: Pick<SummaryContent, 'measurementRefs' | 'decisionRef'>;
+};
 export type MetricsSummary = SummaryContent & {
   schemaVersion: 'rsi.operator-metrics-summary/v1';
   round: number;
@@ -272,10 +334,9 @@ export type MetricsSummary = SummaryContent & {
   incumbentMeasurementRef: string;
   candidateDiagnosticMeasurementRef: string | null;
   candidateProfileFeedback?: JsonObject;
-  facts: AttemptFacts & {
-    improvement: number | null;
-    selectedCandidateRef: string;
-  };
+  actionReportRef?: string;
+  experience?: MetricsExperience;
+  facts: MetricsAttemptFacts;
   summaryStatus: 'available' | 'unavailable';
 };
 export type MetricsHistory = {
@@ -307,6 +368,37 @@ export const metricsDiagnosisSchema: JsonObject = {
     }),
   ],
 };
+/** Wire schema shared by every native Agent backend; Runtime validates metricsDiagnosisSchema. */
+export const metricsDiagnosisToolSchema: JsonObject = recordSchema(
+  {
+    status: {
+      type: 'string',
+      enum: ['hypothesis', 'no-new-hypothesis'],
+      description:
+        'hypothesis with a measured bottleneck, or no-new-hypothesis with a reason.',
+    },
+    category: {
+      type: 'string',
+      enum: ['scalar', 'vector', 'mte2', 'mte3', 'underutilized', 'tiling'],
+      description: 'Bottleneck category for a hypothesis.',
+    },
+    summary: submittedText,
+    reasoning: submittedText,
+    rootCause: submittedText,
+    recommendedFix: submittedText,
+    reason: {
+      ...submittedText,
+      description: 'Required only for no-new-hypothesis.',
+    },
+    evidence: {
+      type: 'array',
+      minItems: 1,
+      description: 'Observed kernel metric paths and values.',
+      items: recordSchema({ path: ref, value: { type: 'number' } }),
+    },
+  },
+  ['status'],
+);
 export const metricsAnalysisSchema = recordSchema({
   schemaVersion: { const: 'rsi.operator-metrics-analysis/v1' },
   experimentId: ref,
@@ -324,6 +416,12 @@ export const metricsAnalysisSchema = recordSchema({
   retrievalRef: { anyOf: [ref, { type: 'null' }] },
   retrievalStatus: { enum: ['skipped', 'available', 'unavailable'] },
 });
+const metricsFactsSchema = recordSchema({
+  ...assessmentFactProperties,
+  improvement: { type: ['number', 'null'] },
+  accepted: { type: 'boolean' },
+  selectedCandidateRef: ref,
+});
 const metricsSummaryProperties: JsonObject = {
   schemaVersion: { const: 'rsi.operator-metrics-summary/v1' },
   actionSummary: { type: 'string' },
@@ -336,19 +434,33 @@ const metricsSummaryProperties: JsonObject = {
   ...summaryReferenceProperties,
   candidateDiagnosticMeasurementRef: { anyOf: [ref, { type: 'null' }] },
   candidateProfileFeedback: { type: 'object' },
-  facts: recordSchema({
-    ...assessmentFactProperties,
-    improvement: { type: ['number', 'null'] },
-    accepted: { type: 'boolean' },
-    selectedCandidateRef: ref,
+  actionReportRef: ref,
+  experience: recordSchema({
+    condition: recordSchema({
+      comparisonKey: hash,
+      parentCandidateRef: ref,
+      incumbentMeasurementRef: ref,
+      diagnosticMeasurementRef: ref,
+    }),
+    action: recordSchema({
+      basis: { const: 'agent-report' },
+      description: { type: 'string' },
+      candidateRefs: refs(0),
+    }),
+    result: metricsFactsSchema,
+    evidence: recordSchema(summaryReferenceProperties),
   }),
+  facts: metricsFactsSchema,
   summaryStatus: { enum: ['available', 'unavailable'] },
   ...summaryResponseProperties,
 };
 export const metricsSummarySchema = recordSchema(
   metricsSummaryProperties,
   Object.keys(metricsSummaryProperties).filter(
-    (key) => key !== 'candidateProfileFeedback',
+    (key) =>
+      !['candidateProfileFeedback', 'actionReportRef', 'experience'].includes(
+        key,
+      ),
   ),
 );
 export const metricsHistorySchema = recordSchema({

@@ -3,6 +3,9 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+// Model a Triton-Ascend compiler without the optional UB diagnostic flag.
+if (process.env.ENABLE_PRINT_UB_BITS === 'true')
+  throw new Error('Unsupported --enable-print-memory-allocated-size');
 const args = process.argv.slice(2);
 const output = args
   .find((value) => value.startsWith('--output='))

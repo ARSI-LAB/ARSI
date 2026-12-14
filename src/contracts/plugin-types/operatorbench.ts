@@ -1,7 +1,16 @@
 import { defineContract } from '../contract.js';
 
 export type OperatorbenchInput =
-  | { action: 'evaluate'; candidateRef: string; caseIds: string[] }
+  | {
+      action: 'evaluate';
+      candidateRef: string;
+      caseIds: string[];
+    }
+  | {
+      action: 'full-call';
+      candidateRef: string;
+      caseIds: string[];
+    }
   | {
       action: 'profile';
       candidateRef: string;
@@ -9,7 +18,12 @@ export type OperatorbenchInput =
       assessmentMeasurementRef: string;
     };
 export type OperatorbenchOutput =
-  | { action: 'evaluate'; measurementRef: string }
+  | {
+      action: 'evaluate';
+      measurementRef: string;
+      format?: 'ascendc' | 'triton-ascend';
+    }
+  | { action: 'full-call'; measurementRef: string; precisionPassed: boolean }
   | {
       action: 'profile';
       measurementRef: string;
@@ -19,7 +33,7 @@ export type OperatorbenchOutput =
 export const operatorbenchContract = defineContract({
   id: 'contract.operatorbench',
   input_schema: {
-    oneOf: ['evaluate', 'profile'].map((action) => ({
+    oneOf: ['evaluate', 'profile', 'full-call'].map((action) => ({
       type: 'object',
       additionalProperties: false,
       properties: {
@@ -44,12 +58,18 @@ export const operatorbenchContract = defineContract({
     })),
   },
   output_schema: {
-    oneOf: ['evaluate', 'profile'].map((action) => ({
+    oneOf: ['evaluate', 'profile', 'full-call'].map((action) => ({
       type: 'object',
       additionalProperties: false,
       properties: {
         action: { const: action },
         measurementRef: { type: 'string', minLength: 1 },
+        ...(action === 'full-call'
+          ? { precisionPassed: { type: 'boolean' } }
+          : {}),
+        ...(action === 'evaluate'
+          ? { format: { enum: ['ascendc', 'triton-ascend'] } }
+          : {}),
         ...(action === 'profile'
           ? { collectionStatus: { enum: ['completed', 'unavailable'] } }
           : {}),
@@ -58,6 +78,7 @@ export const operatorbenchContract = defineContract({
         'action',
         'measurementRef',
         ...(action === 'profile' ? ['collectionStatus'] : []),
+        ...(action === 'full-call' ? ['precisionPassed'] : []),
       ],
     })),
   },

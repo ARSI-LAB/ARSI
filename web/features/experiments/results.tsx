@@ -7,6 +7,7 @@ import {
   parseCandidates,
   type ExperimentDetails,
 } from '../../api/observation-client';
+import { route } from '../../app/routing';
 import { scoreLabel } from './record-identifiers';
 import {
   Feedback,
@@ -310,10 +311,20 @@ export function Results({
                     measurements are available in Measurements.
                   </p>
                 ) : null}
+                {final.retestRef ? (
+                  <a
+                    className="text-link"
+                    href={route(id, 'measurements', undefined, undefined, {
+                      measurement: final.retestRef,
+                    })}
+                  >
+                    View ranked candidate replay
+                  </a>
+                ) : null}
                 {details.data.result.truncated ? (
                   <p className="filter-note">
-                    The saved output exceeds the preview limit. Final references
-                    cannot be determined from this preview.
+                    The saved output exceeds the preview limit. Only top-level
+                    references are available.
                   </p>
                 ) : null}
               </CardContent>

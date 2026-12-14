@@ -231,6 +231,7 @@ export async function lockDefinition(
   }
   const locked: JsonObject = {
     schemaVersion: definitionLockVersion,
+    policyApplicationConfig: true,
     recipe: declaration,
     policy: recipe.policy.toJSON(),
     recipeSourcePath: recipe.sourcePath,

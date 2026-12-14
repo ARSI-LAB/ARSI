@@ -22,6 +22,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'agent.dsh',
       'agent.opencode',
       'agent.pi',
+      'agent.trae',
       'application.agentbundle',
       'application.inference',
       'application.kernel',

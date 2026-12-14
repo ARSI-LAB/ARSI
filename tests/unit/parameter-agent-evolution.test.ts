@@ -1,5 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
@@ -20,7 +27,9 @@ import { measurementFixture } from '../helpers/manager-fixture.js';
 
 for (const customized of [false, true]) {
   test(`policy.parameter-agent delivers ${customized ? 'scenario' : 'generic'} evolution resources and resumes without replay`, async (t) => {
-    const root = await mkdtemp(join(tmpdir(), 'rsi-parameter-evolution-'));
+    const root = await mkdtemp(
+      join(await realpath(tmpdir()), 'rsi-parameter-evolution-'),
+    );
     const runtime = await createRuntime({
       rootDirectory: root,
       homeDirectory: false,

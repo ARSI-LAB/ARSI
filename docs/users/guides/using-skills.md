@@ -31,7 +31,7 @@ These skills are provided with the Baseline Agent Bundle and read by its Agent p
 
 ## Configure skills for optimization plugins
 
-`proposer.agent` copies the locked skill directories into `.agents/skills/` in the workspace for the current call. Pi and Codex discover the skills and read their instructions and references as needed.
+`proposer.agent` copies the locked skill directories into `.agents/skills/` in the workspace for the current call. Pi, Codex and TRAE CLI discover the skills and read their instructions and references as needed.
 
 1. Prepare a skill directory, such as `my-experiment/skills/code-editing/SKILL.md`.
 2. Add `skills` to an existing plugin binding's configuration in the Recipe:
@@ -51,7 +51,7 @@ The [MMOE Ascend C example](../../../examples/artifacts/kernel/mmoe-950dt/README
 
 ### Configure specialist agents
 
-Set `subagents` in the same `proposer.agent` binding. RSI locks role prompts and skills with the Recipe. Parent and child sessions share the project directory. Pi delegates through the RSI `subagent` tool. Codex uses the generated role TOML files and native delegation. The Pi workspace `bash` tool uses `sandbox-exec` on macOS and requires `bubblewrap` on Linux.
+Set `subagents` in the same `proposer.agent` binding. RSI locks role prompts and skills with the Recipe. Parent and child sessions share the project directory. Pi delegates through the RSI `subagent` tool. Codex and TRAE CLI use native delegation with role files generated in `.codex/agents/` and `.trae/agents/` respectively. ARSI configures one level of delegation for TRAE roles. The Pi workspace `bash` tool uses `sandbox-exec` on macOS and requires `bubblewrap` on Linux.
 
 ```yaml
 subagents:

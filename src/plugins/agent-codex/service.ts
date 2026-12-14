@@ -12,7 +12,7 @@ import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { checkCodexAgent } from './doctor.js';
 
 import { configSchema, type AgentCodexConfig } from './schema.js';
-import { runSession } from './session.js';
+import { runSession } from '../shared/app-server/session.js';
 
 export const createAgentCodex: OperationDefinition<
   AgentInput,
@@ -33,6 +33,7 @@ export const createAgentCodex: OperationDefinition<
       const command = codexCommand(config.executable ?? 'codex');
       const native = await nativeAgentCommand(command.executable);
       return runSession({
+        backend: 'agent.codex',
         command: {
           executable: native.command,
           args: [...native.args, ...command.args],

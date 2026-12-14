@@ -346,3 +346,33 @@ test('process startup failures do not notify and notification failures propagate
   release.resolve();
   await rejected;
 });
+
+test(
+  'review preserves the original failure only when the denied process group is gone',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const denied = Object.assign(new Error('kill EPERM'), { code: 'EPERM' });
+    const original = new Error('quota exceeded');
+    const kill = process.kill;
+    for (const state of ['gone', 'live', 'denied']) {
+      const signalGroup = t.mock.method(process, 'kill', (pid, signal) => {
+        if (pid >= 0) return kill(pid, signal);
+        if (signal !== 0 || state === 'denied') throw denied;
+        if (state === 'live') return true;
+        throw Object.assign(new Error('group gone'), { code: 'ESRCH' });
+      });
+      // Fail before the short-lived child can emit its exit event.
+      await assert.rejects(
+        command(process.execPath, ['-e', ''], {
+          async consumeStdout(stdout) {
+            stdout.resume();
+            throw original;
+          },
+        }),
+        (error) => error === (state === 'gone' ? original : denied),
+        state,
+      );
+      signalGroup.mock.restore();
+    }
+  },
+);

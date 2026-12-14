@@ -560,79 +560,6 @@ for (const phase of ['startup', 'submitted'] as const) {
   });
 }
 
-test('Codex registers typed dynamic tools, returns correctable errors and resumes its native thread', async (t) => {
-  const tool = {
-    name: 'submit',
-    description: 'Submit a result.',
-    inputSchema: {
-      type: 'object',
-      properties: { value: { type: 'string' } },
-      required: ['value'],
-    },
-  };
-  let launches = 0;
-  const f = await agentFixture(async (_spec, consume) => {
-    launches++;
-    const sent: JsonObject[] = [];
-    const emit = (value: JsonObject) =>
-      consume(JSON.stringify(value), (msg) => sent.push(object(msg)));
-    await emit({ id: 1, result: {} });
-    if (process.platform === 'win32')
-      await emit({ id: 4, result: { config: { windows: {} }, origins: {} } });
-    const start = sent.at(-1)!;
-    if (launches === 1) {
-      assert.equal(start.method, 'thread/start');
-      assert.deepEqual(object(start.params).dynamicTools, [
-        { type: 'function', ...tool },
-      ]);
-      assert.equal(object(start.params).ephemeral, false);
-    } else {
-      assert.equal(start.method, 'thread/resume');
-      assert.equal(object(start.params).threadId, 's1');
-    }
-    await emit({ id: 2, result: { thread: { id: 's1' } } });
-    if (launches === 2) {
-      for (const value of [2, 'A']) {
-        await emit({
-          id: 'call',
-          method: 'item/tool/call',
-          params: { threadId: 's1', tool: 'submit', arguments: { value } },
-        });
-        const result = object(sent.at(-1)?.result);
-        assert.equal(result.success, value === 'A');
-        assert.match(
-          JSON.stringify(result.contentItems),
-          value === 'A' ? /accepted/ : /string/,
-        );
-      }
-    }
-    await emit({
-      method: 'turn/completed',
-      params: { threadId: 's1', turn: { status: 'completed' } },
-    });
-  });
-  t.after(f.close);
-  const agent = await createAgentCodex(
-    { executable: process.execPath },
-    f.context,
-  );
-  const result = await f.execute(
-    agent,
-    { ...f.request, tools: [tool] },
-    f.context.extend({
-      agentDelivery: {
-        missingDelivery: (calls) =>
-          calls.length ? undefined : 'Submit a result.',
-      },
-    }),
-  );
-  assert.equal(launches, 2);
-  assert.deepEqual(result, {
-    text: '',
-    toolCalls: [{ name: 'submit', input: { value: 'A' } }],
-  });
-});
-
 test('Codex preserves an unconfirmed process cleanup when cancellation happens during startup', async (t) => {
   const f = await agentFixture();
   t.after(f.close);
@@ -641,10 +568,11 @@ test('Codex preserves an unconfirmed process cleanup when cancellation happens d
     status: 'unknown',
   });
   const { runSession } = await import(
-    '../../src/plugins/agent-codex/session.js'
+    '../../src/plugins/shared/app-server/session.js'
   );
   await assert.rejects(
     runSession({
+      backend: 'agent.codex',
       command: { executable: process.execPath, args: [] },
       directory: f.directory,
       options: [],

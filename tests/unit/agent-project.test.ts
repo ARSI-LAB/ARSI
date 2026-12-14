@@ -183,9 +183,23 @@ test('managed projects preserve Claude instructions, skill resources and native 
       [skill],
       [{ name: 'scout', description: 'Inspect: safely', prompt: role }],
     );
+    const instructions = await readFile(join(project, 'AGENTS.md'), 'utf8');
     assert.equal(
       await readFile(join(project, 'CLAUDE.md'), 'utf8'),
-      await readFile(join(project, 'AGENTS.md'), 'utf8'),
+      instructions,
+    );
+    assert.match(instructions, /spawn_agent \(Codex\)/);
+    assert.match(instructions, /Agent \(Claude Code and TRAE CLI\)/);
+    assert.match(instructions, /- scout: Inspect: safely/);
+    const rolePath = (backend: string) =>
+      join(project, backend, 'agents/scout.toml');
+    const trae = await readFile(rolePath('.trae'), 'utf8');
+    assert.match(trae, /You are the scout subagent/);
+    assert.match(trae, /Report findings only/);
+    assert.doesNotMatch(instructions, /You are the scout subagent/);
+    assert.match(
+      await readFile(rolePath('.codex'), 'utf8'),
+      /developer_instructions = "Report findings only\."/,
     );
     assert.equal(
       await readFile(join(project, 'context/instructions.md'), 'utf8'),

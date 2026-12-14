@@ -1,0 +1,112 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { JsonObject } from '../../src/contracts/index.js';
+import { createAgentCodex } from '../../src/plugins/agent-codex/service.js';
+import { createAgentTrae } from '../../src/plugins/agent-trae/service.js';
+import { object } from '../../src/shared/json.js';
+import { agentFixture } from '../fixtures/agent-execution.js';
+
+for (const [name, create] of [
+  ['Codex', createAgentCodex],
+  ['TRAE CLI', createAgentTrae],
+] as const) {
+  test(`${name} validates dynamic tools in the main thread and resumes the native session`, async (t) => {
+    const tool = {
+      name: 'submit',
+      description: 'Submit a result.',
+      inputSchema: {
+        type: 'object',
+        properties: { value: { type: 'string' } },
+        required: ['value'],
+      },
+    };
+    let launches = 0;
+    const f = await agentFixture(async (_spec, consume) => {
+      launches++;
+      const sent: JsonObject[] = [];
+      const emit = (value: JsonObject) =>
+        consume(JSON.stringify(value), (msg) => sent.push(object(msg)));
+      await emit({ id: 1, result: {} });
+      if (name === 'Codex' && process.platform === 'win32')
+        await emit({ id: 4, result: { config: { windows: {} }, origins: {} } });
+      const start = sent.at(-1)!;
+      if (name === 'TRAE CLI') {
+        assert.equal(object(start.params).sandbox, 'read-only');
+        assert.equal(object(start.params).approvalPolicy, 'never');
+      }
+      if (launches === 1) {
+        assert.equal(start.method, 'thread/start');
+        assert.deepEqual(object(start.params).dynamicTools, [
+          { type: 'function', ...tool },
+        ]);
+        assert.equal(object(start.params).ephemeral, false);
+      } else {
+        assert.equal(start.method, 'thread/resume');
+        assert.equal(object(start.params).threadId, 's1');
+      }
+      await emit({ id: 2, result: { thread: { id: 's1' } } });
+      if (launches === 2) {
+        if (name === 'TRAE CLI') {
+          await emit({
+            method: 'item/completed',
+            params: {
+              threadId: 's1',
+              item: { id: 'm', type: 'agentMessage', text: 'Submitting' },
+            },
+          });
+          await emit({
+            method: 'item/started',
+            params: {
+              threadId: 's1',
+              item: { id: 'call', type: 'dynamicToolCall', tool: 'submit' },
+            },
+          });
+        }
+        await emit({
+          id: 'child-call',
+          method: 'item/tool/call',
+          params: {
+            threadId: 'child',
+            tool: 'submit',
+            arguments: { value: 'wrong scope' },
+          },
+        });
+        assert.equal(object(sent.at(-1)?.result).success, false);
+        for (const value of [2, 'A']) {
+          await emit({
+            id: 'call',
+            method: 'item/tool/call',
+            params: { threadId: 's1', tool: 'submit', arguments: { value } },
+          });
+          const result = object(sent.at(-1)?.result);
+          assert.equal(result.success, value === 'A');
+          assert.match(
+            JSON.stringify(result.contentItems),
+            value === 'A' ? /accepted/ : /string/,
+          );
+        }
+      }
+      await emit({
+        method: 'turn/completed',
+        params: { threadId: 's1', turn: { status: 'completed' } },
+      });
+    });
+    t.after(f.close);
+    const agent = await create({ executable: process.execPath }, f.context);
+    const result = await f.execute(
+      agent,
+      { ...f.request, tools: [tool] },
+      f.context.extend({
+        agentDelivery: {
+          missingDelivery: (calls) =>
+            calls.length ? undefined : 'Submit a result.',
+        },
+      }),
+    );
+    assert.equal(launches, 2);
+    assert.deepEqual(result, {
+      text: '',
+      toolCalls: [{ name: 'submit', input: { value: 'A' } }],
+    });
+  });
+}

@@ -1,6 +1,14 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -12,10 +20,8 @@ const example = fileURLToPath(
 
 test('the MMOE kit launches with its bundled runtime and site environment', async (t) => {
   if (process.platform === 'win32')
-    return t.skip(
-      'The launcher requires Bash, POSIX file descriptors and flock',
-    );
-  const root = await mkdtemp(join(tmpdir(), 'mmoe-rerun-'));
+    return t.skip('The launcher requires Bash and POSIX file locks');
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'mmoe-rerun-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const kit = join(root, 'experiment kit');
   const previous = join(root, 'previous');
@@ -31,9 +37,18 @@ test('the MMOE kit launches with its bundled runtime and site environment', asyn
     [join(kit, 'hardware-context.md')]: 'Recorded Ascend device\n',
     [join(kit, 'embedding.recipe.yaml')]: 'id: embedding\n',
     [join(skillRoot, 'rsi-skill-index.json')]: '[]\n',
-    [join(skillRoot, 'infra/knowledge-query/scripts/knowledge_query.py')]:
-      'import json, os, sys\n' +
-      'print(json.dumps([sys.argv[1:], os.getenv("CANNBOT_KNOWLEDGE_PLATFORM")]))\n',
+    [join(skillRoot, 'infra/knowledge-query/scripts/knowledge_query.py')]: `
+import fcntl, json, os, sys
+
+for path in (os.environ['MMOE_DEVICE_LOCK'], '.rsi/rerun.lock'):
+    with open(path, 'a') as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            continue
+        sys.exit(f'Expected an exclusive lock on {path}')
+print(json.dumps([sys.argv[1:], os.getenv("CANNBOT_KNOWLEDGE_PLATFORM")]))
+`,
     [join(kit, 'cli/dist/src/entries/cli/main.js')]: `
 const { env, argv } = process;
 console.log(JSON.stringify({

@@ -478,6 +478,7 @@ export function register(registry) {
       'agent.dsh',
       'agent.opencode',
       'agent.pi',
+      'agent.trae',
       'application.agentbundle',
       'application.inference',
       'application.kernel',

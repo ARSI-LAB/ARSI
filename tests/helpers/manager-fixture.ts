@@ -3,7 +3,7 @@ import {
   initializeEmptyApplication,
 } from './application.js';
 import { object } from '../../src/shared/json.js';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
@@ -60,7 +60,9 @@ export async function managerFixture(
   run(): Promise<JsonObject>;
   dispose(): Promise<void>;
 }> {
-  const root = await mkdtemp(join(tmpdir(), 'rsi-manager-service-'));
+  const root = await mkdtemp(
+    join(await realpath(tmpdir()), 'rsi-manager-service-'),
+  );
   const registry = new Registry();
   const manager = new Manager({
     registry,

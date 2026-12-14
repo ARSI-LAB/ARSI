@@ -6,6 +6,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -47,7 +48,9 @@ async function fixture(
   runner: SdkDoctorRunner;
   setEvaluator(runner: SdkDoctorRunner): void;
 }> {
-  const root = await mkdtemp(join(tmpdir(), `rsi-doctor-${name}-`));
+  const root = await mkdtemp(
+    join(await realpath(tmpdir()), `rsi-doctor-${name}-`),
+  );
   t.mock.method(
     globalThis,
     'fetch',

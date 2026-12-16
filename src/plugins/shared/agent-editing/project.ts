@@ -14,7 +14,7 @@ import {
   projectMarker,
 } from '../../../shared/agent-project.js';
 import { excludedArtifactEntries } from '../../../runtime/storage/index.js';
-import { object } from '../../../shared/json.js';
+import { canonical, object } from '../../../shared/json.js';
 import { safePath } from '../file-application/target.js';
 
 export type AgentRole = {
@@ -29,6 +29,22 @@ const validName = new RegExp(roleNamePattern);
 
 function toml(value: string): string {
   return JSON.stringify(value).replaceAll('\u007f', '\\u007f');
+}
+
+export function projectJson(value: unknown): string {
+  // Fact storage can reorder keys on resume; project bytes identify Agent calls.
+  return JSON.stringify(JSON.parse(canonical(value)), null, 2);
+}
+
+export function capturePaths(
+  maxCandidates: number | undefined,
+  single: string,
+): string[] {
+  if (maxCandidates === undefined) return [single];
+  return Array.from(
+    { length: maxCandidates },
+    (_, index) => 'candidates/' + String(index + 1).padStart(2, '0'),
+  );
 }
 
 export async function prepareAgentProject(

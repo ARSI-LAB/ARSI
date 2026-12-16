@@ -243,6 +243,18 @@ With `application.inference.config.remote.discoverParameters: true`, the launche
 
 For a ranked batch, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Put optional reasons in `notes/01.md`, `notes/02.md`, and so on. If all copies are unchanged, the Proposer reports `no-change`.
 
+### Optional file editing features
+
+Enable each feature under `proposer.agent` configuration `editing`. Omit the block for the standard file editing flow.
+
+| Field | Purpose |
+| --- | --- |
+| `traceSearch` | Provide `tools/trace.mjs` for authorized execution records by task, round and attempt. The `training` view also shows task scores and verdicts. `training-summary` cannot supply traces. |
+| `manifest` | Deliver a changed `candidate/` and `change-manifest.json` together under `delivery/` or each numbered slot. Pass the chosen candidate’s `manifestRef` as `observations.previousManifestRef` next round to load prior manifests. |
+| `rollback` | Requires `manifest`. Attach ancestor snapshots and use `node tools/changes.mjs revert ID` to undo a change. The host verifies the result against stored patches. |
+
+With `manifest`, at least one candidate must change. Each change must match its Target component (default `file`). When `traceSearch` is also enabled, each new edit must identify target tasks and cite current executions. The [AHE example](../../../examples/harness/dsh-ahe/README.md) uses all three features.
+
 ## Agent delivery and supplements
 
 When captured files fail validation or a required submission is missing, the Runtime requests up to three supplements within the same call budget and deadline. Accepted files and tool calls carry over. A batch Proposer publishes accepted changes in priority order. The proposal fails if any copy was rejected and none has accepted changes. Missing required tool submissions also fail the delivery.

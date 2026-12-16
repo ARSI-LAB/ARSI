@@ -17,12 +17,13 @@ Policy 通过 `defaults.reflection` 设置默认行为，Recipe 通过 `reflecti
 
 ### 内置 Policy 默认配置
 
-六个内置 Agent Policy 都提供 Reflection 配置文件；Parameter Grid 和 Optuna 默认关闭 Reflection：
+七个内置 Agent Policy 都提供 Reflection 配置文件；Parameter Grid 和 Optuna 默认关闭 Reflection：
 
 | Policy | 默认 Reflection 配置 |
 | --- | --- |
 | `policy.wikiskill` | 启用（`./reflection.yaml`）：`trigger: { on: loop-iteration }`，`evidence.view: training`，`excludeSteps: [baseline, baseline_score, validate, test]`，`targets.include: { proposer: '*' }`。 |
 | `policy.gym-rsi` | 启用（`./reflection.yaml`）：`trigger: { on: loop-iteration }`，`evidence.view: training`，`excludeSteps: [baseline, baseline_score, validate, promotion]`，`targets.include: { proposer: '*' }`。 |
+| `policy.ahe` | Policy 默认启用，示例 Recipe 显式关闭。每轮根据提案和训练证据改进 `proposer.prompt`，验证集和测试集用于独立评测。 |
 | `policy.harness2` | 启用（`./reflection.yaml`）：`trigger: { on: loop-iteration }`（每个任务结束后），`evidence.view: execution`（对评判结果盲测），`targets.include: { invariantProposer: '*', domainProposer: '*' }`，`budget: { timeoutSeconds: 3600 }`。 |
 | `policy.gepa` | 启用（`./reflection.yaml`）：`trigger: { on: loop-iteration }`，`evidence.view: training`，`includeSteps: [proposal, proposal_evaluation]`，`targets.include: { proposer: '*' }`。 |
 | `policy.parameter-agent` | 启用（`./reflection.yaml`）：`trigger: { on: loop-iteration }`，`evidence.view: training`，`targets.include: { proposer: '*' }`。 |

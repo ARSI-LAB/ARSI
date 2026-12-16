@@ -5,6 +5,8 @@ import {
   createFileApplication,
   type FileApplication,
 } from '../shared/file-application/files.js';
+import { matchesGlob } from 'node:path';
+import { verifyBundleSources } from './verify-sources.js';
 import { validateSkills } from './skills.js';
 import type { AgentbundleConfig } from './schema.js';
 import { checkAgentbundleApplication } from './doctor.js';
@@ -17,7 +19,10 @@ export async function createApplicationAgentbundle(
     capability: 'agentbundle',
     async verify(directory, context): Promise<JsonObject> {
       context.signal.throwIfAborted();
-      await validateSkills(directory);
+      await validateSkills(
+        directory,
+        config.verification?.staticSourceCheck === true,
+      );
       const verified = await createBundleSdk()
         .verify(directory)
         .catch((error: unknown) => {
@@ -26,6 +31,25 @@ export async function createApplicationAgentbundle(
           throw error;
         });
       context.signal.throwIfAborted();
+      if (config.verification) {
+        const name = config.verification.contractFile;
+        if (
+          name &&
+          !operation.target.protected.some((pattern) =>
+            matchesGlob(name, pattern),
+          )
+        )
+          throw new OperationRejectedError(
+            'Contract file must be protected: ' + name,
+          );
+        await verifyBundleSources(
+          directory,
+          verified.manifest,
+          config.verification,
+          context.signal,
+          operation.target,
+        );
+      }
       return {
         bundleDigest: verified.digest,
         bundleKind: verified.manifest.kind,

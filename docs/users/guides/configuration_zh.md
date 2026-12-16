@@ -238,6 +238,18 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 批量提案按优先级编辑 `candidates/01/`、`candidates/02/` 等目录，可将各候选的理由写入 `notes/01.md`、`notes/02.md` 等对应文件。所有副本均无变化时，Proposer 返回 `no-change`。
 
+### 可选的文件编辑能力
+
+在 `proposer.agent` 的 `config.editing` 下按需启用。未配置时保持原有文件编辑流程。
+
+| 字段 | 用途 |
+| --- | --- |
+| `traceSearch` | 在工作区提供 `tools/trace.mjs`，按题目、轮次和执行检索授权轨迹。`training` 视图可查看逐题分数和通过情况。`training-summary` 不支持轨迹检索。 |
+| `manifest` | 在 `delivery/` 或各候选目录中同时交付修改后的 `candidate/` 和 `change-manifest.json`。下轮通过 `observations.previousManifestRef` 传入选中候选的 `manifestRef`，即可读取历轮清单。 |
+| `rollback` | 依赖 `manifest`。在工作区提供历史快照，用 `node tools/changes.mjs revert ID` 撤销修改。提交时由宿主根据已保存的补丁核验回退结果。 |
+
+启用 `manifest` 时，至少一个候选必须有实际改动。每项修改的组件类型须与 Target 一致，未声明组件类型时默认使用 `file`。同时启用 `traceSearch` 时，每项新修改还须指明目标题目并引用当前轮次的执行记录。[AHE 示例](../../../examples/harness/dsh-ahe/README.md) 同时使用这三项能力。
+
 ## Agent 交付与补交
 
 文件校验失败或缺少必需的交付内容时，Runtime 最多要求补交三次，共用本次调用的预算和截止时间。已通过校验的文件和工具调用会保留。批量 Proposer 按优先级提交合格的改动。若有副本被拒绝，且没有任何改动通过校验，则提案失败。缺少必需的工具提交也会导致交付失败。

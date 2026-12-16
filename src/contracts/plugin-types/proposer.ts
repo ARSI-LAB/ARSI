@@ -17,6 +17,7 @@ type ProposedCandidate = {
   candidateRef: string;
   diffRef: string;
   rationale: string;
+  manifestRef?: string;
 };
 
 export type SingleProposerOutput =
@@ -36,6 +37,7 @@ const candidateProperties = {
   candidateRef: { type: 'string', minLength: 1 },
   rationale: { type: 'string' },
 };
+const manifestProperty = { manifestRef: { type: 'string', minLength: 1 } };
 const diffRefSchema = { type: 'string', minLength: 1 };
 
 function proposalOutputSchema(
@@ -46,7 +48,12 @@ function proposalOutputSchema(
     type: 'object',
     additionalProperties: false,
     required: ['status', 'candidateRef', 'diffRef', 'rationale'],
-    properties: { ...candidateProperties, status: { const: status }, diffRef },
+    properties: {
+      ...candidateProperties,
+      ...(status === 'created' && manifestProperty),
+      status: { const: status },
+      diffRef,
+    },
   };
 }
 
@@ -135,7 +142,11 @@ export const proposerContract = defineContract({
               type: 'object',
               additionalProperties: false,
               required: ['candidateRef', 'diffRef', 'rationale'],
-              properties: { ...candidateProperties, diffRef: diffRefSchema },
+              properties: {
+                ...candidateProperties,
+                ...manifestProperty,
+                diffRef: diffRefSchema,
+              },
             },
           },
         },

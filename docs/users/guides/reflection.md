@@ -17,12 +17,13 @@ A Policy sets `defaults.reflection` and a Recipe overrides it with `reflection`:
 
 ### Built-in Policy defaults
 
-The six built-in Agent Policies each supply a Reflection configuration; Parameter Grid and Optuna disable Reflection by default:
+The seven built-in Agent Policies each supply a Reflection configuration; Parameter Grid and Optuna disable Reflection by default:
 
 | Policy | Default Reflection configuration |
 | --- | --- |
 | `policy.wikiskill` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, test]`, `targets.include: { proposer: '*' }`. |
 | `policy.gym-rsi` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, promotion]`, `targets.include: { proposer: '*' }`. |
+| `policy.ahe` | Enabled in the Policy and disabled in the example Recipe. Each iteration uses proposal and training evidence to improve `proposer.prompt`. Validation and test results stay outside the reflection window. |
 | `policy.harness2` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }` (after each task), `evidence.view: execution` (verifier-blind), `targets.include: { invariantProposer: '*', domainProposer: '*' }`, `budget: { timeoutSeconds: 3600 }`. |
 | `policy.gepa` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`, `targets.include: { proposer: '*' }`. |
 | `policy.parameter-agent` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `targets.include: { proposer: '*' }`. |

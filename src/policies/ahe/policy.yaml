@@ -1,0 +1,261 @@
+schemaVersion: rsi.policy/v1
+id: policy.ahe
+# Adapted from AHE https://arxiv.org/abs/2604.25850 with on-demand trace retrieval https://arxiv.org/abs/2603.28052
+description: Evolve a complete harness from training traces and select candidates by validation performance.
+input_schema:
+  $ref: ../../contracts/policies/candidate-input.yaml
+input:
+  candidateRef: ${{ application.initialCandidate }}
+config_schema:
+  $ref: ./schemas/config.yaml
+state_schema:
+  type: object
+  additionalProperties: false
+  required:
+    - currentCandidateRef
+    - currentTrainMeasurementRefs
+    - bestCandidateRef
+    - bestTrainMeasurementRefs
+    - bestValidationMeasurementRef
+    - bestValidationScore
+    - currentManifestRef
+    - lastDecisionRef
+    - round
+    - testMeasurementRef
+  properties:
+    currentCandidateRef: { type: string, minLength: 1 }
+    currentTrainMeasurementRefs:
+      { type: array, items: { type: string, minLength: 1 } }
+    bestCandidateRef: { type: string, minLength: 1 }
+    bestTrainMeasurementRefs:
+      { type: array, items: { type: string, minLength: 1 } }
+    bestValidationMeasurementRef: { type: [string, 'null'] }
+    bestValidationScore: { type: [number, 'null'] }
+    currentManifestRef: { type: [string, 'null'] }
+    lastDecisionRef: { type: [string, 'null'] }
+    round: { type: integer, minimum: 0 }
+    testMeasurementRef: { type: [string, 'null'] }
+state:
+  currentCandidateRef: ${{ input.candidateRef }}
+  currentTrainMeasurementRefs: []
+  bestCandidateRef: ${{ input.candidateRef }}
+  bestTrainMeasurementRefs: []
+  bestValidationMeasurementRef: null
+  bestValidationScore: null
+  currentManifestRef: null
+  lastDecisionRef: null
+  round: 0
+  testMeasurementRef: null
+output_schema:
+  $ref: ./schemas/output.yaml
+require:
+  agent: { contract: contract.agent }
+  evaluator: { contract: contract.agentbench }
+  proposer: { contract: contract.proposer }
+  selector: { contract: contract.selector-metrics }
+defaults:
+  memory: false
+  reflection: { configFile: ./reflection.yaml }
+  bindings:
+    agent:
+      plugin: agent.pi
+      config:
+        model: ${MODEL_NAME}
+        base_url: ${MODEL_ENDPOINT}
+        api_key: ${MODEL_API_KEY}
+        retries: 3
+        retryBaseDelayMs: 2000
+    proposer:
+      plugin: proposer.agent
+      config:
+        agentRef: agent
+        prompt: ./proposer.md
+        evidenceView: training
+        editing:
+          traceSearch: true
+          manifest: true
+          rollback: true
+    selector:
+      plugin: selector.metric
+      config:
+        {
+          metric: meanReward,
+          direction: maximize,
+          minRelativeImprovement: 0,
+          tieBreak: retain-incumbent,
+        }
+steps:
+  - id: validate_disjoint_splits
+    type: foreach
+    foreach: ${{ concat(concat(config.dataset.trainTaskIds, config.dataset.validationTaskIds), config.dataset.testTaskIds) }}
+    as: taskId
+    key: ${{ taskId }}
+    concurrency: 1
+    steps: []
+  - id: baseline_train
+    type: foreach
+    foreach: ${{ range(0, config.k) }}
+    as: repeat
+    key: ${{ repeat }}
+    concurrency: ${{ config.rolloutConcurrency }}
+    steps:
+      - id: train
+        type: invoke
+        use: evaluator
+        with:
+          candidateRef: ${{ state.currentCandidateRef }}
+          taskIds: ${{ config.dataset.trainTaskIds }}
+    output: ${{ steps.train.output.measurementRef }}
+  - id: require_baseline_train
+    type: if
+    if: ${{ steps.baseline_train.status != 'completed' }}
+    then:
+      steps:
+        - id: fail_baseline_train
+          type: control
+          control: fail
+          reason: Baseline training did not deliver all measurements.
+  - id: baseline_validation
+    type: invoke
+    use: evaluator
+    with:
+      candidateRef: ${{ state.currentCandidateRef }}
+      taskIds: ${{ config.dataset.validationTaskIds }}
+  - id: baseline_selection
+    type: invoke
+    use: selector
+    with:
+      incumbentMeasurementRef: ${{ steps.baseline_validation.output.measurementRef }}
+      candidateMeasurementRef: ${{ steps.baseline_validation.output.measurementRef }}
+  - id: save_baseline
+    type: state
+    state:
+      currentTrainMeasurementRefs: ${{ steps.baseline_train.output }}
+      bestTrainMeasurementRefs: ${{ steps.baseline_train.output }}
+      bestValidationMeasurementRef: ${{ steps.baseline_validation.output.measurementRef }}
+      bestValidationScore: ${{ steps.baseline_selection.output.selectedValue }}
+      lastDecisionRef: ${{ steps.baseline_selection.output.decisionRef }}
+  - id: evolve
+    type: loop
+    maxIterations: ${{ config.maxRounds }}
+    steps:
+      - id: proposal
+        type: invoke
+        use: proposer
+        with:
+          parent: ${{ state.currentCandidateRef }}
+          goal: >-
+            Improve transferable harness behavior across the training set.
+            Deliver justified edits or rollbacks.
+          evidenceRefs: ${{ state.currentTrainMeasurementRefs }}
+          observations:
+            round: ${{ loop.index + 1 }}
+            trainTaskIds: ${{ config.dataset.trainTaskIds }}
+            k: ${{ config.k }}
+            previousManifestRef: ${{ state.currentManifestRef }}
+      - id: require_proposal
+        type: if
+        if: ${{ steps.proposal.status != 'completed' }}
+        then:
+          steps:
+            - id: fail_proposal
+              type: control
+              control: fail
+              reason: No complete proposal was delivered.
+      - id: candidate_train
+        type: foreach
+        foreach: ${{ range(0, config.k) }}
+        as: repeat
+        key: ${{ repeat }}
+        concurrency: ${{ config.rolloutConcurrency }}
+        steps:
+          - id: train
+            type: invoke
+            use: evaluator
+            with:
+              candidateRef: ${{ steps.proposal.output.candidateRef }}
+              taskIds: ${{ config.dataset.trainTaskIds }}
+        output: ${{ steps.train.output.measurementRef }}
+      - id: require_candidate_train
+        type: if
+        if: ${{ steps.candidate_train.status != 'completed' }}
+        then:
+          steps:
+            - id: fail_candidate_train
+              type: control
+              control: fail
+              reason: Candidate training did not deliver all measurements.
+      - id: validate
+        type: invoke
+        use: evaluator
+        with:
+          candidateRef: ${{ steps.proposal.output.candidateRef }}
+          taskIds: ${{ config.dataset.validationTaskIds }}
+      - id: select
+        type: invoke
+        use: selector
+        with:
+          incumbentMeasurementRef: ${{ state.bestValidationMeasurementRef }}
+          candidateMeasurementRef: ${{ steps.validate.output.measurementRef }}
+      - id: next_best
+        type: if
+        if: ${{ steps.select.output.accepted }}
+        then:
+          steps: []
+          output:
+            candidateRef: ${{ steps.proposal.output.candidateRef }}
+            trainRefs: ${{ steps.candidate_train.output }}
+            validationRef: ${{ steps.validate.output.measurementRef }}
+        else:
+          steps: []
+          output:
+            candidateRef: ${{ state.bestCandidateRef }}
+            trainRefs: ${{ state.bestTrainMeasurementRefs }}
+            validationRef: ${{ state.bestValidationMeasurementRef }}
+      - id: save_round
+        type: state
+        state:
+          currentCandidateRef: ${{ steps.proposal.output.candidateRef }}
+          currentTrainMeasurementRefs: ${{ steps.candidate_train.output }}
+          bestCandidateRef: ${{ steps.next_best.output.candidateRef }}
+          bestTrainMeasurementRefs: ${{ steps.next_best.output.trainRefs }}
+          bestValidationMeasurementRef: ${{ steps.next_best.output.validationRef }}
+          lastDecisionRef: ${{ steps.select.output.decisionRef }}
+          bestValidationScore: ${{ steps.select.output.selectedValue }}
+          currentManifestRef: ${{ steps.proposal.output.manifestRef }}
+          round: ${{ loop.index + 1 }}
+  - id: evaluate_test
+    type: if
+    if: ${{ size(config.dataset.testTaskIds) > 0 }}
+    then:
+      steps:
+        - id: run_test
+          type: invoke
+          use: evaluator
+          with:
+            candidateRef: ${{ state.bestCandidateRef }}
+            taskIds: ${{ config.dataset.testTaskIds }}
+        - id: require_test
+          type: if
+          if: ${{ steps.run_test.status != 'completed' }}
+          then:
+            steps:
+              - id: fail_test
+                type: control
+                control: fail
+                reason: Test measurement is unavailable.
+        - id: save_test
+          type: state
+          state:
+            testMeasurementRef: ${{ steps.run_test.output.measurementRef }}
+output:
+  currentManifestRef: ${{ state.currentManifestRef }}
+  currentTrainMeasurementRefs: ${{ state.currentTrainMeasurementRefs }}
+  candidateRef: ${{ state.bestCandidateRef }}
+  currentCandidateRef: ${{ state.currentCandidateRef }}
+  bestTrainMeasurementRefs: ${{ state.bestTrainMeasurementRefs }}
+  bestValidationMeasurementRef: ${{ state.bestValidationMeasurementRef }}
+  testMeasurementRef: ${{ state.testMeasurementRef }}
+  bestValidationScore: ${{ state.bestValidationScore }}
+  lastDecisionRef: ${{ state.lastDecisionRef }}
+  round: ${{ state.round }}

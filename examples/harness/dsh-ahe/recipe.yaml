@@ -55,7 +55,11 @@ bindings:
       benchmark:
         name: workbuddy
         scenario: office
-        solver: { name: agentbundle }
+        solver:
+          name: agentbundle
+          config:
+            runtime:
+              version: 0.1.6-alpha.2
       scheduler: { name: local }
       run: { timeoutSeconds: 4500, includeTaskAnswer: true }
 budget:

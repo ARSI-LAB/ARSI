@@ -56,12 +56,12 @@ test('a DSH supplement keeps both replies and tool calls visible on the same Age
   t.after(fixture.dispose);
   const logging = configureCliLogging(true);
   t.after(logging.dispose);
-  const progress: string[] = [];
+  const progress: (string | undefined)[] = [];
   t.after(
     logging.takeTerminal(
       () => {},
       (task) => {
-        if (task?.detail) progress.push(task.detail);
+        if (task?.label.endsWith('→ agent')) progress.push(task.detail);
       },
     ),
   );
@@ -87,11 +87,6 @@ test('a DSH supplement keeps both replies and tool calls visible on the same Age
       ['main', 'same-session', 'Final response', 'Finished repair.'],
     ],
   );
-  const firstFinal = progress.indexOf('finalizing');
-  assert.ok(firstFinal >= 0);
-  assert.ok(
-    progress
-      .slice(firstFinal + 1)
-      .some((detail) => detail.includes('tool Write')),
-  );
+  // Both delivery rounds remain visible in the trace, with one stable terminal task.
+  assert.deepEqual(progress, [undefined]);
 });

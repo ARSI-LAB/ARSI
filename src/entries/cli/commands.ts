@@ -32,6 +32,7 @@ export interface CommandOptions extends LogOptions {
 
 export interface CommandContext {
   signal: AbortSignal;
+  interactive?: boolean;
   openRuntime(pluginDirectories: string[]): Promise<Runtime>;
   releaseRuntime(): Promise<void>;
   defaults?: CommandOptions;
@@ -266,7 +267,9 @@ export async function runCommand(
       return {
         exitCode: 0,
         experimentStatus: string(experiment.status, 'experiment status'),
-        stdout: JSON.stringify(experiment, null, 2) + '\n',
+        stdout: context.interactive
+          ? undefined
+          : JSON.stringify(experiment, null, 2) + '\n',
       };
     });
   }

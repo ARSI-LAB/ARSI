@@ -72,11 +72,13 @@ function fixtureCommand(
   fixture: Awaited<ReturnType<typeof managerFixture>>,
   logging: CliLogging,
   defaults?: CommandOptions,
+  interactive = false,
 ) {
   const { manager } = fixture;
   const workspace = manager.rootDirectory;
   return (...argv: string[]) =>
     runCommand(argv, {
+      interactive,
       signal: new AbortController().signal,
       defaults,
       openRuntime: async () => ({
@@ -1101,7 +1103,7 @@ test('SDK progress uses live counters and logs each phase and task outcome once'
   );
 });
 
-test('managed Agent observations drive call-local progress using only turns and tool names', async (t) => {
+test('managed Agent activity stays in the debug log without refreshing the terminal', async (t) => {
   const agent: OperationDefinition = {
     id: 'test.progress-agent',
     contract: agentContract,
@@ -1211,19 +1213,7 @@ test('managed Agent observations drive call-local progress using only turns and 
   );
   assert.deepEqual(
     agentTasks.map((task) => task?.detail),
-    [
-      undefined,
-      'turn 1 · thinking',
-      'turn 2 · thinking',
-      'turn 2 · tool read_file',
-      'turn 2 · thinking',
-      'turn 2 · subagent',
-      'turn 2 · thinking',
-      'turn 2 · tool Task',
-      'turn 2 · subagent',
-      'turn 2 · thinking',
-      'finalizing',
-    ],
+    [undefined],
   );
   assert.equal(new Set(agentTasks.map((task) => task?.startedAt)).size, 1);
   assert.match(
@@ -1236,4 +1226,146 @@ test('managed Agent observations drive call-local progress using only turns and 
   );
   assert.equal(saved.match(/DEBUG.*agent turn 2 tool read_file/g)?.length, 1);
   assert.doesNotMatch(saved, /private |finalizing|turn 2 ·|turn 3/);
+});
+
+test('interactive run groups concurrent training, reports means and omits the JSON dump', async (t) => {
+  const plugin = getLogger(['arsi', 'plugin', 'fixture']);
+  let index = 0;
+  const values = [0, 0.6, 0.9, 0.8];
+  let release!: () => void;
+  const started = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const fixture = await managerFixture(
+    async (context) => {
+      const n = index++;
+      if (n === 1) release();
+      await started;
+      const measurement = await measurementFixture(context);
+      measurement.candidateRef = string(
+        (await context.facts.list('candidates'))[0]?.ref,
+      );
+      const metrics = object(measurement.metrics);
+      metrics.meanReward = {
+        ...object(metrics.score),
+        value: { kind: 'scalar', value: values[n] },
+      };
+      reportTaskProgress(plugin, context.callId, 'done 1/1 · task [solve]');
+      plugin.info('task done', {
+        callId: context.callId,
+        stage: 'Progress',
+        caseId: 'task',
+        position: '1/1',
+        status: 'completed',
+      });
+      return { measurementRef: await context.recordMeasurement(measurement) };
+    },
+    {
+      policy: {
+        steps: [
+          {
+            id: 'repeats',
+            type: 'foreach',
+            foreach: [0, 1, 2],
+            as: 'repeat',
+            key: '${{ repeat }}',
+            concurrency: 2,
+            steps: [
+              {
+                id: 'train',
+                type: 'invoke',
+                use: 'driver',
+                with: { candidateRef: 'same', taskIds: ['task'] },
+              },
+            ],
+            output: '${{ steps.train.output.measurementRef }}',
+          },
+          {
+            id: 'baseline_validation',
+            type: 'invoke',
+            use: 'driver',
+            with: {},
+          },
+        ],
+        output: {},
+      },
+    },
+  );
+  t.after(() => fixture.dispose());
+  const terminal: string[] = [];
+  const logging = configureCliLogging(true, (text) => terminal.push(text));
+  t.after(() => logging.dispose());
+  const result = await fixtureCommand(
+    fixture,
+    logging,
+    undefined,
+    true,
+  )('run', join(fixture.manager.rootDirectory, 'recipe.yaml'));
+  const output = terminal.join('');
+  assert.equal(result.exitCode, 0, output);
+  assert.equal(result.stdout, undefined);
+  assert.equal(output.match(/Running driver \(train\)/g)?.length, 1, output);
+  for (const n of [1, 2, 3]) {
+    assert.ok(output.includes(`[${n}] 1/1 task completed`), output);
+    assert.ok(output.includes(`Completed driver (train) [${n}]`), output);
+  }
+  assert.match(output, /meanReward=0\.0000/);
+  assert.match(output, /Completed driver \(train\) · meanReward=0\.5000/);
+  assert.match(
+    output,
+    /Completed driver \(baseline_validation\).*meanReward=0\.8000/,
+  );
+  assert.match(
+    output,
+    /Baseline .*train meanReward 0\.5000 .*meanReward 0\.8000/,
+  );
+});
+
+test('training summaries omit partial or mismatched rollout means', async (t) => {
+  const fixture = await managerFixture(async () => ({}));
+  t.after(() => fixture.dispose());
+  const { manager } = fixture;
+  const terminal: string[] = [];
+  const logging = configureCliLogging(true, (text) => terminal.push(text));
+  t.after(() => logging.dispose());
+  const experimentId = 'partial-training';
+  for (const [index, status] of [
+    'failed',
+    'cancelled',
+    'succeeded',
+  ].entries()) {
+    for (const key of [1, 2]) {
+      const callId = `call-${index}-${key}`;
+      const ref = `measurement-${index}-${key}`;
+      await manager.facts.write('calls', callId, {
+        callId,
+        experimentId,
+        parentCallId: 'root',
+        path: `steps/search/iteration-${index}/batch/key-${key}/train`,
+        input: {
+          candidateRef: index === 2 ? 'candidate-' + key : 'same',
+          taskIds: ['task'],
+        },
+        status: key === 1 ? 'succeeded' : status,
+        output: { measurementRef: ref },
+      });
+      await manager.facts.write('measurements', ref, {
+        callId,
+        experimentId,
+        ref,
+        metrics: {
+          meanReward: {
+            status: 'available',
+            value: { kind: 'scalar', value: 1 },
+          },
+        },
+      });
+    }
+  }
+  await logging.run(
+    { noLogFile: true },
+    () => reportRunSummary(manager, experimentId, { status: 'failed' }),
+    { command: 'run' },
+  );
+  assert.doesNotMatch(terminal.join(''), /train meanReward/);
 });

@@ -10,7 +10,7 @@ import {
 export type CommandOutput = Required<
   Pick<CommandContext, 'dispatch' | 'writeOut' | 'writeErr'>
 > &
-  Pick<CommandContext, 'openShell'>;
+  Pick<CommandContext, 'openShell' | 'interactive'>;
 
 export interface CliSession {
   withOutput<T>(execute: (output: CommandOutput) => Promise<T>): Promise<T>;
@@ -92,6 +92,7 @@ export function createCliSession(
 
       try {
         return await execute({
+          interactive,
           dispatch(command, options, action, experimentId) {
             showTasks = interactive && !options.quiet;
             return logging.run(options, action, { command, experimentId });

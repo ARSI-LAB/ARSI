@@ -21,7 +21,7 @@ import {
   parseShellLine,
   splitCommandLine,
 } from '../../src/entries/cli/ui/shell-parser.js';
-import { createTaskSpinner } from '../../src/entries/cli/ui/task-runner.js';
+import { createTaskLine } from '../../src/entries/cli/ui/task-runner.js';
 import { TerminalRenderer } from '../../src/entries/cli/ui/terminal-renderer.js';
 import { reportTaskProgress } from '../../src/shared/task-progress.js';
 
@@ -162,7 +162,7 @@ test('the same reason is retained for independent calls and deduplicated along a
   assert.equal((await readFile(logFile, 'utf8')).split(reason).length - 1, 2);
 });
 
-test('Ora follows live calls and prints Cargo records during foreground work', async (t) => {
+test('the foreground line coalesces updates and fits the resized terminal', async (t) => {
   const logging = configureCliLogging(true);
   t.after(() => logging.dispose());
   let output = '';
@@ -189,11 +189,12 @@ test('Ora follows live calls and prints Cargo records during foreground work', a
   t.after(() => {
     terminal.destroy();
   });
-  const spinner = createTaskSpinner(terminal);
+  t.mock.timers.enable({ apis: ['setInterval'] });
+  const line = createTaskLine(terminal);
   const restore = logging.takeTerminal(
     (record, mode) =>
       terminal.write(formatTerminalLine(record, mode, terminal)),
-    spinner.update,
+    line.update,
   );
   const activeTask = { id: 'test', label: 'evaluator (baseline)' };
   try {
@@ -210,6 +211,11 @@ test('Ora follows live calls and prints Cargo records during foreground work', a
           activeTask.id,
           '检查中\n' + '界🌐'.repeat(30),
         );
+        const count = frames.length;
+        t.mock.timers.tick(999);
+        assert.equal(frames.length, count);
+        t.mock.timers.tick(1);
+        assert.equal(frames.length, count + 1);
         cliLogger.info('evaluator · 1/2 task-a completed', {
           stage: 'Progress',
         });
@@ -222,7 +228,7 @@ test('Ora follows live calls and prints Cargo records during foreground work', a
       { command: 'run' },
     );
   } finally {
-    spinner.dispose();
+    line.dispose();
     restore();
   }
   const plain = stripVTControlCharacters(output);
@@ -236,7 +242,9 @@ test('Ora follows live calls and prints Cargo records during foreground work', a
     /Running evaluator \(baseline\) · 检查中 .*… · \d+\.\ds$/u,
   );
   assert.ok(stringWidth(updated) < terminal.columns);
-  assert.equal(output.match(/\x1b\[\?25l/g)?.length, 1);
+  const final = output;
+  t.mock.timers.tick(2000);
+  assert.equal(output, final);
   assert.match(plain, / Completed evaluator \(baseline\) 0\.0s/);
   assert.doesNotMatch(plain, /Opening runtime|Executing/);
 });

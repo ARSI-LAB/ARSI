@@ -5,7 +5,11 @@ import {
   setRunLogRedactor,
   showsCargoRunDetails,
 } from '../logging/index.js';
-import { createResumeReport, reportRunSummary } from './report.js';
+import {
+  createResumeReport,
+  reportRunSummary,
+  watchTraining,
+} from './report.js';
 
 interface ExecuteRunOptions {
   id?: string;
@@ -28,6 +32,7 @@ export async function executeRun(
   };
   if (!showDetails) return manager.run(recipePath, options);
 
+  const finishTraining = watchTraining(manager);
   const replay = resume ? createResumeReport(manager) : undefined;
   let finished: JsonObject | undefined;
   try {
@@ -39,6 +44,7 @@ export async function executeRun(
     return finished;
   } finally {
     if (replay) await replay.finish();
+    await finishTraining();
     const experimentId =
       typeof finished?.id === 'string' ? finished.id : currentPreparedRunId();
     if (experimentId)

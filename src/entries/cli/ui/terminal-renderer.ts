@@ -1,7 +1,7 @@
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import type { RunningTask } from '../logging/index.js';
-import type { TaskSpinner } from './task-runner.js';
+import type { TaskLine } from './task-runner.js';
 
 type OutputStream = 'stdout' | 'stderr';
 type TerminalMessage =
@@ -208,10 +208,9 @@ function serveTerminalRenderer(): void {
   process.on('SIGINT', () => {});
   process.on('SIGTERM', () => {});
 
-  let spinner: TaskSpinner | undefined;
+  let line: TaskLine | undefined;
   let writing = Promise.resolve();
   const stderr = process.stderr;
-  // Flush Ora's pending writes without triggering another redraw through its hook.
   const writeStderr = stderr.write.bind(stderr);
 
   const disconnect = (): void => {
@@ -223,17 +222,18 @@ function serveTerminalRenderer(): void {
   async function render(batch: TerminalMessage[]): Promise<void> {
     for (const message of batch) {
       if ('task' in message) {
-        if (message.task && !spinner) {
-          const { createTaskSpinner } = await import('./task-runner.js');
-          spinner = createTaskSpinner(stderr);
+        if (message.task && !line) {
+          const { createTaskLine } = await import('./task-runner.js');
+          line = createTaskLine(stderr);
         }
-        spinner?.update(message.task ?? undefined);
+        line?.update(message.task ?? undefined);
       } else {
+        line?.clear();
         const stream = process[message.stream];
         await writeAndWait(stream.write.bind(stream), message.text);
       }
     }
-    if (spinner) await writeAndWait(writeStderr, '');
+    if (line) await writeAndWait(writeStderr, '');
   }
 
   process.on('message', (batch: TerminalMessage[]) => {
@@ -248,8 +248,8 @@ function serveTerminalRenderer(): void {
   process.once('disconnect', () => {
     void writing
       .finally(async () => {
-        if (!spinner) return;
-        spinner.dispose();
+        if (!line) return;
+        line.dispose();
         await writeAndWait(writeStderr, '');
       })
       .catch(() => {});

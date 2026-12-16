@@ -1,4 +1,5 @@
 import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
 import type { JsonObject, JsonValue } from '../../../contracts/index.js';
 import { metricSelectorContract } from '../../../contracts/plugin-types/selector-metrics.js';
 import type { Manager } from '../../../runtime/manager/index.js';
@@ -14,7 +15,11 @@ import {
   selectionLogDetails,
   type SelectionLogDetails,
 } from '../../../shared/call-log.js';
-import { cliLogger, formatSelection } from '../logging/index.js';
+import {
+  cliLogger,
+  formatSelection,
+  onTrainComplete,
+} from '../logging/index.js';
 
 function record(value?: JsonValue): JsonObject | undefined {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -108,6 +113,7 @@ function reportReusedCalls(
             ? ` · ${candidateRef}`
             : '';
     cliLogger.info('{label}{duration}{detail}', {
+      path,
       stage: 'Reused',
       terminalOnly: true,
       experimentId,
@@ -236,6 +242,68 @@ export function createResumeReport(manager: Manager): {
   };
 }
 
+// Only average repeated measurements of the same candidate and task set.
+async function trainingMean(
+  manager: Manager,
+  calls: JsonObject[],
+): Promise<number | undefined> {
+  if (!calls.length) return;
+  const first = record(calls[0].input);
+  if (
+    calls.length > 1 &&
+    (typeof first?.candidateRef !== 'string' || !Array.isArray(first.taskIds))
+  )
+    return;
+  let sum = 0;
+  for (const call of calls) {
+    const input = record(call.input);
+    if (
+      call.status !== 'succeeded' ||
+      typeof call.experimentId !== 'string' ||
+      call.experimentId !== calls[0].experimentId ||
+      call.bindingId !== calls[0].bindingId ||
+      input?.candidateRef !== first?.candidateRef ||
+      !isDeepStrictEqual(input?.taskIds, first?.taskIds)
+    )
+      return;
+    const measurement = await readMeasurement(
+      manager,
+      call.experimentId,
+      record(call.output)?.measurementRef,
+    );
+    if (measurement?.callId !== call.callId) return;
+    const value = scalarMetric(measurement?.metrics, 'meanReward');
+    if (value === undefined) return;
+    sum += value;
+  }
+  return sum / calls.length;
+}
+
+export function watchTraining(manager: Manager): () => Promise<void> {
+  let pending = Promise.resolve();
+  const finish = onTrainComplete(({ ids, label }) => {
+    pending = pending
+      .then(async () => {
+        const calls = await Promise.all(
+          ids.map((id) => manager.facts.read('calls', id)),
+        );
+        const mean = await trainingMean(manager, calls);
+        if (mean !== undefined)
+          cliLogger.info('{label} · meanReward={mean}', {
+            stage: 'Completed',
+            terminalOnly: true,
+            label,
+            mean: mean.toFixed(4),
+          });
+      })
+      .catch(() => {});
+  });
+  return () => {
+    finish();
+    return pending;
+  };
+}
+
 interface SummaryRow {
   label: string;
   detail: string;
@@ -278,16 +346,24 @@ export async function reportRunSummary(
   finished?: JsonObject,
 ): Promise<void> {
   const calls: JsonObject[] = [];
+  const training = new Map<string, JsonObject[]>();
   for await (const call of manager.facts.scan?.('calls') ??
     (await manager.facts.list('calls'))) {
     if (
-      call.experimentId === experimentId &&
-      call.parentCallId === 'root' &&
-      call.status === 'succeeded' &&
-      typeof call.path === 'string' &&
-      call.path.startsWith('steps/')
+      call.experimentId !== experimentId ||
+      call.parentCallId !== 'root' ||
+      typeof call.path !== 'string' ||
+      !call.path.startsWith('steps/')
     )
-      calls.push(call);
+      continue;
+    // Keep unsuccessful repeats in the group so a partial mean is never reported.
+    if (call.path.endsWith('/train')) {
+      const key = roundFor(call.path)?.key ?? 'baseline';
+      const group = training.get(key) ?? [];
+      group.push(call);
+      training.set(key, group);
+    }
+    if (call.status === 'succeeded') calls.push(call);
   }
   calls.sort(byStart);
   const rounds = new Map<
@@ -315,7 +391,11 @@ export async function reportRunSummary(
       ])
         if (typeof ref === 'string')
           metricsByMeasurement.set(ref, selection.metric);
-    if (step === 'baseline' || call.path === 'steps/evaluate_baseline')
+    if (
+      step === 'baseline' ||
+      step === 'baseline_validation' ||
+      call.path === 'steps/evaluate_baseline'
+    )
       baseline = output?.measurementRef;
     if (step === 'test') test = output?.measurementRef;
     const round = roundFor(call.path);
@@ -333,6 +413,21 @@ export async function reportRunSummary(
       ? metricsByMeasurement.get(measurement.ref)
       : undefined;
   const rows: SummaryRow[] = [];
+  const appendTraining = async (
+    key: string,
+    label: string,
+    start: number,
+  ): Promise<void> => {
+    const mean = await trainingMean(manager, training.get(key) ?? []);
+    if (mean === undefined) return;
+    const train = `train meanReward ${mean.toFixed(4)}`;
+    if (rows.length === start) rows.push({ label, detail: train });
+    else {
+      const detail = rows[start].detail;
+      rows[start].detail =
+        train + ' · ' + (key === 'baseline' ? 'validation ' : '') + detail;
+    }
+  };
   const baselineMeasurement = await readMeasurement(
     manager,
     experimentId,
@@ -346,7 +441,9 @@ export async function reportRunSummary(
         metricFor(baselineMeasurement),
       ),
     );
-  for (const round of rounds.values()) {
+  await appendTraining('baseline', 'Baseline', 0);
+  for (const [key, round] of rounds) {
+    const start = rows.length;
     const { label } = round;
     if (round.selection)
       rows.push({ label, detail: formatSelection(round.selection) });
@@ -366,6 +463,7 @@ export async function reportRunSummary(
         rows.push({ ...row, detail: `validation · ${row.detail}` });
       }
     }
+    await appendTraining(key, label, start);
   }
   const experiment =
     finished ?? (await manager.get(experimentId).catch(() => undefined));

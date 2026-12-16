@@ -55,7 +55,15 @@ export interface RunningTask {
   startedAt: number;
 }
 
+interface TrainGroup {
+  label: string;
+  ids: string[];
+  startedAt: number;
+}
+
 interface CargoCall {
+  group?: TrainGroup;
+  rollout?: number;
   label: string;
   parentId?: string;
   reused?: boolean;
@@ -81,6 +89,8 @@ interface Invocation {
   preparedId?: string;
   tasks: Map<string, RunningTask>;
   calls: Map<string, CargoCall>;
+  groups: Map<string, TrainGroup>;
+  reportTrain?: (group: TrainGroup) => void;
   announcedParents: Set<string>;
   visibleParents: string[];
   callParents: Map<string, string>;
@@ -220,9 +230,74 @@ function singleLine(message: string): string {
   return cleanText(message).replace(/\s+/g, ' ').trim();
 }
 
+export function onTrainComplete(
+  report: (group: TrainGroup) => void,
+): () => void {
+  const scope = invocation.getStore();
+  if (scope) scope.reportTrain = report;
+  return () => {
+    if (!scope) return;
+    scope.reportTrain = undefined;
+    for (const group of scope.groups.values())
+      if (group.ids.length > 1) report(group);
+    scope.groups.clear();
+  };
+}
+
+// Foreach keys identify repeats within one step. Wait for the next outer
+// step, since a worker may take another repeat after finishing its first.
+function trackTrain(
+  scope: Invocation,
+  path: unknown,
+  id: string,
+  label: string,
+  startedAt: number,
+): Partial<CargoCall> {
+  if (typeof path !== 'string' || !path.startsWith('steps/')) return {};
+  for (const [prefix, group] of scope.groups) {
+    if (
+      path.startsWith(prefix + '/') ||
+      group.ids.some((key) => scope.tasks.has(key))
+    )
+      continue;
+    scope.groups.delete(prefix);
+    if (group.ids.length > 1) scope.reportTrain?.(group);
+  }
+  const prefix = /^(steps\/.+)\/key-[a-f0-9]+\/train$/.exec(path)?.[1];
+  if (!prefix) return {};
+  const group: TrainGroup = scope.groups.get(prefix) ?? {
+    label,
+    ids: [],
+    startedAt,
+  };
+  scope.groups.set(prefix, group);
+  group.ids.push(id);
+  return { group, rollout: group.ids.length };
+}
+
+function foregroundTask({ calls, tasks }: Invocation): RunningTask | undefined {
+  const last = Array.from(tasks.entries()).at(-1);
+  if (!last) return;
+  const [id, task] = last;
+  const group = calls.get(id)?.group;
+  if (!group || group.ids.length === 1) return task;
+  const details = group.ids.flatMap((key, index) => {
+    const active = tasks.get(key);
+    if (!active) return [];
+    const count = /\bdone (\d+\/(?:\d+|\?))/.exec(active.detail ?? '')?.[1];
+    return [`[${index + 1}] ${count ?? active.detail ?? '…'}`];
+  });
+  return {
+    label: group.label,
+    startedAt: group.startedAt,
+    detail: details.join(' · '),
+  };
+}
+
 function updateTasks(
-  { calls, tasks }: Invocation,
+  scope: Invocation,
   activeTask: unknown,
+  path: unknown,
   timestamp: number,
   visible: boolean,
 ): boolean {
@@ -233,6 +308,7 @@ function updateTasks(
     typeof activeTask.id !== 'string'
   )
     return false;
+  const { calls, tasks } = scope;
   const { id } = activeTask;
   if ('done' in activeTask && activeTask.done === true) return tasks.delete(id);
   const detail =
@@ -248,8 +324,10 @@ function updateTasks(
   }
   if (!('label' in activeTask) || typeof activeTask.label !== 'string')
     return false;
+  const label = singleLine(activeTask.label);
   const call = {
-    label: singleLine(activeTask.label),
+    label,
+    ...trackTrain(scope, path, id, label, timestamp),
     parentId:
       'parentId' in activeTask && typeof activeTask.parentId === 'string'
         ? activeTask.parentId
@@ -413,6 +491,8 @@ export function formatCargoLine(
     score,
     label,
     duration,
+    meanReward,
+    rollout,
     selection,
   } = record.properties;
   const stage =
@@ -442,10 +522,19 @@ export function formatCargoLine(
   );
   const decision =
     stage === 'Completed' ? selectionLogDetails(selection) : undefined;
+  const repeat = typeof rollout === 'number' ? `[${rollout}] ` : '';
   if (decision) {
     if (typeof label === 'string' && typeof duration === 'string')
       message = singleLine(`${label} ${duration}`);
     message += ` · ${singleLine(formatSelection(decision))}`;
+  } else if (
+    stage === 'Completed' &&
+    typeof meanReward === 'number' &&
+    Number.isFinite(meanReward)
+  ) {
+    if (typeof label === 'string' && typeof duration === 'string')
+      message = singleLine(`${label} ${repeat}${duration}`);
+    message += ` · meanReward=${meanReward.toFixed(4)}`;
   }
   if (
     stage === 'Progress' &&
@@ -457,6 +546,8 @@ export function formatCargoLine(
     message = singleLine(
       `${position} ${caseId} ${status}${typeof score === 'string' ? score : ''}`,
     );
+  if (repeat && !(stage === 'Completed' && typeof meanReward === 'number'))
+    message = repeat + message;
   if (
     typeof candidateRef === 'string' &&
     /^candidate-(?:[\da-f]{32}|[\da-f]{64})$/i.test(candidateRef)
@@ -652,7 +743,18 @@ function showCargoRunRecord(
     typeof callId === 'string' &&
     typeof label === 'string'
   ) {
-    scope.calls.set(callId, { label: singleLine(label), reused: true });
+    const title = singleLine(label);
+    scope.calls.set(callId, {
+      label: title,
+      reused: true,
+      ...trackTrain(
+        scope,
+        record.properties.path,
+        callId,
+        title,
+        record.timestamp,
+      ),
+    });
     scope.announcedParents.add(callId);
     scope.visibleParents = [callId];
     show(record, 'cargo');
@@ -665,6 +767,14 @@ function showCargoRunRecord(
     scope.calls,
     typeof owner === 'string' ? owner : undefined,
   );
+  const call =
+    typeof callId === 'string' ? scope.calls.get(callId) : parents.at(-1);
+  if (call?.group && call.group.ids.length > 1) {
+    record = {
+      ...record,
+      properties: { ...record.properties, rollout: call.rollout },
+    };
+  }
   const canAnnounce =
     !scope.quiet &&
     (record.properties.terminalOnly === true ||
@@ -677,7 +787,9 @@ function showCargoRunRecord(
     for (const [depth, parent] of parents.entries()) {
       onSameBranch &&= scope.visibleParents[depth] === parent.id;
       if (onSameBranch) continue;
-      const first = !scope.announcedParents.has(parent.id);
+      const header = parent.group?.ids[0] ?? parent.id;
+      const first = !scope.announcedParents.has(header);
+      if (parent.group && !parent.reused && !first) continue;
       show(
         {
           ...record,
@@ -692,7 +804,7 @@ function showCargoRunRecord(
         },
         'cargo',
       );
-      scope.announcedParents.add(parent.id);
+      scope.announcedParents.add(header);
     }
   }
   scope.visibleParents = canAnnounce ? parents.map(({ id }) => id) : [];
@@ -834,17 +946,20 @@ export function configureCliLogging(
           moduleLevel(record.category, settings) ??
           settings.level ??
           (interactive || scope?.command === 'dashboard' ? 'info' : 'warning');
+        // Managed Agent turn/tool transitions are already recorded in the debug log.
+        if (progressOnly && isManagerLog(record)) return;
         if (
           scope &&
           mode === 'cargo' &&
           updateTasks(
             scope,
             activeTask,
+            record.properties.path,
             record.timestamp,
             !scope.quiet && threshold !== 'off',
           )
         )
-          taskSink?.(Array.from(scope.tasks.values()).at(-1));
+          taskSink?.(foregroundTask(scope));
         if (progressOnly === true) return;
         const quietFailureLog =
           scope?.quiet &&
@@ -915,6 +1030,7 @@ export function configureCliLogging(
         ),
         tasks: new Map(),
         calls: new Map(),
+        groups: new Map(),
         announcedParents: new Set(),
         visibleParents: [],
         callParents: new Map(),

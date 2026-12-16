@@ -1,4 +1,3 @@
-import ora from 'ora';
 import stringWidth from 'string-width';
 import { formatDuration } from '../../../shared/call-log.js';
 import type { RunningTask } from '../logging/index.js';
@@ -19,54 +18,55 @@ function fitLine(text: string, width: number): string {
   return `${result.trimEnd()}…`;
 }
 
-export interface TaskSpinner {
+export interface TaskLine {
   update(task?: RunningTask): void;
+  clear(): void;
   dispose(): void;
 }
 
-export function createTaskSpinner(
-  stream: NodeJS.WritableStream &
-    Pick<
-      NodeJS.WriteStream,
-      'isTTY' | 'columns' | 'cursorTo' | 'clearLine' | 'moveCursor'
-    >,
-): TaskSpinner {
+export function createTaskLine(
+  stream: NodeJS.WritableStream & Pick<NodeJS.WriteStream, 'isTTY' | 'columns'>,
+): TaskLine {
   let task: RunningTask | undefined;
-  // Reserve the spinner glyph, its space and the last terminal column.
-  const available = (): number => Math.max(0, (stream.columns || 80) - 3);
-  const duration = (): string =>
-    task ? `· ${formatDuration(Math.max(0, Date.now() - task.startedAt))}` : '';
-  const spinner = ora({
-    stream,
-    isEnabled: Boolean(stream.isTTY),
-    discardStdin: false,
-    suffixText: () =>
-      fitLine(duration(), available() - stringWidth(spinner.text) - 1),
-  });
-  const refreshText = (): void => {
-    if (!task || !spinner.isEnabled) return;
-    const width = available();
-    // Leave room for the timer to grow across its usual digit changes.
-    const timer = Math.min(
-      Math.max(8, stringWidth(duration())),
-      Math.floor(width / 2),
-    );
-    const detail = task.detail ? ` · ${task.detail}` : '';
-    spinner.text = fitLine(`Running ${task.label}${detail}`, width - timer - 1);
+  let timer: NodeJS.Timeout | undefined;
+  let visible = false;
+  const clear = (): void => {
+    if (visible) stream.write('\r\x1b[K');
+    visible = false;
   };
-  stream.on('resize', refreshText);
+  const render = (): void => {
+    if (!task || !stream.isTTY) return;
+    const width = Math.max(0, (stream.columns || 80) - 1);
+    const duration = formatDuration(Math.max(0, Date.now() - task.startedAt));
+    const detail = task.detail ? ` · ${task.detail}` : '';
+    const line = fitLine(
+      `Running ${task.label}${detail}`,
+      width - duration.length - 3,
+    );
+    // Overwrite and erase the previous tail in one write, without a blank frame.
+    stream.write(`\r${fitLine(`${line} · ${duration}`, width)}\x1b[K`);
+    visible = true;
+  };
+  const stop = (): void => {
+    clearInterval(timer);
+    timer = undefined;
+    clear();
+  };
+  stream.on('resize', render);
   return {
     update(next) {
-      if (next === task) return;
       task = next;
-      if (task && spinner.isEnabled) {
-        refreshText();
-        if (!spinner.isSpinning) spinner.start();
-      } else if (spinner.isSpinning) spinner.stop();
+      if (!task) stop();
+      else if (!timer && stream.isTTY) {
+        render();
+        timer = setInterval(render, 1000);
+        timer.unref();
+      }
     },
+    clear,
     dispose() {
-      stream.off('resize', refreshText);
-      if (spinner.isSpinning) spinner.stop();
+      stream.off('resize', render);
+      stop();
     },
   };
 }

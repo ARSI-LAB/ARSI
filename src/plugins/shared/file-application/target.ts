@@ -14,6 +14,8 @@ export interface TargetEntry {
   path: string;
   kind: 'file' | 'directory';
   description: string;
+  component?: string;
+  requireComponentIds?: boolean;
   changes: Change[];
   include: string[];
   minBytes: number;
@@ -90,11 +92,27 @@ export function parseTarget(value: unknown): Target {
     const entry = object(item, 'target.entries');
     unknownKeys(
       entry,
-      ['path', 'kind', 'description', 'changes', 'include', 'content'],
+      [
+        'path',
+        'kind',
+        'description',
+        'changes',
+        'include',
+        'content',
+        'component',
+        'requireComponentIds',
+      ],
       'target.entry',
     );
     if (entry.kind !== 'file' && entry.kind !== 'directory')
       throw new Error('target.entry.kind must be file or directory');
+    if (
+      entry.requireComponentIds !== undefined &&
+      (typeof entry.requireComponentIds !== 'boolean' || !entry.component)
+    )
+      throw new Error(
+        'target.entry.requireComponentIds requires a component and a boolean',
+      );
     const changes = strings(entry.changes, 'target.entry.changes');
     if (
       !changes.length ||
@@ -116,6 +134,12 @@ export function parseTarget(value: unknown): Target {
       throw new Error('minBytes exceeds maxBytes');
     return {
       path: safePath(entry.path),
+      ...(entry.component !== undefined
+        ? { component: string(entry.component, 'target.entry.component') }
+        : {}),
+      ...(entry.requireComponentIds === true
+        ? { requireComponentIds: true }
+        : {}),
       kind: entry.kind,
       description: string(entry.description, 'target.entry.description'),
       changes: changes as Change[],

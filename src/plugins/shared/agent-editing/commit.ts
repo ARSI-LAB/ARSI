@@ -9,6 +9,21 @@ import {
 import { digest } from '../../../shared/json.js';
 import { optionalFact } from '../../../shared/optional-fact.js';
 
+export async function validateCandidateEdit(
+  context: RuntimeContext,
+  parent: Candidate,
+  artifactRef: string,
+  editConstraints?: JsonObject,
+): Promise<void> {
+  if (artifactRef === parent.artifactRef) return;
+  await context.application({
+    action: 'validate',
+    parentCandidateRef: parent.ref,
+    artifactRef,
+    ...(editConstraints && { editConstraints }),
+  });
+}
+
 export function candidateEditDelivery(
   context: RuntimeContext,
   parent: Candidate,
@@ -16,13 +31,12 @@ export function candidateEditDelivery(
 ): AgentDeliveryOptions {
   return {
     async validateFile(_path, artifactRef, signal) {
-      if (artifactRef === parent.artifactRef) return;
-      await context.extend({ signal }).application({
-        action: 'validate',
-        parentCandidateRef: parent.ref,
+      await validateCandidateEdit(
+        context.extend({ signal }),
+        parent,
         artifactRef,
-        ...(editConstraints && { editConstraints }),
-      });
+        editConstraints,
+      );
     },
   };
 }

@@ -2,10 +2,20 @@ import { OperationRejectedError } from '../../contracts/index.js';
 import { scanTree } from '../shared/file-application/target.js';
 import { object, string } from '../../shared/json.js';
 
-export async function validateSkills(directory: string): Promise<void> {
+export async function validateSkills(
+  directory: string,
+  includeRoot = false,
+): Promise<void> {
   const files = await scanTree(directory);
   for (const [path, file] of Object.entries(files)) {
-    if (!path.includes('/skills/') || !path.endsWith('/SKILL.md')) continue;
+    if (
+      !(
+        path.includes('/skills/') ||
+        (includeRoot && path.startsWith('skills/'))
+      ) ||
+      !path.endsWith('/SKILL.md')
+    )
+      continue;
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(
         Buffer.from(file.content, 'base64'),

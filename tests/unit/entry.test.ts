@@ -43,6 +43,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'summarizer.operator',
     ]);
     assert.deepEqual(catalog.policies.sort(), [
+      'policy.ahe',
       'policy.gepa',
       'policy.gym-rsi',
       'policy.harness2',

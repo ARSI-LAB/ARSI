@@ -30,6 +30,7 @@ import { resourceFiles } from '../../src/plugins/shared/agent-editing/index.js';
 
 async function fixture(
   edit: (cwd: string, slots: string[], message: string) => Promise<string>,
+  manifest = false,
 ) {
   const root = await mkdtemp(join(tmpdir(), 'rsi-proposer-recovery-'));
   const artifacts = new FileArtifacts(join(root, 'artifacts'));
@@ -146,6 +147,7 @@ async function fixture(
     {
       prompt: 'src/policies/harness2/prompts/compose.md',
       evidenceView: 'training-summary',
+      ...(manifest && { editing: { manifest } }),
     },
     execution,
   );
@@ -304,4 +306,52 @@ test('a valid ranked edit with an invalid optional note publishes on the first r
   const items = object(saved!.snapshot).items;
   assert(Array.isArray(items));
   assert.match(string(object(items[0]).noteError), /regular candidate note/);
+});
+
+test('batch manifests keep accepted candidates and seal only their files', async (t) => {
+  const f = await fixture(async (cwd, slots) => {
+    for (const [i, slot] of slots.entries()) {
+      const path = i === 1 ? 'notes.md' : 'skill.md';
+      await writeFile(join(cwd, slot, 'candidate', path), slot);
+      await writeFile(
+        join(cwd, slot, 'change-manifest.json'),
+        JSON.stringify({
+          changes: [
+            {
+              changeId: 'test-' + i,
+              action: 'modify',
+              files: [path],
+              description: 'Test edit',
+              rationale: slot,
+              expectedBehavior: 'Change the instruction',
+              expectedOutcome: 'Improve delivery',
+              whyThisComponent: 'Edit the source file',
+            },
+          ],
+        }),
+      );
+    }
+    return 'Batch delivery';
+  }, true);
+  t.after(f.close);
+  const result = await f.execute(3);
+  assert.equal(result.status, 'batch');
+  assert.deepEqual(
+    result.candidates.map((entry) => entry.rationale),
+    ['candidates/01', 'candidates/03'],
+  );
+  for (const entry of result.candidates) {
+    const record = object(
+      await f.execution.artifacts.readJson(string(entry.manifestRef)),
+    );
+    assert.equal(record.previousManifestRef, null);
+    assert.ok(!('patchSetRef' in record));
+    assert.ok(Array.isArray(record.changes));
+    assert.equal(record.candidateRef, entry.candidateRef);
+    const candidate = await f.execution.readCandidate(entry.candidateRef);
+    assert.deepEqual(await resourceFiles(candidate.artifactRef, f.execution), {
+      ...f.initial,
+      'skill.md': entry.rationale,
+    });
+  }
 });

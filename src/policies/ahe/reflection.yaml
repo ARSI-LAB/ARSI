@@ -1,0 +1,8 @@
+evidence:
+  view: training
+  includeBindings: [proposer, evaluator]
+  includeSteps: [proposal, train]
+targets:
+  include: { proposer: [prompt] }
+goal: ./reflection-goal.md
+budget: { timeoutSeconds: 3600 }

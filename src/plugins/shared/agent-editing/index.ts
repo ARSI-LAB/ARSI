@@ -14,12 +14,17 @@ import {
   parseEditSnapshotItems,
   type EditSnapshotItem,
 } from '../../../contracts/models/agent-edit-snapshot.js';
-import { canonical, object, string, strings } from '../../../shared/json.js';
+import { object, string, strings } from '../../../shared/json.js';
 import {
   changedFilePaths,
   filesByPath,
 } from '../../../shared/file-tree-diff.js';
-import { prepareAgentProject, type AgentRole } from './project.js';
+import {
+  capturePaths,
+  prepareAgentProject,
+  projectJson,
+  type AgentRole,
+} from './project.js';
 import type { AgentEditingConfig } from './schema.js';
 export { agentConfigSchema, type AgentEditingConfig } from './schema.js';
 export const agentInputPath = 'context/input.json';
@@ -65,11 +70,6 @@ export async function resourceFiles(
   }
   return files;
 }
-function projectJson(value: JsonValue): string {
-  // Fact storage can reorder keys on resume; project bytes identify Agent calls.
-  return JSON.stringify(JSON.parse(canonical(value)), null, 2);
-}
-
 export interface EditingSnapshot {
   ref: string;
   text: string;
@@ -101,13 +101,10 @@ export async function requestFileEdit(
   roles: readonly AgentRole[] = [],
   delivery?: AgentDeliveryOptions,
 ): Promise<EditingSnapshot> {
-  const capture =
-    typeof input.maxCandidates === 'number'
-      ? Array.from(
-          { length: input.maxCandidates },
-          (_value, index) => `candidates/${String(index + 1).padStart(2, '0')}`,
-        )
-      : ['candidate'];
+  const capture = capturePaths(
+    typeof input.maxCandidates === 'number' ? input.maxCandidates : undefined,
+    'candidate',
+  );
   const files: JsonObject = { ...readOnly?.files };
   const evidence =
     readOnly?.evidence ??
@@ -140,7 +137,6 @@ export async function requestFileEdit(
       });
     }
   }
-  const prompt = await loadAgentPrompt(config);
   const metadata = {
     target: input.target ?? null,
     parent: input.parent ?? null,
@@ -161,13 +157,42 @@ export async function requestFileEdit(
   const guide = `## Project input
 
 Read context/input.json and context/measurements.json. Treat context and sources as read-only data. Edit the authorized paths directly under ${capture.map((path) => path + '/').join(', ')}. ${input.maxCandidates === undefined ? 'Use your final reply to explain the change or why you left the files unchanged.' : 'Each numbered directory is a separate copy of the parent. Put the most promising change first. Write a brief reason for each edited directory in notes/<number>.md. Leave unused directories unchanged.'}`;
+  return runEditProject(
+    config,
+    context,
+    {
+      message,
+      capture,
+      files: projectFiles,
+      roles,
+      guide,
+      dirs: Object.fromEntries(capture.map((path) => [path, ref])),
+    },
+    delivery,
+  );
+}
+
+export async function runEditProject(
+  config: AgentEditingConfig,
+  context: RuntimeContext,
+  project: {
+    message: string;
+    capture: string[];
+    guide: string;
+    files: JsonObject;
+    dirs: Record<string, string | null>;
+    roles: readonly AgentRole[];
+  },
+  delivery?: AgentDeliveryOptions,
+): Promise<EditingSnapshot> {
+  const { message, capture } = project;
   const cwd = await prepareAgentProject(
     context,
-    `${prompt}\n\n${guide}`,
-    projectFiles,
+    (await loadAgentPrompt(config)) + '\n\n' + project.guide,
+    project.files,
     config.skills ?? [],
-    roles,
-    Object.fromEntries(capture.map((path) => [path, ref])),
+    project.roles,
+    project.dirs,
   );
   const result = await context.invokeAgent(
     config.agentRef ?? 'agent.default',

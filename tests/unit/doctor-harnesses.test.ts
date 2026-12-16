@@ -184,6 +184,34 @@ function verifyReport(report: DoctorReport): void {
   );
 }
 
+test('AHE doctor checks native Reflection without managed memory', async (t) => {
+  const f = await fixture(t, 'dsh-ahe');
+  f.data.reflection = true;
+  await writeFile(f.path, JSON.stringify(f.data));
+  const report = await doctorRecipe(f.runtime, f.path);
+  verifyReport(report);
+  assert.deepEqual(
+    report.checks.filter((c) => c.status === 'failed'),
+    [],
+  );
+  for (const id of [
+    'application.verify-bundle',
+    'proposer.prepare-project',
+    'reflection.prepare-project',
+    'reflection.targets',
+  ]) {
+    assert.equal(report.checks.find((c) => c.id === id)?.status, 'passed', id);
+  }
+  for (const id of ['memory.status'])
+    assert.equal(
+      report.checks.find((c) => c.id === id)?.status,
+      'unchecked',
+      id,
+    );
+  assert.ok(!report.checks.some((c) => c.id === 'proposer.dataset-splits'));
+  assert.deepEqual(await f.runtime.manager.list(), []);
+});
+
 const independentChecks = {
   'dsh-harness2': 'selector.prepare-project',
   'dsh-wikiskill': 'selector.configuration',

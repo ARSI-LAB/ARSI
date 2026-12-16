@@ -503,6 +503,7 @@ export function register(registry) {
   assert.deepEqual(
     [...catalog.policies].sort(),
     [
+      'policy.ahe',
       'policy.gepa',
       'policy.gym-rsi',
       'policy.harness2',
@@ -514,12 +515,98 @@ export function register(registry) {
     ],
     'all built-in policies ship in the archive',
   );
-  for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa']) {
+  for (const name of ['dsh-harness2', 'dsh-ahe', 'dsh-wikiskill', 'dsh-gepa']) {
     const example = join(outside, name);
     await cp(join(root, 'examples/harness', name), example, {
       recursive: true,
     });
   }
+  const cliProject = join(outside, 'rollback-smoke');
+  for (const dir of ['tools/data', 'context', 'delivery'])
+    await mkdir(join(cliProject, dir), { recursive: true });
+  await cp(
+    join(
+      consumer,
+      'node_modules/arsi/dist/src/plugins/shared/agent-editing/rollback/changes.mjs',
+    ),
+    join(cliProject, 'tools/changes.mjs'),
+  );
+  await cp(
+    join(
+      consumer,
+      'node_modules/arsi/dist/src/plugins/shared/agent-editing/trace-search/trace.mjs',
+    ),
+    join(cliProject, 'tools/trace.mjs'),
+  );
+  await mkdir(join(cliProject, 'context/execution'));
+  const locator = {
+    taskId: 'train',
+    round: 0,
+    rollout: 1,
+    attemptId: 'a',
+    dir: 'context/execution/t0001/H0/r0001/a0001',
+  };
+  await writeFile(
+    join(cliProject, 'context/execution/index.jsonl'),
+    JSON.stringify(locator) + '\n',
+  );
+  assert.deepEqual(
+    JSON.parse(
+      execFileSync(process.execPath, ['tools/trace.mjs', 'list'], {
+        cwd: cliProject,
+        encoding: 'utf8',
+      }),
+    ),
+    { id: 't0001', taskId: locator.taskId, rollouts: [1] },
+  );
+  for (const [path, value] of [
+    ['context/input.json', {}],
+    [
+      'context/training.json',
+      {
+        round: 0,
+        k: 1,
+        tasks: [
+          { id: 't0001', score: 0.75, status: 'fail', failedCheckCount: 1 },
+        ],
+      },
+    ],
+    ['tools/data/H0-checks.json', { t0001: [['missing-output']] }],
+    ['tools/data/change-index.json', []],
+    ['tools/data/patches.json', { patches: [], files: [] }],
+    [
+      'delivery/change-manifest.json',
+      { changes: [], patterns: [], responses: [] },
+    ],
+  ])
+    await writeFile(join(cliProject, path), JSON.stringify(value));
+  assert.deepEqual(
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        ['tools/trace.mjs', 'training', 't0001', '--checks'],
+        {
+          cwd: cliProject,
+          encoding: 'utf8',
+        },
+      ),
+    ),
+    {
+      id: 't0001',
+      score: 0.75,
+      status: 'fail',
+      failedChecks: ['missing-output'],
+    },
+  );
+  assert.deepEqual(
+    JSON.parse(
+      execFileSync(process.execPath, ['tools/changes.mjs', 'list'], {
+        cwd: cliProject,
+        encoding: 'utf8',
+      }),
+    ),
+    [],
+  );
   checkSdkConsumer(
     join(consumer, 'node_modules/arsi'),
     join(outside, 'dsh-harness2/baseline'),
@@ -725,10 +812,18 @@ assert.equal(runtime.context.traceId,'consumer');
 const standalonePolicy=new Policy({schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},steps:[],output:{value:7}});
 assert.deepEqual(await standalonePolicy.execute({application:{},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:7},'installed Policy supports direct construction and execution');
 try {
- for(const name of ['dsh-harness2','dsh-wikiskill','dsh-gepa','parameter-grid','parameter-tpe','parameter-agent']){
+ for(const name of ['dsh-harness2','dsh-ahe','dsh-wikiskill','dsh-gepa','parameter-grid','parameter-tpe','parameter-agent']){
   const recipe=await Recipe.load(resolve(${JSON.stringify(outside)},name,'recipe.yaml'),runtime.registry);
   assert.equal(recipe.schemaVersion,'rsi.recipe/v1','installed package resolves example bindings and Policy schemas');
   if(name==='dsh-harness2')assert.equal(recipe.memory.plugin,'memory.agent','installed consumer assembles managed Memory');
+  if(name==='dsh-ahe'){
+   assert.equal(recipe.reflection,undefined);
+   const baseFile=resolve(${JSON.stringify(outside)},name,'recipe.yaml');
+   await (await import('node:fs/promises')).writeFile(baseFile,(await readFile(baseFile,'utf8')).replace('reflection: false','reflection: true'));
+   const enabled=await Recipe.load(baseFile,runtime.registry);
+   assert.equal(enabled.reflection.plugin,'reflection.agent');
+   assert.deepEqual(enabled.reflection.targets,{proposer:{resources:['/prompt']}});
+  }
   if(name==='dsh-gepa'){
    assert.equal(recipe.policy.id,'policy.gepa');
    assert.equal(recipe.bindings.evolutionProposer.pluginId,'proposer.pareto-evolution','installed consumer assembles built-in GEPA without an extension directory');
@@ -794,6 +889,14 @@ try {
    assert.deepEqual(policy.requirements.evolutionProposer,iterativeProposerContract,'installed GEPA Policy uses the shared iterative proposer contract');
    assert.deepEqual(runtime.registry.get('proposer.pareto-evolution').contract,iterativeProposerContract,'installed Pareto evolution proposer uses the shared iterative proposer contract');
    assert.deepEqual(runtime.registry.get('proposer.optuna').contract,iterativeProposerContract,'installed Optuna and Pareto evolution share one iterative proposer contract');
+  }else if(id==='policy.ahe'){
+   for(const [name,plugin,contract] of [
+    ['proposer','proposer.agent',proposerContract],
+    ['selector','selector.metric',publicApi.metricSelectorContract],
+   ]){
+    assert.deepEqual(policy.requirements[name],contract);
+    assert.deepEqual(runtime.registry.get(plugin).contract,contract);
+   }
   }else{
    const requirement=policy.requirements.invariantProposer??policy.requirements.proposer;
    assert.deepEqual(requirement,id==='policy.parameter-grid'?gridProposerContract:id==='policy.parameter-optuna'?iterativeProposerContract:id==='policy.operator-search'?operatorProposerContract:proposerContract,'installed Policy and implementation share the public Proposer type');
@@ -804,7 +907,8 @@ try {
   }
   const bindings=policy.defaults.bindings??{};
   for(const binding of Object.values(bindings)){
-   if(binding.config?.prompt)assert.ok((await readFile(await packageResource(resolve(dirname(path),binding.config.prompt)),'utf8')).length);
+   const prompt=binding.config?.prompt;
+   if(prompt)assert.ok((await readFile(await packageResource(resolve(dirname(path),prompt)),'utf8')).length);
    for(const skill of binding.config?.skills??[]){
     const resource=await packageResource(resolve(dirname(path),skill));
     assert.ok((await readFile(await packageResource((await stat(resource)).isDirectory()?resolve(resource,'SKILL.md'):resource),'utf8')).length);

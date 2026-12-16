@@ -75,6 +75,7 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
   for (const definition of definitions) registry.registerOperation(definition);
   for (const path of [
     'harness2/policy.yaml',
+    'ahe/policy.yaml',
     'wikiskill/policy.yaml',
     'gym-rsi/policy.yaml',
     'operator-search/policy.yaml',

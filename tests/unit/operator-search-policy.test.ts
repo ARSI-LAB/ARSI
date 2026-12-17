@@ -1279,23 +1279,20 @@ test('resuming a Triton search as Ascend C rejects reuse when the evaluator omit
   omitEvaluatorFormat(t);
   const f = await setup(t, { noIssues: true });
   const id = 'format-changed-on-retry';
-  const write = f.manager.facts.write.bind(f.manager.facts);
+  const records = f.manager.records(id);
+  const write = records.write.bind(records);
   let interrupt = true;
-  t.mock.method(
-    f.manager.facts,
-    'write',
-    async (...args: Parameters<typeof write>) => {
-      if (
-        interrupt &&
-        args[0] === 'experiments' &&
-        args[2].status === 'succeeded'
-      ) {
-        interrupt = false;
-        throw new Error('Delivery publication interrupted');
-      }
-      return write(...args);
-    },
-  );
+  t.mock.method(records, 'write', async (...args: Parameters<typeof write>) => {
+    if (
+      interrupt &&
+      args[0] === 'experiments' &&
+      args[2].status === 'succeeded'
+    ) {
+      interrupt = false;
+      throw new Error('Delivery publication interrupted');
+    }
+    return write(...args);
+  });
   await assert.rejects(
     f.manager.run(f.recipePath, { id }),
     /Delivery publication interrupted/,

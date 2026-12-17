@@ -122,6 +122,21 @@ export async function runCommand(
     )
     .action(showExperiment);
   program
+    .command('history <experiment-id>')
+    .description('Read committed experiment events after a sequence number')
+    .option('--after <sequence>', 'Exclusive sequence cursor', '0')
+    .option('--limit <count>', 'Page size (1–500)', '250')
+    .action(
+      (
+        id: string,
+        options: { after: string; limit: string },
+        command: Command,
+      ) =>
+        runJson(command, async ({ manager }) =>
+          manager.history(id, Number(options.after), Number(options.limit)),
+        ),
+    );
+  program
     .command('cancel <experiment-id>')
     .description('Cancel an experiment')
     .action(cancelExperiment);

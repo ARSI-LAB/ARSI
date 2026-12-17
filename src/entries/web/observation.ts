@@ -156,6 +156,26 @@ export function registerObservationRoutes(
         query.report,
       ),
   );
+  app.get<{
+    Params: { id: string };
+    Querystring: { after?: number; limit?: number };
+  }>(
+    '/api/observation/experiments/:id/changes',
+    {
+      schema: {
+        params,
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            after: { type: 'integer', minimum: 0 },
+            limit: { type: 'integer', minimum: 1, maximum: 500 },
+          },
+        },
+      },
+    },
+    ({ params, query }) => queries.changes(params.id, query.after, query.limit),
+  );
   const callPagination = {
     ...pagination,
     properties: {

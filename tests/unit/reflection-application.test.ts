@@ -765,6 +765,7 @@ for (const businessStatus of ['succeeded', 'failed', 'cancelled', undefined]) {
       const manager = new Manager({
         registry,
         directory: f.directory,
+        facts: f.facts,
         rootDirectory: f.project,
       });
       t.after(async () => {

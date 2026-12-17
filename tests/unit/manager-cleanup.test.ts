@@ -190,11 +190,13 @@ test('reconciliation persists before releasing ownership and concurrent retries 
       throw new Error('cleanup needs confirmation');
     },
   });
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
+  const write = fixture.manager
+    .records('test')
+    .write.bind(fixture.manager.records('test'));
   let failReconciliation = true;
   try {
     await fixture.run();
-    fixture.manager.facts.write = async (kind, id, value) => {
+    fixture.manager.records('test').write = async (kind, id, value) => {
       if (
         kind === 'cleanup' &&
         id === 'test' &&
@@ -229,7 +231,7 @@ test('reconciliation persists before releasing ownership and concurrent retries 
     );
     assert.equal(disposals, 1);
   } finally {
-    fixture.manager.facts.write = write;
+    fixture.manager.records('test').write = write;
     await fixture.manager.reconcileCleanup('test');
     await fixture.dispose();
   }
@@ -351,8 +353,10 @@ test('cleanup timeout cannot overwrite a committed successful cleanup receipt', 
   const fixture = await managerFixture(async () => ({}), {
     budget: { cleanupReserveMs: 30 },
   });
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
-  fixture.manager.facts.write = async (kind, id, value) => {
+  const write = fixture.manager
+    .records('test')
+    .write.bind(fixture.manager.records('test'));
+  fixture.manager.records('test').write = async (kind, id, value) => {
     await write(kind, id, value);
     if (kind === 'cleanup' && id === 'test' && value.status === 'succeeded')
       await publication;
@@ -367,7 +371,7 @@ test('cleanup timeout cannot overwrite a committed successful cleanup receipt', 
     );
   } finally {
     release();
-    fixture.manager.facts.write = write;
+    fixture.manager.records('test').write = write;
     await fixture.dispose();
   }
 });

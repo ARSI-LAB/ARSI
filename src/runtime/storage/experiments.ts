@@ -1,0 +1,681 @@
+import { readFile, readdir, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import type {
+  ArtifactStore,
+  FactStore,
+  JsonObject,
+} from '../../contracts/index.js';
+import { canonical, digest, object, string } from '../../shared/json.js';
+import { FileFacts, atomic, safeId } from './index.js';
+import {
+  absent,
+  attemptKey,
+  bodyKeys,
+  delta,
+  candidateLinks,
+  ExperimentHistory,
+  missingRecord,
+  readHead,
+  type HistoryIndex,
+  type Publication,
+} from './history.js';
+
+const byExperiment = new Set([
+  'experiments',
+  'definitions',
+  'controls',
+  'checkpoints',
+  'watchdog',
+  'watchdog-startups',
+  'budgets',
+  'activations',
+  'cleanup',
+]);
+const publications = new Map([
+  ['candidates', 'candidate.created'],
+  ['measurements', 'measurement.recorded'],
+  ['memory-revisions', 'memory.created'],
+  ['revisions', 'revision.created'],
+  ['evidence-views', 'evidence.recorded'],
+]);
+const folders = new Map([
+  ['candidates', 'candidates'],
+  ['measurements', 'measurements'],
+  ['memory-revisions', 'evolution/memory'],
+  ['revisions', 'evolution/revisions'],
+  ['evolution-runs', 'evolution/runs'],
+  ['evidence-views', 'evolution/evidence'],
+  ['checkpoint-entries', 'runtime/checkpoints/entries'],
+  ['policy-trigger-checkpoints', 'runtime/checkpoints/triggers'],
+]);
+const singleFiles = new Map([
+  ['controls', 'runtime/control.json'],
+  ['watchdog-startups', 'watchdog/startup.json'],
+  ['cleanup', 'runtime/cleanup.json'],
+]);
+
+async function read(path: string): Promise<JsonObject> {
+  return object(JSON.parse(await readFile(path, 'utf8')));
+}
+async function exists(path: string): Promise<boolean> {
+  try {
+    return (await stat(path)).isFile();
+  } catch (error) {
+    if (absent(error)) return false;
+    throw error;
+  }
+}
+function required(value: JsonObject | undefined, key: string): JsonObject {
+  if (!value) throw missingRecord(key);
+  return structuredClone(value);
+}
+
+/** The workspace catalog never opens another experiment for a scoped query. */
+export class ExperimentStore implements FactStore {
+  private readonly stores = new Map<string, ExperimentFiles>();
+  constructor(
+    readonly directory: string,
+    readonly artifacts: ArtifactStore,
+  ) {}
+  forExperiment(id: string): ExperimentFiles {
+    const files =
+      this.stores.get(id) ??
+      new ExperimentFiles(
+        join(this.directory, 'experiments', safeId(id)),
+        id,
+        this.artifacts,
+      );
+    this.stores.delete(id);
+    this.stores.set(id, files);
+    if (this.stores.size > 32)
+      this.stores.delete(this.stores.keys().next().value!);
+    return files;
+  }
+  async listIds(kind: string): Promise<string[]> {
+    const base = join(this.directory, 'experiments');
+    let entries;
+    try {
+      entries = await readdir(base, { withFileTypes: true });
+    } catch (error) {
+      if (absent(error)) return [];
+      throw error;
+    }
+    const file = singleFiles.get(kind) ?? 'head.json';
+    const ids: string[] = [];
+    for (const entry of entries)
+      if (entry.isDirectory() && (await exists(join(base, entry.name, file))))
+        ids.push(safeId(entry.name));
+    return ids.sort();
+  }
+  async read(kind: string, key: string): Promise<JsonObject> {
+    if (byExperiment.has(kind)) return this.forExperiment(key).read(kind, key);
+    // Only global SDK lookups by opaque ref (e.g. applying a revision) need discovery.
+    for (const id of await this.listIds('experiments')) {
+      try {
+        return await this.forExperiment(id).read(kind, key);
+      } catch (error) {
+        if (!absent(error)) throw error;
+      }
+    }
+    throw missingRecord(key);
+  }
+  async write(kind: string, key: string, value: JsonObject): Promise<void> {
+    const id = byExperiment.has(kind)
+      ? key
+      : string(value.experimentId, 'experimentId');
+    return this.forExperiment(id).write(kind, key, value);
+  }
+  async *scan(kind: string): AsyncGenerator<JsonObject> {
+    for (const id of await this.listIds(kind)) {
+      if (kind === 'experiments') {
+        const head = await readHead(join(this.directory, 'experiments', id));
+        if (typeof head.status === 'string')
+          yield {
+            id,
+            recipeId: head.recipeId,
+            status: head.status,
+            startedAt: head.startedAt,
+            finishedAt: head.finishedAt,
+            recipe: { policy: head.policyId ? { id: head.policyId } : {} },
+            error: head.error ?? null,
+          };
+      } else yield* this.forExperiment(id).scan(kind);
+    }
+  }
+  async list(kind: string): Promise<JsonObject[]> {
+    const rows: JsonObject[] = [];
+    for await (const item of this.scan(kind)) rows.push(item);
+    return rows;
+  }
+}
+
+const inlineLimit = 4096;
+
+/** Receipts are projections of committed attempts. No second mutable calls table. */
+export class ExperimentFiles implements FactStore {
+  readonly history: ExperimentHistory;
+  private readonly runtime: FileFacts;
+  constructor(
+    readonly directory: string,
+    readonly id: string,
+    private readonly artifacts: ArtifactStore,
+  ) {
+    this.history = new ExperimentHistory(directory);
+    this.runtime = new FileFacts(join(directory, 'runtime'));
+  }
+  async charge(
+    metric: string,
+    amount: number,
+    callId: string,
+    scope?: string,
+    attemptId?: string,
+  ): Promise<void> {
+    if (!Number.isFinite(amount) || amount < 0 || !metric)
+      throw new Error('Invalid budget charge');
+    await this.history.publish(async () => ({
+      event: {
+        type: 'usage.recorded',
+        metric,
+        amount,
+        callId,
+        ...(scope ? { scope } : {}),
+        ...(attemptId && attemptId !== callId ? { attemptId } : {}),
+      },
+    }));
+  }
+  async assertNew(): Promise<void> {
+    if ((await this.history.snapshot()).experiment)
+      throw new Error('Experiment already exists; use --resume');
+    // A legacy workspace can have resources but no journal. Never reuse its ID.
+    for (const path of [
+      join(
+        this.directory,
+        '..',
+        '..',
+        'facts',
+        'experiments',
+        this.id + '.json',
+      ),
+      join(this.directory, 'calls'),
+    ]) {
+      try {
+        await stat(path);
+      } catch (error) {
+        if (absent(error)) continue;
+        throw error;
+      }
+      throw new Error(
+        'Experiment ID belongs to an older store. Choose a new ID',
+      );
+    }
+  }
+  private path(kind: string, key: string): string {
+    const single = singleFiles.get(kind);
+    if (single && key === this.id) return join(this.directory, single);
+    return join(
+      this.directory,
+      folders.get(kind) ?? join('runtime', safeId(kind)),
+      safeId(key) + '.json',
+    );
+  }
+  private async expand(data: JsonObject): Promise<JsonObject> {
+    const value = structuredClone(data);
+    for (const key of bodyKeys) {
+      const ref = value[key + 'Ref'];
+      if (typeof ref === 'string') {
+        value[key] = await this.artifacts.readJson(ref);
+        delete value[key + 'Ref'];
+      }
+    }
+    delete value.outputLinks;
+    delete value.memoryVersion;
+    return value;
+  }
+  private async pack(data: JsonObject): Promise<JsonObject> {
+    for (const key of bodyKeys) {
+      const body = data[key];
+      if (
+        body === undefined ||
+        Buffer.byteLength(JSON.stringify(body)) <= inlineLimit
+      )
+        continue;
+      if (key === 'output') data.outputLinks = candidateLinks(body);
+      if (
+        key === 'metadata' &&
+        body &&
+        typeof body === 'object' &&
+        !Array.isArray(body) &&
+        typeof body.memoryVersionRef === 'string'
+      )
+        data.memoryVersion = body.memoryVersionRef;
+      data[key + 'Ref'] = await this.artifacts.putJson(body);
+      delete data[key];
+    }
+    return data;
+  }
+  private async receipt(
+    index: HistoryIndex,
+    key: string,
+    value: JsonObject,
+  ): Promise<Publication | undefined> {
+    const record: JsonObject = { ...value, callId: key, experimentId: this.id };
+    const attemptId = attemptKey(record);
+    const previous = index.attempts.get(attemptId);
+    const data: JsonObject = { ...record };
+    if (previous) {
+      for (const k of Object.keys(record)) {
+        if (
+          previous[k] !== undefined &&
+          canonical(previous[k]) === canonical(data[k])
+        )
+          delete data[k];
+        else if (
+          bodyKeys.includes(k) &&
+          previous[k + 'Ref'] !== undefined &&
+          'artifact:' + digest(data[k]) === previous[k + 'Ref']
+        )
+          delete data[k];
+      }
+      if (!Object.keys(data).length) return;
+    }
+    await this.pack(data);
+    const type = !previous
+      ? 'attempt.started'
+      : data.status && data.status !== 'running'
+        ? 'attempt.finished'
+        : 'attempt.updated';
+    const parent =
+      typeof value.parentCallId === 'string'
+        ? index.calls.get(value.parentCallId)
+        : undefined;
+    const prior = index.calls.get(key);
+    return {
+      event: {
+        type,
+        attemptId,
+        data,
+        ...(!previous && parent ? { parentAttemptId: attemptKey(parent) } : {}),
+        ...(!previous && prior ? { retryOf: attemptKey(prior) } : {}),
+      },
+    };
+  }
+  private async lifecycle(
+    index: HistoryIndex,
+    seq: number,
+    value: JsonObject,
+  ): Promise<Publication> {
+    const { recipe, output, partialOutput, ...rest } = value;
+    const data: JsonObject = rest;
+    if (recipe !== undefined && !index.state.has('definitions')) {
+      data.recipeRef = await this.artifacts.putJson(recipe);
+    }
+    if (output !== undefined || partialOutput !== undefined) {
+      const resultRef =
+        value.status === 'succeeded' || value.status === 'degraded'
+          ? 'result.json'
+          : 'runtime/results/' + seq + '.json';
+      await atomic(join(this.directory, resultRef), {
+        ...(output !== undefined ? { output } : {}),
+        ...(partialOutput !== undefined ? { partialOutput } : {}),
+      });
+      data.resultRef = resultRef;
+    }
+    const type =
+      value.status !== 'running'
+        ? 'experiment.finished'
+        : !index.experiment
+          ? 'experiment.started'
+          : index.experiment.status === 'running'
+            ? 'experiment.initialized'
+            : 'experiment.resumed';
+    const policy = recipe ? object(recipe).policy : null;
+    const summary: JsonObject = {
+      id: this.id,
+      status: value.status ?? null,
+      startedAt: value.startedAt ?? null,
+      finishedAt: value.finishedAt ?? null,
+      recipeId: value.recipeId ?? null,
+      policyId: policy
+        ? (object(policy).id ?? object(policy).ref ?? null)
+        : null,
+      error:
+        typeof value.error === 'string' ? value.error.slice(0, 1024) : null,
+    };
+    const initialization =
+      index.initialization && index.attempts.get(index.initialization);
+    if (
+      initialization &&
+      data.application !== undefined &&
+      ((initialization.output !== undefined &&
+        canonical(initialization.output) === canonical(data.application)) ||
+        initialization.outputRef === 'artifact:' + digest(data.application))
+    ) {
+      data.initializedBy = string(index.initialization);
+      delete data.application;
+    }
+    return {
+      event: { type, ...delta(index.experiment, await this.pack(data)) },
+      summary,
+    };
+  }
+  async overview(): Promise<JsonObject> {
+    const index = await this.history.snapshot();
+    const record = required(index.experiment, this.id);
+    if (typeof record.recipeRef === 'string') {
+      record.recipe = await this.artifacts.readJson(record.recipeRef);
+      delete record.recipeRef;
+    } else if (index.state.has('definitions')) {
+      record.recipe = (await this.read('definitions', this.id)).recipe;
+    }
+    return this.expand(record);
+  }
+  private async evolution(
+    ref: string,
+    record: JsonObject,
+  ): Promise<JsonObject> {
+    const run = await this.expand(record);
+    if (run.hasResult) {
+      run.result = await read(this.path('evolution-runs', ref));
+      delete run.hasResult;
+    }
+    return run;
+  }
+  async read(kind: string, key: string): Promise<JsonObject> {
+    safeId(key);
+    if (byExperiment.has(kind) && key !== this.id) throw missingRecord(key);
+    if (kind === 'experiments') {
+      const record = await this.overview();
+      if (typeof record.initializedBy === 'string') {
+        const initialization = (await this.history.snapshot()).attempts.get(
+          record.initializedBy,
+        );
+        record.application = (
+          await this.expand(required(initialization, record.initializedBy))
+        ).output;
+        delete record.initializedBy;
+      }
+      if (typeof record.resultRef === 'string') {
+        const result = record.resultRef;
+        if (!/^(result|runtime\/results\/[0-9]+)\.json$/.test(result))
+          throw new Error('Invalid result path');
+        Object.assign(record, await read(join(this.directory, result)));
+        delete record.resultRef;
+      }
+      return record;
+    }
+    if (kind === 'evolution-runs') {
+      const index = await this.history.snapshot();
+      return this.evolution(key, required(index.runs.get(key), key));
+    }
+    if (kind === 'calls' || kind === 'call-attempts') {
+      const index = await this.history.snapshot();
+      return this.expand(
+        required(
+          (kind === 'calls' ? index.calls : index.archives).get(key),
+          key,
+        ),
+      );
+    }
+    if (
+      [
+        'definitions',
+        'definition-attempts',
+        'watchdog',
+        'activations',
+        'budgets',
+        'checkpoints',
+      ].includes(kind)
+    ) {
+      const index = await this.history.snapshot();
+      const state = required(
+        kind === 'definition-attempts'
+          ? index.definitions.get(key)
+          : index.state.get(kind),
+        key,
+      );
+      if (kind === 'definition-attempts') kind = 'definitions';
+      if (kind === 'budgets' || kind === 'checkpoints') return state;
+      if (kind === 'definitions' && state.file === 'experiment')
+        return read(join(this.directory, 'experiment.json'));
+      return read(
+        join(
+          this.directory,
+          'runtime',
+          kind,
+          safeId(string(state.file)) + '.json',
+        ),
+      );
+    }
+    if (publications.has(kind)) {
+      const index = await this.history.snapshot();
+      return this.published(index, kind, key);
+    }
+    return read(this.path(kind, key));
+  }
+  async published(
+    index: HistoryIndex,
+    kind: string,
+    key: string,
+  ): Promise<JsonObject> {
+    if (!index.objects.get(kind)?.has(key)) throw missingRecord(key);
+    let value: JsonObject;
+    try {
+      value = await read(this.path(kind, key));
+    } catch (error) {
+      if (absent(error))
+        throw new Error('Missing committed ' + kind + ' record ' + key, {
+          cause: error,
+        });
+      throw error;
+    }
+    if (value.experimentId !== undefined && value.experimentId !== this.id)
+      throw new Error('Record belongs to another experiment');
+    if (
+      (kind === 'measurements' || kind === 'candidates') &&
+      value.ref !== undefined &&
+      value.ref !== key
+    )
+      throw new Error('Published record identity mismatch');
+    return value;
+  }
+  async write(
+    kind: string,
+    key: string,
+    value: JsonObject,
+    links?: { callId?: string; itemCount?: number },
+  ): Promise<void> {
+    safeId(key);
+    if (
+      (byExperiment.has(kind) && key !== this.id) ||
+      (kind === 'experiments' && value.id !== this.id) ||
+      (value.experimentId !== undefined && value.experimentId !== this.id)
+    )
+      throw new Error('Cannot write records for another experiment');
+    const record = structuredClone(value);
+    if (
+      !publications.has(kind) &&
+      ![
+        'experiments',
+        'calls',
+        'call-attempts',
+        'evolution-runs',
+        'definitions',
+        'activations',
+        'watchdog',
+        'checkpoints',
+        'budgets',
+      ].includes(kind)
+    ) {
+      return atomic(this.path(kind, key), record);
+    }
+    await this.history.publish(async (index, seq) => {
+      if (kind === 'experiments') return this.lifecycle(index, seq, record);
+      if (kind === 'evolution-runs') {
+        const previous = index.runs.get(key);
+        if (record.result !== undefined) {
+          if (previous?.hasResult) {
+            if (
+              canonical(await read(this.path(kind, key))) !==
+              canonical(record.result)
+            )
+              throw new Error(
+                'Immutable evolution result cannot be overwritten',
+              );
+          } else await atomic(this.path(kind, key), record.result);
+          delete record.result;
+          record.hasResult = true;
+        }
+        const patch = delta(previous, await this.pack(record));
+        if (
+          previous &&
+          !patch.removed &&
+          !Object.keys(object(patch.data)).length
+        )
+          return;
+        return { event: { type: 'evolution.updated', ref: key, ...patch } };
+      }
+      if (kind === 'calls') return this.receipt(index, key, record);
+      if (kind === 'call-attempts') {
+        const attemptId = attemptKey(record);
+        if (!index.attempts.has(attemptId))
+          throw new Error('Cannot archive an unknown attempt');
+        return { event: { type: 'attempt.archived', attemptId, ref: key } };
+      }
+      if (kind === 'budgets' || kind === 'checkpoints') {
+        return {
+          event: {
+            type:
+              kind === 'budgets' ? 'budget.restored' : 'checkpoint.published',
+            state: kind,
+            ...delta(index.state.get(kind), record),
+          },
+        };
+      }
+      if (
+        kind === 'definitions' ||
+        kind === 'activations' ||
+        kind === 'watchdog'
+      ) {
+        const first = kind === 'definitions' && !index.state.has(kind);
+        const file = first ? 'experiment' : String(seq);
+        await atomic(
+          first
+            ? join(this.directory, 'experiment.json')
+            : join(this.directory, 'runtime', kind, file + '.json'),
+          record,
+        );
+        const type =
+          kind === 'definitions'
+            ? 'definition.locked'
+            : kind === 'activations'
+              ? 'activation.changed'
+              : 'watchdog.incident';
+        return {
+          event: {
+            type,
+            state: kind,
+            data: { file },
+            ...(kind === 'definitions' && record.retry
+              ? {
+                  previousDefinition:
+                    object(record.retry).previousDefinition ?? null,
+                }
+              : {}),
+            ...(kind === 'activations'
+              ? { activationId: record.activationId ?? null }
+              : {}),
+          },
+        };
+      }
+      const path = this.path(kind, key);
+      const type = string(publications.get(kind));
+      if (index.objects.get(kind)?.has(key)) {
+        if (canonical(await read(path)) !== canonical(record))
+          throw new Error('Immutable ' + kind + ' cannot be overwritten');
+        return;
+      }
+      const callId = links?.callId ?? record.callId;
+      const call =
+        typeof callId === 'string' ? index.calls.get(callId) : undefined;
+      await atomic(path, record);
+      return {
+        event: {
+          type,
+          collection: kind,
+          ref: key,
+          ...(call ? { attemptId: attemptKey(call) } : {}),
+          ...(kind === 'candidates'
+            ? { parentRef: record.parentRef ?? null }
+            : {}),
+          ...(kind === 'measurements'
+            ? {
+                candidateRef: record.candidateRef ?? null,
+                startedAt: record.startedAt ?? null,
+                ...(links?.itemCount !== undefined
+                  ? {
+                      itemCount: links.itemCount,
+                      hasMetrics:
+                        Object.keys(object(record.metrics)).length > 0,
+                    }
+                  : {}),
+              }
+            : {}),
+        },
+      };
+    });
+  }
+  async *scan(kind: string): AsyncGenerator<JsonObject> {
+    if (kind === 'evolution-runs') {
+      const index = await this.history.snapshot();
+      for (const [ref, record] of [...index.runs])
+        yield await this.evolution(ref, record);
+      return;
+    }
+    if (kind === 'definition-attempts') {
+      const index = await this.history.snapshot();
+      for (const ref of [...index.definitions.keys()])
+        yield await this.read(kind, ref);
+      return;
+    }
+    if (kind === 'calls' || kind === 'call-attempts') {
+      const index = await this.history.snapshot();
+      for (const value of [
+        ...(kind === 'calls' ? index.calls : index.archives).values(),
+      ])
+        yield await this.expand(value);
+      return;
+    }
+    if (publications.has(kind)) {
+      const index = await this.history.snapshot();
+      const refs = index.objects.get(kind);
+      if (refs)
+        for (const key of [...refs.keys()].sort())
+          yield await this.published(index, kind, key);
+      return;
+    }
+    if (byExperiment.has(kind)) {
+      try {
+        yield await this.read(kind, this.id);
+      } catch (error) {
+        if (!absent(error)) throw error;
+      }
+      return;
+    }
+    const folder = folders.get(kind);
+    if (!folder) {
+      yield* this.runtime.scan(kind);
+      return;
+    }
+    const files = new FileFacts(join(this.directory, folder, '..'));
+    yield* files.scan(folder.split('/').pop()!);
+  }
+  async list(kind: string): Promise<JsonObject[]> {
+    const rows: JsonObject[] = [];
+    for await (const item of this.scan(kind)) rows.push(item);
+    return rows;
+  }
+}
+
+export function scopeFacts(facts: FactStore, id: string): FactStore {
+  return facts instanceof ExperimentStore ? facts.forExperiment(id) : facts;
+}

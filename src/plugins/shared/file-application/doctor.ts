@@ -138,7 +138,6 @@ export function fileApplicationDoctorRules(
 function createApplicationProbeRuntime(context: DoctorContext): RuntimeContext {
   const candidates = new Map<string, Candidate>();
   return context.runtime.extend({
-    experimentId: `doctor-${randomUUID()}`,
     async recordCandidate(
       artifactRef: string,
       parentRef: string | null,

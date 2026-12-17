@@ -27,7 +27,7 @@ test('agent records preserve content without redaction and enforce call ownershi
     directory,
     'experiments',
     'run-alpha',
-    'calls',
+    'traces',
     'agent-call',
   );
   const writer = new FileAgentRecorder(location);
@@ -166,7 +166,7 @@ test('instructions project the owned submission and only instruction files from 
     input: { api_key: 'secret-fixture' },
   });
   const writer = new FileAgentRecorder(
-    join(directory, 'experiments', 'run-alpha', 'calls', 'prompt-call'),
+    join(directory, 'experiments', 'run-alpha', 'traces', 'prompt-call'),
   );
   writer.record({
     runId: 'main',
@@ -339,7 +339,7 @@ test('instructions project the owned submission and only instruction files from 
     callId: 'large-prompt',
   });
   const large = new FileAgentRecorder(
-    join(directory, 'experiments', 'run-alpha', 'calls', 'large-prompt'),
+    join(directory, 'experiments', 'run-alpha', 'traces', 'large-prompt'),
   );
   large.record({
     runId: 'main',

@@ -34,8 +34,8 @@ export async function diagnoseIncident(
       message:
         'Read ./AGENTS.md and ./.agents/skills/experiment-recovery/SKILL.md to diagnose ./incident.json. ' +
         `The original workspace is ${JSON.stringify(context.rootDirectory)}. ` +
-        `The experiment record, if initialized, is ${JSON.stringify(join(context.dataDirectory, 'facts', 'experiments', context.experimentId + '.json'))}. ` +
-        `Find receipts by <callId>.json in ${JSON.stringify(join(context.dataDirectory, 'facts', 'calls'))}.`,
+        `The experiment record, if initialized, is ${JSON.stringify(join(context.dataDirectory, 'experiments', context.experimentId, 'head.json'))}. ` +
+        `Find attempt events by callId and attemptId in the committed prefix of ${JSON.stringify(join(context.dataDirectory, 'experiments', context.experimentId, 'history.jsonl'))}.`,
       ...(mode === 'repair' && { capture: ['settings'] }),
     }),
   );

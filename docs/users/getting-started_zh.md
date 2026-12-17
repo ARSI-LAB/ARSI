@@ -183,7 +183,7 @@ budget:
 | `elapsedWallMs`    | 从实验开始计算的业务执行时长上限，单位为毫秒。<br/>恢复时沿用原开始时间计算，包含中断期间。                                     | 无 Runtime 墙钟时长上限 |
 | `cleanupReserveMs` | 等待释放实例、关闭插件等清理工作的时长上限，单位为毫秒。                                                                        | 无 Runtime 清理期限     |
 
-自定义插件还可以用 `context.charge(metric, amount)` 对自己的指标记账，并在 `budget` 中用同名键设置上限。
+自定义插件还可以用 `context.charge(metric, amount)` 对自己的指标记账，并在 `budget` 中用同名键设置上限。运行时保留 `scopes` 来记录各作用域的用量，不能用它作为指标名。
 
 - 更详细的信息可参见 [Manager 的计量和超时逻辑](../../src/runtime/manager/index.ts)。
 

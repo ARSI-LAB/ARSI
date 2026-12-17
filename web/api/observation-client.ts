@@ -193,6 +193,7 @@ function parseCandidate(raw: unknown): CandidateSummary {
   return {
     ref: text(data.ref),
     parentRef: nullable(data.parentRef),
+    createdByAttemptId: nullable(data.createdByAttemptId ?? null),
     artifactRef: text(data.artifactRef),
     batchPosition:
       data.batchPosition == null ? undefined : number(data.batchPosition),
@@ -753,4 +754,23 @@ function validateStructureLinks(model: PolicyStructure): void {
       )
         invalid();
   }
+}
+
+export function parseUpdates(raw: unknown): {
+  after: number;
+  through: number;
+  committedSeq: number;
+  calls: CallSummary[];
+  candidates: CandidateSummary[];
+  measurements: MeasurementSummary[];
+} {
+  const data = record(raw);
+  return {
+    after: number(data.after),
+    through: number(data.through),
+    committedSeq: number(data.committedSeq),
+    calls: array(data.calls, parseCall),
+    candidates: array(data.candidates, parseCandidate),
+    measurements: array(data.measurements, parseMeasurement),
+  };
 }

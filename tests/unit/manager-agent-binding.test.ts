@@ -217,7 +217,7 @@ test('Manager invokes exact Agent bindings and never falls back to an implementa
             context.dataDirectory,
             'experiments',
             context.experimentId,
-            'calls',
+            'traces',
             string(receipt.callId),
           ),
           0,
@@ -318,7 +318,7 @@ for (const status of ['failed', 'cancelled'] as const) {
         fixture.manager.directory,
         'experiments',
         'test',
-        'calls',
+        'traces',
         string(receipt.callId),
       );
       const current = await readAgentRecords(
@@ -492,7 +492,7 @@ test('an unknown outcome stops further Agent calls and retains its original rece
         context.dataDirectory,
         'experiments',
         context.experimentId,
-        'calls',
+        'traces',
         string(receipt.callId),
       );
       const before = await readAgentRecords(directory, 0, 100, true);
@@ -559,7 +559,7 @@ test('Agent calls without a schema preserve text and trace the submitted task', 
       fixture.manager.directory,
       'experiments',
       string(receipt.experimentId),
-      'calls',
+      'traces',
       string(receipt.callId),
     );
     const { items } = await readAgentRecords(directory, 0, 100, true);

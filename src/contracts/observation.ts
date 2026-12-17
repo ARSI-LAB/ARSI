@@ -68,6 +68,7 @@ export interface CallDetail extends CallSummary {
   output: JsonPreview | null;
 }
 export interface CandidateSummary {
+  createdByAttemptId?: string | null;
   /** One-based position in a recorded multi-candidate proposal. */
   batchPosition?: number;
   originPath?: string | null;
@@ -162,4 +163,32 @@ export interface CallInstructions {
     message: JsonPreview | null;
   } | null;
   workspaceInstructions: { path: string; content: JsonPreview }[];
+}
+
+/** Ordered changes only. Payloads and private recovery state never cross this boundary. */
+export interface HistoryChange {
+  seq: number;
+  at: string;
+  type: string;
+  callId?: string;
+  attemptId?: string;
+  parentAttemptId?: string;
+  retryOf?: string;
+  parentRef?: string;
+  candidateRef?: string;
+  ref?: string;
+  status?: string;
+  metric?: string;
+  amount?: number;
+}
+export interface HistoryPage {
+  after: number;
+  through: number;
+  committedSeq: number;
+  changes: HistoryChange[];
+}
+export interface ExperimentUpdates extends HistoryPage {
+  calls: CallSummary[];
+  candidates: CandidateSummary[];
+  measurements: MeasurementSummary[];
 }

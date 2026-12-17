@@ -1,3 +1,4 @@
+import { ExperimentStore } from '../../runtime/storage/experiments.js';
 import { getLogger } from '@logtape/logtape';
 import {
   collectExperimentCleanup,
@@ -40,7 +41,8 @@ export async function cleanupWorkspace(
 ): Promise<{ dryRun: boolean; experiments: WorkspaceCleanupEntry[] }> {
   const experiments: WorkspaceCleanupEntry[] = [];
   const ids =
-    manager.facts instanceof FileFacts
+    manager.facts instanceof FileFacts ||
+    manager.facts instanceof ExperimentStore
       ? await manager.facts.listIds('experiments')
       : (await manager.list()).map((record) =>
           string(record.id, 'experiment ID'),

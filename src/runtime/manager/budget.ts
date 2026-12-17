@@ -1,3 +1,4 @@
+import { ExperimentFiles } from '../storage/experiments.js';
 import type {
   FactStore,
   JsonObject,
@@ -61,6 +62,8 @@ export class BudgetLedger {
     amount: number,
     context: RuntimeContext,
   ): Promise<void> {
+    if (metric === 'scopes')
+      throw new Error('Budget metric "scopes" is reserved for scoped counters');
     if (!Number.isFinite(amount) || amount < 0)
       throw new Error('Invalid budget charge');
     const job = this.pending.then(async () => {
@@ -82,10 +85,19 @@ export class BudgetLedger {
         staged.scopes[scope.id] = { ...state, [metric]: count };
       }
       try {
-        await this.facts.write('budgets', this.id, {
-          ...staged.usage,
-          scopes: staged.scopes,
-        });
+        if (this.facts instanceof ExperimentFiles) {
+          await this.facts.charge(
+            metric,
+            amount,
+            context.callId,
+            scope?.id,
+            context.idempotencyKey,
+          );
+        } else
+          await this.facts.write('budgets', this.id, {
+            ...staged.usage,
+            scopes: staged.scopes,
+          });
       } catch (error) {
         this.fail(error);
         throw error;

@@ -341,8 +341,8 @@ test('independent trigger counters survive a failure between Memory and Reflecti
       implementation: { ref: reflection.id },
     }),
   );
-  const write = manager.facts.write.bind(manager.facts);
-  manager.facts.write = async (collection, id, value) => {
+  const write = manager.records('test').write.bind(manager.records('test'));
+  manager.records('test').write = async (collection, id, value) => {
     if (
       collection === 'evolution-runs' &&
       value.kind === 'reflection' &&
@@ -354,7 +354,7 @@ test('independent trigger counters survive a failure between Memory and Reflecti
   };
   await assert.rejects(fixture.run(), /interrupted after Memory finished/);
   assert.deepEqual(order, ['reflection', 'memory']);
-  manager.facts.write = write;
+  manager.records('test').write = write;
   await manager.run(join(manager.rootDirectory, 'recipe.yaml'), {
     id: 'test',
     resume: true,

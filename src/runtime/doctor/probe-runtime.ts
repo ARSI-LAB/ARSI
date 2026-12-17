@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -41,10 +42,12 @@ function createProbeContext(
   signal: AbortSignal,
 ): RuntimeContext {
   const probeArtifacts = probeManager.artifacts;
+  const experimentId = 'doctor-' + randomUUID();
   return probeManager.context.extend({
     signal,
     cleanup: new AbortController().signal,
-    experimentId: 'doctor',
+    experimentId,
+    facts: probeManager.records(experimentId),
     callId: 'doctor',
     // Existing artifacts are inputs. Captures and writes belong to probe storage.
     artifacts: {

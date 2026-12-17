@@ -83,6 +83,7 @@ test('DSH reopens a saved session from its original cwd with only the new callâ€
       message === 'First' ? f.context : otherManager.context
     ).extend({
       callId: message,
+      facts: otherManager.records('fixture'),
       directory: join(f.root, message),
     });
     const backend = await createAgentDsh(

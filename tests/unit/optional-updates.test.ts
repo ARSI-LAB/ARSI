@@ -1,3 +1,4 @@
+import { ExperimentFiles } from '../../src/runtime/storage/experiments.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { chmod, lstat, mkdir, readFile, writeFile } from 'node:fs/promises';
@@ -351,12 +352,18 @@ test('global cancellation, budget exhaustion, and ledger failures stop evolution
       const { manager } = fixture,
         path = join(manager.rootDirectory, 'recipe.yaml');
       if (mode === 'ledger') {
-        const write = manager.facts.write.bind(manager.facts);
-        manager.facts.write = async (kind, id, fact) => {
-          if (kind === 'budgets' && fact.customUnits === 1)
-            throw new Error('ledger unavailable');
-          await write(kind, id, fact);
-        };
+        const records = manager.records('test');
+        assert.ok(records instanceof ExperimentFiles);
+        const charge = records.charge.bind(records);
+        t.mock.method(
+          records,
+          'charge',
+          async (...args: Parameters<typeof charge>) => {
+            if (args[0] === 'customUnits')
+              throw new Error('ledger unavailable');
+            await charge(...args);
+          },
+        );
       }
       await assert.rejects(
         manager.run(path, { id: 'test', signal: controller.signal }),
@@ -413,8 +420,10 @@ for (const boundary of [
     const { manager } = fixture,
       path = join(manager.rootDirectory, 'recipe.yaml');
     const controller = new AbortController();
-    const write = manager.facts.write.bind(manager.facts);
-    manager.facts.write = async (kind, id, data) => {
+    const write = manager
+      .records('recovery')
+      .write.bind(manager.records('recovery'));
+    manager.records('recovery').write = async (kind, id, data) => {
       await write(kind, id, data);
       const phase = boundary;
       if (
@@ -434,7 +443,7 @@ for (const boundary of [
       manager.run(path, { id: 'recovery', signal: controller.signal }),
       /interrupted/,
     );
-    manager.facts.write = write;
+    manager.records('recovery').write = write;
     const result = await manager.run(path, { id: 'recovery', resume: true });
     assert.equal(deliveries, 1);
     assert.equal(generations, 1);

@@ -1,12 +1,10 @@
-import { useRoundLabels } from './round-labels';
+import { useCallRecords, useRoundLabels } from './round-labels';
 import React from 'react';
 import {
   type ExperimentOverview,
   parseDetails,
-  parseCandidates,
-  parseMeasurements,
 } from '../../api/observation-client';
-import { useAllObservations, useObservation } from './use-observation';
+import { useObservation } from './use-observation';
 import { Feedback } from '../../components/observation-feedback';
 import { recordedDuration } from './experiment-summary';
 import { Card, CardContent, CardHeader } from '../../components/ui/card';
@@ -28,15 +26,8 @@ export function Overview({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const labels = useRoundLabels();
+  const { candidates, measurements } = useCallRecords();
   const usage = data.usage;
-  const candidates = useAllObservations(
-    `/${encodeURIComponent(data.id)}/candidates`,
-    parseCandidates,
-  );
-  const measurements = useAllObservations(
-    `/${encodeURIComponent(data.id)}/measurements`,
-    parseMeasurements,
-  );
   const inference = inferenceSummary(
     measurements.data?.items ?? [],
     candidates.data?.items ?? [],

@@ -1,3 +1,10 @@
+import { optionalFact } from '../../shared/optional-fact.js';
+import type { HistoryPage } from '../../contracts/observation.js';
+import {
+  ExperimentStore,
+  ExperimentFiles,
+  scopeFacts,
+} from '../storage/experiments.js';
 import { runWithWatchdog } from '../watchdog/supervisor.js';
 import type { WatchdogAttempt } from '../watchdog/live.js';
 import type { RuntimeOptions } from '../context.js';
@@ -34,12 +41,7 @@ import { createAgentInvoker } from './invoke-agent.js';
 import { Instances } from './instances.js';
 import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
 import { ManagedEvents } from '../services/events.js';
-import {
-  FileArtifacts,
-  FileFacts,
-  FileWorkspaces,
-  safeId,
-} from '../storage/index.js';
+import { FileArtifacts, FileWorkspaces, safeId } from '../storage/index.js';
 import type { Registry } from '../registry/index.js';
 import { Recipe } from '../loaders/recipe.js';
 import { Policy } from '../policy/index.js';
@@ -190,7 +192,11 @@ export class Manager {
       this.cleanups.delete(id);
       return;
     }
-    await reconcilePersistedCleanup(id, this.directory, this.facts);
+    await reconcilePersistedCleanup(
+      id,
+      this.directory,
+      scopeFacts(this.facts, id),
+    );
     if (cleanup && this.cleanups.get(id) === cleanup) this.cleanups.delete(id);
   }
   run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
@@ -212,7 +218,8 @@ export class Manager {
     );
     this.artifacts =
       options.artifacts ?? new FileArtifacts(join(this.directory, 'artifacts'));
-    this.facts = options.facts ?? new FileFacts(join(this.directory, 'facts'));
+    this.facts =
+      options.facts ?? new ExperimentStore(this.directory, this.artifacts);
     this.workspaces =
       options.workspaces ??
       new FileWorkspaces(join(this.directory, 'workspaces'), this.artifacts);
@@ -223,6 +230,21 @@ export class Manager {
       facts: this.facts,
       workspaces: this.workspaces,
     });
+  }
+  /** Experiment-local storage, also used by SDK extensions and inspection tools. */
+  records(id: string): FactStore {
+    return scopeFacts(this.facts, safeId(id));
+  }
+  async history(id: string, after = 0, limit = 250): Promise<HistoryPage> {
+    const files = this.records(id);
+    if (!(files instanceof ExperimentFiles))
+      throw new Error('History requires experiment file storage');
+    const index = await files.history.snapshot();
+    if (!index.head.committedSeq)
+      throw Object.assign(new Error('Experiment not found'), {
+        code: 'ENOENT',
+      });
+    return index.changes(after, limit);
   }
   async cancel(id: string): Promise<void> {
     safeId(id);
@@ -260,7 +282,7 @@ export class Manager {
     )
       return record;
     const snapshot = await new PolicyCheckpoints(
-      this.facts,
+      scopeFacts(this.facts, id),
       id,
     ).restoreOrdered();
     if (!snapshot) return record;
@@ -385,6 +407,7 @@ export class Manager {
     releaseLock: () => Promise<void>,
   ): Promise<JsonObject> {
     const { id, continuing } = identity;
+    const facts = this.records(id);
     const attempt = options[workerAttempt];
     const onReusedCalls = continuing ? options.onReusedCalls : undefined;
     const reported = new Set<string>();
@@ -415,21 +438,21 @@ export class Manager {
     let retryCalls: ReadonlyMap<string, JsonObject> | undefined;
     let retryRef: string | undefined;
     let restore: JsonObject | undefined;
-    const checkpoints = new PolicyCheckpoints(this.facts, id);
+    const checkpoints = new PolicyCheckpoints(facts, id);
     const resources = join(this.directory, 'experiments', id, 'resources');
     try {
       if (continuing) {
         resumedRecord = readExperimentRecord(await this.get(id));
         if (resumedRecord.id !== id)
           throw new Error('Experiment identity mismatch');
-        const locked = await this.facts.read('definitions', id);
+        const locked = await facts.read('definitions', id);
         assertDefinitionLock(locked);
         if (
           resumedRecord.status === 'succeeded' ||
           resumedRecord.status === 'degraded'
         ) {
           publishLogRedactor(options, locked);
-          await assertCleanupResolved(this.facts, id);
+          await assertCleanupResolved(facts, id);
           controller.signal.throwIfAborted();
           options.signal?.throwIfAborted();
           await releaseLock();
@@ -482,7 +505,7 @@ export class Manager {
         );
         publishLogRedactor(options, recipe);
         assertRetryShape(locked, recipe.policy);
-        retryCalls = await readRetryCalls(this.facts, id);
+        retryCalls = await readRetryCalls(facts, id);
         restore = await checkpoints.restore();
         if (restore) {
           if (recovery) readPolicyCheckpoint(restore, recovery.identity);
@@ -528,25 +551,16 @@ export class Manager {
               : {}),
           },
         );
-        await archiveUnresolvedCleanup(this.facts, id, archiveId);
-        await this.facts.write('definition-attempts', archiveId, locked);
-        await this.facts.write('definitions', id, definition);
+        await archiveUnresolvedCleanup(facts, id, archiveId);
+        if (!(facts instanceof ExperimentFiles))
+          await facts.write('definition-attempts', archiveId, locked);
+        await facts.write('definitions', id, definition);
         resourceOrigins = readResourceOrigins(definition);
       } else {
-        await assertCleanupResolved(this.facts, id);
-        try {
-          await this.get(id);
+        await assertCleanupResolved(facts, id);
+        if (facts instanceof ExperimentFiles) await facts.assertNew();
+        else if (await optionalFact(facts, 'experiments', id))
           throw new Error('Experiment already exists; use --resume');
-        } catch (error) {
-          if (
-            !(
-              error instanceof Error &&
-              'code' in error &&
-              error.code === 'ENOENT'
-            )
-          )
-            throw error;
-        }
       }
     } catch (error) {
       await releaseLock();
@@ -557,7 +571,7 @@ export class Manager {
     const cancellationPoll = attempt
       ? undefined
       : setInterval(() => {
-          void this.facts
+          void facts
             .read('controls', id)
             .then((v) => {
               if (v.cancel === true)
@@ -591,13 +605,13 @@ export class Manager {
       wait: () => watchdogDispatch.check(signal),
     };
     const registrations = new Map<string, () => void>();
-    const budget = new BudgetLedger(id, this.facts, recipe.budget, (error) => {
+    const budget = new BudgetLedger(id, facts, recipe.budget, (error) => {
       failureCause = error;
       stopping.abort(error);
     });
     let initial: JsonObject = {};
     const saveRunning = () =>
-      this.facts.write('experiments', id, {
+      facts.write('experiments', id, {
         id,
         recipeId: recipe.id,
         recipePath: recipe.sourcePath,
@@ -646,7 +660,7 @@ export class Manager {
         callId,
         bindingId,
         idempotencyKey: callId,
-        directory: join(this.directory, 'experiments', id, 'calls', callId),
+        directory: join(this.directory, 'experiments', id, 'traces', callId),
       });
     const diagnostics = new Set<Promise<void>>();
     const businessTasks = new Set<Promise<unknown>>();
@@ -681,16 +695,12 @@ export class Manager {
         ...details,
         error,
       });
-      const job = this.facts.write(
-        'event-diagnostics',
-        `${id}-${randomUUID()}`,
-        {
-          experimentId: id,
-          eventName,
-          ...details,
-          error: errorText(error),
-        },
-      );
+      const job = facts.write('event-diagnostics', `${id}-${randomUUID()}`, {
+        experimentId: id,
+        eventName,
+        ...details,
+        error: errorText(error),
+      });
       diagnostics.add(job);
       void job.finally(() => diagnostics.delete(job)).catch(() => {});
     };
@@ -716,7 +726,7 @@ export class Manager {
     const cleanup = new CleanupLifecycle(
       id,
       cleanupMs,
-      this.facts,
+      facts,
       events,
       instances,
       async () => {
@@ -757,7 +767,7 @@ export class Manager {
             ? previous.startedAt
             : experimentStartedAt;
         try {
-          budget.restore(await this.facts.read('budgets', id));
+          budget.restore(await facts.read('budgets', id));
         } catch (error) {
           if (
             !(
@@ -780,7 +790,7 @@ export class Manager {
           signal = AbortSignal.any([signal, wallDeadline]);
         }
         if (!attempt)
-          await this.facts.write('controls', id, {
+          await facts.write('controls', id, {
             cancel: false,
             clearedAt: new Date().toISOString(),
           });
@@ -793,9 +803,9 @@ export class Manager {
           resources,
         );
         definition = locked;
-        await this.facts.write('definitions', id, locked);
+        await facts.write('definitions', id, locked);
         // Make initialization recoverable if the worker dies before returning a candidate.
-        if (attempt) await saveRunning();
+        await saveRunning();
         resourceOrigins = readResourceOrigins(locked);
         recipe = await Recipe.fromJSON(locked.recipe, this.options.registry, {
           sourcePath: string(locked.recipeSourcePath),
@@ -827,7 +837,7 @@ export class Manager {
       const activation = new RuntimeEvolutionActivation({
         id,
         bindings,
-        facts: this.facts,
+        facts,
         registry: this.options.registry,
         instances,
         cleanup,
@@ -846,7 +856,7 @@ export class Manager {
       }
       const experimentFacts = new ExperimentFacts(
         id,
-        this.facts,
+        facts,
         this.artifacts,
         this.options.registry,
         (bindingId) => activation.bindings[bindingId]?.plugin,
@@ -854,7 +864,7 @@ export class Manager {
       const calls = createCallExecutor({
         id,
         registry: this.options.registry,
-        facts: this.facts,
+        facts,
         revisionRefs: activation.revisionRefs,
         memoryForBinding: (name) =>
           memory?.consumers.includes(name) ? activation.memory : null,
@@ -928,7 +938,7 @@ export class Manager {
         rootDirectory: manager.rootDirectory,
         dataDirectory: manager.directory,
         artifacts: manager.artifacts,
-        facts: manager.facts,
+        facts,
         workspaces: manager.workspaces,
         runAgentProcess(this: RuntimeContext, spec, onLine) {
           return agentProcessLauncher({
@@ -1118,7 +1128,7 @@ export class Manager {
         await initializeMemory({
           config: memory,
           experimentId: id,
-          facts: this.facts,
+          facts,
           artifacts: this.artifacts,
           sourceDirectory:
             resourceOrigins._memory?.['/directory'] ?? memory.seed?.directory,
@@ -1219,7 +1229,7 @@ export class Manager {
       }
       await cleanup.markPending();
       terminalSaveAttempted = true;
-      await this.facts.write('experiments', id, complete);
+      await facts.write('experiments', id, complete);
       terminal = result.status;
       return complete;
     } catch (error) {
@@ -1272,7 +1282,7 @@ export class Manager {
       if (recipe.policy.partialOutput) delete previous.partialOutput;
       await cleanup.markPending();
       terminalSaveAttempted = true;
-      await this.facts.write('experiments', id, {
+      await facts.write('experiments', id, {
         ...previous,
         ...(retryRef
           ? {

@@ -43,3 +43,9 @@ export {
   requestFileEdit,
   agentConfigSchema,
 } from './plugins/shared/agent-editing/index.js';
+
+export type {
+  HistoryChange,
+  HistoryPage,
+  ExperimentUpdates,
+} from './contracts/observation.js';

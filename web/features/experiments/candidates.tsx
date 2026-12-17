@@ -2,7 +2,6 @@ import { useRevealSelection } from '../../hooks/use-reveal-selection';
 import { HarnessCandidates } from './harness-candidates';
 import { useCallRecords, useRoundLabels } from './round-labels';
 import React from 'react';
-import { parseCandidates } from '../../api/observation-client';
 import { route } from '../../app/routing';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
 import { Feedback, Pagination } from '../../components/observation-feedback';
@@ -18,7 +17,6 @@ import {
 import { ArtifactBrowser } from './artifact-browser';
 import { CandidateRelations } from './candidate-relations';
 import { CandidateTextDiff } from './candidate-text-diff';
-import { useAllObservations } from './use-observation';
 
 export function Candidates({
   id,
@@ -34,12 +32,13 @@ export function Candidates({
   directory?: string;
 }): React.JSX.Element {
   const labels = useRoundLabels();
-  const { labelsLoading, labelsError, refreshLabels, measurements } =
-    useCallRecords();
-  const result = useAllObservations(
-    `/${encodeURIComponent(id)}/candidates`,
-    parseCandidates,
-  );
+  const {
+    labelsLoading,
+    labelsError,
+    refreshLabels,
+    measurements,
+    candidates: result,
+  } = useCallRecords();
   const location = useRoute();
   const listPanel = React.useRef<HTMLDivElement>(null);
   const detailPanel = useRevealSelection(location.candidateCell ?? selected, {

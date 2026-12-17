@@ -1,3 +1,4 @@
+import { scopeFacts, ExperimentFiles } from '../storage/experiments.js';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { object, string } from '../../shared/json.js';
@@ -13,7 +14,13 @@ export async function interruptedCalls(
   facts: FactStore,
   id: string,
 ): Promise<string[]> {
-  const calls = facts.scan ? facts.scan('calls') : await facts.list('calls');
+  facts = scopeFacts(facts, id);
+  const calls =
+    facts instanceof ExperimentFiles
+      ? (await facts.history.snapshot()).calls.values()
+      : facts.scan
+        ? facts.scan('calls')
+        : await facts.list('calls');
   const interrupted: string[] = [];
   for await (const call of calls) {
     if (
@@ -89,9 +96,10 @@ async function finishAttempt(
           (value): value is string => typeof value === 'string',
         )
       : [];
-    incident.replayProgress = (await passedInterruptedCalls(facts, ids).catch(
-      () => false,
-    ))
+    incident.replayProgress = (await passedInterruptedCalls(
+      scopeFacts(facts, id),
+      ids,
+    ).catch(() => false))
       ? 'previous calls succeeded'
       : outcome.status === 'completed' && outcome.result.status === 'succeeded'
         ? 'experiment completed'

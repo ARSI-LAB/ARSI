@@ -39,9 +39,9 @@ for (const status of ['running', 'unknown'] as const) {
     );
     t.after(() => fixture.dispose());
     const { manager } = fixture;
-    const write = manager.facts.write.bind(manager.facts);
+    const write = manager.records('test').write.bind(manager.records('test'));
     let interrupted = false;
-    manager.facts.write = async (kind, id, value) => {
+    manager.records('test').write = async (kind, id, value) => {
       if (
         !interrupted &&
         kind === 'calls' &&
@@ -216,9 +216,9 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
   );
   t.after(fixture.dispose);
   const { manager } = fixture;
-  const write = manager.facts.write.bind(manager.facts);
+  const write = manager.records('test').write.bind(manager.records('test'));
   let interrupted = false;
-  manager.facts.write = async (kind, id, value) => {
+  manager.records('test').write = async (kind, id, value) => {
     if (
       !interrupted &&
       kind === 'calls' &&
@@ -293,9 +293,11 @@ test('a saved edit survives interruption before the Agent success receipt', asyn
     },
     { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
   );
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
+  const write = fixture.manager
+    .records('test')
+    .write.bind(fixture.manager.records('test'));
   let interrupted = false;
-  fixture.manager.facts.write = async (kind, id, value) => {
+  fixture.manager.records('test').write = async (kind, id, value) => {
     if (
       !interrupted &&
       kind === 'calls' &&

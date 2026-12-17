@@ -1,3 +1,4 @@
+import { ExperimentFiles } from '../storage/experiments.js';
 import { executionEvidenceValue } from '../../shared/evidence-redaction.js';
 import type {
   ArtifactStore,
@@ -52,12 +53,17 @@ export class ExperimentFacts {
     const ref =
       'candidate-' +
       digest({ id: this.id, artifactRef, parentRef }).slice(0, 32);
-    await this.facts.write('candidates', ref, {
+    const candidate = {
       ref,
       artifactRef,
       parentRef,
       experimentId: this.id,
-    });
+    };
+    if (this.facts instanceof ExperimentFiles)
+      await this.facts.write('candidates', ref, candidate, {
+        callId: ctx.callId,
+      });
+    else await this.facts.write('candidates', ref, candidate);
     return ref;
   }
 
@@ -98,7 +104,7 @@ export class ExperimentFacts {
     const ref = 'measurement-' + digest(content);
     measurement.ref = ref;
     validateMeasurement(measurement);
-    await this.validateArtifacts(measurement);
+    const itemCount = await this.validateArtifacts(measurement);
     let prior: JsonObject | undefined;
     try {
       prior = await this.facts.read('measurements', ref);
@@ -110,7 +116,11 @@ export class ExperimentFacts {
     }
     if (prior && digest(prior) !== digest(measurement))
       throw new Error('Immutable Measurement cannot be overwritten');
-    if (!prior) await this.facts.write('measurements', ref, measurement);
+    if (!prior) {
+      if (this.facts instanceof ExperimentFiles)
+        await this.facts.write('measurements', ref, measurement, { itemCount });
+      else await this.facts.write('measurements', ref, measurement);
+    }
     return ref;
   }
 
@@ -199,7 +209,7 @@ export class ExperimentFacts {
     return output;
   }
 
-  private async validateArtifacts(measurement: Measurement): Promise<void> {
+  private async validateArtifacts(measurement: Measurement): Promise<number> {
     const checked = new Set<string>();
     const checkTypedArtifact = async (value: JsonValue): Promise<void> => {
       const descriptor = object(value);
@@ -248,5 +258,6 @@ export class ExperimentFacts {
       await this.artifacts.readJson(string(measurement.evidenceIndexRef)),
       'Measurement evidence',
     );
+    return entries.length;
   }
 }

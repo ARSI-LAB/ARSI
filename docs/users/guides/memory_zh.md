@@ -125,7 +125,7 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 | `skipped` | 当前证据窗口没有可用观察，跳过本次调用。 |
 | `rejected` | 生成器失败、触及局部超时或提出了非法修改（如二进制文件、可执行权限、受保护路径）。先前的活动快照保持不变，实验继续运行。 |
 
-实验取消、实验级预算耗尽和关键持久化失败仍会停止实验。快照与记录保存在 `.rsi/artifacts/` 与 `.rsi/facts/`（`memory-revisions`、`evolution-runs`）下。
+实验取消、实验级预算耗尽和关键持久化失败仍会停止实验。版本与执行记录保存在 `.rsi/experiments/<experiment-id>/evolution/` 下的 `memory/` 和 `runs/` 中。共享制品保存在 `.rsi/artifacts/`。
 
 ## 为后续实验保留经验
 

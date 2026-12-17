@@ -135,6 +135,7 @@ export async function diagnose(
   // the experiment's browsable candidate and artifact store.
   const artifacts = new FileArtifacts(join(directory, 'artifacts'));
   const context = manager.context.extend({
+    facts: manager.records(id),
     artifacts,
     experimentId: id,
     bindingId: '_watchdog',

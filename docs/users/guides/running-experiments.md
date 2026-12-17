@@ -94,8 +94,12 @@ arsi show terminal-skills-01
 
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.
 
-Facts and execution records live in `.rsi/facts/`, immutable artifacts in `.rsi/artifacts/`, and experiment-specific working resources in `.rsi/experiments/<experiment-id>/`.
+Each new experiment lives in `.rsi/experiments/<experiment-id>/`. No database is required. This version skips experiments in the previous storage format and cannot resume them. Keep the original data and choose a fresh ID.
 
+- `experiment.json` holds the initial configuration and dependency lock. `result.json` holds the completed output.
+- `history.jsonl` records state changes, call attempts, usage and object references in order. Read only through the committed sequence and byte offset in `head.json` (`committedSeq` and `committedBytes`). Ignore any trailing bytes.
+- `candidates/`, `measurements/` and `evolution/` hold candidate, measurement and evolution records. `traces/` contains call traces. `runtime/` holds checkpoints and recovery state. Large payloads and file trees reference shared `.rsi/artifacts/` content. Back up the entire `.rsi/` tree.
+- Run `arsi history <experiment-id> --after 0 --limit 100` to inspect event summaries. Pass the returned `through` as the next `--after` value. When `through` equals `committedSeq`, the reader has reached the end of that snapshot. Each page holds up to 500 events.
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
 
 ## Cancellation and resume

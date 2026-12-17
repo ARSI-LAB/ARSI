@@ -1,11 +1,9 @@
-import { useRoundLabels } from '../round-labels';
+import { useCallRecords, useRoundLabels } from '../round-labels';
 import React from 'react';
 import { route } from '../../../app/routing';
 import { useRoute } from '../../../app/use-route';
 import {
   parseMetricRecords,
-  parseMeasurements,
-  parseCandidates,
   parseDetails,
 } from '../../../api/observation-client';
 import { Card, CardContent, CardHeader } from '../../../components/ui/card';
@@ -24,18 +22,11 @@ export function ScoreCharts({
   candidate?: string;
 }): React.JSX.Element {
   const labels = useRoundLabels();
+  const { candidates, measurements: evaluations } = useCallRecords();
   const selection = useRoute();
   const result = useAllObservations(
     `/${encodeURIComponent(id)}/metric-observations`,
     parseMetricRecords,
-  );
-  const evaluations = useAllObservations(
-    `/${encodeURIComponent(id)}/measurements`,
-    parseMeasurements,
-  );
-  const candidates = useAllObservations(
-    `/${encodeURIComponent(id)}/candidates`,
-    parseCandidates,
   );
   const details = useObservation(
     `/${encodeURIComponent(id)}/details`,

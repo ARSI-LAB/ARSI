@@ -1,3 +1,4 @@
+import { scopeFacts } from '../storage/experiments.js';
 import { tmpdir } from 'node:os';
 import { mkdtempDisposable } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -488,7 +489,18 @@ async function readCleanupBindings({
       object(definition.retry).previousDefinition,
       'previous definition',
     );
-    definition = await facts.read('definition-attempts', ref);
+    try {
+      definition = await facts.read('definition-attempts', ref);
+    } catch (error) {
+      if (
+        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      )
+        throw error;
+      throw new Error(
+        'Invalid archived definition for experiment ' + experimentId,
+        { cause: error },
+      );
+    }
     if (definitionArchiveId(experimentId, definition) !== ref)
       throw new Error(
         'Invalid archived definition for experiment ' + experimentId,
@@ -628,7 +640,7 @@ export async function collectExperimentCleanup(
         experimentId,
         dryRun,
         dataDirectory: manager.directory,
-        facts: manager.facts,
+        facts: scopeFacts(manager.facts, experimentId),
         signal,
       },
       ownership.signal,

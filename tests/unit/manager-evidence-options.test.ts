@@ -196,11 +196,14 @@ test('Explicit evidence options preserve Measurement experiment ownership', asyn
     const measurement = await measurementFixture(context);
     await context.recordMeasurement(measurement);
     const ref = 'measurement-foreign';
-    await context.facts.write('measurements', ref, {
-      ...measurement,
-      ref,
-      experimentId: 'another-experiment',
-    });
+    const foreign = { ...measurement, ref, experimentId: 'another-experiment' };
+    await assert.rejects(
+      context.facts.write('measurements', ref, foreign),
+      /another experiment/,
+    );
+    await fixture.manager
+      .records('another-experiment')
+      .write('measurements', ref, foreign);
     for (const view of [
       'execution',
       'training',
@@ -209,7 +212,7 @@ test('Explicit evidence options preserve Measurement experiment ownership', asyn
     ] as const) {
       await assert.rejects(
         context.readEvidence([ref], { view, maxBytes: 4096 }),
-        /another experiment/,
+        /ENOENT/,
       );
     }
     return {};

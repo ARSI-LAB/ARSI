@@ -125,7 +125,7 @@ When an eligible binding calls `ctx.invokeAgent`, the Runtime mounts its pinned 
 | `skipped` | No usable observations appeared in the evidence window; generator was not invoked. |
 | `rejected` | Generator failed, timed out locally, or proposed invalid edits (such as binary files, executable modes, or protected paths). The previously active snapshot stays active and the experiment continues. |
 
-Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Snapshots and records are stored under `.rsi/artifacts/` and `.rsi/facts/` (`memory-revisions`, `evolution-runs`).
+Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and runs live in `memory/` and `runs/` under `.rsi/experiments/<experiment-id>/evolution/`. Shared artifacts live in `.rsi/artifacts/`.
 
 ## Keep experience for another experiment
 

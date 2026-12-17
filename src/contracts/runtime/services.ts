@@ -103,6 +103,7 @@ declare module './context.js' {
       binding: string,
       input: JsonValue,
     ): Promise<JsonValue>;
+    /** Records usage. The metric name `scopes` is reserved for per-scope counters. */
     charge(this: RuntimeContext, metric: string, amount: number): Promise<void>;
     withInstance<T>(
       this: RuntimeContext,

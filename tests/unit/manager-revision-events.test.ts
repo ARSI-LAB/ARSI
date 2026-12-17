@@ -331,8 +331,10 @@ test('Manager activates committed revisions before notifying, retains the old ch
   assert.equal(activations.length, 1);
 
   proposals = 0;
-  const write = manager.facts.write.bind(manager.facts);
-  manager.facts.write = async (kind, id, value) => {
+  const write = manager
+    .records('retry-revision')
+    .write.bind(manager.records('retry-revision'));
+  manager.records('retry-revision').write = async (kind, id, value) => {
     if (
       (kind === 'activations' &&
         id === 'retry-revision' &&
@@ -348,7 +350,7 @@ test('Manager activates committed revisions before notifying, retains the old ch
     manager.run(recipePath, { id: 'retry-revision' }),
     /interrupted before activation/,
   );
-  manager.facts.write = write;
+  manager.records('retry-revision').write = write;
   const pending = (await manager.facts.list('evolution-runs')).find(
     (fact) => fact.experimentId === 'retry-revision',
   )!;

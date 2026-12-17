@@ -94,8 +94,12 @@ arsi show terminal-skills-01
 
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
 
-事实与痕迹位于 `.rsi/facts/`，不可变制品位于 `.rsi/artifacts/`，实验专属工作资源位于 `.rsi/experiments/<experiment-id>/`。
+每个新实验保存在 `.rsi/experiments/<experiment-id>/`。无需数据库。旧格式的实验不会出现在列表中，也不能用新版恢复。请保留原始数据并使用新的实验 ID。
 
+- `experiment.json` 保存初始配置和锁定的依赖，`result.json` 保存完成后的输出。
+- `history.jsonl` 按顺序追加状态变化、调用尝试、用量和对象引用。`head.json` 中的 `committedSeq` 与 `committedBytes` 是已提交的序号和字节边界。读取时忽略边界后的数据。
+- `candidates/`、`measurements/` 和 `evolution/` 分别保存候选、测量和演进记录。`traces/` 保存调用轨迹，`runtime/` 保存恢复所需的检查点和运行状态。大型输入输出和文件树引用共享的 `.rsi/artifacts/`。备份时请保留整个 `.rsi/`。
+- 运行 `arsi history <experiment-id> --after 0 --limit 100` 查看事件摘要。下一页的 `--after` 使用上页返回的 `through`。当 `through` 等于 `committedSeq` 时，已读到该次查询的末尾。每页最多 500 条。
 - 重试时需保留存储，并提供有效的 Recipe 及其引用的资源。
 
 ## 取消与恢复

@@ -9,7 +9,7 @@ import { runWithWatchdog } from '../watchdog/supervisor.js';
 import type { WatchdogAttempt } from '../watchdog/live.js';
 import type { RuntimeOptions } from '../context.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
-import { errorText, redactConfiguration } from '../../shared/errors.js';
+import { redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
 import { join, resolve } from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -714,7 +714,7 @@ export class Manager {
         experimentId: id,
         eventName,
         ...details,
-        error: errorText(error),
+        error: records.describeError(error),
       });
       diagnostics.add(job);
       void job.finally(() => diagnostics.delete(job)).catch(() => {});
@@ -1315,7 +1315,7 @@ export class Manager {
             memoryArtifactRef: null,
             revisionRefs: {},
           },
-        error: errorText(error),
+        error: records.describeError(error),
         ...(budgetMetric === undefined
           ? {}
           : { stopReason: 'budget-exhausted', budgetMetric }),

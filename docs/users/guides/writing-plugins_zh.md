@@ -448,7 +448,7 @@ try {
 | `homeDirectory`     | 用户级扩展主目录；填 `false` 可禁用自动加载。    | `~/.arsi`。              |
 | `pluginDirectories` | 额外加载的扩展目录数组，路径相对于当前进程目录。 | 不加载额外目录。         |
 
-使用默认文件存储时，调用 `runtime.manager.observations.attempts(id, callId)` 列出已提交的尝试。将完整尝试 ID 传给同一服务的 `callDetail(id, callId, attemptId)` 或 `callTrace(id, callId, offset, limit, attemptId)`，省略时默认查询最新回执。
+使用默认文件存储时，调用 `runtime.manager.observations.attempts(id, callId)` 列出已提交的尝试。将完整尝试 ID 传给同一服务的 `callDetail(id, callId, attemptId)` 或 `callTrace(id, callId, offset, limit, attemptId)`，省略时默认查询最新回执。若存储记录了归属关系，测量摘要和指标记录会携带发布测量的 `attemptId`。按尝试归组测量时，同时匹配 `callId` 和 `attemptId`。
 
 自定义 `facts` 存储可通过标准事实接口提供当前快照。要执行实验，需实现 `RuntimeFactStore.commitAttempt(receipt, change)`。启动计费调用时，将运行中的回执和 `change.operation.counters` 一起提交。启动事件没有 `operation` 时保持计数不变。元数据与完成补丁只应用于活跃回执。缺少该方法时，Manager 会在写入实验记录前拒绝执行。
 

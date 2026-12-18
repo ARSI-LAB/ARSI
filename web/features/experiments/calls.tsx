@@ -178,10 +178,9 @@ function CallPayload({
   const current = selected ?? result.data;
   const stages = useCallStages(measurements);
   const identity = current ? callLabels(current, calls, stages) : null;
-  const related =
-    selected?.attemptId === summary?.attemptId
-      ? measurements.filter((item) => item.callId === callId)
-      : [];
+  const related = measurements.filter(
+    (item) => item.callId === callId && item.attemptId === current?.attemptId,
+  );
   return (
     <section className="call-detail" aria-label="Selected call details">
       <Feedback {...result} />

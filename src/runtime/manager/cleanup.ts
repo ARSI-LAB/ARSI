@@ -113,12 +113,16 @@ export class CleanupLifecycle {
     }
   }
 
-  async record(error: unknown, cleanupId = this.id): Promise<void> {
-    await this.facts.write('cleanup', cleanupId, {
-      experimentId: this.id,
-      status: this.state === 'failed' ? 'failed' : 'unconfirmed',
-      error: errorText(error),
-    });
+  async record(error: unknown, cleanupId?: string): Promise<void> {
+    await this.facts.write(
+      cleanupId === undefined ? 'cleanup' : 'cleanup-diagnostics',
+      cleanupId ?? this.id,
+      {
+        experimentId: this.id,
+        status: this.state === 'failed' ? 'failed' : 'unconfirmed',
+        error: errorText(error),
+      },
+    );
   }
 
   /** Establish durable unresolved ownership before terminal publication or external disposal. */
@@ -139,7 +143,12 @@ export class CleanupLifecycle {
   /** A settled cleanup call failed; ownership remains until the caller reconciles its effects. */
   async externalFailure(error: unknown, cleanupId: string): Promise<void> {
     this.externalFailures.push(error);
-    await this.record(error, cleanupId);
+    try {
+      await this.record(error, cleanupId);
+    } catch (diagnosticError) {
+      // Preserve the release error for its parent call. Report both during final cleanup.
+      this.externalFailures.push(diagnosticError);
+    }
   }
 
   retire(

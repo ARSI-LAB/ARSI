@@ -7,6 +7,7 @@ import type {
   JsonObject,
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
+import { payloadSecrets, redactText } from '../../shared/secrets.js';
 import { FileFacts, atomic, safeId } from './index.js';
 import {
   absent,
@@ -17,6 +18,7 @@ import {
   ExperimentHistory,
   missingRecord,
   readHead,
+  type HistoryHead,
   type HistoryIndex,
   type Publication,
 } from './history.js';
@@ -57,6 +59,16 @@ const singleFiles = new Map([
 
 async function read(path: string): Promise<JsonObject> {
   return object(JSON.parse(await readFile(path, 'utf8')));
+}
+/** ENOENT denotes an unpublished fact only until the journal commits a reference. */
+async function committed<T>(name: string, source: Promise<T>): Promise<T> {
+  try {
+    return await source;
+  } catch (error) {
+    if (absent(error))
+      throw new Error('Missing committed ' + name, { cause: error });
+    throw error;
+  }
 }
 async function exists(path: string): Promise<boolean> {
   try {
@@ -111,9 +123,15 @@ export class ExperimentStore implements FactStore {
   async listIds(kind: string): Promise<string[]> {
     const file = singleFiles.get(kind) ?? 'head.json';
     const ids: string[] = [];
-    for (const id of await this.directories())
-      if (await exists(join(this.directory, 'experiments', id, file)))
+    for (const id of await this.directories()) {
+      const directory = join(this.directory, 'experiments', id);
+      if (
+        (await exists(join(directory, file))) ||
+        (file === 'head.json' &&
+          (await exists(join(directory, 'history.jsonl'))))
+      )
         ids.push(safeId(id));
+    }
     return ids.sort();
   }
   async read(kind: string, key: string): Promise<JsonObject> {
@@ -134,18 +152,8 @@ export class ExperimentStore implements FactStore {
       : string(value.experimentId, 'experimentId');
     return this.forExperiment(id).write(kind, key, value);
   }
-  private async summary(id: string): Promise<JsonObject | undefined> {
-    const directory = join(this.directory, 'experiments', safeId(id));
-    const head = await readHead(directory);
-    if (head.id === undefined && head.status === undefined) {
-      if (
-        !head.committedSeq &&
-        !head.initialized &&
-        (await exists(join(directory, 'history.jsonl')))
-      )
-        throw new Error('Missing history commit boundary');
-      return;
-    }
+  private summary(id: string, head: HistoryHead): JsonObject | undefined {
+    if (head.id === undefined && head.status === undefined) return;
     if (head.id !== id || typeof head.status !== 'string')
       throw new Error('Invalid experiment summary');
     return {
@@ -163,7 +171,10 @@ export class ExperimentStore implements FactStore {
     const rows: JsonObject[] = [];
     for (const id of await this.directories()) {
       try {
-        const summary = await this.summary(id);
+        const summary = this.summary(
+          id,
+          await readHead(join(this.directory, 'experiments', safeId(id))),
+        );
         if (summary) rows.push(summary);
         else {
           const startup = join(
@@ -192,7 +203,10 @@ export class ExperimentStore implements FactStore {
   async *scan(kind: string): AsyncGenerator<JsonObject> {
     for (const id of await this.listIds(kind)) {
       if (kind === 'experiments') {
-        const row = await this.summary(id);
+        const row = this.summary(
+          id,
+          (await this.forExperiment(id).index()).head,
+        );
         if (row) yield row;
       } else yield* this.forExperiment(id).scan(kind);
     }
@@ -281,7 +295,10 @@ export class ExperimentFiles implements ScopedStore {
     for (const key of bodyKeys) {
       const ref = value[key + 'Ref'];
       if (typeof ref === 'string') {
-        value[key] = await this.artifacts.readJson(ref);
+        value[key] = await committed(
+          key + ' artifact',
+          this.artifacts.readJson(ref),
+        );
         delete value[key + 'Ref'];
       }
     }
@@ -289,7 +306,13 @@ export class ExperimentFiles implements ScopedStore {
     delete value.memoryVersion;
     return value;
   }
-  private async pack(data: JsonObject): Promise<JsonObject> {
+  private async pack(
+    data: JsonObject,
+    input = data.input,
+  ): Promise<JsonObject> {
+    // SDK writes can supply a complete receipt or a patch. Mask errors before detaching payloads.
+    if (typeof data.error === 'string' && input !== undefined)
+      data.error = redactText(data.error, payloadSecrets(input));
     for (const key of bodyKeys) {
       const body = data[key];
       if (
@@ -416,7 +439,10 @@ export class ExperimentFiles implements ScopedStore {
     const index = await this.history.snapshot();
     const record = required(index.experiment, this.id);
     if (typeof record.recipeRef === 'string') {
-      record.recipe = await this.artifacts.readJson(record.recipeRef);
+      record.recipe = await committed(
+        'recipe artifact',
+        this.artifacts.readJson(record.recipeRef),
+      );
       delete record.recipeRef;
     } else if (index.state.has('definitions')) {
       record.recipe = (await this.read('definitions', this.id)).recipe;
@@ -440,7 +466,10 @@ export class ExperimentFiles implements ScopedStore {
   ): Promise<JsonObject> {
     const run = await this.expand(record);
     if (run.hasResult) {
-      run.result = await read(this.path('evolution-runs', ref));
+      run.result = await committed(
+        'evolution result',
+        read(this.path('evolution-runs', ref)),
+      );
       delete run.hasResult;
     }
     return run;
@@ -454,16 +483,22 @@ export class ExperimentFiles implements ScopedStore {
         const initialization = (await this.history.snapshot()).attempts.get(
           record.initializedBy,
         );
-        record.application = (
-          await this.expand(required(initialization, record.initializedBy))
-        ).output;
+        if (!initialization)
+          throw new Error('Missing committed initialization attempt');
+        record.application = (await this.expand(initialization)).output;
         delete record.initializedBy;
       }
       if (typeof record.resultRef === 'string') {
         const result = record.resultRef;
         if (!/^(result|runtime\/results\/[0-9]+)\.json$/.test(result))
           throw new Error('Invalid result path');
-        Object.assign(record, await read(join(this.directory, result)));
+        Object.assign(
+          record,
+          await committed(
+            'experiment result',
+            read(join(this.directory, result)),
+          ),
+        );
         delete record.resultRef;
       }
       return record;
@@ -500,16 +535,16 @@ export class ExperimentFiles implements ScopedStore {
       );
       if (kind === 'definition-attempts') kind = 'definitions';
       if (kind === 'budgets' || kind === 'checkpoints') return state;
-      if (kind === 'definitions' && state.file === 'experiment')
-        return read(join(this.directory, 'experiment.json'));
-      return read(
-        join(
-          this.directory,
-          'runtime',
-          kind,
-          safeId(string(state.file)) + '.json',
-        ),
-      );
+      const path =
+        kind === 'definitions' && state.file === 'experiment'
+          ? join(this.directory, 'experiment.json')
+          : join(
+              this.directory,
+              'runtime',
+              kind,
+              safeId(string(state.file)) + '.json',
+            );
+      return committed(kind + ' record', read(path));
     }
     if (publications.has(kind)) {
       const index = await this.history.snapshot();
@@ -523,16 +558,10 @@ export class ExperimentFiles implements ScopedStore {
     key: string,
   ): Promise<JsonObject> {
     if (!index.objects.get(kind)?.has(key)) throw missingRecord(key);
-    let value: JsonObject;
-    try {
-      value = await read(this.path(kind, key));
-    } catch (error) {
-      if (absent(error))
-        throw new Error('Missing committed ' + kind + ' record ' + key, {
-          cause: error,
-        });
-      throw error;
-    }
+    const value = await committed(
+      kind + ' record ' + key,
+      read(this.path(kind, key)),
+    );
     if (value.experimentId !== undefined && value.experimentId !== this.id)
       throw new Error('Record belongs to another experiment');
     if (
@@ -574,7 +603,9 @@ export class ExperimentFiles implements ScopedStore {
         previous.status !== 'running'
       )
         throw new Error('Cannot update an inactive call attempt');
-      return { event: { type, attemptId, data: await this.pack(patch) } };
+      return {
+        event: { type, attemptId, data: await this.pack(patch, receipt.input) },
+      };
     });
   }
   publishCandidate(candidate: JsonObject, callId: string): Promise<void> {
@@ -621,8 +652,9 @@ export class ExperimentFiles implements ScopedStore {
         if (record.result !== undefined) {
           if (previous?.hasResult) {
             if (
-              canonical(await read(this.path(kind, key))) !==
-              canonical(record.result)
+              canonical(
+                await committed('evolution result', read(this.path(kind, key))),
+              ) !== canonical(record.result)
             )
               throw new Error(
                 'Immutable evolution result cannot be overwritten',
@@ -696,7 +728,10 @@ export class ExperimentFiles implements ScopedStore {
       const path = this.path(kind, key);
       const type = string(publications.get(kind));
       if (index.objects.get(kind)?.has(key)) {
-        if (canonical(await read(path)) !== canonical(record))
+        if (
+          canonical(await committed(kind + ' record ' + key, read(path))) !==
+          canonical(record)
+        )
           throw new Error('Immutable ' + kind + ' cannot be overwritten');
         return;
       }

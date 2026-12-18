@@ -94,6 +94,8 @@ export interface MetricObservation {
   values: Record<string, number | null>;
 }
 export interface MeasurementSummary {
+  /** Full ID of the publishing attempt when the store records this relationship. */
+  attemptId?: string;
   profileSchemaId?: string | null;
   /** Immutable diagnostics for this evaluation, even if its call later resumes. */
   diagnosticsRef?: string | null;

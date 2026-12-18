@@ -36,8 +36,14 @@ export async function readHead(directory: string): Promise<HistoryHead> {
   try {
     bytes = await readFile(join(directory, 'head.json'), 'utf8');
   } catch (error) {
-    if (absent(error)) return { ...empty };
-    throw error;
+    if (!absent(error)) throw error;
+    try {
+      await stat(join(directory, 'history.jsonl'));
+    } catch (journalError) {
+      if (absent(journalError)) return { ...empty };
+      throw journalError;
+    }
+    throw new Error('Missing history commit boundary', { cause: error });
   }
   const raw = object(JSON.parse(bytes));
   const { schema, committedSeq, committedBytes } = raw;
@@ -370,7 +376,10 @@ export class ExperimentHistory {
     const length = head.committedBytes - from;
     if (length < 0 || head.committedSeq < index.head.committedSeq)
       throw new Error('History commit boundary moved backwards');
-    if (!length && head.committedSeq === index.head.committedSeq) return index;
+    if (!length && head.committedSeq === index.head.committedSeq) {
+      this.checkSummary(head, index);
+      return index;
+    }
     if (!length || head.committedSeq === index.head.committedSeq)
       throw new Error('Inconsistent history commit boundary');
     try {
@@ -396,12 +405,21 @@ export class ExperimentHistory {
       } finally {
         await file.close();
       }
+      this.checkSummary(head, index);
       index.head = head;
       return index;
     } catch (error) {
       this.index = new HistoryIndex();
       throw error;
     }
+  }
+  private checkSummary(head: HistoryHead, index: HistoryIndex): void {
+    const record = index.experiment;
+    if (
+      head.id !== record?.id ||
+      head.status !== (record ? (record.status ?? null) : undefined)
+    )
+      throw new Error('Experiment summary disagrees with committed history');
   }
   publish(prepare: Prepare): Promise<void> {
     return this.serial(async () => {
@@ -414,18 +432,6 @@ export class ExperimentHistory {
       try {
         const index = await this.refresh();
         const seq = index.head.committedSeq + 1;
-        if (seq === 1) {
-          // A nonempty journal without its head has no safe truncation point.
-          try {
-            if (
-              (await stat(this.historyPath)).size > 0 &&
-              !(await readHead(this.directory)).initialized
-            )
-              throw new Error('History exists without a commit boundary');
-          } catch (error) {
-            if (!absent(error)) throw error;
-          }
-        }
         const publication = await prepare(index, seq);
         if (!publication) return;
         const at = new Date().toISOString();

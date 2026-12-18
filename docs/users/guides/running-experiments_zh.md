@@ -97,8 +97,9 @@ arsi show terminal-skills-01
 每个新实验保存在 `.rsi/experiments/<experiment-id>/`。无需数据库。旧格式的实验不会出现在列表中，也不能用新版恢复。请保留原始数据并使用新的实验 ID。
 
 - `experiment.json` 保存初始配置和锁定的依赖，`result.json` 保存完成后的输出。
-- `history.jsonl` 按顺序追加状态变化、调用尝试、用量和对象引用。`head.json` 中的 `committedSeq` 与 `committedBytes` 是已提交的序号和字节边界。读取时忽略边界后的数据。
-- `candidates/`、`measurements/` 和 `evolution/` 分别保存候选、测量和演进记录。`traces/` 保存调用轨迹，`runtime/` 保存恢复所需的检查点和运行状态。大型输入输出和文件树引用共享的 `.rsi/artifacts/`。备份时请保留整个 `.rsi/`。
+- `history.jsonl` 按顺序追加状态变化、调用尝试、用量和对象引用。`head.json` 中的 `committedSeq` 与 `committedBytes` 是已提交的序号和字节边界。读取时忽略边界后的数据。如果日志缺失对应的 `head.json`，或其中的摘要与已提交的生命周期事件冲突，系统会阻止应用 Memory 或 Reflection 等资源变更。请先从一致的备份中恢复，再重试。
+- `candidates/`、`measurements/` 和 `evolution/` 分别保存候选、测量和演进记录。`traces/` 保存调用轨迹，`runtime/` 保存恢复所需的检查点和运行状态。大型输入输出和文件树引用共享的 `.rsi/artifacts/`。备份时请保留整个 `.rsi/`。读取已提交的记录时，如果引用的文件丢失，系统会报错，恢复实验时也一样。
+- `runtime/cleanup.json` 记录实验的资源清理状态。单个实例或激活过程的清理失败信息保存在 `runtime/cleanup-diagnostics/`。
 - 运行 `arsi history <experiment-id> --after 0 --limit 100` 查看事件摘要。下一页的 `--after` 使用上页返回的 `through`。当 `through` 等于 `committedSeq` 时，已读到该次查询的末尾。每页最多 500 条。
 - 计费的 `attempt.started` 事件包含 `metric: "operations"` 和 `amount: 1`，操作次数与调用尝试一起提交。回放已封存的 Agent 交付不会再次扣减操作次数。其他用量单独记录。
 - 运行 `arsi attempts <experiment-id> <call-id>` 按时间顺序列出历次尝试。将列表中的完整 `attemptId` 传给 `--attempt <attempt-id>` 可预览输入和输出。首次尝试使用调用 ID。重试通过 `retryOf` 指向上一次尝试，`parentAttemptId` 指向发起本次调用的父尝试。
@@ -188,7 +189,7 @@ arsi dashboard --port <端口号>
 
 从已有 `.rsi/` 的实验工作区运行。工作台以web的形式展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。
 
-在 **Calls** 中选中重试过的调用，通过 **Attempt** 查看历次结果、输入输出及该次尝试对应的 Agent 会话。默认选中最新一次尝试。使用 `GET /api/observation/experiments/<id>/calls/<call-id>/attempts` 可列出历次尝试。追加 `/<attempt-id>` 查看详情，再追加与当前调用相同的 `/trace`、`/instructions` 或 `/agent/payloads/<ref>` 路径读取对应记录。
+在 **Calls** 中选中重试过的调用，通过 **Attempt** 查看历次结果、输入输出及该次尝试对应的 Agent 会话。默认选中最新一次尝试。对于 Evaluator 调用，每次尝试只展示自身产生的测量，包括失败前已记录的测量。使用 `GET /api/observation/experiments/<id>/calls/<call-id>/attempts` 可列出历次尝试。追加 `/<attempt-id>` 查看详情，再追加与当前调用相同的 `/trace`、`/instructions` 或 `/agent/payloads/<ref>` 路径读取对应记录。
 
 工作台首次打开实验时分页读取当前调用、候选和测量摘要，随后只请求上次刷新以来有变化的记录。使用 `arsi history` 可查看按顺序排列的事件。实验列表中的 **unreadable** 表示无法读取该实验的记录，请在续跑前检查文件和权限。其他实验仍可正常查看。
 

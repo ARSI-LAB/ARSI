@@ -33,7 +33,6 @@ import { object, digest, json, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import { timedAgentCall } from '../../shared/agent-deadline.js';
 import { withEventSignal } from '../services/events.js';
-import { errorText } from '../../shared/errors.js';
 import {
   callLabel,
   formatDuration,
@@ -606,7 +605,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           if (
             await commit({
               status,
-              error: errorText(error),
+              error: records.describeError(error),
               measurementRef:
                 error && typeof error === 'object' && 'measurementRef' in error
                   ? String(error.measurementRef)

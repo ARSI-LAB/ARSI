@@ -67,7 +67,7 @@ export async function blockingExperiments(
   }
   for (const record of await facts.list('experiments')) {
     if (typeof record.id === 'string') cleanupOwners.add(record.id);
-    if (record.status === 'running') {
+    if (readExperimentRecord(record).status === 'running') {
       if (typeof record.id !== 'string')
         throw new Error(
           'Unresolved experiment ownership; recover experiments before applying',
@@ -81,8 +81,7 @@ export async function blockingExperiments(
     else owners.add('unknown-cleanup-owner');
   }
   for (const id of cleanupOwners) {
-    // list() omits fact keys, and instance diagnostics share experimentId.
-    // Re-read the authoritative experiment key instead of trusting those diagnostics.
+    // list() omits fact keys. Re-read the authoritative experiment key.
     const state = await readExperimentCleanupState(facts, id);
     if (state === 'unresolved' || state === 'invalid') owners.add(id);
   }

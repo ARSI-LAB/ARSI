@@ -5,6 +5,18 @@ import type { JournalReader, ObservationStore } from './experiments.js';
 import { missingRecord, type HistoryIndex } from './history.js';
 
 type Collection = 'candidates' | 'measurements';
+
+/** Join the publication edge without changing the immutable Measurement payload. */
+export async function publishedMeasurement(
+  journal: JournalReader,
+  index: HistoryIndex,
+  ref: string,
+): Promise<JsonObject> {
+  const value = await journal.published(index, 'measurements', ref);
+  const attemptId = index.objects.get('measurements')?.get(ref)?.attemptId;
+  return typeof attemptId === 'string' ? { ...value, attemptId } : value;
+}
+
 export interface PublishedRows {
   headers: JsonObject[];
   load(header: JsonObject): Promise<JsonObject>;
@@ -21,8 +33,15 @@ export class ExperimentReader {
     this.journal = store.forExperiment?.(safeId(id));
     this.facts = this.journal ?? store;
   }
-  read(kind: string, key: string): Promise<JsonObject> {
-    return this.facts.read(kind, safeId(key));
+  async read(kind: string, key: string): Promise<JsonObject> {
+    safeId(key);
+    if (kind === 'measurements' && this.journal)
+      return publishedMeasurement(
+        this.journal,
+        await this.journal.index(),
+        key,
+      );
+    return this.facts.read(kind, key);
   }
   overview(full: boolean): Promise<JsonObject> {
     return !full && this.journal
@@ -53,7 +72,10 @@ export class ExperimentReader {
         : [...(events?.values() ?? [])];
       return {
         headers,
-        load: (row) => journal.published(index, kind, string(row.ref)),
+        load: (row) =>
+          kind === 'measurements'
+            ? publishedMeasurement(journal, index, string(row.ref))
+            : journal.published(index, kind, string(row.ref)),
       };
     }
     const headers: JsonObject[] = [];

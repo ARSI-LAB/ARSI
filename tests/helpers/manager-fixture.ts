@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
 import type {
+  ApplicationActions,
   Binding,
   RuntimeContext,
   JsonObject,
@@ -23,12 +24,14 @@ import { Registry } from '../../src/runtime/registry/index.js';
 export function registerManagerApplication(
   registry: Registry,
   onInitialize?: (context: RuntimeContext) => Promise<void>,
+  instanceActions?: Pick<ApplicationActions, 'acquire' | 'release'>,
 ): void {
   registry.registerApplication({
     id: 'test.application',
     configSchema: { type: 'object' },
     actions: {
       ...unusedApplicationActions,
+      ...instanceActions,
       async initialize(input, context) {
         await onInitialize?.(context);
         return initializeEmptyApplication(input, context);
@@ -47,6 +50,7 @@ export async function managerFixture(
     bindings?: Record<string, Binding>;
     context?: RuntimeContext;
     policy?: JsonObject;
+    instanceActions?: Pick<ApplicationActions, 'acquire' | 'release'>;
     initialize?(context: RuntimeContext): Promise<void>;
     disposeDriver?(): Promise<void>;
     driverEvents?(
@@ -70,7 +74,11 @@ export async function managerFixture(
     context: options.context,
   });
   try {
-    registerManagerApplication(registry, options.initialize);
+    registerManagerApplication(
+      registry,
+      options.initialize,
+      options.instanceActions,
+    );
     const driver: OperationDefinition = {
       id: 'test.driver',
       contract: defineContract({

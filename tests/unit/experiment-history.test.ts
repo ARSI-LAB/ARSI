@@ -1,3 +1,12 @@
+import {
+  acquireResourceGate,
+  blockingExperiments,
+} from '../../src/runtime/evolution/exclusion.js';
+import { optionalFact } from '../../src/shared/optional-fact.js';
+import {
+  saveIncident,
+  readWatchdog,
+} from '../../src/runtime/watchdog/records.js';
 import { FileAgentRecorder } from '../../src/runtime/storage/agent-records.js';
 import {
   parseAttempts,
@@ -495,6 +504,104 @@ test('snapshot and incremental pages count visible records and preserve updates 
     candidates: [],
   });
   await assert.rejects(queries.snapshot('one', 0, 1, empty.seq! + 1), /cursor/);
+});
+
+test('a missing or contradictory head cannot remove a running experiment from resource checks', async (t) => {
+  const { root, files, store, artifacts, queries } = await workspace(t);
+  await files.write('experiments', 'one', experiment);
+  const path = join(files.directory, 'head.json');
+  const head = JSON.parse(await readFile(path, 'utf8'));
+  const gate = await acquireResourceGate(root);
+  try {
+    assert.deepEqual(await blockingExperiments(root, store), ['one']);
+    await rm(path);
+    const cold = () => new ExperimentStore(root, artifacts);
+    assert.equal((await queries.experiments()).items[0].status, 'unreadable');
+    assert.deepEqual(await cold().experimentIds(), ['one']);
+    await assert.rejects(blockingExperiments(root, cold()), /commit boundary/);
+    for (const status of ['invalid', 'succeeded', undefined]) {
+      await writeFile(path, JSON.stringify({ ...head, status }));
+      for (const reader of [store, cold()])
+        await assert.rejects(
+          blockingExperiments(root, reader),
+          /summary|status/,
+        );
+    }
+    await writeFile(path, JSON.stringify(head));
+    await files.write('experiments', 'one', {
+      ...experiment,
+      status: 'succeeded',
+    });
+    assert.deepEqual(await blockingExperiments(root, store), []);
+  } finally {
+    await gate.release();
+  }
+});
+
+test('missing committed state is never treated as an optional fact or replaced during recovery', async (t) => {
+  const { root, files, artifacts } = await workspace(t);
+  const open = () => new ExperimentStore(root, artifacts).forExperiment('one');
+  assert.equal(await optionalFact(files, 'activations', 'one'), null);
+  assert.deepEqual(await readWatchdog(files, 'one'), []);
+  await files.write('definitions', 'one', { recipe: {} });
+  await files.write('experiments', 'one', {
+    ...experiment,
+    status: 'succeeded',
+    output: { ok: true },
+  });
+  await files.write('watchdog-startups', 'one', experiment);
+  await files.write('activations', 'one', { activationId: 'active' });
+  await saveIncident(files, 'one', { id: 'first' });
+  const before = await readFile(join(files.directory, 'history.jsonl'));
+  for (const kind of ['activations', 'watchdog']) {
+    const file = (await files.index()).state.get(kind)!.file;
+    await rm(join(files.directory, 'runtime', kind, file + '.json'));
+    await assert.rejects(
+      optionalFact(open(), kind, 'one'),
+      /Missing committed/,
+    );
+  }
+  await assert.rejects(
+    saveIncident(open(), 'one', { id: 'second' }),
+    /Missing committed/,
+  );
+  await rm(join(files.directory, 'result.json'));
+  const queries = new ObservationQueries(
+    new ExperimentStore(root, artifacts),
+    artifacts,
+    root,
+  );
+  await assert.rejects(queries.overview('one'), /Missing committed/);
+  await rm(join(files.directory, 'experiment.json'));
+  await assert.rejects(
+    optionalFact(open(), 'definitions', 'one'),
+    /Missing committed/,
+  );
+  assert.deepEqual(
+    await readFile(join(files.directory, 'history.jsonl')),
+    before,
+  );
+});
+
+test('detached call inputs protect SDK errors and missing artifacts cannot trigger replay', async (t) => {
+  const { root, files, artifacts, queries } = await workspace(t);
+  await files.write('experiments', 'one', experiment);
+  const input = { token: 'fixture-token', padding: 'x'.repeat(5000) };
+  const receipt = { ...call, input };
+  await files.commitAttempt(receipt, { type: 'attempt.started' });
+  await files.commitAttempt(receipt, {
+    type: 'attempt.finished',
+    patch: { status: 'failed', error: 'Rejected ' + input.token },
+  });
+  const ref = await artifacts.putJson(input);
+  await rm(join(artifacts.directory, ref.slice('artifact:'.length) + '.json'));
+  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  await assert.rejects(
+    optionalFact(cold, 'calls', call.callId),
+    /Missing committed input artifact/,
+  );
+  const attempts = await queries.attempts('one', call.callId);
+  assert.equal(attempts[0].error, 'Rejected [REDACTED]');
 });
 
 test('a broken head is isolated in the Dashboard and still blocks strict reads and writes', async (t) => {

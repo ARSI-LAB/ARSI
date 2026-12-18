@@ -2,6 +2,7 @@ import {
   ExperimentReader,
   compareCalls,
   recordedLineage,
+  publishedMeasurement,
   snapshotLineage,
   type Lineage,
 } from '../storage/experiment-reader.js';
@@ -56,7 +57,13 @@ import type {
   ArtifactPreview,
 } from '../../contracts/observation.js';
 import { object, string } from '../../shared/json.js';
-import { redactText, secretValues } from '../../shared/secrets.js';
+import {
+  collectSecrets,
+  payloadSecrets,
+  redactText,
+  secretField,
+  secretValues,
+} from '../../shared/secrets.js';
 import { validate } from '../../shared/schema.js';
 import { measurementItemsSchema } from '../../contracts/models/measurement.js';
 import { parseFileTree } from '../../contracts/models/file-tree.js';
@@ -74,8 +81,6 @@ function restrictedFile(path: string): boolean {
   );
 }
 
-const secretField =
-  /api[-_]?key|token|secret|password|authorization|credential/i;
 /** Traverse recorded JSON without interpreting Policy-specific keys or exposing secret fields. */
 function recordedStrings(
   value: JsonValue,
@@ -174,7 +179,7 @@ export class ObservationQueries {
     return queryPolicyStructure(id, {
       readDefinition: () => this.records(id).read('definitions', id),
       collectSecrets: async (locked) =>
-        this.payloadSecrets(locked, await this.secrets(id)),
+        payloadSecrets(locked, await this.secrets(id)),
       clean: (value, secrets, redactKeys) =>
         this.clean(value, secrets, redactKeys),
       isSecretField: (field) => secretField.test(field),
@@ -191,33 +196,16 @@ export class ObservationQueries {
     }
   }
   private async secrets(id: string): Promise<string[]> {
-    const values = secretValues();
-    const visit = (value: JsonValue): void => {
-      if (Array.isArray(value)) {
-        value.forEach(visit);
-        return;
-      }
-      if (!value || typeof value !== 'object') return;
-      for (const [key, item] of Object.entries(value)) {
-        if (
-          secretField.test(key) &&
-          typeof item === 'string' &&
-          item.length >= 4
-        )
-          values.push(item);
-        visit(item);
-      }
-    };
-    const experiment = await this.experiment(id);
-    visit(experiment);
+    const values = new Set(secretValues());
+    collectSecrets(await this.experiment(id), values);
     let definition: JsonObject;
     try {
       definition = await this.records(id).read('definitions', id);
     } catch (error) {
-      if (missing(error)) return values;
+      if (missing(error)) return [...values];
       throw error;
     }
-    visit(definition);
+    collectSecrets(definition, values);
     const visited = new Set<string>();
     for (;;) {
       const retry = object(definition.retry ?? {});
@@ -225,9 +213,9 @@ export class ObservationQueries {
       if (typeof ref !== 'string' || visited.has(ref)) break;
       visited.add(ref);
       definition = await this.records(id).read('definition-attempts', ref);
-      visit(definition);
+      collectSecrets(definition, values);
     }
-    return values;
+    return [...values].sort((a, b) => b.length - a.length);
   }
   private clean(
     value: JsonValue,
@@ -260,29 +248,10 @@ export class ObservationQueries {
     secrets: string[],
   ): JsonPreview | null {
     if (value === undefined) return null;
-    secrets = this.payloadSecrets(value, secrets);
+    secrets = payloadSecrets(value, secrets);
     const text = JSON.stringify(this.clean(value, secrets), null, 2);
     return { text: text.slice(0, 32768), truncated: text.length > 32768 };
   }
-  private payloadSecrets(value: JsonValue, known: string[]): string[] {
-    const values = [...known];
-    const visit = (item: JsonValue): void => {
-      if (Array.isArray(item)) item.forEach(visit);
-      else if (item && typeof item === 'object')
-        for (const [key, child] of Object.entries(item)) {
-          if (
-            secretField.test(key) &&
-            typeof child === 'string' &&
-            child.length >= 4
-          )
-            values.push(child);
-          visit(child);
-        }
-    };
-    visit(value);
-    return values;
-  }
-
   private async hasArtifactRef(id: string, ref: string): Promise<boolean> {
     if (!/^artifact:[a-f0-9]{64}$/.test(ref)) return false;
     const containsRef = (value: JsonValue | undefined): boolean => {
@@ -852,7 +821,7 @@ export class ObservationQueries {
       finishedAt: optionalText(record.finishedAt),
       error:
         typeof record.error === 'string'
-          ? redactText(record.error, secrets)
+          ? redactText(record.error, payloadSecrets(record.input, secrets))
           : null,
     };
   }
@@ -944,7 +913,7 @@ export class ObservationQueries {
       measurements: await Promise.all(
         batch.measurements.map(async (ref) =>
           this.measurementSummary(
-            await store.published(index, 'measurements', ref),
+            await publishedMeasurement(store, index, ref),
             secrets,
           ),
         ),
@@ -978,11 +947,7 @@ export class ObservationQueries {
       this.evolutionPaths(id),
     ]);
     return rows.map(({ receipt, ...links }) => ({
-      ...this.call(
-        receipt,
-        this.payloadSecrets(receipt.input ?? null, secrets),
-        paths,
-      ),
+      ...this.call(receipt, secrets, paths),
       ...links,
     }));
   }
@@ -1098,7 +1063,7 @@ export class ObservationQueries {
         : null,
       this.secrets(id),
     ]);
-    const secrets = this.payloadSecrets(call.input ?? null, knownSecrets);
+    const secrets = payloadSecrets(call.input ?? null, knownSecrets);
     const previewText = (value: string): JsonPreview => {
       const text = redactText(value, secrets).replace(
         /-----BEGIN [^-]*PRIVATE KEY-----[\s\S]*?-----END [^-]*PRIVATE KEY-----/g,
@@ -1159,7 +1124,7 @@ export class ObservationQueries {
     attemptId?: string,
   ): Promise<CallDetail> {
     const record = await this.records(id).call(callId, attemptId);
-    const secrets = this.payloadSecrets(
+    const secrets = payloadSecrets(
       record.input ?? null,
       await this.secrets(id),
     );
@@ -1272,7 +1237,7 @@ export class ObservationQueries {
   }
 
   private async ownedMeasurement(id: string, ref: string): Promise<JsonObject> {
-    const record = await this.records(id).read('measurements', safeId(ref));
+    const record = await this.records(id).read('measurements', ref);
     if (record.experimentId !== id)
       throw Object.assign(new Error('Measurement not found in experiment'), {
         statusCode: 404,
@@ -1342,6 +1307,9 @@ export class ObservationQueries {
             ref: string(measurement.ref),
             candidateRef: string(measurement.candidateRef),
             callId: string(measurement.callId),
+            ...(typeof measurement.attemptId === 'string'
+              ? { attemptId: measurement.attemptId }
+              : {}),
             status: string(source.status),
             coverage: string(source.coverage),
             comparisonKey: optionalText(source.comparisonKey),
@@ -1484,6 +1452,9 @@ export class ObservationQueries {
       ref: string(entry.ref),
       candidateRef: string(entry.candidateRef),
       callId: string(entry.callId),
+      ...(typeof entry.attemptId === 'string'
+        ? { attemptId: entry.attemptId }
+        : {}),
       status: string(entry.status),
       coverage: string(entry.coverage),
       comparisonKey: optionalText(entry.comparisonKey),

@@ -3,6 +3,8 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
+import { collectSecrets, redactText } from '../../shared/secrets.js';
+import { errorText } from '../../shared/errors.js';
 import { string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { persistFact, PersistenceError } from './persistence-error.js';
@@ -40,10 +42,20 @@ export interface ScopedStore extends RuntimeFactStore {
 }
 
 export class ExperimentRecords {
+  // A nested failure may propagate to a parent call and the terminal experiment record.
+  private readonly inputSecrets = new Set<string>();
+
   constructor(
     readonly id: string,
     readonly store: ScopedStore,
   ) {}
+
+  describeError(error: unknown): string {
+    return redactText(
+      errorText(error),
+      [...this.inputSecrets].sort((a, b) => b.length - a.length),
+    );
+  }
 
   definition(): Promise<JsonObject> {
     return this.store.read('definitions', this.id);
@@ -85,6 +97,7 @@ export class ExperimentRecords {
     operation?: OperationCharge,
     prior?: JsonObject,
   ): Promise<void> {
+    collectSecrets(receipt.input, this.inputSecrets);
     if (prior && !this.store.index)
       await persistFact(
         this.store,

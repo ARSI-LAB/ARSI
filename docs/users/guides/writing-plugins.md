@@ -448,7 +448,7 @@ Common `createRuntime` options are listed below; see the [Runtime entrypoint](..
 | `homeDirectory`     | User-level extension home; set `false` to disable automatic loading.         | `~/.arsi`.                       |
 | `pluginDirectories` | Additional extension directories, relative to the current process directory. | No extra directories are loaded. |
 
-With the default file store, `runtime.manager.observations.attempts(id, callId)` lists committed attempts. Use the full attempt ID in `callDetail(id, callId, attemptId)` or `callTrace(id, callId, offset, limit, attemptId)` on the same service. Omitting it selects the latest receipt.
+With the default file store, `runtime.manager.observations.attempts(id, callId)` lists committed attempts. Use the full attempt ID in `callDetail(id, callId, attemptId)` or `callTrace(id, callId, offset, limit, attemptId)` on the same service. Omitting it selects the latest receipt. Measurement summaries and metric records carry the publishing `attemptId` when available. Match both `callId` and `attemptId` when grouping measurements by attempt.
 
 A custom `facts` store can serve current snapshots using the standard fact methods. To execute experiments, implement `RuntimeFactStore.commitAttempt(receipt, change)`. For a charged start, commit the running receipt and `change.operation.counters` together. A start without `operation` leaves counters unchanged. Apply metadata and completion patches only to the active receipt. The Manager rejects execution before writing experiment records if the method is missing.
 

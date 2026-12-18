@@ -245,6 +245,9 @@ export function parseMeasurement(raw: unknown): MeasurementSummary {
     ref: text(data.ref),
     candidateRef: text(data.candidateRef),
     callId: text(data.callId),
+    ...(data.attemptId === undefined
+      ? {}
+      : { attemptId: text(data.attemptId) }),
     status: text(data.status),
     coverage: text(data.coverage),
     comparisonKey: nullable(data.comparisonKey),

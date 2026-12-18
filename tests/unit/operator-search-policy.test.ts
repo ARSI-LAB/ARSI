@@ -322,9 +322,9 @@ for (const [format, directory, generationGuidance] of [
     });
     assert.equal(experiment.status, 'succeeded');
     for (const measurement of await f.manager.facts.list('measurements')) {
-      const conditions = await f.manager.artifacts.readJson(
-        string(object(measurement.conditions).artifactRef),
-      );
+      const conditions = await f.manager
+        .artifactsFor(string(experiment.id))
+        .readJson(string(object(measurement.conditions).artifactRef));
       assert.equal(object(object(conditions).evaluation).format, format);
     }
     const definition = await f.manager.facts.read(
@@ -556,13 +556,15 @@ test('repeated insight registrations are acknowledged and recorded once across a
   assert.equal(experiment.status, 'succeeded');
   assert.equal(rounds, 2);
   const history = object(
-    await f.manager.artifacts.readJson(
-      string(object(experiment.output).historyRef),
-    ),
+    await f.manager
+      .artifactsFor('unique-insights')
+      .readJson(string(object(experiment.output).historyRef)),
   );
   assert.ok(Array.isArray(history.summaryRefs));
   const summary = object(
-    await f.manager.artifacts.readJson(string(history.summaryRefs[0])),
+    await f.manager
+      .artifactsFor('unique-insights')
+      .readJson(string(history.summaryRefs[0])),
   );
   assert.deepEqual(summary.lessons, [
     { text: lesson.text, basis: lesson.basis },
@@ -644,7 +646,9 @@ test('configured static attempts and repairs exceed former ceilings and resume r
     3,
   );
   const finalHistory = object(
-    await f.manager.artifacts.readJson(string(output.historyRef)),
+    await f.manager
+      .artifactsFor('extended-static')
+      .readJson(string(output.historyRef)),
   );
   assert.equal((finalHistory.summaryRefs as string[]).length, 4);
   const calls = await f.manager.facts.list('calls');
@@ -1108,10 +1112,9 @@ test('budget failure delivers a materializable incumbent before its final assess
     'available',
   );
   const exported = join(f.root, 'export');
-  await f.manager.artifacts.materialize(
-    string(candidate.artifactRef),
-    exported,
-  );
+  await f.manager
+    .artifactsFor(id)
+    .materialize(string(candidate.artifactRef), exported);
   assert.equal(
     await readFile(join(exported, 'input.py'), 'utf8'),
     operatorFixtureSource('fixture:latency=10'),
@@ -1183,9 +1186,9 @@ for (const [marker, milliseconds, accepted] of [
     assert.equal(selected.experimentId, experiment.id);
     assert.equal(selected.candidateRef, candidate.ref);
     const provenance = object(
-      await f.manager.artifacts.readJson(
-        string(object(selected.provenance).artifactRef),
-      ),
+      await f.manager
+        .artifactsFor(string(experiment.id))
+        .readJson(string(object(selected.provenance).artifactRef)),
     );
     assert.equal(provenance.artifactRef, candidate.artifactRef);
     assert.equal(selected.status, 'succeeded');
@@ -1199,9 +1202,9 @@ for (const [marker, milliseconds, accepted] of [
     );
     assert.equal(attempt.candidateRef, delivery.rankedCandidateRef);
     const details = object(
-      await f.manager.artifacts.readJson(
-        string(object(attempt.profile).artifactRef),
-      ),
+      await f.manager
+        .artifactsFor(string(experiment.id))
+        .readJson(string(object(attempt.profile).artifactRef)),
     );
     const replay = object(details.fullCall);
     assert.deepEqual(replay.invocationIds, ['call-0', 'call-1']);
@@ -1360,9 +1363,9 @@ test('an unavailable Ascend C delivery replay preserves the independently measur
   );
   assert.equal(failed.length, 1);
   const details = object(
-    await f.manager.artifacts.readJson(
-      string(object(failed[0]!.profile).artifactRef),
-    ),
+    await f.manager
+      .artifactsFor(id)
+      .readJson(string(object(failed[0]!.profile).artifactRef)),
   );
   assert.equal(details.operation, 'full-call');
   assert.equal(
@@ -1389,9 +1392,11 @@ for (const unknown of [false, true]) {
         return { text: 'The fixture candidate improved measured latency.' };
       },
     });
-    const putJson = f.manager.artifacts.putJson.bind(f.manager.artifacts);
+    const id = 'summary-resume';
+    const artifacts = f.manager.artifactsFor(id);
+    const putJson = artifacts.putJson.bind(artifacts);
     let interrupt = !unknown;
-    f.manager.artifacts.putJson = async (value) => {
+    artifacts.putJson = async (value) => {
       if (
         interrupt &&
         value !== null &&
@@ -1405,7 +1410,6 @@ for (const unknown of [false, true]) {
       return putJson(value);
     };
 
-    const id = 'summary-resume';
     await assert.rejects(
       f.manager.run(f.recipePath, { id }),
       unknown ? /cleanup was unconfirmed/ : /summary publication interrupted/,
@@ -1418,9 +1422,9 @@ for (const unknown of [false, true]) {
       const result = await resume;
       assert.equal(result.status, 'succeeded');
       const history = object(
-        await f.manager.artifacts.readJson(
-          string(object(result.output).historyRef),
-        ),
+        await f.manager
+          .artifactsFor(id)
+          .readJson(string(object(result.output).historyRef)),
       );
       assert.ok(Array.isArray(history.summaryRefs));
       assert.equal(history.summaryRefs.length, 1);

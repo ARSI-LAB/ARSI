@@ -355,7 +355,7 @@ for (const status of ['failed', 'cancelled'] as const) {
       );
       const queries = new ObservationQueries(
         fixture.manager.facts,
-        fixture.manager.artifacts,
+        fixture.manager.artifactsFor,
         fixture.manager.directory,
       );
       const trace = await queries.callTrace('test', string(receipt.callId));

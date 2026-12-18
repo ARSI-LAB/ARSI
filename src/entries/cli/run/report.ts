@@ -145,7 +145,9 @@ async function reportReusedScores(
     typeof measurement.itemsRef !== 'string'
   )
     return;
-  const artifact = await manager.artifacts.readJson(measurement.itemsRef);
+  const artifact = await manager
+    .artifactsFor(experimentId)
+    .readJson(measurement.itemsRef);
   const items = record(artifact)?.items;
   if (!isOpen() || !Array.isArray(items)) return;
   for (const raw of items) {

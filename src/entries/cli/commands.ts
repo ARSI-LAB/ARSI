@@ -363,14 +363,7 @@ export async function runCommand(
         (await optionalFact(manager.facts, 'watchdog-startups', id)) &&
         !(await optionalFact(manager.facts, 'experiments', id))
       ) {
-        const { ObservationQueries } = await import(
-          '../../runtime/services/observation.js'
-        );
-        return new ObservationQueries(
-          manager.facts,
-          manager.artifacts,
-          manager.directory,
-        ).overview(id);
+        return manager.observations.overview(id);
       }
       return manager.get(id, options);
     });

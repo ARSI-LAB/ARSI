@@ -100,7 +100,7 @@ test('Manager enforces and displays an explicit operation limit and counts resum
     assert.equal(calls, 1);
     const queries = new ObservationQueries(
       fixture.manager.facts,
-      fixture.manager.artifacts,
+      fixture.manager.artifactsFor,
       fixture.manager.directory,
     );
     const capped = await queries.overview('test');

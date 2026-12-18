@@ -324,7 +324,7 @@ test('a saved edit survives interruption before the Agent success receipt', asyn
     const items = object(journal?.snapshot).items;
     assert.ok(Array.isArray(items));
     const capturedRef = string(object(items[0]).artifactRef);
-    const artifacts = fixture.manager.artifacts;
+    const artifacts = fixture.manager.artifactsFor('test');
     const read = artifacts.readJson.bind(artifacts);
     artifacts.readJson = async (ref, maxBytes) => {
       if (ref === capturedRef)
@@ -348,16 +348,16 @@ test('a saved edit survives interruption before the Agent success receipt', asyn
       (call) => call.bindingId === 'agent' && call.status === 'succeeded',
     )!;
     const manifest = object(
-      await fixture.manager.artifacts.readJson(
-        string(object(call.output).snapshotRef),
-      ),
+      await fixture.manager
+        .artifactsFor('test')
+        .readJson(string(object(call.output).snapshotRef)),
     );
     assert.equal(manifest.text, 'Modified source.');
     assert.ok(Array.isArray(manifest.items));
     const fileTree = object(
-      await fixture.manager.artifacts.readJson(
-        string(object(manifest.items[0]).artifactRef),
-      ),
+      await fixture.manager
+        .artifactsFor('test')
+        .readJson(string(object(manifest.items[0]).artifactRef)),
     );
     assert.ok(Array.isArray(fileTree.files));
     assert.deepEqual(
@@ -410,9 +410,9 @@ test('a missing capture directory is rejected without losing another candidate',
       (call) => call.bindingId === 'agent',
     )!;
     const manifest = object(
-      await fixture.manager.artifacts.readJson(
-        string(object(call.output).snapshotRef),
-      ),
+      await fixture.manager
+        .artifactsFor('test')
+        .readJson(string(object(call.output).snapshotRef)),
     );
     assert.ok(Array.isArray(manifest.items));
     assert.match(

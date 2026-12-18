@@ -134,13 +134,7 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
     timeoutMs: 4000,
     ...settings,
   };
-  const operation = await registry.createManagedOperation(
-    piDefinition.id,
-    config,
-    manager.context,
-  );
-  const context = manager.context.extend({
-    experimentId: 'test',
+  const context = manager.experimentContext('test').extend({
     callId: 'test',
     bindingId: 'agent',
     idempotencyKey: 'test',
@@ -148,6 +142,11 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
     signal: controller.signal,
     cleanup: new AbortController().signal,
   });
+  const operation = await registry.createManagedOperation(
+    piDefinition.id,
+    config,
+    context,
+  );
   let serial = 0;
   const invoke = async (
     project: string,

@@ -7,15 +7,11 @@ import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { ExperimentStore } from '../../src/runtime/storage/experiments.js';
-import { FileArtifacts } from '../../src/runtime/storage/index.js';
 
 async function workspace(t: TestContext) {
   const cwd = await mkdtemp(join(tmpdir(), 'operator usage-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const facts = new ExperimentStore(
-    join(cwd, '.rsi'),
-    new FileArtifacts(join(cwd, '.rsi', 'artifacts')),
-  );
+  const facts = new ExperimentStore(join(cwd, '.rsi'));
   const run = (...args: string[]) =>
     spawnSync(
       process.execPath,

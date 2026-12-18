@@ -39,9 +39,9 @@ test('SDK baseline evaluates the unchanged source twice without any Agent bindin
   const provenance = await Promise.all(
     measurements.map(async (measurement) =>
       object(
-        await runtime.manager.artifacts.readJson(
-          String(object(measurement.provenance).artifactRef),
-        ),
+        await runtime.manager
+          .artifactsFor('baseline')
+          .readJson(String(object(measurement.provenance).artifactRef)),
       ),
     ),
   );

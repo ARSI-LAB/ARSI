@@ -26,10 +26,14 @@ export interface RuntimeOptions {
   rootDirectory?: string;
   directory?: string;
   registry?: Registry;
-  artifacts?: ArtifactStore;
+  /** Custom stores must reopen the same experiment's contents for subsequent reads. */
+  artifactsFor?: (experimentId: string) => ArtifactStore;
   /** Execution needs commitAttempt to atomically publish a receipt and its budget. */
   facts?: RuntimeFactStore;
-  workspaces?: WorkspaceService;
+  workspacesFor?: (
+    experimentId: string,
+    artifacts: ArtifactStore,
+  ) => WorkspaceService;
 }
 /** Embedders register additional definitions through the same Cordis registry, never a second config format. */
 export async function createRuntime(
@@ -50,7 +54,6 @@ export async function createRuntime(
   }
   const manager = new Manager({ ...options, registry });
   registry.context.provide('rsiManager', manager);
-  registry.context.provide('rsiArtifacts', manager.artifacts);
   return {
     context: manager.context,
     manager,

@@ -253,9 +253,9 @@ test('Application edit preflight checks immutable bytes without consuming commit
         },
       },
       baseline: {
-        artifactRef: await f.manager.artifacts.putJson(
-          tree('ORIGINAL = True\n'),
-        ),
+        artifactRef: await f.manager
+          .artifactsFor('test')
+          .putJson(tree('ORIGINAL = True\n')),
       },
     },
   };

@@ -15,7 +15,6 @@ import {
   ExperimentStore,
   ExperimentFiles,
 } from '../runtime/storage/experiments.js';
-import { FileArtifacts } from '../runtime/storage/index.js';
 import { optionalFact } from '../shared/optional-fact.js';
 
 const supportStages = {
@@ -237,10 +236,7 @@ async function main(args: string[]): Promise<void> {
   if (args.length !== 1 || !id)
     throw new Error('Usage: node operator-search-usage.js <experiment-id>');
 
-  const facts = new ExperimentStore(
-    resolve('.rsi'),
-    new FileArtifacts(resolve('.rsi', 'artifacts')),
-  ).forExperiment(id);
+  const facts = new ExperimentStore(resolve('.rsi')).forExperiment(id);
   const experiment = await optionalFact(facts, 'experiments', id);
   if (!experiment && !(await optionalFact(facts, 'watchdog-startups', id)))
     throw new Error(`Experiment ${id} not found in this workspace`);

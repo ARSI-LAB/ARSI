@@ -17,16 +17,19 @@ import {
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  access,
   appendFile,
   cp,
   mkdtemp,
   readFile,
+  readdir,
   rm,
   truncate,
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { Manager } from '../../src/runtime/manager/index.js';
 import { createRuntime } from '../../src/runtime/context.js';
 import { createServer } from '../../src/entries/web/server.js';
 import { ExperimentRecords } from '../../src/runtime/storage/experiment-records.js';
@@ -35,15 +38,23 @@ import { PolicyCheckpoints } from '../../src/runtime/policy/checkpoint.js';
 import { ExperimentStore } from '../../src/runtime/storage/experiments.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { loadRecords } from '../../web/api/experiment-records.js';
-import { managerFixture } from '../helpers/manager-fixture.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
 
 async function workspace(t: test.TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'arsi-history-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const artifacts = new FileArtifacts(join(root, 'artifacts'));
-  const store = new ExperimentStore(root, artifacts);
+  const store = new ExperimentStore(root);
   const files = store.forExperiment('one');
-  const queries = new ObservationQueries(store, artifacts, root);
+  const { artifacts } = files;
+  assert.ok(artifacts instanceof FileArtifacts);
+  const queries = new ObservationQueries(
+    store,
+    (id) => store.forExperiment(id).artifacts,
+    root,
+  );
   return { root, artifacts, store, files, queries };
 }
 
@@ -70,7 +81,7 @@ test('a reserved plugin charge leaves the failed experiment readable after resta
   t.after(fixture.dispose);
   await assert.rejects(fixture.run(), /Budget metric "scopes" is reserved/);
   const { manager } = fixture;
-  const fresh = new ExperimentStore(manager.directory, manager.artifacts);
+  const fresh = new ExperimentStore(manager.directory);
   assert.equal((await fresh.read('experiments', 'test')).status, 'failed');
   const { changes } = await manager.history('test');
   assert.ok(!changes.some((event) => event.metric === 'scopes'));
@@ -78,7 +89,7 @@ test('a reserved plugin charge leaves the failed experiment readable after resta
 });
 
 test('rejected transitions leave the journal, commit boundary and live counters intact', async (t) => {
-  const { files, root, artifacts } = await workspace(t);
+  const { files, root } = await workspace(t);
   await files.write('experiments', 'one', experiment);
   await files.charge('tokens', 2, 'first', 'cycle');
   const readPrefix = () =>
@@ -97,7 +108,7 @@ test('rejected transitions leave the journal, commit boundary and live counters 
   assert.deepEqual(await readPrefix(), before);
   assert.deepEqual(live.state.get('budgets'), previous);
   await files.charge('tokens', 3, 'second', 'cycle');
-  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  const cold = new ExperimentStore(root).forExperiment('one');
   assert.deepEqual(await cold.read('budgets', 'one'), {
     tokens: 5,
     scopes: { cycle: { tokens: 5 } },
@@ -109,8 +120,8 @@ test('rejected transitions leave the journal, commit boundary and live counters 
 });
 
 test('concurrent publishers share one committed prefix, discard only a torn tail and reject truncation', async (t) => {
-  const { root, artifacts, files } = await workspace(t);
-  const peer = new ExperimentStore(root, artifacts).forExperiment('one');
+  const { root, files } = await workspace(t);
+  const peer = new ExperimentStore(root).forExperiment('one');
   await files.write('experiments', 'one', experiment);
   const log = join(files.directory, 'history.jsonl');
   await Promise.all(
@@ -127,16 +138,19 @@ test('concurrent publishers share one committed prefix, discard only a torn tail
   assert.equal(snapshot.head.committedSeq, 13);
   const committed = await readFile(log);
   assert.equal(snapshot.head.committedBytes, committed.length);
-  await appendFile(log, '{"seq":14,"type":"unfinished');
+  // Leave a suffix longer than the replacement event to detect trailing garbage.
+  await appendFile(log, '{"seq":14,"type":"unfinished' + 'x'.repeat(4096));
   assert.equal((await peer.history.snapshot()).head.committedSeq, 13);
   await peer.write('experiments', 'one', {
     ...experiment,
     status: 'succeeded',
     output: { value: 42 },
   });
-  assert.deepEqual(
-    (await readFile(log)).subarray(0, committed.length),
-    committed,
+  const repaired = await readFile(log);
+  assert.deepEqual(repaired.subarray(0, committed.length), committed);
+  assert.equal(
+    repaired.length,
+    (await peer.history.snapshot()).head.committedBytes,
   );
   assert.deepEqual((await files.read('experiments', 'one')).output, {
     value: 42,
@@ -145,10 +159,7 @@ test('concurrent publishers share one committed prefix, discard only a torn tail
   await cp(files.directory, join(copy, 'experiments', 'one'), {
     recursive: true,
   });
-  const fresh = new ExperimentStore(
-    copy,
-    new FileArtifacts(join(copy, 'artifacts')),
-  ).forExperiment('one');
+  const fresh = new ExperimentStore(copy).forExperiment('one');
   assert.deepEqual((await fresh.read('experiments', 'one')).output, {
     value: 42,
   });
@@ -164,7 +175,7 @@ test('concurrent publishers share one committed prefix, discard only a torn tail
 });
 
 test('attempt history owns lineage and payloads while list queries stay local and lazy', async (t) => {
-  const { root, store, queries, artifacts, files } = await workspace(t);
+  const { root, store, queries, files } = await workspace(t);
   const other = store.forExperiment('other');
   await other.write('experiments', 'other', { id: 'other', status: 'failed' });
   await writeFile(join(other.directory, 'history.jsonl'), 'damaged');
@@ -202,8 +213,9 @@ test('attempt history owns lineage and payloads while list queries stay local an
     attemptId: 'retry',
     recoveredFrom: 'prior',
   });
-  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
-  const reads = t.mock.method(artifacts, 'readJson');
+  const cold = new ExperimentStore(root).forExperiment('one');
+  const reads = t.mock.method(files.artifacts, 'readJson');
+  const coldReads = t.mock.method(cold.artifacts, 'readJson');
   const batch = await queries.snapshot('one');
   const { changes } = (await cold.index()).changes();
   assert.equal(batch.calls.length, 2);
@@ -223,9 +235,9 @@ test('attempt history owns lineage and payloads while list queries stay local an
   assert.equal((await queries.calls('one')).total, 2);
   assert.equal(reads.mock.callCount(), 0);
   assert.deepEqual(await cold.read('call-attempts', 'prior'), failed);
-  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(coldReads.mock.callCount(), 1);
   assert.equal((await queries.attempts('one', 'propose')).length, 2);
-  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(reads.mock.callCount(), 0);
   assert.equal(
     (await queries.callDetail('one', 'propose', 'propose')).input?.text,
     JSON.stringify(huge),
@@ -295,7 +307,7 @@ test('Dashboard polls only committed changes and replaces a running call without
 });
 
 test('evolution status, definition history and retried usage survive a cold restore', async (t) => {
-  const { files, root, artifacts } = await workspace(t);
+  const { files, root } = await workspace(t);
   await files.write('definitions', 'one', { recipe: { id: 'before' } });
   await files.write('definitions', 'one', {
     recipe: { id: 'after' },
@@ -317,7 +329,7 @@ test('evolution status, definition history and retried usage survive a cold rest
   };
   await files.write('evolution-runs', 'cycle', completed);
   await files.charge('tokens', 7, 'call', 'cycle', 'call-retry');
-  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  const cold = new ExperimentStore(root).forExperiment('one');
   assert.deepEqual(await cold.read('definition-attempts', 'first'), {
     recipe: { id: 'before' },
   });
@@ -411,7 +423,7 @@ test('a Dashboard refresh can cross 5,000 calls without reloading earlier pages'
 });
 
 test('call writes keep input in the start event and reject late outcomes after a retry', async (t) => {
-  const { files, root, artifacts } = await workspace(t);
+  const { files, root } = await workspace(t);
   const records = new ExperimentRecords('one', files);
   await records.saveExperiment(experiment);
   const receipt = { ...call, input: 'original-input' };
@@ -425,7 +437,7 @@ test('call writes keep input in the start event and reject late outcomes after a
     /inactive/,
   );
   await records.finishCall(retry, { status: 'succeeded', output: 'accepted' });
-  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  const cold = new ExperimentStore(root).forExperiment('one');
   const index = await cold.index();
   assert.deepEqual(
     index.events.slice(2, 4).map((row) => row.data),
@@ -508,7 +520,7 @@ test('snapshot and incremental pages count visible records and preserve updates 
 });
 
 test('a missing or contradictory head cannot remove a running experiment from resource checks', async (t) => {
-  const { root, files, store, artifacts, queries } = await workspace(t);
+  const { root, files, store, queries } = await workspace(t);
   await files.write('experiments', 'one', experiment);
   const path = join(files.directory, 'head.json');
   const head = JSON.parse(await readFile(path, 'utf8'));
@@ -516,7 +528,7 @@ test('a missing or contradictory head cannot remove a running experiment from re
   try {
     assert.deepEqual(await blockingExperiments(root, store), ['one']);
     await rm(path);
-    const cold = () => new ExperimentStore(root, artifacts);
+    const cold = () => new ExperimentStore(root);
     assert.equal((await queries.experiments()).items[0].status, 'unreadable');
     assert.deepEqual(await cold().experimentIds(), ['one']);
     await assert.rejects(blockingExperiments(root, cold()), /commit boundary/);
@@ -541,7 +553,7 @@ test('a missing or contradictory head cannot remove a running experiment from re
 
 test('missing committed state is never treated as an optional fact or replaced during recovery', async (t) => {
   const { root, files, artifacts } = await workspace(t);
-  const open = () => new ExperimentStore(root, artifacts).forExperiment('one');
+  const open = () => new ExperimentStore(root).forExperiment('one');
   assert.equal(await optionalFact(files, 'activations', 'one'), null);
   assert.deepEqual(await readWatchdog(files, 'one'), []);
   await files.write('definitions', 'one', { recipe: {} });
@@ -568,7 +580,7 @@ test('missing committed state is never treated as an optional fact or replaced d
   );
   await rm(join(files.directory, 'result.json'));
   const queries = new ObservationQueries(
-    new ExperimentStore(root, artifacts),
+    new ExperimentStore(root),
     artifacts,
     root,
   );
@@ -584,6 +596,55 @@ test('missing committed state is never treated as an optional fact or replaced d
   );
 });
 
+test('a detached error keeps a redacted summary without loading the receipt bodies', async (t) => {
+  const { files, queries, artifacts } = await workspace(t);
+  await files.write('experiments', 'one', experiment);
+  const input = { token: 'private-fixture-token', padding: 'x'.repeat(5200) };
+  const receipt = { ...call, input };
+  const error = 'Rejected ' + input.token + ' ' + 'x'.repeat(5000) + ' end';
+  await files.commitAttempt(receipt, { type: 'attempt.started' });
+  await files.commitAttempt(receipt, {
+    type: 'attempt.finished',
+    patch: { status: 'failed', error },
+  });
+  const reads = t.mock.method(artifacts, 'readJson');
+  const masked = error.replace(input.token, '[REDACTED]');
+  for (const summary of [
+    (await queries.snapshot('one')).calls[0],
+    (await queries.attempts('one', call.callId))[0],
+    (await queries.calls('one')).items[0],
+  ])
+    assert.equal(summary.error, masked.slice(0, 1024));
+  assert.equal(reads.mock.callCount(), 0);
+  const detail = await files.read('calls', call.callId);
+  assert.equal(detail.error, masked);
+  assert.equal('errorPreview' in detail, false);
+});
+
+test('an interrupted retry cannot change the recipe of the previous result', async (t) => {
+  const { files, root } = await workspace(t);
+  const first = { id: 'first' };
+  const second = { id: 'second' };
+  await files.write('definitions', 'one', { recipe: first });
+  const failed = {
+    ...experiment,
+    status: 'failed',
+    recipe: first,
+    partialOutput: { count: 1 },
+  };
+  await files.write('experiments', 'one', failed);
+  await files.write('definitions', 'one', {
+    recipe: second,
+    retry: { previousDefinition: 'first' },
+  });
+  const cold = new ExperimentStore(root).forExperiment('one');
+  assert.deepEqual(await cold.read('experiments', 'one'), failed);
+  assert.deepEqual((await cold.read('definitions', 'one')).recipe, second);
+  const resumed = { ...experiment, recipe: second };
+  await cold.write('experiments', 'one', resumed);
+  assert.deepEqual(await cold.read('experiments', 'one'), resumed);
+});
+
 test('detached call inputs protect SDK errors and missing artifacts cannot trigger replay', async (t) => {
   const { root, files, artifacts, queries } = await workspace(t);
   await files.write('experiments', 'one', experiment);
@@ -596,7 +657,7 @@ test('detached call inputs protect SDK errors and missing artifacts cannot trigg
   });
   const ref = await artifacts.putJson(input);
   await rm(join(artifacts.directory, ref.slice('artifact:'.length) + '.json'));
-  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  const cold = new ExperimentStore(root).forExperiment('one');
   await assert.rejects(
     optionalFact(cold, 'calls', call.callId),
     /Missing committed input artifact/,
@@ -629,7 +690,7 @@ test('policy checkpoints keep the exact producing attempt across retries and col
     type: 'attempt.finished',
     patch: { status: 'succeeded', output: { text: 'new' } },
   });
-  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  const cold = new ExperimentStore(root).forExperiment('one');
   const restored = await new PolicyCheckpoints(cold, 'one').restore();
   assert.deepEqual(restored?.journal, { [path]: value });
   assert.deepEqual((await cold.list('checkpoint-entries'))[0].value, value);
@@ -644,7 +705,7 @@ test('policy checkpoints keep the exact producing attempt across retries and col
 });
 
 test('policy recovery keeps inline step state separate from call output references', async (t) => {
-  const { files, root, artifacts } = await workspace(t);
+  const { files, root } = await workspace(t);
   const path = 'steps/propose';
   const receipt = { ...call, path, parentCallId: 'root', attemptId: 'second' };
   const output = { candidateRef: 'chosen' };
@@ -667,7 +728,7 @@ test('policy recovery keeps inline step state separate from call output referenc
   const persisted = await readFile(entry, 'utf8');
   assert.ok(persisted.includes('propose-second'));
   assert.ok(!persisted.includes('chosen'));
-  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  const cold = new ExperimentStore(root).forExperiment('one');
   const restored = await new PolicyCheckpoints(cold, 'one').restore();
   assert.deepEqual(restored?.journal, { [path]: value, 'steps/save': value });
   await writeFile(
@@ -760,10 +821,7 @@ test('an interrupted start leaves the last operation available on resume', async
   };
   await assert.rejects(fixture.run(), /interrupted before admission/);
   store.commitAttempt = commit;
-  const cold = new ExperimentStore(
-    manager.directory,
-    manager.artifacts,
-  ).forExperiment('test');
+  const cold = new ExperimentStore(manager.directory).forExperiment('test');
   assert.equal((await cold.read('budgets', 'test')).operations, 1);
   assert.equal(executions, 0);
   await manager.run(join(manager.rootDirectory, 'recipe.yaml'), {
@@ -797,7 +855,7 @@ test('a truncated sibling is marked unreadable without breaking named evolution 
   );
   const queries = new ObservationQueries(
     manager.facts,
-    manager.artifacts,
+    manager.artifactsFor,
     manager.directory,
   );
   assert.deepEqual(await manager.memory().list('test'), []);
@@ -939,7 +997,7 @@ test('attempt selection keeps failed inputs, instructions, traces and payloads u
 });
 
 test('operation debits share the attempt boundary including scoped retries and free sealed replay', async (t) => {
-  const { files, root, artifacts } = await workspace(t);
+  const { files, root } = await workspace(t);
   const records = new ExperimentRecords('one', files);
   await records.saveExperiment(experiment);
   const debit = {
@@ -958,7 +1016,7 @@ test('operation debits share the attempt boundary including scoped retries and f
     recoveredFrom: 'propose-replay',
   };
   await records.startCall(replay);
-  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  const cold = new ExperimentStore(root).forExperiment('one');
   assert.deepEqual(await cold.read('budgets', 'one'), debit.counters);
   assert.equal(
     (await cold.read('call-attempts', 'propose-replay')).status,
@@ -975,4 +1033,115 @@ test('operation debits share the attempt boundary including scoped retries and f
     operations: 2,
     scopes: { cycle: { operations: 2 } },
   });
+});
+
+test('a copied experiment owns its candidate, measurement and detached call artifacts', async (t) => {
+  const fixture = await managerFixture(async (context) => {
+    const measurementRef = await context.recordMeasurement(
+      await measurementFixture(context),
+    );
+    return { measurementRef, large: context.experimentId.repeat(5000) };
+  });
+  t.after(fixture.dispose);
+  const { manager } = fixture;
+  const recipe = join(manager.rootDirectory, 'recipe.yaml');
+  const [first] = await Promise.all([
+    fixture.run(),
+    manager.run(recipe, { id: 'other' }),
+  ]);
+  const { directory } = manager;
+  await assert.rejects(access(join(directory, 'artifacts')), {
+    code: 'ENOENT',
+  });
+  const a = manager.artifactsFor('test');
+  const b = manager.artifactsFor('other');
+  const data = { marker: 'same-content' };
+  const ref = await a.putJson(data);
+  assert.equal(await a.putJson(data), ref);
+  assert.equal(await b.putJson(data), ref);
+  const dir = join(directory, 'experiments', 'test');
+  const name = ref.slice(9) + '.json';
+  assert.equal(
+    (await readdir(join(dir, 'artifacts'))).filter((n) => n === name).length,
+    1,
+  );
+  const isolated = join(directory, 'isolated');
+  await cp(dir, join(isolated, 'experiments', 'test'), { recursive: true });
+  await rm(join(dir, 'artifacts', name));
+  await assert.rejects(a.readJson(ref), { code: 'ENOENT' });
+  assert.deepEqual(await b.readJson(ref), data);
+  await rm(join(directory, 'experiments'), { recursive: true });
+  const store = new ExperimentStore(isolated);
+  const records = store.forExperiment('test');
+  const queries = new ObservationQueries(
+    store,
+    (id) => store.forExperiment(id).artifacts,
+    isolated,
+  );
+  assert.deepEqual(await records.artifacts.readJson(ref), data);
+  const { candidates, measurements, calls } = await queries.snapshot('test');
+  assert.equal(
+    (await queries.artifact('test', candidates[0]!.artifactRef)).kind,
+    'file-tree',
+  );
+  assert.equal(measurements[0]?.metrics[0]?.name, 'score');
+  const driver = calls.find((c) => c.bindingId === 'driver')!;
+  assert.deepEqual(
+    (await records.read('calls', driver.callId)).output,
+    first.output,
+  );
+  assert.equal((await queries.metricRecords('test')).items.length, 2);
+});
+
+test('custom artifact storage serves execution and cold queries in the same experiment', async (t) => {
+  const fixture = await managerFixture(async () => ({
+    text: 'x'.repeat(5000),
+  }));
+  t.after(fixture.dispose);
+  const { rootDirectory, options } = fixture.manager;
+  const open = () =>
+    new Manager({
+      registry: options.registry,
+      rootDirectory,
+      artifactsFor: (id) =>
+        new FileArtifacts(join(rootDirectory, 'custom', id)),
+    });
+  const manager = open();
+  t.after(() => manager.dispose());
+  const recipe = join(rootDirectory, 'recipe.yaml');
+  const result = await manager.run(recipe, { id: 'custom' });
+  assert.equal(result.status, 'succeeded');
+  await assert.rejects(
+    access(join(manager.directory, 'experiments', 'custom', 'artifacts')),
+    { code: 'ENOENT' },
+  );
+  const cold = open();
+  t.after(() => cold.dispose());
+  const { candidates, calls } = await cold.observations.snapshot('custom');
+  const ref = candidates[0]!.artifactRef;
+  assert.equal(
+    (await cold.observations.artifact('custom', ref)).kind,
+    'file-tree',
+  );
+  await assert.rejects(cold.artifactsFor('sibling').readJson(ref), {
+    code: 'ENOENT',
+  });
+  const driver = calls.find((call) => call.bindingId === 'driver')!;
+  assert.deepEqual(
+    (await cold.records('custom').read('calls', driver.callId)).output,
+    result.output,
+  );
+  const supervised = join(rootDirectory, 'supervised.yaml');
+  await writeFile(
+    supervised,
+    (await readFile(recipe, 'utf8')).replace(
+      'watchdog: false',
+      'watchdog: { mode: basic }',
+    ),
+  );
+  await assert.rejects(
+    manager.run(supervised, { id: 'supervised' }),
+    /artifactsFor.*watchdog: false/,
+  );
+  assert.deepEqual(await manager.experimentIds(), ['custom']);
 });

@@ -48,6 +48,7 @@ export class ExperimentFacts {
     ctx: RuntimeContext,
   ): Promise<string> {
     if (parentRef) await this.readCandidate(parentRef, ctx);
+    await this.artifacts.readJson(artifactRef);
     const ref =
       'candidate-' +
       digest({ id: this.records.id, artifactRef, parentRef }).slice(0, 32);
@@ -200,27 +201,49 @@ export class ExperimentFacts {
   }
 
   private async validateArtifacts(measurement: Measurement): Promise<number> {
-    const checked = new Set<string>();
-    const checkTypedArtifact = async (value: JsonValue): Promise<void> => {
-      const descriptor = object(value);
-      await this.artifacts.readJson(string(descriptor.artifactRef));
+    // A measurement and its items can share the same sources and evidence.
+    const payloads = new Set<string>();
+    const checkPayload = async (ref: string): Promise<void> => {
+      if (payloads.has(ref)) return;
+      await this.artifacts.readJson(ref);
+      payloads.add(ref);
     };
+    const checkTypedArtifact = (value: JsonValue): Promise<void> =>
+      checkPayload(string(object(value).artifactRef));
+    const indexes = new Set<string>();
+    const checkEvidence = async (ref: string, label: string): Promise<void> => {
+      if (indexes.has(ref)) return;
+      const index = await this.artifacts.readJson(ref);
+      validate(measurementEvidenceSchema, index, label);
+      const entries = object(index).entries;
+      if (!Array.isArray(entries)) throw new Error('Missing evidence entries');
+      for (const entry of entries) {
+        const artifact = object(entry).artifactRef;
+        if (artifact !== null) await checkPayload(string(artifact));
+      }
+      indexes.add(ref);
+    };
+    const definitions = new Set<string>();
     const metrics = async (value: JsonValue): Promise<void> => {
       for (const raw of Object.values(object(value))) {
         const observation = object(raw),
           ref = string(observation.definitionRef);
-        if (!checked.has(ref)) {
+        if (observation.source !== null)
+          await checkTypedArtifact(observation.source!);
+        if (!definitions.has(ref)) {
           validate(
             metricDefinitionSchema,
             await this.artifacts.readJson(ref),
             'metric definition',
           );
-          checked.add(ref);
+          definitions.add(ref);
         }
       }
     };
     for (const field of ['conditions', 'provenance', 'profile'])
       await checkTypedArtifact(measurement[field]!);
+    if (measurement.diagnosticsRef !== null)
+      await checkPayload(measurement.diagnosticsRef);
     if (Array.isArray(measurement.extensions))
       for (const value of measurement.extensions)
         await checkTypedArtifact(value);
@@ -236,18 +259,10 @@ export class ExperimentFacts {
       if (subject.parameters !== null)
         await checkTypedArtifact(subject.parameters!);
       await metrics(item.metrics!);
-      validate(
-        measurementEvidenceSchema,
-        await this.artifacts.readJson(string(item.evidenceIndexRef)),
-        'Item evidence',
-      );
+      await checkEvidence(string(item.evidenceIndexRef), 'Item evidence');
     }
     await metrics(measurement.metrics!);
-    validate(
-      measurementEvidenceSchema,
-      await this.artifacts.readJson(string(measurement.evidenceIndexRef)),
-      'Measurement evidence',
-    );
+    await checkEvidence(measurement.evidenceIndexRef, 'Measurement evidence');
     return entries.length;
   }
 }

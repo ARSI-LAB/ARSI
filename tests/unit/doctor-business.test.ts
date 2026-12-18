@@ -111,7 +111,7 @@ async function fixture(t: TestContext): Promise<{
         },
         recipe,
         registry: runtime.registry,
-        runtime: runtime.context.extend({
+        runtime: runtime.manager.experimentContext('probe').extend({
           directory: join(root, 'probe'),
           signal,
         }),

@@ -94,7 +94,7 @@ arsi show terminal-skills-01
 
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
 
-实验记录保存在 `.rsi/experiments/<experiment-id>/` 下。`experiment.json` 保存实验定义，`history.jsonl` 按顺序记录事件，`result.json` 保存最终输出。备份时请保留整个 `.rsi/` 目录，包括 `.rsi/artifacts/` 下的共享制品。对于旧格式的实验，可用原版本续跑，或换用新的实验 ID 重新运行。
+实验记录保存在 `.rsi/experiments/<experiment-id>/` 下。`experiment.json` 保存实验定义，`history.jsonl` 按顺序记录事件，`result.json` 保存最终输出。备份时请保留整个实验目录，包括存放文件快照、评测证据和较大调用数据的 `artifacts/`。对于旧格式的实验，可用原版本续跑，或换用新的实验 ID 重新运行。
 
 - 用 `arsi history <experiment-id>` 查看事件。将返回的 `through` 传给 `--after` 可继续读取。
 - 用 `arsi attempts <experiment-id> <call-id>` 列出历次调用尝试，追加 `--attempt <attempt-id>` 查看该次尝试的输入和输出预览。

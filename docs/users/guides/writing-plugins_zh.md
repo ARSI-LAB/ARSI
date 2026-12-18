@@ -448,6 +448,8 @@ try {
 | `homeDirectory`     | 用户级扩展主目录；填 `false` 可禁用自动加载。    | `~/.arsi`。              |
 | `pluginDirectories` | 额外加载的扩展目录数组，路径相对于当前进程目录。 | 不加载额外目录。         |
 
+用 `runtime.manager.artifactsFor(experimentId)` 读取指定实验的制品。插件通过 `context.artifacts` 访问。如需自定义存储，可在 `createRuntime` 中传入 `artifactsFor(experimentId)` 或 `workspacesFor(experimentId, artifacts)`，并设置 `watchdog: false` 让 Recipe 在宿主进程中运行。
+
 使用自定义 `facts` 存储执行实验时，需实现 `RuntimeFactStore.commitAttempt(receipt, change)`。若调用计入操作次数，须将运行中的回执和 `change.operation.counters` 一起原子提交。
 
 宿主中的注册只对该 Runtime 生效。另行启动 CLI 时，将扩展放入默认用户级目录自动加载，或使用 `--plugin-dir` 指定扩展目录。

@@ -644,7 +644,7 @@ export async function collectExperimentCleanup(
     signal.throwIfAborted();
     report.results = await dispatchRecipeCleanup(
       manager.options.registry,
-      manager.context,
+      manager.experimentContext(experimentId),
       {
         experimentId,
         dryRun,

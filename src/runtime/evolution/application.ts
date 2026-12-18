@@ -94,7 +94,7 @@ interface ApplicationOptions {
   directory: string;
   rootDirectory: string;
   facts: FactStore;
-  artifacts: ArtifactStore;
+  artifactsFor: (id: string) => ArtifactStore;
 }
 function summary(revision: JsonObject): JsonObject {
   return {
@@ -273,7 +273,9 @@ class SnapshotApplication {
         record.ref === root.ref
           ? undefined
           : parseFileTree(
-              await this.options.artifacts.readJson(string(root.resourceRef)),
+              await this.options
+                .artifactsFor(string(record.experimentId))
+                .readJson(string(root.resourceRef)),
             ).files;
       if (initial) {
         for (const path of revisionParameterPaths(root)) {
@@ -363,13 +365,15 @@ class SnapshotApplication {
   }
   private async plan(revision: JsonObject, to?: string): Promise<Plan> {
     const snapshot = parseFileTree(
-      await this.options.artifacts.readJson(
-        string(
-          this.collection === 'memory-revisions'
-            ? revision.artifactRef
-            : revision.resourceRef,
+      await this.options
+        .artifactsFor(string(revision.experimentId))
+        .readJson(
+          string(
+            this.collection === 'memory-revisions'
+              ? revision.artifactRef
+              : revision.resourceRef,
+          ),
         ),
-      ),
     ).files;
     const resources = await this.destinations(revision, snapshot, to);
     await validateEditableDestinations(
@@ -593,7 +597,9 @@ class SnapshotApplication {
     if (typeof resourceRef === 'string') {
       try {
         const tree = parseFileTree(
-          await this.options.artifacts.readJson(resourceRef),
+          await this.options
+            .artifactsFor(string(revision.experimentId))
+            .readJson(resourceRef),
         ).files;
         // Legacy records may show their own binding tree even when application metadata is absent.
         if (this.collection === 'memory-revisions') snapshot = tree;

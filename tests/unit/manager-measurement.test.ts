@@ -30,9 +30,9 @@ test('Manager accepts plugin-private artifacts without global Schema registratio
     assert.match(string(evaluator.implementationDigest), /^[a-f0-9]{64}$/);
     assert.equal(object(measurement.profile).schemaId, 'test.private/v1');
     assert.deepEqual(
-      await fixture.manager.artifacts.readJson(
-        string(object(measurement.profile).artifactRef),
-      ),
+      await fixture.manager
+        .artifactsFor('test')
+        .readJson(string(object(measurement.profile).artifactRef)),
       { privateValue: 'owned by plugin' },
     );
   } finally {
@@ -278,3 +278,46 @@ test('each evaluator attempt owns only its published measurements across all que
     );
   }
 });
+
+for (const field of [
+  'candidate',
+  'diagnostics',
+  'metric source',
+  'evidence',
+] as const) {
+  test('reject a sibling-only artifact reference in ' + field, async (t) => {
+    const fixture = await managerFixture(async (context) => {
+      const foreign = await fixture.manager
+        .artifactsFor('sibling')
+        .putJson({ foreign: true });
+      if (field === 'candidate')
+        return { ref: await context.recordCandidate(foreign, null) };
+      const measurement = await measurementFixture(context);
+      if (field === 'diagnostics') measurement.diagnosticsRef = foreign;
+      if (field === 'metric source')
+        object(object(object(measurement.metrics).score).source).artifactRef =
+          foreign;
+      if (field === 'evidence') {
+        const index = object(
+          await context.artifacts.readJson(
+            string(measurement.evidenceIndexRef),
+          ),
+        );
+        assert.ok(Array.isArray(index.entries));
+        object(index.entries[0]).artifactRef = foreign;
+        measurement.evidenceIndexRef = await context.artifacts.putJson(index);
+      }
+      return { ref: await context.recordMeasurement(measurement) };
+    });
+    t.after(fixture.dispose);
+    await assert.rejects(fixture.run(), /ENOENT/);
+    assert.equal(
+      (await fixture.manager.records('test').list('measurements')).length,
+      0,
+    );
+    assert.equal(
+      (await fixture.manager.records('test').list('candidates')).length,
+      1,
+    );
+  });
+}

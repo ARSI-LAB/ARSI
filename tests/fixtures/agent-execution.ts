@@ -48,10 +48,8 @@ export async function agentFixture(
     rootDirectory: root,
     directory: join(root, 'data'),
   });
-  const owner = manager.context.extend({
+  const owner = manager.experimentContext('fixture').extend({
     callId: 'owner',
-    experimentId: 'fixture',
-    facts: manager.records('fixture'),
     directory: join(root, 'owner'),
     signal: new AbortController().signal,
   });

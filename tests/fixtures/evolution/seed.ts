@@ -26,7 +26,7 @@ export async function seedEvolution(root: string) {
     directory,
     rootDirectory: project,
     facts,
-    artifacts,
+    artifactsFor: () => artifacts,
   });
   await facts.write('experiments', 'evolution-run', {
     id: 'evolution-run',
@@ -109,7 +109,7 @@ export async function seedEvolution(root: string) {
     directory,
     rootDirectory: project,
     facts,
-    artifacts,
+    artifactsFor: () => artifacts,
   });
   for (const [ref, artifactRef] of [
     ['memory-initial', memoryBefore],

@@ -337,7 +337,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
       );
     }),
   );
-  const artifacts = fixture.manager.artifacts;
+  const artifacts = fixture.manager.artifactsFor('resume-scores');
   const read = artifacts.readJson.bind(artifacts);
   let missingTrainItems = false;
   t.mock.method(artifacts, 'readJson', async (ref: string) => {
@@ -612,7 +612,7 @@ test(
     const started = new Promise<void>((resolve) => {
       reading = resolve;
     });
-    t.mock.method(manager.artifacts, 'readJson', async () => {
+    t.mock.method(manager.artifactsFor('old'), 'readJson', async () => {
       reading();
       return pending;
     });

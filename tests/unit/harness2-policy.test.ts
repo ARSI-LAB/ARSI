@@ -118,7 +118,9 @@ test('Harness² reports exhausted anonymous selection and delivers the independe
   const delivery = object(output.deliveries[0]);
   assert.equal(delivery.measurementRef, measurements.get('selected'));
   const decision = object(
-    await fixture.manager.artifacts.readJson(string(delivery.decisionRef)),
+    await fixture.manager
+      .artifactsFor(String(experiment.id))
+      .readJson(string(delivery.decisionRef)),
   );
   assert.equal(decision.reason, 'The delivery meets the rubric.');
   assert.ok(Array.isArray(output.missingDeliveries));

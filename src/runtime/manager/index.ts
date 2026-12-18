@@ -17,7 +17,6 @@ import { getConfig, getLogger, withContext } from '@logtape/logtape';
 import type {
   ArtifactStore,
   FactStore,
-  WorkspaceService,
   Binding,
   JsonObject,
   JsonValue,
@@ -41,7 +40,7 @@ import { createAgentInvoker } from './invoke-agent.js';
 import { Instances } from './instances.js';
 import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
 import { ManagedEvents } from '../services/events.js';
-import { FileArtifacts, FileWorkspaces, safeId } from '../storage/index.js';
+import { FileWorkspaces, safeId } from '../storage/index.js';
 import type { Registry } from '../registry/index.js';
 import { Recipe } from '../loaders/recipe.js';
 import { Policy } from '../policy/index.js';
@@ -158,10 +157,10 @@ export class Manager {
   readonly context: RuntimeContext;
   readonly rootDirectory: string;
   readonly directory: string;
-  readonly artifacts: ArtifactStore;
+  /** Resolve references only in the experiment that produced them. */
+  readonly artifactsFor: (id: string) => ArtifactStore;
   readonly facts: FactStore;
   readonly observations: ObservationQueries;
-  readonly workspaces: WorkspaceService;
   private readonly sessions = new Map<Promise<JsonObject>, RunSession>();
   private readonly cleanups = new Map<string, CleanupLifecycle>();
   async dispose(): Promise<void> {
@@ -217,24 +216,18 @@ export class Manager {
     this.directory = resolve(
       options.directory ?? join(this.rootDirectory, '.rsi'),
     );
-    this.artifacts =
-      options.artifacts ?? new FileArtifacts(join(this.directory, 'artifacts'));
-    this.facts =
-      options.facts ?? new ExperimentStore(this.directory, this.artifacts);
+    const files = new ExperimentStore(this.directory, options.artifactsFor);
+    this.facts = options.facts ?? files;
+    this.artifactsFor = (id) => files.forExperiment(id).artifacts;
     this.observations = new ObservationQueries(
       this.facts,
-      this.artifacts,
+      this.artifactsFor,
       this.directory,
     );
-    this.workspaces =
-      options.workspaces ??
-      new FileWorkspaces(join(this.directory, 'workspaces'), this.artifacts);
     this.context = (options.context ?? new RuntimeContext()).extend({
       rootDirectory: this.rootDirectory,
       dataDirectory: this.directory,
-      artifacts: this.artifacts,
       facts: this.facts,
-      workspaces: this.workspaces,
     });
   }
   /** Experiment-local storage, also used by SDK extensions and inspection tools. */
@@ -245,6 +238,20 @@ export class Manager {
   }
   records(id: string): ScopedStore {
     return scopeFacts(this.facts, safeId(id));
+  }
+  /** Bind storage before invoking an operation, including standalone Agents and cleanup. */
+  experimentContext(id: string, base = this.context): RuntimeContext {
+    const artifacts = this.artifactsFor(id);
+    return base.extend({
+      experimentId: id,
+      rootDirectory: this.rootDirectory,
+      dataDirectory: this.directory,
+      facts: this.records(id),
+      artifacts,
+      workspaces:
+        this.options.workspacesFor?.(id, artifacts) ??
+        new FileWorkspaces(join(this.directory, 'workspaces'), artifacts),
+    });
   }
   async history(id: string, after = 0, limit = 250): Promise<HistoryPage> {
     const files = scopeFacts(this.facts, safeId(id));
@@ -331,7 +338,7 @@ export class Manager {
       directory: this.directory,
       rootDirectory: this.rootDirectory,
       facts: this.facts,
-      artifacts: this.artifacts,
+      artifactsFor: this.artifactsFor,
     });
   }
   memory(): MemoryApplication {
@@ -339,7 +346,7 @@ export class Manager {
       directory: this.directory,
       rootDirectory: this.rootDirectory,
       facts: this.facts,
-      artifacts: this.artifacts,
+      artifactsFor: this.artifactsFor,
     });
   }
   private async execute(
@@ -423,6 +430,7 @@ export class Manager {
   ): Promise<JsonObject> {
     const { id, continuing } = identity;
     const facts = this.records(id);
+    let execution: RuntimeContext;
     const records = new ExperimentRecords(id, facts);
     const attempt = options[workerAttempt];
     const onReusedCalls = continuing ? options.onReusedCalls : undefined;
@@ -457,6 +465,7 @@ export class Manager {
     const checkpoints = new PolicyCheckpoints(facts, id);
     const resources = join(this.directory, 'experiments', id, 'resources');
     try {
+      execution = this.experimentContext(id, options.context);
       if (continuing) {
         resumedRecord = readExperimentRecord(await this.get(id));
         if (resumedRecord.id !== id)
@@ -537,7 +546,7 @@ export class Manager {
         definition = await lockDefinition(
           recipe,
           this.options.registry,
-          this.artifacts,
+          execution.artifacts,
           resources,
           {
             ref: retryRef,
@@ -581,6 +590,7 @@ export class Manager {
       await releaseLock();
       throw error;
     }
+    const { artifacts } = execution;
     attempt?.business();
     // Supervised workers receive session cancellation over IPC, including between retries.
     const cancellationPoll = attempt
@@ -814,7 +824,7 @@ export class Manager {
         const locked = await lockDefinition(
           recipe,
           this.options.registry,
-          this.artifacts,
+          artifacts,
           resources,
         );
         definition = locked;
@@ -861,7 +871,7 @@ export class Manager {
         bindingVersions: definition && object(definition.bindingVersions),
       });
       activeEvolution = activation;
-      const delivery = memory ? new MemoryDelivery(this.artifacts) : undefined;
+      const delivery = memory ? new MemoryDelivery(artifacts) : undefined;
       if (delivery) {
         const scope = events.prepare('_memoryDelivery', 'last');
         scope.event.on('rsi/before-agent-invoke', (event, next) =>
@@ -871,7 +881,7 @@ export class Manager {
       }
       const experimentFacts = new ExperimentFacts(
         records,
-        this.artifacts,
+        artifacts,
         this.options.registry,
         (bindingId) => activation.bindings[bindingId]?.plugin,
       );
@@ -942,8 +952,7 @@ export class Manager {
           : calls.invoke(binding, input, caller, path);
       const admit = <T>(work: () => Promise<T>): Promise<T> =>
         dispatch ? dispatch.run(work) : work();
-      services = (options.context ?? this.context).extend({
-        experimentId: id,
+      services = execution.extend({
         event: events.event,
         get signal() {
           return signal;
@@ -951,11 +960,6 @@ export class Manager {
         get cleanup() {
           return cleanup.signal;
         },
-        rootDirectory: manager.rootDirectory,
-        dataDirectory: manager.directory,
-        artifacts: manager.artifacts,
-        facts,
-        workspaces: manager.workspaces,
         runAgentProcess(this: RuntimeContext, spec, onLine) {
           return agentProcessLauncher({
             project: this.agentProject ?? this.directory,
@@ -1145,7 +1149,7 @@ export class Manager {
           config: memory,
           experimentId: id,
           facts,
-          artifacts: this.artifacts,
+          artifacts,
           sourceDirectory:
             resourceOrigins._memory?.['/directory'] ?? memory.seed?.directory,
           save: (value) => activation.initializeMemory(value),

@@ -46,7 +46,7 @@ test('observation HTTP projects existing facts, isolates experiments and never m
         throw new Error('Unexpected reflection call');
       },
       facts,
-      artifacts,
+      artifactsFor: () => artifacts,
       list: () => facts.list('experiments'),
       get: (id) => facts.read('experiments', id),
       cancel: async () => {

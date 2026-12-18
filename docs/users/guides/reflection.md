@@ -168,7 +168,7 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 | `skipped` | No usable observations appeared in the evidence window; generator was not invoked. |
 | `rejected` | Generator failed, timed out locally, or proposed invalid edits (such as editing outside `targets`, deleting files, changing file permissions, or writing non-UTF-8 content). Existing active revisions remain in effect and the experiment continues. |
 
-Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and runs live in `revisions/` and `runs/` under `.rsi/experiments/<experiment-id>/evolution/` and the history references activation snapshots. Shared artifacts live in `.rsi/artifacts/`.
+Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and runs live in `revisions/` and `runs/` under `.rsi/experiments/<experiment-id>/evolution/` and the history references activation snapshots.
 
 ## Apply a revision to future experiments
 

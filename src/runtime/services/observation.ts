@@ -157,14 +157,18 @@ export async function includeWatchdogStartups(
 
 /** Reads recorded facts without interpreting Policy outputs. */
 export class ObservationQueries {
+  private readonly artifactsFor: (id: string) => ReportArtifacts;
   constructor(
     private readonly facts: ObservationStore,
-    private readonly artifacts: ReportArtifacts,
+    artifacts: ReportArtifacts | ((id: string) => ReportArtifacts),
     private readonly directory?: string,
     private readonly pluginDescriptions?: () => (
       id: string,
     ) => string | undefined,
-  ) {}
+  ) {
+    this.artifactsFor =
+      typeof artifacts === 'function' ? artifacts : () => artifacts;
+  }
 
   private records(id: string) {
     return new ExperimentReader(this.facts, id);
@@ -485,7 +489,7 @@ export class ObservationQueries {
       throw Object.assign(new Error('Artifact not found in experiment'), {
         statusCode: 404,
       });
-    const raw = await this.artifacts.readJson(ref),
+    const raw = await this.artifactsFor(id).readJson(ref),
       secrets = await this.secrets(id);
     if (
       raw &&
@@ -757,6 +761,7 @@ export class ObservationQueries {
           'startedAt',
           'finishedAt',
           'error',
+          'errorPreview',
         ])
           if (entry[key] !== undefined) compact[key] = entry[key];
         const metadata = entry.metadata;
@@ -792,6 +797,7 @@ export class ObservationQueries {
     secrets: string[],
     paths = new Map<string, string>(),
   ): CallSummary {
+    const error = record.error ?? record.errorPreview;
     return {
       callId: string(record.callId),
       ...(this.facts.forExperiment ? { attemptId: attemptKey(record) } : {}),
@@ -820,8 +826,8 @@ export class ObservationQueries {
       startedAt: optionalText(record.startedAt),
       finishedAt: optionalText(record.finishedAt),
       error:
-        typeof record.error === 'string'
-          ? redactText(record.error, payloadSecrets(record.input, secrets))
+        typeof error === 'string'
+          ? redactText(error, payloadSecrets(record.input, secrets))
           : null,
     };
   }
@@ -913,6 +919,7 @@ export class ObservationQueries {
       measurements: await Promise.all(
         batch.measurements.map(async (ref) =>
           this.measurementSummary(
+            id,
             await publishedMeasurement(store, index, ref),
             secrets,
           ),
@@ -1059,7 +1066,7 @@ export class ObservationQueries {
           })
         : null,
       typeof call.agentProjectArtifactRef === 'string'
-        ? this.artifacts.readJson(call.agentProjectArtifactRef)
+        ? this.artifactsFor(id).readJson(call.agentProjectArtifactRef)
         : null,
       this.secrets(id),
     ]);
@@ -1203,6 +1210,7 @@ export class ObservationQueries {
   }
 
   private async metrics(
+    id: string,
     rawMetrics: JsonValue,
     secrets: string[],
   ): Promise<MetricObservation[]> {
@@ -1212,7 +1220,7 @@ export class ObservationQueries {
           const metric = object(raw),
             definitionRef = string(metric.definitionRef);
           const definition = object(
-            await this.artifacts.readJson(definitionRef),
+            await this.artifactsFor(id).readJson(definitionRef),
           );
           const value = metric.value === null ? {} : object(metric.value);
           const values: Record<string, number | null> = {};
@@ -1286,7 +1294,9 @@ export class ObservationQueries {
         selected.total += entry.itemCount;
         continue;
       }
-      const list = await this.artifacts.readJson(string(measurement.itemsRef));
+      const list = await this.artifactsFor(id).readJson(
+        string(measurement.itemsRef),
+      );
       validate(measurementItemsSchema, list, 'Measurement items');
       const items = object(list).items;
       if (!Array.isArray(items)) throw new Error('Measurement items missing');
@@ -1315,7 +1325,7 @@ export class ObservationQueries {
             comparisonKey: optionalText(source.comparisonKey),
             startedAt: optionalText(measurement.startedAt),
             finishedAt: optionalText(measurement.finishedAt),
-            metrics: await this.metrics(source.metrics!, secrets),
+            metrics: await this.metrics(id, source.metrics!, secrets),
             item:
               item && subject
                 ? {
@@ -1369,7 +1379,7 @@ export class ObservationQueries {
     )
       return null;
     const profile = object(
-      await this.artifacts.readJson(
+      await this.artifactsFor(id).readJson(
         string(object(record.profile).artifactRef),
         1024 * 1024,
       ),
@@ -1378,14 +1388,17 @@ export class ObservationQueries {
     if (typeof runId !== 'string' || typeof profile.snapshotRef !== 'string')
       return [];
     const snapshot = object(
-      await this.artifacts.readJson(profile.snapshotRef, 16 * 1024 * 1024),
+      await this.artifactsFor(id).readJson(
+        profile.snapshotRef,
+        16 * 1024 * 1024,
+      ),
     );
     let evidence: JsonObject = {};
     let indexWarning: string | undefined;
     if (typeof record.evidenceIndexRef === 'string') {
       try {
         const index = object(
-          await this.artifacts.readJson(
+          await this.artifactsFor(id).readJson(
             record.evidenceIndexRef,
             4 * 1024 * 1024,
           ),
@@ -1407,7 +1420,7 @@ export class ObservationQueries {
       string(record.callId),
       runId,
       ref,
-      this.artifacts,
+      this.artifactsFor(id),
       snapshot,
       evidence,
       section,
@@ -1439,13 +1452,14 @@ export class ObservationQueries {
 
   async measurement(id: string, ref: string): Promise<MeasurementSummary> {
     const record = await this.ownedMeasurement(id, ref);
-    return this.measurementSummary(record, await this.secrets(id));
+    return this.measurementSummary(id, record, await this.secrets(id));
   }
   private async measurementSummary(
+    id: string,
     entry: JsonObject,
     secrets: string[],
   ): Promise<MeasurementSummary> {
-    const metrics = await this.metrics(entry.metrics!, secrets);
+    const metrics = await this.metrics(id, entry.metrics!, secrets);
     return {
       profileSchemaId: optionalText(object(entry.profile ?? {}).schemaId),
       diagnosticsRef: optionalText(entry.diagnosticsRef),
@@ -1476,7 +1490,7 @@ export class ObservationQueries {
       ...selected,
       items: await Promise.all(
         selected.items.map(async (row) =>
-          this.measurementSummary(await rows.load(row), secrets),
+          this.measurementSummary(id, await rows.load(row), secrets),
         ),
       ),
     };

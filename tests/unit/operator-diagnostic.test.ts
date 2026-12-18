@@ -83,9 +83,9 @@ for (const [collection, unavailable] of [
     assert.ok(diagnostic);
     assert.deepEqual(diagnostic.metrics, {});
     const details = object(
-      await runtime.manager.artifacts.readJson(
-        object(diagnostic.profile).artifactRef as string,
-      ),
+      await runtime.manager
+        .artifactsFor('diagnostic')
+        .readJson(object(diagnostic.profile).artifactRef as string),
     );
     const profile = object(details.profile);
     const metadata = object(profile.metadata);
@@ -151,9 +151,9 @@ test('Ascend C independently profiles the linked assessment hotspot', async (t) 
   const details = await Promise.all(
     measurements.map(async (m) =>
       object(
-        await runtime.manager.artifacts.readJson(
-          String(object(m.profile).artifactRef),
-        ),
+        await runtime.manager
+          .artifactsFor('ascendc')
+          .readJson(String(object(m.profile).artifactRef)),
       ),
     ),
   );

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RuntimeContext } from '../../contracts/index.js';
 import type { Runtime } from '../context.js';
+import { FileWorkspaces } from '../storage/index.js';
 import { Manager } from '../manager/index.js';
 
 interface CleanupFailure {
@@ -41,30 +42,37 @@ function createProbeContext(
   probeManager: Manager,
   signal: AbortSignal,
 ): RuntimeContext {
-  const probeArtifacts = probeManager.artifacts;
   const experimentId = 'doctor-' + randomUUID();
+  const probeArtifacts = probeManager.artifactsFor(experimentId);
+  // Doctor may read explicit host inputs, but never searches other experiments.
+  const source = sourceRuntime.context.artifacts;
+  const artifacts: RuntimeContext['artifacts'] = source
+    ? {
+        putJson: probeArtifacts.putJson.bind(probeArtifacts),
+        capture: probeArtifacts.capture.bind(probeArtifacts),
+        readJson: (ref, maxBytes) =>
+          readArtifactWithFallback(
+            () => probeArtifacts.readJson(ref, maxBytes),
+            () => source.readJson(ref, maxBytes),
+          ),
+        materialize: (ref, directory) =>
+          readArtifactWithFallback(
+            () => probeArtifacts.materialize(ref, directory),
+            () => source.materialize(ref, directory),
+          ),
+      }
+    : probeArtifacts;
   return probeManager.context.extend({
     signal,
     cleanup: new AbortController().signal,
     experimentId,
     facts: probeManager.records(experimentId),
     callId: 'doctor',
-    // Existing artifacts are inputs. Captures and writes belong to probe storage.
-    artifacts: {
-      putJson: probeArtifacts.putJson.bind(probeArtifacts),
-      capture: probeArtifacts.capture.bind(probeArtifacts),
-      readJson: (artifactRef: string) =>
-        readArtifactWithFallback(
-          () => probeArtifacts.readJson(artifactRef),
-          () => sourceRuntime.context.artifacts.readJson(artifactRef),
-        ),
-      materialize: (artifactRef: string, directory: string) =>
-        readArtifactWithFallback(
-          () => probeArtifacts.materialize(artifactRef, directory),
-          () =>
-            sourceRuntime.context.artifacts.materialize(artifactRef, directory),
-        ),
-    },
+    artifacts,
+    workspaces: new FileWorkspaces(
+      join(probeManager.directory, 'workspaces'),
+      artifacts,
+    ),
     invoke: rejectExperimentOperation,
     invokeAgent: rejectExperimentOperation,
     application: rejectExperimentOperation,

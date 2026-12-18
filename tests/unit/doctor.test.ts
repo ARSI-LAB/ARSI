@@ -15,6 +15,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
+import { RuntimeContext } from '../../src/contracts/index.js';
+import { FileArtifacts } from '../../src/runtime/storage/index.js';
 import { createRuntime, type Runtime } from '../../src/runtime/context.js';
 import { runCommand as runCliCommand } from '../../src/entries/cli/commands.js';
 import type { JsonObject } from '../../src/contracts/json.js';
@@ -55,7 +57,7 @@ test('doctor probes return data only after successful completion and keep report
   assert.match(failed.check.reason ?? '', /missing input/);
 });
 
-async function fixture(): Promise<{
+async function fixture(withSource = false): Promise<{
   runtime: Runtime;
   root: string;
   path: string;
@@ -77,6 +79,11 @@ async function fixture(): Promise<{
   const runtime = await createRuntime({
     homeDirectory: false,
     rootDirectory: root,
+    context: withSource
+      ? new RuntimeContext().extend({
+          artifacts: new FileArtifacts(join(root, 'inputs')),
+        })
+      : undefined,
     registry,
   });
   const removeApplication = runtime.registry.registerApplication({
@@ -1117,7 +1124,7 @@ test('interruption cancels an owned subprocess, cleans storage and stops dispatc
 });
 
 test('doctor reads original artifacts and keeps probe writes in temporary storage', async () => {
-  const f = await fixture();
+  const f = await fixture(true);
   try {
     const artifacts = f.runtime.context.artifacts;
     const original = await artifacts.putJson({ source: 'original' });

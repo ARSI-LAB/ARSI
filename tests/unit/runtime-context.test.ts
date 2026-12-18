@@ -135,7 +135,10 @@ test('experiment context overrides stay local while Manager supplies its service
   const base = new RuntimeContext().extend({ testTrace: 'runtime' });
   const fixture = await managerFixture(
     async (context) => {
-      assert.equal(context.artifacts, fixture.manager.artifacts);
+      assert.equal(
+        context.artifacts,
+        fixture.manager.artifactsFor(context.experimentId),
+      );
       assert.equal(typeof context.invoke, 'function');
       return { trace: context.testTrace ?? null };
     },

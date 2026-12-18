@@ -107,7 +107,7 @@ test('HTTP exposes catalog and rejects cross-origin mutation before dispatch', a
         throw new Error('Unexpected reflection call');
       },
       facts: new FileFacts(join(directory, 'facts')),
-      artifacts: new FileArtifacts(join(directory, 'artifacts')),
+      artifactsFor: () => new FileArtifacts(join(directory, 'artifacts')),
       list: async () => [],
       get: async (id) => ({ id, status: 'succeeded' }),
       cancel: async () => {

@@ -8,8 +8,12 @@ import type {
   JsonValue,
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
-import { payloadSecrets, redactText } from '../../shared/secrets.js';
-import { FileFacts, atomic, safeId } from './index.js';
+import {
+  payloadSecrets,
+  redactText,
+  secretValues,
+} from '../../shared/secrets.js';
+import { FileArtifacts, FileFacts, atomic, safeId } from './index.js';
 import {
   absent,
   attemptKey,
@@ -89,7 +93,7 @@ export class ExperimentStore implements FactStore {
   private readonly stores = new Map<string, ExperimentFiles>();
   constructor(
     readonly directory: string,
-    readonly artifacts: ArtifactStore,
+    private readonly artifactsFor?: (id: string) => ArtifactStore,
   ) {}
   forExperiment(id: string): ExperimentFiles {
     const files =
@@ -97,7 +101,7 @@ export class ExperimentStore implements FactStore {
       new ExperimentFiles(
         join(this.directory, 'experiments', safeId(id)),
         id,
-        this.artifacts,
+        this.artifactsFor?.(id),
       );
     this.stores.delete(id);
     this.stores.set(id, files);
@@ -235,7 +239,9 @@ export class ExperimentFiles implements ScopedStore {
   constructor(
     readonly directory: string,
     readonly id: string,
-    private readonly artifacts: ArtifactStore,
+    readonly artifacts: ArtifactStore = new FileArtifacts(
+      join(directory, 'artifacts'),
+    ),
   ) {
     this.history = new ExperimentHistory(directory);
     this.runtime = new FileFacts(join(directory, 'runtime'));
@@ -311,6 +317,7 @@ export class ExperimentFiles implements ScopedStore {
       }
     }
     delete value.outputLinks;
+    delete value.errorPreview;
     delete value.memoryVersion;
     return value;
   }
@@ -328,6 +335,8 @@ export class ExperimentFiles implements ScopedStore {
         Buffer.byteLength(JSON.stringify(body)) <= inlineLimit
       )
         continue;
+      if (key === 'error' && typeof body === 'string')
+        data.errorPreview = redactText(body, secretValues()).slice(0, 1024);
       if (key === 'output') data.outputLinks = candidateLinks(body);
       if (
         key === 'metadata' &&
@@ -391,7 +400,9 @@ export class ExperimentFiles implements ScopedStore {
   ): Promise<Publication> {
     const { recipe, output, partialOutput, ...rest } = value;
     const data: JsonObject = rest;
-    if (recipe !== undefined && !index.state.has('definitions')) {
+    const definition = index.state.get('definitions');
+    if (definition) data.definitionFile = string(definition.file);
+    else if (recipe !== undefined) {
       data.recipeRef = await this.artifacts.putJson(recipe);
     }
     if (output !== undefined || partialOutput !== undefined) {
@@ -450,8 +461,11 @@ export class ExperimentFiles implements ScopedStore {
         this.artifacts.readJson(record.recipeRef),
       );
       delete record.recipeRef;
-    } else if (index.state.has('definitions')) {
-      record.recipe = (await this.read('definitions', this.id)).recipe;
+    } else if (typeof record.definitionFile === 'string') {
+      record.recipe = (
+        await this.readStateFile('definitions', record.definitionFile)
+      ).recipe;
+      delete record.definitionFile;
     }
     return this.expand(record);
   }
@@ -583,16 +597,7 @@ export class ExperimentFiles implements ScopedStore {
       );
       if (kind === 'definition-attempts') kind = 'definitions';
       if (kind === 'budgets' || kind === 'checkpoints') return state;
-      const path =
-        kind === 'definitions' && state.file === 'experiment'
-          ? join(this.directory, 'experiment.json')
-          : join(
-              this.directory,
-              'runtime',
-              kind,
-              safeId(string(state.file)) + '.json',
-            );
-      return committed(kind + ' record', read(path));
+      return this.readStateFile(kind, string(state.file));
     }
     if (publications.has(kind)) {
       const index = await this.history.snapshot();
@@ -600,6 +605,13 @@ export class ExperimentFiles implements ScopedStore {
     }
     const entry = await read(this.path(kind, key));
     return kind === 'checkpoint-entries' ? this.expandCheckpoint(entry) : entry;
+  }
+  private readStateFile(kind: string, file: string): Promise<JsonObject> {
+    const path =
+      kind === 'definitions' && file === 'experiment'
+        ? join(this.directory, 'experiment.json')
+        : join(this.directory, 'runtime', kind, safeId(file) + '.json');
+    return committed(kind + ' record', read(path));
   }
   async published(
     index: HistoryIndex,

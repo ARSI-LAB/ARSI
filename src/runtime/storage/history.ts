@@ -215,6 +215,7 @@ export class HistoryIndex {
       )
         delete receipt.memoryVersion;
       if ('output' in patch) delete receipt.outputLinks;
+      if (!('errorRef' in receipt)) delete receipt.errorPreview;
       const callId = string(receipt.callId);
       const parent = event.parentAttemptId;
       const prior = this.calls.get(callId);
@@ -465,13 +466,28 @@ export class ExperimentHistory {
             initialized: true,
           });
         }
-        // Discard only the unpublished suffix, never a partial committed entry.
-        const file = await open(this.historyPath, 'a+', 0o600);
+        // Windows append handles cannot truncate an unpublished suffix. The
+        // publication lock lets us write at the committed byte offset instead.
+        const file = await open(
+          this.historyPath,
+          offset === 0 ? 'w' : 'r+',
+          0o600,
+        );
         try {
           const { size } = await file.stat();
           if (size < offset) throw new Error('Truncated committed history');
           if (size > offset) await file.truncate(offset);
-          await file.writeFile(bytes);
+          let written = 0;
+          while (written < bytes.length) {
+            const { bytesWritten } = await file.write(
+              bytes,
+              written,
+              bytes.length - written,
+              offset + written,
+            );
+            if (!bytesWritten) throw new Error('Incomplete history write');
+            written += bytesWritten;
+          }
           await file.sync();
         } finally {
           await file.close();

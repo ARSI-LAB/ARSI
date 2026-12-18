@@ -247,7 +247,7 @@ test(
       directory: f.directory,
       rootDirectory: f.root,
       facts: f.facts,
-      artifacts: f.artifacts,
+      artifactsFor: () => f.artifacts,
     });
     let captured!: () => void, resume!: () => void;
     const captureReady = new Promise<void>((resolve) => {
@@ -506,7 +506,7 @@ test('a jointly owned file activates once for both bindings and exports once', a
     directory: f.directory,
     rootDirectory: f.root,
     facts: f.facts,
-    artifacts: f.artifacts,
+    artifactsFor: () => f.artifacts,
   });
   await app.apply(string(result.revisionRefs.a));
   assert.equal(await readFile(shared, 'utf8'), 'shared revision');
@@ -692,7 +692,7 @@ test('a later Policy invocation retains the binding resource owner and its gener
     directory: f.directory,
     rootDirectory: f.root,
     facts: f.facts,
-    artifacts: f.artifacts,
+    artifactsFor: () => f.artifacts,
   });
   const shown = await application.show(string(second.revisionRefs.a));
   assert.equal(shown.reason, 'bounded improvement');

@@ -84,6 +84,8 @@ export class HistoryIndex {
   readonly runs = new Map<string, JsonObject>();
   readonly definitions = new Map<string, JsonObject>();
   readonly attempts = new Map<string, JsonObject>();
+  /** Root Policy step paths identify invocations across resume, including a lost checkpoint write. */
+  readonly stepCompletions = new Map<string, JsonObject>();
   readonly attemptsByCall = new Map<string, string[]>();
   readonly parents = new Map<string, string>();
   readonly archives = new Map<string, JsonObject>();
@@ -238,6 +240,16 @@ export class HistoryIndex {
           receipt.status === 'succeeded'
         )
           this.initialization = attempt;
+        if (
+          receipt.parentCallId === 'root' &&
+          typeof receipt.path === 'string' &&
+          receipt.path.startsWith('steps/')
+        ) {
+          if (type === 'attempt.started')
+            this.stepCompletions.delete(receipt.path);
+          if (type === 'attempt.finished' && receipt.status === 'succeeded')
+            this.stepCompletions.set(receipt.path, event);
+        }
         this.attempts.set(attempt, receipt);
         this.calls.set(callId, receipt);
         this.records.touch('calls', callId, this.events.length + 1);

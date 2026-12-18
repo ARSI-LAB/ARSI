@@ -183,7 +183,7 @@ The Recipe lists all four built-in Runtime budget fields.
 | `elapsedWallMs`    | Time allowed for experiment execution in milliseconds.<br/>On resume, the Runtime calculates the remaining time from the original start time, including downtime.                            | No Runtime wall-time limit  |
 | `cleanupReserveMs` | Time in milliseconds to wait for cleanup such as releasing instances and shutting down plugins.                                                                                              | No Runtime cleanup deadline |
 
-A custom plugin can use `context.charge(metric, amount)` to record its own metric and set a limit under the same key in `budget`. The runtime reserves `scopes` for per-scope usage and rejects it as a metric name.
+A custom plugin can use `context.charge(metric, amount)` to record its own metric and set a limit under the same key in `budget`.
 
 - For more details, see the [Manager's accounting and timeout logic](../../src/runtime/manager/index.ts).
 

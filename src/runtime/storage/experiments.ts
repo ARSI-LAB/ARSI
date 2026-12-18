@@ -5,6 +5,7 @@ import type {
   ArtifactStore,
   FactStore,
   JsonObject,
+  JsonValue,
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
 import { payloadSecrets, redactText } from '../../shared/secrets.js';
@@ -220,6 +221,13 @@ export class ExperimentStore implements FactStore {
 
 const inlineLimit = 4096;
 
+function matchesOutput(receipt: JsonObject, output: JsonValue): boolean {
+  return typeof receipt.outputRef === 'string'
+    ? receipt.outputRef === 'artifact:' + digest(output)
+    : receipt.output !== undefined &&
+        canonical(receipt.output) === canonical(output);
+}
+
 /** Receipts are projections of committed attempts. No second mutable calls table. */
 export class ExperimentFiles implements ScopedStore {
   readonly history: ExperimentHistory;
@@ -423,9 +431,7 @@ export class ExperimentFiles implements ScopedStore {
     if (
       initialization &&
       data.application !== undefined &&
-      ((initialization.output !== undefined &&
-        canonical(initialization.output) === canonical(data.application)) ||
-        initialization.outputRef === 'artifact:' + digest(data.application))
+      matchesOutput(initialization, data.application)
     ) {
       data.initializedBy = string(index.initialization);
       delete data.application;
@@ -460,6 +466,48 @@ export class ExperimentFiles implements ScopedStore {
       throw missingRecord('call attempt');
     return this.expand(structuredClone(receipt));
   }
+  /** Only replace the output of a completed root invocation. Keep the Policy state patch intact. */
+  private async packCheckpoint(entry: JsonObject): Promise<void> {
+    if (entry.kind !== 'step') return;
+    const value = object(entry.value);
+    const result = object(value.result);
+    if (result.kind !== 'completed' || result.output === undefined) return;
+    const event = (await this.index()).stepCompletions.get(string(entry.path));
+    if (event && matchesOutput(object(event.data), result.output))
+      value.result = {
+        kind: 'attempt',
+        attemptId: event.attemptId,
+        seq: event.seq,
+      };
+  }
+
+  private async expandCheckpoint(entry: JsonObject): Promise<JsonObject> {
+    if (entry.kind !== 'step') return entry;
+    const value = object(entry.value);
+    const result = object(value.result);
+    if (result.kind !== 'attempt') return entry;
+    const index = await this.index();
+    // Pin the exact completion, even if a later retry publishes another result at the same path.
+    const event =
+      typeof result.seq === 'number' ? index.events[result.seq - 1] : undefined;
+    const receipt = index.attempts.get(
+      string(result.attemptId, 'checkpoint attemptId'),
+    );
+    if (
+      event?.type !== 'attempt.finished' ||
+      event.attemptId !== result.attemptId ||
+      receipt?.experimentId !== this.id ||
+      receipt.parentCallId !== 'root' ||
+      receipt.path !== entry.path
+    )
+      throw new Error('Invalid checkpoint attempt reference');
+    const outcome = await this.expand(object(event.data));
+    if (outcome.status !== 'succeeded' || outcome.output === undefined)
+      throw new Error('Missing checkpoint attempt output');
+    value.result = { kind: 'completed', output: outcome.output };
+    return entry;
+  }
+
   private async evolution(
     ref: string,
     record: JsonObject,
@@ -550,7 +598,8 @@ export class ExperimentFiles implements ScopedStore {
       const index = await this.history.snapshot();
       return this.published(index, kind, key);
     }
-    return read(this.path(kind, key));
+    const entry = await read(this.path(kind, key));
+    return kind === 'checkpoint-entries' ? this.expandCheckpoint(entry) : entry;
   }
   async published(
     index: HistoryIndex,
@@ -643,6 +692,7 @@ export class ExperimentFiles implements ScopedStore {
         'budgets',
       ].includes(kind)
     ) {
+      if (kind === 'checkpoint-entries') await this.packCheckpoint(record);
       return atomic(this.path(kind, key), record);
     }
     await this.history.publish(async (index, seq) => {
@@ -808,7 +858,10 @@ export class ExperimentFiles implements ScopedStore {
       return;
     }
     const files = new FileFacts(join(this.directory, folder, '..'));
-    yield* files.scan(folder.split('/').pop()!);
+    for await (const entry of files.scan(folder.split('/').pop()!))
+      yield kind === 'checkpoint-entries'
+        ? await this.expandCheckpoint(entry)
+        : entry;
   }
   async list(kind: string): Promise<JsonObject[]> {
     const rows: JsonObject[] = [];

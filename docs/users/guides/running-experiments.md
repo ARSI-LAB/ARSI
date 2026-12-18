@@ -94,15 +94,10 @@ arsi show terminal-skills-01
 
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.
 
-Each new experiment lives in `.rsi/experiments/<experiment-id>/`. No database is required. This version skips experiments in the previous storage format and cannot resume them. Keep the original data and choose a fresh ID.
+Experiment records live in `.rsi/experiments/<experiment-id>/`. `experiment.json` holds the definition, `history.jsonl` records events in order, and `result.json` holds the final output. Back up the entire `.rsi/` directory, including shared artifacts in `.rsi/artifacts/`. For experiments in the previous storage format, use the previous version to resume or start a new experiment with a different ID.
 
-- `experiment.json` holds the initial configuration and dependency lock. `result.json` holds the completed output.
-- `history.jsonl` records state changes, call attempts, usage and object references in order. Read only through the committed sequence and byte offset in `head.json` (`committedSeq` and `committedBytes`). Ignore any trailing bytes. If a journal loses its head or the head conflicts with committed lifecycle events, resource changes such as applying Memory or Reflection are blocked. Restore a consistent backup before retrying.
-- `candidates/`, `measurements/` and `evolution/` hold candidate, measurement and evolution records. `traces/` contains call traces. `runtime/` holds checkpoints and recovery state. Large payloads and file trees reference shared `.rsi/artifacts/` content. Back up the entire `.rsi/` tree. Reading a missing committed file raises an error, including during recovery.
-- `runtime/cleanup.json` tracks resource ownership for the experiment. Look in `runtime/cleanup-diagnostics/` for individual instance or activation failures.
-- Run `arsi history <experiment-id> --after 0 --limit 100` to inspect event summaries. Pass the returned `through` as the next `--after` value. When `through` equals `committedSeq`, the reader has reached the end of that snapshot. Each page holds up to 500 events.
-- A charged `attempt.started` event includes `metric: "operations"` and `amount: 1`. The operation and the attempt commit together. Replaying a sealed Agent delivery carries no new operation charge. Other usage is recorded separately.
-- Run `arsi attempts <experiment-id> <call-id>` to list attempts from oldest to newest. Pass `--attempt <attempt-id>` with the full `attemptId` from that list for input and output previews. The first attempt uses the call ID. A retry links to the preceding attempt through `retryOf`, and `parentAttemptId` identifies the invoking attempt.
+- Use `arsi history <experiment-id>` to inspect committed events. Pass the returned `through` value to `--after` to continue reading.
+- Use `arsi attempts <experiment-id> <call-id>` to list call attempts. Add `--attempt <attempt-id>` to preview the input and output of one attempt.
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
 
 ## Cancellation and resume
@@ -187,11 +182,7 @@ arsi dashboard --port <port>
 
 Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone who can reach the port can read experiment records, artifacts, prompts, and Agent traces without signing in. Use a workspace whose contents are suitable for publication. The server accepts only GET and HEAD requests and disables the local file change preview.
 
-Run from an experiment workspace that already contains `.rsi/`. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions.
-
-In **Calls**, select a retried call and use **Attempt** to inspect an earlier outcome, its input and output, and the Agent sessions recorded for that attempt. The latest attempt is selected by default. For Evaluator calls, each attempt shows its own measurements, including any recorded before a failure. The API lists attempts at `GET /api/observation/experiments/<id>/calls/<call-id>/attempts`. Append `/<attempt-id>` for the detail, then use the same `/trace`, `/instructions` and `/agent/payloads/<ref>` paths as for the current call.
-
-The Dashboard loads current call, candidate and measurement summaries in pages. It then requests only rows changed since the previous refresh. Use `arsi history` for the ordered event log. An **unreadable** entry indicates a problem reading that experiment’s records. Check its files and permissions before resuming it. Other experiments remain accessible.
+Run from an experiment workspace that already contains `.rsi/`. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. For retried calls, select **Attempt** in **Call history** to inspect earlier inputs and results.
 
 Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 

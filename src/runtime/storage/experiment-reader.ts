@@ -1,0 +1,174 @@
+import type { JsonObject } from '../../contracts/index.js';
+import { string } from '../../shared/json.js';
+import { safeId } from './index.js';
+import type { JournalReader, ObservationStore } from './experiments.js';
+import { missingRecord, type HistoryIndex } from './history.js';
+
+type Collection = 'candidates' | 'measurements';
+export interface PublishedRows {
+  headers: JsonObject[];
+  load(header: JsonObject): Promise<JsonObject>;
+}
+
+/** Only this adapter chooses between indexed journal projections and owned SDK facts. */
+export class ExperimentReader {
+  readonly journal?: JournalReader;
+  private readonly facts: ObservationStore;
+  constructor(
+    store: ObservationStore,
+    readonly id: string,
+  ) {
+    this.journal = store.forExperiment?.(safeId(id));
+    this.facts = this.journal ?? store;
+  }
+  read(kind: string, key: string): Promise<JsonObject> {
+    return this.facts.read(kind, safeId(key));
+  }
+  overview(full: boolean): Promise<JsonObject> {
+    return !full && this.journal
+      ? this.journal.overview()
+      : this.read('experiments', this.id);
+  }
+  async *scan(kind: string): AsyncGenerator<JsonObject> {
+    const entries = this.facts.scan
+      ? this.facts.scan(kind)
+      : await this.facts.list(kind);
+    for await (const entry of entries)
+      if (entry.experimentId === this.id) yield entry;
+  }
+  async *compact(kind: 'calls' | 'evolution-runs'): AsyncGenerator<JsonObject> {
+    if (!this.journal) return yield* this.scan(kind);
+    const index = await this.journal.index();
+    yield* (kind === 'calls' ? index.calls : index.runs).values();
+  }
+  async objects(kind: Collection, candidate?: string): Promise<PublishedRows> {
+    const journal = this.journal;
+    if (journal) {
+      const index = await journal.index();
+      const events = index.objects.get(kind);
+      const headers = candidate
+        ? (index.measurements.get(candidate) ?? []).map(
+            (ref) => events!.get(ref)!,
+          )
+        : [...(events?.values() ?? [])];
+      return {
+        headers,
+        load: (row) => journal.published(index, kind, string(row.ref)),
+      };
+    }
+    const headers: JsonObject[] = [];
+    for await (const row of this.scan(kind))
+      if (!candidate || row.candidateRef === candidate) headers.push(row);
+    return { headers, load: async (row) => row };
+  }
+  async attempts(callId: string): Promise<
+    {
+      receipt: JsonObject;
+      attemptId: string;
+      retryOf: string | null;
+      parentAttemptId: string | null;
+      ownerAttemptId: string;
+    }[]
+  > {
+    safeId(callId);
+    if (!this.journal)
+      throw new Error('Call history requires experiment file storage');
+    const index = await this.journal.index();
+    const ids = index.attemptsByCall.get(callId);
+    if (!ids) throw missingRecord('Call not found in experiment');
+    const owner = (attemptId: string): string => {
+      const seen = new Set<string>();
+      let current = attemptId;
+      while (
+        !seen.has(current) &&
+        index.attempts.get(current)?.contractId === 'contract.agent'
+      ) {
+        seen.add(current);
+        const parent = index.parents.get(current);
+        if (!parent) break;
+        current = parent;
+      }
+      return current;
+    };
+    return ids.map((attemptId, i) => ({
+      ownerAttemptId: owner(attemptId),
+      receipt: index.attempts.get(attemptId)!,
+      attemptId,
+      retryOf: ids[i - 1] ?? null,
+      parentAttemptId: index.parents.get(attemptId) ?? null,
+    }));
+  }
+  async call(callId: string, attemptId?: string): Promise<JsonObject> {
+    safeId(callId);
+    if (attemptId !== undefined) {
+      if (!this.journal) throw missingRecord('call attempt');
+      return this.journal.attempt(callId, attemptId);
+    }
+    const receipt = await this.read('calls', callId);
+    if (receipt.experimentId !== this.id || receipt.callId !== callId)
+      throw missingRecord('Call not found in experiment');
+    return receipt;
+  }
+}
+
+export interface Lineage {
+  attempts: HistoryIndex['attempts'];
+  parents: HistoryIndex['parents'];
+  creators(ref: string): string[];
+  recorded: boolean;
+}
+
+export function recordedLineage(index: HistoryIndex): Lineage {
+  return {
+    attempts: index.attempts,
+    parents: index.parents,
+    recorded: true,
+    creators(ref) {
+      const id = index.objects.get('candidates')?.get(ref)?.attemptId;
+      return typeof id === 'string' ? [id] : [];
+    },
+  };
+}
+
+/** A snapshot-only SDK store has no publication edges. Infer possible origins
+ * from compact outputs only, without claiming a recorded creator. */
+export function snapshotLineage(calls: JsonObject[]): Lineage {
+  const attempts = new Map<string, JsonObject>();
+  const parents = new Map<string, string>();
+  const creators = new Map<string, string[]>();
+  for (const call of [...calls].sort(compareCalls)) {
+    const id = string(call.callId);
+    attempts.set(id, call);
+    if (typeof call.parentCallId === 'string')
+      parents.set(id, call.parentCallId);
+    const output = call.output;
+    if (!output || typeof output !== 'object' || Array.isArray(output))
+      continue;
+    const batch = Array.isArray(output.candidateRefs)
+      ? output.candidateRefs
+      : [];
+    for (const ref of [
+      ...batch,
+      output.candidateRef,
+      output.initialCandidateRef,
+    ]) {
+      if (typeof ref !== 'string') continue;
+      const ids = creators.get(ref) ?? [];
+      ids.push(id);
+      creators.set(ref, ids);
+    }
+  }
+  return {
+    attempts,
+    parents,
+    recorded: false,
+    creators: (ref) => creators.get(ref) ?? [],
+  };
+}
+
+export function compareCalls(a: JsonObject, b: JsonObject): number {
+  return (
+    String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
+    string(a.callId).localeCompare(string(b.callId))
+  );
+}

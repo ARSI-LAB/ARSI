@@ -1,4 +1,3 @@
-import { ExperimentStore } from '../../runtime/storage/experiments.js';
 import { getLogger } from '@logtape/logtape';
 import {
   collectExperimentCleanup,
@@ -6,9 +5,7 @@ import {
   type ExperimentCleanupReport,
 } from '../../runtime/manager/cleanup.js';
 import type { Manager } from '../../runtime/manager/index.js';
-import { FileFacts } from '../../runtime/storage/index.js';
 import { errorText } from '../../shared/errors.js';
-import { string } from '../../shared/json.js';
 
 const logger = getLogger(['arsi', 'runtime', 'cleanup']);
 
@@ -40,13 +37,7 @@ export async function cleanupWorkspace(
   signal: AbortSignal,
 ): Promise<{ dryRun: boolean; experiments: WorkspaceCleanupEntry[] }> {
   const experiments: WorkspaceCleanupEntry[] = [];
-  const ids =
-    manager.facts instanceof FileFacts ||
-    manager.facts instanceof ExperimentStore
-      ? await manager.facts.listIds('experiments')
-      : (await manager.list()).map((record) =>
-          string(record.id, 'experiment ID'),
-        );
+  const ids = await manager.experimentIds();
   for (const experimentId of ids) {
     if (signal.aborted) break;
     const report: ExperimentCleanupReport = {

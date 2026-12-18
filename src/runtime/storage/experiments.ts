@@ -1,4 +1,4 @@
-import type { PublicationDetails, ScopedStore } from './experiment-records.js';
+import type { AttemptWrite, ScopedStore } from './experiment-records.js';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
@@ -104,6 +104,9 @@ export class ExperimentStore implements FactStore {
     return entries
       .filter((entry) => entry.isDirectory())
       .map((entry) => entry.name);
+  }
+  experimentIds(): Promise<string[]> {
+    return this.listIds('experiments');
   }
   async listIds(kind: string): Promise<string[]> {
     const file = singleFiles.get(kind) ?? 'head.json';
@@ -312,7 +315,7 @@ export class ExperimentFiles implements ScopedStore {
     index: HistoryIndex,
     key: string,
     value: JsonObject,
-    start = false,
+    start?: Extract<AttemptWrite, { type: 'attempt.started' }>,
   ): Promise<Publication | undefined> {
     const record: JsonObject = { ...value, callId: key, experimentId: this.id };
     const attemptId = attemptKey(record);
@@ -335,6 +338,15 @@ export class ExperimentFiles implements ScopedStore {
       event: {
         type: 'attempt.started',
         attemptId,
+        ...(start?.operation
+          ? {
+              metric: 'operations',
+              amount: 1,
+              ...(start.operation.scope
+                ? { scope: start.operation.scope }
+                : {}),
+            }
+          : {}),
         data,
         ...(!previous && parent ? { parentAttemptId: attemptKey(parent) } : {}),
         ...(!previous && prior ? { retryOf: attemptKey(prior) } : {}),
@@ -410,6 +422,17 @@ export class ExperimentFiles implements ScopedStore {
       record.recipe = (await this.read('definitions', this.id)).recipe;
     }
     return this.expand(record);
+  }
+  async attempt(callId: string, attemptId: string): Promise<JsonObject> {
+    const index = await this.index();
+    const receipt = index.attempts.get(safeId(attemptId));
+    if (
+      !receipt ||
+      receipt.callId !== callId ||
+      receipt.experimentId !== this.id
+    )
+      throw missingRecord('call attempt');
+    return this.expand(structuredClone(receipt));
   }
   private async evolution(
     ref: string,
@@ -520,12 +543,7 @@ export class ExperimentFiles implements ScopedStore {
       throw new Error('Published record identity mismatch');
     return value;
   }
-  async write(
-    kind: string,
-    key: string,
-    value: JsonObject,
-    links?: PublicationDetails,
-  ): Promise<void> {
+  private assertOwner(kind: string, key: string, value: JsonObject): void {
     safeId(key);
     if (
       (byExperiment.has(kind) && key !== this.id) ||
@@ -533,24 +551,52 @@ export class ExperimentFiles implements ScopedStore {
       (value.experimentId !== undefined && value.experimentId !== this.id)
     )
       throw new Error('Cannot write records for another experiment');
-    const attempt = links?.attempt;
-    if (kind === 'calls' && attempt && attempt.type !== 'attempt.started') {
-      const attemptId = attemptKey({
-        callId: key,
-        attemptId: value.attemptId ?? null,
-      });
-      const { type, patch } = structuredClone(attempt);
-      return this.history.publish(async (index) => {
-        const previous = index.attempts.get(attemptId);
-        if (
-          !previous ||
-          index.calls.get(key) !== previous ||
-          previous.status !== 'running'
-        )
-          throw new Error('Cannot update an inactive call attempt');
-        return { event: { type, attemptId, data: await this.pack(patch) } };
-      });
+  }
+  async commitAttempt(
+    receipt: JsonObject,
+    change: AttemptWrite,
+  ): Promise<void> {
+    const key = string(receipt.callId);
+    this.assertOwner('calls', key, receipt);
+    if (change.type === 'attempt.started') {
+      const value = structuredClone(receipt);
+      return this.history.publish((index) =>
+        this.receipt(index, key, value, change),
+      );
     }
+    const attemptId = attemptKey(receipt);
+    const { type, patch } = structuredClone(change);
+    return this.history.publish(async (index) => {
+      const previous = index.attempts.get(attemptId);
+      if (
+        !previous ||
+        index.calls.get(key) !== previous ||
+        previous.status !== 'running'
+      )
+        throw new Error('Cannot update an inactive call attempt');
+      return { event: { type, attemptId, data: await this.pack(patch) } };
+    });
+  }
+  publishCandidate(candidate: JsonObject, callId: string): Promise<void> {
+    return this.publish('candidates', string(candidate.ref), candidate, {
+      callId,
+    });
+  }
+  recordMeasurement(measurement: JsonObject, itemCount: number): Promise<void> {
+    return this.publish('measurements', string(measurement.ref), measurement, {
+      itemCount,
+    });
+  }
+  write(kind: string, key: string, value: JsonObject): Promise<void> {
+    return this.publish(kind, key, value);
+  }
+  private async publish(
+    kind: string,
+    key: string,
+    value: JsonObject,
+    links?: { callId?: string; itemCount?: number },
+  ): Promise<void> {
+    this.assertOwner(kind, key, value);
     const record = structuredClone(value);
     if (
       !publications.has(kind) &&
@@ -594,13 +640,7 @@ export class ExperimentFiles implements ScopedStore {
           return;
         return { event: { type: 'evolution.updated', ref: key, ...patch } };
       }
-      if (kind === 'calls')
-        return this.receipt(
-          index,
-          key,
-          record,
-          attempt?.type === 'attempt.started',
-        );
+      if (kind === 'calls') return this.receipt(index, key, record);
       if (kind === 'call-attempts') {
         const attemptId = attemptKey(record);
         if (!index.attempts.has(attemptId))
@@ -742,13 +782,13 @@ export class ExperimentFiles implements ScopedStore {
   }
 }
 
-export type ExperimentReader = Pick<
+export type JournalReader = Pick<
   ExperimentFiles,
-  'index' | 'published' | 'overview' | 'read' | 'list' | 'scan'
+  'index' | 'attempt' | 'published' | 'overview' | 'read' | 'list' | 'scan'
 >;
 export interface ObservationStore
   extends Pick<FactStore, 'read' | 'list' | 'scan'> {
-  forExperiment?(id: string): ExperimentReader;
+  forExperiment?(id: string): JournalReader;
   catalog?(): Promise<JsonObject[]>;
 }
 export function scopeFacts(

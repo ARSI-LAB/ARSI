@@ -100,6 +100,8 @@ arsi show terminal-skills-01
 - `history.jsonl` 按顺序追加状态变化、调用尝试、用量和对象引用。`head.json` 中的 `committedSeq` 与 `committedBytes` 是已提交的序号和字节边界。读取时忽略边界后的数据。
 - `candidates/`、`measurements/` 和 `evolution/` 分别保存候选、测量和演进记录。`traces/` 保存调用轨迹，`runtime/` 保存恢复所需的检查点和运行状态。大型输入输出和文件树引用共享的 `.rsi/artifacts/`。备份时请保留整个 `.rsi/`。
 - 运行 `arsi history <experiment-id> --after 0 --limit 100` 查看事件摘要。下一页的 `--after` 使用上页返回的 `through`。当 `through` 等于 `committedSeq` 时，已读到该次查询的末尾。每页最多 500 条。
+- 计费的 `attempt.started` 事件包含 `metric: "operations"` 和 `amount: 1`，操作次数与调用尝试一起提交。回放已封存的 Agent 交付不会再次扣减操作次数。其他用量单独记录。
+- 运行 `arsi attempts <experiment-id> <call-id>` 按时间顺序列出历次尝试。将列表中的完整 `attemptId` 传给 `--attempt <attempt-id>` 可预览输入和输出。首次尝试使用调用 ID。重试通过 `retryOf` 指向上一次尝试，`parentAttemptId` 指向发起本次调用的父尝试。
 - 重试时需保留存储，并提供有效的 Recipe 及其引用的资源。
 
 ## 取消与恢复
@@ -185,6 +187,8 @@ arsi dashboard --port <端口号>
 运行 `arsi dashboard --public-read-only --port 4317` 可公开展示一个工作区。能访问此端口的人无需登录即可读取实验记录、产物、提示词和 Agent 轨迹，请选用内容可公开的工作区。服务端仅接受 GET 和 HEAD 请求，并停用本地文件变更预览。
 
 从已有 `.rsi/` 的实验工作区运行。工作台以web的形式展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。
+
+在 **Calls** 中选中重试过的调用，通过 **Attempt** 查看历次结果、输入输出及该次尝试对应的 Agent 会话。默认选中最新一次尝试。使用 `GET /api/observation/experiments/<id>/calls/<call-id>/attempts` 可列出历次尝试。追加 `/<attempt-id>` 查看详情，再追加与当前调用相同的 `/trace`、`/instructions` 或 `/agent/payloads/<ref>` 路径读取对应记录。
 
 工作台首次打开实验时分页读取当前调用、候选和测量摘要，随后只请求上次刷新以来有变化的记录。使用 `arsi history` 可查看按顺序排列的事件。实验列表中的 **unreadable** 表示无法读取该实验的记录，请在续跑前检查文件和权限。其他实验仍可正常查看。
 

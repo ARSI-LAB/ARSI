@@ -13,24 +13,21 @@ export type CallOutcome = JsonObject &
     | { status: 'succeeded'; output: JsonValue }
     | { status: 'failed' | 'cancelled' | 'unknown'; error: string }
   );
-export type AttemptWrite =
-  | { type: 'attempt.started' }
-  | { type: 'attempt.updated' | 'attempt.finished'; patch: JsonObject };
-export interface PublicationDetails {
-  callId?: string;
-  itemCount?: number;
-  attempt?: AttemptWrite;
+export interface OperationCharge {
+  scope?: string;
+  counters: JsonObject;
 }
+export type AttemptWrite =
+  | { type: 'attempt.started'; operation?: OperationCharge }
+  | { type: 'attempt.updated' | 'attempt.finished'; patch: JsonObject };
 
-/** Plain SDK stores persist complete receipts. Journal stores consume the explicit
- * transition and record only the fields supplied by its owner. */
-export interface ScopedStore extends FactStore {
-  write(
-    kind: string,
-    key: string,
-    value: JsonObject,
-    details?: PublicationDetails,
-  ): Promise<void>;
+export interface RuntimeFactStore extends FactStore {
+  /** An admitted attempt and its optional operation debit must commit together. */
+  commitAttempt?(receipt: JsonObject, change: AttemptWrite): Promise<void>;
+}
+export interface ScopedStore extends RuntimeFactStore {
+  publishCandidate?(candidate: JsonObject, callId: string): Promise<void>;
+  recordMeasurement?(measurement: JsonObject, itemCount: number): Promise<void>;
   assertNew?(): Promise<void>;
   index?(): Promise<HistoryIndex>;
   charge?(
@@ -83,12 +80,19 @@ export class ExperimentRecords {
     return optionalFact(this.store, 'calls', id);
   }
 
-  archiveCall(ref: string, receipt: JsonObject): Promise<void> {
-    return persistFact(this.store, 'call-attempts', ref, receipt);
-  }
-
-  startCall(receipt: JsonObject): Promise<void> {
-    return this.attempt(receipt, { type: 'attempt.started' });
+  async startCall(
+    receipt: JsonObject,
+    operation?: OperationCharge,
+    prior?: JsonObject,
+  ): Promise<void> {
+    if (prior && !this.store.index)
+      await persistFact(
+        this.store,
+        'call-attempts',
+        string(receipt.recoveredFrom),
+        prior,
+      );
+    return this.attempt(receipt, { type: 'attempt.started', operation });
   }
 
   updateCallMetadata(receipt: JsonObject, metadata: JsonObject): Promise<void> {
@@ -106,14 +110,18 @@ export class ExperimentRecords {
     receipt: JsonObject,
     attempt: AttemptWrite,
   ): Promise<void> {
-    const value =
-      attempt.type === 'attempt.started'
-        ? receipt
-        : { ...receipt, ...attempt.patch };
     try {
-      await this.store.write('calls', string(receipt.callId), value, {
-        attempt,
-      });
+      if (this.store.commitAttempt)
+        return await this.store.commitAttempt(receipt, attempt);
+      if (attempt.type === 'attempt.started' && attempt.operation)
+        throw new Error(
+          'Executing calls requires an atomic commitAttempt store',
+        );
+      const value =
+        attempt.type === 'attempt.started'
+          ? receipt
+          : { ...receipt, ...attempt.patch };
+      await this.store.write('calls', string(receipt.callId), value);
     } catch (error) {
       throw new PersistenceError(error);
     }
@@ -124,9 +132,9 @@ export class ExperimentRecords {
   }
 
   publishCandidate(candidate: JsonObject, callId: string): Promise<void> {
-    return this.store.write('candidates', string(candidate.ref), candidate, {
-      callId,
-    });
+    return this.store.publishCandidate
+      ? this.store.publishCandidate(candidate, callId)
+      : this.store.write('candidates', string(candidate.ref), candidate);
   }
 
   measurement(ref: string): Promise<JsonObject> {
@@ -134,12 +142,9 @@ export class ExperimentRecords {
   }
 
   recordMeasurement(measurement: JsonObject, itemCount: number): Promise<void> {
-    return this.store.write(
-      'measurements',
-      string(measurement.ref),
-      measurement,
-      { itemCount },
-    );
+    return this.store.recordMeasurement
+      ? this.store.recordMeasurement(measurement, itemCount)
+      : this.store.write('measurements', string(measurement.ref), measurement);
   }
 
   recordUsage(

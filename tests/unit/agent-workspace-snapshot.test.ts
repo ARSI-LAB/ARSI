@@ -39,20 +39,21 @@ for (const status of ['running', 'unknown'] as const) {
     );
     t.after(() => fixture.dispose());
     const { manager } = fixture;
-    const write = manager.records('test').write.bind(manager.records('test'));
+    const write = manager
+      .records('test')
+      .commitAttempt!.bind(manager.records('test'));
     let interrupted = false;
-    manager.records('test').write = async (kind, id, value) => {
+    manager.records('test').commitAttempt = async (value, change) => {
       if (
         !interrupted &&
-        kind === 'calls' &&
         value.bindingId === 'agent' &&
-        value.status === 'running'
+        change.type === 'attempt.started'
       ) {
         interrupted = true;
-        await write(kind, id, { ...value, status });
+        await write({ ...value, status }, change);
         throw new Error('Interrupted before Agent admission');
       }
-      await write(kind, id, value);
+      await write(value, change);
     };
 
     await assert.rejects(fixture.run(), /Interrupted before Agent admission/);
@@ -216,19 +217,21 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
   );
   t.after(fixture.dispose);
   const { manager } = fixture;
-  const write = manager.records('test').write.bind(manager.records('test'));
+  const write = manager
+    .records('test')
+    .commitAttempt!.bind(manager.records('test'));
   let interrupted = false;
-  manager.records('test').write = async (kind, id, value) => {
+  manager.records('test').commitAttempt = async (value, change) => {
     if (
       !interrupted &&
-      kind === 'calls' &&
       value.bindingId === 'agent' &&
-      value.status === 'succeeded'
+      change.type === 'attempt.finished' &&
+      change.patch.status === 'succeeded'
     ) {
       interrupted = true;
       throw new Error('lost success receipt');
     }
-    return write(kind, id, value);
+    return write(value, change);
   };
   await assert.rejects(fixture.run(), /lost success receipt/);
   const prior = (await manager.facts.list('calls')).find(
@@ -295,19 +298,19 @@ test('a saved edit survives interruption before the Agent success receipt', asyn
   );
   const write = fixture.manager
     .records('test')
-    .write.bind(fixture.manager.records('test'));
+    .commitAttempt!.bind(fixture.manager.records('test'));
   let interrupted = false;
-  fixture.manager.records('test').write = async (kind, id, value) => {
+  fixture.manager.records('test').commitAttempt = async (value, change) => {
     if (
       !interrupted &&
-      kind === 'calls' &&
       value.bindingId === 'agent' &&
-      value.status === 'succeeded'
+      change.type === 'attempt.finished' &&
+      change.patch.status === 'succeeded'
     ) {
       interrupted = true;
       throw new Error('lost success receipt');
     }
-    return write(kind, id, value);
+    return write(value, change);
   };
   try {
     await assert.rejects(fixture.run(), /lost success receipt/);

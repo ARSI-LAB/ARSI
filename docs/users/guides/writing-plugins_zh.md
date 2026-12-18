@@ -448,6 +448,10 @@ try {
 | `homeDirectory`     | 用户级扩展主目录；填 `false` 可禁用自动加载。    | `~/.arsi`。              |
 | `pluginDirectories` | 额外加载的扩展目录数组，路径相对于当前进程目录。 | 不加载额外目录。         |
 
+使用默认文件存储时，调用 `runtime.manager.observations.attempts(id, callId)` 列出已提交的尝试。将完整尝试 ID 传给同一服务的 `callDetail(id, callId, attemptId)` 或 `callTrace(id, callId, offset, limit, attemptId)`，省略时默认查询最新回执。
+
+自定义 `facts` 存储可通过标准事实接口提供当前快照。要执行实验，需实现 `RuntimeFactStore.commitAttempt(receipt, change)`。启动计费调用时，将运行中的回执和 `change.operation.counters` 一起提交。启动事件没有 `operation` 时保持计数不变。元数据与完成补丁只应用于活跃回执。缺少该方法时，Manager 会在写入实验记录前拒绝执行。
+
 宿主中的注册只对该 Runtime 生效。另行启动 CLI 时，将扩展放入默认用户级目录自动加载，或使用 `--plugin-dir` 指定扩展目录。
 
 `Recipe.load` 装配并检查定义的结构，不执行前提探测。需要 CLI 预检时，使用相同的扩展注册运行 `arsi doctor`。注册 `rsi/doctor` 处理器即可提供组件诊断。公开回调和完整注册示例见[自定义组件如何接入 doctor](doctor_zh.md#4-自定义组件如何接入-doctor)。

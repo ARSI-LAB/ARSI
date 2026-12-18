@@ -1,5 +1,6 @@
 import type {
   ExperimentRecords,
+  OperationCharge,
   CallOutcome,
 } from '../storage/experiment-records.js';
 import { persistFact } from '../storage/persistence-error.js';
@@ -63,10 +64,9 @@ interface CallExecutorOptions {
     bindingId: string,
     binding: Binding,
   ): Promise<{ operation: Operation; event: EventPipeline; release(): void }>;
-  charge(
-    metric: string,
-    amount: number,
+  admit(
     context: RuntimeContext,
+    publish: (operation?: OperationCharge) => Promise<void>,
   ): Promise<void>;
   diagnose(event: string, error: unknown): void;
   onFailure(error: unknown, context: RuntimeContext): void;
@@ -167,7 +167,7 @@ async function hasSealedAgentDelivery(
 }
 
 export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
-  const { records, context, charge } = options;
+  const { records, context, admit } = options;
   const { id, store: facts } = records;
   const evolutionFacts: FactStore = {
     read: facts.read.bind(facts),
@@ -457,10 +457,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             directory: join(ctx.directory, 'attempts', attemptId),
           });
         }
-        if (!sealedReplay) await charge('operations', 1, ctx);
-        await mkdir(ctx.directory, { recursive: true });
-        if (prior && recoveredFrom)
-          await records.archiveCall(recoveredFrom, prior);
         const receipt: JsonObject = {
           ...info,
           pluginId: binding.plugin,
@@ -484,7 +480,12 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
         };
-        await records.startCall(receipt);
+        const startAttempt = async (operation?: OperationCharge) => {
+          await mkdir(ctx.directory, { recursive: true });
+          await records.startCall(receipt, operation, prior ?? undefined);
+        };
+        if (sealedReplay) await startAttempt();
+        else await admit(ctx, startAttempt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
         const label = callLabel(

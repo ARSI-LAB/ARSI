@@ -1,6 +1,6 @@
+import type { RuntimeFactStore } from './storage/experiment-records.js';
 import type {
   ArtifactStore,
-  FactStore,
   WorkspaceService,
   RuntimeContext,
 } from '../contracts/index.js';
@@ -27,7 +27,8 @@ export interface RuntimeOptions {
   directory?: string;
   registry?: Registry;
   artifacts?: ArtifactStore;
-  facts?: FactStore;
+  /** Execution needs commitAttempt to atomically publish a receipt and its budget. */
+  facts?: RuntimeFactStore;
   workspaces?: WorkspaceService;
 }
 /** Embedders register additional definitions through the same Cordis registry, never a second config format. */

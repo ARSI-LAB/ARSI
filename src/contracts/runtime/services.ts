@@ -20,6 +20,8 @@ export interface ArtifactStore {
   materialize(ref: string, directory: string): Promise<void>;
 }
 export interface FactStore {
+  /** List experiment IDs without opening other records during workspace cleanup. */
+  experimentIds?(): Promise<string[]>;
   read(kind: string, id: string): Promise<JsonObject>;
   write(kind: string, id: string, value: JsonObject): Promise<void>;
   list(kind: string): Promise<JsonObject[]>;

@@ -100,6 +100,8 @@ Each new experiment lives in `.rsi/experiments/<experiment-id>/`. No database is
 - `history.jsonl` records state changes, call attempts, usage and object references in order. Read only through the committed sequence and byte offset in `head.json` (`committedSeq` and `committedBytes`). Ignore any trailing bytes.
 - `candidates/`, `measurements/` and `evolution/` hold candidate, measurement and evolution records. `traces/` contains call traces. `runtime/` holds checkpoints and recovery state. Large payloads and file trees reference shared `.rsi/artifacts/` content. Back up the entire `.rsi/` tree.
 - Run `arsi history <experiment-id> --after 0 --limit 100` to inspect event summaries. Pass the returned `through` as the next `--after` value. When `through` equals `committedSeq`, the reader has reached the end of that snapshot. Each page holds up to 500 events.
+- A charged `attempt.started` event includes `metric: "operations"` and `amount: 1`. The operation and the attempt commit together. Replaying a sealed Agent delivery carries no new operation charge. Other usage is recorded separately.
+- Run `arsi attempts <experiment-id> <call-id>` to list attempts from oldest to newest. Pass `--attempt <attempt-id>` with the full `attemptId` from that list for input and output previews. The first attempt uses the call ID. A retry links to the preceding attempt through `retryOf`, and `parentAttemptId` identifies the invoking attempt.
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
 
 ## Cancellation and resume
@@ -185,6 +187,8 @@ arsi dashboard --port <port>
 Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone who can reach the port can read experiment records, artifacts, prompts, and Agent traces without signing in. Use a workspace whose contents are suitable for publication. The server accepts only GET and HEAD requests and disables the local file change preview.
 
 Run from an experiment workspace that already contains `.rsi/`. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions.
+
+In **Calls**, select a retried call and use **Attempt** to inspect an earlier outcome, its input and output, and the Agent sessions recorded for that attempt. The latest attempt is selected by default. The API lists attempts at `GET /api/observation/experiments/<id>/calls/<call-id>/attempts`. Append `/<attempt-id>` for the detail, then use the same `/trace`, `/instructions` and `/agent/payloads/<ref>` paths as for the current call.
 
 The Dashboard loads current call, candidate and measurement summaries in pages. It then requests only rows changed since the previous refresh. Use `arsi history` for the ordered event log. An **unreadable** entry indicates a problem reading that experiment’s records. Check its files and permissions before resuming it. Other experiments remain accessible.
 

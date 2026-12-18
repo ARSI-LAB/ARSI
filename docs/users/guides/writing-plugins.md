@@ -448,6 +448,10 @@ Common `createRuntime` options are listed below; see the [Runtime entrypoint](..
 | `homeDirectory`     | User-level extension home; set `false` to disable automatic loading.         | `~/.arsi`.                       |
 | `pluginDirectories` | Additional extension directories, relative to the current process directory. | No extra directories are loaded. |
 
+With the default file store, `runtime.manager.observations.attempts(id, callId)` lists committed attempts. Use the full attempt ID in `callDetail(id, callId, attemptId)` or `callTrace(id, callId, offset, limit, attemptId)` on the same service. Omitting it selects the latest receipt.
+
+A custom `facts` store can serve current snapshots using the standard fact methods. To execute experiments, implement `RuntimeFactStore.commitAttempt(receipt, change)`. For a charged start, commit the running receipt and `change.operation.counters` together. A start without `operation` leaves counters unchanged. Apply metadata and completion patches only to the active receipt. The Manager rejects execution before writing experiment records if the method is missing.
+
 Registrations in a host only apply to that Runtime. A separately started CLI loads extensions from the default user-level directory, or from directories selected with `--plugin-dir`.
 
 `Recipe.load` assembles and structurally validates the definition without running prerequisite probes. Use `arsi doctor` with the same extension registrations for CLI preflight. Register a `rsi/doctor` handler for component diagnostics. See [Connecting custom components](doctor.md#4-connecting-custom-components) for the public callback and a complete registration example.

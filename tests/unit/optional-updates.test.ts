@@ -423,15 +423,23 @@ for (const boundary of [
     const write = manager
       .records('recovery')
       .write.bind(manager.records('recovery'));
+    const store = manager.records('recovery');
+    const commit = store.commitAttempt!.bind(store);
+    store.commitAttempt = async (receipt, change) => {
+      await commit(receipt, change);
+      if (
+        boundary === 'generator-receipt' &&
+        receipt.bindingId === '_memory' &&
+        change.type === 'attempt.finished' &&
+        change.patch.status === 'succeeded'
+      )
+        controller.abort(new Error('interrupted at ' + boundary));
+    };
     manager.records('recovery').write = async (kind, id, data) => {
       await write(kind, id, data);
       const phase = boundary;
       if (
         (kind === 'evolution-runs' && data.status === phase) ||
-        (phase === 'generator-receipt' &&
-          kind === 'calls' &&
-          data.bindingId === '_memory' &&
-          data.status === 'succeeded') ||
         (phase === 'activation' &&
           kind === 'activations' &&
           data.memory &&
@@ -444,6 +452,7 @@ for (const boundary of [
       /interrupted/,
     );
     manager.records('recovery').write = write;
+    store.commitAttempt = commit;
     const result = await manager.run(path, { id: 'recovery', resume: true });
     assert.equal(deliveries, 1);
     assert.equal(generations, 1);

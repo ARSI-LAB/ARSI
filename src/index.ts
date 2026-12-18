@@ -1,3 +1,8 @@
+export type {
+  RuntimeFactStore,
+  AttemptWrite,
+  OperationCharge,
+} from './runtime/storage/experiment-records.js';
 export { doctor, type DoctorOptions } from './runtime/doctor/index.js';
 export {
   createRuntime,
@@ -45,6 +50,10 @@ export {
 } from './plugins/shared/agent-editing/index.js';
 
 export type {
+  AttemptSummary,
+  CallDetail,
+  CallTrace,
+  CallInstructions,
   HistoryChange,
   HistoryPage,
   ExperimentUpdates,

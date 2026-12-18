@@ -48,6 +48,8 @@ export interface ExperimentOverview extends ExperimentSummary {
   output: JsonPreview | null;
 }
 export interface CallSummary {
+  /** Full history key for the attempt currently represented by this row. */
+  attemptId?: string;
   revisionRef?: string | null;
   memoryRef?: string | null;
   /** Persisted runtime evolution trigger location, separate from the call execution path. */
@@ -62,6 +64,12 @@ export interface CallSummary {
   startedAt: string | null;
   finishedAt: string | null;
   error: string | null;
+}
+export interface AttemptSummary extends CallSummary {
+  attemptId: string;
+  retryOf: string | null;
+  parentAttemptId: string | null;
+  ownerAttemptId: string;
 }
 export interface CallDetail extends CallSummary {
   input: JsonPreview | null;

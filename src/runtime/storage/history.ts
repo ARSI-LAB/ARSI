@@ -58,6 +58,14 @@ export async function readHead(directory: string): Promise<HistoryHead> {
     committedBytes < 1
   )
     throw new Error('Invalid history commit boundary');
+  try {
+    if ((await stat(join(directory, 'history.jsonl'))).size < committedBytes)
+      throw new Error('Truncated committed history');
+  } catch (error) {
+    if (absent(error))
+      throw new Error('Missing committed history', { cause: error });
+    throw error;
+  }
   return { ...raw, schema, committedSeq, committedBytes };
 }
 
@@ -70,6 +78,7 @@ export class HistoryIndex {
   readonly runs = new Map<string, JsonObject>();
   readonly definitions = new Map<string, JsonObject>();
   readonly attempts = new Map<string, JsonObject>();
+  readonly attemptsByCall = new Map<string, string[]>();
   readonly parents = new Map<string, string>();
   readonly archives = new Map<string, JsonObject>();
   readonly objects = new Map<string, Map<string, JsonObject>>();
@@ -146,6 +155,35 @@ export class HistoryIndex {
       this.events.push(event);
     };
   }
+  private usage(event: JsonObject): () => void {
+    const metric = string(event.metric);
+    const amount = event.amount;
+    if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0)
+      throw new Error('Invalid recorded charge');
+    const budget: JsonObject = this.state.get('budgets') ?? { scopes: {} };
+    const next = (target: JsonObject): number => {
+      const total = target[metric] ?? 0;
+      if (typeof total !== 'number' || !Number.isFinite(total + amount))
+        throw new Error('Invalid budget counter');
+      return total + amount;
+    };
+    const total = next(budget);
+    const id = event.scope;
+    if (typeof id !== 'string')
+      return () => {
+        budget[metric] = total;
+        this.state.set('budgets', budget);
+      };
+    const scopes = object(budget.scopes);
+    const scope = object(scopes[id] ?? {});
+    const scoped = next(scope);
+    return () => {
+      budget[metric] = total;
+      scope[metric] = scoped;
+      scopes[id] = scope;
+      this.state.set('budgets', budget);
+    };
+  }
   private transition(type: string, event: JsonObject): () => void {
     if (type.startsWith('attempt.')) {
       const attempt = string(event.attemptId);
@@ -171,7 +209,22 @@ export class HistoryIndex {
       if ('output' in patch) delete receipt.outputLinks;
       const callId = string(receipt.callId);
       const parent = event.parentAttemptId;
+      const prior = this.calls.get(callId);
+      if (previous && previous.callId !== callId)
+        throw new Error('Attempt ownership mismatch');
+      const debit =
+        type === 'attempt.started' && event.metric !== undefined
+          ? this.usage(event)
+          : undefined;
       return () => {
+        debit?.();
+        if (!previous) {
+          const ids = this.attemptsByCall.get(callId) ?? [];
+          ids.push(attempt);
+          this.attemptsByCall.set(callId, ids);
+          if (prior && typeof receipt.recoveredFrom === 'string')
+            this.archives.set(receipt.recoveredFrom, prior);
+        }
         if (typeof parent === 'string') this.parents.set(attempt, parent);
         if (
           receipt.bindingId === '_application' &&
@@ -234,35 +287,7 @@ export class HistoryIndex {
         }
       };
     }
-    if (type === 'usage.recorded') {
-      const metric = string(event.metric);
-      const amount = event.amount;
-      if (typeof amount !== 'number' || !Number.isFinite(amount) || amount < 0)
-        throw new Error('Invalid recorded charge');
-      const budget: JsonObject = this.state.get('budgets') ?? { scopes: {} };
-      const next = (target: JsonObject): number => {
-        const total = target[metric] ?? 0;
-        if (typeof total !== 'number' || !Number.isFinite(total + amount))
-          throw new Error('Invalid budget counter');
-        return total + amount;
-      };
-      const total = next(budget);
-      const id = event.scope;
-      if (typeof id !== 'string')
-        return () => {
-          budget[metric] = total;
-          this.state.set('budgets', budget);
-        };
-      const scopes = object(budget.scopes);
-      const scope = object(scopes[id] ?? {});
-      const scoped = next(scope);
-      return () => {
-        budget[metric] = total;
-        scope[metric] = scoped;
-        scopes[id] = scope;
-        this.state.set('budgets', budget);
-      };
-    }
+    if (type === 'usage.recorded') return this.usage(event);
     if (event.state !== undefined) {
       const key = string(event.state);
       const current = this.state.get(key);
@@ -345,11 +370,6 @@ export class ExperimentHistory {
     const length = head.committedBytes - from;
     if (length < 0 || head.committedSeq < index.head.committedSeq)
       throw new Error('History commit boundary moved backwards');
-    if (
-      head.committedBytes &&
-      (await stat(this.historyPath)).size < head.committedBytes
-    )
-      throw new Error('Truncated committed history');
     if (!length && head.committedSeq === index.head.committedSeq) return index;
     if (!length || head.committedSeq === index.head.committedSeq)
       throw new Error('Inconsistent history commit boundary');

@@ -1,3 +1,10 @@
+import { FileAgentRecorder } from '../../src/runtime/storage/agent-records.js';
+import {
+  parseAttempts,
+  parseCallDetail,
+  parseCallTrace,
+  parseCallInstructions,
+} from '../../web/api/observation-client.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -162,8 +169,8 @@ test('attempt history owns lineage and payloads while list queries stay local an
     bindingId: '_application',
     path: 'commit',
   });
-  await files.write('candidates', 'c1', candidate, { callId: 'commit' });
-  await files.write('candidates', 'c1', candidate, { callId: 'propose' });
+  await files.publishCandidate(candidate, 'commit');
+  await files.publishCandidate(candidate, 'propose');
   await assert.rejects(
     files.write('candidates', 'c1', { ...candidate, parentRef: 'c2' }),
     /Immutable/,
@@ -207,6 +214,12 @@ test('attempt history owns lineage and payloads while list queries stay local an
   assert.equal(reads.mock.callCount(), 0);
   assert.deepEqual(await cold.read('call-attempts', 'prior'), failed);
   assert.equal(reads.mock.callCount(), 1);
+  assert.equal((await queries.attempts('one', 'propose')).length, 2);
+  assert.equal(reads.mock.callCount(), 1);
+  assert.equal(
+    (await queries.callDetail('one', 'propose', 'propose')).input?.text,
+    JSON.stringify(huge),
+  );
   await assert.rejects(queries.calls('other'), /Truncated committed/);
   await assert.rejects(queries.changes('one', batch.seq! + 1), /cursor/);
 });
@@ -319,9 +332,7 @@ test('metric pagination skips bodies and item artifacts outside the selected row
     description: 'Fixture score',
   });
   for (const ref of ['first', 'second']) {
-    await files.write(
-      'measurements',
-      ref,
+    await files.recordMeasurement(
       {
         ref,
         experimentId: 'one',
@@ -338,7 +349,7 @@ test('metric pagination skips bodies and item artifacts outside the selected row
         },
         itemsRef: 'unavailable',
       },
-      { itemCount: 8 },
+      8,
     );
   }
   const reads = t.mock.method(artifacts, 'readJson');
@@ -544,4 +555,241 @@ test('SDK stores without journals refresh complete snapshots without requesting 
   assert.equal(after.calls.items[0].status, 'succeeded');
   assert.equal(urls.length, 2);
   assert.ok(urls.every((url) => url.includes('/snapshot?')));
+});
+
+test('an interrupted start leaves the last operation available on resume', async (t) => {
+  let executions = 0;
+  const fixture = await managerFixture(
+    async () => {
+      executions++;
+      return {};
+    },
+    { budget: { operations: 2, elapsedWallMs: 60000 } },
+  );
+  t.after(fixture.dispose);
+  const { manager } = fixture;
+  const store = manager.records('test');
+  const commit = store.commitAttempt!.bind(store);
+  store.commitAttempt = async (record, change) => {
+    if (record.bindingId === 'driver' && change.type === 'attempt.started')
+      throw new Error('interrupted before admission');
+    return commit(record, change);
+  };
+  await assert.rejects(fixture.run(), /interrupted before admission/);
+  store.commitAttempt = commit;
+  const cold = new ExperimentStore(
+    manager.directory,
+    manager.artifacts,
+  ).forExperiment('test');
+  assert.equal((await cold.read('budgets', 'test')).operations, 1);
+  assert.equal(executions, 0);
+  await manager.run(join(manager.rootDirectory, 'recipe.yaml'), {
+    id: 'test',
+    resume: true,
+  });
+  assert.equal(executions, 1);
+  assert.equal((await cold.read('budgets', 'test')).operations, 2);
+  const { changes } = await manager.history('test');
+  const starts = changes.filter((e) => e.type === 'attempt.started');
+  assert.equal(starts.length, 2);
+  assert.ok(
+    starts.every(
+      (e) => e.metric === 'operations' && e.amount === 1 && e.attemptId,
+    ),
+  );
+});
+
+test('a truncated sibling is marked unreadable without breaking named evolution queries', async (t) => {
+  const fixture = await managerFixture(async () => ({}));
+  t.after(fixture.dispose);
+  await fixture.run();
+  const { manager } = fixture;
+  await manager.facts.write('experiments', 'sibling', {
+    id: 'sibling',
+    status: 'succeeded',
+  });
+  await truncate(
+    join(manager.directory, 'experiments', 'sibling', 'history.jsonl'),
+    0,
+  );
+  const queries = new ObservationQueries(
+    manager.facts,
+    manager.artifacts,
+    manager.directory,
+  );
+  assert.deepEqual(await manager.memory().list('test'), []);
+  assert.deepEqual(await manager.reflection().list('test'), []);
+  assert.equal(
+    (await queries.experiments()).items.find((item) => item.id === 'sibling')
+      ?.status,
+    'unreadable',
+  );
+  const revision = {
+    experimentId: 'test',
+    ref: 'saved',
+    rootRef: 'saved',
+    binding: 'driver',
+  };
+  await manager.records('test').write('memory-revisions', 'saved', revision);
+  const preview = await manager
+    .memory()
+    .show('saved', { experimentId: 'test' });
+  assert.equal(preview.memoryID, 'saved');
+  assert.equal(preview.applicationAllowed, false);
+  assert.match(JSON.stringify(preview.restrictions), /workspace safety/);
+  await assert.rejects(manager.memory().apply('saved'), /Truncated committed/);
+  await assert.rejects(manager.list(), /Truncated committed/);
+  await assert.rejects(manager.memory().list('sibling'), /Truncated committed/);
+});
+
+test('attempt selection keeps failed inputs, instructions, traces and payloads under their original owner', async (t) => {
+  const { root } = await workspace(t);
+  const runtime = await createRuntime({
+    rootDirectory: root,
+    homeDirectory: false,
+  });
+  const server = await createServer(runtime, { publicReadOnly: true });
+  t.after(async () => {
+    await server.close();
+    await runtime.dispose();
+  });
+  const { manager } = runtime;
+  const store = manager.records('one');
+  await store.write('experiments', 'one', experiment);
+  const agent = {
+    ...call,
+    callId: 'agent',
+    parentCallId: 'propose',
+    contractId: 'contract.agent',
+    pluginId: 'agent.pi',
+    bindingId: 'agent',
+  };
+  const base = join(manager.directory, 'experiments', 'one', 'traces', 'agent');
+  for (const retry of [false, true]) {
+    const key: Record<string, string> = retry ? { attemptId: 'again' } : {};
+    const word = retry ? 'current' : 'first';
+    await store.write('calls', 'propose', { ...call, ...key });
+    await store.write('calls', 'agent', {
+      ...agent,
+      ...key,
+      input: { password: 'private-value', task: word },
+      ...(retry
+        ? { status: 'succeeded', output: 'new result' }
+        : { status: 'failed', error: 'old failure' }),
+    });
+    const writer = new FileAgentRecorder(
+      retry ? join(base, 'attempts', 'again') : base,
+    );
+    writer.record({
+      runId: 'main',
+      event: { type: 'task.submitted', text: word + ' private-value' },
+    });
+    writer.record({
+      runId: 'main',
+      event: {
+        type: 'message.completed',
+        messageId: 'reply',
+        role: 'assistant',
+        text: word.repeat(2000),
+      },
+    });
+    await writer.close();
+  }
+  const url = '/api/observation/experiments/one/calls/agent';
+  const get = async (suffix: string) => {
+    const res = await server.inject(url + suffix);
+    assert.equal(res.statusCode, 200, res.body.slice(0, 80));
+    assert.ok(!res.body.includes('private-value'));
+    return res.json();
+  };
+  const attempts = parseAttempts(await get('/attempts'));
+  assert.deepEqual(
+    attempts.map((a) => [
+      a.attemptId,
+      a.status,
+      a.retryOf,
+      a.parentAttemptId,
+      a.ownerAttemptId,
+    ]),
+    [
+      ['agent', 'failed', null, 'propose', 'propose'],
+      ['agent-again', 'succeeded', 'agent', 'propose-again', 'propose-again'],
+    ],
+  );
+  assert.deepEqual(
+    attempts,
+    await manager.observations.attempts('one', 'agent'),
+  );
+  assert.equal(parseCallDetail(await get('')).attemptId, 'agent-again');
+  const first = parseCallDetail(await get('/attempts/agent'));
+  assert.equal(first.error, 'old failure');
+  assert.match(first.input!.text, /first/);
+  assert.equal(first.output, null);
+  const instructions = parseCallInstructions(
+    await get('/attempts/agent/instructions'),
+  );
+  assert.match(instructions.submittedTask!.text, /first/);
+  const trace = parseCallTrace(await get('/attempts/agent/trace'));
+  const ref = trace.items[1].payloadRef;
+  assert.ok(ref);
+  assert.equal(
+    (await get('/attempts/agent/agent/payloads/' + ref)).text,
+    'first'.repeat(2000),
+  );
+  assert.equal(
+    (await server.inject(url + '/agent/payloads/' + ref)).statusCode,
+    404,
+  );
+  assert.equal(
+    (await server.inject(url + '/attempts/propose/trace')).statusCode,
+    404,
+  );
+  assert.equal(
+    (await server.inject(url.replace('/one/', '/two/') + '/attempts/agent'))
+      .statusCode,
+    404,
+  );
+  assert.deepEqual(
+    await manager.observations.callTrace('one', 'agent', 0, 50, 'agent'),
+    trace,
+  );
+});
+
+test('operation debits share the attempt boundary including scoped retries and free sealed replay', async (t) => {
+  const { files, root, artifacts } = await workspace(t);
+  const records = new ExperimentRecords('one', files);
+  await records.saveExperiment(experiment);
+  const debit = {
+    scope: 'cycle',
+    counters: { operations: 1, scopes: { cycle: { operations: 1 } } },
+  };
+  await records.startCall(call, debit);
+  await assert.rejects(
+    records.startCall(call, debit),
+    /Invalid attempt transition/,
+  );
+  await records.finishCall(call, { status: 'failed', error: 'interruption' });
+  const replay = {
+    ...call,
+    attemptId: 'replay',
+    recoveredFrom: 'propose-replay',
+  };
+  await records.startCall(replay);
+  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  assert.deepEqual(await cold.read('budgets', 'one'), debit.counters);
+  assert.equal(
+    (await cold.read('call-attempts', 'propose-replay')).status,
+    'failed',
+  );
+  await records.startCall(
+    { ...call, attemptId: 'retry', recoveredFrom: 'propose-retry' },
+    {
+      ...debit,
+      counters: { operations: 2, scopes: { cycle: { operations: 2 } } },
+    },
+  );
+  assert.deepEqual(await cold.read('budgets', 'one'), {
+    operations: 2,
+    scopes: { cycle: { operations: 2 } },
+  });
 });

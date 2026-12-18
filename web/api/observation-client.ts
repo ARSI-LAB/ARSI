@@ -29,6 +29,7 @@ import type {
   ArtifactPreview,
   CallDetail,
   CallSummary,
+  AttemptSummary,
   CandidateSummary,
   ExperimentOverview,
   ExperimentSummary,
@@ -46,6 +47,7 @@ export type {
   ResultReference,
   CallDetail,
   CallSummary,
+  AttemptSummary,
   CandidateSummary,
   ExperimentOverview,
   ExperimentSummary,
@@ -167,6 +169,9 @@ function parseCall(raw: unknown): CallSummary {
   const data = record(raw);
   return {
     callId: text(data.callId),
+    ...(data.attemptId === undefined
+      ? {}
+      : { attemptId: text(data.attemptId) }),
     parentCallId: nullable(data.parentCallId),
     bindingId: text(data.bindingId),
     memoryRef: data.memoryRef == null ? null : text(data.memoryRef),
@@ -180,6 +185,18 @@ function parseCall(raw: unknown): CallSummary {
     finishedAt: nullable(data.finishedAt),
     error: nullable(data.error),
   };
+}
+export function parseAttempts(raw: unknown): AttemptSummary[] {
+  return array(raw, (item) => {
+    const data = record(item);
+    return {
+      ...parseCall(data),
+      attemptId: text(data.attemptId),
+      ownerAttemptId: text(data.ownerAttemptId),
+      retryOf: nullable(data.retryOf),
+      parentAttemptId: nullable(data.parentAttemptId),
+    };
+  });
 }
 export function parseCallDetail(raw: unknown): CallDetail {
   const data = record(raw);

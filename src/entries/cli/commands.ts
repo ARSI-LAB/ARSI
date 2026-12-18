@@ -137,6 +137,26 @@ export async function runCommand(
         ),
     );
   program
+    .command('attempts <experiment-id> <call-id>')
+    .description('List call attempts in order or inspect one attempt')
+    .option(
+      '--attempt <attempt-id>',
+      'Show the selected attempt with input and output previews',
+    )
+    .action(
+      (
+        id: string,
+        callId: string,
+        options: { attempt?: string },
+        command: Command,
+      ) =>
+        runJson(command, async ({ manager }) =>
+          options.attempt
+            ? manager.observations.callDetail(id, callId, options.attempt)
+            : manager.observations.attempts(id, callId),
+        ),
+    );
+  program
     .command('cancel <experiment-id>')
     .description('Cancel an experiment')
     .action(cancelExperiment);

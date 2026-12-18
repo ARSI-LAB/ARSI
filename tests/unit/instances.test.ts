@@ -78,7 +78,7 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
       context: f.context,
       binding: () => ({ plugin: definition.id, config: {} }),
       operation: (id, binding) => f.instances.acquire(id, binding),
-      charge: async () => {},
+      admit: (_ctx, publish) => publish(),
       diagnose: () => {},
       onFailure: () => {},
     });
@@ -151,7 +151,7 @@ test('prepared Agent active deduplication validates project ownership', async (t
     context: f.context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (id, binding) => f.instances.acquire(id, binding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -273,7 +273,8 @@ test('a new resume attempt retries incomplete calls and preserves receipts and c
           context,
           binding: () => binding,
           operation: (id, active) => instances.acquire(id, active),
-          charge: async () => {
+          admit: async (_ctx, publish) => {
+            await publish();
             charges++;
           },
           diagnose: () => {},
@@ -551,7 +552,7 @@ test('a call uses the revision and instance pinned before admission even if the 
     binding: () => binding,
     operation: (bindingId, activeBinding) =>
       instances.acquire(bindingId, activeBinding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -626,7 +627,7 @@ test('a call selects its binding and revision after receipt recovery and before 
       leasedVersion = selected.config.version;
       return instances.acquire(bindingId, selected);
     },
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -714,7 +715,7 @@ test('CallExecutor normalizes defaults on a clone before identity and reuses the
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -768,7 +769,7 @@ test('CallExecutor validates cached outputs on an owned copy without repeating p
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -843,7 +844,7 @@ test('CallExecutor deduplicates active calls, drains their settlement and closes
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });

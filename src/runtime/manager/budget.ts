@@ -1,4 +1,7 @@
-import type { ExperimentRecords } from '../storage/experiment-records.js';
+import type {
+  ExperimentRecords,
+  OperationCharge,
+} from '../storage/experiment-records.js';
 import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
 
@@ -52,10 +55,35 @@ export class BudgetLedger {
       this.snapshot.scopes[id] = counts(object(value), `Budget.scopes.${id}`);
   }
 
-  async charge(
+  admit(
+    context: RuntimeContext,
+    publish: (operation: OperationCharge) => Promise<void>,
+  ): Promise<void> {
+    return this.debit('operations', 1, context, publish);
+  }
+
+  charge(
     metric: string,
     amount: number,
     context: RuntimeContext,
+  ): Promise<void> {
+    return this.debit(metric, amount, context, ({ scope, counters }) =>
+      this.records.recordUsage(
+        metric,
+        amount,
+        context.callId,
+        scope,
+        context.idempotencyKey,
+        counters,
+      ),
+    );
+  }
+
+  private async debit(
+    metric: string,
+    amount: number,
+    context: RuntimeContext,
+    publish: (operation: OperationCharge) => Promise<void>,
   ): Promise<void> {
     if (metric === 'scopes')
       throw new Error('Budget metric "scopes" is reserved for scoped counters');
@@ -80,17 +108,10 @@ export class BudgetLedger {
         staged.scopes[scope.id] = { ...state, [metric]: count };
       }
       try {
-        await this.records.recordUsage(
-          metric,
-          amount,
-          context.callId,
-          scope?.id,
-          context.idempotencyKey,
-          {
-            ...staged.usage,
-            scopes: staged.scopes,
-          },
-        );
+        await publish({
+          scope: scope?.id,
+          counters: { ...staged.usage, scopes: staged.scopes },
+        });
       } catch (error) {
         this.fail(error);
         throw error;

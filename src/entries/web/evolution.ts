@@ -66,7 +66,10 @@ export function registerEvolutionRoutes(
           };
         return queries.applicationPreview(
           params.id,
-          await manager[service]().show(params.ref, { to: query.targetDir }),
+          await manager[service]().show(params.ref, {
+            to: query.targetDir,
+            experimentId: params.id,
+          }),
         );
       },
     );

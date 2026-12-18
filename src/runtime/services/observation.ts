@@ -1,8 +1,15 @@
+import {
+  ExperimentReader,
+  compareCalls,
+  recordedLineage,
+  snapshotLineage,
+  type Lineage,
+} from '../storage/experiment-reader.js';
 import type {
   ObservationStore,
-  ExperimentReader,
+  JournalReader,
 } from '../storage/experiments.js';
-import { candidateLinks, type HistoryIndex } from '../storage/history.js';
+import { candidateLinks, attemptKey } from '../storage/history.js';
 import {
   readAisbenchReports,
   type ReportArtifacts,
@@ -36,6 +43,7 @@ import type {
   ExperimentUpdates,
   ExperimentPage,
   ExperimentOverview,
+  AttemptSummary,
   CallSummary,
   CallDetail,
   CandidateSummary,
@@ -154,7 +162,7 @@ export class ObservationQueries {
   ) {}
 
   private records(id: string) {
-    return this.facts.forExperiment?.(id) ?? this.facts;
+    return new ExperimentReader(this.facts, id);
   }
   source(): ObservationSource {
     return { directory: this.directory ? resolve(this.directory) : null };
@@ -176,9 +184,7 @@ export class ObservationQueries {
 
   private async experiment(id: string, full = false): Promise<JsonObject> {
     try {
-      const store = this.facts.forExperiment?.(id);
-      if (!full && store) return await store.overview();
-      return await (store ?? this.facts).read('experiments', safeId(id));
+      return await this.records(id).overview(full);
     } catch (error) {
       if (!missing(error)) throw error;
       return this.records(id).read('watchdog-startups', safeId(id));
@@ -211,6 +217,7 @@ export class ObservationQueries {
       if (missing(error)) return values;
       throw error;
     }
+    visit(definition);
     const visited = new Set<string>();
     for (;;) {
       const retry = object(definition.retry ?? {});
@@ -322,10 +329,7 @@ export class ObservationQueries {
   /** Compact runtime evolution records; file contents use the existing bounded artifact projection. */
   private async evolutionPaths(id: string): Promise<Map<string, string>> {
     const paths = new Map<string, string>();
-    const store = this.facts.forExperiment?.(id);
-    const runs = store
-      ? (await store.index()).runs.values()
-      : this.scanOwned('evolution-runs', id);
+    const runs = this.records(id).compact('evolution-runs');
     for await (const run of runs) {
       if (typeof run.triggerPath !== 'string') continue;
       if (typeof run.callId === 'string')
@@ -450,25 +454,19 @@ export class ObservationQueries {
     );
   }
 
-  private async refs(id: string, kind: string): Promise<JsonObject[]> {
-    const store = this.facts.forExperiment?.(id);
-    if (store)
-      return [...((await store.index()).objects.get(kind)?.keys() ?? [])].map(
-        (ref) => ({ ref }),
-      );
-    return this.owned(kind, id);
-  }
   async details(id: string): Promise<ExperimentDetails> {
     const [record, secrets, candidates, measurements] = await Promise.all([
       this.experiment(id, true),
       this.secrets(id),
-      this.refs(id, 'candidates'),
-      this.refs(id, 'measurements'),
+      this.records(id).objects('candidates'),
+      this.records(id).objects('measurements'),
     ]);
     const result = this.preview(record.output, secrets);
-    const candidateRefs = new Set(candidates.map((entry) => string(entry.ref)));
+    const candidateRefs = new Set(
+      candidates.headers.map((entry) => string(entry.ref)),
+    );
     const measurementRefs = new Set(
-      measurements.map((entry) => string(entry.ref)),
+      measurements.headers.map((entry) => string(entry.ref)),
     );
 
     const resultReferences: ResultReference[] = [];
@@ -762,10 +760,7 @@ export class ObservationQueries {
     id: string,
   ): AsyncGenerator<JsonObject> {
     await this.experiment(id);
-    const facts = this.records(id);
-    const entries = facts.scan ? facts.scan(kind) : await facts.list(kind);
-    for await (const entry of entries)
-      if (entry.experimentId === id) yield entry;
+    yield* this.records(id).scan(kind);
   }
 
   /** Share concurrent scans; retain only list/provenance fields, never call payloads. */
@@ -774,15 +769,14 @@ export class ObservationQueries {
     if (pending) return pending;
     const scan = async (): Promise<JsonObject[]> => {
       const records: JsonObject[] = [];
-      const store = this.facts.forExperiment?.(id);
-      const source = store
-        ? (await store.index()).calls.values()
-        : this.scanOwned('calls', id);
+      await this.experiment(id);
+      const source = this.records(id).compact('calls');
       for await (const entry of source) {
         const compact: JsonObject = {};
         for (const key of [
           'experimentId',
           'callId',
+          'attemptId',
           'parentCallId',
           'bindingId',
           'memoryRef',
@@ -831,6 +825,7 @@ export class ObservationQueries {
   ): CallSummary {
     return {
       callId: string(record.callId),
+      ...(this.facts.forExperiment ? { attemptId: attemptKey(record) } : {}),
       parentCallId: optionalText(record.parentCallId),
       bindingId: string(record.bindingId),
       pluginId: string(record.pluginId),
@@ -868,7 +863,7 @@ export class ObservationQueries {
     limit = 500,
     seq?: number,
   ): Promise<ExperimentUpdates> {
-    const store = this.facts.forExperiment?.(id);
+    const store = this.records(id).journal;
     if (store) return this.recordPage(id, store, 0, offset, limit, seq);
     // SDK hosts may supply a FactStore without a journal. Refresh those pages in full.
     const size = Math.min(100, limit);
@@ -894,14 +889,14 @@ export class ObservationQueries {
     limit = 500,
     seq?: number,
   ): Promise<ExperimentUpdates> {
-    const store = this.facts.forExperiment?.(id);
+    const store = this.records(id).journal;
     if (!store) throw new Error('This store supports snapshot queries only');
     return this.recordPage(id, store, after, offset, limit, seq);
   }
 
   private async recordPage(
     id: string,
-    store: ExperimentReader,
+    store: JournalReader,
     after: number,
     offset: number,
     limit: number,
@@ -939,7 +934,12 @@ export class ObservationQueries {
         this.call(index.calls.get(key)!, secrets, paths),
       ),
       candidates: await Promise.all(
-        batch.candidates.map((ref) => this.candidate(index, store, ref)),
+        batch.candidates.map(async (ref) =>
+          this.candidate(
+            await store.published(index, 'candidates', ref),
+            recordedLineage(index),
+          ),
+        ),
       ),
       measurements: await Promise.all(
         batch.measurements.map(async (ref) =>
@@ -951,40 +951,48 @@ export class ObservationQueries {
       ),
     };
   }
-  private async candidate(
-    index: HistoryIndex,
-    store: ExperimentReader,
-    ref: string,
-  ): Promise<CandidateSummary> {
-    const value = await store.published(index, 'candidates', ref);
+  private candidate(value: JsonObject, lineage: Lineage): CandidateSummary {
+    const ref = string(value.ref);
     return {
       ref,
       parentRef: optionalText(value.parentRef),
       artifactRef: string(value.artifactRef),
-      ...this.provenance(index, ref),
+      ...this.provenance(lineage, ref),
     };
   }
   async calls(id: string, offset = 0, limit = 50): Promise<Page<CallSummary>> {
     const paths = await this.evolutionPaths(id);
     const entries = await this.owned('calls', id),
       secrets = await this.secrets(id);
-    entries.sort(
-      (a, b) =>
-        String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
-        string(a.callId).localeCompare(string(b.callId)),
-    );
+    entries.sort(compareCalls);
     const selected = page(entries, offset, limit, callSummaryPageLimit);
     return {
       ...selected,
       items: selected.items.map((entry) => this.call(entry, secrets, paths)),
     };
   }
+  async attempts(id: string, callId: string): Promise<AttemptSummary[]> {
+    const [rows, secrets, paths] = await Promise.all([
+      this.records(id).attempts(callId),
+      this.secrets(id),
+      this.evolutionPaths(id),
+    ]);
+    return rows.map(({ receipt, ...links }) => ({
+      ...this.call(
+        receipt,
+        this.payloadSecrets(receipt.input ?? null, secrets),
+        paths,
+      ),
+      ...links,
+    }));
+  }
   async agentPayload(
     id: string,
     callId: string,
     ref: string,
+    attemptId?: string,
   ): Promise<import('node:fs').ReadStream> {
-    const call = await this.ownedCall(id, callId);
+    const call = await this.records(id).call(callId, attemptId);
     const directory = this.agentCallDirectory(id, callId, call);
     if (!directory) throw new Error('Agent record storage is unavailable');
     return streamAgentPayload(directory, ref);
@@ -1012,8 +1020,9 @@ export class ObservationQueries {
     callId: string,
     offset = 0,
     limit = 50,
+    attemptId?: string,
   ): Promise<CallTrace> {
-    const call = await this.ownedCall(id, callId);
+    const call = await this.records(id).call(callId, attemptId);
     const directory = this.agentCallDirectory(id, callId, call);
     if (!directory)
       return {
@@ -1063,20 +1072,13 @@ export class ObservationQueries {
       throw error;
     }
   }
-  private async ownedCall(id: string, callId: string): Promise<JsonObject> {
-    const record = await this.records(id).read('calls', safeId(callId));
-    if (record.experimentId !== id)
-      throw Object.assign(new Error('Call not found in experiment'), {
-        statusCode: 404,
-      });
-    return record;
-  }
   async callInstructions(
     id: string,
     callId: string,
     runId = 'main',
+    attemptId?: string,
   ): Promise<CallInstructions> {
-    const call = await this.ownedCall(id, callId);
+    const call = await this.records(id).call(callId, attemptId);
     const directory = this.agentCallDirectory(id, callId, call);
     const [records, snapshot, knownSecrets] = await Promise.all([
       directory
@@ -1151,142 +1153,88 @@ export class ObservationQueries {
       }),
     };
   }
-  async callDetail(id: string, callId: string): Promise<CallDetail> {
-    const secrets = await this.secrets(id),
-      record = await this.ownedCall(id, callId);
+  async callDetail(
+    id: string,
+    callId: string,
+    attemptId?: string,
+  ): Promise<CallDetail> {
+    const record = await this.records(id).call(callId, attemptId);
+    const secrets = this.payloadSecrets(
+      record.input ?? null,
+      await this.secrets(id),
+    );
     return {
       ...this.call(record, secrets, await this.evolutionPaths(id)),
       input: this.preview(record.input, secrets),
       output: this.preview(record.output, secrets),
     };
   }
-  private provenance(index: HistoryIndex, ref: string) {
-    const created = index.objects.get('candidates')?.get(ref);
-    const creator = optionalText(created?.attemptId);
-    let key = creator;
-    const seen = new Set<string>();
-    let originPath: string | null = null;
-    let batchPosition: number | undefined;
-    while (key && !seen.has(key)) {
-      seen.add(key);
-      const receipt = index.attempts.get(key);
-      if (!receipt) break;
-      const path = optionalText(receipt.path);
-      if (path && readIterationScopes(path).length) originPath ??= path;
-      const batch = object(
-        receipt.outputLinks ?? candidateLinks(receipt.output),
-      ).candidateRefs;
-      if (Array.isArray(batch) && batch.length > 1 && batch.includes(ref))
-        batchPosition = batch.indexOf(ref) + 1;
-      key = index.parents.get(key) ?? null;
+  private provenance(lineage: Lineage, ref: string) {
+    for (const creator of lineage.creators(ref)) {
+      let key: string | undefined = creator;
+      const seen = new Set<string>();
+      let originPath: string | null = null;
+      let batchPosition: number | undefined;
+      while (key && !seen.has(key)) {
+        seen.add(key);
+        const receipt = lineage.attempts.get(key);
+        if (!receipt) break;
+        const path = optionalText(receipt.path);
+        if (path && readIterationScopes(path).length) originPath ??= path;
+        const batch = object(
+          receipt.outputLinks ?? candidateLinks(receipt.output),
+        ).candidateRefs;
+        if (Array.isArray(batch) && batch.length > 1 && batch.includes(ref))
+          batchPosition = batch.indexOf(ref) + 1;
+        key = lineage.parents.get(key);
+      }
+      if (lineage.recorded || originPath)
+        return {
+          originPath,
+          batchPosition,
+          ...(lineage.recorded ? { createdByAttemptId: creator } : {}),
+        };
     }
-    return { originPath, batchPosition, createdByAttemptId: creator };
+    return { originPath: null };
   }
+
   async candidates(
     id: string,
     offset = 0,
     limit = 50,
   ): Promise<Page<CandidateSummary>> {
-    const store = this.facts.forExperiment?.(id);
-    if (store) {
-      await this.experiment(id);
-      const index = await store.index();
-      const refs = page(
-        [...(index.objects.get('candidates')?.keys() ?? [])].sort(),
-        offset,
-        limit,
-      );
-      return {
-        ...refs,
-        items: await Promise.all(
-          refs.items.map((ref) => this.candidate(index, store, ref)),
-        ),
-      };
-    }
-    const [entries, calls] = await Promise.all([
-      this.owned('candidates', id),
-      this.owned('calls', id),
+    const reader = this.records(id);
+    const [rows, lineage] = await Promise.all([
+      reader.objects('candidates'),
+      reader.journal
+        ? reader.journal.index().then(recordedLineage)
+        : this.compactCalls(id).then(snapshotLineage),
+      this.experiment(id),
     ]);
-    const byId = new Map(calls.map((call) => [string(call.callId), call]));
-    const originsByRef = new Map<
-      string,
-      { call: JsonObject; batchPosition?: number }[]
-    >();
-    calls.sort(
-      (a, b) =>
-        String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
-        string(a.callId).localeCompare(string(b.callId)),
+    const selected = page(
+      rows.headers.sort((a, b) => string(a.ref).localeCompare(string(b.ref))),
+      offset,
+      limit,
     );
-    for (const call of calls) {
-      const output = call.output;
-      if (!output || typeof output !== 'object' || Array.isArray(output))
-        continue;
-      const batch = Array.isArray(output.candidateRefs)
-        ? output.candidateRefs
-        : [];
-      const addOrigin = (
-        ref: JsonValue | undefined,
-        batchPosition?: number,
-      ) => {
-        if (typeof ref !== 'string') return;
-        const origins = originsByRef.get(ref) ?? [];
-        origins.push({ call, batchPosition });
-        originsByRef.set(ref, origins);
-      };
-      batch.forEach((ref, index) =>
-        addOrigin(ref, batch.length > 1 ? index + 1 : undefined),
-      );
-      addOrigin(output.candidateRef);
-      addOrigin(output.initialCandidateRef);
-    }
-    const paths = new Map<string, string | null>();
-    const callPath = (origin: JsonObject): string | null => {
-      let call: JsonObject | undefined = origin;
-      const seen = new Set<string>();
-      let path: string | null = null;
-      while (call && !seen.has(string(call.callId))) {
-        const callId = string(call.callId);
-        if (paths.has(callId)) {
-          path = paths.get(callId)!;
-          break;
-        }
-        seen.add(callId);
-        const recordedPath = optionalText(call.path);
-        if (recordedPath && readIterationScopes(recordedPath).length) {
-          path = recordedPath;
-          break;
-        }
-        call =
-          typeof call.parentCallId === 'string'
-            ? byId.get(call.parentCallId)
-            : undefined;
-      }
-      for (const callId of seen) paths.set(callId, path);
-      return path;
-    };
-    const provenance = (ref: string) => {
-      for (const origin of originsByRef.get(ref) ?? []) {
-        const path = callPath(origin.call);
-        if (path)
-          return {
-            originPath: path,
-            batchPosition: origin.batchPosition,
-          };
-      }
-      return { originPath: null };
-    };
-
-    entries.sort((a, b) => string(a.ref).localeCompare(string(b.ref)));
-    const selected = page(entries, offset, limit);
     return {
       ...selected,
-      items: selected.items.map((entry) => ({
-        ref: string(entry.ref),
-        parentRef: optionalText(entry.parentRef),
-        artifactRef: string(entry.artifactRef),
-        ...provenance(string(entry.ref)),
-      })),
+      items: await Promise.all(
+        selected.items.map(async (row) =>
+          this.candidate(await rows.load(row), lineage),
+        ),
+      ),
     };
+  }
+
+  private async measurementRows(id: string, candidate?: string) {
+    await this.experiment(id);
+    const rows = await this.records(id).objects('measurements', candidate);
+    rows.headers.sort(
+      (a, b) =>
+        String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
+        string(a.ref).localeCompare(string(b.ref)),
+    );
+    return rows;
   }
 
   private async metrics(
@@ -1337,20 +1285,13 @@ export class ObservationQueries {
     limit = 50,
     itemMeasurement?: string,
   ): Promise<Page<MetricRecord>> {
-    const store = this.facts.forExperiment?.(id);
-    const index =
-      store && itemMeasurement === undefined ? await store.index() : undefined;
-    const entries =
-      itemMeasurement !== undefined
-        ? [await this.ownedMeasurement(id, itemMeasurement)]
-        : index
-          ? [...(index.objects.get('measurements')?.values() ?? [])]
-          : await this.owned('measurements', id);
-    entries.sort(
-      (a, b) =>
-        String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
-        string(a.ref).localeCompare(string(b.ref)),
-    );
+    const rows =
+      itemMeasurement === undefined
+        ? await this.measurementRows(id)
+        : undefined;
+    const entries = rows?.headers ?? [
+      await this.ownedMeasurement(id, itemMeasurement!),
+    ];
     const selected = page<{ measurement: JsonObject; item: JsonObject | null }>(
       [],
       offset,
@@ -1359,17 +1300,14 @@ export class ObservationQueries {
     const end = offset + limit;
     for (const entry of entries) {
       // The writer already validated item counts. Skip whole measurements outside the requested range.
-      if (index && typeof entry.itemCount === 'number') {
+      if (rows && typeof entry.itemCount === 'number') {
         const count = entry.itemCount + (entry.hasMetrics ? 1 : 0);
         if (selected.total >= end || selected.total + count <= offset) {
           selected.total += count;
           continue;
         }
       }
-      const measurement =
-        index && store
-          ? await store.published(index, 'measurements', string(entry.ref))
-          : entry;
+      const measurement = rows ? await rows.load(entry) : entry;
       if (
         itemMeasurement === undefined &&
         Object.keys(object(measurement.metrics)).length
@@ -1560,47 +1498,16 @@ export class ObservationQueries {
     limit = 50,
     candidate?: string,
   ): Promise<Page<MeasurementSummary>> {
-    const store = this.facts.forExperiment?.(id);
-    if (store) {
-      await this.experiment(id);
-      const index = await store.index();
-      const refs = candidate
-        ? [...(index.measurements.get(candidate) ?? [])]
-        : [...(index.objects.get('measurements')?.keys() ?? [])];
-      const events = index.objects.get('measurements');
-      refs.sort(
-        (a, b) =>
-          String(events?.get(a)?.startedAt ?? '').localeCompare(
-            String(events?.get(b)?.startedAt ?? ''),
-          ) || a.localeCompare(b),
-      );
-      const selected = page(refs, offset, limit);
-      const secrets = await this.secrets(id);
-      return {
-        ...selected,
-        items: await Promise.all(
-          selected.items.map(async (ref) =>
-            this.measurementSummary(
-              await store.published(index, 'measurements', ref),
-              secrets,
-            ),
-          ),
+    const rows = await this.measurementRows(id, candidate);
+    const selected = page(rows.headers, offset, limit);
+    const secrets = await this.secrets(id);
+    return {
+      ...selected,
+      items: await Promise.all(
+        selected.items.map(async (row) =>
+          this.measurementSummary(await rows.load(row), secrets),
         ),
-      };
-    }
-    let entries = await this.owned('measurements', id);
-    if (candidate)
-      entries = entries.filter((entry) => entry.candidateRef === candidate);
-    entries.sort(
-      (a, b) =>
-        String(a.startedAt ?? '').localeCompare(String(b.startedAt ?? '')) ||
-        string(a.ref).localeCompare(string(b.ref)),
-    );
-    const selected = page(entries, offset, limit),
-      secrets = await this.secrets(id);
-    const items = await Promise.all(
-      selected.items.map((entry) => this.measurementSummary(entry, secrets)),
-    );
-    return { ...selected, items };
+      ),
+    };
   }
 }

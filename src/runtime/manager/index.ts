@@ -1,4 +1,8 @@
-import { ExperimentRecords } from '../storage/experiment-records.js';
+import { ObservationQueries } from '../services/observation.js';
+import {
+  ExperimentRecords,
+  type ScopedStore,
+} from '../storage/experiment-records.js';
 import type { HistoryPage } from '../../contracts/observation.js';
 import { ExperimentStore, scopeFacts } from '../storage/experiments.js';
 import { runWithWatchdog } from '../watchdog/supervisor.js';
@@ -156,6 +160,7 @@ export class Manager {
   readonly directory: string;
   readonly artifacts: ArtifactStore;
   readonly facts: FactStore;
+  readonly observations: ObservationQueries;
   readonly workspaces: WorkspaceService;
   private readonly sessions = new Map<Promise<JsonObject>, RunSession>();
   private readonly cleanups = new Map<string, CleanupLifecycle>();
@@ -216,6 +221,11 @@ export class Manager {
       options.artifacts ?? new FileArtifacts(join(this.directory, 'artifacts'));
     this.facts =
       options.facts ?? new ExperimentStore(this.directory, this.artifacts);
+    this.observations = new ObservationQueries(
+      this.facts,
+      this.artifacts,
+      this.directory,
+    );
     this.workspaces =
       options.workspaces ??
       new FileWorkspaces(join(this.directory, 'workspaces'), this.artifacts);
@@ -228,7 +238,12 @@ export class Manager {
     });
   }
   /** Experiment-local storage, also used by SDK extensions and inspection tools. */
-  records(id: string): FactStore {
+  async experimentIds(): Promise<string[]> {
+    return this.facts.experimentIds
+      ? this.facts.experimentIds()
+      : (await this.list()).map((record) => string(record.id, 'experiment ID'));
+  }
+  records(id: string): ScopedStore {
     return scopeFacts(this.facts, safeId(id));
   }
   async history(id: string, after = 0, limit = 250): Promise<HistoryPage> {
@@ -356,6 +371,10 @@ export class Manager {
         publishLogRedactor(options, recipe);
         id = safeId(options.id ?? `${recipe.id}-${randomUUID().slice(0, 8)}`);
       }
+      if (!this.records(id).commitAttempt)
+        throw new Error(
+          'Executing calls requires an atomic commitAttempt store',
+        );
       logger.debug('Resolved experiment {experimentId}', { experimentId: id });
       if (!attempt && (await isWatchdogActive(this.directory, id)))
         throw new Error('Experiment execution is active');
@@ -872,7 +891,10 @@ export class Manager {
             : activation.bindings[name],
         operation: (bindingId, binding) =>
           instances.acquire(bindingId, binding),
-        charge,
+        admit(ctx, publish) {
+          assertBusiness();
+          return budget.admit(ctx, publish);
+        },
         diagnose,
         onFailure: (error, caller) => {
           if (!caller.scope && !signal.aborted) {

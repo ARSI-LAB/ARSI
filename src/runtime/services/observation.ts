@@ -1,4 +1,7 @@
-import { ExperimentStore, ExperimentFiles } from '../storage/experiments.js';
+import type {
+  ObservationStore,
+  ExperimentReader,
+} from '../storage/experiments.js';
 import { candidateLinks, type HistoryIndex } from '../storage/history.js';
 import {
   readAisbenchReports,
@@ -142,7 +145,7 @@ export async function includeWatchdogStartups(
 /** Reads recorded facts without interpreting Policy outputs. */
 export class ObservationQueries {
   constructor(
-    private readonly facts: Pick<FactStore, 'read' | 'list' | 'scan'>,
+    private readonly facts: ObservationStore,
     private readonly artifacts: ReportArtifacts,
     private readonly directory?: string,
     private readonly pluginDescriptions?: () => (
@@ -151,9 +154,7 @@ export class ObservationQueries {
   ) {}
 
   private records(id: string) {
-    return this.facts instanceof ExperimentStore
-      ? this.facts.forExperiment(id)
-      : this.facts;
+    return this.facts.forExperiment?.(id) ?? this.facts;
   }
   source(): ObservationSource {
     return { directory: this.directory ? resolve(this.directory) : null };
@@ -175,10 +176,9 @@ export class ObservationQueries {
 
   private async experiment(id: string, full = false): Promise<JsonObject> {
     try {
-      const store = this.records(id);
-      if (!full && store instanceof ExperimentFiles)
-        return await store.overview();
-      return await this.records(id).read('experiments', safeId(id));
+      const store = this.facts.forExperiment?.(id);
+      if (!full && store) return await store.overview();
+      return await (store ?? this.facts).read('experiments', safeId(id));
     } catch (error) {
       if (!missing(error)) throw error;
       return this.records(id).read('watchdog-startups', safeId(id));
@@ -322,11 +322,10 @@ export class ObservationQueries {
   /** Compact runtime evolution records; file contents use the existing bounded artifact projection. */
   private async evolutionPaths(id: string): Promise<Map<string, string>> {
     const paths = new Map<string, string>();
-    const store = this.records(id);
-    const runs =
-      store instanceof ExperimentFiles
-        ? (await store.history.snapshot()).runs.values()
-        : this.scanOwned('evolution-runs', id);
+    const store = this.facts.forExperiment?.(id);
+    const runs = store
+      ? (await store.index()).runs.values()
+      : this.scanOwned('evolution-runs', id);
     for await (const run of runs) {
       if (typeof run.triggerPath !== 'string') continue;
       if (typeof run.callId === 'string')
@@ -452,11 +451,11 @@ export class ObservationQueries {
   }
 
   private async refs(id: string, kind: string): Promise<JsonObject[]> {
-    const store = this.records(id);
-    if (store instanceof ExperimentFiles)
-      return [
-        ...((await store.history.snapshot()).objects.get(kind)?.keys() ?? []),
-      ].map((ref) => ({ ref }));
+    const store = this.facts.forExperiment?.(id);
+    if (store)
+      return [...((await store.index()).objects.get(kind)?.keys() ?? [])].map(
+        (ref) => ({ ref }),
+      );
     return this.owned(kind, id);
   }
   async details(id: string): Promise<ExperimentDetails> {
@@ -646,10 +645,12 @@ export class ObservationQueries {
     limit = 50,
     policy?: string,
   ): Promise<ExperimentPage> {
-    const entries = await includeWatchdogStartups(
-      this.facts,
-      await this.facts.list('experiments'),
-    );
+    const entries = this.facts.catalog
+      ? await this.facts.catalog()
+      : await includeWatchdogStartups(
+          this.facts,
+          await this.facts.list('experiments'),
+        );
     const policies = [
       ...new Set(
         entries.flatMap((entry) => {
@@ -674,14 +675,28 @@ export class ObservationQueries {
       ...selected,
       policies,
       items: await Promise.all(
-        selected.items.map(async (entry) =>
-          this.summary(
-            entry,
-            typeof entry.error === 'string'
-              ? await this.secrets(string(entry.id))
-              : [],
-          ),
-        ),
+        selected.items.map(async (entry) => {
+          const id = string(entry.id);
+          try {
+            if (entry.status !== 'unreadable')
+              return await this.summary(
+                entry,
+                typeof entry.error === 'string' ? await this.secrets(id) : [],
+              );
+          } catch {
+            // A corrupt definition may prevent redaction. Never expose the original error.
+          }
+          return {
+            id,
+            status: 'unreadable',
+            recipeId: null,
+            policyRef: null,
+            startedAt: null,
+            finishedAt: null,
+            error:
+              'Cannot read this experiment. Check its records and file permissions.',
+          };
+        }),
       ),
     };
   }
@@ -759,11 +774,10 @@ export class ObservationQueries {
     if (pending) return pending;
     const scan = async (): Promise<JsonObject[]> => {
       const records: JsonObject[] = [];
-      const store = this.records(id);
-      const source =
-        store instanceof ExperimentFiles
-          ? (await store.history.snapshot()).calls.values()
-          : this.scanOwned('calls', id);
+      const store = this.facts.forExperiment?.(id);
+      const source = store
+        ? (await store.index()).calls.values()
+        : this.scanOwned('calls', id);
       for await (const entry of source) {
         const compact: JsonObject = {};
         for (const key of [
@@ -847,63 +861,88 @@ export class ObservationQueries {
           : null,
     };
   }
-  /** Events are ordered. Rows are upserts of the latest state for touched identities. */
+  /** Return latest summaries. The cursor covers the first page's committed prefix. */
+  async snapshot(
+    id: string,
+    offset = 0,
+    limit = 500,
+    seq?: number,
+  ): Promise<ExperimentUpdates> {
+    const store = this.facts.forExperiment?.(id);
+    if (store) return this.recordPage(id, store, 0, offset, limit, seq);
+    // SDK hosts may supply a FactStore without a journal. Refresh those pages in full.
+    const size = Math.min(100, limit);
+    const [calls, candidates, measurements] = await Promise.all([
+      this.calls(id, offset, size),
+      this.candidates(id, offset, size),
+      this.measurements(id, offset, size),
+    ]);
+    return {
+      seq: null,
+      nextOffset:
+        calls.nextOffset ?? candidates.nextOffset ?? measurements.nextOffset,
+      calls: calls.items,
+      candidates: candidates.items,
+      measurements: measurements.items,
+    };
+  }
+
   async changes(
     id: string,
-    after = 0,
-    limit = 250,
+    after: number,
+    offset = 0,
+    limit = 500,
+    seq?: number,
   ): Promise<ExperimentUpdates> {
-    const store = this.records(id);
-    if (!(store instanceof ExperimentFiles))
-      throw new Error('History requires experiment file storage');
-    const index = await store.history.snapshot();
-    if (!index.head.committedSeq) {
-      await this.experiment(id);
-    }
-    const batch = index.changes(after, limit);
-    if (!batch.changes.length)
-      return { ...batch, calls: [], measurements: [], candidates: [] };
-    const calls = new Set<string>(),
-      candidates = new Set<string>(),
-      measurements = new Set<string>();
-    for (const change of batch.changes) {
-      if (change.type === 'candidate.created' && change.ref)
-        candidates.add(change.ref);
-      if (change.type === 'measurement.recorded' && change.ref)
-        measurements.add(change.ref);
-      if (change.type === 'evolution.updated' && change.ref) {
-        const call = index.runs.get(change.ref)?.callId;
-        if (typeof call === 'string' && index.calls.has(call)) calls.add(call);
-      }
-      if (change.type.startsWith('attempt.') && change.callId) {
-        calls.add(change.callId);
-        const output = index.calls.get(change.callId);
-        const refs = object(
-          output?.outputLinks ?? candidateLinks(output?.output),
-        ).candidateRefs;
-        if (Array.isArray(refs))
-          for (const ref of refs)
-            if (
-              typeof ref === 'string' &&
-              index.objects.get('candidates')?.has(ref)
-            )
-              candidates.add(ref);
-      }
-    }
+    const store = this.facts.forExperiment?.(id);
+    if (!store) throw new Error('This store supports snapshot queries only');
+    return this.recordPage(id, store, after, offset, limit, seq);
+  }
+
+  private async recordPage(
+    id: string,
+    store: ExperimentReader,
+    after: number,
+    offset: number,
+    limit: number,
+    seq?: number,
+  ): Promise<ExperimentUpdates> {
+    const index = await store.index();
+    if (!index.head.committedSeq) await this.experiment(id);
+    const batch = index.records.page(
+      index.head.committedSeq,
+      after,
+      offset,
+      limit,
+      seq,
+    );
+    if (
+      !batch.calls.length &&
+      !batch.candidates.length &&
+      !batch.measurements.length
+    )
+      return {
+        seq: batch.seq,
+        nextOffset: null,
+        calls: [],
+        candidates: [],
+        measurements: [],
+      };
     const [secrets, paths] = await Promise.all([
       this.secrets(id),
       this.evolutionPaths(id),
     ]);
     return {
-      ...batch,
-      calls: [...calls].map((key) =>
+      seq: batch.seq,
+      nextOffset: batch.nextOffset,
+      calls: batch.calls.map((key) =>
         this.call(index.calls.get(key)!, secrets, paths),
       ),
       candidates: await Promise.all(
-        [...candidates].map((ref) => this.candidate(index, store, ref)),
+        batch.candidates.map((ref) => this.candidate(index, store, ref)),
       ),
       measurements: await Promise.all(
-        [...measurements].map(async (ref) =>
+        batch.measurements.map(async (ref) =>
           this.measurementSummary(
             await store.published(index, 'measurements', ref),
             secrets,
@@ -914,7 +953,7 @@ export class ObservationQueries {
   }
   private async candidate(
     index: HistoryIndex,
-    store: ExperimentFiles,
+    store: ExperimentReader,
     ref: string,
   ): Promise<CandidateSummary> {
     const value = await store.published(index, 'candidates', ref);
@@ -1148,10 +1187,10 @@ export class ObservationQueries {
     offset = 0,
     limit = 50,
   ): Promise<Page<CandidateSummary>> {
-    const store = this.records(id);
-    if (store instanceof ExperimentFiles) {
+    const store = this.facts.forExperiment?.(id);
+    if (store) {
       await this.experiment(id);
-      const index = await store.history.snapshot();
+      const index = await store.index();
       const refs = page(
         [...(index.objects.get('candidates')?.keys() ?? [])].sort(),
         offset,
@@ -1298,11 +1337,9 @@ export class ObservationQueries {
     limit = 50,
     itemMeasurement?: string,
   ): Promise<Page<MetricRecord>> {
-    const store = this.records(id);
+    const store = this.facts.forExperiment?.(id);
     const index =
-      store instanceof ExperimentFiles && itemMeasurement === undefined
-        ? await store.history.snapshot()
-        : undefined;
+      store && itemMeasurement === undefined ? await store.index() : undefined;
     const entries =
       itemMeasurement !== undefined
         ? [await this.ownedMeasurement(id, itemMeasurement)]
@@ -1330,7 +1367,7 @@ export class ObservationQueries {
         }
       }
       const measurement =
-        index && store instanceof ExperimentFiles
+        index && store
           ? await store.published(index, 'measurements', string(entry.ref))
           : entry;
       if (
@@ -1523,10 +1560,10 @@ export class ObservationQueries {
     limit = 50,
     candidate?: string,
   ): Promise<Page<MeasurementSummary>> {
-    const store = this.records(id);
-    if (store instanceof ExperimentFiles) {
+    const store = this.facts.forExperiment?.(id);
+    if (store) {
       await this.experiment(id);
-      const index = await store.history.snapshot();
+      const index = await store.index();
       const refs = candidate
         ? [...(index.measurements.get(candidate) ?? [])]
         : [...(index.objects.get('measurements')?.keys() ?? [])];

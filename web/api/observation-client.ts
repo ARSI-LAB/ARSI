@@ -24,6 +24,7 @@ import type {
   ObservationSource,
 } from '../../src/contracts/observation.js';
 import type {
+  ExperimentUpdates,
   ExperimentDetails,
   ArtifactPreview,
   CallDetail,
@@ -756,19 +757,18 @@ function validateStructureLinks(model: PolicyStructure): void {
   }
 }
 
-export function parseUpdates(raw: unknown): {
-  after: number;
-  through: number;
-  committedSeq: number;
-  calls: CallSummary[];
-  candidates: CandidateSummary[];
-  measurements: MeasurementSummary[];
-} {
+export function parseUpdates(raw: unknown): ExperimentUpdates {
   const data = record(raw);
+  const cursor = (value: unknown): number | null => {
+    if (value === null) return null;
+    const position = number(value);
+    if (!Number.isSafeInteger(position) || position < 0)
+      throw new Error('Invalid experiment records cursor');
+    return position;
+  };
   return {
-    after: number(data.after),
-    through: number(data.through),
-    committedSeq: number(data.committedSeq),
+    seq: cursor(data.seq),
+    nextOffset: cursor(data.nextOffset),
     calls: array(data.calls, parseCall),
     candidates: array(data.candidates, parseCandidate),
     measurements: array(data.measurements, parseMeasurement),

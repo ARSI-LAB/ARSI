@@ -187,7 +187,10 @@ export interface HistoryPage {
   committedSeq: number;
   changes: HistoryChange[];
 }
-export interface ExperimentUpdates extends HistoryPage {
+/** Current rows in stable first-publication order. A null cursor requires full refreshes. */
+export interface ExperimentUpdates {
+  seq: number | null;
+  nextOffset: number | null;
   calls: CallSummary[];
   candidates: CandidateSummary[];
   measurements: MeasurementSummary[];

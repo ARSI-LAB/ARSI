@@ -1,4 +1,4 @@
-import { scopeFacts, ExperimentFiles } from '../storage/experiments.js';
+import { scopeFacts } from '../storage/experiments.js';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { object, string } from '../../shared/json.js';
@@ -14,13 +14,12 @@ export async function interruptedCalls(
   facts: FactStore,
   id: string,
 ): Promise<string[]> {
-  facts = scopeFacts(facts, id);
-  const calls =
-    facts instanceof ExperimentFiles
-      ? (await facts.history.snapshot()).calls.values()
-      : facts.scan
-        ? facts.scan('calls')
-        : await facts.list('calls');
+  const store = scopeFacts(facts, id);
+  const calls = store.index
+    ? (await store.index()).calls.values()
+    : store.scan
+      ? store.scan('calls')
+      : await store.list('calls');
   const interrupted: string[] = [];
   for await (const call of calls) {
     if (

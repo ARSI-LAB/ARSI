@@ -1,3 +1,7 @@
+import type {
+  ExperimentRecords,
+  CallOutcome,
+} from '../storage/experiment-records.js';
 import { persistFact } from '../storage/persistence-error.js';
 import {
   AgentDeliveryIncompleteError,
@@ -29,7 +33,6 @@ import { validate } from '../../shared/schema.js';
 import { timedAgentCall } from '../../shared/agent-deadline.js';
 import { withEventSignal } from '../services/events.js';
 import { errorText } from '../../shared/errors.js';
-import { optionalFact } from '../../shared/optional-fact.js';
 import {
   callLabel,
   formatDuration,
@@ -47,9 +50,8 @@ import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
 interface CallExecutorOptions {
-  id: string;
+  records: ExperimentRecords;
   registry: Registry;
-  facts: FactStore;
   revisionRefs: Readonly<JsonObject>;
   memoryForBinding?(bindingId: string): ActiveMemory | null;
   retryCalls?: ReadonlyMap<string, JsonObject>;
@@ -165,8 +167,8 @@ async function hasSealedAgentDelivery(
 }
 
 export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
-  const { id, context, charge } = options;
-  const facts = options.facts;
+  const { records, context, charge } = options;
+  const { id, store: facts } = records;
   const evolutionFacts: FactStore = {
     read: facts.read.bind(facts),
     list: facts.list.bind(facts),
@@ -319,7 +321,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         ctx = ctx.extend({ agentProject: project });
       }
 
-      const prior = await optionalFact(facts, 'calls', callId);
+      const prior = await records.call(callId);
       const reportReuse =
         options.onReusedCall &&
         caller.callId === 'root' &&
@@ -458,12 +460,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         if (!sealedReplay) await charge('operations', 1, ctx);
         await mkdir(ctx.directory, { recursive: true });
         if (prior && recoveredFrom)
-          await persistFact(
-            options.facts,
-            'call-attempts',
-            recoveredFrom,
-            prior,
-          );
+          await records.archiveCall(recoveredFrom, prior);
         const receipt: JsonObject = {
           ...info,
           pluginId: binding.plugin,
@@ -487,7 +484,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
         };
-        await persistFact(options.facts, 'calls', callId, receipt);
+        await records.startCall(receipt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
         const label = callLabel(
@@ -510,11 +507,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         let committed = false;
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
-        const commit = (value: JsonObject): Promise<boolean> => {
+        const commit = (value: CallOutcome): Promise<boolean> => {
           const write = writes.then(async () => {
             if (committed) return false;
-            await persistFact(options.facts, 'calls', callId, {
-              ...receipt,
+            await records.finishCall(receipt, {
               ...value,
               finishedAt: new Date().toISOString(),
             });
@@ -572,7 +568,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
                 throw new Error(`Call ${callId} outcome remains unconfirmed`);
               // Agent preparation owns the provenance of the submitted input.
               receipt.metadata = { ...admitted, ...metadata };
-              await persistFact(options.facts, 'calls', callId, receipt);
+              await records.updateCallMetadata(receipt, receipt.metadata);
             });
             writes = write.then(
               () => {},

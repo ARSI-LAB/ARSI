@@ -156,25 +156,48 @@ export function registerObservationRoutes(
         query.report,
       ),
   );
+  const recordPage = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      offset: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 500 },
+      seq: { type: 'integer', minimum: 0 },
+    },
+  };
+  type RecordPage = Window & { seq?: number };
+  app.get<{ Params: { id: string }; Querystring: RecordPage }>(
+    '/api/observation/experiments/:id/snapshot',
+    { schema: { params, querystring: recordPage } },
+    ({ params, query }) =>
+      queries.snapshot(params.id, query.offset, query.limit, query.seq),
+  );
   app.get<{
     Params: { id: string };
-    Querystring: { after?: number; limit?: number };
+    Querystring: RecordPage & { after: number };
   }>(
     '/api/observation/experiments/:id/changes',
     {
       schema: {
         params,
         querystring: {
-          type: 'object',
-          additionalProperties: false,
+          ...recordPage,
+          required: ['after'],
           properties: {
+            ...recordPage.properties,
             after: { type: 'integer', minimum: 0 },
-            limit: { type: 'integer', minimum: 1, maximum: 500 },
           },
         },
       },
     },
-    ({ params, query }) => queries.changes(params.id, query.after, query.limit),
+    ({ params, query }) =>
+      queries.changes(
+        params.id,
+        query.after,
+        query.offset,
+        query.limit,
+        query.seq,
+      ),
   );
   const callPagination = {
     ...pagination,

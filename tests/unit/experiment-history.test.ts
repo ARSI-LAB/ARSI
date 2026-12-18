@@ -13,7 +13,8 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createRuntime } from '../../src/runtime/context.js';
 import { createServer } from '../../src/entries/web/server.js';
-import { FileArtifacts } from '../../src/runtime/storage/index.js';
+import { ExperimentRecords } from '../../src/runtime/storage/experiment-records.js';
+import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { ExperimentStore } from '../../src/runtime/storage/experiments.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { loadRecords } from '../../web/api/experiment-records.js';
@@ -186,14 +187,15 @@ test('attempt history owns lineage and payloads while list queries stay local an
   });
   const cold = new ExperimentStore(root, artifacts).forExperiment('one');
   const reads = t.mock.method(artifacts, 'readJson');
-  const batch = await queries.changes('one');
+  const batch = await queries.snapshot('one');
+  const { changes } = (await cold.index()).changes();
   assert.equal(batch.calls.length, 2);
   assert.equal(batch.candidates[0].createdByAttemptId, 'commit');
   assert.equal(
-    batch.changes.find((e) => e.attemptId === 'commit')?.parentAttemptId,
+    changes.find((e) => e.attemptId === 'commit')?.parentAttemptId,
     'propose',
   );
-  assert.equal(batch.changes.at(-1)?.retryOf, 'propose');
+  assert.equal(changes.at(-1)?.retryOf, 'propose');
   assert.equal(JSON.stringify(batch).includes('payload-marker'), false);
   assert.equal(
     (await readFile(join(files.directory, 'history.jsonl'), 'utf8')).includes(
@@ -206,7 +208,7 @@ test('attempt history owns lineage and payloads while list queries stay local an
   assert.deepEqual(await cold.read('call-attempts', 'prior'), failed);
   assert.equal(reads.mock.callCount(), 1);
   await assert.rejects(queries.calls('other'), /Truncated committed/);
-  await assert.rejects(queries.changes('one', batch.through + 1), /cursor/);
+  await assert.rejects(queries.changes('one', batch.seq! + 1), /cursor/);
 });
 
 test('Dashboard polls only committed changes and replaces a running call without duplicating it', async (t) => {
@@ -252,13 +254,17 @@ test('Dashboard polls only committed changes and replaces a running call without
   assert.equal((await runtime.manager.history('one', 2)).through, updated.seq);
   assert.equal(await loadRecords('/one', updated, signal), updated);
   assert.deepEqual(
-    urls.map((url) => url.split('?')[1]),
-    ['after=0&limit=500', 'after=2&limit=500', 'after=3&limit=500'],
+    urls.map((url) => url.split('/').at(-1)),
+    [
+      'snapshot?offset=0&limit=500',
+      'changes?offset=0&limit=500&after=2',
+      'changes?offset=0&limit=500&after=3',
+    ],
   );
   assert.equal(
     (
       await server.inject({
-        url: '/api/observation/experiments/one/changes?limit=501',
+        url: '/api/observation/experiments/one/changes?after=1&limit=501',
       })
     ).statusCode,
     400,
@@ -349,9 +355,10 @@ test('a Dashboard refresh can cross 5,000 calls without reloading earlier pages'
   const total = 5001;
   const urls: number[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string) => {
-    const after = Number(
-      new URL(url, 'http://localhost').searchParams.get('after'),
-    );
+    const query = new URL(url, 'http://localhost').searchParams;
+    const after = Number(query.get('after') ?? query.get('offset'));
+    if (after > 0 && after < total)
+      assert.equal(query.get('seq'), String(total));
     urls.push(after);
     const through = Math.min(total, after + 500);
     const calls = Array.from({ length: through - after }, (_, i) => ({
@@ -364,9 +371,8 @@ test('a Dashboard refresh can cross 5,000 calls without reloading earlier pages'
       error: null,
     }));
     return Response.json({
-      after,
-      through,
-      committedSeq: total,
+      seq: total,
+      nextOffset: through === total ? null : through,
       calls,
       candidates: [],
       measurements: [],
@@ -381,4 +387,161 @@ test('a Dashboard refresh can cross 5,000 calls without reloading earlier pages'
     urls,
     [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5001],
   );
+});
+
+test('call writes keep input in the start event and reject late outcomes after a retry', async (t) => {
+  const { files, root, artifacts } = await workspace(t);
+  const records = new ExperimentRecords('one', files);
+  await records.saveExperiment(experiment);
+  const receipt = { ...call, input: 'original-input' };
+  await records.startCall(receipt);
+  await records.updateCallMetadata(receipt, { note: 'admitted' });
+  await records.finishCall(receipt, { status: 'failed', error: 'rejected' });
+  const retry = { ...receipt, attemptId: 'again' };
+  await records.startCall(retry);
+  await assert.rejects(
+    records.finishCall(receipt, { status: 'succeeded', output: {} }),
+    /inactive/,
+  );
+  await records.finishCall(retry, { status: 'succeeded', output: 'accepted' });
+  const cold = new ExperimentStore(root, artifacts).forExperiment('one');
+  const index = await cold.index();
+  assert.deepEqual(
+    index.events.slice(2, 4).map((row) => row.data),
+    [
+      { metadata: { note: 'admitted' } },
+      { status: 'failed', error: 'rejected' },
+    ],
+  );
+  assert.deepEqual(
+    index
+      .changes()
+      .changes.slice(1)
+      .map((row) => row.type),
+    [
+      'attempt.started',
+      'attempt.updated',
+      'attempt.finished',
+      'attempt.started',
+      'attempt.finished',
+    ],
+  );
+  assert.deepEqual(await cold.read('calls', 'propose'), {
+    ...retry,
+    status: 'succeeded',
+    output: 'accepted',
+  });
+});
+
+test('snapshot and incremental pages count visible records and preserve updates during paging', async (t) => {
+  const { files, queries } = await workspace(t);
+  const records = new ExperimentRecords('one', files);
+  await records.saveExperiment(experiment);
+  await records.startCall(call);
+  await files.charge('operations', 1, 'propose');
+  await records.publishCandidate(candidate, call.callId);
+  const first = await queries.snapshot('one', 0, 1);
+  assert.equal(first.calls[0].status, 'running');
+  assert.equal(first.nextOffset, 1);
+  assert.ok(!('changes' in first));
+  const seq = first.seq!;
+  await records.finishCall(call, {
+    status: 'succeeded',
+    output: { candidateRefs: ['c1', 'c2'] },
+  });
+  await records.publishCandidate({ ...candidate, ref: 'c2' }, call.callId);
+  const second = await queries.snapshot('one', first.nextOffset, 1, seq);
+  assert.equal(second.nextOffset, null);
+  assert.equal(second.seq, seq);
+  assert.deepEqual(
+    second.candidates.map((c) => c.ref),
+    ['c1'],
+  );
+  const update = await queries.changes('one', seq, 0, 1);
+  assert.equal(update.calls[0].status, 'succeeded');
+  const rest = await queries.changes(
+    'one',
+    seq,
+    update.nextOffset!,
+    2,
+    update.seq!,
+  );
+  assert.deepEqual(
+    rest.candidates.map((c) => [c.ref, c.batchPosition]),
+    [
+      ['c1', 1],
+      ['c2', 2],
+    ],
+  );
+  assert.equal(rest.nextOffset, null);
+  await files.charge('operations', 1, 'propose');
+  const empty = await queries.changes('one', rest.seq!);
+  assert.deepEqual(empty, {
+    seq: rest.seq! + 1,
+    nextOffset: null,
+    calls: [],
+    measurements: [],
+    candidates: [],
+  });
+  await assert.rejects(queries.snapshot('one', 0, 1, empty.seq! + 1), /cursor/);
+});
+
+test('a broken head is isolated in the Dashboard and still blocks strict reads and writes', async (t) => {
+  const { files, store, queries } = await workspace(t);
+  await files.write('experiments', 'one', experiment);
+  const bad = store.forExperiment('two');
+  await bad.write('experiments', 'two', { ...experiment, id: 'two' });
+  const journal = join(bad.directory, 'history.jsonl');
+  const original = await readFile(journal);
+  await writeFile(
+    join(bad.directory, 'head.json'),
+    '{"secret":"private-marker"',
+  );
+  const list = await queries.experiments();
+  assert.deepEqual(
+    list.items.map((e) => [e.id, e.status]),
+    [
+      ['one', 'unconfirmed'],
+      ['two', 'unreadable'],
+    ],
+  );
+  assert.ok(list.items[1].error);
+  assert.ok(!JSON.stringify(list).includes('private-marker'));
+  assert.equal((await queries.snapshot('one')).seq, 1);
+  await assert.rejects(store.list('experiments'));
+  await assert.rejects(queries.snapshot('two'));
+  await assert.rejects(bad.charge('operations', 1, 'test'));
+  assert.deepEqual(await readFile(journal), original);
+});
+
+test('SDK stores without journals refresh complete snapshots without requesting history', async (t) => {
+  const { root } = await workspace(t);
+  const facts = new FileFacts(join(root, 'custom'));
+  const runtime = await createRuntime({
+    rootDirectory: root,
+    homeDirectory: false,
+    facts,
+  });
+  const server = await createServer(runtime, { publicReadOnly: true });
+  t.after(async () => {
+    await server.close();
+    await runtime.dispose();
+  });
+  const records = new ExperimentRecords('one', facts);
+  await records.saveExperiment(experiment);
+  await records.startCall(call);
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    urls.push(url);
+    const response = await server.inject({ url: '/' + url });
+    return new Response(response.body, { status: response.statusCode });
+  });
+  const signal = new AbortController().signal;
+  const before = await loadRecords('/one', undefined, signal);
+  assert.equal(before.seq, null);
+  await records.finishCall(call, { status: 'succeeded', output: {} });
+  const after = await loadRecords('/one', before, signal);
+  assert.equal(after.calls.items[0].status, 'succeeded');
+  assert.equal(urls.length, 2);
+  assert.ok(urls.every((url) => url.includes('/snapshot?')));
 });

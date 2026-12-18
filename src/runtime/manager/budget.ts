@@ -1,9 +1,5 @@
-import { ExperimentFiles } from '../storage/experiments.js';
-import type {
-  FactStore,
-  JsonObject,
-  RuntimeContext,
-} from '../../contracts/index.js';
+import type { ExperimentRecords } from '../storage/experiment-records.js';
+import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
 
 export class ExperimentBudgetExceeded extends Error {
@@ -40,8 +36,7 @@ export class BudgetLedger {
   private snapshot: BudgetSnapshot = { usage: {}, scopes: {} };
   private pending = Promise.resolve();
   constructor(
-    private readonly id: string,
-    private readonly facts: FactStore,
+    private readonly records: Pick<ExperimentRecords, 'recordUsage'>,
     private readonly limits: Record<string, number>,
     private readonly fail: (error: unknown) => void,
   ) {}
@@ -85,19 +80,17 @@ export class BudgetLedger {
         staged.scopes[scope.id] = { ...state, [metric]: count };
       }
       try {
-        if (this.facts instanceof ExperimentFiles) {
-          await this.facts.charge(
-            metric,
-            amount,
-            context.callId,
-            scope?.id,
-            context.idempotencyKey,
-          );
-        } else
-          await this.facts.write('budgets', this.id, {
+        await this.records.recordUsage(
+          metric,
+          amount,
+          context.callId,
+          scope?.id,
+          context.idempotencyKey,
+          {
             ...staged.usage,
             scopes: staged.scopes,
-          });
+          },
+        );
       } catch (error) {
         this.fail(error);
         throw error;

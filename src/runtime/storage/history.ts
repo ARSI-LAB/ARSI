@@ -7,6 +7,7 @@ import { join } from 'node:path';
 import { lock } from 'proper-lockfile';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import { canonical, object, string } from '../../shared/json.js';
+import { RecordIndex } from './record-index.js';
 import { atomic, safeId } from './index.js';
 
 export interface HistoryHead extends JsonObject {
@@ -64,6 +65,7 @@ export async function readHead(directory: string): Promise<HistoryHead> {
 export class HistoryIndex {
   head: HistoryHead = { ...empty };
   readonly events: JsonObject[] = [];
+  readonly records = new RecordIndex();
   readonly calls = new Map<string, JsonObject>();
   readonly runs = new Map<string, JsonObject>();
   readonly definitions = new Map<string, JsonObject>();
@@ -156,7 +158,7 @@ export class HistoryIndex {
       if ((type === 'attempt.started') === Boolean(previous))
         throw new Error('Invalid attempt transition');
       const patch = object(event.data);
-      const receipt = { ...previous, ...patch };
+      const receipt = applyDelta(previous, event);
       for (const field of bodyKeys) {
         if (field in patch) delete receipt[field + 'Ref'];
         if (field + 'Ref' in patch) delete receipt[field];
@@ -179,12 +181,31 @@ export class HistoryIndex {
           this.initialization = attempt;
         this.attempts.set(attempt, receipt);
         this.calls.set(callId, receipt);
+        this.records.touch('calls', callId, this.events.length + 1);
+        const refs = receipt.outputLinks ?? candidateLinks(receipt.output);
+        if (
+          refs &&
+          typeof refs === 'object' &&
+          !Array.isArray(refs) &&
+          Array.isArray(refs.candidateRefs)
+        ) {
+          for (const ref of refs.candidateRefs)
+            if (
+              typeof ref === 'string' &&
+              this.objects.get('candidates')?.has(ref)
+            )
+              this.records.touch('candidates', ref, this.events.length + 1);
+        }
       };
     }
     if (type === 'evolution.updated') {
       const ref = safeId(string(event.ref));
       const run = applyDelta(this.runs.get(ref), event);
-      return () => this.runs.set(ref, run);
+      return () => {
+        this.runs.set(ref, run);
+        if (typeof run.callId === 'string' && this.calls.has(run.callId))
+          this.records.touch('calls', run.callId, this.events.length + 1);
+      };
     }
     if (type.startsWith('experiment.')) {
       const experiment = applyDelta(this.experiment, event);
@@ -202,6 +223,8 @@ export class HistoryIndex {
       return () => {
         objects.set(ref, event);
         this.objects.set(collection, objects);
+        if (collection === 'measurements' || collection === 'candidates')
+          this.records.touch(collection, ref, this.events.length + 1);
         if (typeof key === 'string') {
           const map =
             collection === 'candidates' ? this.children : this.measurements;

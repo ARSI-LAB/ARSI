@@ -99,9 +99,16 @@ export function Experiments(): React.JSX.Element {
                   {visible.map((entry) => (
                     <TableRow key={entry.id}>
                       <TableCell>
-                        <a className="text-link" href={route(entry.id)}>
-                          {entry.id}
-                        </a>
+                        {entry.status === 'unreadable' ? (
+                          <>
+                            {entry.id}
+                            <div className="error-text">{entry.error}</div>
+                          </>
+                        ) : (
+                          <a className="text-link" href={route(entry.id)}>
+                            {entry.id}
+                          </a>
+                        )}
                       </TableCell>
                       <TableCell>
                         <Status value={entry.status} />

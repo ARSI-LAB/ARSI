@@ -9,7 +9,7 @@ import {
 import { QueryCache } from './query-cache.js';
 
 export interface ExperimentRecords {
-  seq: number;
+  seq: number | null;
   calls: Page<CallSummary>;
   measurements: Page<MeasurementSummary>;
   candidates: Page<CandidateSummary>;
@@ -28,33 +28,37 @@ export async function loadRecords(
   previous: ExperimentRecords | undefined,
   signal: AbortSignal,
 ): Promise<ExperimentRecords> {
-  let seq = previous?.seq ?? 0;
-  let target: number | undefined;
+  const after = previous?.seq;
+  const base = after == null ? undefined : previous;
+  let seq: number | null | undefined;
+  let offset = 0;
   const calls = new Map<string, CallSummary>(),
     measurements = new Map<string, MeasurementSummary>(),
     candidates = new Map<string, CandidateSummary>();
-  do {
+  for (;;) {
     signal.throwIfAborted();
+    const query = new URLSearchParams({ offset: String(offset), limit: '500' });
+    if (after != null) query.set('after', String(after));
+    if (seq != null) query.set('seq', String(seq));
     const batch = await readObservation(
-      path + '/changes?after=' + seq + '&limit=500',
+      path + (base ? '/changes?' : '/snapshot?') + query,
       parseUpdates,
       signal,
     );
     if (
-      batch.after !== seq ||
-      batch.through < seq ||
-      batch.through > batch.committedSeq ||
-      batch.committedSeq < (target ?? 0) ||
-      (batch.through === seq && batch.committedSeq !== seq)
+      (seq !== undefined && batch.seq !== seq) ||
+      (after != null && (batch.seq === null || batch.seq < after)) ||
+      (batch.nextOffset !== null && batch.nextOffset <= offset)
     )
-      throw new Error('Invalid history cursor');
-    if (previous && previous.seq === batch.committedSeq) return previous;
-    target ??= batch.committedSeq;
+      throw new Error('Invalid experiment records cursor');
+    seq = batch.seq;
+    if (base && after === seq) return base;
     for (const item of batch.calls) calls.set(item.callId, item);
     for (const item of batch.candidates) candidates.set(item.ref, item);
     for (const item of batch.measurements) measurements.set(item.ref, item);
-    seq = batch.through;
-  } while (seq < target);
+    if (batch.nextOffset === null) break;
+    offset = batch.nextOffset;
+  }
   function merge<T>(
     old: Page<T> | undefined,
     changed: Map<string, T>,
@@ -62,14 +66,22 @@ export async function loadRecords(
     compare: (a: T, b: T) => number,
   ): Page<T> {
     if (!changed.size && old) return old;
-    for (const value of old?.items ?? [])
-      if (!changed.has(id(value))) changed.set(id(value), value);
-    return page([...changed.values()].sort(compare));
+    const updates = [...changed.values()].sort(compare);
+    if (!old?.items.length) return page(updates);
+    const items: T[] = [];
+    let next = 0;
+    for (const value of old.items) {
+      if (changed.has(id(value))) continue;
+      while (next < updates.length && compare(updates[next], value) < 0)
+        items.push(updates[next++]);
+      items.push(value);
+    }
+    return page(items.concat(updates.slice(next)));
   }
   return {
     seq,
     calls: merge(
-      previous?.calls,
+      base?.calls,
       calls,
       (c) => c.callId,
       (a, b) =>
@@ -77,13 +89,13 @@ export async function loadRecords(
         a.callId.localeCompare(b.callId),
     ),
     candidates: merge(
-      previous?.candidates,
+      base?.candidates,
       candidates,
       (c) => c.ref,
       (a, b) => a.ref.localeCompare(b.ref),
     ),
     measurements: merge(
-      previous?.measurements,
+      base?.measurements,
       measurements,
       (m) => m.ref,
       (a, b) =>

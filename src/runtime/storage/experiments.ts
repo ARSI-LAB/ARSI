@@ -1,3 +1,4 @@
+import type { PublicationDetails, ScopedStore } from './experiment-records.js';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
@@ -91,7 +92,7 @@ export class ExperimentStore implements FactStore {
       this.stores.delete(this.stores.keys().next().value!);
     return files;
   }
-  async listIds(kind: string): Promise<string[]> {
+  private async directories(): Promise<string[]> {
     const base = join(this.directory, 'experiments');
     let entries;
     try {
@@ -100,11 +101,16 @@ export class ExperimentStore implements FactStore {
       if (absent(error)) return [];
       throw error;
     }
+    return entries
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => entry.name);
+  }
+  async listIds(kind: string): Promise<string[]> {
     const file = singleFiles.get(kind) ?? 'head.json';
     const ids: string[] = [];
-    for (const entry of entries)
-      if (entry.isDirectory() && (await exists(join(base, entry.name, file))))
-        ids.push(safeId(entry.name));
+    for (const id of await this.directories())
+      if (await exists(join(this.directory, 'experiments', id, file)))
+        ids.push(safeId(id));
     return ids.sort();
   }
   async read(kind: string, key: string): Promise<JsonObject> {
@@ -125,20 +131,66 @@ export class ExperimentStore implements FactStore {
       : string(value.experimentId, 'experimentId');
     return this.forExperiment(id).write(kind, key, value);
   }
+  private async summary(id: string): Promise<JsonObject | undefined> {
+    const directory = join(this.directory, 'experiments', safeId(id));
+    const head = await readHead(directory);
+    if (head.id === undefined && head.status === undefined) {
+      if (
+        !head.committedSeq &&
+        !head.initialized &&
+        (await exists(join(directory, 'history.jsonl')))
+      )
+        throw new Error('Missing history commit boundary');
+      return;
+    }
+    if (head.id !== id || typeof head.status !== 'string')
+      throw new Error('Invalid experiment summary');
+    return {
+      id,
+      recipeId: head.recipeId,
+      status: head.status,
+      startedAt: head.startedAt,
+      finishedAt: head.finishedAt,
+      recipe: { policy: head.policyId ? { id: head.policyId } : {} },
+      error: head.error ?? null,
+    };
+  }
+  /** Only the read-only catalog can tolerate a damaged neighbor. Resource checks stay strict. */
+  async catalog(): Promise<JsonObject[]> {
+    const rows: JsonObject[] = [];
+    for (const id of await this.directories()) {
+      try {
+        const summary = await this.summary(id);
+        if (summary) rows.push(summary);
+        else {
+          const startup = join(
+            this.directory,
+            'experiments',
+            id,
+            'watchdog/startup.json',
+          );
+          if (await exists(startup)) {
+            const record = await read(startup);
+            if (record.id !== id || typeof record.status !== 'string')
+              throw new Error('Invalid Watchdog startup');
+            if (record.recipe != null) {
+              const policy = object(record.recipe).policy;
+              if (policy != null) object(policy);
+            }
+            rows.push(record);
+          }
+        }
+      } catch {
+        rows.push({ id, status: 'unreadable' });
+      }
+    }
+    return rows;
+  }
   async *scan(kind: string): AsyncGenerator<JsonObject> {
     for (const id of await this.listIds(kind)) {
       if (kind === 'experiments') {
-        const head = await readHead(join(this.directory, 'experiments', id));
-        if (typeof head.status === 'string')
-          yield {
-            id,
-            recipeId: head.recipeId,
-            status: head.status,
-            startedAt: head.startedAt,
-            finishedAt: head.finishedAt,
-            recipe: { policy: head.policyId ? { id: head.policyId } : {} },
-            error: head.error ?? null,
-          };
+        const row = await this.summary(id);
+        if (row) yield row;
       } else yield* this.forExperiment(id).scan(kind);
     }
   }
@@ -152,7 +204,7 @@ export class ExperimentStore implements FactStore {
 const inlineLimit = 4096;
 
 /** Receipts are projections of committed attempts. No second mutable calls table. */
-export class ExperimentFiles implements FactStore {
+export class ExperimentFiles implements ScopedStore {
   readonly history: ExperimentHistory;
   private readonly runtime: FileFacts;
   constructor(
@@ -162,6 +214,9 @@ export class ExperimentFiles implements FactStore {
   ) {
     this.history = new ExperimentHistory(directory);
     this.runtime = new FileFacts(join(directory, 'runtime'));
+  }
+  index(): Promise<HistoryIndex> {
+    return this.history.snapshot();
   }
   async charge(
     metric: string,
@@ -257,33 +312,20 @@ export class ExperimentFiles implements FactStore {
     index: HistoryIndex,
     key: string,
     value: JsonObject,
+    start = false,
   ): Promise<Publication | undefined> {
     const record: JsonObject = { ...value, callId: key, experimentId: this.id };
     const attemptId = attemptKey(record);
     const previous = index.attempts.get(attemptId);
-    const data: JsonObject = { ...record };
-    if (previous) {
-      for (const k of Object.keys(record)) {
-        if (
-          previous[k] !== undefined &&
-          canonical(previous[k]) === canonical(data[k])
-        )
-          delete data[k];
-        else if (
-          bodyKeys.includes(k) &&
-          previous[k + 'Ref'] !== undefined &&
-          'artifact:' + digest(data[k]) === previous[k + 'Ref']
-        )
-          delete data[k];
-      }
-      if (!Object.keys(data).length) return;
+    if (previous && index.calls.get(key) !== previous)
+      throw new Error('Cannot update an inactive call attempt');
+    const data = await this.pack(record);
+    if (previous && !start) {
+      // A direct SDK write replaces the receipt. Runtime transitions use explicit patches.
+      const patch = delta(previous, data);
+      if (!patch.removed && !Object.keys(object(patch.data)).length) return;
+      return { event: { type: 'attempt.updated', attemptId, ...patch } };
     }
-    await this.pack(data);
-    const type = !previous
-      ? 'attempt.started'
-      : data.status && data.status !== 'running'
-        ? 'attempt.finished'
-        : 'attempt.updated';
     const parent =
       typeof value.parentCallId === 'string'
         ? index.calls.get(value.parentCallId)
@@ -291,7 +333,7 @@ export class ExperimentFiles implements FactStore {
     const prior = index.calls.get(key);
     return {
       event: {
-        type,
+        type: 'attempt.started',
         attemptId,
         data,
         ...(!previous && parent ? { parentAttemptId: attemptKey(parent) } : {}),
@@ -482,7 +524,7 @@ export class ExperimentFiles implements FactStore {
     kind: string,
     key: string,
     value: JsonObject,
-    links?: { callId?: string; itemCount?: number },
+    links?: PublicationDetails,
   ): Promise<void> {
     safeId(key);
     if (
@@ -491,6 +533,24 @@ export class ExperimentFiles implements FactStore {
       (value.experimentId !== undefined && value.experimentId !== this.id)
     )
       throw new Error('Cannot write records for another experiment');
+    const attempt = links?.attempt;
+    if (kind === 'calls' && attempt && attempt.type !== 'attempt.started') {
+      const attemptId = attemptKey({
+        callId: key,
+        attemptId: value.attemptId ?? null,
+      });
+      const { type, patch } = structuredClone(attempt);
+      return this.history.publish(async (index) => {
+        const previous = index.attempts.get(attemptId);
+        if (
+          !previous ||
+          index.calls.get(key) !== previous ||
+          previous.status !== 'running'
+        )
+          throw new Error('Cannot update an inactive call attempt');
+        return { event: { type, attemptId, data: await this.pack(patch) } };
+      });
+    }
     const record = structuredClone(value);
     if (
       !publications.has(kind) &&
@@ -534,7 +594,13 @@ export class ExperimentFiles implements FactStore {
           return;
         return { event: { type: 'evolution.updated', ref: key, ...patch } };
       }
-      if (kind === 'calls') return this.receipt(index, key, record);
+      if (kind === 'calls')
+        return this.receipt(
+          index,
+          key,
+          record,
+          attempt?.type === 'attempt.started',
+        );
       if (kind === 'call-attempts') {
         const attemptId = attemptKey(record);
         if (!index.attempts.has(attemptId))
@@ -676,6 +742,18 @@ export class ExperimentFiles implements FactStore {
   }
 }
 
-export function scopeFacts(facts: FactStore, id: string): FactStore {
-  return facts instanceof ExperimentStore ? facts.forExperiment(id) : facts;
+export type ExperimentReader = Pick<
+  ExperimentFiles,
+  'index' | 'published' | 'overview' | 'read' | 'list' | 'scan'
+>;
+export interface ObservationStore
+  extends Pick<FactStore, 'read' | 'list' | 'scan'> {
+  forExperiment?(id: string): ExperimentReader;
+  catalog?(): Promise<JsonObject[]>;
+}
+export function scopeFacts(
+  facts: FactStore & Partial<Pick<ExperimentStore, 'forExperiment'>>,
+  id: string,
+): ScopedStore {
+  return facts.forExperiment?.(id) ?? facts;
 }

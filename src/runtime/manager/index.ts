@@ -1,10 +1,6 @@
-import { optionalFact } from '../../shared/optional-fact.js';
+import { ExperimentRecords } from '../storage/experiment-records.js';
 import type { HistoryPage } from '../../contracts/observation.js';
-import {
-  ExperimentStore,
-  ExperimentFiles,
-  scopeFacts,
-} from '../storage/experiments.js';
+import { ExperimentStore, scopeFacts } from '../storage/experiments.js';
 import { runWithWatchdog } from '../watchdog/supervisor.js';
 import type { WatchdogAttempt } from '../watchdog/live.js';
 import type { RuntimeOptions } from '../context.js';
@@ -236,10 +232,10 @@ export class Manager {
     return scopeFacts(this.facts, safeId(id));
   }
   async history(id: string, after = 0, limit = 250): Promise<HistoryPage> {
-    const files = this.records(id);
-    if (!(files instanceof ExperimentFiles))
+    const files = scopeFacts(this.facts, safeId(id));
+    if (!files.index)
       throw new Error('History requires experiment file storage');
-    const index = await files.history.snapshot();
+    const index = await files.index();
     if (!index.head.committedSeq)
       throw Object.assign(new Error('Experiment not found'), {
         code: 'ENOENT',
@@ -408,6 +404,7 @@ export class Manager {
   ): Promise<JsonObject> {
     const { id, continuing } = identity;
     const facts = this.records(id);
+    const records = new ExperimentRecords(id, facts);
     const attempt = options[workerAttempt];
     const onReusedCalls = continuing ? options.onReusedCalls : undefined;
     const reported = new Set<string>();
@@ -445,7 +442,7 @@ export class Manager {
         resumedRecord = readExperimentRecord(await this.get(id));
         if (resumedRecord.id !== id)
           throw new Error('Experiment identity mismatch');
-        const locked = await facts.read('definitions', id);
+        const locked = await records.definition();
         assertDefinitionLock(locked);
         if (
           resumedRecord.status === 'succeeded' ||
@@ -552,15 +549,14 @@ export class Manager {
           },
         );
         await archiveUnresolvedCleanup(facts, id, archiveId);
-        if (!(facts instanceof ExperimentFiles))
-          await facts.write('definition-attempts', archiveId, locked);
-        await facts.write('definitions', id, definition);
+        await records.lockDefinition(definition, {
+          ref: archiveId,
+          value: locked,
+        });
         resourceOrigins = readResourceOrigins(definition);
       } else {
         await assertCleanupResolved(facts, id);
-        if (facts instanceof ExperimentFiles) await facts.assertNew();
-        else if (await optionalFact(facts, 'experiments', id))
-          throw new Error('Experiment already exists; use --resume');
+        await records.assertNew();
       }
     } catch (error) {
       await releaseLock();
@@ -605,13 +601,13 @@ export class Manager {
       wait: () => watchdogDispatch.check(signal),
     };
     const registrations = new Map<string, () => void>();
-    const budget = new BudgetLedger(id, facts, recipe.budget, (error) => {
+    const budget = new BudgetLedger(records, recipe.budget, (error) => {
       failureCause = error;
       stopping.abort(error);
     });
     let initial: JsonObject = {};
     const saveRunning = () =>
-      facts.write('experiments', id, {
+      records.saveExperiment({
         id,
         recipeId: recipe.id,
         recipePath: recipe.sourcePath,
@@ -767,7 +763,7 @@ export class Manager {
             ? previous.startedAt
             : experimentStartedAt;
         try {
-          budget.restore(await facts.read('budgets', id));
+          budget.restore(await records.usage());
         } catch (error) {
           if (
             !(
@@ -803,7 +799,7 @@ export class Manager {
           resources,
         );
         definition = locked;
-        await facts.write('definitions', id, locked);
+        await records.lockDefinition(locked);
         // Make initialization recoverable if the worker dies before returning a candidate.
         await saveRunning();
         resourceOrigins = readResourceOrigins(locked);
@@ -855,16 +851,14 @@ export class Manager {
         events.activate(scope);
       }
       const experimentFacts = new ExperimentFacts(
-        id,
-        facts,
+        records,
         this.artifacts,
         this.options.registry,
         (bindingId) => activation.bindings[bindingId]?.plugin,
       );
       const calls = createCallExecutor({
-        id,
+        records,
         registry: this.options.registry,
-        facts,
         revisionRefs: activation.revisionRefs,
         memoryForBinding: (name) =>
           memory?.consumers.includes(name) ? activation.memory : null,
@@ -1229,7 +1223,7 @@ export class Manager {
       }
       await cleanup.markPending();
       terminalSaveAttempted = true;
-      await facts.write('experiments', id, complete);
+      await records.saveExperiment(complete);
       terminal = result.status;
       return complete;
     } catch (error) {
@@ -1282,7 +1276,7 @@ export class Manager {
       if (recipe.policy.partialOutput) delete previous.partialOutput;
       await cleanup.markPending();
       terminalSaveAttempted = true;
-      await facts.write('experiments', id, {
+      await records.saveExperiment({
         ...previous,
         ...(retryRef
           ? {

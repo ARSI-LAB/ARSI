@@ -1,3 +1,4 @@
+import { ExperimentRecords } from '../../src/runtime/storage/experiment-records.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -25,7 +26,11 @@ test('a failed budget fact write does not consume a charge before a successful r
       saved = structuredClone(value);
     },
   };
-  const ledger = new BudgetLedger('test', facts, { operations: 1 }, () => {});
+  const ledger = new BudgetLedger(
+    new ExperimentRecords('test', facts),
+    { operations: 1 },
+    () => {},
+  );
   const context = new RuntimeContext();
   await assert.rejects(
     ledger.charge('operations', 1, context),
@@ -50,7 +55,11 @@ test('cleanup operations can be charged after the business scope expires', async
       saved = structuredClone(value);
     },
   };
-  const ledger = new BudgetLedger('test', facts, { operations: 1 }, () => {});
+  const ledger = new BudgetLedger(
+    new ExperimentRecords('test', facts),
+    { operations: 1 },
+    () => {},
+  );
   const signal = AbortSignal.abort(new Error('Evolution deadline expired'));
   const context = new RuntimeContext().extend({
     signal,

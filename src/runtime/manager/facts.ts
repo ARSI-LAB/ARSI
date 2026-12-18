@@ -1,8 +1,7 @@
-import { ExperimentFiles } from '../storage/experiments.js';
+import type { ExperimentRecords } from '../storage/experiment-records.js';
 import { executionEvidenceValue } from '../../shared/evidence-redaction.js';
 import type {
   ArtifactStore,
-  FactStore,
   Candidate,
   JsonObject,
   JsonValue,
@@ -24,15 +23,14 @@ import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
 /** Owns candidate and measurement facts and authorizes their evidence views. */
 export class ExperimentFacts {
   constructor(
-    private readonly id: string,
-    private readonly facts: FactStore,
+    private readonly records: ExperimentRecords,
     private readonly artifacts: ArtifactStore,
     private readonly registry: Registry,
     private readonly plugin: (bindingId: string) => string | undefined,
   ) {}
 
   async readCandidate(ref: string, ctx: RuntimeContext): Promise<Candidate> {
-    const candidate = await this.facts.read('candidates', ref);
+    const candidate = await this.records.candidate(ref);
     if (candidate.experimentId !== ctx.experimentId)
       throw new Error('Candidate belongs to another experiment');
     return {
@@ -40,7 +38,7 @@ export class ExperimentFacts {
       artifactRef: string(candidate.artifactRef),
       parentRef:
         candidate.parentRef === null ? null : string(candidate.parentRef),
-      experimentId: this.id,
+      experimentId: this.records.id,
     };
   }
 
@@ -52,18 +50,14 @@ export class ExperimentFacts {
     if (parentRef) await this.readCandidate(parentRef, ctx);
     const ref =
       'candidate-' +
-      digest({ id: this.id, artifactRef, parentRef }).slice(0, 32);
+      digest({ id: this.records.id, artifactRef, parentRef }).slice(0, 32);
     const candidate = {
       ref,
       artifactRef,
       parentRef,
-      experimentId: this.id,
+      experimentId: this.records.id,
     };
-    if (this.facts instanceof ExperimentFiles)
-      await this.facts.write('candidates', ref, candidate, {
-        callId: ctx.callId,
-      });
-    else await this.facts.write('candidates', ref, candidate);
+    await this.records.publishCandidate(candidate, ctx.callId);
     return ref;
   }
 
@@ -71,7 +65,7 @@ export class ExperimentFacts {
     ref: string,
     ctx: RuntimeContext,
   ): Promise<Measurement> {
-    const measurement = await this.facts.read('measurements', ref);
+    const measurement = await this.records.measurement(ref);
     if (measurement.experimentId !== ctx.experimentId)
       throw new Error('Measurement belongs to another experiment');
     validateMeasurement(measurement);
@@ -84,7 +78,7 @@ export class ExperimentFacts {
   ): Promise<string> {
     const measurement = structuredClone(input);
     if (
-      measurement.experimentId !== this.id ||
+      measurement.experimentId !== this.records.id ||
       measurement.callId !== ctx.callId
     )
       throw new Error('Invalid measurement ownership');
@@ -107,7 +101,7 @@ export class ExperimentFacts {
     const itemCount = await this.validateArtifacts(measurement);
     let prior: JsonObject | undefined;
     try {
-      prior = await this.facts.read('measurements', ref);
+      prior = await this.records.measurement(ref);
     } catch (error) {
       if (
         !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
@@ -116,11 +110,7 @@ export class ExperimentFacts {
     }
     if (prior && digest(prior) !== digest(measurement))
       throw new Error('Immutable Measurement cannot be overwritten');
-    if (!prior) {
-      if (this.facts instanceof ExperimentFiles)
-        await this.facts.write('measurements', ref, measurement, { itemCount });
-      else await this.facts.write('measurements', ref, measurement);
-    }
+    if (!prior) await this.records.recordMeasurement(measurement, itemCount);
     return ref;
   }
 
@@ -149,9 +139,9 @@ export class ExperimentFacts {
           'Evidence requires an authorized reference, not an artifact',
         );
       const references = ref.startsWith('evidence-')
-        ? await this.facts.read('evidence-views', ref)
+        ? await this.records.store.read('evidence-views', ref)
         : null;
-      if (references && references.experimentId !== this.id)
+      if (references && references.experimentId !== this.records.id)
         throw new Error('Evidence belongs to another experiment');
       if (view !== 'delivery' && references?.summary)
         summaries.push(executionEvidenceValue(references.summary));

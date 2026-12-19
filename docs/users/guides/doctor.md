@@ -10,11 +10,8 @@ English | [简体中文](doctor_zh.md) · [Getting started](../getting-started.m
 arsi doctor my-experiment/recipe.yaml
 ```
 
-For a baseline specified by `artifactRef`, pass `--id <experiment-id>` or use `{ experimentId }` in the SDK. The probe reads artifacts from that experiment and writes only to temporary storage.
-
-For a new run, copy the baseline into the destination experiment first. With an SDK runtime, use `await runtime.manager.artifactsFor('new').putJson(await runtime.manager.artifactsFor('source').readJson(artifactRef))`. Use the same Recipe and `--id new` for both `arsi doctor` and `arsi run`. Alternatively, materialize the source snapshot with `await runtime.manager.artifactsFor('source').materialize(artifactRef, './baseline')` and set `baseline.directory` to that directory instead of using `artifactRef`.
-
 - From a source checkout, run `pnpm build` first. Set the environment variables required by the selected components before running `pnpm arsi doctor my-experiment/recipe.yaml`.
+- For `baseline.artifactRef`, copy the baseline to the target experiment (`readJson` from the source, `putJson` in the target) and use the same `--id` for `arsi doctor` and `arsi run`. Alternatively, point `baseline.directory` to an exported snapshot.
 - `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible bindings, proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
 
 ### Node.js SDK
@@ -26,7 +23,7 @@ const { checks } = await doctor('my-experiment/recipe.yaml');
 const failures = checks.filter((check) => check.status === 'failed');
 ```
 
-Pass an optional second argument to select extension directories (`pluginDirectories`), set the extension home (`homeDirectory`), override the project root or runtime directory (`rootDirectory`, `directory`), or supply an `AbortSignal` (`signal`).
+Pass an optional second argument to select extension directories (`pluginDirectories`), set the extension home (`homeDirectory`), override the project root or runtime directory (`rootDirectory`, `directory`), select the experiment for baseline artifacts (`experimentId`), or supply an `AbortSignal` (`signal`).
 
 On cancellation, `doctor()` awaits runtime disposal and rejects with `signal.reason`. If cleanup also failed, the error carries the abort reason in `interruption` and the cleanup failure in `cause` (an `AggregateError` for multiple failures). A bounded probe that ignores cancellation may still be running after its 15-second grace period, even when the call has rejected.
 

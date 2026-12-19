@@ -24,15 +24,15 @@ try {
 
 Register in this host using `pluginDirectories` or the corresponding `runtime.registry` method. Use `registerApplication(definition)` for Applications, `registerOperation(definition)` for other plugins, and `registerPolicy(id, absolutePath)` for Policies. `runtime` exposes context, registry, manager and dispose; there are no recipes/definitions/runs/queries service facades. A separate CLI process does not inherit registrations.
 
-With standard runtime services, `manager.run()` supervises experiments using built-ins and extensions loaded via `pluginDirectories`. The worker reloads those extensions on restart. The Recipe defaults to `basic`; select `repair` or set `watchdog: false` as needed. With extra in-memory registrations or injected services, set `watchdog: false` to run in the host process. Explicit supervision requires a runtime the worker can recreate.
+With standard runtime services, `manager.run()` supervises experiments using built-ins and extensions loaded via `pluginDirectories`. The worker reloads those extensions on restart. Watchdog defaults to `basic` and also supports `repair`. Set `watchdog: false` for in-memory registrations or injected services that the worker cannot recreate.
 
 `manager.run(path, { id?, resume?, signal? })` is awaited by its owner. For cancellation pass an AbortController signal or await `manager.cancel(id)`, then observe completion/cleanup. `manager.get(id)` returns the record; `manager.list()` returns records. Read [recovery](cli.md#resume-an-existing-experiment) before resuming uncertain effects.
 
-Use execution-scoped [services](runtime-services.md) inside plugins. Host context does not grant permission to create arbitrary experiment facts. Use `manager.records(experimentId)` and `manager.artifactsFor(experimentId)` for inspection; do not mutate stored facts directly.
+Use execution-scoped [services](runtime-services.md) inside plugins. Host context does not grant permission to create arbitrary experiment facts. Inspect records and artifacts with `manager.records(id)` and `manager.artifactsFor(id)`. Do not mutate facts directly.
 
 ## Stage handoff
 
-Read the selected candidate fact by its returned candidateRef, retain its paired measurementRef, and use `runtime.manager.artifactsFor(experimentId).materialize(candidate.artifactRef, destination)` to produce the next baseline. The destination must be a new or empty real directory (not a symlink). Materialization does not merge into or overwrite a previous output; use a fresh directory for repeated inspection. For another experiment, use the materialized directory as the baseline. A bare `artifactRef` resolves only in the target experiment. Start a new ID when the next stage changes the Policy shape, and record the prior selection as provenance. The new Application creates a fresh baseline candidate; it does not automatically inherit cross-experiment parentRef.
+Keep the selected `candidateRef` and its paired `measurementRef`. Use `runtime.manager.artifactsFor(id).materialize(candidate.artifactRef, destination)` to export the baseline to a new or empty directory. Symlinks are rejected. For another experiment, use `baseline.directory` or copy the artifact into its store before using `baseline.artifactRef`. A Policy shape change requires a new experiment ID. Record the prior selection because the new baseline has no inherited `parentRef`.
 
 ## Validation and error boundaries
 

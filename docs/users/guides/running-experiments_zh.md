@@ -94,10 +94,10 @@ arsi show terminal-skills-01
 
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
 
-实验记录保存在 `.rsi/experiments/<experiment-id>/` 下。`experiment.json` 保存初始定义。重试时锁定的新定义保存在 `runtime/definitions/<seq>.json`，由 `history.jsonl` 中的事件引用。读取日志时以 `head.json` 的 `committedSeq` 和 `committedBytes` 为准，忽略中断时可能留下的未提交尾部。`result.json` 保存最终输出。备份时请保留整个实验目录，包括存放文件快照、评测证据和较大调用数据的 `artifacts/`。对于旧格式的实验，可用原版本续跑，或换用新的实验 ID 重新运行。
+实验记录和制品保存在 `.rsi/experiments/<experiment-id>/`，请备份整个目录。旧格式实验可用原版本续跑，或换用新 ID 重新运行。
 
-- 用 `arsi history <experiment-id>` 查看事件。将返回的 `through` 传给 `--after` 可继续读取。
-- 用 `arsi attempts <experiment-id> <call-id>` 列出历次调用尝试，追加 `--attempt <attempt-id>` 查看该次尝试的输入和输出预览。
+- 用 `arsi history <experiment-id>` 查看已提交的事件。将返回的 `through` 值传给 `--after` 可继续读取。
+- 用 `arsi attempts <experiment-id> <call-id>` 查看历次尝试，追加 `--attempt <attempt-id>` 预览输入和输出。
 - 重试时需保留存储，并提供有效的 Recipe 及其引用的资源。
 
 ## 取消与恢复
@@ -182,7 +182,7 @@ arsi dashboard --port <端口号>
 
 运行 `arsi dashboard --public-read-only --port 4317` 可公开展示一个工作区。能访问此端口的人无需登录即可读取实验记录、产物、提示词和 Agent 轨迹，请选用内容可公开的工作区。服务端仅接受 GET 和 HEAD 请求，并停用本地文件变更预览。
 
-从已有 `.rsi/` 的实验工作区运行。工作台以web的形式展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。对于重试过的调用，可在 **Call history** 中通过 **Attempt** 查看重试前的输入和结果。
+从已有 `.rsi/` 的实验工作区运行。工作台以web的形式展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。在 **Call history** 中选择 **Attempt** 可查看历次尝试。
 
 运行 `arsi dashboard --tracer` 可在本机端口 `8787` 启动或复用 Evaluator Tracer。在工作台侧栏点击 **Open Tracer**，再用 Tracer 的 **Open Directory** 导入包含已保存轨迹的 Evaluator 评测目录。Collector 在后台运行，导入数据保存在 `.rsi/tracer/` 下。
 

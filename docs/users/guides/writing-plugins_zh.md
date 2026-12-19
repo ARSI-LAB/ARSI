@@ -370,7 +370,7 @@ Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数
 | 调用其他绑定       | `invoke(bindingName, input)`                             | 经过 Runtime 的契约校验、预算检查、调用记录和修订选择。                  |
 | 调用 Agent         | `invokeAgent(agentRef, input)`                           | 按 `agentRef` 选择 Recipe 绑定，把 `input` 交给 Agent。                  |
 | 读取证据           | `readEvidence(refs, options?)`                           | 按需选择 `view`、文件或 JSON 格式及 `maxBytes`，取得本次允许读取的证据。 |
-| 记录用量           | `charge(metric, amount)`                                 | 必须用 `await` 记录用量并检查预算。`scopes` 是保留名称。                    |
+| 记录用量           | `charge(metric, amount)`                                 | 用 `await` 记录用量并检查预算。`scopes` 为保留名称。                     |
 | 订阅事件           | `event`                                                  | 监听运行事件，结束时取消订阅；见 [Runtime 事件](runtime-events_zh.md)。  |
 
 `context.readEvidence(refs)` 默认以 JSON 模式使用 `view: 'execution'`（返回有界预览）。传入 `{ format: 'files', view: 'training' }` 可同时读取完整脱敏执行文件、已授权的指标和逐项判题反馈；`format: 'files'` 仅支持 `'execution'` 和 `'training'`。JSON 模式下，`'training-summary'`（以及 `'training'`）返回带已授权反馈的有界预览，`'delivery'` 返回匿名交付物预览。Memory 和 Reflection 默认使用 `training`，对评判结果盲测的 Policy 必须显式设置 `evidence: { view: execution }`。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
@@ -448,9 +448,7 @@ try {
 | `homeDirectory`     | 用户级扩展主目录；填 `false` 可禁用自动加载。    | `~/.arsi`。              |
 | `pluginDirectories` | 额外加载的扩展目录数组，路径相对于当前进程目录。 | 不加载额外目录。         |
 
-用 `runtime.manager.artifactsFor(experimentId)` 读取制品，或用 `runtime.manager.experimentContext(experimentId)` 获取该实验的制品和工作区服务。插件通过 `context.artifacts` 访问。若在 `createRuntime` 中传入自定义 `facts`、`artifactsFor(experimentId)` 或 `workspacesFor(experimentId, artifacts)`，请在 Recipe 中设置 `watchdog: false`。独立的工作进程无法使用宿主进程中的存储对象和函数。
-
-使用自定义 `facts` 存储执行实验时，需实现 `RuntimeFactStore.commitAttempt(receipt, change)`。若调用计入操作次数，须将运行中的回执和 `change.operation.counters` 一起原子提交。
+宿主通过 `runtime.manager.artifactsFor(id)` 访问实验制品，或用 `runtime.manager.experimentContext(id)` 同时访问工作区。自定义 `facts`、`artifactsFor` 或 `workspacesFor` 时，在 Recipe 中设置 `watchdog: false`。自定义 `facts` 还需实现 `commitAttempt`，将调用回执与相应的预算变更一并原子提交。
 
 宿主中的注册只对该 Runtime 生效。另行启动 CLI 时，将扩展放入默认用户级目录自动加载，或使用 `--plugin-dir` 指定扩展目录。
 

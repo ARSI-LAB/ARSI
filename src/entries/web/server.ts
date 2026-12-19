@@ -10,7 +10,13 @@ import type { Registry } from '../../runtime/registry/index.js';
 export interface ServerRuntime {
   manager: Pick<
     Manager,
-    'list' | 'get' | 'cancel' | 'facts' | 'artifacts' | 'reflection' | 'memory'
+    | 'list'
+    | 'get'
+    | 'cancel'
+    | 'facts'
+    | 'artifactsFor'
+    | 'reflection'
+    | 'memory'
   > & { readonly directory?: string };
   registry: Pick<Registry, 'catalog'> & Partial<Pick<Registry, 'get'>>;
 }
@@ -59,7 +65,7 @@ export async function createServer(
   });
   const queries = new ObservationQueries(
     runtime.manager.facts,
-    runtime.manager.artifacts,
+    runtime.manager.artifactsFor,
     runtime.manager.directory,
     runtime.registry.get
       ? () => {

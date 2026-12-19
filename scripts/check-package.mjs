@@ -760,9 +760,10 @@ try {
  const workbook=new ExcelJS.Workbook();workbook.addWorksheet('Consumer').getCell('A1').value={formula:'1+1',result:2};
  const sourceFiles=${JSON.stringify(previewFixtures)};
  sourceFiles.push({path:'consumer.xlsx',mode:420,base64:Buffer.from(await workbook.xlsx.writeBuffer()).toString('base64')});
- const artifactRef=await runtime.manager.artifacts.putJson({kind:'file-tree',files:sourceFiles});
+ const artifacts=runtime.manager.artifactsFor('consumer');
+ const artifactRef=await artifacts.putJson({kind:'file-tree',files:sourceFiles});
  const previewFiles={};
- const previews=await prepareDocumentPreviews({sources:sourceFiles.map((file,index)=>({artifactRef,path:file.path,pointer:'/files/'+index,access:'delivery'})),files:previewFiles,artifacts:runtime.manager.artifacts,signal:new AbortController().signal});
+ const previews=await prepareDocumentPreviews({sources:sourceFiles.map((file,index)=>({artifactRef,path:file.path,pointer:'/files/'+index,access:'delivery'})),files:previewFiles,artifacts,signal:new AbortController().signal});
  assert.deepEqual(previews.map(preview=>preview.inspection),['complete','complete','complete'],'installed parsers extract all supported formats');
  assert.match(JSON.stringify(previewFiles),/Top left/);assert.match(JSON.stringify(previewFiles),/Second page/);assert.match(JSON.stringify(previewFiles),/savedResult/);
  const prompt=fileURLToPath(new URL('plugins/reflection-agent/prompt.md',installed));
@@ -770,7 +771,7 @@ try {
  const reviewer=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/reviewer.md',installed)));
  assert.ok((await readFile(reviewer,'utf8')).trim());
  const {createProjectSubagentTool}=await import(new URL('plugins/agent-pi/subagent.js',installed));
- const projectContext=context.extend({callId:'consumer',directory:${JSON.stringify(outside)},artifacts:runtime.manager.artifacts,workspaces:runtime.manager.workspaces});
+ const projectContext=runtime.manager.experimentContext('consumer').extend({callId:'consumer',directory:${JSON.stringify(outside)}});
  const project=await prepareAgentProject(projectContext,'Delegate an inspection.',{},[],[{name:'reviewer',description:'Inspect evidence',prompt:reviewer}]);
  assert.equal((await createProjectSubagentTool(project,async()=>({text:'Consumer finding'}))).name,'subagent','installed delegation tool loads without source checkout resources');
  for(const goal of ['generic','proposer','proposer-office','memory','selector']){
@@ -896,7 +897,12 @@ console.log('Installed resources and managed ctx.event subscriptions, publishing
     join(consumer, 'events-consumer.ts'),
     `
 import type { Context, Events } from '@deepseek-ai/cordis';
-import { Registry } from 'arsi';
+import { Registry, createRuntime } from 'arsi';
+async function boundArtifacts() {
+  const runtime = await createRuntime();
+  const bound = runtime.manager.experimentContext('sample');
+  return [bound.artifacts, bound.workspaces];
+}
 import { defineContract, RuntimeContext, type JsonObject, type Operation, type OperationDefinition, type EventPipeline, type OperatorbenchInput, type OperatorbenchOutput, type OperatorProposerInput, type OperatorProposerOutput, type OperatorSummarizerInput, type OperatorSummarizerOutput, type MetricSelectorOutput, type BindingDeclaration } from 'arsi/contracts';
 export const configuredBinding: BindingDeclaration = { plugin: 'consumer.worker', config: {} };
 declare module 'arsi/contracts' {
@@ -1068,6 +1074,8 @@ export function register(registry: import('arsi').Registry): void {
     });
   }
   const invalidConsumers = {
+    'host-artifacts': `import {createRuntime} from 'arsi';const runtime=await createRuntime();await runtime.context.artifacts.readJson('unbound');`,
+    'host-workspaces': `import {createRuntime} from 'arsi';const runtime=await createRuntime();void runtime.manager.context.workspaces;`,
     'unknown-event': `services.event.emit('consumer/missing', {});`,
     'event-payload': `services.event.emit({tag:'publisher'}, 'consumer/notice', {count:'wrong'});`,
     'event-this': `services.event.emit({tag:1}, 'consumer/notice', {count:1});`,
@@ -1105,7 +1113,9 @@ export function register(registry: import('arsi').Registry): void {
     }
     assert.match(
       diagnostics,
-      /error TS(?:2322|2345|2353|2684|2769)/,
+      name.startsWith('host-')
+        ? /error TS2339: Property '(artifacts|workspaces)'/
+        : /error TS(?:2322|2345|2353|2684|2769)/,
       `${name} fails at the public context or event contract`,
     );
   }

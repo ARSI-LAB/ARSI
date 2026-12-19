@@ -24,10 +24,12 @@ import type {
   ObservationSource,
 } from '../../src/contracts/observation.js';
 import type {
+  ExperimentUpdates,
   ExperimentDetails,
   ArtifactPreview,
   CallDetail,
   CallSummary,
+  AttemptSummary,
   CandidateSummary,
   ExperimentOverview,
   ExperimentSummary,
@@ -45,6 +47,7 @@ export type {
   ResultReference,
   CallDetail,
   CallSummary,
+  AttemptSummary,
   CandidateSummary,
   ExperimentOverview,
   ExperimentSummary,
@@ -166,6 +169,9 @@ function parseCall(raw: unknown): CallSummary {
   const data = record(raw);
   return {
     callId: text(data.callId),
+    ...(data.attemptId === undefined
+      ? {}
+      : { attemptId: text(data.attemptId) }),
     parentCallId: nullable(data.parentCallId),
     bindingId: text(data.bindingId),
     memoryRef: data.memoryRef == null ? null : text(data.memoryRef),
@@ -180,6 +186,21 @@ function parseCall(raw: unknown): CallSummary {
     error: nullable(data.error),
   };
 }
+export function parseAttempts(raw: unknown): AttemptSummary[] {
+  return array(raw, (item) => {
+    const data = record(item);
+    return {
+      ...parseCall(data),
+      attemptId: text(data.attemptId),
+      ownerAttemptId: text(data.ownerAttemptId),
+      ...(data.reusedByAttemptIds === undefined
+        ? {}
+        : { reusedByAttemptIds: array(data.reusedByAttemptIds, text) }),
+      retryOf: nullable(data.retryOf),
+      parentAttemptId: nullable(data.parentAttemptId),
+    };
+  });
+}
 export function parseCallDetail(raw: unknown): CallDetail {
   const data = record(raw);
   return {
@@ -193,6 +214,7 @@ function parseCandidate(raw: unknown): CandidateSummary {
   return {
     ref: text(data.ref),
     parentRef: nullable(data.parentRef),
+    createdByAttemptId: nullable(data.createdByAttemptId ?? null),
     artifactRef: text(data.artifactRef),
     batchPosition:
       data.batchPosition == null ? undefined : number(data.batchPosition),
@@ -226,6 +248,9 @@ export function parseMeasurement(raw: unknown): MeasurementSummary {
     ref: text(data.ref),
     candidateRef: text(data.candidateRef),
     callId: text(data.callId),
+    ...(data.attemptId === undefined
+      ? {}
+      : { attemptId: text(data.attemptId) }),
     status: text(data.status),
     coverage: text(data.coverage),
     comparisonKey: nullable(data.comparisonKey),
@@ -753,4 +778,28 @@ function validateStructureLinks(model: PolicyStructure): void {
       )
         invalid();
   }
+}
+
+export function parseUpdates(raw: unknown): ExperimentUpdates {
+  const data = record(raw);
+  const cursor = (value: unknown): number | null => {
+    if (value === null) return null;
+    const position = number(value);
+    if (!Number.isSafeInteger(position) || position < 0)
+      throw new Error('Invalid experiment records cursor');
+    return position;
+  };
+  return {
+    ...(data.candidateError === undefined
+      ? {}
+      : { candidateError: text(data.candidateError) }),
+    ...(data.measurementError === undefined
+      ? {}
+      : { measurementError: text(data.measurementError) }),
+    seq: cursor(data.seq),
+    nextOffset: cursor(data.nextOffset),
+    calls: array(data.calls, parseCall),
+    candidates: array(data.candidates, parseCandidate),
+    measurements: array(data.measurements, parseMeasurement),
+  };
 }

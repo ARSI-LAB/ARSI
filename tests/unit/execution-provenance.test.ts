@@ -134,7 +134,7 @@ test('Manager loop candidates retain their producer paths through child applicat
     }),
   );
   await manager.run(recipe, { id: 'test' });
-  const queries = new ObservationQueries(manager.facts, manager.artifacts);
+  const queries = new ObservationQueries(manager.facts, manager.artifactsFor);
   const candidates = (await queries.candidates('test')).items;
   const calls = (await queries.calls('test')).items;
   const labels = buildRoundLabels(candidates, calls, []);

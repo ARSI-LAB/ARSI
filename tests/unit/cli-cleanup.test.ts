@@ -350,7 +350,7 @@ test('manual cleanup reaches the archived plugin and its unstarted replacement a
           manager.directory,
           'experiments',
           'test',
-          'calls',
+          'traces',
           String(receipt.key),
           'sdk-config.json',
         ),
@@ -683,13 +683,17 @@ test('standalone cleanup previews saved Application and evolution bindings witho
     recipe,
   });
   const preview = async () => {
-    const results = await dispatchRecipeCleanup(registry, manager.context, {
-      experimentId: id,
-      dataDirectory: manager.directory,
-      facts: manager.facts,
-      dryRun: true,
-      signal: new AbortController().signal,
-    });
+    const results = await dispatchRecipeCleanup(
+      registry,
+      manager.experimentContext(id),
+      {
+        experimentId: id,
+        dataDirectory: manager.directory,
+        facts: manager.facts,
+        dryRun: true,
+        signal: new AbortController().signal,
+      },
+    );
     return results.map(({ bindingId, pluginId, status }) => {
       assert.equal(status, 'preview');
       return [bindingId, pluginId];
@@ -857,10 +861,18 @@ test('workspace previews are read-only and --all continues past failed and pendi
   assert.deepEqual(executed, []);
   assert.deepEqual(await receipts(), before);
 
-  await writeFile(
-    join(manager.directory, 'facts', 'experiments', 'a-damaged.json'),
-    '{',
+  await manager.facts.write('experiments', 'a-damaged', {
+    id: 'a-damaged',
+    status: 'failed',
+  });
+  const damagedHead = join(
+    manager.directory,
+    'experiments',
+    'a-damaged',
+    'head.json',
   );
+  const savedHead = await readFile(damagedHead);
+  await writeFile(damagedHead, '{');
   const first = await command('cleanup', '--all');
   assert.equal(first.exitCode, 1);
   const {
@@ -881,6 +893,7 @@ test('workspace previews are read-only and --all continues past failed and pendi
     ['pending', 'complete'],
   );
 
+  await writeFile(damagedHead, savedHead);
   await manager.facts.write('experiments', 'a-damaged', {
     id: 'a-damaged',
     status: 'failed',

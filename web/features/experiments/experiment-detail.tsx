@@ -118,7 +118,13 @@ export function Experiment({
         <Recipe id={id} />
       ) : result.data ? (
         <RoundLabels id={id} finished={!!result.data.finishedAt}>
-          <PresentationReady>
+          <PresentationReady
+            allowPartial={
+              view === 'calls' ||
+              view === 'candidates' ||
+              view === 'measurements'
+            }
+          >
             {view === 'results' ? (
               <>
                 {result.data.error ? (

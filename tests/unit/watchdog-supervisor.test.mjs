@@ -198,8 +198,13 @@ test('Cancellation after a recorded retry finalizes the incident and explicit re
     export function register() {
       if (!process.send) return;
       process.once('disconnect', () => {
-        const history = new URL('./.rsi/facts/watchdog/wd.json', import.meta.url);
-        if (!existsSync(history) || JSON.parse(readFileSync(history)).incidents.at(-1).outcome !== 'resuming') return;
+        const dir = new URL('./.rsi/experiments/wd/', import.meta.url);
+        const head = new URL('head.json',dir);
+        if (!existsSync(head)) return;
+        const {committedBytes}=JSON.parse(readFileSync(head));
+        const events=readFileSync(new URL('history.jsonl',dir)).subarray(0,committedBytes).toString().trimEnd().split('\\n').map(line=>JSON.parse(line));
+        const entry=events.findLast(event=>event.type==='watchdog.incident');
+        if (!entry || JSON.parse(readFileSync(new URL('runtime/watchdog/'+entry.data.file+'.json',dir))).incidents.at(-1).outcome !== 'resuming') return;
         writeFileSync(new URL('./pending-restart', import.meta.url), 'ready');
         setTimeout(() => {}, 120000);
       });

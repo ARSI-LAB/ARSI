@@ -1781,9 +1781,9 @@ test('operator source bytes follow the explicit Application Target rather than a
         string(object(result.output).candidateRef),
       );
       const tree = object(
-        await fixture.runtime.manager.artifacts.readJson(
-          string(candidate.artifactRef),
-        ),
+        await fixture.runtime.manager
+          .artifactsFor('large-source-permitted')
+          .readJson(string(candidate.artifactRef)),
       );
       assert.equal(
         Buffer.from(
@@ -1802,9 +1802,9 @@ test('operator source bytes follow the explicit Application Target rather than a
       assert.equal(output.reasonCode, 'invalid-model-output');
       assert.equal(output.diffRef, null);
       const error = object(
-        await fixture.runtime.manager.artifacts.readJson(
-          string(output.errorRef),
-        ),
+        await fixture.runtime.manager
+          .artifactsFor('large-source-rejected')
+          .readJson(string(output.errorRef)),
       );
       assert.match(string(error.message), /content size outside bounds/);
       assert.equal(

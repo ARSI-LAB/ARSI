@@ -112,7 +112,7 @@ async function fixture(
   const server = await createServer({
     manager: {
       facts,
-      artifacts,
+      artifactsFor: () => artifacts,
       list: () => facts.list('experiments'),
       get: (id) => facts.read('experiments', id),
       memory: () => {

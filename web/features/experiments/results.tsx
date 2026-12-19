@@ -3,8 +3,6 @@ import { useRoundLabels, useCallRecords } from './round-labels';
 import React from 'react';
 import {
   parseDetails,
-  parseMeasurements,
-  parseCandidates,
   type ExperimentDetails,
 } from '../../api/observation-client';
 import { route } from '../../app/routing';
@@ -17,7 +15,7 @@ import {
 import { Card, CardContent, CardHeader } from '../../components/ui/card';
 import { finalResults } from './final-results';
 import { comparableBaseline } from './experiment-summary';
-import { useAllObservations, useObservation } from './use-observation';
+import { useObservation } from './use-observation';
 import { InferenceReport } from './inference-report';
 import { inferenceSummary } from './inference-summary';
 import { Measurements } from './measurements';
@@ -54,19 +52,13 @@ export function Results({
 }): React.JSX.Element {
   const labels = useRoundLabels();
   const records = useCallRecords();
-  const candidates = useAllObservations(
-    `/${encodeURIComponent(id)}/candidates`,
-    parseCandidates,
-  );
+  const candidates = records.candidates;
   const details = useObservation(
     `/${encodeURIComponent(id)}/details`,
     parseDetails,
   );
   const references = details.data?.resultReferences ?? [];
-  const measurements = useAllObservations(
-    `/${encodeURIComponent(id)}/measurements`,
-    parseMeasurements,
-  );
+  const measurements = records.measurements;
   const final = finalResults(references, measurements.data?.items ?? []);
   const metricKey = (metric: { name: string; unit: string }): string =>
     JSON.stringify([metric.name, metric.unit]);

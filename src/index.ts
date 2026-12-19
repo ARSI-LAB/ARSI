@@ -1,7 +1,13 @@
+export type {
+  RuntimeFactStore,
+  AttemptWrite,
+  OperationCharge,
+} from './runtime/storage/experiment-records.js';
 export { doctor, type DoctorOptions } from './runtime/doctor/index.js';
 export {
   createRuntime,
   type Runtime,
+  type HostContext,
   type RuntimeOptions,
 } from './runtime/context.js';
 export { Registry } from './runtime/registry/index.js';
@@ -43,3 +49,13 @@ export {
   requestFileEdit,
   agentConfigSchema,
 } from './plugins/shared/agent-editing/index.js';
+
+export type {
+  AttemptSummary,
+  CallDetail,
+  CallTrace,
+  CallInstructions,
+  HistoryChange,
+  HistoryPage,
+  ExperimentUpdates,
+} from './contracts/observation.js';

@@ -648,8 +648,10 @@ test('terminal persistence failure closes business admission and never publishes
     plugins: [definition],
     bindings: { observer: { plugin: definition.id, config: {} } },
   });
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
-  fixture.manager.facts.write = async (kind, id, value) => {
+  const write = fixture.manager
+    .records('test')
+    .write.bind(fixture.manager.records('test'));
+  fixture.manager.records('test').write = async (kind, id, value) => {
     if (kind === 'experiments' && value.status !== 'running')
       throw new Error('terminal persistence unavailable');
     await write(kind, id, value);

@@ -272,7 +272,7 @@ ${failure}
           fixture.manager.directory,
           'experiments',
           'test',
-          'calls',
+          'traces',
           string(receipt.callId),
         ),
         0,

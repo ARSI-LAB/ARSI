@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { mkdir, rm, utimes } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
+import { atomic } from '../../src/runtime/storage/index.js';
 import test from 'node:test';
 import { lock } from 'proper-lockfile';
 import { cleanupExperiment } from '../../src/entries/cli/cleanup.js';
@@ -85,21 +86,36 @@ test('source application ignores an expired guardian only after worker and clean
     status: 'cancelled',
   });
   assert.deepEqual(await blockers(), []);
-  await facts.write('cleanup', 'test', {
-    experimentId: 'other',
-    status: 'succeeded',
-  });
+  const foreign = { experimentId: 'other', status: 'succeeded' };
+  await assert.rejects(
+    facts.write('cleanup', 'test', foreign),
+    /another experiment/,
+  );
+  // Simulate a damaged receipt bypassing the writer's ownership check.
+  await atomic(
+    join(directory, 'experiments', 'test', 'runtime', 'cleanup.json'),
+    foreign,
+  );
   assert.deepEqual(await blockers(), ['test']);
   await facts.write('cleanup', 'test', {
     experimentId: 'test',
     status: 'succeeded',
   });
   assert.deepEqual(await blockers(), []);
-  await facts.write('experiments', 'test', {
-    id: 'other',
-    status: 'succeeded',
-  });
+  const wrongOwner = { id: 'other', status: 'succeeded' };
+  await assert.rejects(
+    facts.write('experiments', 'test', wrongOwner),
+    /another experiment/,
+  );
+  const read = facts.read.bind(facts);
+  const corrupt = t.mock.method(
+    facts,
+    'read',
+    async (kind: string, key: string) =>
+      kind === 'experiments' && key === 'test' ? wrongOwner : read(kind, key),
+  );
   assert.deepEqual(await blockers(), ['test']);
+  corrupt.mock.restore();
   await facts.write('experiments', 'test', { id: 'test', status: 'succeeded' });
   assert.deepEqual(await blockers(), []);
   await mkdir(worker, { recursive: true });

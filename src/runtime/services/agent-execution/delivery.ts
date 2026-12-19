@@ -53,6 +53,7 @@ type Checkpoint = {
 };
 
 type ReturnedRound = {
+  traceAttemptId: string;
   text: string;
   workspace: string;
   accepted: AgentToolCall[];
@@ -76,6 +77,7 @@ function readReturned(value: unknown): ReturnedRound {
   if (typeof data.text !== 'string')
     throw new Error('Expected returned Agent text');
   return {
+    traceAttemptId: string(data.traceAttemptId),
     text: data.text,
     workspace,
     accepted: readAccepted(data.accepted),
@@ -328,6 +330,10 @@ export async function deliverAgentTask(
           continue;
         }
         returned = {
+          traceAttemptId:
+            configuredKey === undefined
+              ? context.callId
+              : context.idempotencyKey,
           text: result.text,
           workspace: basename(directory),
           accepted,
@@ -411,6 +417,7 @@ export async function deliverAgentTask(
         // Record the complete delivery before publishing its content-addressed manifest.
         await save({
           phase: 'sealed',
+          traceAttemptId: returned.traceAttemptId,
           result: output,
           ...(manifest ? { snapshot: manifest } : {}),
         });

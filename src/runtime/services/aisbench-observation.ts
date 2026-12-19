@@ -563,7 +563,7 @@ export async function readAisbenchReports(
             await realpath(resolve(directory)),
             'experiments',
             safeId(experiment),
-            'calls',
+            'traces',
             safeId(callId),
           );
           const attempts = await directories(join(base, 'attempts'));

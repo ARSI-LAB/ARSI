@@ -36,7 +36,7 @@ test('native observations use the measurement’s own run, preserve zero and exp
   });
   const dir = join(
     root,
-    'experiments/mine/calls/call/attempts/first/sdk/saved/c2',
+    'experiments/mine/traces/call/attempts/first/sdk/saved/c2',
   );
   const report = 'performance/outputs/one/performances/synthetic/synthetic';
   await mkdir(join(dir, report, '..'), { recursive: true });
@@ -127,7 +127,7 @@ test('native observations use the measurement’s own run, preserve zero and exp
     )![0]!;
   const brokenRetry = join(
     root,
-    'experiments/mine/calls/call/attempts/broken/sdk/saved/c2',
+    'experiments/mine/traces/call/attempts/broken/sdk/saved/c2',
   );
   await mkdir(brokenRetry, { recursive: true });
   await writeFile(join(brokenRetry, 'measurement.json'), '{');

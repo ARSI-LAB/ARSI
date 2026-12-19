@@ -1,8 +1,10 @@
+import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { RuntimeContext } from '../../contracts/index.js';
 import type { Runtime } from '../context.js';
+import { FileWorkspaces } from '../storage/index.js';
 import { Manager } from '../manager/index.js';
 
 interface CleanupFailure {
@@ -36,32 +38,40 @@ async function rejectExperimentOperation(): Promise<never> {
 }
 
 function createProbeContext(
-  sourceRuntime: Runtime,
+  source: RuntimeContext['artifacts'] | undefined,
   probeManager: Manager,
   signal: AbortSignal,
 ): RuntimeContext {
-  const probeArtifacts = probeManager.artifacts;
+  const experimentId = 'doctor-' + randomUUID();
+  const probeArtifacts = probeManager.artifactsFor(experimentId);
+  // Reads may use the explicitly selected experiment. Writes always stay in the probe.
+  const artifacts: RuntimeContext['artifacts'] = source
+    ? {
+        putJson: probeArtifacts.putJson.bind(probeArtifacts),
+        capture: probeArtifacts.capture.bind(probeArtifacts),
+        readJson: (ref, maxBytes) =>
+          readArtifactWithFallback(
+            () => probeArtifacts.readJson(ref, maxBytes),
+            () => source.readJson(ref, maxBytes),
+          ),
+        materialize: (ref, directory) =>
+          readArtifactWithFallback(
+            () => probeArtifacts.materialize(ref, directory),
+            () => source.materialize(ref, directory),
+          ),
+      }
+    : probeArtifacts;
   return probeManager.context.extend({
     signal,
     cleanup: new AbortController().signal,
-    experimentId: 'doctor',
+    experimentId,
+    facts: probeManager.records(experimentId),
     callId: 'doctor',
-    // Existing artifacts are inputs. Captures and writes belong to probe storage.
-    artifacts: {
-      putJson: probeArtifacts.putJson.bind(probeArtifacts),
-      capture: probeArtifacts.capture.bind(probeArtifacts),
-      readJson: (artifactRef: string) =>
-        readArtifactWithFallback(
-          () => probeArtifacts.readJson(artifactRef),
-          () => sourceRuntime.context.artifacts.readJson(artifactRef),
-        ),
-      materialize: (artifactRef: string, directory: string) =>
-        readArtifactWithFallback(
-          () => probeArtifacts.materialize(artifactRef, directory),
-          () =>
-            sourceRuntime.context.artifacts.materialize(artifactRef, directory),
-        ),
-    },
+    artifacts,
+    workspaces: new FileWorkspaces(
+      join(probeManager.directory, 'workspaces'),
+      artifacts,
+    ),
     invoke: rejectExperimentOperation,
     invokeAgent: rejectExperimentOperation,
     application: rejectExperimentOperation,
@@ -95,6 +105,7 @@ async function disposeProbeRuntime(
 export async function openProbeRuntime(
   sourceRuntime: Runtime,
   signal: AbortSignal,
+  experimentId?: string,
 ): Promise<ProbeRuntime> {
   const temporaryDirectory = await mkdtemp(join(tmpdir(), 'arsi-doctor-'));
   let probeManager: Manager | undefined;
@@ -108,7 +119,13 @@ export async function openProbeRuntime(
       directory: temporaryDirectory,
     });
     probeManager = manager;
-    const probeContext = createProbeContext(sourceRuntime, manager, signal);
+    const probeContext = createProbeContext(
+      experimentId === undefined
+        ? undefined
+        : sourceRuntime.manager.artifactsFor(experimentId),
+      manager,
+      signal,
+    );
     return {
       async createBindingContext(
         bindingIndex,

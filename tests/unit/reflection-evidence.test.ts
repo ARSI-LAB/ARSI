@@ -260,7 +260,7 @@ test('actual request, workspace, diagnostic trace and patch files are readable a
     agentProjectArtifactRef,
     output: { text: 'No changes.' },
   });
-  const callDirectory = join(f.root, 'experiments/experiment/calls/agent');
+  const callDirectory = join(f.root, 'experiments/experiment/traces/agent');
   await mkdir(callDirectory, { recursive: true });
   const recorder = new FileAgentRecorder(callDirectory);
   recorder.record({
@@ -1387,7 +1387,7 @@ test('Reflection reads the current retry conversation and its payloads', async (
     attemptId: 'retry',
   });
   const recorder = new FileAgentRecorder(
-    join(f.root, 'experiments/experiment/calls/agent/attempts/retry'),
+    join(f.root, 'experiments/experiment/traces/agent/attempts/retry'),
   );
   recorder.record({
     runId: 'main',
@@ -1586,7 +1586,7 @@ test('Reflection mounts scoped operator round summaries only in training views w
   });
   const agentDirectory = join(
     f.root,
-    'experiments/experiment/calls/summarizer-agent',
+    'experiments/experiment/traces/summarizer-agent',
   );
   await mkdir(agentDirectory, { recursive: true });
   const recorder = new FileAgentRecorder(agentDirectory);

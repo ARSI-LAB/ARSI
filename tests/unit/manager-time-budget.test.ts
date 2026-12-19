@@ -1,22 +1,31 @@
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import test from 'node:test';
-import { setTimeout } from 'node:timers/promises';
 import { parse, stringify } from 'yaml';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { object, string } from '../../src/shared/json.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
-test('Manager records partial Policy output when elapsedWallMs is exhausted', async () => {
+test('Manager records partial Policy output when elapsedWallMs is exhausted', async (t) => {
+  const elapsedWallMs = 3000;
+  const deadline = new AbortController();
+  const nativeTimeout = AbortSignal.timeout;
+  t.mock.timers.enable({ apis: ['Date'], now: Date.now() });
+  t.mock.method(AbortSignal, 'timeout', (ms: number) =>
+    ms === elapsedWallMs ? deadline.signal : nativeTimeout(ms),
+  );
   let calls = 0;
   const fixture = await managerFixture(
     async (context) => {
       if (++calls === 1) return { measurementRef: 'confirmed' };
-      await setTimeout(30_000, undefined, { signal: context.signal });
+      // Expire only after the first result and state update are checkpointed.
+      t.mock.timers.tick(elapsedWallMs);
+      deadline.abort(new DOMException('Experiment timeout', 'TimeoutError'));
+      context.signal.throwIfAborted();
       return { measurementRef: 'unfinished' };
     },
     {
-      budget: { elapsedWallMs: 3000 },
+      budget: { elapsedWallMs },
       policy: {
         state_schema: { type: 'object' },
         state: { best: null },
@@ -48,7 +57,7 @@ test('Manager records partial Policy output when elapsedWallMs is exhausted', as
     },
   );
   try {
-    await assert.rejects(fixture.run(), /timeout/i);
+    await assert.rejects(fixture.run(), { name: 'TimeoutError' });
     const result = await fixture.manager.get('test');
     assert.equal(result.stopReason, 'budget-exhausted');
     assert.equal(result.budgetMetric, 'elapsedWallMs');
@@ -100,7 +109,7 @@ test('Manager enforces and displays an explicit operation limit and counts resum
     assert.equal(calls, 1);
     const queries = new ObservationQueries(
       fixture.manager.facts,
-      fixture.manager.artifacts,
+      fixture.manager.artifactsFor,
       fixture.manager.directory,
     );
     const capped = await queries.overview('test');

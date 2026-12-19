@@ -39,20 +39,21 @@ for (const status of ['running', 'unknown'] as const) {
     );
     t.after(() => fixture.dispose());
     const { manager } = fixture;
-    const write = manager.facts.write.bind(manager.facts);
+    const write = manager
+      .records('test')
+      .commitAttempt!.bind(manager.records('test'));
     let interrupted = false;
-    manager.facts.write = async (kind, id, value) => {
+    manager.records('test').commitAttempt = async (value, change) => {
       if (
         !interrupted &&
-        kind === 'calls' &&
         value.bindingId === 'agent' &&
-        value.status === 'running'
+        change.type === 'attempt.started'
       ) {
         interrupted = true;
-        await write(kind, id, { ...value, status });
+        await write({ ...value, status }, change);
         throw new Error('Interrupted before Agent admission');
       }
-      await write(kind, id, value);
+      await write(value, change);
     };
 
     await assert.rejects(fixture.run(), /Interrupted before Agent admission/);
@@ -152,6 +153,20 @@ for (const outcome of ['unknown', 'succeeded'] as const) {
       await assert.rejects(resume(), /outcome remains unconfirmed/);
       assert.deepEqual(submitted, [firstMessage]);
     } else {
+      // A failed parent can reuse the successful Agent before changing its request.
+      await assert.rejects(resume(), /Interrupted after Agent success/);
+      assert.deepEqual(submitted, [firstMessage]);
+      const parents = await manager.observations.attempts(
+        'test',
+        string(prior.parentCallId),
+      );
+      const agents = await manager.observations.attempts(
+        'test',
+        string(prior.callId),
+      );
+      assert.equal(agents.length, 1);
+      assert.equal(agents[0].ownerAttemptId, parents[0].attemptId);
+      assert.deepEqual(agents[0].reusedByAttemptIds, [parents[1].attemptId]);
       const messages = [secondMessage, firstMessage, secondMessage];
       const keys = new Set([prior.agentDeliveryKey]);
       for (const [index, message] of messages.entries()) {
@@ -165,7 +180,7 @@ for (const outcome of ['unknown', 'succeeded'] as const) {
       }
       assert.equal(keys.size, 4);
       assert.deepEqual(submitted, [firstMessage, ...messages]);
-      assert.equal(object((await manager.get('test')).usage).operations, 9);
+      assert.equal(object((await manager.get('test')).usage).operations, 10);
     }
   });
 }
@@ -178,8 +193,21 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
     configSchema: {},
     async create() {
       return {
-        async execute() {
+        async execute(_input, context) {
           launches++;
+          context.event.emit('rsi/agent-observation', {
+            runId: 'main',
+            event: { type: 'task.submitted', text: 'Recorded instruction' },
+          });
+          context.event.emit('rsi/agent-observation', {
+            runId: 'main',
+            event: {
+              type: 'message.completed',
+              messageId: 'reply',
+              role: 'assistant',
+              text: 'answer'.repeat(2000),
+            },
+          });
           return { text: 'Original delivery' };
         },
         async dispose() {},
@@ -216,19 +244,21 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
   );
   t.after(fixture.dispose);
   const { manager } = fixture;
-  const write = manager.facts.write.bind(manager.facts);
+  const write = manager
+    .records('test')
+    .commitAttempt!.bind(manager.records('test'));
   let interrupted = false;
-  manager.facts.write = async (kind, id, value) => {
+  manager.records('test').commitAttempt = async (value, change) => {
     if (
       !interrupted &&
-      kind === 'calls' &&
       value.bindingId === 'agent' &&
-      value.status === 'succeeded'
+      change.type === 'attempt.finished' &&
+      change.patch.status === 'succeeded'
     ) {
       interrupted = true;
       throw new Error('lost success receipt');
     }
-    return write(kind, id, value);
+    return write(value, change);
   };
   await assert.rejects(fixture.run(), /lost success receipt/);
   const prior = (await manager.facts.list('calls')).find(
@@ -241,8 +271,31 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
   assert.deepEqual(resumed.output, { text: 'Original delivery' });
   assert.equal(object(resumed.usage).operations, 3);
   assert.equal(launches, 1);
-  const receipt = await manager.facts.read('calls', string(prior.callId));
+  const callId = string(prior.callId);
+  const receipt = await manager.facts.read('calls', callId);
   assert.equal(receipt.status, 'succeeded');
+  const queries = manager.observations;
+  const retry = string(receipt.recoveredFrom);
+  const trace = await queries.callTrace('test', callId);
+  assert.equal(trace.total, 2);
+  assert.deepEqual(
+    await queries.callTrace('test', callId, 0, 50, retry),
+    trace,
+  );
+  assert.equal(
+    (await queries.callInstructions('test', callId, 'main', retry))
+      .submittedTask?.text,
+    'Recorded instruction',
+  );
+  const payload = await queries.agentPayload(
+    'test',
+    callId,
+    string(trace.items[1]!.payloadRef),
+    retry,
+  );
+  let content = '';
+  for await (const chunk of payload.setEncoding('utf8')) content += chunk;
+  assert.equal(object(JSON.parse(content)).text, 'answer'.repeat(2000));
   assert.deepEqual(
     await manager.facts.read('call-attempts', string(receipt.recoveredFrom)),
     prior,
@@ -293,19 +346,21 @@ test('a saved edit survives interruption before the Agent success receipt', asyn
     },
     { plugins: [agent], bindings: { agent: { plugin: agent.id, config: {} } } },
   );
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
+  const write = fixture.manager
+    .records('test')
+    .commitAttempt!.bind(fixture.manager.records('test'));
   let interrupted = false;
-  fixture.manager.facts.write = async (kind, id, value) => {
+  fixture.manager.records('test').commitAttempt = async (value, change) => {
     if (
       !interrupted &&
-      kind === 'calls' &&
       value.bindingId === 'agent' &&
-      value.status === 'succeeded'
+      change.type === 'attempt.finished' &&
+      change.patch.status === 'succeeded'
     ) {
       interrupted = true;
       throw new Error('lost success receipt');
     }
-    return write(kind, id, value);
+    return write(value, change);
   };
   try {
     await assert.rejects(fixture.run(), /lost success receipt/);
@@ -319,7 +374,7 @@ test('a saved edit survives interruption before the Agent success receipt', asyn
     const items = object(journal?.snapshot).items;
     assert.ok(Array.isArray(items));
     const capturedRef = string(object(items[0]).artifactRef);
-    const artifacts = fixture.manager.artifacts;
+    const artifacts = fixture.manager.artifactsFor('test');
     const read = artifacts.readJson.bind(artifacts);
     artifacts.readJson = async (ref, maxBytes) => {
       if (ref === capturedRef)
@@ -343,16 +398,16 @@ test('a saved edit survives interruption before the Agent success receipt', asyn
       (call) => call.bindingId === 'agent' && call.status === 'succeeded',
     )!;
     const manifest = object(
-      await fixture.manager.artifacts.readJson(
-        string(object(call.output).snapshotRef),
-      ),
+      await fixture.manager
+        .artifactsFor('test')
+        .readJson(string(object(call.output).snapshotRef)),
     );
     assert.equal(manifest.text, 'Modified source.');
     assert.ok(Array.isArray(manifest.items));
     const fileTree = object(
-      await fixture.manager.artifacts.readJson(
-        string(object(manifest.items[0]).artifactRef),
-      ),
+      await fixture.manager
+        .artifactsFor('test')
+        .readJson(string(object(manifest.items[0]).artifactRef)),
     );
     assert.ok(Array.isArray(fileTree.files));
     assert.deepEqual(
@@ -405,9 +460,9 @@ test('a missing capture directory is rejected without losing another candidate',
       (call) => call.bindingId === 'agent',
     )!;
     const manifest = object(
-      await fixture.manager.artifacts.readJson(
-        string(object(call.output).snapshotRef),
-      ),
+      await fixture.manager
+        .artifactsFor('test')
+        .readJson(string(object(call.output).snapshotRef)),
     );
     assert.ok(Array.isArray(manifest.items));
     assert.match(

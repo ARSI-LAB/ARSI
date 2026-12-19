@@ -495,7 +495,7 @@ export async function collectEvolutionEvidence(
             options.directory,
             'experiments',
             safeId(context.experimentId),
-            'calls',
+            'traces',
             safeId(childId),
             ...(typeof child.record.attemptId === 'string'
               ? ['attempts', safeId(child.record.attemptId)]

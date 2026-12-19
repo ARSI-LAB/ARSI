@@ -69,7 +69,7 @@ function configPath(
     context.dataDirectory,
     'experiments',
     context.experimentId,
-    'calls',
+    'traces',
     match[1],
     ...(match[2] ? ['attempts', match[2]] : []),
     kind === 'kernel' ? 'sdk-config.json' : 'evaluator.json',

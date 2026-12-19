@@ -1,6 +1,6 @@
+import type { RuntimeFactStore } from './storage/experiment-records.js';
 import type {
   ArtifactStore,
-  FactStore,
   WorkspaceService,
   RuntimeContext,
 } from '../contracts/index.js';
@@ -11,8 +11,10 @@ import {
   homePluginDirectories,
   loadPluginDirectories,
 } from './loaders/plugins.js';
+/** Storage services become available after choosing an experiment. */
+export type HostContext = Omit<RuntimeContext, 'artifacts' | 'workspaces'>;
 export interface Runtime {
-  context: RuntimeContext;
+  context: HostContext;
   manager: Manager;
   registry: Registry;
   dispose(): Promise<void>;
@@ -22,13 +24,18 @@ export interface RuntimeOptions {
   homeDirectory?: string | false;
   /** Explicit extension directories with index.mjs exporting register(registry). Paths are relative to process.cwd(). */
   pluginDirectories?: readonly string[];
-  context?: RuntimeContext;
+  context?: HostContext;
   rootDirectory?: string;
   directory?: string;
   registry?: Registry;
-  artifacts?: ArtifactStore;
-  facts?: FactStore;
-  workspaces?: WorkspaceService;
+  /** Custom stores must reopen the same experiment's contents for subsequent reads. */
+  artifactsFor?: (experimentId: string) => ArtifactStore;
+  /** Execution needs commitAttempt to atomically publish a receipt and its budget. */
+  facts?: RuntimeFactStore;
+  workspacesFor?: (
+    experimentId: string,
+    artifacts: ArtifactStore,
+  ) => WorkspaceService;
 }
 /** Embedders register additional definitions through the same Cordis registry, never a second config format. */
 export async function createRuntime(
@@ -49,7 +56,6 @@ export async function createRuntime(
   }
   const manager = new Manager({ ...options, registry });
   registry.context.provide('rsiManager', manager);
-  registry.context.provide('rsiArtifacts', manager.artifacts);
   return {
     context: manager.context,
     manager,

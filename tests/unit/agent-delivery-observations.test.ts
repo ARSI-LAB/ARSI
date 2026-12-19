@@ -69,11 +69,11 @@ test('a DSH supplement keeps both replies and tool calls visible on the same Age
     command: 'run',
   });
   assert.equal(result.status, 'succeeded');
-  const { facts, artifacts, directory } = fixture.manager;
+  const { facts, artifactsFor, directory } = fixture.manager;
   const receipt = (await facts.list('calls')).find(
     (call) => call.bindingId === 'agent',
   )!;
-  const query = new ObservationQueries(facts, artifacts, directory);
+  const query = new ObservationQueries(facts, artifactsFor, directory);
   const trace = parseCallTrace(
     await query.callTrace('test', string(receipt.callId)),
   );

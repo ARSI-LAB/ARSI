@@ -1,3 +1,4 @@
+import { scopeFacts } from '../storage/experiments.js';
 import { tmpdir } from 'node:os';
 import { mkdtempDisposable } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -112,12 +113,16 @@ export class CleanupLifecycle {
     }
   }
 
-  async record(error: unknown, cleanupId = this.id): Promise<void> {
-    await this.facts.write('cleanup', cleanupId, {
-      experimentId: this.id,
-      status: this.state === 'failed' ? 'failed' : 'unconfirmed',
-      error: errorText(error),
-    });
+  async record(error: unknown, cleanupId?: string): Promise<void> {
+    await this.facts.write(
+      cleanupId === undefined ? 'cleanup' : 'cleanup-diagnostics',
+      cleanupId ?? this.id,
+      {
+        experimentId: this.id,
+        status: this.state === 'failed' ? 'failed' : 'unconfirmed',
+        error: errorText(error),
+      },
+    );
   }
 
   /** Establish durable unresolved ownership before terminal publication or external disposal. */
@@ -138,7 +143,12 @@ export class CleanupLifecycle {
   /** A settled cleanup call failed; ownership remains until the caller reconciles its effects. */
   async externalFailure(error: unknown, cleanupId: string): Promise<void> {
     this.externalFailures.push(error);
-    await this.record(error, cleanupId);
+    try {
+      await this.record(error, cleanupId);
+    } catch (diagnosticError) {
+      // Preserve the release error for its parent call. Report both during final cleanup.
+      this.externalFailures.push(diagnosticError);
+    }
   }
 
   retire(
@@ -488,7 +498,18 @@ async function readCleanupBindings({
       object(definition.retry).previousDefinition,
       'previous definition',
     );
-    definition = await facts.read('definition-attempts', ref);
+    try {
+      definition = await facts.read('definition-attempts', ref);
+    } catch (error) {
+      if (
+        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      )
+        throw error;
+      throw new Error(
+        'Invalid archived definition for experiment ' + experimentId,
+        { cause: error },
+      );
+    }
     if (definitionArchiveId(experimentId, definition) !== ref)
       throw new Error(
         'Invalid archived definition for experiment ' + experimentId,
@@ -623,12 +644,12 @@ export async function collectExperimentCleanup(
     signal.throwIfAborted();
     report.results = await dispatchRecipeCleanup(
       manager.options.registry,
-      manager.context,
+      manager.experimentContext(experimentId),
       {
         experimentId,
         dryRun,
         dataDirectory: manager.directory,
-        facts: manager.facts,
+        facts: scopeFacts(manager.facts, experimentId),
         signal,
       },
       ownership.signal,

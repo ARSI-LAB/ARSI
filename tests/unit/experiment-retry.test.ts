@@ -213,12 +213,14 @@ for (const priorStatus of ['unknown', 'running'])
         await next.manager.facts.read('definitions', 'retry-test'),
         originalDefinition,
       );
-      const write = next.manager.facts.write.bind(next.manager.facts);
+      const write = next.manager
+        .records('retry-test')
+        .write.bind(next.manager.records('retry-test'));
       await write('cleanup', 'retry-test', {
         experimentId: 'retry-test',
         status: 'unconfirmed',
       });
-      next.manager.facts.write = async (kind, id, value) => {
+      next.manager.records('retry-test').write = async (kind, id, value) => {
         if (kind === 'checkpoint-entries' && value.path === work.path)
           throw new Error('checkpoint write failed after call committed');
         await write(kind, id, value);
@@ -227,7 +229,7 @@ for (const priorStatus of ['unknown', 'running'])
         next.manager.run(nextRecipePath, retry),
         /checkpoint write failed/,
       );
-      next.manager.facts.write = write;
+      next.manager.records('retry-test').write = write;
       await writePolicy('work', true, true);
       await writeRecipe(nextRecipePath, 'test.new', 'latest');
       const success = await final.manager.run(nextRecipePath, retry);

@@ -156,6 +156,49 @@ export function registerObservationRoutes(
         query.report,
       ),
   );
+  const recordPage = {
+    type: 'object',
+    additionalProperties: false,
+    properties: {
+      offset: { type: 'integer', minimum: 0 },
+      limit: { type: 'integer', minimum: 1, maximum: 500 },
+      seq: { type: 'integer', minimum: 0 },
+    },
+  };
+  type RecordPage = Window & { seq?: number };
+  app.get<{ Params: { id: string }; Querystring: RecordPage }>(
+    '/api/observation/experiments/:id/snapshot',
+    { schema: { params, querystring: recordPage } },
+    ({ params, query }) =>
+      queries.snapshot(params.id, query.offset, query.limit, query.seq),
+  );
+  app.get<{
+    Params: { id: string };
+    Querystring: RecordPage & { after: number };
+  }>(
+    '/api/observation/experiments/:id/changes',
+    {
+      schema: {
+        params,
+        querystring: {
+          ...recordPage,
+          required: ['after'],
+          properties: {
+            ...recordPage.properties,
+            after: { type: 'integer', minimum: 0 },
+          },
+        },
+      },
+    },
+    ({ params, query }) =>
+      queries.changes(
+        params.id,
+        query.after,
+        query.offset,
+        query.limit,
+        query.seq,
+      ),
+  );
   const callPagination = {
     ...pagination,
     properties: {
@@ -228,97 +271,90 @@ export function registerObservationRoutes(
     ({ params, query }) =>
       queries.metricRecords(params.id, query.offset, query.limit, params.ref),
   );
-  app.get<{ Params: { id: string; callId: string } }>(
-    '/api/observation/experiments/:id/calls/:callId',
-    {
-      schema: {
-        params: {
-          ...params,
-          properties: { id, callId: id },
-          required: ['id', 'callId'],
-        },
-      },
-    },
-    (request) => queries.callDetail(request.params.id, request.params.callId),
+  type CallParams = { id: string; callId: string; attemptId?: string };
+  const callRoute = '/api/observation/experiments/:id/calls/:callId';
+  const callParams = {
+    ...params,
+    properties: { id, callId: id },
+    required: ['id', 'callId'],
+  };
+  app.get<{ Params: CallParams }>(
+    callRoute + '/attempts',
+    { schema: { params: callParams } },
+    ({ params: p }) => queries.attempts(p.id, p.callId),
   );
-  app.get<{
-    Params: { id: string; callId: string };
-    Querystring: { runId?: string };
-  }>(
-    '/api/observation/experiments/:id/calls/:callId/instructions',
-    {
-      schema: {
-        params: {
-          ...params,
-          properties: { id, callId: id },
-          required: ['id', 'callId'],
-        },
-        querystring: {
-          type: 'object',
-          properties: {
-            runId: { type: 'string', minLength: 1, maxLength: 256 },
-          },
-          additionalProperties: false,
-        },
-      },
-    },
-    (request) =>
-      queries.callInstructions(
-        request.params.id,
-        request.params.callId,
-        request.query.runId,
-      ),
-  );
-  app.get<{ Params: { id: string; callId: string }; Querystring: Window }>(
-    '/api/observation/experiments/:id/calls/:callId/trace',
-    {
-      schema: {
-        params: {
-          ...params,
-          properties: { id, callId: id },
-          required: ['id', 'callId'],
-        },
-        querystring: {
-          ...pagination,
-          properties: {
-            ...pagination.properties,
-            limit: { ...pagination.properties.limit, maximum: 300 },
+  for (const suffix of ['', '/attempts/:attemptId']) {
+    const path = callRoute + suffix;
+    const selection = suffix
+      ? {
+          ...callParams,
+          properties: { ...callParams.properties, attemptId: id },
+          required: [...callParams.required, 'attemptId'],
+        }
+      : callParams;
+    app.get<{ Params: CallParams }>(
+      path,
+      { schema: { params: selection } },
+      ({ params: p }) => queries.callDetail(p.id, p.callId, p.attemptId),
+    );
+    app.get<{ Params: CallParams; Querystring: { runId?: string } }>(
+      path + '/instructions',
+      {
+        schema: {
+          params: selection,
+          querystring: {
+            type: 'object',
+            properties: {
+              runId: { type: 'string', minLength: 1, maxLength: 256 },
+            },
+            additionalProperties: false,
           },
         },
       },
-    },
-    (request) =>
-      queries.callTrace(
-        request.params.id,
-        request.params.callId,
-        request.query.offset,
-        request.query.limit,
-      ),
-  );
-  app.get<{ Params: { id: string; callId: string; ref: string } }>(
-    '/api/observation/experiments/:id/calls/:callId/agent/payloads/:ref',
-    {
-      schema: {
-        params: {
-          ...params,
-          properties: {
-            id,
-            callId: id,
-            ref: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+      ({ params: p, query }) =>
+        queries.callInstructions(p.id, p.callId, query.runId, p.attemptId),
+    );
+    app.get<{ Params: CallParams; Querystring: Window }>(
+      path + '/trace',
+      {
+        schema: {
+          params: selection,
+          querystring: {
+            ...pagination,
+            properties: {
+              ...pagination.properties,
+              limit: { ...pagination.properties.limit, maximum: 300 },
+            },
           },
-          required: ['id', 'callId', 'ref'],
         },
       },
-    },
-    async (request, reply) =>
-      reply
-        .type('application/json')
-        .send(
-          await queries.agentPayload(
-            request.params.id,
-            request.params.callId,
-            request.params.ref,
-          ),
+      ({ params: p, query }) =>
+        queries.callTrace(
+          p.id,
+          p.callId,
+          query.offset,
+          query.limit,
+          p.attemptId,
         ),
-  );
+    );
+    app.get<{ Params: CallParams & { ref: string } }>(
+      path + '/agent/payloads/:ref',
+      {
+        schema: {
+          params: {
+            ...selection,
+            properties: {
+              ...selection.properties,
+              ref: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+            },
+            required: [...selection.required, 'ref'],
+          },
+        },
+      },
+      async ({ params: p }, reply) =>
+        reply
+          .type('application/json')
+          .send(await queries.agentPayload(p.id, p.callId, p.ref, p.attemptId)),
+    );
+  }
 }

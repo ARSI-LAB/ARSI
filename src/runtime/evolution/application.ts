@@ -1,3 +1,4 @@
+import { scopeFacts } from '../storage/experiments.js';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
@@ -93,7 +94,7 @@ interface ApplicationOptions {
   directory: string;
   rootDirectory: string;
   facts: FactStore;
-  artifacts: ArtifactStore;
+  artifactsFor: (id: string) => ArtifactStore;
 }
 function summary(revision: JsonObject): JsonObject {
   return {
@@ -141,7 +142,11 @@ class SnapshotApplication {
 
   async list(experimentId?: string): Promise<JsonObject[]> {
     if (experimentId !== undefined) safeId(experimentId);
-    const records = (await this.options.facts.list(this.collection)).filter(
+    const facts =
+      experimentId === undefined
+        ? this.options.facts
+        : scopeFacts(this.options.facts, experimentId);
+    const records = (await facts.list(this.collection)).filter(
       (record) =>
         experimentId === undefined || record.experimentId === experimentId,
     );
@@ -155,10 +160,19 @@ class SnapshotApplication {
     }
     return records.map((record) => this.summary(record));
   }
-  private async read(revisionID: string): Promise<JsonObject> {
+  private async read(
+    revisionID: string,
+    experimentId?: string,
+  ): Promise<JsonObject> {
     safeId(revisionID);
     try {
-      const record = await this.options.facts.read(this.collection, revisionID);
+      const facts =
+        experimentId === undefined
+          ? this.options.facts
+          : scopeFacts(this.options.facts, safeId(experimentId));
+      const record = await facts.read(this.collection, revisionID);
+      if (experimentId !== undefined && record.experimentId !== experimentId)
+        throw new Error('Snapshot belongs to another experiment');
       if (record.ref !== revisionID)
         throw new Error(`${this.collection} identity mismatch`);
       return record;
@@ -214,7 +228,10 @@ class SnapshotApplication {
       this.collection === 'revisions' && !joint
         ? this.legacyResources(record)
         : [];
-    const root = await this.read(string(record.rootRef));
+    const root = await this.read(
+      string(record.rootRef),
+      string(record.experimentId),
+    );
     if (root.rootRef !== root.ref || root.experimentId !== record.experimentId)
       throw new Error('Snapshot does not belong to its recorded root');
     if (to !== undefined && !to.trim())
@@ -256,7 +273,9 @@ class SnapshotApplication {
         record.ref === root.ref
           ? undefined
           : parseFileTree(
-              await this.options.artifacts.readJson(string(root.resourceRef)),
+              await this.options
+                .artifactsFor(string(record.experimentId))
+                .readJson(string(root.resourceRef)),
             ).files;
       if (initial) {
         for (const path of revisionParameterPaths(root)) {
@@ -346,13 +365,15 @@ class SnapshotApplication {
   }
   private async plan(revision: JsonObject, to?: string): Promise<Plan> {
     const snapshot = parseFileTree(
-      await this.options.artifacts.readJson(
-        string(
-          this.collection === 'memory-revisions'
-            ? revision.artifactRef
-            : revision.resourceRef,
+      await this.options
+        .artifactsFor(string(revision.experimentId))
+        .readJson(
+          string(
+            this.collection === 'memory-revisions'
+              ? revision.artifactRef
+              : revision.resourceRef,
+          ),
         ),
-      ),
     ).files;
     const resources = await this.destinations(revision, snapshot, to);
     await validateEditableDestinations(
@@ -563,9 +584,9 @@ class SnapshotApplication {
   }
   async show(
     revisionID: string,
-    { to }: { to?: string } = {},
+    { to, experimentId }: { to?: string; experimentId?: string } = {},
   ): Promise<JsonObject> {
-    const revision = await this.read(revisionID);
+    const revision = await this.read(revisionID, experimentId);
     let plan: Plan | undefined;
     const restrictions: string[] = [];
     let snapshot: FileTreeFile[] = [];
@@ -576,7 +597,9 @@ class SnapshotApplication {
     if (typeof resourceRef === 'string') {
       try {
         const tree = parseFileTree(
-          await this.options.artifacts.readJson(resourceRef),
+          await this.options
+            .artifactsFor(string(revision.experimentId))
+            .readJson(resourceRef),
         ).files;
         // Legacy records may show their own binding tree even when application metadata is absent.
         if (this.collection === 'memory-revisions') snapshot = tree;
@@ -602,15 +625,21 @@ class SnapshotApplication {
     }
     const gate = await acquireResourceGate(this.options.directory);
     try {
+      // A preview may still show the saved snapshot when the global safety check fails.
       const blockers = await blockingExperiments(
         this.options.directory,
         this.options.facts,
-      );
+      ).catch(() => {
+        restrictions.push(
+          'Cannot verify workspace safety. Check unreadable experiments before applying changes.',
+        );
+        return [];
+      });
       if (blockers.length)
         restrictions.push(
           `Active or unresolved experiments: ${blockers.join(', ')}. Retry after completion or recovery.`,
         );
-      else {
+      else if (!restrictions.length) {
         try {
           gate.assertOwned();
           // Planning probes the source filesystem; keep startup excluded through cleanup.

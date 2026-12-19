@@ -95,7 +95,9 @@ test('Policy receives the original selection after separate label and reason sup
   assert.equal(rounds, 3);
   const output = object(experiment.output);
   const decision = object(
-    await fixture.manager.artifacts.readJson(string(output.decisionRef)),
+    await fixture.manager
+      .artifactsFor('test')
+      .readJson(string(output.decisionRef)),
   );
   assert.equal(decision.selectedIndex, 2);
   assert.ok(Array.isArray(decision.candidates));

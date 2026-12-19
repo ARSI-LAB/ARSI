@@ -1,5 +1,37 @@
 import type { JsonValue } from '../contracts/json.js';
 
+export const secretField =
+  /api[-_]?key|token|secret|password|authorization|credential/i;
+
+/** Include runtime inputs as well as declared configuration when masking diagnostics. */
+export function collectSecrets(
+  value: JsonValue | undefined,
+  secrets: Set<string>,
+): void {
+  if (Array.isArray(value)) {
+    for (const item of value) collectSecrets(item, secrets);
+  } else if (value && typeof value === 'object') {
+    for (const [key, child] of Object.entries(value)) {
+      if (
+        secretField.test(key) &&
+        typeof child === 'string' &&
+        child.length >= 4
+      )
+        secrets.add(child);
+      collectSecrets(child, secrets);
+    }
+  }
+}
+
+export function payloadSecrets(
+  value: JsonValue | undefined,
+  known: readonly string[] = [],
+): string[] {
+  const secrets = new Set(known);
+  collectSecrets(value, secrets);
+  return [...secrets].sort((a, b) => b.length - a.length);
+}
+
 /** Environment credentials shared by evidence and read-only candidate projections. */
 export function secretValues(): string[] {
   return Object.entries(process.env)

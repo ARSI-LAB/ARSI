@@ -1,3 +1,4 @@
+import { ExperimentRecords } from '../../src/runtime/storage/experiment-records.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -69,16 +70,15 @@ test('prepared Agent retries preserve distinct Policy paths', async (t) => {
   };
   const setup = (retryCalls?: ReadonlyMap<string, JsonObject>) =>
     createCallExecutor({
-      id: root.experimentId,
+      records: new ExperimentRecords(root.experimentId, f.facts),
       registry: f.registry,
-      facts: f.facts,
       revisionRefs: {},
       retryCalls,
       retryRef: retryCalls ? 'retry-test' : undefined,
       context: f.context,
       binding: () => ({ plugin: definition.id, config: {} }),
       operation: (id, binding) => f.instances.acquire(id, binding),
-      charge: async () => {},
+      admit: (_ctx, publish) => publish(),
       diagnose: () => {},
       onFailure: () => {},
     });
@@ -145,14 +145,13 @@ test('prepared Agent active deduplication validates project ownership', async (t
     cwd: project,
   };
   const calls = createCallExecutor({
-    id: root.experimentId,
+    records: new ExperimentRecords(root.experimentId, f.facts),
     registry: f.registry,
-    facts: f.facts,
     revisionRefs: {},
     context: f.context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (id, binding) => f.instances.acquire(id, binding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -267,15 +266,15 @@ test('a new resume attempt retries incomplete calls and preserves receipts and c
       const binding = { plugin: definition.id, config: {} };
       const executor = () =>
         createCallExecutor({
-          id: 'exp-instance',
+          records: new ExperimentRecords('exp-instance', facts),
           registry,
-          facts,
           revisionRefs: {},
           retryRef,
           context,
           binding: () => binding,
           operation: (id, active) => instances.acquire(id, active),
-          charge: async () => {
+          admit: async (_ctx, publish) => {
+            await publish();
             charges++;
           },
           diagnose: () => {},
@@ -546,15 +545,14 @@ test('a call uses the revision and instance pinned before admission even if the 
   instances.activate('worker', original);
   const revisionRefs = { worker: 'revision-old' };
   const calls = createCallExecutor({
-    id: 'exp-instance',
+    records: new ExperimentRecords('exp-instance', facts),
     registry,
-    facts,
     revisionRefs,
     context,
     binding: () => binding,
     operation: (bindingId, activeBinding) =>
       instances.acquire(bindingId, activeBinding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -620,9 +618,8 @@ test('a call selects its binding and revision after receipt recovery and before 
   };
   let leasedVersion;
   const calls = createCallExecutor({
-    id: 'exp-instance',
+    records: new ExperimentRecords('exp-instance', facts),
     registry,
-    facts,
     revisionRefs,
     context,
     binding: () => binding,
@@ -630,7 +627,7 @@ test('a call selects its binding and revision after receipt recovery and before 
       leasedVersion = selected.config.version;
       return instances.acquire(bindingId, selected);
     },
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -712,14 +709,13 @@ test('CallExecutor normalizes defaults on a clone before identity and reuses the
   };
   const { instances, registry, facts, context } = await fixture(t, definition);
   const calls = createCallExecutor({
-    id: 'exp-instance',
+    records: new ExperimentRecords('exp-instance', facts),
     registry,
-    facts,
     revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -767,14 +763,13 @@ test('CallExecutor validates cached outputs on an owned copy without repeating p
   };
   const { instances, registry, facts, context } = await fixture(t, definition);
   const calls = createCallExecutor({
-    id: 'exp-instance',
+    records: new ExperimentRecords('exp-instance', facts),
     registry,
-    facts,
     revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });
@@ -843,14 +838,13 @@ test('CallExecutor deduplicates active calls, drains their settlement and closes
   };
   const { instances, registry, facts, context } = await fixture(t, definition);
   const calls = createCallExecutor({
-    id: 'exp-instance',
+    records: new ExperimentRecords('exp-instance', facts),
     registry,
-    facts,
     revisionRefs: {},
     context,
     binding: () => ({ plugin: definition.id, config: {} }),
     operation: (bindingId, binding) => instances.acquire(bindingId, binding),
-    charge: async () => {},
+    admit: (_ctx, publish) => publish(),
     diagnose: () => {},
     onFailure: () => {},
   });

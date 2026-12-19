@@ -7,6 +7,7 @@ import { type HarnessStage } from './round-label-model';
 import React from 'react';
 import {
   parseCallDetail,
+  parseAttempts,
   type MeasurementSummary,
   type CallSummary,
 } from '../../api/observation-client';
@@ -44,6 +45,107 @@ function useCallStages(
   return stages;
 }
 
+function useAttempt(
+  id: string,
+  callId: string,
+  summary?: CallSummary,
+  ownerAttemptId?: string,
+) {
+  const [selection, select] = React.useState('');
+  const path =
+    '/' + encodeURIComponent(id) + '/calls/' + encodeURIComponent(callId);
+  const retried = !!summary?.attemptId && summary.attemptId !== callId;
+  const history = useObservation(
+    retried || ownerAttemptId ? path + '/attempts' : null,
+    parseAttempts,
+    summary?.finishedAt ? null : 4000,
+    false,
+    { cache: false },
+  );
+  const items = history.data?.filter(
+    (row) =>
+      !ownerAttemptId ||
+      row.ownerAttemptId === ownerAttemptId ||
+      row.reusedByAttemptIds?.includes(ownerAttemptId),
+  );
+  const attempt =
+    items?.find((row) => row.attemptId === selection) ?? items?.at(-1);
+  const picker = (
+    <>
+      {history.error ? <p className="error-notice">{history.error}</p> : null}
+      {items && items.length > 1 ? (
+        <label className="attempt-picker">
+          {ownerAttemptId ? 'Agent attempt' : 'Attempt'}
+          <select
+            value={attempt?.attemptId}
+            onChange={(event) => select(event.target.value)}
+          >
+            {items.map((row, i) => (
+              <option key={row.attemptId} value={row.attemptId}>
+                {i + 1} · {row.status}
+                {i === items.length - 1 ? ' (latest)' : ''}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
+    </>
+  );
+  const key = attempt?.attemptId ?? (retried ? summary.attemptId : undefined);
+  return {
+    picker,
+    attempt,
+    retried,
+    callPath: key ? path + '/attempts/' + encodeURIComponent(key) : path,
+    loaded: !!items,
+  };
+}
+
+function AgentSession({
+  id,
+  agent,
+  ownerAttemptId,
+}: {
+  id: string;
+  agent: CallSummary;
+  ownerAttemptId?: string;
+}): React.JSX.Element {
+  const { picker, attempt, callPath, loaded } = useAttempt(
+    id,
+    agent.callId,
+    agent,
+    ownerAttemptId,
+  );
+  if (ownerAttemptId && !attempt)
+    return (
+      <>
+        {picker}
+        {loaded ? (
+          <p className="muted">No agent session recorded for this attempt.</p>
+        ) : null}
+      </>
+    );
+  const current = attempt ?? agent;
+  return (
+    <>
+      <div className="embedded-agent-status">
+        <span>{current.pluginId}</span>
+        {ownerAttemptId &&
+        attempt?.reusedByAttemptIds?.includes(ownerAttemptId) ? (
+          <span>Reused session</span>
+        ) : null}
+        <Status value={current.status} />
+      </div>
+      {picker}
+      <TraceInspector
+        key={callPath}
+        callPath={callPath}
+        finished={!!current.finishedAt}
+      />
+    </>
+  );
+}
+
 function CallPayload({
   id,
   callId,
@@ -58,7 +160,13 @@ function CallPayload({
   const { search, status, offset } = useRoute();
   const [showPayload, setShowPayload] = React.useState(true);
   const summary = calls.find((item) => item.callId === callId);
-  const finished = !!summary?.finishedAt;
+  const { picker, attempt, retried, callPath } = useAttempt(
+    id,
+    callId,
+    summary,
+  );
+  const selected = attempt ?? summary;
+  const finished = !!selected?.finishedAt;
   const children = calls.filter(
     (item) => isAgentCall(item) && ownerCallId(item, calls) === callId,
   );
@@ -69,17 +177,17 @@ function CallPayload({
   const summaryPayload =
     !!summary && /^(selector|application)\./.test(summary.pluginId);
   const result = useObservation(
-    showPayload || summaryPayload || !summary
-      ? `/${encodeURIComponent(id)}/calls/${encodeURIComponent(callId)}`
-      : null,
+    showPayload || summaryPayload || !summary ? callPath : null,
     parseCallDetail,
     finished ? null : 4000,
     finished,
   );
-  const current = summary ?? result.data;
+  const current = selected ?? result.data;
   const stages = useCallStages(measurements);
   const identity = current ? callLabels(current, calls, stages) : null;
-  const related = measurements.filter((item) => item.callId === callId);
+  const related = measurements.filter(
+    (item) => item.callId === callId && item.attemptId === current?.attemptId,
+  );
   return (
     <section className="call-detail" aria-label="Selected call details">
       <Feedback {...result} />
@@ -94,6 +202,7 @@ function CallPayload({
             </h3>
             <Status value={current.status} />
           </div>
+          {picker}
           {current.error ? (
             <p className="error-notice">{current.error}</p>
           ) : null}
@@ -199,17 +308,20 @@ function CallPayload({
           ) : null}
           {agent ? (
             <div className="embedded-agent" key={agent.callId}>
-              {current.callId !== agent.callId ? (
-                <div className="embedded-agent-status">
-                  <span>{agent.pluginId}</span>
-                  <Status value={agent.status} />
-                </div>
-              ) : null}
-              <TraceInspector
-                id={id}
-                callId={agent.callId}
-                finished={!!agent.finishedAt}
-              />
+              {current.callId === agent.callId ? (
+                <TraceInspector
+                  key={callPath}
+                  callPath={callPath}
+                  finished={finished}
+                />
+              ) : (
+                <AgentSession
+                  key={callPath}
+                  id={id}
+                  agent={agent}
+                  ownerAttemptId={retried ? current.attemptId : undefined}
+                />
+              )}
             </div>
           ) : null}
           <details
@@ -311,8 +423,6 @@ export function Calls({
         </div>
       </CardHeader>
       <CardContent>
-        <Feedback {...result} />
-        {measurements.error ? <Feedback {...measurements} /> : null}
         {result.data ? (
           <>
             <div className="call-filters">
@@ -561,7 +671,7 @@ export function Calls({
                       </a>
                     </p>
                   ) : null}
-                  <ViewBoundary key={selected}>
+                  <ViewBoundary key={byId.get(selected)?.attemptId ?? selected}>
                     <CallPayload
                       key={selected}
                       id={id}

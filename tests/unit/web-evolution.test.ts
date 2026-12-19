@@ -41,6 +41,7 @@ test('evolution HTTP projects owned records, previews changes and applies throug
   const server = await createServer({
     manager: {
       ...f,
+      artifactsFor: () => f.artifacts,
       reflection: () => f.application,
       memory: () => f.memoryApplication,
       list: () => f.facts.list('experiments'),

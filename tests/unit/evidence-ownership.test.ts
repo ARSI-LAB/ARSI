@@ -75,11 +75,13 @@ for (const consumer of ['Manager', 'Reflection'] as const) {
               'measurement-owned',
               measurement,
             );
-            await services.facts.write('measurements', 'measurement-foreign', {
-              ...measurement,
-              ref: 'measurement-foreign',
-              experimentId: 'another-experiment',
-            });
+            await manager
+              .records('another-experiment')
+              .write('measurements', 'measurement-foreign', {
+                ...measurement,
+                ref: 'measurement-foreign',
+                experimentId: 'another-experiment',
+              });
             if (consumer === 'Manager') {
               const evidence = await context.readEvidence([
                 'measurement-owned',
@@ -88,7 +90,7 @@ for (const consumer of ['Manager', 'Reflection'] as const) {
               assert.match(JSON.stringify(evidence), /measurement-owned/);
               await assert.rejects(
                 context.readEvidence(['measurement-foreign']),
-                /another experiment/,
+                /ENOENT/,
               );
               await assert.rejects(
                 context.readEvidence(['measurement-missing']),
@@ -122,9 +124,11 @@ for (const consumer of ['Manager', 'Reflection'] as const) {
                 string(snapshot.ref),
               );
               assert.deepEqual(view.measurementRefs, ['measurement-owned']);
-              assert.match(
-                JSON.stringify(object(view.index).diagnostics),
-                /foreign-measurement|measurement-not-owned/,
+              const diagnostics = object(view.index).diagnostics;
+              assert.ok(Array.isArray(diagnostics));
+              assert.deepEqual(
+                diagnostics.map((value) => object(value).code),
+                ['missing-measurement', 'missing-measurement'],
               );
             }
             return {};

@@ -888,6 +888,16 @@
   margin: 0;
   font-size: 12px;
 }
+.attempt-picker {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  margin-block: 0.75rem;
+}
+.attempt-picker select {
+  min-width: 0;
+  max-width: 100%;
+}
 .call-metadata {
   font-size: 12px;
 }

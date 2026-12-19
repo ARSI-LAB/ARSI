@@ -6,14 +6,12 @@ import { eventObject } from './trace-model';
 import { useObservation } from './use-observation';
 
 export function TraceInputs({
-  id,
-  callId,
+  callPath,
   runId,
   finished,
   onViewParentEvent,
 }: {
-  id: string;
-  callId: string;
+  callPath: string;
   runId: string;
   finished: boolean;
   onViewParentEvent: (
@@ -24,7 +22,7 @@ export function TraceInputs({
   ) => void;
 }): JSX.Element {
   const result = useObservation(
-    `/${encodeURIComponent(id)}/calls/${encodeURIComponent(callId)}/instructions?runId=${encodeURIComponent(runId)}`,
+    `${callPath}/instructions?runId=${encodeURIComponent(runId)}`,
     parseCallInstructions,
     finished ? null : 4000,
     finished,

@@ -100,7 +100,7 @@ test('recorded content is owned, redacted, bounded, paginated and read-only', as
       },
       directory,
       facts,
-      artifacts,
+      artifactsFor: () => artifacts,
       list: () => facts.list('experiments'),
       get: (id) => facts.read('experiments', id),
       cancel: async () => {

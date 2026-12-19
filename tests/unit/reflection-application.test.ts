@@ -57,7 +57,7 @@ async function fixture() {
     rootDirectory: project,
     directory,
     facts,
-    artifacts,
+    artifactsFor: () => artifacts,
   });
   const prefix = resourcePath('worker', '/instructions');
   const resource = {
@@ -765,6 +765,7 @@ for (const businessStatus of ['succeeded', 'failed', 'cancelled', undefined]) {
       const manager = new Manager({
         registry,
         directory: f.directory,
+        facts: f.facts,
         rootDirectory: f.project,
       });
       t.after(async () => {
@@ -1142,7 +1143,7 @@ test('concurrent applications in separate processes serialize through the same s
     script,
     `import { RevisionApplication } from ${JSON.stringify(source('../../src/runtime/evolution/application.ts'))};
 import { FileArtifacts,FileFacts } from ${JSON.stringify(source('../../src/runtime/storage/index.ts'))};
-const application = new RevisionApplication({directory:${JSON.stringify(f.directory)},rootDirectory:${JSON.stringify(f.project)},facts:new FileFacts(${JSON.stringify(join(f.directory, 'facts'))}),artifacts:new FileArtifacts(${JSON.stringify(join(f.directory, 'artifacts'))})});
+const application = new RevisionApplication({directory:${JSON.stringify(f.directory)},rootDirectory:${JSON.stringify(f.project)},facts:new FileFacts(${JSON.stringify(join(f.directory, 'facts'))}),artifactsFor:()=>new FileArtifacts(${JSON.stringify(join(f.directory, 'artifacts'))})});
 process.send('ready'); await application.apply('revision-next');process.send('applied');`,
   );
   const child = fork(script, [], {
@@ -1277,7 +1278,7 @@ test('Memory applies to the recorded root seed and refuses protected export dire
   t.after(() => rm(f.root, { recursive: true, force: true }));
   const memory = new MemoryApplication({
     facts: f.facts,
-    artifacts: f.artifacts,
+    artifactsFor: () => f.artifacts,
     directory: f.directory,
     rootDirectory: f.project,
   });

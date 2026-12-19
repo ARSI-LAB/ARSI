@@ -1119,7 +1119,7 @@ test('interruption cancels an owned subprocess, cleans storage and stops dispatc
 test('doctor reads original artifacts and keeps probe writes in temporary storage', async () => {
   const f = await fixture();
   try {
-    const artifacts = f.runtime.context.artifacts;
+    const artifacts = f.runtime.manager.artifactsFor('baseline');
     const original = await artifacts.putJson({ source: 'original' });
     const input = join(f.root, 'input');
     await mkdir(input);
@@ -1160,7 +1160,16 @@ test('doctor reads original artifacts and keeps probe writes in temporary storag
         },
       ],
     });
-    const report = await doctorRecipe(f.runtime, f.path);
+    const other = await doctorRecipe(f.runtime, f.path, {
+      experimentId: 'other',
+    });
+    assert.equal(
+      other.checks.find(({ id }) => id === 'application.artifacts')?.status,
+      'failed',
+    );
+    const report = await doctorRecipe(f.runtime, f.path, {
+      experimentId: 'baseline',
+    });
     const check = report.checks.find(
       ({ id }) => id === 'application.artifacts',
     );

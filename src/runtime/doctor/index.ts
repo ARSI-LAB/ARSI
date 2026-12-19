@@ -44,6 +44,8 @@ export interface DoctorOptions
     'pluginDirectories' | 'homeDirectory' | 'rootDirectory' | 'directory'
   > {
   signal?: AbortSignal;
+  /** Read baseline artifacts from this experiment without writing to it. */
+  experimentId?: string;
 }
 
 /** Diagnose a Recipe using an owned Runtime. Failed checks are returned in the
@@ -55,6 +57,7 @@ export async function doctor(
   {
     signal = new AbortController().signal,
     pluginDirectories,
+    experimentId,
     homeDirectory,
     rootDirectory,
     directory,
@@ -63,6 +66,7 @@ export async function doctor(
   let runtime: Runtime;
   return runDoctor(recipePath, {
     signal,
+    experimentId,
     openRuntime: async () =>
       (runtime = await createRuntime({
         pluginDirectories,
@@ -78,10 +82,12 @@ export async function runDoctor(
   recipePath: string,
   {
     signal,
+    experimentId,
     openRuntime,
     releaseRuntime,
   }: {
     signal: AbortSignal;
+    experimentId?: string;
     openRuntime(): Promise<Runtime>;
     releaseRuntime(): Promise<void>;
   },
@@ -101,6 +107,7 @@ export async function runDoctor(
   try {
     result = await doctorRecipe(runtime, recipePath, {
       signal,
+      experimentId,
       cleanupFailures,
     });
   } catch (cause) {
@@ -142,7 +149,12 @@ export async function doctorRecipe(
   {
     signal = new AbortController().signal,
     cleanupFailures = [],
-  }: { signal?: AbortSignal; cleanupFailures?: Error[] } = {},
+    experimentId,
+  }: {
+    experimentId?: string;
+    signal?: AbortSignal;
+    cleanupFailures?: Error[];
+  } = {},
 ): Promise<DoctorReport> {
   signal.throwIfAborted();
   let recipe: Recipe;
@@ -200,7 +212,14 @@ export async function doctorRecipe(
         : {}),
     });
   }
-  await checkBindings(sourceRuntime, recipe, report, signal, cleanupFailures);
+  await checkBindings(
+    sourceRuntime,
+    recipe,
+    report,
+    signal,
+    cleanupFailures,
+    experimentId,
+  );
   signal.throwIfAborted();
   return redactDoctorReport(report, redact);
 }
@@ -211,9 +230,14 @@ async function checkBindings(
   report: DoctorReport,
   signal: AbortSignal,
   cleanupFailures: Error[],
+  experimentId?: string,
 ): Promise<void> {
   const bindings = getDoctorBindings(recipe, sourceRuntime.registry);
-  const probeRuntime = await openProbeRuntime(sourceRuntime, signal);
+  const probeRuntime = await openProbeRuntime(
+    sourceRuntime,
+    signal,
+    experimentId,
+  );
   try {
     for (const [bindingIndex, binding] of bindings.entries()) {
       signal.throwIfAborted();

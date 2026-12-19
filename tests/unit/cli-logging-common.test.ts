@@ -280,7 +280,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
     },
   );
   t.after(() => fixture.dispose());
-  const facts = fixture.manager.facts;
+  const facts = fixture.manager.records('resume-scores');
   const write = facts.write.bind(facts);
   let interrupt = true;
   t.mock.method(
@@ -337,7 +337,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
       );
     }),
   );
-  const artifacts = fixture.manager.artifacts;
+  const artifacts = fixture.manager.artifactsFor('resume-scores');
   const read = artifacts.readJson.bind(artifacts);
   let missingTrainItems = false;
   t.mock.method(artifacts, 'readJson', async (ref: string) => {
@@ -483,7 +483,7 @@ test('committed calls log only their own available mean reward to the file', asy
     },
   );
   t.after(() => fixture.dispose());
-  const facts = fixture.manager.facts;
+  const facts = fixture.manager.records('completion-scores');
   const read = facts.read.bind(facts);
   let readsOfZero = 0;
   let readFailures = 0;
@@ -612,7 +612,7 @@ test(
     const started = new Promise<void>((resolve) => {
       reading = resolve;
     });
-    t.mock.method(manager.artifacts, 'readJson', async () => {
+    t.mock.method(manager.artifactsFor('old'), 'readJson', async () => {
       reading();
       return pending;
     });
@@ -1292,6 +1292,16 @@ test('interactive run groups concurrent training, reports means and omits the JS
     },
   );
   t.after(() => fixture.dispose());
+  // A broken sibling must not prevent a per-experiment training summary.
+  const sibling = 'a-broken';
+  await fixture.manager.facts.write('experiments', sibling, {
+    id: sibling,
+    status: 'failed',
+  });
+  await writeFile(
+    join(fixture.manager.directory, 'experiments', sibling, 'history.jsonl'),
+    '',
+  );
   const terminal: string[] = [];
   const logging = configureCliLogging(true, (text) => terminal.push(text));
   t.after(() => logging.dispose());

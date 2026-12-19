@@ -1,4 +1,11 @@
-import { cp, mkdir, realpath } from 'node:fs/promises';
+import {
+  cp,
+  mkdir,
+  readFile,
+  realpath,
+  rename,
+  writeFile,
+} from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import type {
@@ -8,7 +15,6 @@ import type {
 } from '../../contracts/index.js';
 import { digest } from '../../shared/json.js';
 import { isUnknownOutcome } from '../../shared/errors.js';
-import { optionalFact } from '../../shared/optional-fact.js';
 import { removePrivateTree } from '../../shared/remove-private-tree.js';
 
 function selectedSession(options: string[]): string | undefined {
@@ -32,21 +38,6 @@ export async function withDshSessionProject(
 ): Promise<AgentOutput> {
   if (request.capture?.length) return run(request.cwd);
   const selected = request.sessionId ?? selectedSession(options);
-  let recordedKey: string | undefined;
-  if (selected) {
-    // Forward unindexed Recipe selectors so DSH can report native adoption errors.
-    const saved = await optionalFact(
-      context.facts,
-      'dsh-session-projects',
-      digest(selected),
-    );
-    if (saved) {
-      if (typeof saved.key !== 'string' || !/^[a-f0-9]{64}$/.test(saved.key))
-        throw new Error('Invalid DSH session project key');
-      recordedKey = saved.key;
-    }
-  }
-  const key = recordedKey ?? digest(selected ?? randomUUID());
   const root = join(
     await realpath(context.dataDirectory),
     'dsh-session-projects',
@@ -57,6 +48,23 @@ export async function withDshSessionProject(
   };
   await mkdir(root, { recursive: true, mode: 0o700 });
   await verifyRoot();
+  // The native session outlives its originating experiment and pins an absolute cwd.
+  const mapping = (id: string) => join(root, digest(id) + '.key');
+  let recordedKey: string | undefined;
+  if (selected) {
+    try {
+      recordedKey = await readFile(mapping(selected), 'utf8');
+      if (!/^[a-f0-9]{64}$/.test(recordedKey))
+        throw new Error('Invalid DSH session project key');
+    } catch (error) {
+      // Forward unknown selectors to DSH for its native adoption diagnostic.
+      if (
+        !(error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      )
+        throw error;
+    }
+  }
+  const key = recordedKey ?? digest(selected ?? randomUUID());
   const owner = join(root, key);
   const directory = join(owner, 'project');
   try {
@@ -73,8 +81,11 @@ export async function withDshSessionProject(
     context.signal.throwIfAborted();
     const remember = recordedKey
       ? undefined
-      : (id: string) =>
-          context.facts.write('dsh-session-projects', digest(id), { key });
+      : async (id: string) => {
+          const temp = join(owner, randomUUID());
+          await writeFile(temp, key, { flag: 'wx', mode: 0o600 });
+          await rename(temp, mapping(id));
+        };
     return await run(directory, remember).catch((error: unknown) => {
       unconfirmed = isUnknownOutcome(error);
       throw error;

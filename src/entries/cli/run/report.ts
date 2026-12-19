@@ -17,6 +17,7 @@ import {
 } from '../../../shared/call-log.js';
 import {
   cliLogger,
+  currentExperimentId,
   formatSelection,
   onTrainComplete,
 } from '../logging/index.js';
@@ -58,7 +59,8 @@ async function readMeasurement(
   ref?: JsonValue,
 ): Promise<JsonObject | undefined> {
   if (typeof ref !== 'string') return;
-  const measurement = await manager.facts
+  const measurement = await manager
+    .records(experimentId)
     .read('measurements', ref)
     .catch(() => undefined);
   if (measurement?.experimentId === experimentId) return measurement;
@@ -143,7 +145,9 @@ async function reportReusedScores(
     typeof measurement.itemsRef !== 'string'
   )
     return;
-  const artifact = await manager.artifacts.readJson(measurement.itemsRef);
+  const artifact = await manager
+    .artifactsFor(experimentId)
+    .readJson(measurement.itemsRef);
   const items = record(artifact)?.items;
   if (!isOpen() || !Array.isArray(items)) return;
   for (const raw of items) {
@@ -213,8 +217,8 @@ export function createResumeReport(manager: Manager): {
         .then(async () => {
           if (!open) return;
           const [calls, checkpoint] = await Promise.all([
-            readRetryCalls(manager.facts, id),
-            new PolicyCheckpoints(manager.facts, id).restore(),
+            readRetryCalls(manager.records(id), id),
+            new PolicyCheckpoints(manager.records(id), id).restore(),
           ]);
           render(
             checkpointedCalls(
@@ -282,10 +286,13 @@ async function trainingMean(
 export function watchTraining(manager: Manager): () => Promise<void> {
   let pending = Promise.resolve();
   const finish = onTrainComplete(({ ids, label }) => {
+    const experimentId = currentExperimentId();
+    if (!experimentId) return;
+    const facts = manager.records(experimentId);
     pending = pending
       .then(async () => {
         const calls = await Promise.all(
-          ids.map((id) => manager.facts.read('calls', id)),
+          ids.map((id) => facts.read('calls', id)),
         );
         const mean = await trainingMean(manager, calls);
         if (mean !== undefined)
@@ -347,8 +354,9 @@ export async function reportRunSummary(
 ): Promise<void> {
   const calls: JsonObject[] = [];
   const training = new Map<string, JsonObject[]>();
-  for await (const call of manager.facts.scan?.('calls') ??
-    (await manager.facts.list('calls'))) {
+  const facts = manager.records(experimentId);
+  for await (const call of facts.scan?.('calls') ??
+    (await facts.list('calls'))) {
     if (
       call.experimentId !== experimentId ||
       call.parentCallId !== 'root' ||

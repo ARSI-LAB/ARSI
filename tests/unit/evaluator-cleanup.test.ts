@@ -85,7 +85,7 @@ async function fixture(t: test.TestContext) {
       dataDirectory,
       'experiments',
       experimentId,
-      'calls',
+      'traces',
       callId,
       ...(attempt ? ['attempts', attempt] : []),
     );
@@ -502,7 +502,7 @@ test('operator cleanup uses its call-owned kernel manifest and local evaluations
     f.context.dataDirectory,
     'experiments',
     f.context.experimentId,
-    'calls',
+    'traces',
     callId,
   );
   await mkdir(directory, { recursive: true });

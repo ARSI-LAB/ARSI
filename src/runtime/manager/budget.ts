@@ -1,8 +1,8 @@
 import type {
-  FactStore,
-  JsonObject,
-  RuntimeContext,
-} from '../../contracts/index.js';
+  ExperimentRecords,
+  OperationCharge,
+} from '../storage/experiment-records.js';
+import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
 import { object } from '../../shared/json.js';
 
 export class ExperimentBudgetExceeded extends Error {
@@ -39,8 +39,7 @@ export class BudgetLedger {
   private snapshot: BudgetSnapshot = { usage: {}, scopes: {} };
   private pending = Promise.resolve();
   constructor(
-    private readonly id: string,
-    private readonly facts: FactStore,
+    private readonly records: Pick<ExperimentRecords, 'recordUsage'>,
     private readonly limits: Record<string, number>,
     private readonly fail: (error: unknown) => void,
   ) {}
@@ -56,11 +55,38 @@ export class BudgetLedger {
       this.snapshot.scopes[id] = counts(object(value), `Budget.scopes.${id}`);
   }
 
-  async charge(
+  admit(
+    context: RuntimeContext,
+    publish: (operation: OperationCharge) => Promise<void>,
+  ): Promise<void> {
+    return this.debit('operations', 1, context, publish);
+  }
+
+  charge(
     metric: string,
     amount: number,
     context: RuntimeContext,
   ): Promise<void> {
+    return this.debit(metric, amount, context, ({ scope, counters }) =>
+      this.records.recordUsage(
+        metric,
+        amount,
+        context.callId,
+        scope,
+        context.idempotencyKey,
+        counters,
+      ),
+    );
+  }
+
+  private async debit(
+    metric: string,
+    amount: number,
+    context: RuntimeContext,
+    publish: (operation: OperationCharge) => Promise<void>,
+  ): Promise<void> {
+    if (metric === 'scopes')
+      throw new Error('Budget metric "scopes" is reserved for scoped counters');
     if (!Number.isFinite(amount) || amount < 0)
       throw new Error('Invalid budget charge');
     const job = this.pending.then(async () => {
@@ -82,9 +108,9 @@ export class BudgetLedger {
         staged.scopes[scope.id] = { ...state, [metric]: count };
       }
       try {
-        await this.facts.write('budgets', this.id, {
-          ...staged.usage,
-          scopes: staged.scopes,
+        await publish({
+          scope: scope?.id,
+          counters: { ...staged.usage, scopes: staged.scopes },
         });
       } catch (error) {
         this.fail(error);

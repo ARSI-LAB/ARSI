@@ -11,7 +11,10 @@ import {
   type JsonValue,
 } from '../contracts/index.js';
 import { PolicyCheckpoints } from '../runtime/policy/checkpoint.js';
-import { FileFacts } from '../runtime/storage/index.js';
+import {
+  ExperimentStore,
+  ExperimentFiles,
+} from '../runtime/storage/experiments.js';
 import { optionalFact } from '../shared/optional-fact.js';
 
 const supportStages = {
@@ -115,7 +118,7 @@ function agentUsage() {
 }
 
 async function readOperatorSearchUsage(
-  facts: FileFacts,
+  facts: ExperimentFiles,
   experimentId: string,
   output?: JsonValue,
 ): Promise<JsonObject> {
@@ -233,7 +236,7 @@ async function main(args: string[]): Promise<void> {
   if (args.length !== 1 || !id)
     throw new Error('Usage: node operator-search-usage.js <experiment-id>');
 
-  const facts = new FileFacts(resolve('.rsi', 'facts'));
+  const facts = new ExperimentStore(resolve('.rsi')).forExperiment(id);
   const experiment = await optionalFact(facts, 'experiments', id);
   if (!experiment && !(await optionalFact(facts, 'watchdog-startups', id)))
     throw new Error(`Experiment ${id} not found in this workspace`);

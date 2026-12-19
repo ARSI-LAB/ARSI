@@ -6,12 +6,12 @@ import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import type { JsonObject } from '../../src/contracts/index.js';
-import { FileFacts } from '../../src/runtime/storage/index.js';
+import { ExperimentStore } from '../../src/runtime/storage/experiments.js';
 
 async function workspace(t: TestContext) {
   const cwd = await mkdtemp(join(tmpdir(), 'operator usage-'));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const facts = new FileFacts(join(cwd, '.rsi/facts'));
+  const facts = new ExperimentStore(join(cwd, '.rsi'));
   const run = (...args: string[]) =>
     spawnSync(
       process.execPath,

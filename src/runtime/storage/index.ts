@@ -274,6 +274,9 @@ export class FileFacts implements FactStore {
     await atomic(this.path(kind, id), structuredClone(value));
   }
   /** Enumerate IDs from filenames even when individual records cannot be read. */
+  experimentIds(): Promise<string[]> {
+    return this.listIds('experiments');
+  }
   async listIds(kind: string): Promise<string[]> {
     const directory = join(this.directory, safeId(kind));
     let names: string[];

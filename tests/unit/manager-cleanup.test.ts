@@ -190,11 +190,13 @@ test('reconciliation persists before releasing ownership and concurrent retries 
       throw new Error('cleanup needs confirmation');
     },
   });
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
+  const write = fixture.manager
+    .records('test')
+    .write.bind(fixture.manager.records('test'));
   let failReconciliation = true;
   try {
     await fixture.run();
-    fixture.manager.facts.write = async (kind, id, value) => {
+    fixture.manager.records('test').write = async (kind, id, value) => {
       if (
         kind === 'cleanup' &&
         id === 'test' &&
@@ -229,7 +231,7 @@ test('reconciliation persists before releasing ownership and concurrent retries 
     );
     assert.equal(disposals, 1);
   } finally {
-    fixture.manager.facts.write = write;
+    fixture.manager.records('test').write = write;
     await fixture.manager.reconcileCleanup('test');
     await fixture.dispose();
   }
@@ -351,8 +353,10 @@ test('cleanup timeout cannot overwrite a committed successful cleanup receipt', 
   const fixture = await managerFixture(async () => ({}), {
     budget: { cleanupReserveMs: 30 },
   });
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
-  fixture.manager.facts.write = async (kind, id, value) => {
+  const write = fixture.manager
+    .records('test')
+    .write.bind(fixture.manager.records('test'));
+  fixture.manager.records('test').write = async (kind, id, value) => {
     await write(kind, id, value);
     if (kind === 'cleanup' && id === 'test' && value.status === 'succeeded')
       await publication;
@@ -367,7 +371,64 @@ test('cleanup timeout cannot overwrite a committed successful cleanup receipt', 
     );
   } finally {
     release();
-    fixture.manager.facts.write = write;
+    fixture.manager.records('test').write = write;
     await fixture.dispose();
   }
 });
+
+for (const failDiagnostic of [false, true]) {
+  test(`failed instance release preserves the original failure and ownership (diagnostic failure: ${failDiagnostic})`, async (t) => {
+    let instanceId = '';
+    const fixture = await managerFixture(
+      (ctx) =>
+        ctx.withInstance('candidate-test', 'fake', async () => ({ ok: true })),
+      {
+        instanceActions: {
+          async acquire(input) {
+            return {
+              action: 'acquire',
+              instanceId: input.instanceId,
+              execution: {},
+            };
+          },
+          async release(input) {
+            instanceId = input.instanceId;
+            throw new Error('simulated release failure');
+          },
+        },
+      },
+    );
+    const { manager } = fixture;
+    t.after(async () => {
+      await manager.reconcileCleanup('test');
+      await fixture.dispose();
+    });
+    const store = manager.records('test');
+    const write = store.write.bind(store);
+    if (failDiagnostic)
+      store.write = async (kind, key, value) => {
+        if (kind === 'cleanup-diagnostics')
+          throw new Error('diagnostic unavailable');
+        await write(kind, key, value);
+      };
+    await assert.rejects(fixture.run(), /simulated release failure/);
+    await assert.rejects(manager.dispose(), /cleanup failed/i);
+    assert.ok(instanceId);
+    const driver = (await store.list('calls')).find(
+      (call) => call.bindingId === 'driver',
+    );
+    assert.equal(driver?.status, 'failed');
+    assert.equal(driver.error, 'simulated release failure');
+    const state = await store.read('cleanup', 'test');
+    assert.equal(state.status, 'failed');
+    assert.match(String(state.error), /simulated release failure/);
+    if (failDiagnostic)
+      assert.match(String(state.error), /diagnostic unavailable/);
+    else
+      assert.equal(
+        (await store.read('cleanup-diagnostics', instanceId)).error,
+        'simulated release failure',
+      );
+    assert.equal((await store.list('cleanup')).length, 1);
+  });
+}

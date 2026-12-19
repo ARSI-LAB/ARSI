@@ -1,3 +1,8 @@
+import type {
+  ExperimentRecords,
+  OperationCharge,
+  CallOutcome,
+} from '../storage/experiment-records.js';
 import { persistFact } from '../storage/persistence-error.js';
 import {
   AgentDeliveryIncompleteError,
@@ -28,8 +33,6 @@ import { object, digest, json, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import { timedAgentCall } from '../../shared/agent-deadline.js';
 import { withEventSignal } from '../services/events.js';
-import { errorText } from '../../shared/errors.js';
-import { optionalFact } from '../../shared/optional-fact.js';
 import {
   callLabel,
   formatDuration,
@@ -47,9 +50,8 @@ import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
 interface CallExecutorOptions {
-  id: string;
+  records: ExperimentRecords;
   registry: Registry;
-  facts: FactStore;
   revisionRefs: Readonly<JsonObject>;
   memoryForBinding?(bindingId: string): ActiveMemory | null;
   retryCalls?: ReadonlyMap<string, JsonObject>;
@@ -61,10 +63,9 @@ interface CallExecutorOptions {
     bindingId: string,
     binding: Binding,
   ): Promise<{ operation: Operation; event: EventPipeline; release(): void }>;
-  charge(
-    metric: string,
-    amount: number,
+  admit(
     context: RuntimeContext,
+    publish: (operation?: OperationCharge) => Promise<void>,
   ): Promise<void>;
   diagnose(event: string, error: unknown): void;
   onFailure(error: unknown, context: RuntimeContext): void;
@@ -125,10 +126,10 @@ export function callIdentity(
 }
 
 /** Refuse ambiguous launches and identify deliveries whose original operation already completed. */
-async function hasSealedAgentDelivery(
+async function sealedTraceAttempt(
   facts: FactStore,
   prior: JsonObject,
-): Promise<boolean> {
+): Promise<string | false> {
   let journal: JsonObject | undefined;
   try {
     journal = await facts.read(
@@ -161,12 +162,14 @@ async function hasSealedAgentDelivery(
       { status: 'unknown' },
     );
   }
-  return journal?.phase === 'sealed';
+  return journal?.phase === 'sealed'
+    ? string(journal.traceAttemptId, 'Sealed Agent trace attempt')
+    : false;
 }
 
 export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
-  const { id, context, charge } = options;
-  const facts = options.facts;
+  const { records, context, admit } = options;
+  const { id, store: facts } = records;
   const evolutionFacts: FactStore = {
     read: facts.read.bind(facts),
     list: facts.list.bind(facts),
@@ -184,7 +187,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     string,
     {
       receipts: JsonObject[];
-      settled?: Promise<Map<string, boolean>>;
+      settled?: Promise<Map<string, string | false>>;
     }
   >();
   for (const [path, receipt] of options.retryCalls ?? []) {
@@ -319,7 +322,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         ctx = ctx.extend({ agentProject: project });
       }
 
-      const prior = await optionalFact(facts, 'calls', callId);
+      const prior = await records.call(callId);
       const reportReuse =
         options.onReusedCall &&
         caller.callId === 'root' &&
@@ -346,11 +349,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const output = checkedOutput(prior.output);
         if (agentInput?.capture)
           await verifyEditSnapshot(ctx, string(object(output).snapshotRef));
+        if (agentInput && caller.callId !== 'root')
+          await records.reuseAgent(prior, caller.idempotencyKey);
         reportReuse?.(prior);
         return output;
       }
       let deliveryKey: string | undefined;
-      let sealedReplay = false;
+      let traceAttemptId: string | false = false;
       if (agentInput) {
         const priorDeliveryKey = prior
           ? string(prior.agentDeliveryKey, 'Agent delivery key')
@@ -362,7 +367,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               async (call) =>
                 [
                   string(call.callId),
-                  await hasSealedAgentDelivery(facts, call),
+                  await sealedTraceAttempt(facts, call),
                 ] as const,
             ),
           ).then((entries) => new Map(entries));
@@ -371,8 +376,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         if (prior) {
           const sealed =
             sealedCalls?.get(callId) ??
-            (await hasSealedAgentDelivery(facts, prior));
-          sealedReplay = sameRequest && sealed;
+            (await sealedTraceAttempt(facts, prior));
+          traceAttemptId = sameRequest && sealed;
         }
         deliveryKey = sameRequest
           ? priorDeliveryKey
@@ -389,7 +394,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             });
         ctx = ctx.extend({
           [agentDeliveryKey]: deliveryKey,
-          [sealedAgentReplay]: sealedReplay,
+          [sealedAgentReplay]: Boolean(traceAttemptId),
         });
       }
       ctx.signal.throwIfAborted();
@@ -455,15 +460,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             directory: join(ctx.directory, 'attempts', attemptId),
           });
         }
-        if (!sealedReplay) await charge('operations', 1, ctx);
-        await mkdir(ctx.directory, { recursive: true });
-        if (prior && recoveredFrom)
-          await persistFact(
-            options.facts,
-            'call-attempts',
-            recoveredFrom,
-            prior,
-          );
         const receipt: JsonObject = {
           ...info,
           pluginId: binding.plugin,
@@ -474,6 +470,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ? {
                 agentBindingDigest: digest(binding.config),
                 agentDeliveryKey: deliveryKey,
+                ...(traceAttemptId ? { traceAttemptId } : {}),
               }
             : {}),
           ...(metadata === undefined ? {} : { metadata }),
@@ -487,7 +484,12 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
         };
-        await persistFact(options.facts, 'calls', callId, receipt);
+        const startAttempt = async (operation?: OperationCharge) => {
+          await mkdir(ctx.directory, { recursive: true });
+          await records.startCall(receipt, operation, prior ?? undefined);
+        };
+        if (traceAttemptId) await startAttempt();
+        else await admit(ctx, startAttempt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
         const label = callLabel(
@@ -510,11 +512,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         let committed = false;
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
-        const commit = (value: JsonObject): Promise<boolean> => {
+        const commit = (value: CallOutcome): Promise<boolean> => {
           const write = writes.then(async () => {
             if (committed) return false;
-            await persistFact(options.facts, 'calls', callId, {
-              ...receipt,
+            await records.finishCall(receipt, {
               ...value,
               finishedAt: new Date().toISOString(),
             });
@@ -572,7 +573,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
                 throw new Error(`Call ${callId} outcome remains unconfirmed`);
               // Agent preparation owns the provenance of the submitted input.
               receipt.metadata = { ...admitted, ...metadata };
-              await persistFact(options.facts, 'calls', callId, receipt);
+              await records.updateCallMetadata(receipt, receipt.metadata);
             });
             writes = write.then(
               () => {},
@@ -609,7 +610,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           if (
             await commit({
               status,
-              error: errorText(error),
+              error: records.describeError(error),
               measurementRef:
                 error && typeof error === 'object' && 'measurementRef' in error
                   ? String(error.measurementRef)

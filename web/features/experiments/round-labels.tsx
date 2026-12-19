@@ -1,15 +1,15 @@
+import { experimentRecords, loadRecords } from '../../api/experiment-records';
+import { usePolling } from '../../hooks/use-polling';
 import { Feedback } from '../../components/observation-feedback';
 import { buildRoundLabels } from './round-label-model';
 import { comparisonPolicy } from './policy-presentation';
-import React, { createContext, useContext, useMemo } from 'react';
+import React, { createContext, useContext, useMemo, useCallback } from 'react';
 import {
-  parseCalls,
+  type CandidateSummary,
   parseDetails,
   type CallSummary,
   type MeasurementSummary,
   type Page,
-  parseCandidates,
-  parseMeasurements,
   parseMetricRecords,
 } from '../../api/observation-client';
 import {
@@ -34,6 +34,7 @@ const RecordsContext = createContext<{
   labelsError: string;
   refreshLabels: () => void;
   calls: QueryState<Page<CallSummary>>;
+  candidates: QueryState<Page<CandidateSummary>>;
   measurements: QueryState<Page<MeasurementSummary>>;
 } | null>(null);
 export function useCallRecords(): NonNullable<
@@ -62,21 +63,30 @@ export function RoundLabels({
     () => comparisonPolicy(details.data?.configuration),
     [details.data],
   );
-  const calls = useAllObservations(
-    `/${encodeURIComponent(id)}/calls`,
-    parseCalls,
-    finished ? null : 15000,
+  const path = '/' + encodeURIComponent(id);
+  const load = useCallback(
+    (signal: AbortSignal, force: boolean) =>
+      loadRecords(path, experimentRecords.peek(path), signal, force),
+    [path],
   );
-  const candidates = useAllObservations(
-    `/${encodeURIComponent(id)}/candidates`,
-    parseCandidates,
-    finished ? null : 15000,
+  const records = usePolling(
+    path,
+    load,
+    finished ? null : 4000,
+    experimentRecords,
+    finished ? 0 : 3000,
   );
-  const measurements = useAllObservations(
-    `/${encodeURIComponent(id)}/measurements`,
-    parseMeasurements,
-    finished ? null : 15000,
-  );
+  const calls = { ...records, data: records.data?.calls };
+  const candidates = {
+    ...records,
+    error: records.error || records.data?.candidateError || '',
+    data: records.data?.candidates,
+  };
+  const measurements = {
+    ...records,
+    error: records.error || records.data?.measurementError || '',
+    data: records.data?.measurements,
+  };
   const taskRecords = useAllObservations(
     policy !== null ? `/${encodeURIComponent(id)}/metric-observations` : null,
     parseMetricRecords,
@@ -97,6 +107,7 @@ export function RoundLabels({
     <RecordsContext.Provider
       value={{
         calls,
+        candidates,
         measurements,
         labelsLoading:
           details.loading ||
@@ -112,9 +123,7 @@ export function RoundLabels({
           taskRecords.error,
         refreshLabels: () => {
           details.refresh();
-          calls.refresh();
-          candidates.refresh();
-          measurements.refresh();
+          records.refresh();
           taskRecords.refresh();
         },
       }}
@@ -130,17 +139,10 @@ export function cachedMeasurementLabels(
   ref: string,
 ): ReturnType<typeof buildRoundLabels> | undefined {
   const path = '/' + encodeURIComponent(id);
-  const measurements = cachedObservation(
-    'all:' + path + '/measurements',
-    parseMeasurements,
-  );
-  if (!measurements?.items.some((m) => m.ref === ref)) return undefined;
-  const candidates = cachedObservation(
-    'all:' + path + '/candidates',
-    parseCandidates,
-  );
-  const calls = cachedObservation('all:' + path + '/calls', parseCalls);
-  if (!calls || !candidates) return undefined;
+  const snapshot = experimentRecords.peek(path);
+  if (!snapshot?.measurements.items.some((m) => m.ref === ref))
+    return undefined;
+  const { calls, measurements, candidates } = snapshot;
   const details =
     cachedObservation('completed:' + path + '/details', parseDetails) ??
     cachedObservation(path + '/details', parseDetails);
@@ -159,20 +161,25 @@ export function useRoundLabels(): ReturnType<typeof buildRoundLabels> {
   return useContext(LabelContext);
 }
 
-/** Do not select a presentation from incomplete policy/task associations. */
+/** Inspection views can show intact records alongside a projection error. */
 export function PresentationReady({
   children,
+  allowPartial,
 }: {
   children: React.ReactNode;
+  allowPartial: boolean;
 }): React.JSX.Element {
   const records = useCallRecords();
   if (records.labelsLoading || records.labelsError)
     return (
-      <Feedback
-        loading={records.labelsLoading}
-        error={records.labelsError}
-        refresh={records.refreshLabels}
-      />
+      <>
+        <Feedback
+          loading={records.labelsLoading}
+          error={records.labelsError}
+          refresh={records.refreshLabels}
+        />
+        {allowPartial && !records.labelsLoading ? children : null}
+      </>
     );
   return <>{children}</>;
 }

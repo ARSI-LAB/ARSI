@@ -401,7 +401,7 @@ test('operator stage completes tool continuations and delegated review beyond 24
       fixture.manager.directory,
       'experiments',
       'test',
-      'calls',
+      'traces',
       string(calls[0]!.callId),
     ),
     0,

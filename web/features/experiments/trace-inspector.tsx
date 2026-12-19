@@ -23,15 +23,12 @@ type Filter = 'Activity' | 'Model' | 'Tools' | 'Errors' | 'All events';
 const traceBatchSize = 300;
 const rowsPerPage = 100;
 export function TraceInspector({
-  id,
-  callId,
+  callPath,
   finished,
 }: {
-  id: string;
-  callId: string;
+  callPath: string;
   finished: boolean;
 }): React.JSX.Element | null {
-  const callPath = `/${encodeURIComponent(id)}/calls/${encodeURIComponent(callId)}`;
   const [offset, setOffset] = useState(0);
   const result = useObservation(
     `${callPath}/trace?offset=${offset}&limit=${traceBatchSize}`,
@@ -98,7 +95,7 @@ export function TraceInspector({
     : null;
   const payload = useObservation(
     payloadRef && !payloads[payloadRef]
-      ? `/${encodeURIComponent(id)}/calls/${encodeURIComponent(callId)}/agent/payloads/${encodeURIComponent(payloadRef)}`
+      ? `${callPath}/agent/payloads/${encodeURIComponent(payloadRef)}`
       : null,
     parseAgentPayload,
     null,
@@ -244,8 +241,7 @@ export function TraceInspector({
           <div className="inspector-input-view">
             <TraceInputs
               key={run}
-              id={id}
-              callId={callId}
+              callPath={callPath}
               runId={run}
               finished={finished}
               onViewParentEvent={({ parentRunId, sequence }) => {

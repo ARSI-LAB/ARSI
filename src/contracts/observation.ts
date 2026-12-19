@@ -48,6 +48,8 @@ export interface ExperimentOverview extends ExperimentSummary {
   output: JsonPreview | null;
 }
 export interface CallSummary {
+  /** Full history key for the attempt currently represented by this row. */
+  attemptId?: string;
   revisionRef?: string | null;
   memoryRef?: string | null;
   /** Persisted runtime evolution trigger location, separate from the call execution path. */
@@ -63,11 +65,19 @@ export interface CallSummary {
   finishedAt: string | null;
   error: string | null;
 }
+export interface AttemptSummary extends CallSummary {
+  attemptId: string;
+  retryOf: string | null;
+  parentAttemptId: string | null;
+  ownerAttemptId: string;
+  reusedByAttemptIds?: string[];
+}
 export interface CallDetail extends CallSummary {
   input: JsonPreview | null;
   output: JsonPreview | null;
 }
 export interface CandidateSummary {
+  createdByAttemptId?: string | null;
   /** One-based position in a recorded multi-candidate proposal. */
   batchPosition?: number;
   originPath?: string | null;
@@ -85,6 +95,8 @@ export interface MetricObservation {
   values: Record<string, number | null>;
 }
 export interface MeasurementSummary {
+  /** Full ID of the publishing attempt when the store records this relationship. */
+  attemptId?: string;
   profileSchemaId?: string | null;
   /** Immutable diagnostics for this evaluation, even if its call later resumes. */
   diagnosticsRef?: string | null;
@@ -162,4 +174,37 @@ export interface CallInstructions {
     message: JsonPreview | null;
   } | null;
   workspaceInstructions: { path: string; content: JsonPreview }[];
+}
+
+/** Ordered changes only. Payloads and private recovery state never cross this boundary. */
+export interface HistoryChange {
+  seq: number;
+  at: string;
+  type: string;
+  callId?: string;
+  attemptId?: string;
+  parentAttemptId?: string;
+  retryOf?: string;
+  parentRef?: string;
+  candidateRef?: string;
+  ref?: string;
+  status?: string;
+  metric?: string;
+  amount?: number;
+}
+export interface HistoryPage {
+  after: number;
+  through: number;
+  committedSeq: number;
+  changes: HistoryChange[];
+}
+/** Current rows in stable first-publication order. A null cursor requires full refreshes. */
+export interface ExperimentUpdates {
+  candidateError?: string;
+  measurementError?: string;
+  seq: number | null;
+  nextOffset: number | null;
+  calls: CallSummary[];
+  candidates: CandidateSummary[];
+  measurements: MeasurementSummary[];
 }

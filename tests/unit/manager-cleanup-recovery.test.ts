@@ -10,8 +10,10 @@ test('definition publication failure releases startup ownership before any plugi
     return {};
   });
   const failure = new Error('definition storage unavailable');
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
-  fixture.manager.facts.write = async (kind, id, value) => {
+  const write = fixture.manager
+    .records('test')
+    .write.bind(fixture.manager.records('test'));
+  fixture.manager.records('test').write = async (kind, id, value) => {
     if (kind === 'definitions') throw failure;
     await write(kind, id, value);
   };
@@ -31,14 +33,14 @@ test('definition publication failure releases startup ownership before any plugi
       fixture.manager.run(recipe, { id: 'test' }),
       /Experiment already exists/,
     );
-    fixture.manager.facts.write = write;
+    fixture.manager.records('test').write = write;
     assert.equal(
       (await fixture.manager.run(recipe, { id: 'recovered' })).status,
       'succeeded',
     );
     assert.equal(executions, 1);
   } finally {
-    fixture.manager.facts.write = write;
+    fixture.manager.records('test').write = write;
     await fixture.dispose();
   }
 });
@@ -50,8 +52,10 @@ test('dispose recovers a failed durable cleanup marker before attempting each di
       disposals++;
     },
   });
-  const write = fixture.manager.facts.write.bind(fixture.manager.facts);
-  fixture.manager.facts.write = async (kind, id, value) => {
+  const write = fixture.manager
+    .records('test')
+    .write.bind(fixture.manager.records('test'));
+  fixture.manager.records('test').write = async (kind, id, value) => {
     if (kind === 'cleanup') throw new Error('cleanup storage unavailable');
     await write(kind, id, value);
   };
@@ -60,7 +64,7 @@ test('dispose recovers a failed durable cleanup marker before attempting each di
     assert.equal(disposals, 0);
     await assert.rejects(fixture.manager.dispose(), /cleanup failed/i);
     assert.equal(disposals, 0);
-    fixture.manager.facts.write = write;
+    fixture.manager.records('test').write = write;
     await Promise.all([fixture.manager.dispose(), fixture.manager.dispose()]);
     assert.equal(disposals, 1);
     assert.equal(
@@ -76,7 +80,7 @@ test('dispose recovers a failed durable cleanup marker before attempting each di
     );
     assert.equal(disposals, 1);
   } finally {
-    fixture.manager.facts.write = write;
+    fixture.manager.records('test').write = write;
     await fixture.dispose();
   }
 });

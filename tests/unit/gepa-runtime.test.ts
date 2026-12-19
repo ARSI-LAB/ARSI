@@ -154,7 +154,9 @@ test('a complete mutation round uses sampled evidence, admits strict improvement
       (candidate) => candidate.ref === output.bestCandidateRef,
     );
     const tree = object(
-      await run.manager.artifacts.readJson(string(best!.artifactRef)),
+      await run.manager
+        .artifactsFor('gepa-runtime')
+        .readJson(string(best!.artifactRef)),
     );
     const files = decodeTree(tree);
     assert.equal(files['a.md'], 'A1');
@@ -593,11 +595,17 @@ test('Proposer receives the existing training summary while Runtime retains full
         measurement.candidateRef === run.output.baselineCandidateRef,
     )!;
     const catalog = object(
-      await run.manager.artifacts.readJson(string(baseline.evidenceIndexRef)),
+      await run.manager
+        .artifactsFor('gepa-runtime')
+        .readJson(string(baseline.evidenceIndexRef)),
     );
     const entry = object((catalog.entries as JsonObject[])[0]);
     const trace = decodeTree(
-      object(await run.manager.artifacts.readJson(string(entry.artifactRef))),
+      object(
+        await run.manager
+          .artifactsFor('gepa-runtime')
+          .readJson(string(entry.artifactRef)),
+      ),
     )['trajectory.jsonl']!;
     assert.ok(Buffer.byteLength(trace) > 60000);
     assert.match(trace, /TASK_INPUT_MARKER task-a/);
@@ -804,7 +812,7 @@ test('GEPA attaches custom Memory and Reflection from its Recipe and delivers th
   });
   const query = new ObservationQueries(
     run.manager.facts,
-    run.manager.artifacts,
+    run.manager.artifactsFor,
   );
   const snapshots = await query.evolution('gepa-runtime', 'memories');
   const generated = snapshots.find((row) => row.kind === 'generated');
@@ -870,7 +878,9 @@ test('default GEPA evolution Agents receive only training evidence after held-ou
   assert.equal(memoryOutput.status, 'updated');
   const memoryFiles = decodeTree(
     object(
-      await run.manager.artifacts.readJson(string(memoryOutput.resourceRef)),
+      await run.manager
+        .artifactsFor('gepa-runtime')
+        .readJson(string(memoryOutput.resourceRef)),
     ),
   );
   const lesson = string(memoryFiles['lesson.md']);
@@ -885,9 +895,9 @@ test('default GEPA evolution Agents receive only training evidence after held-ou
     assert.equal(agent?.status, 'succeeded');
     const project = decodeTree(
       object(
-        await run.manager.artifacts.readJson(
-          string(agent!.agentProjectArtifactRef),
-        ),
+        await run.manager
+          .artifactsFor('gepa-runtime')
+          .readJson(string(agent!.agentProjectArtifactRef)),
       ),
     );
     const evidence = Object.entries(project)

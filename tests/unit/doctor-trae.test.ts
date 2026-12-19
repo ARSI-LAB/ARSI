@@ -32,7 +32,7 @@ test('TRAE doctor checks local credentials independently of region and login met
         policyConfig: {},
       },
       registry: runtime.registry,
-      runtime: runtime.context,
+      runtime: runtime.manager.experimentContext('doctor'),
       directory: root,
       signal: AbortSignal.timeout(15000),
     });

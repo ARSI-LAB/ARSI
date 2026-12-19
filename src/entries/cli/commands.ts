@@ -99,6 +99,10 @@ export async function runCommand(
   program
     .command('doctor <recipe.yaml>')
     .description('Check experiment configuration and runtime prerequisites')
+    .option(
+      '--id <experiment-id>',
+      'Read baseline artifacts from this experiment',
+    )
     .option('--json', 'Output the full report as JSON')
     .action(runDoctorCommand);
   program
@@ -121,6 +125,41 @@ export async function runCommand(
       'Read committed partial output if the process did not save a terminal result',
     )
     .action(showExperiment);
+  program
+    .command('history <experiment-id>')
+    .description('Read committed experiment events after a sequence number')
+    .option('--after <sequence>', 'Exclusive sequence cursor', '0')
+    .option('--limit <count>', 'Page size (1–500)', '250')
+    .action(
+      (
+        id: string,
+        options: { after: string; limit: string },
+        command: Command,
+      ) =>
+        runJson(command, async ({ manager }) =>
+          manager.history(id, Number(options.after), Number(options.limit)),
+        ),
+    );
+  program
+    .command('attempts <experiment-id> <call-id>')
+    .description('List call attempts in order or inspect one attempt')
+    .option(
+      '--attempt <attempt-id>',
+      'Show the selected attempt with input and output previews',
+    )
+    .action(
+      (
+        id: string,
+        callId: string,
+        options: { attempt?: string },
+        command: Command,
+      ) =>
+        runJson(command, async ({ manager }) =>
+          options.attempt
+            ? manager.observations.callDetail(id, callId, options.attempt)
+            : manager.observations.attempts(id, callId),
+        ),
+    );
   program
     .command('cancel <experiment-id>')
     .description('Cancel an experiment')
@@ -276,12 +315,13 @@ export async function runCommand(
 
   function runDoctorCommand(
     recipePath: string,
-    { json = false }: { json?: boolean },
+    { json = false, id }: { json?: boolean; id?: string },
     command: Command,
   ): Promise<void> {
     return runAction(command, async () => {
       const { runDoctor } = await import('../../runtime/doctor/index.js');
       const report = await runDoctor(recipePath, {
+        experimentId: id,
         signal: context.signal,
         openRuntime,
         releaseRuntime: context.releaseRuntime,
@@ -328,14 +368,7 @@ export async function runCommand(
         (await optionalFact(manager.facts, 'watchdog-startups', id)) &&
         !(await optionalFact(manager.facts, 'experiments', id))
       ) {
-        const { ObservationQueries } = await import(
-          '../../runtime/services/observation.js'
-        );
-        return new ObservationQueries(
-          manager.facts,
-          manager.artifacts,
-          manager.directory,
-        ).overview(id);
+        return manager.observations.overview(id);
       }
       return manager.get(id, options);
     });

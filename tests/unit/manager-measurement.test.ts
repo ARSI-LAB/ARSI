@@ -1,3 +1,10 @@
+import { join } from 'node:path';
+import {
+  defineContract,
+  type OperationDefinition,
+} from '../../src/contracts/index.js';
+import { createServer } from '../../src/entries/web/server.js';
+import { parseUpdates } from '../../web/api/observation-client.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -23,9 +30,9 @@ test('Manager accepts plugin-private artifacts without global Schema registratio
     assert.match(string(evaluator.implementationDigest), /^[a-f0-9]{64}$/);
     assert.equal(object(measurement.profile).schemaId, 'test.private/v1');
     assert.deepEqual(
-      await fixture.manager.artifacts.readJson(
-        string(object(measurement.profile).artifactRef),
-      ),
+      await fixture.manager
+        .artifactsFor('test')
+        .readJson(string(object(measurement.profile).artifactRef)),
       { privateValue: 'owned by plugin' },
     );
   } finally {
@@ -97,7 +104,10 @@ test('Manager records a cloned frozen Measurement with normalized content identi
     assert.deepEqual(measurement, before);
     const saved = await context.readMeasurement(first);
     const { ref: _ref, ...content } = saved;
-    assert.equal(first, 'measurement-' + digest(content));
+    assert.equal(
+      first,
+      'measurement-' + digest({ attempt: context.idempotencyKey, content }),
+    );
     assert.equal(object(saved.evaluator).pluginId, 'test.driver');
     return { ref: first };
   });
@@ -143,3 +153,174 @@ test('Manager reads existing Measurement references without recomputing their id
     await fixture.dispose();
   }
 });
+
+async function retryEvaluator(t: test.TestContext, padding: number) {
+  const password = 'fixture-credential-7314';
+  const refs: string[] = [];
+  const evaluator: OperationDefinition = {
+    id: 'evaluator.fixture',
+    contract: defineContract({
+      id: 'contract.eval-fixture',
+      input_schema: { type: 'object' },
+      output_schema: { type: 'object' },
+    }),
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute(input, ctx) {
+          const entry = await measurementFixture(ctx);
+          entry.evaluator = { pluginId: 'evaluator.fixture' };
+          entry.startedAt = entry.finishedAt = new Date(0).toISOString();
+          const measurementRef = await ctx.recordMeasurement(entry);
+          assert.equal(await ctx.recordMeasurement(entry), measurementRef);
+          refs.push(measurementRef);
+          if (refs.length === 1)
+            throw Object.assign(
+              new Error('Rejected ' + object(input).password),
+              { measurementRef },
+            );
+          return { measurementRef };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const fixture = await managerFixture(
+    (ctx) => ctx.invoke('eval', { password, pad: 'x'.repeat(padding) }),
+    {
+      plugins: [evaluator],
+      bindings: { eval: { plugin: evaluator.id, config: {} } },
+    },
+  );
+  t.after(fixture.dispose);
+  const { manager } = fixture;
+  await assert.rejects(fixture.run(), /Rejected/);
+  const queries = manager.observations;
+  const callId = (await queries.calls('test')).items.find(
+    (c) => c.bindingId === 'eval',
+  )!.callId;
+  const resume = () =>
+    manager.run(join(manager.rootDirectory, 'recipe.yaml'), {
+      id: 'test',
+      resume: true,
+    });
+  return { manager, queries, callId, refs, resume, password };
+}
+
+for (const padding of [0, 5000]) {
+  test(`nested call secrets stay out of error summaries before and after resume (padding ${padding})`, async (t) => {
+    const { manager, callId, resume, password } = await retryEvaluator(
+      t,
+      padding,
+    );
+    const server = await createServer(
+      { manager, registry: manager.options.registry },
+      { publicReadOnly: true },
+    );
+    t.after(() => server.close());
+    const attempts = '/test/calls/' + callId + '/attempts';
+    const check = async () => {
+      for (const path of [
+        '',
+        '/test',
+        '/test/snapshot',
+        '/test/changes?after=0',
+        '/test/calls',
+        attempts,
+        attempts + '/' + callId,
+      ]) {
+        const res = await server.inject('/api/observation/experiments' + path);
+        assert.equal(res.statusCode, 200);
+        assert.ok(
+          !res.body.includes(password),
+          'Leaked secret in ' + (path || 'catalog'),
+        );
+        if (path.startsWith(attempts)) assert.match(res.body, /Rejected/);
+      }
+    };
+    await check();
+    await resume();
+    await check();
+  });
+}
+
+test('each evaluator attempt owns only its published measurements across all query projections', async (t) => {
+  const { queries, callId, refs, resume } = await retryEvaluator(t, 0);
+  const first = await queries.snapshot('test');
+  await resume();
+  const attempts = await queries.attempts('test', callId);
+  assert.deepEqual(
+    attempts.map((a) => a.status),
+    ['failed', 'succeeded'],
+  );
+  const { measurements } = parseUpdates(await queries.snapshot('test'));
+  assert.equal(measurements.length, 2);
+  assert.notEqual(refs[0], refs[1]);
+  const delta = parseUpdates(await queries.changes('test', first.seq!));
+  assert.deepEqual(
+    delta.measurements.map((m) => m.attemptId),
+    [attempts[1].attemptId],
+  );
+  const list = (await queries.measurements('test')).items;
+  for (const [i, attempt] of attempts.entries()) {
+    const ref = refs[i];
+    assert.deepEqual(
+      measurements
+        .filter((m) => m.attemptId === attempt.attemptId)
+        .map((m) => m.ref),
+      [ref],
+    );
+    assert.equal(list.find((m) => m.ref === ref)?.attemptId, attempt.attemptId);
+    assert.equal(
+      (await queries.measurement('test', ref)).attemptId,
+      attempt.attemptId,
+    );
+    assert.equal(
+      (await queries.metricRecords('test', 0, 10, ref)).items[0].attemptId,
+      attempt.attemptId,
+    );
+  }
+});
+
+for (const field of [
+  'candidate',
+  'diagnostics',
+  'metric source',
+  'evidence',
+] as const) {
+  test('reject a sibling-only artifact reference in ' + field, async (t) => {
+    const fixture = await managerFixture(async (context) => {
+      const foreign = await fixture.manager
+        .artifactsFor('sibling')
+        .putJson({ foreign: true });
+      if (field === 'candidate')
+        return { ref: await context.recordCandidate(foreign, null) };
+      const measurement = await measurementFixture(context);
+      if (field === 'diagnostics') measurement.diagnosticsRef = foreign;
+      if (field === 'metric source')
+        object(object(object(measurement.metrics).score).source).artifactRef =
+          foreign;
+      if (field === 'evidence') {
+        const index = object(
+          await context.artifacts.readJson(
+            string(measurement.evidenceIndexRef),
+          ),
+        );
+        assert.ok(Array.isArray(index.entries));
+        object(index.entries[0]).artifactRef = foreign;
+        measurement.evidenceIndexRef = await context.artifacts.putJson(index);
+      }
+      return { ref: await context.recordMeasurement(measurement) };
+    });
+    t.after(fixture.dispose);
+    await assert.rejects(fixture.run(), /ENOENT/);
+    assert.equal(
+      (await fixture.manager.records('test').list('measurements')).length,
+      0,
+    );
+    assert.equal(
+      (await fixture.manager.records('test').list('candidates')).length,
+      1,
+    );
+  });
+}

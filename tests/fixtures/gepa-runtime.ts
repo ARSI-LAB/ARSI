@@ -1,3 +1,4 @@
+import { FileWorkspaces } from '../../src/runtime/storage/index.js';
 import assert from 'node:assert/strict';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
@@ -580,17 +581,26 @@ export async function runGepa(options: {
   const editFailure = new Error('controlled GEPA edit workspace failure');
   let failuresRemaining = options.editWorkspaceFailures ?? 0;
   const createManager = (): Manager => {
-    const current = new Manager({ registry, rootDirectory: root });
-    const create = current.workspaces.create.bind(current.workspaces);
-    current.workspaces.create = async (ref, parent) => {
-      // The Proposer creates its edit workspace after the Agent has returned.
-      if (parent !== undefined && failuresRemaining > 0) {
-        failuresRemaining--;
-        throw editFailure;
-      }
-      return create(ref, parent);
-    };
-    return current;
+    return new Manager({
+      registry,
+      rootDirectory: root,
+      workspacesFor(_id, artifacts) {
+        const workspaces = new FileWorkspaces(
+          join(root, '.rsi', 'workspaces'),
+          artifacts,
+        );
+        const create = workspaces.create.bind(workspaces);
+        workspaces.create = async (ref, parent) => {
+          // The Proposer creates its edit workspace after the Agent has returned.
+          if (parent !== undefined && failuresRemaining > 0) {
+            failuresRemaining--;
+            throw editFailure;
+          }
+          return create(ref, parent);
+        };
+        return workspaces;
+      },
+    });
   };
   let manager = createManager();
   const baselineFiles = options.baselineFiles ?? { 'a.md': 'A0', 'b.md': 'B0' };

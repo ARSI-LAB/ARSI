@@ -27,7 +27,7 @@ import {
 import { Binding } from '../loaders/binding.js';
 import { Policy } from '../policy/index.js';
 import { parseYaml, readYaml } from '../loaders/yaml.js';
-import { FileArtifacts, safeId } from '../storage/index.js';
+import { FileArtifacts, FileWorkspaces, safeId } from '../storage/index.js';
 
 interface RecoveryRequest {
   id: string;
@@ -135,7 +135,9 @@ export async function diagnose(
   // the experiment's browsable candidate and artifact store.
   const artifacts = new FileArtifacts(join(directory, 'artifacts'));
   const context = manager.context.extend({
+    facts: manager.records(id),
     artifacts,
+    workspaces: new FileWorkspaces(join(directory, 'workspaces'), artifacts),
     experimentId: id,
     bindingId: '_watchdog',
     callId: string(incident.id),

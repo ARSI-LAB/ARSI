@@ -141,7 +141,8 @@ export async function managerFixture(
         application: { plugin: 'test.application', config: {} },
         policy: { id: 'test.policy', config: {}, input: {} },
         bindings,
-        budget: { operations: 20, elapsedWallMs: 10000, ...options.budget },
+        // Wall time is an experiment constraint, so only tests that need it opt in.
+        budget: { operations: 20, ...options.budget },
       }),
     );
     return {

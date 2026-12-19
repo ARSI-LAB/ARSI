@@ -119,7 +119,11 @@ export function Experiment({
       ) : result.data ? (
         <RoundLabels id={id} finished={!!result.data.finishedAt}>
           <PresentationReady
-            allowPartial={view === 'calls' || view === 'candidates'}
+            allowPartial={
+              view === 'calls' ||
+              view === 'candidates' ||
+              view === 'measurements'
+            }
           >
             {view === 'results' ? (
               <>

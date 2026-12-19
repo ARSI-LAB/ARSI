@@ -56,8 +56,14 @@ export async function loadRecords(
       (batch.nextOffset !== null && batch.nextOffset <= offset)
     )
       throw new Error('Invalid experiment records cursor');
-    candidateError ??= batch.candidateError;
-    measurementError ??= batch.measurementError;
+    if (batch.candidateError)
+      candidateError = [candidateError, batch.candidateError]
+        .filter(Boolean)
+        .join('\n');
+    if (batch.measurementError)
+      measurementError = [measurementError, batch.measurementError]
+        .filter(Boolean)
+        .join('\n');
     seq = batch.seq;
     if (base && after === seq) return base;
     for (const item of batch.calls) calls.set(item.callId, item);
@@ -98,23 +104,19 @@ export async function loadRecords(
         (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
         a.callId.localeCompare(b.callId),
     ),
-    candidates: candidateError
-      ? page<CandidateSummary>([])
-      : merge(
-          base?.candidates,
-          candidates,
-          (c) => c.ref,
-          (a, b) => a.ref.localeCompare(b.ref),
-        ),
-    measurements: measurementError
-      ? page<MeasurementSummary>([])
-      : merge(
-          base?.measurements,
-          measurements,
-          (m) => m.ref,
-          (a, b) =>
-            (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
-            a.ref.localeCompare(b.ref),
-        ),
+    candidates: merge(
+      base?.candidates,
+      candidates,
+      (c) => c.ref,
+      (a, b) => a.ref.localeCompare(b.ref),
+    ),
+    measurements: merge(
+      base?.measurements,
+      measurements,
+      (m) => m.ref,
+      (a, b) =>
+        (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
+        a.ref.localeCompare(b.ref),
+    ),
   };
 }

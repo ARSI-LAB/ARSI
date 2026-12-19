@@ -128,6 +128,7 @@ async function projectRows<T>(
 ): Promise<{ rows: T[]; error?: string }> {
   const results = await Promise.allSettled(refs.map(read));
   const rows: T[] = [];
+  const errors: string[] = [];
   for (const [i, result] of results.entries()) {
     if (result.status === 'rejected') {
       const reason: unknown = result.reason;
@@ -138,20 +139,18 @@ async function projectRows<T>(
         missing(reason)
           ? /([a-f0-9]{64})\.json$/.exec(reason.path)?.[1]
           : undefined;
-      return {
-        rows: [],
-        error: artifact
+      errors.push(
+        artifact
           ? label + ' ' + refs[i] + ' is missing artifact:' + artifact
           : 'Cannot load ' +
-            label +
-            ' ' +
-            refs[i] +
-            '. Check the record and its artifacts.',
-      };
-    }
-    rows.push(result.value);
+              label +
+              ' ' +
+              refs[i] +
+              '. Check the record and its artifacts.',
+      );
+    } else rows.push(result.value);
   }
-  return { rows };
+  return errors.length ? { rows, error: errors.join('\n') } : { rows };
 }
 function page<T>(
   items: T[],
@@ -704,8 +703,17 @@ export class ObservationQueries {
     };
   }
   async overview(id: string): Promise<ExperimentOverview> {
-    const record = await this.experiment(id, true),
+    const record = await this.experiment(id),
       secrets = await this.secrets(id);
+    const journal = this.records(id).journal;
+    if (journal && typeof record.resultRef === 'string') {
+      // A missing preview must not block inspection. Details still require the committed result.
+      try {
+        record.output = (await journal.result(record.resultRef)).output;
+      } catch (error) {
+        if (!missing(error)) throw error;
+      }
+    }
     const incidents = await readWatchdog(this.facts, id);
     const declaration = record.recipe
       ? object(record.recipe).watchdog
@@ -999,7 +1007,7 @@ export class ObservationQueries {
     ref: string,
     attemptId?: string,
   ): Promise<import('node:fs').ReadStream> {
-    const call = await this.records(id).call(callId, attemptId);
+    const call = await this.records(id).traceSource(callId, attemptId);
     const directory = this.agentCallDirectory(id, callId, call);
     if (!directory) throw new Error('Agent record storage is unavailable');
     return streamAgentPayload(directory, ref);
@@ -1029,7 +1037,7 @@ export class ObservationQueries {
     limit = 50,
     attemptId?: string,
   ): Promise<CallTrace> {
-    const call = await this.records(id).call(callId, attemptId);
+    const call = await this.records(id).traceSource(callId, attemptId);
     const directory = this.agentCallDirectory(id, callId, call);
     if (!directory)
       return {
@@ -1085,7 +1093,7 @@ export class ObservationQueries {
     runId = 'main',
     attemptId?: string,
   ): Promise<CallInstructions> {
-    const call = await this.records(id).call(callId, attemptId);
+    const call = await this.records(id).traceSource(callId, attemptId);
     const directory = this.agentCallDirectory(id, callId, call);
     const [records, snapshot, knownSecrets] = await Promise.all([
       directory

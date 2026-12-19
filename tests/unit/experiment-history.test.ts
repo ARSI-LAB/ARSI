@@ -23,6 +23,7 @@ import {
   access,
   appendFile,
   cp,
+  mkdir,
   mkdtemp,
   readFile,
   readdir,
@@ -188,6 +189,27 @@ test(
     assert.equal(index.state.get('budgets')?.tokens, 15);
   },
 );
+
+test('PID reuse allows reclaiming a dead publisher lock', async (t) => {
+  const { files } = await workspace(t);
+  const path = join(files.directory, 'history.jsonl.lock');
+  let owner = '';
+  await files.history.publish(async () => {
+    owner = (await readdir(path))[0]!;
+    return undefined;
+  });
+  if (owner.includes('-unknown-')) {
+    t.skip('Process birth identifier unavailable');
+    return;
+  }
+  // Retain a real, live PID and simulate a different process creation time.
+  await mkdir(path);
+  await mkdir(
+    join(path, owner.replace(/-[a-f0-9]{64}-/, '-' + '0'.repeat(64) + '-')),
+  );
+  await files.charge('tokens', 1, 'new-owner');
+  assert.equal((await files.index()).state.get('budgets')?.tokens, 1);
+});
 
 test('old unresolved cleanup still prevents resource write-back without migrating any records', async (t) => {
   const { root, store } = await workspace(t);
@@ -395,65 +417,85 @@ test('Dashboard polls only committed changes and replaces a running call without
 });
 
 test('a damaged metric can be repaired and Retry replaces the cached prefix after a restore', async (t) => {
-  const { files, artifacts, queries } = await workspace(t);
+  const { root } = await workspace(t);
+  const runtime = await createRuntime({
+    rootDirectory: root,
+    homeDirectory: false,
+  });
+  const server = await createServer(runtime, { publicReadOnly: true });
+  t.after(async () => {
+    await server.close();
+    await runtime.dispose();
+  });
+  const { manager } = runtime;
+  const files = new ExperimentStore(manager.directory).forExperiment('one');
+  const { artifacts } = files;
+  assert.ok(artifacts instanceof FileArtifacts);
+  const backup = join(root, 'backup');
   await files.write('experiments', 'one', experiment);
   await files.write('calls', call.callId, call);
+  await cp(files.directory, backup, { recursive: true });
   await files.write('candidates', 'c1', candidate);
   const definition = { unit: 'points', description: 'Fixture score' };
   const definitionRef = await artifacts.putJson(definition);
-  await files.recordMeasurement(
-    {
-      ref: 'score',
-      callId: call.callId,
-      experimentId: 'one',
-      candidateRef: 'c1',
-      status: 'succeeded',
-      coverage: 'complete',
-      metrics: {
-        score: {
-          value: { kind: 'scalar', value: 1 },
-          status: 'available',
-          definitionRef,
-        },
+  const measurement = {
+    ref: 'score',
+    callId: call.callId,
+    experimentId: 'one',
+    candidateRef: 'c1',
+    status: 'succeeded',
+    coverage: 'complete',
+    metrics: {
+      score: {
+        value: { kind: 'scalar', value: 1 },
+        status: 'available',
+        definitionRef,
       },
     },
-    0,
-  );
-  const backup = await queries.snapshot('one');
+  };
+  await files.recordMeasurement(measurement, 0);
+  const other = structuredClone(measurement);
+  other.ref = 'healthy';
+  other.metrics.score.definitionRef = await artifacts.putJson({
+    ...definition,
+    description: 'Healthy',
+  });
+  await files.recordMeasurement(other, 0);
   await rm(join(artifacts.directory, definitionRef.slice(9) + '.json'));
-  let restored = false;
   const urls: string[] = [];
   t.mock.method(globalThis, 'fetch', async (url: string) => {
     urls.push(url);
-    const after = new URL(url, 'http://localhost').searchParams.get('after');
-    if (restored) {
-      if (after === null)
-        return Response.json({
-          ...backup,
-          seq: 2,
-          candidates: [],
-          measurements: [],
-        });
-      return Response.json({ ...backup, seq: 3, calls: [], measurements: [] });
-    }
-    return Response.json(await queries.snapshot('one'));
+    const response = await server.inject({ url: '/' + url });
+    assert.equal(response.statusCode, 200, response.body);
+    return new Response(response.body, {
+      headers: { 'content-type': 'application/json' },
+    });
   });
   const signal = new AbortController().signal;
   const incomplete = await loadRecords('/one', undefined, signal);
   assert.equal(incomplete.calls.total, 1);
   assert.equal(incomplete.candidates.total, 1);
   assert.ok(incomplete.measurementError?.includes(definitionRef));
+  assert.match(incomplete.measurementError!, /score/);
+  assert.deepEqual(
+    incomplete.measurements.items.map((m) => m.ref),
+    ['healthy'],
+  );
   assert.equal(incomplete.seq, null);
   await artifacts.putJson(definition);
   const healthy = await loadRecords('/one', incomplete, signal);
-  assert.equal(healthy.measurements.total, 1);
+  assert.equal(healthy.measurements.total, 2);
   assert.equal(healthy.measurementError, undefined);
-  restored = true;
+  await rm(files.directory, { recursive: true });
+  await cp(backup, files.directory, { recursive: true });
   const retry = await loadRecords('/one', healthy, signal, true);
   assert.match(urls.at(-1)!, /snapshot/);
   assert.equal(retry.seq, 2);
   assert.equal(retry.candidates.total, 0);
   assert.equal(retry.measurements.total, 0);
+  await new ExperimentStore(manager.directory)
+    .forExperiment('one')
+    .write('candidates', 'c1', candidate);
   assert.equal((await loadRecords('/one', retry, signal)).candidates.total, 1);
   assert.match(urls.at(-1)!, /changes.*after=2/);
 });
@@ -701,6 +743,34 @@ test('a missing or contradictory head cannot remove a running experiment from re
   } finally {
     await gate.release();
   }
+});
+
+test('an absent terminal result leaves the journal available for inspection', async (t) => {
+  const { files, queries } = await workspace(t);
+  await files.write('experiments', 'one', experiment);
+  await files.write('calls', call.callId, call);
+  await files.write('candidates', 'c1', candidate);
+  await files.write('experiments', 'one', {
+    ...experiment,
+    status: 'succeeded',
+    output: { ok: true },
+  });
+  assert.ok((await queries.overview('one')).output);
+  await rm(join(files.directory, 'result.json'));
+  const overview = await queries.overview('one');
+  assert.equal(overview.status, 'succeeded');
+  assert.equal(overview.output, null);
+  const rows = await queries.snapshot('one');
+  assert.equal(rows.calls.length, 1);
+  assert.equal(rows.candidates.length, 1);
+  await assert.rejects(
+    queries.details('one'),
+    /Missing committed experiment result/,
+  );
+  await assert.rejects(
+    files.read('experiments', 'one'),
+    /Missing committed experiment result/,
+  );
 });
 
 test('missing committed state is never treated as an optional fact or replaced during recovery', async (t) => {

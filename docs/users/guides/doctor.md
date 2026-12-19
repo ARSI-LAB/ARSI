@@ -12,6 +12,8 @@ arsi doctor my-experiment/recipe.yaml
 
 For a baseline specified by `artifactRef`, pass `--id <experiment-id>` or use `{ experimentId }` in the SDK. The probe reads artifacts from that experiment and writes only to temporary storage.
 
+For a new run, copy the baseline into the destination experiment first. With an SDK runtime, use `await runtime.manager.artifactsFor('new').putJson(await runtime.manager.artifactsFor('source').readJson(artifactRef))`. Use the same Recipe and `--id new` for both `arsi doctor` and `arsi run`. Alternatively, materialize the source snapshot with `await runtime.manager.artifactsFor('source').materialize(artifactRef, './baseline')` and set `baseline.directory` to that directory instead of using `artifactRef`.
+
 - From a source checkout, run `pnpm build` first. Set the environment variables required by the selected components before running `pnpm arsi doctor my-experiment/recipe.yaml`.
 - `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible bindings, proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
 

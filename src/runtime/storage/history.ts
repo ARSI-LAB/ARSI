@@ -32,6 +32,12 @@ const empty: HistoryHead = {
 };
 
 export async function readHead(directory: string): Promise<HistoryHead> {
+  return (await readBoundary(directory)).head;
+}
+
+async function readBoundary(
+  directory: string,
+): Promise<{ head: HistoryHead; fileId?: string }> {
   let bytes: string;
   try {
     bytes = await readFile(join(directory, 'head.json'), 'utf8');
@@ -40,7 +46,7 @@ export async function readHead(directory: string): Promise<HistoryHead> {
     try {
       await stat(join(directory, 'history.jsonl'));
     } catch (journalError) {
-      if (absent(journalError)) return { ...empty };
+      if (absent(journalError)) return { head: { ...empty } };
       throw journalError;
     }
     throw new Error('Missing history commit boundary', { cause: error });
@@ -53,7 +59,7 @@ export async function readHead(directory: string): Promise<HistoryHead> {
     committedBytes === 0 &&
     raw.initialized === true
   )
-    return { ...empty, initialized: true };
+    return { head: { ...empty, initialized: true } };
   if (
     schema !== empty.schema ||
     typeof committedSeq !== 'number' ||
@@ -65,14 +71,18 @@ export async function readHead(directory: string): Promise<HistoryHead> {
   )
     throw new Error('Invalid history commit boundary');
   try {
-    if ((await stat(join(directory, 'history.jsonl'))).size < committedBytes)
+    const file = await stat(join(directory, 'history.jsonl'), { bigint: true });
+    if (file.size < committedBytes)
       throw new Error('Truncated committed history');
+    return {
+      head: { ...raw, schema, committedSeq, committedBytes },
+      fileId: file.dev + '/' + file.ino,
+    };
   } catch (error) {
     if (absent(error))
       throw new Error('Missing committed history', { cause: error });
     throw error;
   }
-  return { ...raw, schema, committedSeq, committedBytes };
 }
 
 /** Only compact fields and payload references enter this per-experiment index. */
@@ -383,6 +393,7 @@ type Prepare = (
 // never a plugin invocation. Readers see a committed prefix without taking a lock.
 export class ExperimentHistory {
   private index = new HistoryIndex();
+  private fileId?: string;
   private pending: Promise<void> = Promise.resolve();
   private readonly historyPath: string;
   constructor(readonly directory: string) {
@@ -397,15 +408,25 @@ export class ExperimentHistory {
     return next;
   }
   snapshot(): Promise<HistoryIndex> {
-    return this.serial(() => this.refresh());
+    return this.serial(() => this.refresh(true));
   }
-  private async refresh(): Promise<HistoryIndex> {
-    const head = await readHead(this.directory);
+  private async refresh(readOnly = false): Promise<HistoryIndex> {
+    const { head, fileId } = await readBoundary(this.directory);
+    // A restored backup can replace a cached journal. Replay its validated
+    // prefix from zero, without relaxing the publication boundary for writers.
+    const replaced = this.fileId !== undefined && fileId !== this.fileId;
+    const older =
+      head.committedBytes < this.index.head.committedBytes ||
+      head.committedSeq < this.index.head.committedSeq;
+    if (replaced || older) {
+      if (!readOnly)
+        throw new Error('History commit boundary changed before publication');
+      this.index = new HistoryIndex();
+    }
+    this.fileId = fileId;
     const index = this.index;
     const from = index.head.committedBytes;
     const length = head.committedBytes - from;
-    if (length < 0 || head.committedSeq < index.head.committedSeq)
-      throw new Error('History commit boundary moved backwards');
     if (!length && head.committedSeq === index.head.committedSeq) {
       this.checkSummary(head, index);
       return index;
@@ -487,7 +508,10 @@ export class ExperimentHistory {
           0o600,
         );
         try {
-          const { size } = await file.stat();
+          const { size, dev, ino } = await file.stat({
+            bigint: true,
+          });
+          this.fileId = dev + '/' + ino;
           if (size < offset) throw new Error('Truncated committed history');
           if (size > offset) await file.truncate(offset);
           let written = 0;

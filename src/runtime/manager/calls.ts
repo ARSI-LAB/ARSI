@@ -126,10 +126,10 @@ export function callIdentity(
 }
 
 /** Refuse ambiguous launches and identify deliveries whose original operation already completed. */
-async function hasSealedAgentDelivery(
+async function sealedTraceAttempt(
   facts: FactStore,
   prior: JsonObject,
-): Promise<boolean> {
+): Promise<string | false> {
   let journal: JsonObject | undefined;
   try {
     journal = await facts.read(
@@ -162,7 +162,9 @@ async function hasSealedAgentDelivery(
       { status: 'unknown' },
     );
   }
-  return journal?.phase === 'sealed';
+  return journal?.phase === 'sealed'
+    ? string(journal.traceAttemptId, 'Sealed Agent trace attempt')
+    : false;
 }
 
 export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
@@ -185,7 +187,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     string,
     {
       receipts: JsonObject[];
-      settled?: Promise<Map<string, boolean>>;
+      settled?: Promise<Map<string, string | false>>;
     }
   >();
   for (const [path, receipt] of options.retryCalls ?? []) {
@@ -353,7 +355,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         return output;
       }
       let deliveryKey: string | undefined;
-      let sealedReplay = false;
+      let traceAttemptId: string | false = false;
       if (agentInput) {
         const priorDeliveryKey = prior
           ? string(prior.agentDeliveryKey, 'Agent delivery key')
@@ -365,7 +367,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               async (call) =>
                 [
                   string(call.callId),
-                  await hasSealedAgentDelivery(facts, call),
+                  await sealedTraceAttempt(facts, call),
                 ] as const,
             ),
           ).then((entries) => new Map(entries));
@@ -374,8 +376,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         if (prior) {
           const sealed =
             sealedCalls?.get(callId) ??
-            (await hasSealedAgentDelivery(facts, prior));
-          sealedReplay = sameRequest && sealed;
+            (await sealedTraceAttempt(facts, prior));
+          traceAttemptId = sameRequest && sealed;
         }
         deliveryKey = sameRequest
           ? priorDeliveryKey
@@ -392,7 +394,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             });
         ctx = ctx.extend({
           [agentDeliveryKey]: deliveryKey,
-          [sealedAgentReplay]: sealedReplay,
+          [sealedAgentReplay]: Boolean(traceAttemptId),
         });
       }
       ctx.signal.throwIfAborted();
@@ -468,6 +470,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ? {
                 agentBindingDigest: digest(binding.config),
                 agentDeliveryKey: deliveryKey,
+                ...(traceAttemptId ? { traceAttemptId } : {}),
               }
             : {}),
           ...(metadata === undefined ? {} : { metadata }),
@@ -485,7 +488,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           await mkdir(ctx.directory, { recursive: true });
           await records.startCall(receipt, operation, prior ?? undefined);
         };
-        if (sealedReplay) await startAttempt();
+        if (traceAttemptId) await startAttempt();
         else await admit(ctx, startAttempt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;

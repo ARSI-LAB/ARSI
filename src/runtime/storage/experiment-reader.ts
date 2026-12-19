@@ -131,6 +131,13 @@ export class ExperimentReader {
       parentAttemptId: index.parents.get(attemptId) ?? null,
     }));
   }
+  /** Sealed replay owns the outcome, but the original attempt owns the recorded session. */
+  async traceSource(callId: string, attemptId?: string): Promise<JsonObject> {
+    const receipt = await this.call(callId, attemptId);
+    return typeof receipt.traceAttemptId === 'string'
+      ? this.call(callId, receipt.traceAttemptId)
+      : receipt;
+  }
   async call(callId: string, attemptId?: string): Promise<JsonObject> {
     safeId(callId);
     if (attemptId !== undefined) {

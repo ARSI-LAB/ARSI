@@ -12,6 +12,8 @@ arsi doctor my-experiment/recipe.yaml
 
 基线使用 `artifactRef` 时，添加 `--id <experiment-id>`，或在 SDK 中传入 `{ experimentId }`。检查只读取指定实验的制品，所有试写均在临时目录中进行。
 
+启动新实验前，先将基线复制到目标实验。使用 SDK 时可执行 `await runtime.manager.artifactsFor('new').putJson(await runtime.manager.artifactsFor('source').readJson(artifactRef))`，然后让 `arsi doctor` 和 `arsi run` 使用同一份 Recipe 和 `--id new`。也可以用 `await runtime.manager.artifactsFor('source').materialize(artifactRef, './baseline')` 将源快照还原到目录，再将 Recipe 中的 `baseline.artifactRef` 改为指向该目录的 `baseline.directory`。
+
 - 在源码仓库中，完成 `pnpm build` 后使用 `pnpm arsi doctor my-experiment/recipe.yaml`，运行前设置所选组件需要的环境变量。
 - `doctor` 将 Recipe 校验与组件专用检查结合起来，可以发现提示词或基线缺失、绑定不兼容、提案侧模型连接失败，以及 SDK 报告的评测配置、运行前提或下载路线问题。
 

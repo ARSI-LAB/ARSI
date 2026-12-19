@@ -193,8 +193,21 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
     configSchema: {},
     async create() {
       return {
-        async execute() {
+        async execute(_input, context) {
           launches++;
+          context.event.emit('rsi/agent-observation', {
+            runId: 'main',
+            event: { type: 'task.submitted', text: 'Recorded instruction' },
+          });
+          context.event.emit('rsi/agent-observation', {
+            runId: 'main',
+            event: {
+              type: 'message.completed',
+              messageId: 'reply',
+              role: 'assistant',
+              text: 'answer'.repeat(2000),
+            },
+          });
           return { text: 'Original delivery' };
         },
         async dispose() {},
@@ -258,8 +271,31 @@ test('a direct Agent step recovers a sealed delivery after spending the last ope
   assert.deepEqual(resumed.output, { text: 'Original delivery' });
   assert.equal(object(resumed.usage).operations, 3);
   assert.equal(launches, 1);
-  const receipt = await manager.facts.read('calls', string(prior.callId));
+  const callId = string(prior.callId);
+  const receipt = await manager.facts.read('calls', callId);
   assert.equal(receipt.status, 'succeeded');
+  const queries = manager.observations;
+  const retry = string(receipt.recoveredFrom);
+  const trace = await queries.callTrace('test', callId);
+  assert.equal(trace.total, 2);
+  assert.deepEqual(
+    await queries.callTrace('test', callId, 0, 50, retry),
+    trace,
+  );
+  assert.equal(
+    (await queries.callInstructions('test', callId, 'main', retry))
+      .submittedTask?.text,
+    'Recorded instruction',
+  );
+  const payload = await queries.agentPayload(
+    'test',
+    callId,
+    string(trace.items[1]!.payloadRef),
+    retry,
+  );
+  let content = '';
+  for await (const chunk of payload.setEncoding('utf8')) content += chunk;
+  assert.equal(object(JSON.parse(content)).text, 'answer'.repeat(2000));
   assert.deepEqual(
     await manager.facts.read('call-attempts', string(receipt.recoveredFrom)),
     prior,

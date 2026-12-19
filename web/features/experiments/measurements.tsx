@@ -6,7 +6,6 @@ import React, { useState } from 'react';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
 import { route } from '../../app/routing';
 import {
-  Feedback,
   Pagination,
   Status,
   Timestamp,
@@ -150,8 +149,7 @@ export function Measurements({
           </fieldset>
         )}
       </div>
-      <Feedback {...result} />
-      {result.data ? (
+      {result.data && (result.data.items.length || !result.error) ? (
         <>
           {matching.length === 0 ? (
             <Card>

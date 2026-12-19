@@ -452,6 +452,11 @@ export class ExperimentFiles implements ScopedStore {
       summary,
     };
   }
+  async result(ref: string): Promise<JsonObject> {
+    if (!/^(result|runtime\/results\/[0-9]+)\.json$/.test(ref))
+      throw new Error('Invalid result path');
+    return read(join(this.directory, ref));
+  }
   async overview(): Promise<JsonObject> {
     const index = await this.history.snapshot();
     const record = required(index.experiment, this.id);
@@ -551,15 +556,9 @@ export class ExperimentFiles implements ScopedStore {
         delete record.initializedBy;
       }
       if (typeof record.resultRef === 'string') {
-        const result = record.resultRef;
-        if (!/^(result|runtime\/results\/[0-9]+)\.json$/.test(result))
-          throw new Error('Invalid result path');
         Object.assign(
           record,
-          await committed(
-            'experiment result',
-            read(join(this.directory, result)),
-          ),
+          await committed('experiment result', this.result(record.resultRef)),
         );
         delete record.resultRef;
       }
@@ -895,7 +894,14 @@ export class ExperimentFiles implements ScopedStore {
 
 export type JournalReader = Pick<
   ExperimentFiles,
-  'index' | 'attempt' | 'published' | 'overview' | 'read' | 'list' | 'scan'
+  | 'index'
+  | 'attempt'
+  | 'published'
+  | 'overview'
+  | 'result'
+  | 'read'
+  | 'list'
+  | 'scan'
 >;
 export interface ObservationStore
   extends Pick<FactStore, 'read' | 'list' | 'scan'> {

@@ -138,9 +138,13 @@ export async function runWithWatchdog(
       return ordinary(raw);
     }
     // Worker requests carry file paths and plugin directories, not host callbacks.
-    if (manager.options.artifactsFor || manager.options.workspacesFor)
+    if (
+      manager.options.facts ||
+      manager.options.artifactsFor ||
+      manager.options.workspacesFor
+    )
       throw new Error(
-        'Custom artifactsFor or workspacesFor requires watchdog: false to run in the host process',
+        'Custom facts, artifactsFor or workspacesFor requires watchdog: false to run in the host process',
       );
     config = parseConfig<WatchdogConfig>(
       watchdogConfigSchema,

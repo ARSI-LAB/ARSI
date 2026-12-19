@@ -65,8 +65,8 @@ export function RoundLabels({
   );
   const path = '/' + encodeURIComponent(id);
   const load = useCallback(
-    (signal: AbortSignal) =>
-      loadRecords(path, experimentRecords.peek(path), signal),
+    (signal: AbortSignal, force: boolean) =>
+      loadRecords(path, experimentRecords.peek(path), signal, force),
     [path],
   );
   const records = usePolling(
@@ -77,8 +77,16 @@ export function RoundLabels({
     finished ? 0 : 3000,
   );
   const calls = { ...records, data: records.data?.calls };
-  const candidates = { ...records, data: records.data?.candidates };
-  const measurements = { ...records, data: records.data?.measurements };
+  const candidates = {
+    ...records,
+    error: records.error || records.data?.candidateError || '',
+    data: records.data?.candidates,
+  };
+  const measurements = {
+    ...records,
+    error: records.error || records.data?.measurementError || '',
+    data: records.data?.measurements,
+  };
   const taskRecords = useAllObservations(
     policy !== null ? `/${encodeURIComponent(id)}/metric-observations` : null,
     parseMetricRecords,
@@ -153,20 +161,25 @@ export function useRoundLabels(): ReturnType<typeof buildRoundLabels> {
   return useContext(LabelContext);
 }
 
-/** Do not select a presentation from incomplete policy/task associations. */
+/** Inspection views can show intact records alongside a projection error. */
 export function PresentationReady({
   children,
+  allowPartial,
 }: {
   children: React.ReactNode;
+  allowPartial: boolean;
 }): React.JSX.Element {
   const records = useCallRecords();
   if (records.labelsLoading || records.labelsError)
     return (
-      <Feedback
-        loading={records.labelsLoading}
-        error={records.labelsError}
-        refresh={records.refreshLabels}
-      />
+      <>
+        <Feedback
+          loading={records.labelsLoading}
+          error={records.labelsError}
+          refresh={records.refreshLabels}
+        />
+        {allowPartial && !records.labelsLoading ? children : null}
+      </>
     );
   return <>{children}</>;
 }

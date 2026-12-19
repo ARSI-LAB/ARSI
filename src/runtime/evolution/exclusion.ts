@@ -4,6 +4,7 @@ import { recoverSnapshotPublication } from './snapshot-publication.js';
 import { lock } from 'proper-lockfile';
 import type { FactStore } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { FileFacts } from '../storage/index.js';
 import { experimentLocks } from '../manager/execution-lock.js';
 import {
   readExperimentCleanupState,
@@ -51,6 +52,10 @@ export async function blockingExperiments(
 ): Promise<string[]> {
   const owners = new Set<string>();
   const cleanupOwners = new Set<string>();
+  // A previous runtime can release its execution lock before external cleanup
+  // is confirmed. Check only its safety receipts, never import legacy history.
+  const legacy = new FileFacts(join(directory, 'facts'));
+  await checkCleanup(legacy, new Set(), owners);
   for await (const { id, blocksApply } of experimentLocks(directory)) {
     if (blocksApply) {
       owners.add(id);
@@ -75,6 +80,15 @@ export async function blockingExperiments(
       owners.add(record.id);
     }
   }
+  await checkCleanup(facts, cleanupOwners, owners);
+  return [...owners].sort();
+}
+
+async function checkCleanup(
+  facts: FactStore,
+  cleanupOwners: Set<string>,
+  owners: Set<string>,
+): Promise<void> {
   for (const record of await facts.list('cleanup')) {
     if (typeof record.experimentId === 'string')
       cleanupOwners.add(record.experimentId);
@@ -85,5 +99,4 @@ export async function blockingExperiments(
     const state = await readExperimentCleanupState(facts, id);
     if (state === 'unresolved' || state === 'invalid') owners.add(id);
   }
-  return [...owners].sort();
 }

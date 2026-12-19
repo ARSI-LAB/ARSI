@@ -9,6 +9,8 @@ import {
 import { QueryCache } from './query-cache.js';
 
 export interface ExperimentRecords {
+  candidateError?: string;
+  measurementError?: string;
   seq: number | null;
   calls: Page<CallSummary>;
   measurements: Page<MeasurementSummary>;
@@ -27,8 +29,11 @@ export async function loadRecords(
   path: string,
   previous: ExperimentRecords | undefined,
   signal: AbortSignal,
+  force = false,
 ): Promise<ExperimentRecords> {
-  const after = previous?.seq;
+  const after = force ? undefined : previous?.seq;
+  let candidateError: string | undefined;
+  let measurementError: string | undefined;
   const base = after == null ? undefined : previous;
   let seq: number | null | undefined;
   let offset = 0;
@@ -51,6 +56,8 @@ export async function loadRecords(
       (batch.nextOffset !== null && batch.nextOffset <= offset)
     )
       throw new Error('Invalid experiment records cursor');
+    candidateError ??= batch.candidateError;
+    measurementError ??= batch.measurementError;
     seq = batch.seq;
     if (base && after === seq) return base;
     for (const item of batch.calls) calls.set(item.callId, item);
@@ -79,7 +86,10 @@ export async function loadRecords(
     return page(items.concat(updates.slice(next)));
   }
   return {
-    seq,
+    // Never advance a reusable cursor past records we could not read.
+    seq: candidateError || measurementError ? null : seq,
+    ...(candidateError ? { candidateError } : {}),
+    ...(measurementError ? { measurementError } : {}),
     calls: merge(
       base?.calls,
       calls,
@@ -88,19 +98,23 @@ export async function loadRecords(
         (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
         a.callId.localeCompare(b.callId),
     ),
-    candidates: merge(
-      base?.candidates,
-      candidates,
-      (c) => c.ref,
-      (a, b) => a.ref.localeCompare(b.ref),
-    ),
-    measurements: merge(
-      base?.measurements,
-      measurements,
-      (m) => m.ref,
-      (a, b) =>
-        (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
-        a.ref.localeCompare(b.ref),
-    ),
+    candidates: candidateError
+      ? page<CandidateSummary>([])
+      : merge(
+          base?.candidates,
+          candidates,
+          (c) => c.ref,
+          (a, b) => a.ref.localeCompare(b.ref),
+        ),
+    measurements: measurementError
+      ? page<MeasurementSummary>([])
+      : merge(
+          base?.measurements,
+          measurements,
+          (m) => m.ref,
+          (a, b) =>
+            (a.startedAt ?? '').localeCompare(b.startedAt ?? '') ||
+            a.ref.localeCompare(b.ref),
+        ),
   };
 }

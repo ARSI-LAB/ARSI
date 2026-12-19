@@ -121,6 +121,38 @@ function numbers(value: JsonValue | undefined): Record<string, number> {
 function missing(error: unknown): boolean {
   return error instanceof Error && 'code' in error && error.code === 'ENOENT';
 }
+async function projectRows<T>(
+  label: string,
+  refs: string[],
+  read: (ref: string) => Promise<T>,
+): Promise<{ rows: T[]; error?: string }> {
+  const results = await Promise.allSettled(refs.map(read));
+  const rows: T[] = [];
+  for (const [i, result] of results.entries()) {
+    if (result.status === 'rejected') {
+      const reason: unknown = result.reason;
+      const artifact =
+        reason instanceof Error &&
+        'path' in reason &&
+        typeof reason.path === 'string' &&
+        missing(reason)
+          ? /([a-f0-9]{64})\.json$/.exec(reason.path)?.[1]
+          : undefined;
+      return {
+        rows: [],
+        error: artifact
+          ? label + ' ' + refs[i] + ' is missing artifact:' + artifact
+          : 'Cannot load ' +
+            label +
+            ' ' +
+            refs[i] +
+            '. Check the record and its artifacts.',
+      };
+    }
+    rows.push(result.value);
+  }
+  return { rows };
+}
 function page<T>(
   items: T[],
   offset: number,
@@ -902,29 +934,32 @@ export class ObservationQueries {
       this.secrets(id),
       this.evolutionPaths(id),
     ]);
+    // A damaged payload must not hide independently readable collections.
+    const [candidates, measurements] = await Promise.all([
+      projectRows('Candidate', batch.candidates, async (ref) =>
+        this.candidate(
+          await store.published(index, 'candidates', ref),
+          recordedLineage(index),
+        ),
+      ),
+      projectRows('Measurement', batch.measurements, async (ref) =>
+        this.measurementSummary(
+          id,
+          await publishedMeasurement(store, index, ref),
+          secrets,
+        ),
+      ),
+    ]);
     return {
       seq: batch.seq,
       nextOffset: batch.nextOffset,
       calls: batch.calls.map((key) =>
         this.call(index.calls.get(key)!, secrets, paths),
       ),
-      candidates: await Promise.all(
-        batch.candidates.map(async (ref) =>
-          this.candidate(
-            await store.published(index, 'candidates', ref),
-            recordedLineage(index),
-          ),
-        ),
-      ),
-      measurements: await Promise.all(
-        batch.measurements.map(async (ref) =>
-          this.measurementSummary(
-            id,
-            await publishedMeasurement(store, index, ref),
-            secrets,
-          ),
-        ),
-      ),
+      candidates: candidates.rows,
+      measurements: measurements.rows,
+      ...(candidates.error ? { candidateError: candidates.error } : {}),
+      ...(measurements.error ? { measurementError: measurements.error } : {}),
     };
   }
   private candidate(value: JsonObject, lineage: Lineage): CandidateSummary {

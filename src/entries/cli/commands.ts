@@ -99,6 +99,10 @@ export async function runCommand(
   program
     .command('doctor <recipe.yaml>')
     .description('Check experiment configuration and runtime prerequisites')
+    .option(
+      '--id <experiment-id>',
+      'Read baseline artifacts from this experiment',
+    )
     .option('--json', 'Output the full report as JSON')
     .action(runDoctorCommand);
   program
@@ -311,12 +315,13 @@ export async function runCommand(
 
   function runDoctorCommand(
     recipePath: string,
-    { json = false }: { json?: boolean },
+    { json = false, id }: { json?: boolean; id?: string },
     command: Command,
   ): Promise<void> {
     return runAction(command, async () => {
       const { runDoctor } = await import('../../runtime/doctor/index.js');
       const report = await runDoctor(recipePath, {
+        experimentId: id,
         signal: context.signal,
         openRuntime,
         releaseRuntime: context.releaseRuntime,

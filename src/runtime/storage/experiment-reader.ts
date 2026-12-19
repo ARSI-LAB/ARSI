@@ -90,6 +90,7 @@ export class ExperimentReader {
       retryOf: string | null;
       parentAttemptId: string | null;
       ownerAttemptId: string;
+      reusedByAttemptIds?: string[];
     }[]
   > {
     safeId(callId);
@@ -98,22 +99,32 @@ export class ExperimentReader {
     const index = await this.journal.index();
     const ids = index.attemptsByCall.get(callId);
     if (!ids) throw missingRecord('Call not found in experiment');
-    const owner = (attemptId: string): string => {
-      const seen = new Set<string>();
-      let current = attemptId;
-      while (
-        !seen.has(current) &&
-        index.attempts.get(current)?.contractId === 'contract.agent'
-      ) {
-        seen.add(current);
-        const parent = index.parents.get(current);
-        if (!parent) break;
-        current = parent;
+    const resolveOwners = (attemptId: string) => {
+      // Resolve both the original parent and any reuse edges through nested Agents.
+      const pending = new Set([attemptId]);
+      const owners = new Set<string>();
+      for (const start of pending) {
+        let current = start;
+        const seen = new Set<string>();
+        while (index.attempts.get(current)?.contractId === 'contract.agent') {
+          if (seen.has(current)) throw new Error('Cyclic Agent ownership');
+          seen.add(current);
+          for (const target of index.reusedBy.get(current) ?? [])
+            pending.add(target);
+          const parent = index.parents.get(current);
+          if (!parent) break;
+          current = parent;
+        }
+        owners.add(current);
       }
-      return current;
+      const [ownerAttemptId, ...reusedByAttemptIds] = owners;
+      return {
+        ownerAttemptId,
+        ...(reusedByAttemptIds.length ? { reusedByAttemptIds } : {}),
+      };
     };
     return ids.map((attemptId, i) => ({
-      ownerAttemptId: owner(attemptId),
+      ...resolveOwners(attemptId),
       receipt: index.attempts.get(attemptId)!,
       attemptId,
       retryOf: ids[i - 1] ?? null,

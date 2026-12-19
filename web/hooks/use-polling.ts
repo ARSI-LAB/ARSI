@@ -33,9 +33,8 @@ export function usePolling<T>(
       setState({ path, data: cache?.peek(path), error: '' });
     const controller = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
-    async function update(): Promise<void> {
+    async function update(force = false): Promise<void> {
       try {
-        const force = revision > 0 || stopped;
         const data = cache
           ? await cache.read(
               path!,
@@ -63,7 +62,7 @@ export function usePolling<T>(
           }, interval);
       }
     }
-    void update();
+    void update(revision > 0 || stopped);
     return () => {
       controller.abort();
       clearTimeout(timer);

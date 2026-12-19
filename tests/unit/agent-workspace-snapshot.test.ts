@@ -153,6 +153,20 @@ for (const outcome of ['unknown', 'succeeded'] as const) {
       await assert.rejects(resume(), /outcome remains unconfirmed/);
       assert.deepEqual(submitted, [firstMessage]);
     } else {
+      // A failed parent can reuse the successful Agent before changing its request.
+      await assert.rejects(resume(), /Interrupted after Agent success/);
+      assert.deepEqual(submitted, [firstMessage]);
+      const parents = await manager.observations.attempts(
+        'test',
+        string(prior.parentCallId),
+      );
+      const agents = await manager.observations.attempts(
+        'test',
+        string(prior.callId),
+      );
+      assert.equal(agents.length, 1);
+      assert.equal(agents[0].ownerAttemptId, parents[0].attemptId);
+      assert.deepEqual(agents[0].reusedByAttemptIds, [parents[1].attemptId]);
       const messages = [secondMessage, firstMessage, secondMessage];
       const keys = new Set([prior.agentDeliveryKey]);
       for (const [index, message] of messages.entries()) {
@@ -166,7 +180,7 @@ for (const outcome of ['unknown', 'succeeded'] as const) {
       }
       assert.equal(keys.size, 4);
       assert.deepEqual(submitted, [firstMessage, ...messages]);
-      assert.equal(object((await manager.get('test')).usage).operations, 9);
+      assert.equal(object((await manager.get('test')).usage).operations, 10);
     }
   });
 }

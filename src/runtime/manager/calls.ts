@@ -347,6 +347,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const output = checkedOutput(prior.output);
         if (agentInput?.capture)
           await verifyEditSnapshot(ctx, string(object(output).snapshotRef));
+        if (agentInput && caller.callId !== 'root')
+          await records.reuseAgent(prior, caller.idempotencyKey);
         reportReuse?.(prior);
         return output;
       }

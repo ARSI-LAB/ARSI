@@ -72,7 +72,7 @@ test('DSH reopens a saved session from its original cwd with only the new callâ€
   });
   t.after(() => otherManager.dispose());
   const current = await prepareAgentProject(
-    f.owner,
+    otherManager.experimentContext('Second', f.owner),
     'New instructions',
     { 'current.txt': 'second call' },
     [],
@@ -80,10 +80,9 @@ test('DSH reopens a saved session from its original cwd with only the new callâ€
   );
   async function execute(message: string, cwd: string, resume = false) {
     const scope = (
-      message === 'First' ? f.context : otherManager.context
+      message === 'Second' ? otherManager.experimentContext(message) : f.context
     ).extend({
       callId: message,
-      facts: otherManager.records('fixture'),
       directory: join(f.root, message),
     });
     const backend = await createAgentDsh(
@@ -119,6 +118,12 @@ test('DSH cleans the private project after a failed launch without following new
     const locked = join(project, 'locked');
     await mkdir(locked);
     await symlink(f.directory, join(locked, 'external'), 'junction');
+    // Sibling removals can still complete after the first permission failure.
+    for (let i = 0; i < 4; i++) {
+      const sibling = join(project, 'sibling-' + i);
+      await mkdir(sibling);
+      await writeFile(join(sibling, 'input.txt'), 'private');
+    }
     await chmod(locked, 0o500);
     throw new Error('DSH failed');
   });

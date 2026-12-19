@@ -96,7 +96,8 @@ export class ExperimentFacts {
           : digest({ adapter, registration }),
     };
     const { ref: _priorRef, ...content } = measurement;
-    const ref = 'measurement-' + digest(content);
+    const ref =
+      'measurement-' + digest({ attempt: ctx.idempotencyKey, content });
     measurement.ref = ref;
     validateMeasurement(measurement);
     const itemCount = await this.validateArtifacts(measurement);

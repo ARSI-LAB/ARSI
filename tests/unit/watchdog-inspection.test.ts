@@ -94,10 +94,7 @@ test('CLI lists a startup-only experiment and shows the blocked diagnosis with o
     output: { score: 1 },
   };
   await manager.facts.write('experiments', startup.id, completed);
-  const [summary] = await command('list');
-  assert.equal(summary.id, completed.id);
-  assert.equal(summary.status, completed.status);
-  assert.equal('output' in summary, false);
+  assert.deepEqual(await command('list'), [completed]);
   assert.deepEqual(
     await command('show', startup.id, '--checkpoint'),
     completed,

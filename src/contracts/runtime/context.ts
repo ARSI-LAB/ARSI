@@ -11,7 +11,7 @@ export class RuntimeContext<C extends JsonObject = JsonObject> {
    * metadata scope model. Descriptors preserve getters and symbol keys. Values
    * are shared by reference; derive a new value before changing nested state.
    */
-  extend<Parent extends RuntimeContext, T extends object>(
+  extend<Parent extends object, T extends object>(
     this: Parent,
     properties: T & Partial<RuntimeContext>,
   ): Parent & T {

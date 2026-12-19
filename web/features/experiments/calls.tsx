@@ -63,7 +63,10 @@ function useAttempt(
     { cache: false },
   );
   const items = history.data?.filter(
-    (row) => !ownerAttemptId || row.ownerAttemptId === ownerAttemptId,
+    (row) =>
+      !ownerAttemptId ||
+      row.ownerAttemptId === ownerAttemptId ||
+      row.reusedByAttemptIds?.includes(ownerAttemptId),
   );
   const attempt =
     items?.find((row) => row.attemptId === selection) ?? items?.at(-1);
@@ -127,6 +130,10 @@ function AgentSession({
     <>
       <div className="embedded-agent-status">
         <span>{current.pluginId}</span>
+        {ownerAttemptId &&
+        attempt?.reusedByAttemptIds?.includes(ownerAttemptId) ? (
+          <span>Reused session</span>
+        ) : null}
         <Status value={current.status} />
       </div>
       {picker}
@@ -416,8 +423,6 @@ export function Calls({
         </div>
       </CardHeader>
       <CardContent>
-        <Feedback {...result} />
-        {measurements.error ? <Feedback {...measurements} /> : null}
         {result.data ? (
           <>
             <div className="call-filters">

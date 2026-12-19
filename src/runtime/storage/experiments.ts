@@ -669,6 +669,17 @@ export class ExperimentFiles implements ScopedStore {
       };
     });
   }
+  reuseAgent(receipt: JsonObject, parentAttemptId: string): Promise<void> {
+    const attemptId = attemptKey(receipt);
+    return this.history.publish(async (index) => {
+      if (
+        index.parents.get(attemptId) === parentAttemptId ||
+        index.reusedBy.get(attemptId)?.has(parentAttemptId)
+      )
+        return;
+      return { event: { type: 'agent.reused', attemptId, parentAttemptId } };
+    });
+  }
   publishCandidate(candidate: JsonObject, callId: string): Promise<void> {
     return this.publish('candidates', string(candidate.ref), candidate, {
       callId,

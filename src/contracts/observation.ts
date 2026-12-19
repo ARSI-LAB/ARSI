@@ -70,6 +70,7 @@ export interface AttemptSummary extends CallSummary {
   retryOf: string | null;
   parentAttemptId: string | null;
   ownerAttemptId: string;
+  reusedByAttemptIds?: string[];
 }
 export interface CallDetail extends CallSummary {
   input: JsonPreview | null;
@@ -199,6 +200,8 @@ export interface HistoryPage {
 }
 /** Current rows in stable first-publication order. A null cursor requires full refreshes. */
 export interface ExperimentUpdates {
+  candidateError?: string;
+  measurementError?: string;
   seq: number | null;
   nextOffset: number | null;
   calls: CallSummary[];

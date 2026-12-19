@@ -28,6 +28,7 @@ export interface RuntimeFactStore extends FactStore {
   commitAttempt?(receipt: JsonObject, change: AttemptWrite): Promise<void>;
 }
 export interface ScopedStore extends RuntimeFactStore {
+  reuseAgent?(receipt: JsonObject, parentAttemptId: string): Promise<void>;
   publishCandidate?(candidate: JsonObject, callId: string): Promise<void>;
   recordMeasurement?(measurement: JsonObject, itemCount: number): Promise<void>;
   assertNew?(): Promise<void>;
@@ -106,6 +107,17 @@ export class ExperimentRecords {
         prior,
       );
     return this.attempt(receipt, { type: 'attempt.started', operation });
+  }
+
+  async reuseAgent(
+    receipt: JsonObject,
+    parentAttemptId: string,
+  ): Promise<void> {
+    try {
+      await this.store.reuseAgent?.(receipt, parentAttemptId);
+    } catch (error) {
+      throw new PersistenceError(error);
+    }
   }
 
   updateCallMetadata(receipt: JsonObject, metadata: JsonObject): Promise<void> {

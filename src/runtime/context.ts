@@ -11,8 +11,10 @@ import {
   homePluginDirectories,
   loadPluginDirectories,
 } from './loaders/plugins.js';
+/** Storage services become available after choosing an experiment. */
+export type HostContext = Omit<RuntimeContext, 'artifacts' | 'workspaces'>;
 export interface Runtime {
-  context: RuntimeContext;
+  context: HostContext;
   manager: Manager;
   registry: Registry;
   dispose(): Promise<void>;
@@ -22,7 +24,7 @@ export interface RuntimeOptions {
   homeDirectory?: string | false;
   /** Explicit extension directories with index.mjs exporting register(registry). Paths are relative to process.cwd(). */
   pluginDirectories?: readonly string[];
-  context?: RuntimeContext;
+  context?: HostContext;
   rootDirectory?: string;
   directory?: string;
   registry?: Registry;

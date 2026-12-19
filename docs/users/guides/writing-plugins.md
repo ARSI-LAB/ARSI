@@ -448,7 +448,7 @@ Common `createRuntime` options are listed below; see the [Runtime entrypoint](..
 | `homeDirectory`     | User-level extension home; set `false` to disable automatic loading.         | `~/.arsi`.                       |
 | `pluginDirectories` | Additional extension directories, relative to the current process directory. | No extra directories are loaded. |
 
-Use `runtime.manager.artifactsFor(experimentId)` to read that experiment's artifacts. Plugins use `context.artifacts`. For custom storage, pass `artifactsFor(experimentId)` or `workspacesFor(experimentId, artifacts)` to `createRuntime` and set `watchdog: false` so the Recipe runs in the host process.
+Use `runtime.manager.artifactsFor(experimentId)` to read artifacts or `runtime.manager.experimentContext(experimentId)` for both artifact and workspace services. Plugins use `context.artifacts`. If you supply `facts`, `artifactsFor(experimentId)` or `workspacesFor(experimentId, artifacts)` to `createRuntime`, set `watchdog: false` in the Recipe. A separate worker cannot use the host process’s storage objects or functions.
 
 To run experiments with a custom `facts` store, implement `RuntimeFactStore.commitAttempt(receipt, change)`. When an attempt counts toward the operation budget, commit the running receipt and `change.operation.counters` atomically.
 

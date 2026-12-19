@@ -448,7 +448,7 @@ try {
 | `homeDirectory`     | 用户级扩展主目录；填 `false` 可禁用自动加载。    | `~/.arsi`。              |
 | `pluginDirectories` | 额外加载的扩展目录数组，路径相对于当前进程目录。 | 不加载额外目录。         |
 
-用 `runtime.manager.artifactsFor(experimentId)` 读取指定实验的制品。插件通过 `context.artifacts` 访问。如需自定义存储，可在 `createRuntime` 中传入 `artifactsFor(experimentId)` 或 `workspacesFor(experimentId, artifacts)`，并设置 `watchdog: false` 让 Recipe 在宿主进程中运行。
+用 `runtime.manager.artifactsFor(experimentId)` 读取制品，或用 `runtime.manager.experimentContext(experimentId)` 获取该实验的制品和工作区服务。插件通过 `context.artifacts` 访问。若在 `createRuntime` 中传入自定义 `facts`、`artifactsFor(experimentId)` 或 `workspacesFor(experimentId, artifacts)`，请在 Recipe 中设置 `watchdog: false`。独立的工作进程无法使用宿主进程中的存储对象和函数。
 
 使用自定义 `facts` 存储执行实验时，需实现 `RuntimeFactStore.commitAttempt(receipt, change)`。若调用计入操作次数，须将运行中的回执和 `change.operation.counters` 一起原子提交。
 

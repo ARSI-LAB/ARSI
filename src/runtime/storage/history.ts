@@ -4,7 +4,7 @@ import type {
 } from '../../contracts/observation.js';
 import { mkdir, open, readFile, stat } from 'node:fs/promises';
 import { join } from 'node:path';
-import { lock } from 'proper-lockfile';
+import { lockHistory } from './history-lock.js';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import { canonical, object, string } from '../../shared/json.js';
 import { RecordIndex } from './record-index.js';
@@ -88,6 +88,7 @@ export class HistoryIndex {
   readonly stepCompletions = new Map<string, JsonObject>();
   readonly attemptsByCall = new Map<string, string[]>();
   readonly parents = new Map<string, string>();
+  readonly reusedBy = new Map<string, Set<string>>();
   readonly archives = new Map<string, JsonObject>();
   readonly objects = new Map<string, Map<string, JsonObject>>();
   readonly state = new Map<string, JsonObject>();
@@ -270,6 +271,22 @@ export class HistoryIndex {
         }
       };
     }
+    if (type === 'agent.reused') {
+      const attempt = string(event.attemptId),
+        parent = string(event.parentAttemptId);
+      const source = this.attempts.get(attempt);
+      if (
+        source?.contractId !== 'contract.agent' ||
+        source.status !== 'succeeded' ||
+        !this.attempts.has(parent)
+      )
+        throw new Error('Invalid Agent reuse link');
+      const targets = this.reusedBy.get(attempt) ?? new Set<string>();
+      return () => {
+        targets.add(parent);
+        this.reusedBy.set(attempt, targets);
+      };
+    }
     if (type === 'evolution.updated') {
       const ref = safeId(string(event.ref));
       const run = applyDelta(this.runs.get(ref), event);
@@ -437,11 +454,7 @@ export class ExperimentHistory {
   publish(prepare: Prepare): Promise<void> {
     return this.serial(async () => {
       await mkdir(this.directory, { recursive: true, mode: 0o700 });
-      const release = await lock(this.historyPath, {
-        realpath: false,
-        stale: 10000,
-        retries: { retries: 60, minTimeout: 10, maxTimeout: 200 },
-      });
+      const release = await lockHistory(this.historyPath);
       try {
         const index = await this.refresh();
         const seq = index.head.committedSeq + 1;

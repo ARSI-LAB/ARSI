@@ -32,7 +32,7 @@ test('OpenCode doctor composes native configuration and rejects V1 without claim
       policyConfig: {},
     },
     registry: runtime.registry,
-    runtime: runtime.context,
+    runtime: runtime.manager.experimentContext('doctor'),
     directory: root,
     signal: AbortSignal.timeout(15000),
   };

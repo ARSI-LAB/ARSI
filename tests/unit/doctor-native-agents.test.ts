@@ -49,7 +49,7 @@ for (const pluginId of ['agent.dsh', 'agent.claudecode']) {
         policyConfig: {},
       },
       registry: runtime.registry,
-      runtime: runtime.context,
+      runtime: runtime.manager.experimentContext('doctor'),
       directory: root,
       signal: controller.signal,
     };

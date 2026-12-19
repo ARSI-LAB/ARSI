@@ -897,7 +897,12 @@ console.log('Installed resources and managed ctx.event subscriptions, publishing
     join(consumer, 'events-consumer.ts'),
     `
 import type { Context, Events } from '@deepseek-ai/cordis';
-import { Registry } from 'arsi';
+import { Registry, createRuntime } from 'arsi';
+async function boundArtifacts() {
+  const runtime = await createRuntime();
+  const bound = runtime.manager.experimentContext('sample');
+  return [bound.artifacts, bound.workspaces];
+}
 import { defineContract, RuntimeContext, type JsonObject, type Operation, type OperationDefinition, type EventPipeline, type OperatorbenchInput, type OperatorbenchOutput, type OperatorProposerInput, type OperatorProposerOutput, type OperatorSummarizerInput, type OperatorSummarizerOutput, type MetricSelectorOutput, type BindingDeclaration } from 'arsi/contracts';
 export const configuredBinding: BindingDeclaration = { plugin: 'consumer.worker', config: {} };
 declare module 'arsi/contracts' {
@@ -1069,6 +1074,8 @@ export function register(registry: import('arsi').Registry): void {
     });
   }
   const invalidConsumers = {
+    'host-artifacts': `import {createRuntime} from 'arsi';const runtime=await createRuntime();await runtime.context.artifacts.readJson('unbound');`,
+    'host-workspaces': `import {createRuntime} from 'arsi';const runtime=await createRuntime();void runtime.manager.context.workspaces;`,
     'unknown-event': `services.event.emit('consumer/missing', {});`,
     'event-payload': `services.event.emit({tag:'publisher'}, 'consumer/notice', {count:'wrong'});`,
     'event-this': `services.event.emit({tag:1}, 'consumer/notice', {count:1});`,
@@ -1106,7 +1113,9 @@ export function register(registry: import('arsi').Registry): void {
     }
     assert.match(
       diagnostics,
-      /error TS(?:2322|2345|2353|2684|2769)/,
+      name.startsWith('host-')
+        ? /error TS2339: Property '(artifacts|workspaces)'/
+        : /error TS(?:2322|2345|2353|2684|2769)/,
       `${name} fails at the public context or event contract`,
     );
   }

@@ -15,6 +15,9 @@ import {
   parseCallInstructions,
 } from '../../web/api/observation-client.js';
 import test from 'node:test';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { setTimeout as delay } from 'node:timers/promises';
 import assert from 'node:assert/strict';
 import {
   access,
@@ -25,6 +28,7 @@ import {
   readdir,
   rm,
   truncate,
+  utimes,
   writeFile,
 } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -117,6 +121,90 @@ test('rejected transitions leave the journal, commit boundary and live counters 
     (await cold.history.snapshot()).changes().changes.map((event) => event.seq),
     [1, 2, 3],
   );
+});
+
+test(
+  'a paused publisher keeps its lock and a dead one can be reclaimed',
+  { timeout: 30000 },
+  async (t) => {
+    const { files, root } = await workspace(t);
+    await files.charge('tokens', 1, 'initial');
+    const module = new URL(
+      '../../src/runtime/storage/experiments.ts',
+      import.meta.url,
+    ).href;
+    const writer = async () => {
+      const child = spawn(
+        process.execPath,
+        [
+          '--import',
+          'tsx',
+          '--input-type=module',
+          '-e',
+          `
+      import { once } from 'node:events';
+      import { ExperimentStore } from '${module}';
+      const files = new ExperimentStore(process.argv[1]).forExperiment('one');
+      await files.history.publish(async () => {
+        const resume = once(process, 'message');
+        process.send('ready');
+        await resume;
+        return { event: { type: 'usage.recorded', metric: 'tokens', amount: 2, callId: 'held' } };
+      });
+      process.disconnect();
+    `,
+          root,
+        ],
+        { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] },
+      );
+      const exited = once(child, 'exit');
+      t.after(async () => {
+        if (child.exitCode === null && !child.signalCode) child.kill('SIGKILL');
+        await exited;
+      });
+      assert.equal(
+        (await Promise.race([once(child, 'message'), exited]))[0],
+        'ready',
+      );
+      return { child, exited };
+    };
+    const first = await writer();
+    // Simulate an expired heartbeat without a real ten-second wait.
+    await utimes(join(files.directory, 'history.jsonl.lock'), 1, 1);
+    const pending = files.charge('tokens', 4, 'peer');
+    await delay(150);
+    first.child.send('resume');
+    await pending;
+    assert.equal((await first.exited)[0], 0);
+    const abandoned = await writer();
+    abandoned.child.kill('SIGKILL');
+    await abandoned.exited;
+    await files.charge('tokens', 8, 'after-crash');
+    const index = await new ExperimentStore(root).forExperiment('one').index();
+    assert.deepEqual(
+      index.changes().changes.map((row) => row.callId),
+      ['initial', 'held', 'peer', 'after-crash'],
+    );
+    assert.equal(index.state.get('budgets')?.tokens, 15);
+  },
+);
+
+test('old unresolved cleanup still prevents resource write-back without migrating any records', async (t) => {
+  const { root, store } = await workspace(t);
+  const old = new FileFacts(join(root, 'facts'));
+  await old.write('cleanup', 'old-instance', {
+    experimentId: 'old',
+    status: 'failed',
+  });
+  assert.deepEqual(await blockingExperiments(root, store), []);
+  for (const status of ['failed', 'unconfirmed', 'reconciled', 'succeeded']) {
+    await old.write('cleanup', 'old', { experimentId: 'old', status });
+    assert.deepEqual(
+      await blockingExperiments(root, store),
+      ['failed', 'unconfirmed'].includes(status) ? ['old'] : [],
+    );
+  }
+  assert.deepEqual(await store.experimentIds(), []);
 });
 
 test('concurrent publishers share one committed prefix, discard only a torn tail and reject truncation', async (t) => {
@@ -304,6 +392,70 @@ test('Dashboard polls only committed changes and replaces a running call without
     ).statusCode,
     400,
   );
+});
+
+test('a damaged metric can be repaired and Retry replaces the cached prefix after a restore', async (t) => {
+  const { files, artifacts, queries } = await workspace(t);
+  await files.write('experiments', 'one', experiment);
+  await files.write('calls', call.callId, call);
+  await files.write('candidates', 'c1', candidate);
+  const definition = { unit: 'points', description: 'Fixture score' };
+  const definitionRef = await artifacts.putJson(definition);
+  await files.recordMeasurement(
+    {
+      ref: 'score',
+      callId: call.callId,
+      experimentId: 'one',
+      candidateRef: 'c1',
+      status: 'succeeded',
+      coverage: 'complete',
+      metrics: {
+        score: {
+          value: { kind: 'scalar', value: 1 },
+          status: 'available',
+          definitionRef,
+        },
+      },
+    },
+    0,
+  );
+  const backup = await queries.snapshot('one');
+  await rm(join(artifacts.directory, definitionRef.slice(9) + '.json'));
+  let restored = false;
+  const urls: string[] = [];
+  t.mock.method(globalThis, 'fetch', async (url: string) => {
+    urls.push(url);
+    const after = new URL(url, 'http://localhost').searchParams.get('after');
+    if (restored) {
+      if (after === null)
+        return Response.json({
+          ...backup,
+          seq: 2,
+          candidates: [],
+          measurements: [],
+        });
+      return Response.json({ ...backup, seq: 3, calls: [], measurements: [] });
+    }
+    return Response.json(await queries.snapshot('one'));
+  });
+  const signal = new AbortController().signal;
+  const incomplete = await loadRecords('/one', undefined, signal);
+  assert.equal(incomplete.calls.total, 1);
+  assert.equal(incomplete.candidates.total, 1);
+  assert.ok(incomplete.measurementError?.includes(definitionRef));
+  assert.equal(incomplete.seq, null);
+  await artifacts.putJson(definition);
+  const healthy = await loadRecords('/one', incomplete, signal);
+  assert.equal(healthy.measurements.total, 1);
+  assert.equal(healthy.measurementError, undefined);
+  restored = true;
+  const retry = await loadRecords('/one', healthy, signal, true);
+  assert.match(urls.at(-1)!, /snapshot/);
+  assert.equal(retry.seq, 2);
+  assert.equal(retry.candidates.total, 0);
+  assert.equal(retry.measurements.total, 0);
+  assert.equal((await loadRecords('/one', retry, signal)).candidates.total, 1);
+  assert.match(urls.at(-1)!, /changes.*after=2/);
 });
 
 test('evolution status, definition history and retried usage survive a cold restore', async (t) => {
@@ -961,6 +1113,21 @@ test('attempt selection keeps failed inputs, instructions, traces and payloads u
     attempts,
     await manager.observations.attempts('one', 'agent'),
   );
+  // A retry that reuses the main Agent also inherits its sub-agent session.
+  const sub = {
+    ...agent,
+    callId: 'sub',
+    parentCallId: 'agent',
+    status: 'succeeded',
+  };
+  await store.write('calls', 'sub', sub);
+  await store.write('calls', 'propose', { ...call, attemptId: 'third' });
+  await store.reuseAgent!({ ...agent, attemptId: 'again' }, 'propose-third');
+  const reused = parseAttempts(await get('/attempts'));
+  assert.deepEqual(reused[1].reusedByAttemptIds, ['propose-third']);
+  const nested = await manager.observations.attempts('one', 'sub');
+  assert.equal(nested[0].ownerAttemptId, 'propose-again');
+  assert.deepEqual(nested[0].reusedByAttemptIds, ['propose-third']);
   assert.equal(parseCallDetail(await get('')).attemptId, 'agent-again');
   const first = parseCallDetail(await get('/attempts/agent'));
   assert.equal(first.error, 'old failure');
@@ -1050,6 +1217,11 @@ test('a copied experiment owns its candidate, measurement and detached call arti
     manager.run(recipe, { id: 'other' }),
   ]);
   const { directory } = manager;
+  const listed = (await manager.list()).find((row) => row.id === 'test');
+  assert.deepEqual(listed, await manager.get('test'));
+  assert.deepEqual(listed?.output, first.output);
+  assert.ok(listed?.recipe && listed.usage);
+  assert.equal((await manager.facts.list('experiments'))[0].output, undefined);
   await assert.rejects(access(join(directory, 'artifacts')), {
     code: 'ENOENT',
   });
@@ -1142,6 +1314,16 @@ test('custom artifact storage serves execution and cold queries in the same expe
   await assert.rejects(
     manager.run(supervised, { id: 'supervised' }),
     /artifactsFor.*watchdog: false/,
+  );
+  const host = new Manager({
+    registry: options.registry,
+    rootDirectory,
+    facts: manager.facts,
+  });
+  t.after(() => host.dispose());
+  await assert.rejects(
+    host.run(supervised, { id: 'host-only' }),
+    /facts.*watchdog: false/,
   );
   assert.deepEqual(await manager.experimentIds(), ['custom']);
 });

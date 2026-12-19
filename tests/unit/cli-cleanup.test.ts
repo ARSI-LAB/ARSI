@@ -683,13 +683,17 @@ test('standalone cleanup previews saved Application and evolution bindings witho
     recipe,
   });
   const preview = async () => {
-    const results = await dispatchRecipeCleanup(registry, manager.context, {
-      experimentId: id,
-      dataDirectory: manager.directory,
-      facts: manager.facts,
-      dryRun: true,
-      signal: new AbortController().signal,
-    });
+    const results = await dispatchRecipeCleanup(
+      registry,
+      manager.experimentContext(id),
+      {
+        experimentId: id,
+        dataDirectory: manager.directory,
+        facts: manager.facts,
+        dryRun: true,
+        signal: new AbortController().signal,
+      },
+    );
     return results.map(({ bindingId, pluginId, status }) => {
       assert.equal(status, 'preview');
       return [bindingId, pluginId];

@@ -10,6 +10,8 @@ English | [简体中文](doctor_zh.md) · [Getting started](../getting-started.m
 arsi doctor my-experiment/recipe.yaml
 ```
 
+For a baseline specified by `artifactRef`, pass `--id <experiment-id>` or use `{ experimentId }` in the SDK. The probe reads artifacts from that experiment and writes only to temporary storage.
+
 - From a source checkout, run `pnpm build` first. Set the environment variables required by the selected components before running `pnpm arsi doctor my-experiment/recipe.yaml`.
 - `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible bindings, proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
 

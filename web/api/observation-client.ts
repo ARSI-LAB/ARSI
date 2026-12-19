@@ -193,6 +193,9 @@ export function parseAttempts(raw: unknown): AttemptSummary[] {
       ...parseCall(data),
       attemptId: text(data.attemptId),
       ownerAttemptId: text(data.ownerAttemptId),
+      ...(data.reusedByAttemptIds === undefined
+        ? {}
+        : { reusedByAttemptIds: array(data.reusedByAttemptIds, text) }),
       retryOf: nullable(data.retryOf),
       parentAttemptId: nullable(data.parentAttemptId),
     };
@@ -787,6 +790,12 @@ export function parseUpdates(raw: unknown): ExperimentUpdates {
     return position;
   };
   return {
+    ...(data.candidateError === undefined
+      ? {}
+      : { candidateError: text(data.candidateError) }),
+    ...(data.measurementError === undefined
+      ? {}
+      : { measurementError: text(data.measurementError) }),
     seq: cursor(data.seq),
     nextOffset: cursor(data.nextOffset),
     calls: array(data.calls, parseCall),

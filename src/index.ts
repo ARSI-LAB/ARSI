@@ -7,6 +7,7 @@ export { doctor, type DoctorOptions } from './runtime/doctor/index.js';
 export {
   createRuntime,
   type Runtime,
+  type HostContext,
   type RuntimeOptions,
 } from './runtime/context.js';
 export { Registry } from './runtime/registry/index.js';

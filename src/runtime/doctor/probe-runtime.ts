@@ -38,14 +38,13 @@ async function rejectExperimentOperation(): Promise<never> {
 }
 
 function createProbeContext(
-  sourceRuntime: Runtime,
+  source: RuntimeContext['artifacts'] | undefined,
   probeManager: Manager,
   signal: AbortSignal,
 ): RuntimeContext {
   const experimentId = 'doctor-' + randomUUID();
   const probeArtifacts = probeManager.artifactsFor(experimentId);
-  // Doctor may read explicit host inputs, but never searches other experiments.
-  const source = sourceRuntime.context.artifacts;
+  // Reads may use the explicitly selected experiment. Writes always stay in the probe.
   const artifacts: RuntimeContext['artifacts'] = source
     ? {
         putJson: probeArtifacts.putJson.bind(probeArtifacts),
@@ -106,6 +105,7 @@ async function disposeProbeRuntime(
 export async function openProbeRuntime(
   sourceRuntime: Runtime,
   signal: AbortSignal,
+  experimentId?: string,
 ): Promise<ProbeRuntime> {
   const temporaryDirectory = await mkdtemp(join(tmpdir(), 'arsi-doctor-'));
   let probeManager: Manager | undefined;
@@ -119,7 +119,13 @@ export async function openProbeRuntime(
       directory: temporaryDirectory,
     });
     probeManager = manager;
-    const probeContext = createProbeContext(sourceRuntime, manager, signal);
+    const probeContext = createProbeContext(
+      experimentId === undefined
+        ? undefined
+        : sourceRuntime.manager.artifactsFor(experimentId),
+      manager,
+      signal,
+    );
     return {
       async createBindingContext(
         bindingIndex,

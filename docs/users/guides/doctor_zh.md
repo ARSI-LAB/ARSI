@@ -10,6 +10,8 @@
 arsi doctor my-experiment/recipe.yaml
 ```
 
+基线使用 `artifactRef` 时，添加 `--id <experiment-id>`，或在 SDK 中传入 `{ experimentId }`。检查只读取指定实验的制品，所有试写均在临时目录中进行。
+
 - 在源码仓库中，完成 `pnpm build` 后使用 `pnpm arsi doctor my-experiment/recipe.yaml`，运行前设置所选组件需要的环境变量。
 - `doctor` 将 Recipe 校验与组件专用检查结合起来，可以发现提示词或基线缺失、绑定不兼容、提案侧模型连接失败，以及 SDK 报告的评测配置、运行前提或下载路线问题。
 

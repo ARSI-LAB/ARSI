@@ -7,7 +7,7 @@ import type { HistoryPage } from '../../contracts/observation.js';
 import { ExperimentStore, scopeFacts } from '../storage/experiments.js';
 import { runWithWatchdog } from '../watchdog/supervisor.js';
 import type { WatchdogAttempt } from '../watchdog/live.js';
-import type { RuntimeOptions } from '../context.js';
+import type { HostContext, RuntimeOptions } from '../context.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
@@ -107,7 +107,7 @@ export interface RunOptions {
   id?: string;
   signal?: AbortSignal;
   resume?: boolean;
-  context?: RuntimeContext;
+  context?: HostContext;
   /** Report settled top-level calls reused from an earlier invocation. */
   onReusedCalls?(receipts: JsonObject[]): void;
   onLogRedactor?(redact: (message: string) => string): void;
@@ -154,7 +154,7 @@ function policyApplication(
 }
 
 export class Manager {
-  readonly context: RuntimeContext;
+  readonly context: HostContext;
   readonly rootDirectory: string;
   readonly directory: string;
   /** Resolve references only in the experiment that produced them. */
@@ -284,8 +284,13 @@ export class Manager {
       await gate.release();
     }
   }
+  /** SDK and CLI list full records. Dashboard summaries have their own catalog. */
   async list(): Promise<JsonObject[]> {
-    return this.facts.list('experiments');
+    const rows = await this.facts.list('experiments');
+    if (!(this.facts instanceof ExperimentStore)) return rows;
+    const records: JsonObject[] = [];
+    for (const row of rows) records.push(await this.get(string(row.id)));
+    return records;
   }
   async get(
     id: string,

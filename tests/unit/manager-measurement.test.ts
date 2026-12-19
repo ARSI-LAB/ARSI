@@ -104,7 +104,10 @@ test('Manager records a cloned frozen Measurement with normalized content identi
     assert.deepEqual(measurement, before);
     const saved = await context.readMeasurement(first);
     const { ref: _ref, ...content } = saved;
-    assert.equal(first, 'measurement-' + digest(content));
+    assert.equal(
+      first,
+      'measurement-' + digest({ attempt: context.idempotencyKey, content }),
+    );
     assert.equal(object(saved.evaluator).pluginId, 'test.driver');
     return { ref: first };
   });
@@ -167,10 +170,9 @@ async function retryEvaluator(t: test.TestContext, padding: number) {
         async execute(input, ctx) {
           const entry = await measurementFixture(ctx);
           entry.evaluator = { pluginId: 'evaluator.fixture' };
-          entry.startedAt = entry.finishedAt = new Date(
-            1000 * refs.length,
-          ).toISOString();
+          entry.startedAt = entry.finishedAt = new Date(0).toISOString();
           const measurementRef = await ctx.recordMeasurement(entry);
+          assert.equal(await ctx.recordMeasurement(entry), measurementRef);
           refs.push(measurementRef);
           if (refs.length === 1)
             throw Object.assign(
@@ -253,6 +255,7 @@ test('each evaluator attempt owns only its published measurements across all que
   );
   const { measurements } = parseUpdates(await queries.snapshot('test'));
   assert.equal(measurements.length, 2);
+  assert.notEqual(refs[0], refs[1]);
   const delta = parseUpdates(await queries.changes('test', first.seq!));
   assert.deepEqual(
     delta.measurements.map((m) => m.attemptId),

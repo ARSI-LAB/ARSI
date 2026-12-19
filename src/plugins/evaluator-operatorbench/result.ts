@@ -163,9 +163,61 @@ export function adaptSdkResult(
       },
     };
   if (record.scoreStatus !== 'valid') return base;
-  if (prepared.operation === 'full-call') {
-    const fullCall = object(details.fullCall);
+  let recorded: { fullCall: JsonObject; protocol: JsonObject } | undefined;
+  if (
+    prepared.operation === 'full-call' ||
+    (prepared.recorded &&
+      (verdict.passed || details.recordedTiming !== undefined))
+  ) {
+    const receipt =
+      prepared.operation === 'full-call'
+        ? details
+        : object(details.recordedTiming, 'Recorded ranking receipt');
+    if (
+      receipt.protocol !== 'kernel-full-call/v1' ||
+      receipt.candidateSha256 !== prepared.candidateSha256
+    )
+      throw new Error('Recorded ranking candidate identity mismatch');
+    const fullCall = object(receipt.fullCall);
     const { samplesMs, meanMs, precisionPassed, ...protocol } = fullCall;
+    for (const name of [
+      'warmupSamplesMs',
+      'paired',
+      'layouts',
+      'layoutTrace',
+      'layoutUnavailable',
+    ])
+      delete protocol[name];
+    const pair = prepared.recorded?.incumbent;
+    if (pair) {
+      const sources = conditions.fixedFiles.filter(
+        (f) => f.path === 'data/incumbent.py',
+      );
+      if (sources.length !== 1 || sources[0]?.sha256 !== pair.sha256)
+        throw new Error('Incumbent file mismatch');
+      // The opponent varies per round. Only its verified source is excluded.
+      conditions.fixedFiles = conditions.fixedFiles.filter(
+        (f) => f.path !== 'data/incumbent.py',
+      );
+    }
+    if (precisionPassed) {
+      if (
+        !!pair !== (fullCall.paired !== undefined) ||
+        (prepared.recorded?.profileLayouts ?? false) !==
+          (Array.isArray(fullCall.layouts) ||
+            fullCall.layoutUnavailable === 'unsupported-layout')
+      )
+        throw new Error('Recorded timing evidence mismatch');
+      if (pair) {
+        const measured = object(fullCall.paired);
+        if (
+          measured.candidateRef !== pair.candidateRef ||
+          measured.measurementRef !== pair.measurementRef ||
+          measured.sha256 !== pair.sha256
+        )
+          throw new Error('Incumbent measurement mismatch');
+      }
+    }
     const replay = conditions.fixedFiles.filter(
       (file) => file.path === 'data/replay.py',
     );
@@ -184,22 +236,24 @@ export function adaptSdkResult(
         : meanMs !== null)
     )
       throw new Error('SDK full-call measurement or replay identity mismatch');
-    return {
-      ...base,
-      status: 'completed',
-      valid: precisionPassed,
-      fullCall,
-      candidateMs: typeof meanMs === 'number' ? meanMs : null,
-      conditions: { ...conditions, operation: 'full-call', protocol },
-      diagnostics: precisionPassed
-        ? []
-        : [
-            {
-              code: 'FULL_CALL_PRECISION_FAILED',
-              message: string(details.error),
-            },
-          ],
-    };
+    recorded = { fullCall, protocol };
+    if (prepared.operation === 'full-call' || !precisionPassed)
+      return {
+        ...base,
+        status: 'completed',
+        valid: precisionPassed,
+        fullCall,
+        candidateMs: typeof meanMs === 'number' ? meanMs : null,
+        conditions: { ...conditions, operation: 'full-call', protocol },
+        diagnostics: precisionPassed
+          ? []
+          : [
+              {
+                code: 'FULL_CALL_PRECISION_FAILED',
+                message: string(receipt.error),
+              },
+            ],
+      };
   }
   const assessment = parseKernelAssessment(
     details.assessment,
@@ -245,14 +299,22 @@ export function adaptSdkResult(
       ? { hotspots: object(details.hotspots, 'SDK candidate hotspots') }
       : {}),
     profile,
-    candidateMs: number('candidateMs'),
-    referenceMs: number('referenceMs'),
-    speedup: number('speedup'),
+    ...(recorded && { fullCall: recorded.fullCall }),
+    candidateMs: recorded
+      ? Number(recorded.fullCall.meanMs)
+      : number('candidateMs'),
+    referenceMs: recorded ? null : number('referenceMs'),
+    speedup: recorded ? null : number('speedup'),
     conditions: {
       ...conditions,
       mode: 'sdk',
       contract: prepared.contract,
       protocol: assessment.effectiveProtocol,
+      ...(recorded && {
+        operation: 'evaluate',
+        recordedProtocol: recorded.protocol,
+        profileLayouts: prepared.recorded?.profileLayouts ?? false,
+      }),
       environment: assessment.environment,
     },
     diagnostics:

@@ -5,6 +5,7 @@ import {
   type OperatorProposerInput,
   type RuntimeContext,
 } from '../../contracts/index.js';
+import { object } from '../../shared/json.js';
 import { loadOperatorTask } from '../shared/operator-task.js';
 import {
   type OperatorProposerConfig,
@@ -39,6 +40,7 @@ import {
   candidateMetricFeedback,
   metricEvidenceGuide,
   projectMetricProfile,
+  workloadScenarios,
 } from '../shared/operator-attempt/metric-evidence.js';
 import { operatorSnapshot } from './source-snapshot.js';
 
@@ -120,6 +122,15 @@ export async function prepareMetrics(
       ? null
       : await readHistory(input.staticHistoryRef, context);
   const profileView = projectMetricProfile(diagnostic);
+  if (
+    baseline.profile &&
+    object(baseline.profile).schemaId === 'rsi.operator-recorded-details/v1'
+  ) {
+    const scenarios = workloadScenarios(
+      await readOperatorArtifact(baseline, 'profile', context),
+    );
+    if (scenarios) profileView.workloadScenarios = scenarios;
+  }
   let exploration: JsonObject | undefined;
   if (input.action === 'propose' && input.exploration != null) {
     const seed = await readOperatorCandidate(

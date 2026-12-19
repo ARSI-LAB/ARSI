@@ -1,4 +1,8 @@
-import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
+import {
+  supportsRecordedTiming,
+  useOperatorSdkTestEnvironment,
+} from '../fixtures/operator-sdk/environment.js';
+import { legacyOperatorbenchContract } from '../fixtures/operator-sdk/legacy-contract.js';
 import { prepareFixtureProfiler } from '../fixtures/operator-sdk/setup.js';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -496,6 +500,28 @@ test('static SDK search summarizes a failed repair chain and delivers it to a fr
       (i) => i.status === 'released',
     ),
   );
+});
+
+test('operator summaries honor the search tie rule independently of delivery', async (t) => {
+  const f = await setup(t, {
+    markers: ['fixture:latency=10 # alternate implementation'],
+    maxAttempts: 1,
+  });
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  const bindings = object(recipe.bindings);
+  Object.assign(object(object(bindings.selector).config), {
+    minRelativeImprovement: 0,
+    tieBreak: 'prefer-candidate',
+  });
+  bindings.deliverySelector = { config: { minRelativeImprovement: 0.02 } };
+  await writeFile(f.recipePath, stringify(recipe));
+  const experiment = await f.manager.run(f.recipePath, { id: 'search-tie' });
+  assert.equal(experiment.status, 'succeeded');
+  const output = object(experiment.output);
+  assert.equal(output.stopReason, 'accepted');
+  const initial = object(experiment.application).initialCandidateRef;
+  assert.notEqual(object(output.delivery).rankedCandidateRef, initial);
+  assert.equal(output.bestCandidateRef, initial);
 });
 
 test('empty diagnosis performs only baseline and final SDK measurements without a fabricated summary', async (t) => {
@@ -1138,8 +1164,277 @@ test('budget failure delivers a materializable incumbent before its final assess
   assert.deepEqual(await f.manager.get(id), running);
 });
 
+test('the default operator contract still registers with a pre-recorded-ranking plugin', async (t) => {
+  const f = await setup(t);
+  const unregister = f.registry.registerOperation({
+    ...operatorbenchDefinition,
+    id: 'evaluator.legacy-operator',
+    contract: legacyOperatorbenchContract,
+  });
+  t.after(unregister);
+  const recipe = await Recipe.load(f.recipePath, f.registry);
+  f.registry.assertContract(
+    recipe.policy.requirements.evaluator!,
+    'evaluator.legacy-operator',
+    'evaluator',
+  );
+});
+
+test('recorded search rejects itemId before running the first evaluation', async (t) => {
+  const f = await setup(t, { format: 'ascendc' });
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  const bindings = object(recipe.bindings);
+  const evaluator = object(object(bindings.evaluator).config);
+  object(object(bindings.selector).config).itemId = 'fixed';
+  const load = () =>
+    Recipe.fromJSON(recipe, f.registry, { sourcePath: f.recipePath });
+  await load();
+  object(evaluator.task).recordedRanking = true;
+  await assert.rejects(load(), /selector.config.itemId/);
+});
+
+test('recorded ranking rejects an explicit null diagnostic switch', async (t) => {
+  const f = await setup(t, { format: 'ascendc' });
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  const evaluator = object(object(object(recipe.bindings).evaluator).config);
+  const task = object(evaluator.task);
+  task.recordedRanking = true;
+  task.profileLayouts = null;
+  await writeFile(f.recipePath, stringify(recipe));
+  await assert.rejects(Recipe.load(f.recipePath, f.registry), /profileLayouts/);
+});
+
+for (const enabled of [false, true]) {
+  const unsupported = enabled && !supportsRecordedTiming;
+  const name = unsupported
+    ? 'recorded ranking fails before model calls or measurements on an unsupported SDK'
+    : `resume keeps the original operator timing mode (recorded=${enabled})`;
+  test(name, async (t) => {
+    const f = await setup(t, {
+      format: 'ascendc',
+      noIssues: true,
+      budget: { evaluationRuns: 1 },
+    });
+    const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+    const evaluator = object(object(object(recipe.bindings).evaluator).config);
+    const task = object(evaluator.task);
+    if (enabled) task.recordedRanking = true;
+    await writeFile(f.recipePath, stringify(recipe));
+    const id = 'resume-timing-mode';
+    if (unsupported) {
+      await assert.rejects(
+        f.manager.run(f.recipePath, { id }),
+        /does not support recorded timing/,
+      );
+      assert.deepEqual(await f.manager.facts.list('measurements'), []);
+      assert.equal(f.requests.length, 0);
+      return;
+    }
+    await assert.rejects(
+      f.manager.run(f.recipePath, { id }),
+      /Budget exceeded: evaluationRuns/,
+    );
+    const locked = await f.manager.facts.read('definitions', id);
+    object(recipe.budget).evaluationRuns = 4;
+    task.recordedRanking = !enabled;
+    await writeFile(f.recipePath, stringify(recipe));
+    await assert.rejects(
+      f.manager.run(f.recipePath, { id, resume: true }),
+      /same Policy shape|recordedRanking/,
+    );
+    assert.deepEqual(await f.manager.facts.read('definitions', id), locked);
+    task.recordedRanking = enabled;
+    if (enabled) {
+      task.profileLayouts = true;
+      await writeFile(f.recipePath, stringify(recipe));
+      await assert.rejects(
+        f.manager.run(f.recipePath, { id, resume: true }),
+        /same Policy shape/,
+      );
+      assert.deepEqual(await f.manager.facts.read('definitions', id), locked);
+      delete task.profileLayouts;
+    }
+    await writeFile(f.recipePath, stringify(recipe));
+    const resumed = await f.manager.run(f.recipePath, { id, resume: true });
+    assert.equal(resumed.status, 'succeeded');
+    const final = await f.manager.facts.read(
+      'measurements',
+      string(object(resumed.output).finalMeasurementRef),
+    );
+    assert.ok(Array.isArray(final.extensions));
+    assert.equal(final.extensions.length, enabled ? 1 : 0);
+  });
+}
+
+test('recorded delivery rejects a changed protocol before charging and resumes with the original one', async (t) => {
+  if (!supportsRecordedTiming)
+    return t.skip('Requires an Evaluator with recorded timing');
+  const f = await setup(t, {
+    format: 'ascendc',
+    maxAttempts: 1,
+    markers: ['fixture:latency=8 fixture:full-call=11 fixture:control=12'],
+    budget: { evaluationRuns: 3 },
+  });
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  const evaluator = object(object(object(recipe.bindings).evaluator).config);
+  object(evaluator.task).recordedRanking = true;
+  const timing = object(object(evaluator.benchmark).config);
+  const id = 'resume-paired-delivery';
+  timing.repeat = 20;
+  await writeFile(f.recipePath, stringify(recipe));
+  await assert.rejects(
+    f.manager.run(f.recipePath, { id }),
+    /Budget exceeded: evaluationRuns/,
+  );
+  const measured = await f.manager.facts.list('measurements');
+  assert.equal(measured.length, 3);
+  object(recipe.budget).evaluationRuns = 4;
+  const resume = async (repeat: number) => {
+    timing.repeat = repeat;
+    await writeFile(f.recipePath, stringify(recipe));
+    return f.manager.run(f.recipePath, { id, resume: true });
+  };
+  await assert.rejects(resume(21), /Paired incumbent .*mismatch/);
+  assert.equal(object((await f.manager.get(id)).usage).evaluationRuns, 3);
+  assert.deepEqual(await f.manager.facts.list('measurements'), measured);
+  const resumed = await resume(20);
+  assert.equal(resumed.status, 'succeeded');
+  assert.equal(object(resumed.usage).evaluationRuns, 4);
+  assert.equal(object(object(resumed.output).delivery).accepted, true);
+});
+
+test('recorded repairs compare with the current incumbent and deliver against the frozen baseline', async (t) => {
+  if (!supportsRecordedTiming)
+    return t.skip('Requires an Evaluator with recorded timing');
+  const f = await setup(t, {
+    format: 'ascendc',
+    maxAttempts: 1,
+    markers: [
+      'fixture:full-incorrect',
+      'fixture:latency=12 fixture:full-call=8 fixture:control=10',
+      'fixture:incorrect',
+      'fixture:latency=14 fixture:full-call=7 fixture:control=8',
+    ],
+  });
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  Object.assign(object(object(recipe.policy).config), {
+    metricsEnabled: true,
+    maxRounds: 1,
+  });
+  const bindings = object(recipe.bindings);
+  const evaluator = object(object(bindings.evaluator).config);
+  Object.assign(object(evaluator.task), {
+    recordedRanking: true,
+    profileLayouts: true,
+  });
+  object(object(evaluator.benchmark).config).profiling = {
+    enabled: false,
+    cacheEnabled: false,
+    msprofBin: await prepareFixtureProfiler(f.root),
+    maxAttempts: 1,
+    attemptTimeoutSeconds: 10,
+  };
+  await writeFile(f.recipePath, stringify(recipe));
+  const result = await f.manager.run(f.recipePath, { id: 'recorded-repairs' });
+  assert.equal(result.status, 'succeeded');
+  const output = object(result.output);
+  const delivery = object(output.delivery);
+  assert.equal(delivery.accepted, true);
+  for (const rounds of [output.attempts, output.metricsRounds]) {
+    assert.ok(Array.isArray(rounds));
+    assert.equal(rounds.length, 1);
+    assert.equal(object(rounds[0]).repairCount, 1);
+    assert.equal(object(rounds[0]).outcome, 'adopted');
+  }
+  const diagnosis = f.requests.find(
+    ({ input }) => input.stage === 'diagnose-metrics',
+  );
+  const groups = object(
+    object(diagnosis?.input.profile).workloadScenarios,
+  ).groups;
+  assert.ok(Array.isArray(groups));
+  assert.equal(object(groups[0]).frequency, 2);
+  const selected = await f.manager.facts.read(
+    'measurements',
+    string(output.bestMeasurementRef),
+  );
+  assert.ok(Array.isArray(selected.extensions));
+  const pair = object(
+    await f.manager.artifacts.readJson(
+      string(object(selected.extensions[0]).artifactRef),
+    ),
+  );
+  assert.equal(pair.measurementRef, delivery.baselineMeasurementRef);
+  assert.equal(pair.candidateRef, delivery.baselineCandidateRef);
+});
+
+// The historical baseline is 10 ms. Only the paired control captures the drift.
+for (const [duration, control, threshold, ranked, accepted] of [
+  [11, 12, 0.02, true, true],
+  [11, 12, 0.15, true, false],
+  [9, 9, 0.02, false, false],
+  [1.029, 1.05, 0.02, false, false],
+] as const) {
+  test(`paired replay ranks ${duration} vs ${control} ms and delivers with threshold ${threshold}`, async (t) => {
+    if (!supportsRecordedTiming)
+      return t.skip('Requires an Evaluator with recorded timing');
+    const f = await setup(t, {
+      format: 'ascendc',
+      maxAttempts: 1,
+      markers: [
+        `fixture:latency=8 fixture:full-call=${duration} fixture:control=${control}`,
+      ],
+    });
+    const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+    const bindings = object(recipe.bindings);
+    const evaluator = object(object(bindings.evaluator).config);
+    Object.assign(object(evaluator.task), {
+      recordedRanking: true,
+      profileLayouts: true,
+    });
+    object(object(bindings.selector).config).minRelativeImprovement = 0.02;
+    bindings.deliverySelector = {
+      config: { minRelativeImprovement: threshold },
+    };
+    await writeFile(f.recipePath, stringify(recipe));
+
+    const experiment = await f.manager.run(f.recipePath, {
+      id: 'recorded-ranking',
+    });
+    assert.equal(experiment.status, 'succeeded');
+    const output = object(experiment.output);
+    const delivery = object(output.delivery);
+    const initial = object(experiment.application).initialCandidateRef;
+    assert.equal(delivery.rankedCandidateRef !== initial, ranked);
+    assert.equal(delivery.accepted, accepted);
+    assert.equal(output.finalValidity, 'valid');
+    assert.equal(output.finalMeasurementRef, delivery.candidateMeasurementRef);
+    assert.equal(
+      output.bestCandidateRef,
+      accepted ? delivery.rankedCandidateRef : initial,
+    );
+    assert.equal(
+      output.bestMeasurementRef,
+      accepted
+        ? delivery.candidateMeasurementRef
+        : delivery.baselineMeasurementRef,
+    );
+    const selected = await f.manager.facts.read(
+      'measurements',
+      string(output.bestMeasurementRef),
+    );
+    assert.equal(selected.candidateRef, output.bestCandidateRef);
+    assert.equal(
+      object(object(object(selected.metrics).fullCallMeanMs).value).value,
+      accepted ? duration : 10,
+    );
+  });
+}
+
 for (const [marker, milliseconds, accepted] of [
   ['fixture:full-call=9', 9, true],
+  // Without opt-in, the same 11 ms candidate above must lose to the stored 10 ms baseline.
+  ['fixture:full-call=11 fixture:control=12', 11, false],
   ['fixture:full-call=15', 15, false],
   ['fixture:full-incorrect', null, false],
 ] as const) {
@@ -1232,7 +1527,15 @@ function omitEvaluatorFormat(t: TestContext): void {
       return {
         ...operation,
         async execute(...call: Parameters<typeof operation.execute>) {
+          // Strict legacy bindings reject unknown properties even if the value is null.
+          if (call[0].action !== 'profile')
+            assert.deepEqual(Object.keys(call[0]).sort(), [
+              'action',
+              'candidateRef',
+              'caseIds',
+            ]);
           const output = await operation.execute(...call);
+          assert.equal('recordedRanking' in output, false);
           if (output.action === 'evaluate') delete output.format;
           return output;
         },

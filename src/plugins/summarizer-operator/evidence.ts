@@ -3,6 +3,7 @@ import {
   operatorProposerContract,
   operatorSummarizerContract,
   operatorbenchContract,
+  recordedOperatorbenchContract,
   type JsonObject,
   type JsonValue,
 } from '../../contracts/index.js';
@@ -33,7 +34,8 @@ function sourcesAllowed(
   for (const call of authorized) {
     if (call.record.status !== 'succeeded') continue;
     if (
-      call.record.contractId === operatorbenchContract.id &&
+      (call.record.contractId === operatorbenchContract.id ||
+        call.record.contractId === recordedOperatorbenchContract.id) &&
       typeof call.output.measurementRef === 'string'
     )
       measurements.add(call.output.measurementRef);

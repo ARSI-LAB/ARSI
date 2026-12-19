@@ -3,6 +3,7 @@ import {
   agentContract,
   memoryContract,
   operatorbenchContract,
+  recordedOperatorbenchContract,
   operatorProposerContract,
   operatorSummarizerContract,
   reflectionContract,
@@ -176,7 +177,11 @@ async function readOperatorSearchUsage(
       )
         ++attempts[action].candidatesCreated;
     }
-    if (call.contractId === operatorbenchContract.id && action === 'profile') {
+    if (
+      (call.contractId === operatorbenchContract.id ||
+        call.contractId === recordedOperatorbenchContract.id) &&
+      action === 'profile'
+    ) {
       ++profiles.calls;
       profiles.elapsedMs += elapsed ?? 0;
     }

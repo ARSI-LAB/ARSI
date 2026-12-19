@@ -9,6 +9,10 @@ import {
   measurementItemsSchema,
   validateMeasurement,
 } from '../../contracts/models/measurement.js';
+import {
+  pairedScalarId,
+  pairedScalarSchema,
+} from '../shared/metric-decision/paired.js';
 import { digest, object } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import { typed } from '../shared/evaluator-adapter/measurement.js';
@@ -64,7 +68,9 @@ export async function recordSdkMeasurement(
       unit,
       'scalar',
       `${isFullCall ? 'kernel-full-call/v1' : 'kernel-v1'} ${id}`,
-      'single fixed case; native mean',
+      result.fullCall && !isFullCall && id === 'latencyMeanMs'
+        ? 'recorded invocations; complete replay mean'
+        : 'single fixed case; native mean',
     );
     return value === null
       ? {
@@ -90,7 +96,11 @@ export async function recordSdkMeasurement(
           'boolean',
           completed && result.valid !== null ? Number(result.valid) : null,
           pointer +
-            (isFullCall ? '/fullCall/precisionPassed' : '/assessment/checks'),
+            (isFullCall
+              ? '/fullCall/precisionPassed'
+              : result.fullCall
+                ? '/recordedTiming/fullCall/precisionPassed'
+                : '/assessment/checks'),
         ),
         ...(isFullCall
           ? {
@@ -106,7 +116,10 @@ export async function recordSdkMeasurement(
                 'latencyMeanMs',
                 'ms',
                 valid ? result.candidateMs : null,
-                pointer + '/candidateMs',
+                pointer +
+                  (result.fullCall
+                    ? '/recordedTiming/fullCall/meanMs'
+                    : '/candidateMs'),
               ),
               referenceMeanMs: await scalar(
                 'referenceMeanMs',
@@ -200,7 +213,9 @@ export async function recordSdkMeasurement(
   });
   const detailRef = await typed(
     context,
-    'rsi.operator-sdk-details/v1',
+    result.fullCall?.layouts
+      ? 'rsi.operator-recorded-details/v1'
+      : 'rsi.operator-sdk-details/v1',
     sdkDetailsSchema,
     details,
   );
@@ -227,6 +242,19 @@ export async function recordSdkMeasurement(
     ],
   };
   const now = new Date().toISOString();
+  const extensions: JsonObject[] = [];
+  if (valid && result.fullCall?.paired) {
+    const control = object(result.fullCall.paired);
+    extensions.push(
+      await typed(context, pairedScalarId, pairedScalarSchema, {
+        metric: isFullCall ? 'fullCallMeanMs' : 'latencyMeanMs',
+        measurementRef: control.measurementRef,
+        candidateRef: control.candidateRef,
+        controlSamples: control.samplesMs,
+        candidateSamples: result.fullCall.samplesMs,
+      }),
+    );
+  }
   const measurement = object({
     schemaVersion: 'rsi.measurement/v1',
     ref: 'pending',
@@ -268,7 +296,7 @@ export async function recordSdkMeasurement(
     evidenceIndexRef,
     profile: detailRef,
     diagnosticsRef: rawRef,
-    extensions: [],
+    extensions,
   });
   // These are the same public boundaries used by every evaluator.
   validate(measurementEvidenceSchema, {

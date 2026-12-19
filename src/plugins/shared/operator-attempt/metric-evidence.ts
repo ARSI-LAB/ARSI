@@ -172,3 +172,38 @@ export function candidateMetricFeedback(
     candidate: summarize(candidate),
   };
 }
+
+/** Aggregate representative calls for diagnosis only. The ranking keeps every invocation. */
+export function workloadScenarios(details: JsonObject): JsonObject | undefined {
+  if (!isRecord(details.fullCall) || !Array.isArray(details.fullCall.layouts))
+    return;
+  return {
+    guidance:
+      'These groups are diagnostic only. Cite measured kernel metric paths for evidence. Frequencies count all recorded calls.',
+    groups: details.fullCall.layouts.map((group) => {
+      if (
+        !isRecord(group) ||
+        !Array.isArray(group.invocationIds) ||
+        !Array.isArray(group.samples) ||
+        !group.samples.length
+      )
+        throw new Error('Invalid workload scenario');
+      const samples = group.samples;
+      const mean = (key: string) =>
+        samples.reduce<number>((sum, sample) => {
+          if (!isRecord(sample) || typeof sample[key] !== 'number')
+            throw new Error('Invalid layout duration');
+          return sum + sample[key];
+        }, 0) / samples.length;
+      return {
+        key: group.key,
+        representative: group.representative,
+        frequency: group.invocationIds.length,
+        ...(group.deviceTrace && { deviceTrace: group.deviceTrace }),
+        resetMeanUs: mean('resetUs'),
+        submitMeanUs: mean('submitUs'),
+        deviceMeanUs: mean('deviceUs'),
+      };
+    }),
+  };
+}

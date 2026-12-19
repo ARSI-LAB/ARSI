@@ -141,7 +141,7 @@ Doctor 检查已启用的运行时演进模块配置、显式指定的 Memory �
 
 ### Evaluator
 
-三个 Evaluator 都通过各自的配置适配器调用已安装的 Evaluator SDK doctor。配置与输出路径位于隔离的临时目录。
+下表中的 Evaluator 通过各自的配置适配器调用已安装的 Evaluator SDK doctor。配置与输出路径位于隔离的临时目录。`evaluator.gym` 根据评测或晋级模式执行自己的检查，只验证配置中的服务地址，不连接 Gym 服务。
 
 通过 `sdk-doctor.details` 查看原生检查与网络证据。`sdk.coverage` 和 `sdk.network` 分别报告前提覆盖范围和网络就绪情况。
 
@@ -150,6 +150,7 @@ Doctor 检查已启用的运行时演进模块配置、显式指定的 Memory �
 | `evaluator.agentbench`     | 1. 核对 Application 兼容性，准备 AgentBundle 路径和选中的任务。<br>2. 将评测配置交给 SDK 检查。 |
 | `evaluator.inferencebench` | 1. 核对 Application 兼容性，用占位推理端点准备评测配置。<br>2. 将评测配置交给 SDK 检查。        |
 | `evaluator.operatorbench`  | 1. 读取算子任务，使用首个用例准备评测配置。<br>2. 将评测配置交给 SDK 检查。                     |
+| `evaluator.operatorbench-recorded` | 检查单文件 Ascend C 基线及 `replay.py` 中的 `prepare_calls`、`isolate_incumbent`。启用 `profileLayouts` 时还会检查 `layout_key`。随后执行算子 SDK 检查。 |
 
 - SDK 根据配置检查 Docker、Python、声明的本地输入及 Ray 连接前提。**网络诊断会实际下载临时资源，Docker 路径还会测试镜像获取和 `FROM`、`RUN` 构建。** SDK 负责清理探测资源，已下载的基础镜像可能留在缓存中。
 - 原生前提出现 `not-checked` 时，`sdk.coverage` 记为 `unchecked`；网络汇总为 `incomplete` 时，`sdk.network` 记为 `unchecked`。SDK 可以因覆盖不完整而返回退出码 `1`。收到有效报告后，RSI 根据检查结果决定自己的退出码。

@@ -486,6 +486,7 @@ export function register(registry) {
       'evaluator.gym',
       'evaluator.inferencebench',
       'evaluator.operatorbench',
+      'evaluator.operatorbench-recorded',
       'memory.agent',
       'proposer.agent',
       'proposer.grid',

@@ -19,6 +19,7 @@
 | [contract.agentbench](../../../src/contracts/plugin-types/agentbench.ts)                 | 按任务列表评测候选。                         | `agentbenchContract`        |
 | [contract.inferencebench](../../../src/contracts/plugin-types/inferencebench.ts)         | 评测推理应用候选。                           | `inferencebenchContract`    |
 | [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | 检查算子正确性、测量性能或收集性能分析数据。 | `operatorbenchContract`     |
+| [contract.operatorbench-recorded](../../../src/contracts/plugin-types/operatorbench.ts)  | 交错重放 Ascend C 录制调用并与对照版本比较。 | `recordedOperatorbenchContract` |
 | [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | 比较测量指标并选择候选。                     | `metricSelectorContract`    |
 | [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | 按给定标准比较候选内容并选择候选。           | `artifactSelectorContract`  |
 | [contract.memory](../../../src/contracts/plugin-types/memory.ts)                         | 将证据和观察整理成可复用的经验。             | `memoryContract`            |
@@ -31,6 +32,10 @@
 - 输入、输出类型及 Schema 见表中的定义文件，插件只需声明自己的配置 Schema。
 
 Policy 的 `require` 指定所需契约，绑定时需要选择满足该契约的插件。这样可以为同一 Policy 更换实现；概念说明见[Contract、Schema 与 Binding](../concepts/architecture_zh.md#contractschema-与-binding)。
+
+实现配对回放时，从 `arsi/contracts` 导入 `recordedOperatorbenchContract` 和 `RecordedOperatorbenchInput`。`evaluate` 和 `full-call` 支持可选输入 `pairedIncumbentMeasurementRef`。初测基线时省略该字段。搜索时传入当前已采纳版本的 `evaluate` 测量引用，交付时传入冻结基线的 `full-call` 测量引用。对照测量须使用相同的用例、种子、计时参数及评测器构建版本。`profile` 仍要求传入 `assessmentMeasurementRef`。三种动作均返回 `OperatorbenchOutput`。
+
+配对测量中，候选上报均值与样本重算均值的相对误差不得超过 `1e-12`。该容差只用于校验舍入误差。选择器直接使用上报值和配置的改善门槛进行比较，不做取整。对照引用和样本数必须完全匹配。
 
 ## 注册 Application
 

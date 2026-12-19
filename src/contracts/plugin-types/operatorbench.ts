@@ -30,9 +30,14 @@ export type OperatorbenchOutput =
       collectionStatus: 'completed' | 'unavailable';
     };
 
-export const operatorbenchContract = defineContract({
-  id: 'contract.operatorbench',
-  input_schema: {
+export type RecordedOperatorbenchInput =
+  | Extract<OperatorbenchInput, { action: 'profile' }>
+  | (Exclude<OperatorbenchInput, { action: 'profile' }> & {
+      pairedIncumbentMeasurementRef?: string;
+    });
+
+function inputSchema(recorded: boolean) {
+  return {
     oneOf: ['evaluate', 'profile', 'full-call'].map((action) => ({
       type: 'object',
       additionalProperties: false,
@@ -47,7 +52,11 @@ export const operatorbenchContract = defineContract({
         action: { const: action },
         ...(action === 'profile'
           ? { assessmentMeasurementRef: { type: 'string', minLength: 1 } }
-          : {}),
+          : recorded
+            ? {
+                pairedIncumbentMeasurementRef: { type: 'string', minLength: 1 },
+              }
+            : {}),
       },
       required: [
         'action',
@@ -56,7 +65,12 @@ export const operatorbenchContract = defineContract({
         ...(action === 'profile' ? ['assessmentMeasurementRef'] : []),
       ],
     })),
-  },
+  };
+}
+
+export const operatorbenchContract = defineContract({
+  id: 'contract.operatorbench',
+  input_schema: inputSchema(false),
   output_schema: {
     oneOf: ['evaluate', 'profile', 'full-call'].map((action) => ({
       type: 'object',
@@ -82,4 +96,10 @@ export const operatorbenchContract = defineContract({
       ],
     })),
   },
+});
+
+export const recordedOperatorbenchContract = defineContract({
+  id: 'contract.operatorbench-recorded',
+  input_schema: inputSchema(true),
+  output_schema: operatorbenchContract.output_schema,
 });

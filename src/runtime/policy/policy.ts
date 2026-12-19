@@ -215,9 +215,15 @@ export class Policy {
     Object.freeze(this);
   }
 
-  static async load(path: string, registry: ContractResolver): Promise<Policy> {
+  static async load(
+    path: string,
+    registry: ContractResolver,
+    prepare?: (declaration: JsonObject) => void,
+  ): Promise<Policy> {
     const resourceDirectories = new Map<string, string>();
-    return new Policy(await readPolicyDocument(path, [], resourceDirectories), {
+    const declaration = await readPolicyDocument(path, [], resourceDirectories);
+    if (prepare) prepare(object(declaration));
+    return new Policy(declaration, {
       resourceDirectories,
       sourcePath: path,
       contracts: registry,

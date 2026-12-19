@@ -25,7 +25,11 @@ import { inferenceSelectorDefinition } from '../plugins/selector-inference/index
 import { metricSelectorDefinition } from '../plugins/selector-metrics/index.js';
 import { artifactSelectorDefinition } from '../plugins/selector-artifacts/index.js';
 import { kernelApplicationDefinition } from '../plugins/application-kernel/index.js';
-import { operatorbenchDefinition } from '../plugins/evaluator-operatorbench/index.js';
+import { prepareRecordedRanking } from './recorded-ranking.js';
+import {
+  operatorbenchDefinition,
+  recordedOperatorbenchDefinition,
+} from '../plugins/evaluator-operatorbench/index.js';
 import type { OperationDefinition } from '../contracts/index.js';
 import type { SummaryEvidence } from '../contracts/models/summary-evidence.js';
 
@@ -71,6 +75,7 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
     metricSelectorDefinition,
     artifactSelectorDefinition,
     operatorbenchDefinition,
+    recordedOperatorbenchDefinition,
   ];
   for (const definition of definitions) registry.registerOperation(definition);
   for (const path of [
@@ -85,6 +90,17 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
   ]) {
     const file = fileURLToPath(new URL(`../policies/${path}`, import.meta.url));
     const policy = await Policy.load(file, registry);
-    registry.registerPolicy(String(policy.id), file);
+    registry.registerPolicy(
+      policy.id,
+      file,
+      policy.id === 'policy.operator-search'
+        ? {
+            binding: 'evaluator',
+            plugin: recordedOperatorbenchDefinition.id,
+            when: { 'bindings.evaluator.config.task.recordedRanking': true },
+            prepare: prepareRecordedRanking,
+          }
+        : undefined,
+    );
   }
 }

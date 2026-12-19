@@ -1,4 +1,7 @@
-import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
+import {
+  supportsRecordedTiming,
+  useOperatorSdkTestEnvironment,
+} from '../fixtures/operator-sdk/environment.js';
 import { prepareNodeFixture } from '../fixtures/operator-sdk/executable.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -226,6 +229,74 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
   assert.equal(adapted.candidateMs, 8);
   assert.equal(adapted.referenceMs, 16);
   assert.equal(adapted.profile, null);
+  const ranked = JSON.parse(JSON.stringify(result));
+  const receipt = ranked.snapshot.records[0].verdict.details;
+  const replaySha256 = 'd'.repeat(64);
+  const opponent = {
+    candidateRef: 'base',
+    measurementRef: 'm-base',
+    sha256: 'a'.repeat(64),
+  };
+  ranked.snapshot.run.source.files.push({
+    path: 'data/replay.py',
+    sha256: replaySha256,
+  });
+  const replayCase = {
+    ...prepared,
+    replaySha256,
+    recorded: { profileLayouts: false },
+  };
+  assert.throws(
+    () => adaptSdkResult(ranked, replayCase),
+    /Recorded ranking receipt/,
+  );
+  receipt.recordedTiming = {
+    protocol: 'kernel-full-call/v1',
+    candidateSha256,
+    fullCall: {
+      caseId: 'fixed',
+      seed: 42,
+      replaySha256,
+      precisionPassed: true,
+      invocationIds: ['0', '1'],
+      repeat: 2,
+      samplesMs: [2, 4],
+      meanMs: 3,
+      warmupSamplesMs: [1],
+    },
+  };
+  const baseline = adaptSdkResult(ranked, replayCase);
+  assert.equal(baseline.candidateMs, 3);
+  assert.equal(baseline.speedup, null);
+  receipt.recordedTiming.fullCall.layoutUnavailable = 'unsupported-layout';
+  const partial = adaptSdkResult(ranked, {
+    ...replayCase,
+    recorded: { profileLayouts: true },
+  });
+  assert.equal(partial.candidateMs, 3);
+  delete receipt.recordedTiming.fullCall.layoutUnavailable;
+  const pairedCase = {
+    ...replayCase,
+    recorded: { profileLayouts: false, incumbent: opponent },
+  };
+  ranked.snapshot.run.source.files.push({
+    path: 'data/incumbent.py',
+    sha256: opponent.sha256,
+  });
+  assert.throws(() => adaptSdkResult(ranked, pairedCase), /timing evidence/);
+  receipt.recordedTiming.fullCall.paired = {
+    ...opponent,
+    meanMs: 5,
+    samplesMs: [4, 6],
+    order: ['AB', 'BA'],
+  };
+  const paired = adaptSdkResult(ranked, pairedCase);
+  assert.deepEqual(paired.conditions, baseline.conditions);
+  receipt.recordedTiming.fullCall.paired.measurementRef = 'wrong';
+  assert.throws(
+    () => adaptSdkResult(ranked, pairedCase),
+    /Incumbent measurement/,
+  );
   const changedSingle = JSON.parse(JSON.stringify(result));
   changedSingle.snapshot.run.source.files.find(
     (file: { path: string }) => file.path === `data/candidate/${sourcePath}`,
@@ -713,4 +784,111 @@ setInterval(() => {}, 1000);
   await invalid.dispose();
   await profileOperation.dispose();
   await operation.dispose();
+
+  await t.test(
+    'recorded timing requires SDK support and matching controls before charging',
+    async (t) => {
+      const taskPath = join(taskDirectory, 'task.json');
+      const task = object(JSON.parse(await readFile(taskPath, 'utf8')));
+      await writeFile(
+        taskPath,
+        JSON.stringify({ ...task, replay: 'replay.py' }),
+      );
+      await writeFile(
+        join(taskDirectory, 'replay.py'),
+        '# Synthetic device adapter\n',
+      );
+      const initialCharges = charges;
+      const initialReleases = releases;
+      const creating = createOperatorbench(
+        {
+          ...config,
+          task: { directory: taskDirectory, recordedRanking: true },
+        },
+        context,
+      );
+      if (!supportsRecordedTiming) {
+        await assert.rejects(creating, /does not support recorded timing/);
+        assert.equal(charges, initialCharges);
+        assert.equal(releases, initialReleases);
+        return;
+      }
+      const paired = await creating;
+      t.after(() => paired.dispose());
+      const baseline = await paired.execute(
+        input,
+        context.extend({
+          directory: join(directory, 'recorded'),
+          withInstance: (ref, capability, use) =>
+            context.withInstance(ref, capability, (execution) =>
+              use({ ...execution, format: 'ascendc' }),
+            ),
+        }),
+      );
+      const ref = baseline.measurementRef;
+      const control: JsonObject = { ...recorded.at(-1), ref };
+      const artifactRef = await artifacts.capture(sourceDirectory);
+      const guard = context.extend({
+        async readCandidate(ref) {
+          return {
+            ref,
+            artifactRef,
+            experimentId: context.experimentId,
+            parentRef: null,
+          };
+        },
+        async readMeasurement() {
+          return control;
+        },
+        async withInstance() {
+          throw new Error('Unexpected candidate acquisition');
+        },
+      });
+      const before = charges;
+      const request = {
+        ...input,
+        candidateRef: 'candidate:next',
+        pairedIncumbentMeasurementRef: ref,
+      };
+      await assert.rejects(
+        paired.execute({ ...request, caseIds: ['alternate'] }, guard),
+        /Paired incumbent case or seed mismatch/,
+      );
+      await assert.rejects(
+        paired.execute({ ...request, action: 'full-call' }, guard),
+        /Paired incumbent action mismatch/,
+      );
+      const conditions = object(control.conditions);
+      const original = object(
+        await artifacts.readJson(String(conditions.artifactRef)),
+      );
+      const evaluation = object(original.evaluation);
+      const replay = object(evaluation.recordedProtocol);
+      for (const [change, reason] of [
+        [{ recordedProtocol: { ...replay, seed: 7 } }, /case or seed mismatch/],
+        [{ profileLayouts: true }, /layout.*mismatch/],
+        [
+          { recordedProtocol: { ...replay, warmup: 9 } },
+          /timing protocol mismatch/,
+        ],
+      ] as const) {
+        conditions.artifactRef = await artifacts.putJson({
+          ...original,
+          evaluation: { ...evaluation, ...change },
+        });
+        await assert.rejects(paired.execute(request, guard), reason);
+      }
+      for (const field of ['adapterDigest', 'sdkBuildDigest']) {
+        conditions.artifactRef = await artifacts.putJson({
+          ...original,
+          [field]: '0'.repeat(64),
+        });
+        await assert.rejects(
+          paired.execute(request, guard),
+          /Paired incumbent .*build mismatch/,
+        );
+      }
+      assert.equal(charges, before);
+    },
+  );
 });

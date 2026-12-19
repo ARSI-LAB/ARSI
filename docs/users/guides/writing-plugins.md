@@ -19,6 +19,7 @@ Choose a contract based on the work your plugin will do. The contract defines th
 | [contract.agentbench](../../../src/contracts/plugin-types/agentbench.ts)                 | Evaluate candidates against a task list.                                                     | `agentbenchContract`        |
 | [contract.inferencebench](../../../src/contracts/plugin-types/inferencebench.ts)         | Evaluate inference application candidates.                                                   | `inferencebenchContract`    |
 | [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | Check operator correctness, measure performance, or collect profiling data.                  | `operatorbenchContract`     |
+| [contract.operatorbench-recorded](../../../src/contracts/plugin-types/operatorbench.ts)  | Measure recorded Ascend C calls against a paired control. | `recordedOperatorbenchContract` |
 | [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | Compare measurement metrics and select a candidate.                                          | `metricSelectorContract`    |
 | [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | Compare candidate content against supplied criteria and select a candidate.                  | `artifactSelectorContract`  |
 | [contract.memory](../../../src/contracts/plugin-types/memory.ts)                         | Consolidate evidence and observations into reusable experience.                              | `memoryContract`            |
@@ -31,6 +32,10 @@ Each plugin implements one public contract. Register Applications with `registry
 - The linked definition files contain input/output types and Schemas. The plugin only declares its own configuration Schema.
 
 The Policy's `require` specifies the contract, and the binding selects a plugin that satisfies it. This lets the same Policy use different implementations; see [Contract, Schema, and Binding](../concepts/architecture.md#contract-schema-and-binding) for the concepts.
+
+For paired replay, import `recordedOperatorbenchContract` and `RecordedOperatorbenchInput` from `arsi/contracts`. The `evaluate` and `full-call` actions accept an optional `pairedIncumbentMeasurementRef`. Omit it for the initial baseline. For search, pass the current incumbent’s `evaluate` measurement. For delivery, pass the frozen baseline’s `full-call` measurement. The control must match the case, seed, timing settings and evaluator builds. The `profile` action still requires `assessmentMeasurementRef`. All three actions return `OperatorbenchOutput`.
+
+For paired measurements, the reported candidate mean must match the mean of its samples within a relative tolerance of `1e-12`. This tolerance covers rounding during validation only. The selector uses the reported value and the configured improvement threshold without rounding. Control references and sample counts must match exactly.
 
 ## Register an Application
 

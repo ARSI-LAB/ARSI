@@ -17,6 +17,16 @@ const terminal = (record: JsonObject): boolean =>
 export const finished = (record: JsonObject): number =>
   Date.parse(String(record.finishedAt));
 
+export const isSelectorRecord = (record: JsonObject): boolean => {
+  const contractId = String(record.contractId ?? '');
+  return (
+    record.bindingId === 'selector' ||
+    String(record.pluginId ?? '').startsWith('selector.') ||
+    contractId.startsWith('contract.selector') ||
+    contractId === 'contract.infra-selector'
+  );
+};
+
 async function ownedFacts(
   options: EvidenceOptions,
   kind: string,
@@ -266,10 +276,7 @@ export async function selectEvidenceWindow(
       excludedProducers.add(String(record.callId));
       // Selectors can repeat an admitted evaluator's measurementRef.
       const ref = asObject(record.output).measurementRef;
-      if (
-        typeof ref === 'string' &&
-        !String(record.contractId).startsWith('contract.selector')
-      )
+      if (typeof ref === 'string' && !isSelectorRecord(record))
         excludedMeasurements.add(ref);
     }
   }
@@ -278,16 +285,18 @@ export async function selectEvidenceWindow(
   const withheldSelections = new Set<string>();
   if (excludedMeasurements.size || excludedProducers.size) {
     for (const record of allRecords) {
-      if (
-        (record.contractId !== 'contract.selector-artifacts' &&
-          record.pluginId !== 'selector.artifact') ||
-        !inScope(record)
-      )
-        continue;
-      const candidates = asObject(record.input).candidates;
-      if (!Array.isArray(candidates)) continue;
+      if (!isSelectorRecord(record) || !inScope(record)) continue;
+      const input = asObject(record.input);
+      const candidates = Array.isArray(input.candidates)
+        ? input.candidates
+        : [input.candidateMeasurementRef, input.incumbentMeasurementRef].filter(
+            (ref): ref is string => typeof ref === 'string',
+          );
       for (const candidate of candidates) {
-        const ref = asObject(candidate).measurementRef;
+        const ref =
+          typeof candidate === 'string'
+            ? candidate
+            : asObject(candidate).measurementRef;
         if (typeof ref !== 'string') continue;
         if (!excludedMeasurements.has(ref)) {
           const measurement = await context.facts

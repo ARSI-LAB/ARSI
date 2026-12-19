@@ -9,6 +9,7 @@ import { canonical, object, string } from '../../shared/json.js';
 import { secretValues, redactText } from '../../shared/secrets.js';
 import { excerpt } from '../services/facts/evidence-packets.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
+import { isSelectorRecord } from './evidence-window.js';
 
 const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 /** A single exact hunk per changed region; avoids a runtime dependency on Git or quadratic LCS. */
@@ -92,49 +93,58 @@ async function artifactDecision(
   call: EvidenceCall,
   secrets: string[],
   withholdReason: boolean,
-): Promise<JsonObject> {
-  const ref = string(call.output.decisionRef);
+): Promise<JsonObject | null> {
+  const ref = string(
+    call.output.decisionRef ?? call.output.selectionDecisionRef,
+  );
   const decision = object(await context.artifacts.readJson(ref));
+  if (decision.kind !== 'artifact-decision') return null;
   if (
-    decision.kind !== 'artifact-decision' ||
     !Array.isArray(decision.candidates) ||
-    !Number.isSafeInteger(decision.selectedIndex) ||
-    !Array.isArray(call.input.candidates)
+    !Number.isSafeInteger(decision.selectedIndex)
   )
     throw new Error('Invalid artifact selection decision');
-  const source = call.input.candidates;
+  const source = Array.isArray(call.input.candidates)
+    ? call.input.candidates
+    : null;
   const used = new Set<number>();
   const candidates = decision.candidates.map((raw) => {
     const candidate = object(raw);
-    const index = candidate.originalIndex;
-    if (
-      typeof index !== 'number' ||
-      !Number.isSafeInteger(index) ||
-      index < 0 ||
-      index >= source.length ||
-      used.has(index)
-    )
-      throw new Error('Invalid artifact selection candidate index');
-    used.add(index);
-    const supplied = object(source[index]);
-    if (
-      supplied.candidateRef !== candidate.candidateRef ||
-      supplied.measurementRef !== candidate.measurementRef
-    )
-      throw new Error(
-        'Artifact selection does not match the observed candidates',
-      );
+    if (source) {
+      const index = candidate.originalIndex;
+      if (
+        typeof index !== 'number' ||
+        !Number.isSafeInteger(index) ||
+        index < 0 ||
+        index >= source.length ||
+        used.has(index)
+      )
+        throw new Error('Invalid artifact selection candidate index');
+      used.add(index);
+      const supplied = object(source[index]);
+      if (
+        supplied.candidateRef !== candidate.candidateRef ||
+        supplied.measurementRef !== candidate.measurementRef
+      )
+        throw new Error(
+          'Artifact selection does not match the observed candidates',
+        );
+    }
     return {
       candidateRef: string(candidate.candidateRef),
       measurementRef: string(candidate.measurementRef),
     };
   });
   const chosen = candidates[Number(decision.selectedIndex)];
+  const selectedCandidateRef = string(
+    call.output.candidateRef ?? call.output.selectedCandidateRef,
+  );
+  const selectedMeasurementRef = string(call.output.measurementRef);
   if (
-    used.size !== source.length ||
+    (source !== null && used.size !== source.length) ||
     !chosen ||
-    chosen.candidateRef !== call.output.candidateRef ||
-    chosen.measurementRef !== call.output.measurementRef
+    chosen.candidateRef !== selectedCandidateRef ||
+    chosen.measurementRef !== selectedMeasurementRef
   )
     throw new Error('Artifact selection does not match the observed result');
   return {
@@ -194,15 +204,18 @@ export async function projectCandidateEvidence(
         measurementRef: call.output.measurementRef,
       });
     }
-    if (call.record.pluginId === 'selector.artifact' && call.output.decisionRef)
-      selections.push(
-        await artifactDecision(
-          context,
-          call,
-          secrets,
-          withheldSelections.has(string(call.record.callId)),
-        ),
+    if (
+      isSelectorRecord(call.record) &&
+      (call.output.decisionRef || call.output.selectionDecisionRef)
+    ) {
+      const decision = await artifactDecision(
+        context,
+        call,
+        secrets,
+        withheldSelections.has(string(call.record.callId)),
       );
+      if (decision) selections.push(decision);
+    }
   }
   const baseline =
     refs.size && includeBaseline

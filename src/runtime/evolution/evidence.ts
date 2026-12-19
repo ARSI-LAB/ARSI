@@ -36,6 +36,7 @@ import {
   selectEvidenceWindow,
   asObject,
   finished,
+  isSelectorRecord,
   matchesPrimary,
 } from './evidence-window.js';
 
@@ -382,9 +383,7 @@ export async function collectEvolutionEvidence(
       status: call.record.status ?? null,
       path: call.record.path ?? null,
     };
-    const selector = String(call.record.contractId).startsWith(
-      'contract.selector',
-    );
+    const selector = isSelectorRecord(call.record);
     let record = call.record;
     if (selector) {
       const output = { ...call.output };
@@ -396,7 +395,9 @@ export async function collectEvolutionEvidence(
       const fields = [
         'accepted',
         'selectedCandidateRef',
+        'measurementRef',
         'decisionRef',
+        'selectionDecisionRef',
         'selectedValue',
         'incumbentValue',
         'candidateValue',
@@ -414,7 +415,14 @@ export async function collectEvolutionEvidence(
           : { error: 'Held-out delivery details omitted' }),
         output: Object.fromEntries(
           Object.entries(call.output).filter(([key]) =>
-            ['candidateRef', 'measurementRef', 'decisionRef'].includes(key),
+            [
+              'accepted',
+              'candidateRef',
+              'selectedCandidateRef',
+              'measurementRef',
+              'decisionRef',
+              'selectionDecisionRef',
+            ].includes(key),
           ),
         ),
       };

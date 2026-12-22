@@ -101,11 +101,8 @@ test('HTTP exposes catalog and rejects cross-origin mutation before dispatch', a
   let cancellations = 0;
   const server = await createServer({
     manager: {
-      memory: () => {
-        throw new Error('Unexpected Memory application');
-      },
-      reflection: () => {
-        throw new Error('Unexpected reflection call');
+      snapshots: (kind) => {
+        throw new Error('Unexpected snapshot access for ' + kind);
       },
       facts: new FileFacts(join(directory, 'facts')),
       artifactsFor: () => new FileArtifacts(join(directory, 'artifacts')),

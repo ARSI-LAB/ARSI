@@ -11,13 +11,7 @@ import type { Registry } from '../../runtime/registry/index.js';
 export interface ServerRuntime {
   manager: Pick<
     Manager,
-    | 'list'
-    | 'get'
-    | 'cancel'
-    | 'facts'
-    | 'artifactsFor'
-    | 'reflection'
-    | 'memory'
+    'list' | 'get' | 'cancel' | 'facts' | 'artifactsFor' | 'snapshots'
   > & { readonly directory?: string };
   registry: Pick<Registry, 'catalog'> & Partial<Pick<Registry, 'get'>>;
 }

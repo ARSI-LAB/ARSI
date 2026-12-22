@@ -2,6 +2,7 @@ import {
   harnessCredentials,
   isHarnessEvaluation,
 } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
+import type { NativeInputs } from './native-inputs.js';
 import { dirname, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
 import {
@@ -30,6 +31,7 @@ import { readYaml } from '../../shared/yaml.js';
 
 export interface RecipeLoadOptions {
   lockedProgram?: JsonObject;
+  nativeInputs?: NativeInputs;
   sourcePath?: string;
   lockedEvolution?: boolean;
   rootDirectory?: string;
@@ -160,6 +162,7 @@ export class Recipe {
             raw,
             sourcePath,
             selection,
+            options.nativeInputs,
           );
     if (short) validate(recipeDeclarationSchema, data, 'recipe');
     const directory = dirname(sourcePath);

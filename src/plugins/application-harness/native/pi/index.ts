@@ -3,6 +3,7 @@ export const profile: Installation = {
   home: '.pi/agent',
   env: 'PI_CODING_AGENT_DIR',
   cli: 'pi',
+  registries: { 'mcp.json': { servers: 'mcpServers' } },
   register: (url) => ({ url, exposure: 'direct' }),
   extra: (key, value) => key === 'exposure' && value === 'direct',
   disabledServer: true,

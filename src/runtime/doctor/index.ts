@@ -1,3 +1,5 @@
+import { NativeInputs } from '../loaders/native-inputs.js';
+import { object } from '../../shared/json.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -45,6 +47,7 @@ export interface DoctorOptions
   > {
   signal?: AbortSignal;
   /** Read baseline artifacts from this experiment without writing to it. */
+  native?: import('../loaders/native-inputs.js').NativeOptions;
   experimentId?: string;
 }
 
@@ -58,6 +61,7 @@ export async function doctor(
     signal = new AbortController().signal,
     pluginDirectories,
     experimentId,
+    native,
     homeDirectory,
     rootDirectory,
     directory,
@@ -67,6 +71,7 @@ export async function doctor(
   return runDoctor(recipePath, {
     signal,
     experimentId,
+    native,
     openRuntime: async () =>
       (runtime = await createRuntime({
         pluginDirectories,
@@ -83,10 +88,12 @@ export async function runDoctor(
   {
     signal,
     experimentId,
+    native,
     openRuntime,
     releaseRuntime,
   }: {
     signal: AbortSignal;
+    native?: import('../loaders/native-inputs.js').NativeOptions;
     experimentId?: string;
     openRuntime(): Promise<Runtime>;
     releaseRuntime(): Promise<void>;
@@ -108,6 +115,7 @@ export async function runDoctor(
     result = await doctorRecipe(runtime, recipePath, {
       signal,
       experimentId,
+      native,
       cleanupFailures,
     });
   } catch (cause) {
@@ -150,134 +158,162 @@ export async function doctorRecipe(
     signal = new AbortController().signal,
     cleanupFailures = [],
     experimentId,
+    native,
   }: {
+    native?: import('../loaders/native-inputs.js').NativeOptions;
     experimentId?: string;
     signal?: AbortSignal;
     cleanupFailures?: Error[];
   } = {},
 ): Promise<DoctorReport> {
   signal.throwIfAborted();
-  let recipe: Recipe;
+  const nativeInputs = new NativeInputs(
+    native,
+    experimentId ? sourceRuntime.manager.artifactsFor(experimentId) : undefined,
+  );
   try {
-    recipe = await Recipe.load(resolve(recipePath), sourceRuntime.registry, {
-      rootDirectory: sourceRuntime.context.rootDirectory,
-      runtimeDirectory: sourceRuntime.manager.directory,
-    });
-    await readWatchdogPrompt(recipe.sourcePath, recipe.watchdog);
-  } catch (error) {
-    signal.throwIfAborted();
-    return createFailureReport('recipe.validate', error);
-  }
+    let recipe: Recipe;
+    try {
+      recipe = await Recipe.load(resolve(recipePath), sourceRuntime.registry, {
+        rootDirectory: sourceRuntime.context.rootDirectory,
+        runtimeDirectory: sourceRuntime.manager.directory,
+        nativeInputs,
+      });
+      await readWatchdogPrompt(recipe.sourcePath, recipe.watchdog);
+    } catch (error) {
+      signal.throwIfAborted();
+      return createFailureReport('recipe.validate', error);
+    }
 
-  const redact = redactConfiguration({
-    recipe: recipe.toJSON(),
-    reflection: recipe.reflection?.config ?? {},
-    memory: recipe.memory?.config ?? {},
-    recommendation: recipe.memory?.recommendation || {},
-  });
-  const report: DoctorReport = {
-    recipeId: recipe.id,
-    checks: [{ id: 'recipe.validate', status: 'passed' }],
-  };
-  for (const name of recipe.disabledEvolution)
-    report.checks.push({
-      id: `${name}.status`,
-      status: 'unchecked',
-      reason: 'Not enabled for this Recipe.',
+    const redact = redactConfiguration({
+      recipe: recipe.toJSON(),
+      reflection: recipe.reflection?.config ?? {},
+      memory: recipe.memory?.config ?? {},
+      recommendation: recipe.memory?.recommendation || {},
     });
-  if (recipe.memory) {
-    const checkTools = (id: string, ref: unknown): void => {
-      if (typeof ref !== 'string') return;
-      const binding = recipe.bindings[ref];
-      const schema = binding?.definition.configSchema;
-      if (
-        binding &&
-        typeof schema === 'object' &&
-        schema['x-rsi-agent-requires-native-tools'] === true
-      )
+    const report: DoctorReport = {
+      recipeId: recipe.id,
+      checks: [{ id: 'recipe.validate', status: 'passed' }],
+    };
+    if (recipe.application.pluginId === 'application.harness') {
+      const app = recipe.application.config;
+      report.checks.push({
+        id: 'harness.inputs',
+        status: 'passed',
+        details: {
+          harness: app.harness ?? null,
+          root: app.root ?? 'resources',
+          ...(nativeInputs.metadata
+            ? { installation: nativeInputs.metadata }
+            : { baseline: app.baseline ?? null }),
+          resources: app.resources ?? null,
+          target: object(app.target).schema ?? null,
+          operations: app.resourceOperations ?? null,
+        },
+      });
+    }
+    for (const name of recipe.disabledEvolution)
+      report.checks.push({
+        id: `${name}.status`,
+        status: 'unchecked',
+        reason: 'Not enabled for this Recipe.',
+      });
+    if (recipe.memory) {
+      const checkTools = (id: string, ref: unknown): void => {
+        if (typeof ref !== 'string') return;
+        const binding = recipe.bindings[ref];
+        const schema = binding?.definition.configSchema;
+        if (
+          binding &&
+          typeof schema === 'object' &&
+          schema['x-rsi-agent-requires-native-tools'] === true
+        )
+          report.checks.push({
+            id,
+            status: 'failed',
+            binding: ref,
+            pluginId: binding.pluginId,
+            reason: `${ref} (${binding.pluginId}) cannot restrict native tools. Set ${id} to an Agent binding that supports task tools only.`,
+          });
+      };
+      if (recipe.memory.plugin === 'memory.experience')
+        checkTools(
+          'memory.implementation.config.agentRef',
+          recipe.memory.config.agentRef,
+        );
+      if (recipe.memory.recommendation)
+        checkTools(
+          'memory.recommendation.agentRef',
+          recipe.memory.recommendation.agentRef,
+        );
+      const id = 'memory.library';
+      try {
+        const library = new ExperienceLibrary(
+          sourceRuntime.manager.directory,
+          recipe.memory.library,
+        );
+        const existing =
+          library.read((db) => {
+            for (const table of [
+              'experiment_records',
+              'experiences',
+              'experience_relations',
+              'topic_fts',
+              'finding_fts',
+            ])
+              db.prepare('SELECT 1 FROM ' + table + ' LIMIT 1').get();
+            return true;
+          }) ?? false;
         report.checks.push({
           id,
-          status: 'failed',
-          binding: ref,
-          pluginId: binding.pluginId,
-          reason: `${ref} (${binding.pluginId}) cannot restrict native tools. Set ${id} to an Agent binding that supports task tools only.`,
+          status: 'passed',
+          details: { library: library.name, existing },
         });
-    };
-    if (recipe.memory.plugin === 'memory.experience')
-      checkTools(
-        'memory.implementation.config.agentRef',
-        recipe.memory.config.agentRef,
-      );
-    if (recipe.memory.recommendation)
-      checkTools(
-        'memory.recommendation.agentRef',
-        recipe.memory.recommendation.agentRef,
-      );
-    const id = 'memory.library';
-    try {
-      const library = new ExperienceLibrary(
-        sourceRuntime.manager.directory,
-        recipe.memory.library,
-      );
-      const existing =
-        library.read((db) => {
-          for (const table of [
-            'experiment_records',
-            'experiences',
-            'experience_relations',
-            'topic_fts',
-            'finding_fts',
-          ])
-            db.prepare('SELECT 1 FROM ' + table + ' LIMIT 1').get();
-          return true;
-        }) ?? false;
-      report.checks.push({
-        id,
-        status: 'passed',
-        details: { library: library.name, existing },
-      });
-    } catch (error) {
-      report.checks.push({ id, status: 'failed', reason: errorText(error) });
+      } catch (error) {
+        report.checks.push({ id, status: 'failed', reason: errorText(error) });
+      }
     }
-  }
-  if (recipe.reflection) {
-    const builtins = ['policies', 'plugins'].map((kind) =>
-      fileURLToPath(new URL(`../../${kind}/`, import.meta.url)),
+    if (recipe.reflection) {
+      const builtins = ['policies', 'plugins'].map((kind) =>
+        fileURLToPath(new URL(`../../${kind}/`, import.meta.url)),
+      );
+      const protectedTarget = Object.entries(recipe.reflection.targets).some(
+        ([name, target]) => {
+          const binding = recipe.bindings[name]!;
+          return selectedResourceFields(
+            binding.definition.configSchema,
+            binding.config,
+            target.resources,
+          ).some(({ reference }) =>
+            builtins.some((root) => pathContains(root, reference)),
+          );
+        },
+      );
+      report.checks.push({
+        id: 'reflection.targets',
+        status: 'passed',
+        ...(protectedTarget
+          ? {
+              details: {
+                note: 'Revisions activate in this experiment. Export built-in resources with arsi reflection apply <id> --to <directory>.',
+              },
+            }
+          : {}),
+      });
+    }
+    await checkBindings(
+      sourceRuntime,
+      recipe,
+      report,
+      signal,
+      cleanupFailures,
+      experimentId,
     );
-    const protectedTarget = Object.entries(recipe.reflection.targets).some(
-      ([name, target]) => {
-        const binding = recipe.bindings[name]!;
-        return selectedResourceFields(
-          binding.definition.configSchema,
-          binding.config,
-          target.resources,
-        ).some(({ reference }) =>
-          builtins.some((root) => pathContains(root, reference)),
-        );
-      },
-    );
-    report.checks.push({
-      id: 'reflection.targets',
-      status: 'passed',
-      ...(protectedTarget
-        ? {
-            details: {
-              note: 'Revisions activate in this experiment. Export built-in resources with arsi reflection apply <id> --to <directory>.',
-            },
-          }
-        : {}),
-    });
+    signal.throwIfAborted();
+    return redactDoctorReport(report, redact);
+  } finally {
+    await nativeInputs.dispose();
   }
-  await checkBindings(
-    sourceRuntime,
-    recipe,
-    report,
-    signal,
-    cleanupFailures,
-    experimentId,
-  );
-  signal.throwIfAborted();
-  return redactDoctorReport(report, redact);
 }
 
 async function checkBindings(

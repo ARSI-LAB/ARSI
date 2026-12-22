@@ -89,6 +89,7 @@ export async function readHarnessTemplate(
   runtime: JsonObject;
   runtimeFile: string | undefined;
   explicitResources: boolean;
+  fromList: boolean;
   project: boolean;
   path: string | undefined;
   resolved: Awaited<ReturnType<typeof resolveSolverResources>> | undefined;
@@ -179,7 +180,11 @@ export async function readHarnessTemplate(
     } else if (!info.isDirectory())
       throw new Error('Expected a runtime directory or regular file');
   }
-  const { resolved, path } = await resolveHarnessResources(name, config, base);
+  const { resolved, path, fromList } = await resolveHarnessResources(
+    name,
+    config,
+    base,
+  );
   const benchmark =
     typeof template.benchmark === 'string'
       ? ({ name: template.benchmark } as JsonObject)
@@ -202,6 +207,7 @@ export async function readHarnessTemplate(
     runtimeFile,
     project,
     explicitResources,
+    fromList,
     path,
     resolved,
     role,
@@ -276,5 +282,5 @@ export async function resolveHarnessResources(
   if (resolved?.servers) retained.mcpServers = resolved.servers;
   if (Object.keys(retained).length) config.resources = retained;
   else delete config.resources;
-  return { resolved, path };
+  return { resolved, path, fromList: files.path === undefined };
 }

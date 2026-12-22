@@ -1,3 +1,4 @@
+import { bundles } from './plugins.js';
 import { dshFields, dshSnapshot, dshUpdate } from './config.js';
 
 import { join } from 'node:path';
@@ -14,6 +15,14 @@ export const profile: Installation = {
     snapshot: dshSnapshot,
     update: dshUpdate,
   },
+  manifest: {
+    group: 'plugins',
+    file: 'package.json',
+    compatible: (a, b) =>
+      a.name === b.name &&
+      !!(b.dsh as { bundle?: { patch?: unknown } })?.bundle?.patch,
+  },
+  registeredOnly: ['plugins'],
   home: '.dsh',
   env: 'DSH_HOME',
   cli: 'dsh',
@@ -22,6 +31,7 @@ export const profile: Installation = {
     if (!(await maybeStat(profiles))) return home;
     return join(profiles, 'headless');
   },
+  registries: { 'package.json': bundles },
   directories: { skills: 'skills', plugins: 'plugins' },
   files: {},
 };

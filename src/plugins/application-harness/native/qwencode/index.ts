@@ -1,5 +1,19 @@
+import { parseListing } from './plugins.js';
+
 import type { Installation } from '../adapter.js';
 export const profile: Installation = {
+  commands: {
+    parse: parseListing,
+    home: '.qwen',
+    command: 'extensions',
+    list: ['list'],
+    toggle: (action, name) => [action, name, '--scope', 'user'],
+    environment: (home) => ({
+      QWEN_HOME: home,
+      QWEN_CODE_MODELS_DEV_REFRESH: 'off',
+    }),
+  },
+  registeredOnly: ['plugins'],
   home: '.qwen',
   env: 'QWEN_HOME',
   cli: 'qwen',

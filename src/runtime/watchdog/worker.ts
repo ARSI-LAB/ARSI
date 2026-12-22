@@ -202,6 +202,7 @@ process.once('message', async (request: WorkerRequest) => {
     try {
       await registerWorkerWatchdog(runtime.registry);
       result = await runtime.manager.run(request.recipePath, {
+        ...(request.native ? { native: request.native } : {}),
         allowNativeAuthInDocker: request.allowNativeAuthInDocker === true,
         id: request.id,
         resume: request.resume,

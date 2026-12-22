@@ -103,6 +103,7 @@ export async function lockDefinition(
     previous,
     signal,
     dirname(recipe.sourcePath),
+    recipe.programSelector,
   );
   const capture = async (
     id: string,
@@ -269,7 +270,7 @@ export async function restoreInstallation(
   artifacts: ArtifactStore,
   directory: string,
 ) {
-  if (!locked.installation) return;
+  if (!locked.installation || !object(locked.installation).resources) return;
   const app = object(object(object(locked.recipe).application).config);
   const path = object(app.baseline ?? {}).directory;
   if (!path) return;

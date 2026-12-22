@@ -1,8 +1,10 @@
+import { dirname } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
 import { object, string } from '../../shared/json.js';
 import { harnessBinding } from '../../plugins/shared/evaluator-adapter/harness-runtime.js';
 import {
   readHarnessTemplate,
+  resolveHarnessResources,
   type ProgramSelection,
 } from '../../plugins/shared/evaluator-adapter/harness-template.js';
 import {
@@ -10,6 +12,7 @@ import {
   greedyDeclaration,
   shorthandIdentity,
 } from './greedy-recipe.js';
+import type { NativeInputs } from './native-inputs.js';
 
 export type ResolvedHarness = Awaited<ReturnType<typeof readHarnessTemplate>>;
 
@@ -18,6 +21,7 @@ export async function prepareHarnessRecipe(
   raw: JsonObject,
   sourcePath: string,
   selection?: ProgramSelection,
+  inputs?: NativeInputs,
 ): Promise<JsonObject> {
   const short = shorthandIdentity(raw);
   const binding = short ? undefined : harnessBinding(raw);
@@ -27,19 +31,44 @@ export async function prepareHarnessRecipe(
   if (binding && app) {
     app.harness ??= binding.name;
     if (app.resources !== undefined) app.root ??= 'project';
-    // A full Recipe can already own a directory or artifact. Preserve its
-    // projection and fixed Solver settings for the binding at lock time.
-    if (app.baseline !== undefined || app.resources !== undefined) return raw;
+    if (app.baseline !== undefined) {
+      inputs?.rememberTarget(binding.name);
+      if (
+        inputs &&
+        Object.keys(object(binding.options.resources ?? {})).length
+      ) {
+        const base = dirname(sourcePath);
+        const resources = await resolveHarnessResources(
+          binding.name,
+          binding.options,
+          base,
+        );
+        await assembleDeclaredResources(binding, base, inputs, resources);
+      }
+      return raw;
+    }
   }
   const resolved = await readHarnessTemplate(
     binding?.config ?? raw.evaluation,
     sourcePath,
     selection,
   );
-  const { name, project, runtime, config, role } = resolved;
+  const { name, project, explicitResources, runtime, config, role } = resolved;
+  const discover =
+    !project &&
+    !explicitResources &&
+    optimization?.discovery !== false &&
+    (app?.root ?? 'resources') === 'resources';
+  if (!discover) inputs?.rememberTarget(name);
+  const separate = app?.root === 'source' || app?.resources !== undefined;
+  if (separate && !project)
+    throw new Error('Provide a source baseline or a runtime project directory');
   const target = {
     name,
-    path: resolved.path,
+    path: separate
+      ? undefined
+      : (resolved.path ??
+        (discover ? await inputs?.baseline(name, runtime.version) : undefined)),
     program: resolved.runtimeFile,
     sourceDirectory: project ? string(runtime.path) : undefined,
     sourceCommit: resolved.repositoryCommit,
@@ -56,6 +85,53 @@ export async function prepareHarnessRecipe(
       resolved,
       await planHarnessTarget(optimization, target),
     );
-  await bindHarnessInputs(object(app), target);
+  await bindHarnessInputs(object(app), target, separate ? false : undefined);
+  if (separate && binding)
+    await assembleDeclaredResources(
+      binding,
+      dirname(sourcePath),
+      inputs,
+      resolved,
+    );
   return raw;
+}
+
+// A dry declaration has no workspace. Only a Doctor probe or a run owns staging.
+async function assembleDeclaredResources(
+  binding: NonNullable<ReturnType<typeof harnessBinding>>,
+  base: string,
+  inputs: NativeInputs | undefined,
+  {
+    resolved,
+    path,
+    fromList,
+  }: Awaited<ReturnType<typeof resolveHarnessResources>>,
+) {
+  const { app, name, options } = binding;
+  if (resolved?.commits && Object.keys(resolved.commits).length)
+    app.resourceCommits = {
+      ...object(app.resourceCommits ?? {}),
+      ...resolved.commits,
+    };
+  if (!path) return;
+  if (app.root === 'source') {
+    if (resolved?.path)
+      options.resources = {
+        ...object(options.resources ?? {}),
+        path: resolved.path,
+      };
+    return;
+  }
+  if (!inputs) return;
+  const { mergeBaseline } = await import('../builtins.js');
+  await mergeBaseline({
+    app,
+    name,
+    options,
+    base,
+    extra: path,
+    work: await inputs.workspace(),
+    fromList,
+    artifacts: inputs.artifacts,
+  });
 }

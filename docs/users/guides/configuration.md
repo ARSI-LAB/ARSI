@@ -4,9 +4,13 @@ English | [简体中文](configuration_zh.md) · [Getting started](../getting-st
 
 ## Optimize a release or a source checkout
 
-Use [Codex with a Skill](../../../examples/harness/codex-greedy/runtime/recipe.yaml) to start. Set the task, model, Solver, `runtime`, `capabilities` and `resources` in `evaluator.yaml`. Reference it from `recipe.yaml` and choose the algorithm, worker, iterations and edit permissions. Check the Solver matrix before choosing a resource format.
+Use [Codex with a Skill](../../../examples/harness/codex-greedy/runtime/recipe.yaml) to start. Set the task, model, Solver, `runtime`, `capabilities` and `resources` in `evaluator.yaml`. Reference it from `recipe.yaml` and choose the algorithm, worker, iterations and edit permissions. Check the [Solver matrix](solver-matrix.md) before choosing a resource format.
 
 For a managed release, omit `evaluation.solver.config.runtime` or use `version: latest`. ARSI resolves the version once per experiment. Set `runtime.version` to pin it. For a single executable, set `runtime.path`. Resume reuses the locked copy. Supply the entire project if the program needs companion files. Use the same experiment ID and `--resume` after a failed release lookup.
+
+- Choose `runtime: { source: local }` for an installed program or select a release by version or the latest default. ARSI snapshots supported user resources, including read-only evaluation inputs. Use trusted installations because plugins can execute code. A pinned release skips a known mismatched local installation. With no resources the run starts from an empty tree or packaged defaults.
+- Set `optimization.discovery: false` in a short Recipe for a clean start. Explicit baselines, artifacts and Evaluator `resources` take precedence. Source projects use only supplied paths. Editing code also requires a source grant and `source.include`. Resume reuses the locked automatic snapshot.
+- Override an installation with the same `--home`, `--scope` and `--executable` on Doctor and Run. DSH uses the headless profile by default. Pass another profile directory directly. Custom has no conventional home. Supply resource paths or select its installation explicitly.
 
 Keep official installations on their release path, with no automatic source checkout. Use `runtime.path` for a supplied tree and keep the native Solver when its protocol still matches. Evaluator detects supported standard workspaces. A supplied `runtime.build` takes precedence. CLI adapters can use `runtime.entry` for a changed layout. Python and SDK adapters retain their native layout. Use `custom` for a new Agent protocol.
 
@@ -39,6 +43,8 @@ When source edits are allowed, the Portable artifact digest can vary by candidat
 The [calculator](../../../examples/harness/custom-greedy/joint/recipe.yaml) edits a module in `project/` and a Skill in `resources/` together. Limit edits to the intended modules. Protect tests, dependency locks and access controls. Remove credentials and private files before capture.
 
 A full Recipe also supports an existing Policy such as [WikiSkill](../../../examples/harness/dsh-wikiskill/recipe.yaml). With a standard Evaluator binding, omit `application.config.harness` and the default `root: resources`. Gym still needs a Harness name. Use `root: source` for a source-only tree or `root: project` for a source tree with separate resources. `plugins/` is a directory inside the native resources. Put edits under the Target and keep the plugin manifest protected unless you intend to change it.
+
+In a full Recipe, the Target determines whether a project can change source code. When the Evaluator supplies a source directory through `runtime.path`, omit `application.config.baseline`. With `root: project`, you can still supply `application.config.resources`. An empty resource directory contributes no files to a merge. With a resource or project baseline, ARSI combines its resources with files explicitly selected in the Evaluator binding before capturing the first candidate. Duplicate resource IDs stop the run, even if the files differ. Remove the duplicate from one input. Adding a resource does not extend the Target. For a source-only baseline, the binding's resources remain fixed. Greedy uses the same explicit `unitIds` for preflight and evaluation.
 
 [Gym](../../../examples/harness/dsh-gym-gaia/README.md) manages its runtime and accepts DSH plugins only. Its temporary transport manifest stays out of exports.
 

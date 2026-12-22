@@ -64,6 +64,12 @@ export function prepareEvaluationConfig(
   const retained = fixedResources(declared);
   if (declared.mcpServers !== undefined)
     retained.mcpServers = declared.mcpServers;
+  for (const key of Object.keys(declared))
+    if (!(key in retained) && key !== 'path')
+      throw new Error('Unresolved Harness resource selector: ' + key);
+  if (execution.root === 'source' && declared.path)
+    retained.path = declared.path;
+
   // Candidate resources are complete. Never overlay previously loaded files.
   delete options.resources;
   if (execution.root === 'source' || project) {
@@ -98,4 +104,17 @@ export function prepareEvaluationConfig(
     directory: join(directory, 'sdk'),
   };
   return parseEvaluatorConfig(prepared);
+}
+
+export function uninstalledControls(config: JsonObject) {
+  const controls = [
+    'tools',
+    'mcp',
+    'skills',
+    'subagent',
+    'shellTool',
+    'webSearch',
+    'webFetch',
+  ].filter((key) => config[key] !== undefined && config[key] !== 'default');
+  return controls;
 }

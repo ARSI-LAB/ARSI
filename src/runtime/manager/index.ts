@@ -1,3 +1,4 @@
+import { NativeInputs } from '../loaders/native-inputs.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { dockerAuthConsent } from '../../shared/docker-auth.js';
 import { ObservationQueries } from '../services/observation.js';
@@ -42,6 +43,7 @@ import { Recipe } from '../loaders/recipe.js';
 import { Policy } from '../policy/index.js';
 import {
   assertDefinitionLock,
+  restoreInstallation,
   definitionArchiveId,
   lockDefinition,
   readResourceOrigins,
@@ -101,6 +103,7 @@ export interface RunSession {
 }
 
 export interface RunOptions {
+  native?: import('../loaders/native-inputs.js').NativeOptions;
   allowNativeAuthInDocker?: boolean;
   [workerAttempt]?: WatchdogAttempt;
   id?: string;
@@ -202,9 +205,15 @@ export class Manager {
   run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
     const session: RunSession = { controller: new AbortController() };
     const execute = (attempt: AttemptOptions) =>
-      dockerAuthConsent.run(attempt.allowNativeAuthInDocker === true, () =>
-        this.execute(recipePath, attempt, session),
-      );
+      dockerAuthConsent.run(attempt.allowNativeAuthInDocker === true, () => {
+        const inputs = new NativeInputs(
+          attempt.native,
+          attempt.id ? this.artifactsFor(safeId(attempt.id)) : undefined,
+        );
+        return this.execute(recipePath, attempt, session, inputs).finally(() =>
+          inputs.dispose(),
+        );
+      });
     const job = options[workerAttempt]
       ? execute(options)
       : runWithWatchdog(this, recipePath, options, session, execute);
@@ -369,6 +378,7 @@ export class Manager {
     recipePath: string,
     options: AttemptOptions,
     session: RunSession,
+    nativeInputs: NativeInputs,
   ): Promise<JsonObject> {
     const continuing = options.resume === true;
     const attempt = options[workerAttempt];
@@ -382,6 +392,7 @@ export class Manager {
         sourcePath: recipePath,
         rootDirectory: this.rootDirectory,
         runtimeDirectory: this.directory,
+        nativeInputs,
       });
     try {
       if (continuing || attempt) {
@@ -429,6 +440,7 @@ export class Manager {
         recipePath,
         options,
         { id, continuing, recipe },
+        nativeInputs,
         controller,
         releaseLock,
       );
@@ -441,6 +453,7 @@ export class Manager {
     recipePath: string,
     options: AttemptOptions,
     identity: { id: string; continuing: boolean; recipe: Recipe },
+    nativeInputs: NativeInputs,
     controller: AbortController,
     releaseLock: () => Promise<void>,
   ): Promise<JsonObject> {
@@ -504,6 +517,7 @@ export class Manager {
               sourcePath: recipePath,
               rootDirectory: this.rootDirectory,
               runtimeDirectory: this.directory,
+              nativeInputs,
             },
           );
           publishLogRedactor(options, recipe);
@@ -534,6 +548,8 @@ export class Manager {
             sourcePath: string(source.policySourcePath),
             contracts: this.options.registry,
           });
+        await restoreInstallation(locked, execution.artifacts, resources);
+        nativeInputs.previous = locked;
         const priorRetry = object(locked.retry ?? {});
         const oldPolicyInputs = (source: JsonObject) => {
           const policy = object(object(source.recipe).policy);
@@ -560,6 +576,7 @@ export class Manager {
             sourcePath: recipePath,
             rootDirectory: this.rootDirectory,
             runtimeDirectory: this.directory,
+            nativeInputs,
             ...(locked.program
               ? { lockedProgram: object(locked.program) }
               : {}),
@@ -593,6 +610,7 @@ export class Manager {
           },
           locked,
           retrySignal,
+          nativeInputs.metadata,
         );
         retrySignal.throwIfAborted();
         if (restore && locked.policyApplicationConfig === true)
@@ -832,6 +850,7 @@ export class Manager {
           undefined,
           undefined,
           signal,
+          nativeInputs.metadata,
         );
         definition = locked;
         await records.lockDefinition(locked);

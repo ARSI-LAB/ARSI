@@ -4,9 +4,13 @@
 
 ## 官方发布版和源码优化
 
-可以从 [Codex Skill 示例](../../../examples/harness/codex-greedy/runtime/recipe.yaml) 开始。在 `evaluator.yaml` 中指定任务、模型、Solver、`runtime`、`capabilities` 和 `resources`。在 `recipe.yaml` 中引用它，选择算法、优化用的 Agent、迭代次数和编辑权限。选择资源格式前，先查阅 Solver 能力表。
+可以从 [Codex Skill 示例](../../../examples/harness/codex-greedy/runtime/recipe.yaml) 开始。在 `evaluator.yaml` 中指定任务、模型、Solver、`runtime`、`capabilities` 和 `resources`。在 `recipe.yaml` 中引用它，选择算法、优化用的 Agent、迭代次数和编辑权限。选择资源格式前，先查阅 [Solver 能力表](solver-matrix_zh.md)。
 
 使用托管发行版时，省略 `evaluation.solver.config.runtime` 或填写 `version: latest`，每个实验只解析一次版本。用 `runtime.version` 固定版本。单文件程序填写 `runtime.path`，恢复实验时沿用锁定的副本。程序依赖配套文件时请提供完整工程。若版本查询失败，恢复网络后可用原实验 ID 加 `--resume` 重试。
+
+- 已安装的程序使用 `runtime: { source: local }`。发行版可默认使用最新版或指定版本。普通运行自动从当前用户的原生目录捕获可支持的资源，包括未授权修改的评测输入。只在可信环境运行，插件可能执行代码。指定版本与已识别的本地版本不一致时跳过发现。没有安装资源时从空基线或内置资源开始。
+- 用 `optimization.discovery: false` 关闭简写 Recipe 的本机发现。显式基线、Artifact 或 Evaluator 的 `resources` 优先。指定源码工程时，只使用指定的工程和资源，源码编辑还要求授权并指定 `source.include`。恢复实验沿用锁定的自动捕获快照。
+- 需要指定其他安装时，为 Doctor 和 Run 传相同的 `--home`、`--scope` 和 `--executable`。DSH 默认选择 headless 配置，其他配置可直接指定其目录。Custom 没有约定目录，可指定资源路径或显式提供安装目录。
 
 官方发行版沿用原有运行方式，不主动拉取源码。用户提供工程时指定 `runtime.path`，保留对应原生协议就继续使用原生 Solver。Evaluator 识别已支持的标准工程。显式指定的 `runtime.build` 优先。CLI 适配器支持用 `runtime.entry` 指定不同的入口，Python 和 SDK 适配器要求保留原生工程结构。全新 Agent 协议使用 `custom`。
 
@@ -39,6 +43,8 @@ optimization:
 [计算器示例](../../../examples/harness/custom-greedy/joint/recipe.yaml)同时修改 `project/` 下的源码模块和 `resources/` 下的 Skill。只授权目标模块，保护测试、依赖锁和访问控制。捕获前移除凭证和私有文件。
 
 完整 Recipe 也能用 [WikiSkill](../../../examples/harness/dsh-wikiskill/recipe.yaml) 等现有策略。使用标准 Evaluator 时可省略 `application.config.harness` 和默认的 `root: resources`。Gym 仍需指定 Harness 名称。纯源码目录使用 `root: source`，同时提供源码和独立资源目录时使用 `root: project`。`plugins/` 是原生资源目录下的子目录。通过 Target 限定可编辑路径，除非需要修改插件清单，否则应保护该文件。
+
+使用完整 Recipe 时，Target 决定项目是否允许修改源码。如果 Evaluator 已通过 `runtime.path` 指定源码目录，可以省略 `application.config.baseline`。使用 `root: project` 时，仍可通过 `application.config.resources` 单独指定资源目录。合并时，空目录不提供额外文件。对于资源或项目基线，ARSI 在捕获初始候选前合并基线资源和 Evaluator Binding 明确指定的资源。两个来源出现相同的资源 ID 时，即使文件内容不同，也会报错，请只在一处声明。加载额外资源不会扩大 Target 的编辑权限。纯源码基线中，Binding 提供的资源保持固定。Greedy 的预检和实际评测使用相同的显式 `unitIds`。
 
 [Gym](../../../examples/harness/dsh-gym-gaia/README.md) 自行管理运行时，仅接受 DSH 插件。临时传输清单不进入导出结果。
 

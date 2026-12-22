@@ -12,6 +12,7 @@ type WorkerRuntimeOptions = Pick<
 >;
 
 export interface WorkerRequest {
+  native?: RunOptions['native'];
   allowNativeAuthInDocker?: boolean;
   attemptId: string;
   runtime: WorkerRuntimeOptions;

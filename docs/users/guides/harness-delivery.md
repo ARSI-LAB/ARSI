@@ -1,6 +1,6 @@
 # Use a Harness outside ARSI
 
-English | [简体中文](harness-delivery_zh.md) · [Configuration](configuration.md)
+English | [简体中文](harness-delivery_zh.md) · [Configuration](configuration.md) · [Solver matrix](solver-matrix.md)
 
 After [running an experiment](running-experiments.md#replay-a-harness-evaluation), open `.rsi/experiments/review/result/` or run `arsi export-harness review selected` in the experiment workspace. The commands below use `review` as the experiment ID and `selected` as a new directory. Editing the exported copy leaves the saved candidate intact.
 

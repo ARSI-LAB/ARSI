@@ -372,8 +372,19 @@ test('a pre-lock failure can initialize again, then retries depend only on the l
   await writeFile(path, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const recipe = join(root, 'rsi.yaml');
   const dataset = join(root, 'questions.csv');
+  const home = join(root, 'native');
+  await mkdir(join(home, 'skills/verify'), { recursive: true });
+  const file = join(home, 'skills/verify/SKILL.md');
+  const content =
+    '---\nname: verify\ndescription: Check the output\n---\nInitial';
+  await writeFile(file, content);
   const evaluate = async (resume: boolean, signal?: AbortSignal) =>
-    rt.manager.run(recipe, { id, resume, ...(signal ? { signal } : {}) });
+    rt.manager.run(recipe, {
+      id,
+      resume,
+      native: { home },
+      ...(signal ? { signal } : {}),
+    });
   await writeFile(
     recipe,
     JSON.stringify({
@@ -411,6 +422,17 @@ test('a pre-lock failure can initialize again, then retries depend only on the l
   assert.notEqual(saved, path);
   assert.equal(await readFile(saved, 'utf8'), '#!/bin/sh\nexit 1\n');
   await rm(path);
+  await rm(home, { recursive: true });
+  const baseline = (lock: JsonObject) =>
+    string(
+      object(object(object(object(lock.recipe).application).config).baseline)
+        .directory,
+    );
+  assert.equal(
+    await readFile(join(baseline(first), 'skills/verify/SKILL.md'), 'utf8'),
+    content,
+  );
+  await rm(baseline(first), { recursive: true });
   const entries = await readdir(resources);
   await assert.rejects(
     evaluate(true, AbortSignal.abort(new Error('stop retry'))),
@@ -420,6 +442,7 @@ test('a pre-lock failure can initialize again, then retries depend only on the l
   assert.deepEqual(await readDefinition(), first);
   await assert.rejects(evaluate(true), /RSI_MISSING_RECOVERY_TEST_VALUE/);
   assert.deepEqual((await readDefinition()).program, first.program);
+  assert.equal(baseline(await readDefinition()), baseline(first));
   await writeFile(saved, 'changed');
   await assert.rejects(evaluate(true), /digest mismatch/);
 });

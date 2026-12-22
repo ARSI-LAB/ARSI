@@ -248,7 +248,22 @@ test('fixed programs replay without adjacent files or stale resources and keep c
     execution: { directory: root, resourceDigest: null },
     taskIds: [],
   };
-  const prepared = prepareEvaluationConfig(template, options);
+  assert.throws(
+    () => prepareEvaluationConfig(template, options),
+    /Unresolved Harness resource selector: skills/,
+  );
+  const prepared = prepareEvaluationConfig(
+    {
+      ...template,
+      evaluation: {
+        solver: {
+          name: 'custom',
+          config: { runtime: { path }, resources: { path: './stale' } },
+        },
+      },
+    },
+    options,
+  );
   const sha256 = await writeReplay(prepared, directory, { source: false });
   const bytes = await readFile(join(directory, 'evaluator.yaml'));
   assert.equal(sha256, createHash('sha256').update(bytes).digest('hex'));

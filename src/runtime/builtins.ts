@@ -94,9 +94,11 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
 }
 
 // Offline application operations do not require an experiment or a running evaluator.
+export * as nativeDelivery from '../plugins/application-harness/native/index.js';
 export {
   bindHarnessInputs,
   planHarnessTarget,
 } from '../plugins/application-harness/target.js';
 export { validateHarnessInputs } from '../plugins/application-harness/project.js';
 export { exportCandidate } from '../plugins/application-harness/export.js';
+export { mergeBaseline } from '../plugins/application-harness/merge.js';

@@ -230,6 +230,7 @@ export async function runWithWatchdog(
     const save = (item: JsonObject) => saveIncident(manager.facts, id, item);
     const sourceDigest = digest({ recipePath, recipe: raw });
     const request: Omit<WorkerRequest, 'attemptId'> = {
+      ...(run.native ? { native: run.native } : {}),
       allowNativeAuthInDocker: run.allowNativeAuthInDocker === true,
       id,
       recipePath,

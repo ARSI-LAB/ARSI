@@ -1,6 +1,6 @@
 # 独立使用 Harness 优化成果
 
-[English](harness-delivery.md) | 简体中文 · [配置实验](configuration_zh.md)
+[English](harness-delivery.md) | 简体中文 · [配置实验](configuration_zh.md) · [Solver 能力表](solver-matrix_zh.md)
 
 按[运行与复测指南](running-experiments_zh.md#独立复测-harness-候选)完成实验后，打开 `.rsi/experiments/review/result/`，或在实验工作区运行 `arsi export-harness review selected`。下文用 `review` 表示实验 ID，`selected` 表示新目录。修改交付副本不会改变已保存的候选。
 

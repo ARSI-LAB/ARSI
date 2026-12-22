@@ -118,6 +118,7 @@ try {
     ['run', '--help'],
     ['run', '-h'],
     ['reflection', '-h'],
+    ['reflection', 'export', '-h'],
     ['reflection', 'apply', '-h'],
     ['reflection', 'apply', '--help'],
     ['memory', '-h'],
@@ -779,7 +780,7 @@ try {
   const recipePath=resolve(${JSON.stringify(outside)},'dsh-harness2','recipe.yaml');
   const recipe=(await Recipe.load(recipePath,runtime.registry)).toJSON();
   const configFile=resolve(${JSON.stringify(outside)},'reflection-config-'+goal+'.json');
-  await writeFile(configFile,JSON.stringify({trigger:{on:'experiment-end'},evidence:{includeBindings:['selector']},goal:goalFile,targets:{include:{domainProposer:['prompt']}},implementation:{config:{agentRef:'agent'}}}));
+  await writeFile(configFile,JSON.stringify({trigger:{on:'loop'},evidence:{includeBindings:['selector']},goal:goalFile,targets:{include:{domainProposer:['prompt']}},implementation:{config:{agentRef:'agent'}}}));
   recipe.reflection={configFile};
   const path=resolve(${JSON.stringify(outside)},'reflection-'+goal+'.json');
   await writeFile(path,JSON.stringify(recipe));
@@ -975,12 +976,13 @@ import { runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolut
 export const evolutionSchemas = [runtimeEvolutionFileSchema('reflection'), runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema];
 import type { RecipeDeclaration, ReflectionConfiguration, RuntimeEvolutionEvidenceView, MemoryActivatedEvent, MemoryOutput } from 'arsi/contracts';
 export const reflectionFile:ReflectionConfiguration={targets:{include:{proposer:['prompt']}}};
+export const strategyFile:ReflectionConfiguration={trigger:{on:'before-step',step:'propose'},targets:{policy:true,state:true,triggers:['reflection'],config:'*'}};
 export const parameterFile:ReflectionConfiguration={targets:{parameters:{sampler:{'/enabled':{},'/mode':{enum:['fast','precise']}}}}};
 export function readTrainingFiles(context:RuntimeContext,refs:string[]) {
  const view:RuntimeEvolutionEvidenceView='training';
  return context.readEvidence(refs,{view,format:'files'});
 }
-export const trigger: RuntimeEvolutionTrigger = { on:'loop-iteration',every:1 };
+export const trigger: RuntimeEvolutionTrigger = { on:'loop',every:1 };
 export const memory:RuntimeEvolutionDeclaration = { configFile:'./memory.yaml' };
 export const reflection:RuntimeEvolutionDeclaration = true;
 export const modules:Pick<RecipeDeclaration,'memory'|'reflection'>={memory,reflection};

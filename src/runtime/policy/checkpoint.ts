@@ -3,7 +3,7 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
-import { object, string, unknownKeys } from '../../shared/json.js';
+import { object, string, strings, unknownKeys } from '../../shared/json.js';
 import type { ItemResult, StepResult } from './steps.js';
 
 export interface PolicyCheckpointChange {
@@ -46,7 +46,15 @@ export function validateCheckpointStep(path: string, raw: JsonValue): void {
   if (!path.startsWith('steps/'))
     throw new Error(`checkpoint.journal: invalid step path ${path}`);
   const record = object(raw, `checkpoint.journal.${path}`);
-  unknownKeys(record, ['result', 'patch'], `checkpoint.journal.${path}`);
+  unknownKeys(
+    record,
+    ['result', 'patch', 'sources', 'fieldSources'],
+    `checkpoint.journal.${path}`,
+  );
+  if (record.sources !== undefined) strings(record.sources);
+  if (record.fieldSources !== undefined)
+    for (const entry of Object.values(object(record.fieldSources)))
+      strings(entry);
   object(record.patch, 'checkpoint.patch');
   readStepResult(record.result);
 }

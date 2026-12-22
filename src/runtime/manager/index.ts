@@ -905,7 +905,10 @@ export class Manager {
         this.options.registry,
         (bindingId) => activation.bindings[bindingId]?.plugin,
       );
+      const sources =
+        memory || reflection ? new Map<string, string[]>() : undefined;
       const calls = createCallExecutor({
+        sources,
         records,
         registry: this.options.registry,
         revisionRefs: activation.revisionRefs,
@@ -1128,6 +1131,7 @@ export class Manager {
       }
       const root = context('_root', 'root');
       const evolution = new RuntimeEvolutionCoordinator({
+        dataset: recipe.policyConfig.dataset,
         policy,
         context: root,
         summaryEvidence:
@@ -1216,6 +1220,11 @@ export class Manager {
       const result = await businessWait(
         executeControlledPolicy(policy, {
           continuation: evolution.strategy?.progress,
+          traceSources: sources
+            ? (path, paths) => {
+                sources.set(path, paths);
+              }
+            : undefined,
           dispatch,
           input: recipe.policyInput,
           config: recipe.policyConfig,

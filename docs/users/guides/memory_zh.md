@@ -67,6 +67,8 @@ Memory 和 Reflection 分别维护独立的证据窗口和命中计数；在同�
 
 ### `evidence` 字段
 
+Runtime 会按 Policy 配置中 `dataset` 的任务划分核对实际 `taskId` 和 `taskIds`，并追踪调用、控制分支、State 字段和测量引用的来源。读取整个 State 时合并所有可见字段的来源。改名步骤不会改变数据权限。独立的训练集评测可以交付，选择依据仍受过滤。
+
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
 | `evidence.view` | 否 | `'training'` \| `'execution'` \| `'training-summary'` | `'training'` | `training`：在 `context/evolution/training-summary.json` 中提供已授权的指标及判题反馈，并通过 `context/evolution/packets/index.json` 和 `context/evolution/evaluation-index.json` 提供证据预算内的完整脱敏执行记录与文件。<br>`execution`：仅提供完整脱敏执行记录与文件，屏蔽评分及判题反馈，适合对评判结果盲测。<br>`training-summary`：提供精简调用摘要、有界执行预览以及已授权的评分反馈。<br>详见 [Evidence](../concepts/architecture_zh.md#evidence)。 |

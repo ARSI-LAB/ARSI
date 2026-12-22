@@ -67,6 +67,8 @@ Memory and Reflection track independent windows and match counts. When both matc
 
 ### `evidence` fields
 
+Runtime checks actual `taskId` and `taskIds` against the task splits in the Policy configuration’s `dataset`. It tracks dependencies through calls, control flow, State fields and measurement references. Reading all of State combines the sources of every visible field. Renaming a step preserves these restrictions. An independent training evaluation can be shared while its selection rationale stays withheld.
+
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
 | `evidence.view` | No | `'training'` \| `'execution'` \| `'training-summary'` | `'training'` | `training`: authorized metrics and verifier feedback in `context/evolution/training-summary.json`, plus full redacted execution packets (`context/evolution/packets/index.json`) and files (`context/evolution/evaluation-index.json`), bounded by `budget.evidenceBytes`.<br>`execution`: full redacted execution packets and files without scoring or grading feedback. Use for verifier-blind Memory.<br>`training-summary`: compact call summaries and bounded execution previews with authorized scoring feedback.<br>See [Evidence](../concepts/architecture.md#evidence). |

@@ -151,7 +151,9 @@ Memory runs before Reflection when both match the same boundary.
 | `evidence.includeSteps` | No | Unique `string[]` of Policy step IDs | All Policy steps | Restrict observed Policy calls to the listed steps (does not filter Memory update receipts). |
 | `evidence.excludeSteps` | No | Unique `string[]` of Policy step IDs | None | Exclude Policy calls from the listed steps (for example, validation or test splits). |
 
-**Memory snapshot isolation.** Both `training` and `execution` views expose the updated Memory snapshot when `memory` is observed. Because Memory may retain observations from its own evidence window, align Memory's filters with Reflection's held-out split or set `excludeBindings: [memory]`. Empty evidence windows skip the generator.
+Runtime checks actual `taskId` and `taskIds` against the task splits in the Policy configuration’s `dataset`. It tracks dependencies through calls, control flow, State fields and measurement references. Reading all of State combines the sources of every visible field. Renaming a step preserves these restrictions. An independent training evaluation can be shared while its selection rationale stays withheld.
+
+Reflection also checks the evidence windows and ancestors of observed Memory versions against its own permissions. Unknown sources, excluded results or broader views than an authorized `execution` view withhold the derived content. Use `excludeBindings: [memory]` to exclude Memory. Empty evidence windows skip the generator.
 
 For operator search, training views include a round summary file when its summarizer, proposal, repairs, measurements and decision are in the authorized scope. Follow `summaryPath` in the call index. Completed profile feedback carries an `OPERATOR_PROFILE` diagnostic with measured kernel observations.
 

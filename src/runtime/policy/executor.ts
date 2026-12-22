@@ -13,10 +13,12 @@ import {
   digest,
   object,
   string,
+  strings,
   freezeSnapshot,
 } from '../../shared/json.js';
 import { SchemaValidationError, validate } from '../../shared/schema.js';
 import { AgentDeliveryIncompleteError } from '../../contracts/runtime/errors.js';
+import { PolicySources } from './sources.js';
 import { evaluateTemplate } from './expression.js';
 import {
   type ItemResult,
@@ -52,6 +54,7 @@ export interface PolicyOptions {
   restore?: JsonObject;
   recovery?: PolicyRecovery;
   continuation?: PolicyContinuation;
+  traceSources?(path: string, sources: string[]): void;
   dispatch?: BusinessDispatch;
   routing?: {
     committedOutput?(path: string, binding: string): JsonValue | undefined;
@@ -75,6 +78,8 @@ export type PolicyExecutionOptions =
 interface Environment {
   frames: readonly ExecutionFrame[];
   locals: JsonObject;
+  control?: string[];
+  returned?: Set<string>;
 }
 
 function changedFields(
@@ -303,6 +308,7 @@ export async function runPolicy(
       ? { journal: {}, boundaries: {} }
       : readPolicyCheckpoint(options.restore, identity);
   const continuation = options.continuation;
+  const origins = options.traceSources ? new PolicySources() : undefined;
   continuation?.checkRestored(boundaries);
   let queue = Promise.resolve();
   if (!options.checkpoint && !options.incrementalCheckpoint)
@@ -419,9 +425,26 @@ export async function runPolicy(
     template: Template,
     scope: Environment,
     extra?: JsonObject,
+    sources?: Set<string>,
+    fields?: Map<string, Set<string>>,
   ): JsonValue {
     return structuredClone(
-      evaluateTemplate(template, environment(scope, extra)),
+      evaluateTemplate(
+        template,
+        environment(scope, extra),
+        origins && sources
+          ? (parts, key) => {
+              for (const path of origins.read(parts, scope.frames, state)) {
+                sources.add(path);
+                if (fields && key) {
+                  const refs = fields.get(key) ?? new Set<string>();
+                  refs.add(path);
+                  fields.set(key, refs);
+                }
+              }
+            }
+          : undefined,
+      ),
     );
   }
   async function executeStep(
@@ -438,10 +461,14 @@ export async function runPolicy(
     if (Object.hasOwn(journal, stepPath) && !replayContainer) {
       const record = object(journal[stepPath]);
       const patch = object(record.patch);
+      origins?.restore(stepPath, record);
       if (Object.keys(patch).length) updateState(patch, parallel);
       result = readStepResult(record.result);
     } else {
       const before = state;
+      const dependencies = new Set(scope.control ?? []);
+      const fields = new Map<string, Set<string>>();
+      const returned = new Set<string>();
       const context: StepContext = {
         input,
         config,
@@ -454,12 +481,20 @@ export async function runPolicy(
         parallel,
         currentStep: () => frame.active ?? step,
         evaluate(template, locals) {
-          return evaluate(template, scope, locals);
+          return evaluate(
+            template,
+            scope,
+            locals,
+            dependencies,
+            step.type === 'state' ? fields : undefined,
+          );
         },
         async decision(key, choose) {
           const path = `${stepPath}/@${key}`;
           const previous = journal[path];
           if (previous !== undefined) {
+            for (const source of strings(object(previous).sources ?? []))
+              dependencies.add(source);
             const saved = readStepResult(object(previous).result);
             if (saved.kind !== 'completed')
               throw new Error(`Invalid saved decision ${path}`);
@@ -470,6 +505,7 @@ export async function runPolicy(
           const record = {
             result: { kind: 'completed', output: value },
             patch: {},
+            ...(origins ? { sources: [...dependencies] } : {}),
           };
           journal[path] = record;
           await persist({ kind: 'step', path, value: record });
@@ -485,10 +521,12 @@ export async function runPolicy(
             binding,
           );
           if (committed !== undefined) return structuredClone(committed);
+          const request = structuredClone(payload());
+          options.traceSources?.(stepPath, [...dependencies]);
           const value = await invocation(
             contract,
             binding,
-            structuredClone(payload()),
+            request,
             stepPath,
             parallel,
           );
@@ -497,13 +535,16 @@ export async function runPolicy(
         },
         updateState(patch) {
           signal.throwIfAborted();
-          return updateState(patch, parallel);
+          const changes = updateState(patch, parallel);
+          origins?.write(changes, fields, scope.control ?? []);
+          return changes;
         },
         runSteps(children, settings) {
           return runSteps(
             children,
             {
               frames: scope.frames,
+              ...(origins ? { control: [...dependencies], returned } : {}),
               locals: { ...scope.locals, ...settings.locals },
             },
             `${stepPath}/${settings.scope}`,
@@ -548,7 +589,13 @@ export async function runPolicy(
           );
         return result;
       }
+      for (const path of returned) dependencies.add(path);
       journal[stepPath] = {
+        ...origins?.commit(
+          stepPath,
+          step.type === 'invoke' ? [stepPath] : dependencies,
+          !parallel && step.type !== 'invoke' && step.type !== 'control',
+        ),
         result: structuredClone(result),
         patch: changedFields(before, state),
       };
@@ -644,7 +691,10 @@ export async function runPolicy(
         boundary: 'policy-completed',
       });
     try {
-      return { kind: 'completed', output: evaluate(frame.block.output, scope) };
+      return {
+        kind: 'completed',
+        output: evaluate(frame.block.output, scope, undefined, scope.returned),
+      };
     } catch (error) {
       if (!(error instanceof PolicyOutputUnavailableError)) throw error;
       return { kind: 'unavailable', reason: error.message };

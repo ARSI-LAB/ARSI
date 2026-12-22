@@ -38,6 +38,7 @@ export interface CycleOptions {
   context: RuntimeContext;
   directory: string;
   summaryEvidence?: SummaryEvidence;
+  dataset?: JsonValue;
   revisionRefs: Readonly<JsonObject>;
   bindings: Readonly<Record<string, Binding>>;
   getDefinition(id: string): OperationDefinition;
@@ -221,6 +222,7 @@ export async function runEvolutionCycle(
         directory: options.directory,
         currentRevisionRefs: options.revisionRefs,
         summaryEvidence: options.summaryEvidence,
+        dataset: options.dataset,
         view: config.evidenceView,
         window: 'evidenceWindow' in config ? config.evidenceWindow : undefined,
         isAgentBinding: (name) => {

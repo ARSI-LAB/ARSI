@@ -3,7 +3,7 @@ import {
   runtimeEvolutionEvidenceViews,
   type RuntimeEvolutionEvidenceView,
 } from '../../../contracts/runtime-evolution.js';
-import { canonical, object } from '../../../shared/json.js';
+import { canonical, digest, object } from '../../../shared/json.js';
 import { prepareDocumentPreviews } from './document-previews.js';
 import { agentInputPath, type ReadOnlyEditContext } from './index.js';
 
@@ -49,6 +49,10 @@ export async function evolutionContext(
       (v) => v === snapshot.evidenceView,
     );
     if (
+      (/^evidence-[a-f0-9]{64}$/.test(ref) &&
+        (ref !== 'evidence-' + digest(snapshot) ||
+          (context.scope !== undefined &&
+            snapshot.boundaryId !== context.scope.id))) ||
       snapshot.experimentId !== context.experimentId ||
       snapshot.view !== 'evolution-observations/v1' ||
       snapshot.moduleKind !== kind ||

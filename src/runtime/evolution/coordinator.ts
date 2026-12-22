@@ -25,6 +25,7 @@ type CoordinatorOptions = Pick<
   | 'callId'
   | 'invoke'
   | 'summaryEvidence'
+  | 'dataset'
 > & {
   policy: Policy;
   memory?: MemoryConfig;
@@ -151,6 +152,7 @@ export class RuntimeEvolutionCoordinator {
       callId,
       getDefinition,
       summaryEvidence: this.options.summaryEvidence,
+      dataset: this.options.dataset,
       bindings: activation.bindings,
       revisionRefs: activation.revisionRefs,
     };

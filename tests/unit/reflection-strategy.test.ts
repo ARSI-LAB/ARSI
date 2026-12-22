@@ -615,3 +615,101 @@ test('resume uses a committed switch without repeating the proposal or initializ
   assert.equal(edits, 1);
   assert.equal((await f.manager.facts.list('evolution-runs')).length, 1);
 });
+
+test('renamed validation data, whole State and derived summaries stay out of Reflection while an independent field remains visible', async (t) => {
+  const worker: OperationDefinition = {
+    id: 'test.observe',
+    contract: defineContract({
+      id: 'contract.observe',
+      input_schema: {},
+      output_schema: {},
+    }),
+    configSchema: {},
+    create: async () => ({
+      async execute(input) {
+        const data = object(input);
+        return {
+          note: data.taskIds
+            ? 'withheld-feedback'
+            : (data.note ?? 'public-signal'),
+        };
+      },
+      async dispose() {},
+    }),
+  };
+  const f = await managerFixture(async () => ({}), {
+    plugins: [worker, reflectionDefinition, editor(async () => {})],
+    bindings: {
+      editor: { plugin: 'agent.strategy', config: {} },
+      observer: { plugin: worker.id, config: {} },
+    },
+    reflection: { configFile: './reflection.yaml' },
+    budget: { operations: 80 },
+    policy: {
+      config_schema: {
+        type: 'object',
+        properties: {
+          dataset: {
+            type: 'object',
+            default: {
+              trainTaskIds: ['train'],
+              validationTaskIds: ['private'],
+            },
+          },
+        },
+      },
+      state_schema: {
+        type: 'object',
+        properties: { public: { type: 'string' }, held: { type: 'string' } },
+      },
+      state: { public: '', held: '' },
+      steps: [
+        invoke('quick_validate', 'observer', { taskIds: ['private'] }),
+        invoke('allowed', 'observer'),
+        {
+          id: 'store',
+          type: 'state',
+          state: {
+            held: '${{ steps.quick_validate.output.note }}',
+            public: '${{ steps.allowed.output.note }}',
+          },
+        },
+        invoke('copy', 'observer', '${{ state }}'),
+        invoke('summary', 'observer', {
+          note: '${{ steps.copy.output.note }}',
+        }),
+        invoke('separate', 'observer', { note: '${{ state.public }}' }),
+        {
+          id: 'gate',
+          type: 'if',
+          if: '${{ state.held != null }}',
+          then: { steps: [invoke('derived', 'observer')] },
+        },
+      ],
+      output: {},
+    },
+  });
+  t.after(f.dispose);
+  await writeFile(
+    join(f.manager.rootDirectory, 'reflection.yaml'),
+    JSON.stringify({
+      implementation: { config: { agentRef: 'editor' } },
+      targets: { policy: true },
+    }),
+  );
+  await f.run();
+  const calls = await f.manager.facts.list('calls');
+  const snapshots = await f.manager.facts.list('evidence-views');
+  assert.equal(snapshots.length, 1);
+  const ids = snapshots[0]!.callIds;
+  assert.ok(Array.isArray(ids));
+  assert.deepEqual(
+    ids.map((id) => calls.find((c) => c.callId === id)?.path).sort(),
+    ['steps/allowed', 'steps/separate'],
+  );
+  assert.doesNotMatch(
+    JSON.stringify(snapshots),
+    /withheld-feedback|quick_validate/,
+  );
+  assert.match(JSON.stringify(snapshots), /public-signal/);
+});

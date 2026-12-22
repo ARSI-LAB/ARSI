@@ -54,6 +54,7 @@ interface CallExecutorOptions {
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
+  sources?: ReadonlyMap<string, string[]>;
   memoryForBinding?(bindingId: string): ActiveMemory | null;
   retryCalls?: ReadonlyMap<string, JsonObject>;
   retryRef?: string;
@@ -483,6 +484,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         }
         const receipt: JsonObject = {
           ...info,
+          ...(path && options.sources?.has(path)
+            ? { policySources: options.sources.get(path)! }
+            : {}),
           pluginId: binding.plugin,
           contractId: definition.contract.id,
           status: 'running',

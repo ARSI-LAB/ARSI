@@ -151,7 +151,9 @@ Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。
 | `evidence.includeSteps` | 否 | 无重复的 Policy 步骤 ID 数组 | 全部 Policy 步骤 | 仅观察指定步骤内的 Policy 调用（不作用于 Memory 更新回执）。 |
 | `evidence.excludeSteps` | 否 | 无重复的 Policy 步骤 ID 数组 | 无 | 排除指定步骤内的 Policy 调用（例如留出的验证集或测试集步骤）。 |
 
-**Memory 快照隔离。** 观察 `memory` 绑定时，`training` 和 `execution` 视图会提供本次更新产生的 Memory 快照（如有），其中可能保留 Memory 自身证据窗口中的观察结果。需要隔离留出集时，应让两者的过滤范围一致，或在 Reflection 中设置 `excludeBindings: [memory]`。证据窗口为空时跳过本次生成。
+Runtime 会按 Policy 配置中 `dataset` 的任务划分核对实际 `taskId` 和 `taskIds`，并追踪调用、控制分支、State 字段和测量引用的来源。读取整个 State 时合并所有可见字段的来源。改名步骤不会改变数据权限。独立的训练集评测可以交付，选择依据仍受过滤。
+
+Reflection 还会按自己的权限检查 Memory 使用的证据窗口和历史版本。若来源不明、包含被排除的结果或超出 `execution` 视图，相关内容不会交付。可用 `excludeBindings: [memory]` 排除 Memory。证据窗口为空时跳过本次生成。
 
 算子搜索的训练视图会提供获准访问的轮次摘要正文。摘要生成器、提案、修复、测量和决定都需在授权范围内。可通过调用索引中的 `summaryPath` 查阅。完成的性能采集通过 `OPERATOR_PROFILE` 诊断提供实测内核信息。
 

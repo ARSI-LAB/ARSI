@@ -40,6 +40,9 @@ export function policyInterface(policy: JsonObject): string {
 function portableText(text: string, secrets: string[]): void {
   if (
     secrets.some((s) => text.includes(s)) ||
+    /\b(?:api[-_]?key|access[-_]?token|password|client[-_]?secret|authorization)["']?\s*[:=]\s*["']?(?:bearer\s+)?[\w+./=-]{8,}/i.test(
+      text,
+    ) ||
     /\b(?:artifact:|(?:candidate|measurement|memory)-)[0-9a-f]{32,}\b/i.test(
       text,
     ) ||
@@ -94,7 +97,10 @@ export async function portableRevision(
   const files = parseFileTree(
     await artifactsFor(id).readJson(string(revision.resourceRef)),
   ).files;
-  const secrets = payloadSecrets(lock, secretValues());
+  const secrets = payloadSecrets(
+    strategy.body,
+    payloadSecrets(lock, secretValues()),
+  );
   portableValue(object(strategy.body), secrets);
   const resources = files.filter(
     (f) => f.path !== 'manifest.json' && !f.path.startsWith('parameters/'),

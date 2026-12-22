@@ -243,7 +243,10 @@ export class Binding {
     const config = resolvePaths(
       merged.value,
       definition.configSchema,
-      merged.directory,
+      (pointer) =>
+        options.strategy && Object.hasOwn(options.strategy.resources, pointer)
+          ? options.override!.directory
+          : merged.directory(pointer),
     );
     return new Binding(name, definition, config);
   }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
@@ -982,10 +982,20 @@ test('independent experiments reuse the same strategy from a committed revision 
         size: { type: 'integer', minimum: 1, 'x-rsi-tunable': true },
         prompt: { type: 'string', 'x-rsi-path': 'file' },
         apiKey: { type: 'string' },
+        skills: {
+          type: 'array',
+          items: { type: 'string', 'x-rsi-path': 'directory' },
+        },
       },
     },
     async create(config) {
       const text = await readFile(string(config.prompt), 'utf8');
+      assert.ok(Array.isArray(config.skills));
+      assert.deepEqual(await readdir(string(config.skills[0])), []);
+      assert.equal(
+        await readFile(join(string(config.skills[1]), 'SKILL.md'), 'utf8'),
+        'Keep imports.',
+      );
       return {
         async execute() {
           const record = { size: config.size!, text };
@@ -1035,7 +1045,12 @@ test('independent experiments reuse the same strategy from a committed revision 
         editor: { plugin: 'agent.strategy', config: {} },
         worker: {
           plugin: worker.id,
-          config: { size: 3, prompt: './prompt.md', apiKey: 'PRIVATE_VALUE' },
+          config: {
+            size: 3,
+            prompt: './prompt.md',
+            skills: ['./empty', './rules'],
+            apiKey: 'PRIVATE_VALUE',
+          },
         },
       },
       reflection: { configFile: './reflection.yaml' },
@@ -1046,6 +1061,9 @@ test('independent experiments reuse the same strategy from a committed revision 
   t.after(independent.dispose);
   const root = original.manager.rootDirectory;
   await writeFile(join(root, 'prompt.md'), 'Old instructions.');
+  await mkdir(join(root, 'empty'));
+  await mkdir(join(root, 'rules'));
+  await writeFile(join(root, 'rules', 'SKILL.md'), 'Keep imports.');
   await writeFile(
     join(root, 'reflection.yaml'),
     JSON.stringify({
@@ -1054,7 +1072,7 @@ test('independent experiments reuse the same strategy from a committed revision 
         policy: true,
         state: true,
         config: { worker: ['/size'] },
-        include: { worker: ['prompt'] },
+        include: { worker: ['prompt', 'skills'] },
       },
       trigger: { on: 'after-step', step: 'drive' },
     }),
@@ -1126,6 +1144,27 @@ test('independent experiments reuse the same strategy from a committed revision 
     [10, 10, 10, 5, 10],
   );
   assert.ok(observations.every((o) => o.text === 'Revised instructions.'));
+  await writeFile(
+    join(independent.manager.rootDirectory, 'own.md'),
+    'Independent instructions.',
+  );
+  await start(independent, 'different-resource', {
+    ...portable,
+    overrides: { bindings: { worker: { config: { prompt: './own.md' } } } },
+  });
+  assert.equal(observations.at(-1)?.text, 'Independent instructions.');
+  const document = object(JSON.parse(payload));
+  const manifest = object(document.manifest);
+  const skills = object(object(object(manifest.bindings).worker).resources);
+  object(skills['/skills/0']).path = '../escape';
+  await writeFile(
+    join(folder, 'strategy.json'),
+    JSON.stringify({ manifest, digest: digest(manifest) }),
+  );
+  await assert.rejects(
+    start(independent, 'invalid-path', portable),
+    /Invalid artifact file path/,
+  );
   await writeFile(
     join(folder, 'strategy.json'),
     payload.replace('demo.versioned', 'demo.other'),

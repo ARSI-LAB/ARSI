@@ -143,9 +143,15 @@ export class Recipe {
     const directory = dirname(sourcePath);
     const selectedPolicy = object(data.policy, 'recipe.policy');
     const policyId = string(selectedPolicy.id, 'recipe.policy.id');
+    const provided = object(data.bindings ?? {}, 'recipe.bindings');
+    const prepare = registry.policyVariant(policyId)?.prepare;
     const policy =
       options.policy ??
-      (await Policy.load(registry.policy(policyId), registry));
+      (await Policy.load(
+        registry.policy(policyId),
+        registry,
+        prepare && ((declaration) => prepare(declaration, provided)),
+      ));
     if (policy.id !== policyId)
       throw new Error(
         `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
@@ -176,7 +182,6 @@ export class Recipe {
       policy.defaults.bindings ?? {},
       'policy.defaults.bindings',
     );
-    const provided = object(data.bindings ?? {}, 'recipe.bindings');
     for (const name of [...Object.keys(defaults), ...Object.keys(provided)]) {
       if (!Object.hasOwn(policy.requirements, name))
         throw new Error(

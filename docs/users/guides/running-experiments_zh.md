@@ -154,6 +154,12 @@ Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflectio
 
 按设备核耗时对候选排名后，策略回放排名第一的候选，与已保存的基线回放结果比较。交付选择器在候选通过精度检查、完整调用耗时均值（`fullCallMeanMs`）不高于基线时采纳候选。需要更大降幅时，设置 `bindings.deliverySelector.config.minRelativeImprovement`。这是交付阶段唯一可调的设置。Recipe 不能更换交付选择器，也不能修改目标指标、优化方向、精度检查或平局规则。候选较慢或精度不符时回退到基线。基础设施故障会使实验失败。
 
+启用 `bindings.evaluator.config.task.recordedRanking: true` 时，搜索前仍会回放初始基线。搜索时交错测量候选与当前版本。交付时在最终回放中交错测量排名第一的候选与冻结基线，选择器比较这次回放中的两组均值。候选未达门槛时，交付测量仍指向搜索前已验证的基线回放。
+
+选择器的 `incumbentValue` 记录本次对照实测值。候选未通过时，`selectedValue` 与保留的测量引用一致。
+
+续跑时保持 `recordedRanking` 和 `profileLayouts` 不变。切换任一选项时请使用新的实验 ID。配对比较时请沿用原用例、种子、计时参数以及 SDK 和适配器构建版本。录制评测器会在申请候选实例和扣减评测预算前检查对照测量。若检查失败，请先恢复原配置和构建版本再续跑。
+
 输出中的 `delivery` 记录排名第一的候选、两次回放的测量和交付决定。`bestCandidateRef` 和 `bestMeasurementRef` 指向交付的候选及其测量。`finalMeasurementRef` 和 `finalValidity` 描述排名第一的候选的回放结果。回退时，Dashboard 只将基线列为交付结果，并单独提供排名第一的候选的回放链接。
 
 OperatorBench 的常规评测、性能采样和完整调用回放均计入已配置的评测预算。操作调用次数在 `usage.operations` 中累计。Recipe 设置了 `budget.operations` 时，Dashboard 会显示该上限。

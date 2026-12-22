@@ -271,11 +271,40 @@ test('home discovery loads extensions once and CLI describes schemas', async () 
     );
     const proposer = plugins.find((entry) => entry.id === 'proposer.agent');
     assert.ok(proposer?.compatiblePolicies.length);
+    const slot = { policy: 'policy.operator-search', binding: 'evaluator' };
+    const when = { 'bindings.evaluator.config.task.recordedRanking': true };
+    const recorded = 'evaluator.operatorbench-recorded';
+    assert.deepEqual(
+      plugins.find((entry) => entry.id === 'evaluator.operatorbench')
+        ?.compatiblePolicies,
+      [slot],
+    );
+    assert.deepEqual(
+      plugins.find((entry) => entry.id === recorded)?.compatiblePolicies,
+      [{ ...slot, when }],
+    );
     const policies = (await run('list', 'policies')) as {
       id: string;
-      require: unknown;
+      require: Record<string, unknown>;
+      defaults: { bindings?: { evaluator?: { plugin: string } } };
     }[];
     assert.ok(policies.length && policies.every((entry) => entry.require));
+    const operator = policies.find((entry) => entry.id === slot.policy);
+    assert.equal(
+      operator?.defaults.bindings?.evaluator?.plugin,
+      'evaluator.operatorbench',
+    );
+    assert.deepEqual(operator?.require.evaluator, {
+      contract: 'contract.operatorbench',
+      plugins: ['evaluator.operatorbench'],
+      variants: [
+        {
+          contract: 'contract.operatorbench-recorded',
+          plugins: [recorded],
+          when,
+        },
+      ],
+    });
     assert.deepEqual(await run('list'), []);
     await assert.rejects(run('list', 'typo'), /invalid.*kind|Allowed choices/);
   } finally {

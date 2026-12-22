@@ -16,7 +16,11 @@ import {
   canModifyTargetFile,
   parseTarget,
 } from '../file-application/target.js';
-import { readDecisionFeedback } from '../metric-decision/index.js';
+import { pairedBaseline } from '../metric-decision/paired.js';
+import {
+  metricPreference,
+  readDecisionFeedback,
+} from '../metric-decision/index.js';
 import {
   type StaticIssue,
   type OperatorAnalysisIdentity,
@@ -146,6 +150,13 @@ export async function readOperatorSource(
   };
 }
 
+function isOperatorEvaluator(id: JsonValue | undefined): boolean {
+  return (
+    id === 'evaluator.operatorbench' ||
+    id === 'evaluator.operatorbench-recorded'
+  );
+}
+
 export async function readOperatorMeasurement(
   ref: string,
   context: RuntimeContext,
@@ -157,7 +168,7 @@ export async function readOperatorMeasurement(
     measurement.experimentId !== context.experimentId
   )
     throw new Error('Operator measurement ownership mismatch');
-  if (object(measurement.evaluator).pluginId !== 'evaluator.operatorbench')
+  if (!isOperatorEvaluator(object(measurement.evaluator).pluginId))
     throw new Error('Operator context requires an operatorbench measurement');
   return measurement;
 }
@@ -289,6 +300,7 @@ export async function readAttemptFacts(
     attempt.candidateRefs.length !== attempt.measurementRefs.length
   )
     throw new Error('Operator candidate assessment coverage mismatch');
+  let pairedControl: number | undefined;
   let parentRef = attempt.rootCandidateRef;
   for (let index = 0; index < attempt.candidateRefs.length; index++) {
     const candidate = await readOperatorCandidate(
@@ -332,6 +344,13 @@ export async function readAttemptFacts(
         );
       continue;
     }
+    if (correct === 1)
+      pairedControl = await pairedBaseline(
+        context,
+        baseline,
+        measured,
+        'latencyMeanMs',
+      );
     facts.wasTransformCorrect = correct === 1;
     facts.candidateMs = latency;
   }
@@ -348,38 +367,36 @@ export async function readAttemptFacts(
   }
   if (attempt.decisionRef === null)
     throw new Error('Operator valid summary requires selection');
-  // The shared reader validates the decision Schema and actual candidate metric/constraints.
-  const decision = object(
-    await context.artifacts.readJson(attempt.decisionRef),
-  );
+  const control = pairedControl ?? before;
   const feedback = await readDecisionFeedback(
     attempt.measurementRefs.at(-1)!,
     attempt.decisionRef,
     attempt.candidateRefs.at(-1)!,
     context,
   );
+  const { decision } = feedback;
   if (
-    !Array.isArray(decision.measurementRefs) ||
     decision.measurementRefs[0] !== attempt.baselineMeasurementRef ||
     decision.metric !== 'latencyMeanMs' ||
     decision.statistic !== null ||
     decision.direction !== 'minimize' ||
     decision.itemId !== null ||
-    decision.incumbentValue !== before
+    decision.incumbentValue !== control
   )
     throw new Error('Operator summary decision baseline or objective mismatch');
   const after = facts.candidateMs;
   if (after === null)
     throw new Error('Operator valid summary candidate latency unavailable');
   facts.accepted =
-    after < before - before * Number(decision.minRelativeImprovement) &&
-    feedback.constraints.every((value) => value <= 0);
+    metricPreference(control, after, decision, pairedControl !== undefined) !==
+      'retain' && feedback.constraints.every((value) => value <= 0);
   if (
     facts.accepted !== decision.accepted ||
     attempt.outcome !== (facts.accepted ? 'adopted' : 'verified-no-gain')
   )
     throw new Error('Operator summary acceptance does not match its decision');
-  facts.improvement = (before - after) / before;
+  facts.baselineMs = control;
+  facts.improvement = (control - after) / control;
   facts.selectedCandidateRef = facts.accepted
     ? attempt.candidateRefs.at(-1)!
     : attempt.rootCandidateRef;
@@ -609,10 +626,7 @@ async function validateSummary(
 ): Promise<void> {
   assertOwned(summary, context);
   assertSummaryEvidence(summary, summary.measurementRefs);
-  if (
-    summary.analysisRef !== analysisRef ||
-    summary.facts.baselineMs !== analysis.baselineMs
-  )
+  if (summary.analysisRef !== analysisRef)
     throw new Error('Operator summary analysis or baseline mismatch');
   if (
     summary.techniqueIds.some(
@@ -676,7 +690,9 @@ export async function profile(
     completion:
       measurement.status === 'succeeded' && measurement.finishedAt !== null,
     evaluator:
-      object(measurement.evaluator).pluginId === 'evaluator.operatorbench',
+      object(measurement.evaluator).pluginId ===
+        object(incumbent.evaluator).pluginId &&
+      isOperatorEvaluator(object(measurement.evaluator).pluginId),
     cleanup: provenance.cleanup === 'confirmed',
     artifact: provenance.artifactRef === parent.artifactRef,
     source: matchesOperatorSource(

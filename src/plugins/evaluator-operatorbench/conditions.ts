@@ -4,6 +4,66 @@ import { digest, object, string } from '../../shared/json.js';
 import type { SdkOperatorResult } from './result.js';
 import type { PreparedOperatorCase } from './kernel-input.js';
 
+type AssessmentIdentity = {
+  taskDigest: string;
+  sdkBuildDigest: string;
+  adapterDigest: string;
+  caseId: string;
+  seed: number;
+};
+
+export type PairedIdentity = AssessmentIdentity & {
+  action: 'evaluate' | 'full-call';
+  timingRequest: JsonObject;
+  profileLayouts: boolean;
+};
+
+/** Lock the configured overrides without duplicating the SDK's timing defaults. */
+export function timingRequest(benchmark: unknown): JsonObject {
+  const kernel = object(object(benchmark).config);
+  return Object.fromEntries(
+    Object.entries(kernel).filter(([key]) =>
+      ['warmup', 'repeat', 'rtol', 'atol'].includes(key),
+    ),
+  );
+}
+
+export function assertPairedConditions(
+  conditions: JsonObject,
+  identity: PairedIdentity,
+): void {
+  if (conditions.taskDigest !== identity.taskDigest)
+    throw new Error('Paired incumbent task mismatch');
+  if (conditions.sdkBuildDigest !== identity.sdkBuildDigest)
+    throw new Error('Paired incumbent SDK build mismatch');
+  if (conditions.adapterDigest !== identity.adapterDigest)
+    throw new Error('Paired incumbent adapter build mismatch');
+  const evaluation = object(conditions.evaluation);
+  // Search retains the strict protocol alongside the recorded replay.
+  const replay =
+    identity.action === 'evaluate'
+      ? evaluation.recordedProtocol
+      : evaluation.protocol;
+  if (evaluation.operation !== identity.action || !replay)
+    throw new Error('Paired incumbent action mismatch');
+  const protocol = object(replay);
+  if (protocol.caseId !== identity.caseId || protocol.seed !== identity.seed)
+    throw new Error('Paired incumbent case or seed mismatch');
+  if (
+    identity.action === 'evaluate' &&
+    evaluation.profileLayouts !== identity.profileLayouts
+  )
+    throw new Error('Paired incumbent layout profiling mismatch');
+  if (
+    digest(evaluation.timingRequest ?? null) !==
+      digest(identity.timingRequest) ||
+    Object.entries(identity.timingRequest).some(
+      ([key, value]) => protocol[key] !== value,
+    )
+  )
+    throw new Error('Paired incumbent timing protocol mismatch');
+}
+
 type ProfileAssessment = {
   ref: string;
   hotspots?: JsonObject;
@@ -46,13 +106,7 @@ export function fixedConditions(
 export async function readProfileAssessment(
   ref: string,
   candidateRef: string,
-  identity: {
-    taskDigest: string;
-    sdkBuildDigest: string;
-    adapterDigest: string;
-    caseId: string;
-    seed: number;
-  },
+  identity: AssessmentIdentity,
   context: RuntimeContext,
 ): Promise<ProfileAssessment> {
   const measurement = await context.readMeasurement(ref);

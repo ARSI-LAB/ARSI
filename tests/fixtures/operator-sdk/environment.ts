@@ -2,6 +2,11 @@ import { after, before } from 'node:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import * as sdk from 'arsi-evaluator';
+
+export const supportsRecordedTiming =
+  'parseKernelRecordedTiming' in sdk &&
+  typeof sdk.parseKernelRecordedTiming === 'function';
 
 /** Keep SDK tests independent of the developer's network configuration. */
 export function useOperatorSdkTestEnvironment(): void {

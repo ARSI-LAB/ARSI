@@ -11,6 +11,7 @@ export async function describeCatalog(
     catalog.policies.map(async (id) => ({
       id,
       policy: await Policy.load(registry.policy(id), registry),
+      variant: registry.policyVariant(id),
     })),
   );
   return {
@@ -23,14 +24,23 @@ export async function describeCatalog(
         input_schema: plugin.contract.input_schema,
         output_schema: plugin.contract.output_schema,
         config_schema: plugin.configSchema,
-        compatiblePolicies: policies.flatMap(({ id, policy }) =>
-          Object.entries(policy.requirements)
-            .filter(([, contract]) => contract.id === plugin.contract.id)
-            .map(([binding]) => ({ policy: id, binding })),
+        compatiblePolicies: policies.flatMap(
+          ({ id: policyId, policy, variant }) => {
+            const slots: JsonObject[] = Object.entries(policy.requirements)
+              .filter(([, contract]) => contract.id === plugin.contract.id)
+              .map(([binding]) => ({ policy: policyId, binding }));
+            if (variant?.plugin === id)
+              slots.push({
+                policy: policyId,
+                binding: variant.binding,
+                when: variant.when,
+              });
+            return slots;
+          },
         ),
       };
     }),
-    policies: policies.map(({ id, policy }) => ({
+    policies: policies.map(({ id, policy, variant }) => ({
       id,
       description: policy.description ?? null,
       input_schema: policy.inputSchema,
@@ -47,6 +57,15 @@ export async function describeCatalog(
             plugins: catalog.plugins.filter(
               (id) => registry.get(id).contract.id === contract.id,
             ),
+            ...(variant?.binding === binding && {
+              variants: [
+                {
+                  contract: registry.get(variant.plugin).contract.id,
+                  plugins: [variant.plugin],
+                  when: variant.when,
+                },
+              ],
+            }),
           },
         ]),
       ),

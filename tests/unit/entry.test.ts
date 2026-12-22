@@ -30,6 +30,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'evaluator.gym',
       'evaluator.inferencebench',
       'evaluator.operatorbench',
+      'evaluator.operatorbench-recorded',
       'memory.agent',
       'proposer.agent',
       'proposer.grid',

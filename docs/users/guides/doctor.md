@@ -141,7 +141,7 @@ Doctor checks the configurations of enabled runtime evolution modules, the Memor
 
 ### Evaluators
 
-All three Evaluators use their configuration adapters to call the installed Evaluator SDK doctor. Configuration and output paths stay in the isolated temporary directory.
+The Evaluators in the table below call the installed Evaluator SDK doctor through their configuration adapters. Configuration and output paths stay in the isolated temporary directory. `evaluator.gym` runs its own checks for evaluation or promotion. It validates the configured service URL without contacting Gym.
 
 Read `sdk-doctor.details` for native checks and network evidence. `sdk.coverage` and `sdk.network` report prerequisite coverage and network readiness.
 
@@ -150,6 +150,7 @@ Read `sdk-doctor.details` for native checks and network evidence. `sdk.coverage`
 | `evaluator.agentbench`     | 1. Check Application compatibility and prepare the AgentBundle path and selected tasks.<br>2. Pass the evaluation configuration to the SDK for diagnosis.                            |
 | `evaluator.inferencebench` | 1. Check Application compatibility and prepare the evaluation configuration with a placeholder inference endpoint.<br>2. Pass the evaluation configuration to the SDK for diagnosis. |
 | `evaluator.operatorbench`  | 1. Read the operator task and prepare the evaluation configuration with its first case.<br>2. Pass the evaluation configuration to the SDK for diagnosis.                            |
+| `evaluator.operatorbench-recorded` | Check the single-file Ascend C baseline and inspect `replay.py` for `prepare_calls`, `isolate_incumbent` and, when `profileLayouts` is enabled, `layout_key`. Then run the operator SDK checks. |
 
 - The SDK checks Docker, Python, declared local inputs and Ray connection prerequisites based on the configuration. **Network diagnostics download temporary resources. The Docker path also tests image acquisition and `FROM` and `RUN` builds.** The SDK cleans up its probe resources. Downloaded base images may stay cached.
 - A native `not-checked` prerequisite leaves `sdk.coverage` unchecked; an `incomplete` network summary leaves `sdk.network` unchecked. Incomplete coverage can cause the SDK to exit with code `1`. After receiving a valid report, RSI determines its own exit code from the check results.

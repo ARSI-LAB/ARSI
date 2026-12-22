@@ -5,6 +5,7 @@ import type {
 } from '../../../contracts/index.js';
 import { object, canonical, string } from '../../../shared/json.js';
 import { parseConfig, validate } from '../../../shared/schema.js';
+import { matchesPairedMean } from './paired.js';
 import {
   measurementItemsSchema,
   recordSchema,
@@ -38,6 +39,32 @@ type MetricDecision = {
   tieBreak: 'retain-incumbent' | 'prefer-candidate';
   reason: string;
 };
+/** Keep selection and summary validation on the same side of the cutoff. */
+export function metricPreference(
+  before: number,
+  after: number | null,
+  {
+    direction,
+    minRelativeImprovement,
+    tieBreak,
+  }: Pick<MetricDecision, 'direction' | 'minRelativeImprovement' | 'tieBreak'>,
+  paired: boolean,
+): 'improved' | 'preferred-tie' | 'retain' {
+  if (after === null) return 'retain';
+  if (after === before)
+    return minRelativeImprovement === 0 && tieBreak === 'prefer-candidate'
+      ? 'preferred-tie'
+      : 'retain';
+  const required = before * minRelativeImprovement;
+  const minimize = direction === 'minimize';
+  const cutoff = minimize ? before - required : before + required;
+  if (minimize ? after >= cutoff : after <= cutoff) return 'retain';
+  // A positive paired threshold must be exceeded beyond reducer roundoff.
+  if (paired && minRelativeImprovement > 0 && matchesPairedMean(after, cutoff))
+    return 'retain';
+  return 'improved';
+}
+
 const ref = { type: 'string', minLength: 1 };
 const statistic = { enum: ['mean', 'p50', 'p95', 'p99', null] };
 const bound = { type: ['number', 'null'] };
@@ -130,6 +157,7 @@ export async function readDecisionFeedback(
   candidateRef: string,
   context: RuntimeContext,
 ): Promise<{
+  decision: MetricDecision;
   loss: number;
   constraints: number[];
   identity: JsonObject;
@@ -189,6 +217,7 @@ export async function readDecisionFeedback(
       );
   }
   return {
+    decision,
     loss:
       decision.direction === 'maximize'
         ? -decision.candidateValue

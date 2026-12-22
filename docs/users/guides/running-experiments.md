@@ -154,6 +154,12 @@ Allow two evaluation runs for full-call replay. Immediately after the ordinary b
 
 After ranking candidates by device kernel time, the Policy replays the winner and compares it with the saved baseline replay. The delivery selector accepts the winner if precision passes and its mean full-call time (`fullCallMeanMs`) is at most the baseline’s. Set `bindings.deliverySelector.config.minRelativeImprovement` to require a larger reduction. This is the only adjustable delivery setting. The Recipe cannot change the selector, objective, direction, precision check or tie rule. A slower or incorrect winner falls back to the baseline. An infrastructure error fails the experiment.
 
+With `bindings.evaluator.config.task.recordedRanking: true`, the initial baseline replay still runs before search. Search compares each candidate with its incumbent in alternating order. For delivery, the final replay measures the winner alongside the frozen baseline. The selector compares the two means from that final replay. If the winner misses the threshold, the delivered measurement still points to the verified initial baseline replay.
+
+The selector reports the measured control in `incumbentValue`. On rejection, `selectedValue` follows the retained measurement reference.
+
+Keep `recordedRanking` and `profileLayouts` fixed when resuming an experiment. Start a new ID to change either mode. For paired comparisons, keep the original case, seed, timing settings, SDK and adapter builds. The recorded evaluator checks the control before acquiring the candidate or charging another evaluation. If a check fails, restore the original settings and builds before resuming.
+
 The output’s `delivery` object records the ranked candidate, both replay measurements and the decision. `bestCandidateRef` and `bestMeasurementRef` identify the delivered pair. `finalMeasurementRef` and `finalValidity` describe the ranked candidate’s replay. When the baseline wins, the Dashboard shows only the baseline as delivered and links the ranked candidate’s replay separately.
 
 OperatorBench charges each assessment, profile and full-call replay to the configured evaluation budget. Operation calls accumulate in `usage.operations`. The Dashboard shows the configured limit when the Recipe specifies `budget.operations`.

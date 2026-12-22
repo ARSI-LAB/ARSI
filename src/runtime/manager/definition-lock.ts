@@ -234,6 +234,17 @@ export async function lockDefinition(
     policyApplicationConfig: true,
     recipe: declaration,
     policy: recipe.policy.toJSON(),
+    ...(recipe.strategySource
+      ? {
+          strategyOrigin: {
+            revision: recipe.strategySource.manifest.revision!,
+            request: recipe.strategySource.request,
+            manifestRef: await artifacts.putJson(
+              recipe.strategySource.manifest,
+            ),
+          },
+        }
+      : {}),
     recipeSourcePath: recipe.sourcePath,
     policySourcePath: recipe.policy.sourcePath,
     plugins,

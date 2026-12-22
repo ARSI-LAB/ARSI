@@ -68,6 +68,7 @@ import {
   reconcilePersistedCleanup,
 } from './cleanup.js';
 import { RuntimeEvolutionActivation } from './activation.js';
+import { exportStrategy, portableRevision } from '../evolution/portable.js';
 import { projectionTransitions } from '../evolution/strategy.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
 import { MemoryDelivery } from '../evolution/memory-delivery.js';
@@ -342,7 +343,18 @@ export class Manager {
       ? record
       : { ...record, partialOutput: partial };
   }
-  /** Saved revisions remain inspectable independently of an experiment's lifetime. */
+  /** Export only the portable part of a committed revision into a fresh directory. */
+  async exportStrategy(
+    revision: string,
+    directory: string,
+  ): Promise<JsonObject> {
+    const manifest = await portableRevision(
+      this.facts,
+      this.artifactsFor,
+      revision,
+    );
+    return exportStrategy(manifest, directory);
+  }
   reflection(): RevisionApplication {
     return new RevisionApplication({
       directory: this.directory,
@@ -530,6 +542,18 @@ export class Manager {
             rootDirectory: this.rootDirectory,
             runtimeDirectory: this.directory,
             lockedEvolution: true,
+            ...(locked.strategyOrigin
+              ? {
+                  lockedStrategy: {
+                    request: string(object(locked.strategyOrigin).request),
+                    manifest: object(
+                      await execution.artifacts.readJson(
+                        string(object(locked.strategyOrigin).manifestRef),
+                      ),
+                    ),
+                  },
+                }
+              : {}),
             ...(locked.memory
               ? { memory: parseLockedMemory(locked.memory) }
               : {}),
@@ -546,6 +570,8 @@ export class Manager {
           throw new Error(
             'Retry cannot change the locked Recipe delivery requirement',
           );
+        if (!locked.strategyOrigin && recipe.strategySource)
+          throw new Error('Retry cannot introduce a Policy strategy source');
         assertRetryShape(locked, recipe.policy);
         if (
           recipe.reflection?.strategy &&

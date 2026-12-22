@@ -19,6 +19,11 @@ import {
 } from '../evolution/validation.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import { selectAgentRef } from './agent-binding.js';
+import {
+  loadStrategy,
+  strategyBindings,
+  type StrategySource,
+} from './strategy.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
 import { readYaml } from './yaml.js';
@@ -30,6 +35,7 @@ export interface RecipeLoadOptions {
   runtimeDirectory?: string;
   /** A locked Policy definition supplied by Runtime during recovery. */
   policy?: Policy;
+  lockedStrategy?: StrategySource;
   /** Supplied by Runtime when loading immutable experiment definitions. */
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
@@ -77,6 +83,7 @@ export class Recipe {
   readonly policyConfig: JsonObject;
   readonly policyInput: JsonObject;
   readonly bindings: Readonly<Record<string, Binding>>;
+  readonly strategySource?: StrategySource;
   readonly delivery?: RecipeDeclaration['delivery'];
   readonly budget: Readonly<Record<string, number>>;
   readonly memory: MemoryConfig | undefined;
@@ -96,6 +103,7 @@ export class Recipe {
     policyConfig: JsonObject;
     policyInput: JsonObject;
     bindings: Record<string, Binding>;
+    strategySource?: StrategySource;
     delivery?: RecipeDeclaration['delivery'];
     budget: Record<string, number>;
     memory?: MemoryConfig;
@@ -112,6 +120,8 @@ export class Recipe {
     this.policyConfig = freezeSnapshot(options.policyConfig);
     this.policyInput = freezeSnapshot(options.policyInput);
     this.bindings = Object.freeze(options.bindings);
+    this.strategySource =
+      options.strategySource && freezeSnapshot(options.strategySource);
     this.delivery = options.delivery && freezeSnapshot(options.delivery);
     this.budget = Object.freeze(options.budget);
     this.disabledEvolution = Object.freeze(options.disabledEvolution);
@@ -146,10 +156,26 @@ export class Recipe {
     const sourcePath = resolve(options.sourcePath ?? 'recipe.yaml');
     const directory = dirname(sourcePath);
     const selectedPolicy = object(data.policy, 'recipe.policy');
-    const policyId = string(selectedPolicy.id, 'recipe.policy.id');
-    const policy =
+    const runtime =
+      options.runtimeDirectory ??
+      resolve(options.rootDirectory ?? directory, '.rsi');
+    const strategySource = await loadStrategy(
+      selectedPolicy,
+      directory,
+      runtime,
+      options.lockedStrategy,
+    );
+    const manifest = strategySource?.manifest;
+    const policyId = string(
+      selectedPolicy.id ?? manifest?.policyId,
+      'recipe.policy.id',
+    );
+    const registered =
       options.policy ??
       (await Policy.load(registry.policy(policyId), registry));
+    const policy = manifest
+      ? registered.withBody(object(manifest.body))
+      : registered;
     if (policy.id !== policyId)
       throw new Error(
         `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
@@ -181,6 +207,16 @@ export class Recipe {
       'policy.defaults.bindings',
     );
     const provided = object(data.bindings ?? {}, 'recipe.bindings');
+    const imported = manifest
+      ? await strategyBindings(
+          manifest,
+          selectedPolicy,
+          policy,
+          registry,
+          provided,
+          runtime,
+        )
+      : undefined;
     for (const name of [...Object.keys(defaults), ...Object.keys(provided)]) {
       if (!Object.hasOwn(policy.requirements, name))
         throw new Error(
@@ -203,6 +239,7 @@ export class Recipe {
         provided,
         directory,
         applicationData,
+        imported?.get(name),
       );
     }
     const watchdog = data.watchdog as WatchdogConfig | false;
@@ -216,6 +253,7 @@ export class Recipe {
       registry,
       rootDirectory: options.rootDirectory,
       runtimeDirectory: options.runtimeDirectory,
+      importedTriggers: manifest ? object(manifest.triggers) : undefined,
     };
     const memory =
       options.memory ??
@@ -251,6 +289,7 @@ export class Recipe {
     if (data.reflection !== undefined)
       evolutionDeclarations.reflection = data.reflection;
     return new Recipe({
+      strategySource,
       evolutionDeclarations,
       id: string(data.id, 'recipe.id'),
       ...(data.description === undefined

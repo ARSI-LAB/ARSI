@@ -212,6 +212,33 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 ## 将版本应用到后续实验
 
+### 从已有策略启动实验
+
+通过 `arsi reflection list <experiment-id>` 选择已激活的版本。以下两种方式都需要注册对应的 Policy 和兼容的插件。Application、任务数据、环境、凭据和预算由新实验的 Recipe 指定。
+
+```yaml
+policy:
+  id: policy.operator-search
+  revision: revision-<64-hex-digits>
+  overrides:
+    bindings:
+      proposer:
+        config: { historyWindow: 5 }
+```
+
+跨存储使用时，运行 `arsi reflection export <revisionID> --to ./optimized-strategy` 导出到新目录。复制该目录，在新 Recipe 中使用相对路径。
+
+```yaml
+policy:
+  package: ./optimized-strategy
+```
+
+策略包的 `strategy.json` 带有摘要，包含流程、State 声明和初始化规则、触发规则、绑定身份、选中的可调配置和内嵌资源。请像审查 Recipe 一样审查导入内容。摘要只能校验完整性。不要在提示词和 Skills 中存放凭据。导出时会拒绝检测到的本机路径、实验引用和已知凭据。
+
+每次启动独立实验都会重新初始化 State，在定义锁中记录来源。候选、测量、进度、Memory 和权限不会继承。请省略有冲突的绑定值，或在 `policy.overrides.bindings` 中显式替换导入字段。普通默认值不会覆盖历史配置。新 Recipe 需显式开启 Reflection。启用的模块会根据新 Policy 校验历史触发器，遇到显式规则冲突会拒绝启动。续跑使用锁定的来源并保留进度。
+
+### 只导出资源文件
+
 若参数值与初始版本不同，`arsi reflection apply` 会拒绝整份修订，包括其中的文件改动。可在 `arsi reflection show <revisionID>` 返回的 `snapshot` 中检查参数文件，并在后续实验的 Policy 或 Recipe 中设置所需的值。
 
 用 `arsi reflection list <experiment-id>` 按从新到旧的顺序查看修订。生成的修订在 `changedBindings` 中列出受影响的绑定。同一存储下的所有实验结束或完成恢复后，先用 `arsi reflection show <revisionID>` 预览累计变更，再用 `arsi reflection apply <revisionID>` 将变更写回原路径。

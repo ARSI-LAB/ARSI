@@ -808,3 +808,173 @@ for (const at of ['before', 'after'])
       );
     },
   );
+
+test('independent experiments reuse the same strategy from a committed revision or a portable package', async (t) => {
+  const observations: JsonObject[] = [];
+  const worker: OperationDefinition = {
+    id: 'demo.versioned',
+    contract: defineContract({
+      id: 'contract.versioned',
+      input_schema: {},
+      output_schema: {},
+    }),
+    configSchema: {
+      type: 'object',
+      required: ['size', 'prompt'],
+      properties: {
+        size: { type: 'integer', minimum: 1, 'x-rsi-tunable': true },
+        prompt: { type: 'string', 'x-rsi-path': 'file' },
+        apiKey: { type: 'string' },
+      },
+    },
+    async create(config) {
+      const text = await readFile(string(config.prompt), 'utf8');
+      return {
+        async execute() {
+          const record = { size: config.size!, text };
+          observations.push(record);
+          return record;
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const setup = () =>
+    managerFixture(async () => ({}), {
+      plugins: [
+        worker,
+        reflectionDefinition,
+        editor(async (dir) => {
+          const flow = await read(dir, 'policy/flow.json');
+          const state = await read(dir, 'policy/state.json');
+          object(state.state_schema).properties = { n: { type: 'integer' } };
+          object(state.state).n = 0;
+          flow.steps = [
+            ...list(flow),
+            {
+              id: 'increment',
+              type: 'state',
+              state: { n: '${{ state.n + 1 }}' },
+            },
+            invoke('use', 'worker'),
+          ];
+          await writeFile(join(dir, 'policy/flow.json'), JSON.stringify(flow));
+          await writeFile(
+            join(dir, 'policy/state.json'),
+            JSON.stringify(state),
+          );
+          await writeFile(
+            join(dir, 'parameters/worker.json'),
+            JSON.stringify({ '/size': 10 }),
+          );
+          await writeFile(
+            join(dir, 'resources/worker/prompt'),
+            'Revised instructions.',
+          );
+        }),
+      ],
+      policy: { output: '${{ state }}' },
+      bindings: {
+        editor: { plugin: 'agent.strategy', config: {} },
+        worker: {
+          plugin: worker.id,
+          config: { size: 3, prompt: './prompt.md', apiKey: 'PRIVATE_VALUE' },
+        },
+      },
+      reflection: { configFile: './reflection.yaml' },
+    });
+  const original = await setup(),
+    independent = await setup();
+  t.after(original.dispose);
+  t.after(independent.dispose);
+  const root = original.manager.rootDirectory;
+  await writeFile(join(root, 'prompt.md'), 'Old instructions.');
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    JSON.stringify({
+      implementation: { config: { agentRef: 'editor' } },
+      targets: {
+        policy: true,
+        state: true,
+        config: { worker: ['/size'] },
+        include: { worker: ['prompt'] },
+      },
+      trigger: { on: 'after-step', step: 'drive' },
+    }),
+  );
+  const source = await original.run();
+  const [run] = await original.manager.facts.list('evolution-runs');
+  assert.equal(run?.status, 'activated', String(run?.reason));
+  assert.deepEqual(source.output, { n: 1 });
+  const ref = string(run.reflectionRevisionRef);
+  const folder = join(independent.manager.rootDirectory, 'strategy');
+  await original.manager.exportStrategy(ref, folder);
+  const payload = await readFile(join(folder, 'strategy.json'), 'utf8');
+  assert.ok(!payload.includes(root));
+  assert.doesNotMatch(
+    payload,
+    /PRIVATE_VALUE|boundary|evolutionId|initialCandidateRef/,
+  );
+  const start = async (
+    f: typeof original,
+    id: string,
+    policy: JsonObject,
+    bindings: JsonObject = {},
+  ) => {
+    const path = join(f.manager.rootDirectory, id + '.yaml');
+    await writeFile(
+      path,
+      JSON.stringify({
+        schemaVersion: 'rsi.recipe/v1',
+        id,
+        watchdog: false,
+        application: { plugin: 'test.application' },
+        policy,
+        bindings,
+      }),
+    );
+    return f.manager.run(path, { id });
+  };
+  const local = { id: 'test.policy', revision: ref };
+  const portable = { package: './strategy' };
+  const first = await start(original, 'local', local);
+  const second = await start(independent, 'portable', portable);
+  assert.deepEqual(first.output, { n: 1 });
+  assert.deepEqual(second.output, first.output);
+  assert.equal(first.reflectionEnabled, false);
+  assert.deepEqual(await independent.manager.facts.list('evolution-runs'), []);
+  assert.equal(
+    object(
+      (await independent.manager.facts.read('definitions', 'portable'))
+        .strategyOrigin,
+    ).revision,
+    ref,
+  );
+  const replacement = { worker: { config: { size: 5 } } };
+  await assert.rejects(
+    start(original, 'implicit', local, replacement),
+    /Conflicting binding/,
+  );
+  await assert.rejects(
+    start(original, 'wrong', local, { worker: { plugin: 'test.driver' } }),
+    /Incompatible strategy plugin/,
+  );
+  await start(original, 'override', {
+    ...local,
+    overrides: { bindings: replacement },
+  });
+  await start(original, 'again', local);
+  assert.deepEqual(
+    observations.map((o) => o.size),
+    [10, 10, 10, 5, 10],
+  );
+  assert.ok(observations.every((o) => o.text === 'Revised instructions.'));
+  await writeFile(
+    join(folder, 'strategy.json'),
+    payload.replace('demo.versioned', 'demo.other'),
+  );
+  await assert.rejects(
+    start(independent, 'tampered', portable),
+    /digest mismatch/,
+  );
+});

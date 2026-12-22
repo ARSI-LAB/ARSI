@@ -1,0 +1,178 @@
+import { mkdir, writeFile, rm } from 'node:fs/promises';
+import { resolve, join, dirname, win32 } from 'node:path';
+import {
+  parseFileTree,
+  type ArtifactStore,
+  type FactStore,
+  type JsonObject,
+  type JsonValue,
+} from '../../contracts/index.js';
+import { digest, object, string, strings } from '../../shared/json.js';
+import { payloadSecrets, secretValues } from '../../shared/secrets.js';
+import { assertDefinitionLock } from '../manager/definition-lock.js';
+import { parseCoveringRoots, memberPath } from './resources.js';
+import { parameterPath } from './parameters.js';
+
+export const strategyFormat = 'rsi.strategy/v1';
+
+/** Registered interfaces stay fixed. Local defaults and application settings come from the destination. */
+export function policyInterface(policy: JsonObject): string {
+  const {
+    id,
+    require: requirements,
+    config_schema,
+    input_schema,
+    output_schema,
+    input,
+    partial_output,
+  } = policy;
+  return digest({
+    id,
+    requirements,
+    config_schema,
+    input_schema,
+    output_schema,
+    input,
+    partial_output: partial_output ?? null,
+  });
+}
+
+function portableText(text: string, secrets: string[]): void {
+  if (
+    secrets.some((s) => text.includes(s)) ||
+    /\b(?:artifact:|(?:candidate|measurement|memory)-)[0-9a-f]{32,}\b/i.test(
+      text,
+    ) ||
+    /(?:^|[\s"'=])(?:\/(?:home|Users|tmp|mnt|var|opt|root|private)\/|[a-z]:[\\/])/im.test(
+      text,
+    )
+  )
+    throw new Error(
+      'Strategy contains a machine path, credential or experiment-local reference',
+    );
+}
+
+function portableValue(value: JsonValue, secrets: string[]): void {
+  if (typeof value === 'string') {
+    if (win32.isAbsolute(value))
+      throw new Error('Strategy contains an absolute path');
+    portableText(value, secrets);
+  } else if (value && typeof value === 'object')
+    for (const item of Object.values(value)) portableValue(item, secrets);
+}
+
+/** Extract only active, version-owned settings. No attempt, activation, live State or source paths. */
+export async function portableRevision(
+  facts: FactStore,
+  artifactsFor: (id: string) => ArtifactStore,
+  ref: string,
+): Promise<JsonObject> {
+  const revision = await facts.read('revisions', ref);
+  const id = string(revision.experimentId);
+  const lock = await facts.read('definitions', id);
+  assertDefinitionLock(lock);
+  const activation = await facts.read('activations', id);
+  let head = activation.reflectionRevisionRef;
+  const seen = new Set<string>();
+  while (typeof head === 'string' && head !== ref) {
+    if (seen.has(head)) throw new Error('Invalid revision ancestry');
+    seen.add(head);
+    const entry = await facts.read('revisions', head);
+    if (entry.experimentId !== id || entry.ref !== head)
+      throw new Error('Revision owner mismatch');
+    head = entry.parentRef;
+  }
+  if (ref !== revision.ref || head !== ref)
+    throw new Error('Only committed revisions can initialize a strategy');
+  const policy = object(lock.policy);
+  const strategy = object(
+    revision.strategy,
+    'Revision has no reusable strategy',
+  );
+  const bindings: JsonObject = {};
+  const targets = object(revision.targetRules ?? {});
+  const files = parseFileTree(
+    await artifactsFor(id).readJson(string(revision.resourceRef)),
+  ).files;
+  const secrets = payloadSecrets(lock, secretValues());
+  portableValue(object(strategy.body), secrets);
+  const resources = files.filter(
+    (f) => f.path !== 'manifest.json' && !f.path.startsWith('parameters/'),
+  );
+  for (const file of resources)
+    portableText(
+      new TextDecoder('utf-8', { fatal: true }).decode(
+        Buffer.from(file.base64, 'base64'),
+      ),
+      secrets,
+    );
+  for (const [name, raw] of Object.entries(
+    object(object(lock.recipe).bindings),
+  )) {
+    const plugin = string(object(raw).plugin);
+    const rule = object(targets[name] ?? {});
+    const paths = [
+      ...Object.keys(object(rule.parameters ?? {})),
+      ...strings(rule.config ?? []),
+    ];
+    const values: JsonObject = {};
+    if (paths.length) {
+      const file = files.find((f) => f.path === parameterPath(name));
+      if (!file) throw new Error('Missing configuration snapshot for ' + name);
+      const config = object(
+        JSON.parse(Buffer.from(file.base64, 'base64').toString('utf8')),
+      );
+      for (const pointer of paths)
+        if (Object.hasOwn(config, pointer)) values[pointer] = config[pointer]!;
+      portableValue(values, secrets);
+    }
+    bindings[name] = {
+      plugin,
+      identity: string(object(lock.plugins)[plugin]),
+      paths,
+      values,
+      resources: {},
+    };
+  }
+  for (const root of parseCoveringRoots(revision.sourceRoots))
+    for (const member of root.members)
+      object(object(bindings[member.binding]).resources)[member.pointer] = {
+        kind: member.kind,
+        path: memberPath(root, member),
+      };
+  return {
+    schemaVersion: strategyFormat,
+    revision: ref,
+    policyId: string(policy.id),
+    interface: policyInterface(policy),
+    body: object(strategy.body),
+    triggers: object(strategy.triggers),
+    bindings,
+    tree: { kind: 'file-tree', files: resources },
+  };
+}
+
+export async function exportStrategy(
+  manifest: JsonObject,
+  to: string,
+): Promise<JsonObject> {
+  const directory = resolve(to);
+  await mkdir(dirname(directory), { recursive: true });
+  await mkdir(directory);
+  try {
+    await writeFile(
+      join(directory, 'strategy.json'),
+      JSON.stringify({ manifest, digest: digest(manifest) }, null, 2) + '\n',
+      { flag: 'wx' },
+    );
+  } catch (error) {
+    await rm(directory, { recursive: true, force: true });
+    throw error;
+  }
+  return {
+    directory,
+    revision: manifest.revision!,
+    policyId: manifest.policyId!,
+    digest: digest(manifest),
+  };
+}

@@ -235,6 +235,16 @@ export async function runCommand(
           manager[kind]().list(id || undefined),
         ),
       );
+    if (kind === 'reflection')
+      group
+        .command('export <revisionID>')
+        .description('Export a portable Policy strategy to a new directory')
+        .requiredOption('--to <directory>', 'New directory for strategy.json')
+        .action((id: string, options: { to: string }, command: Command) =>
+          runJson(command, ({ manager }) =>
+            manager.exportStrategy(id, options.to),
+          ),
+        );
     for (const operation of ['show', 'apply'] as const) {
       group
         .command(`${operation} <${idParameter}>`)

@@ -1,10 +1,12 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { JsonValue } from '../../contracts/json.js';
+import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   runtimeEvolutionFileSchema,
   type RuntimeEvolutionKind,
+  runtimeEvolutionTriggerSchema,
+  type RuntimeEvolutionTrigger,
   type MemoryConfiguration,
   type ReflectionConfiguration,
 } from '../../contracts/runtime-evolution.js';
@@ -47,6 +49,7 @@ interface Resolution {
   bindings: Readonly<Record<string, Binding>>;
   registry: Registry;
   memoryEnabled: boolean;
+  importedTriggers?: JsonObject;
 }
 async function regularResource(
   path: string,
@@ -240,7 +243,26 @@ export async function validateRuntimeEvolution(
         };
   const { declaration } = parsed;
   const directory = file ? dirname(file) : source.recipeDirectory;
-  const trigger = compileTrigger(declaration.trigger ?? {}, policy.flowIndex);
+  const historical = source.importedTriggers?.[kind];
+  const trigger = compileTrigger(
+    historical
+      ? parseConfig<RuntimeEvolutionTrigger>(
+          runtimeEvolutionTriggerSchema,
+          historical,
+          'strategy.trigger',
+        )
+      : (declaration.trigger ?? {}),
+    policy.flowIndex,
+  );
+  if (
+    historical &&
+    file &&
+    choice === override &&
+    object(raw).trigger !== undefined &&
+    digest(trigger) !==
+      digest(compileTrigger(declaration.trigger ?? {}, policy.flowIndex))
+  )
+    throw new Error('Conflicting imported ' + kind + ' trigger');
   const {
     view = 'training',
     includeSteps,

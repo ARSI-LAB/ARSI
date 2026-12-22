@@ -192,7 +192,10 @@ export async function runWithWatchdog(
       ...(status === 'cancelled' && { finishedAt: new Date().toISOString() }),
       recipe: {
         watchdog: { ...config },
-        policy: { id: string(object(raw.policy).id) },
+        policy:
+          object(raw.policy).id === undefined
+            ? { package: string(object(raw.policy).package) }
+            : { id: string(object(raw.policy).id) },
       },
     });
   try {

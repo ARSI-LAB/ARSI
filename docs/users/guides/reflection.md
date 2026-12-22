@@ -212,6 +212,33 @@ With no records, the Dashboard distinguishes disabled Reflection from an enabled
 
 ## Apply a revision to future experiments
 
+### Start from an earlier strategy
+
+Choose an activated revision with `arsi reflection list <experiment-id>`. Use either source below. Both require the matching registered Policy and compatible plugin identities. Keep the new experiment's Application, dataset, environment, credentials and budget in its Recipe.
+
+```yaml
+policy:
+  id: policy.operator-search
+  revision: revision-<64-hex-digits>
+  overrides:
+    bindings:
+      proposer:
+        config: { historyWindow: 5 }
+```
+
+For a separate store, run `arsi reflection export <revisionID> --to ./optimized-strategy` with a new directory. Copy that directory and select it relative to the new Recipe.
+
+```yaml
+policy:
+  package: ./optimized-strategy
+```
+
+The package contains a digest-checked `strategy.json` with the flow, State declarations and initializers, trigger rules, binding identities, selected tunable settings and embedded resources. Review imported strategy contents as you would a Recipe. A digest checks integrity only. Keep credentials out of prompts and Skills. The exporter rejects detected local paths, experiment references and known credentials.
+
+Each experiment starts with fresh State and records its source in the definition lock. It inherits no candidates, measurements, progress, Memory or permissions. Omit conflicting binding values or replace imported fields explicitly in `policy.overrides.bindings`. Ordinary defaults cannot replace them. Reflection stays off until enabled in the new Recipe. Enabled modules validate historical triggers against the new Policy and reject conflicting explicit triggers. Resume uses the locked source and preserves progress.
+
+### Export resource files only
+
 If parameter values differ from the initial revision, `arsi reflection apply` rejects the entire revision, including any file edits. Inspect the parameter files in the `snapshot` returned by `arsi reflection show <revisionID>` and set them in the Policy or Recipe for future experiments.
 
 Use `arsi reflection list <experiment-id>` to find a revision, newest first. A generated revision lists its affected bindings in `changedBindings`. Once all experiments in the same store have finished or been recovered, preview the cumulative changes with `arsi reflection show <revisionID>`. Use `arsi reflection apply <revisionID>` to write them to their recorded destinations.

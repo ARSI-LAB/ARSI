@@ -1,3 +1,4 @@
+import { loadStrategy } from '../loaders/strategy.js';
 import { mkdir, readFile, mkdtemp } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -108,13 +109,18 @@ export async function diagnose(
   const { registry } = manager.options;
   const locked = await optionalFact(manager.facts, 'definitions', id);
   if (locked) assertDefinitionLock(locked);
+  const selection = object(recipe.policy);
+  const imported =
+    !locked && !selection.id
+      ? await loadStrategy(selection, dirname(recipePath), manager.directory)
+      : undefined;
   const policy = locked
     ? new Policy(locked.policy, {
         sourcePath: string(locked.policySourcePath),
         contracts: registry,
       })
     : await Policy.load(
-        registry.policy(string(object(recipe.policy).id)),
+        registry.policy(string(selection.id ?? imported?.manifest.policyId)),
         registry,
       );
   const ref = selectAgentRef(policy, config.agentRef, 'watchdog.agentRef');

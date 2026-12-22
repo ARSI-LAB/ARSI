@@ -253,8 +253,7 @@ test('Reflection repairs a blocked directory and an unportable name before expor
   );
 });
 
-test('independent trigger counters survive a failure between Memory and Reflection on the same boundary', async (t) => {
-  const order: string[] = [];
+function recordTriggers(order: string[]) {
   const memory: OperationDefinition = {
     id: 'memory.test',
     contract: memoryContract,
@@ -284,6 +283,12 @@ test('independent trigger counters survive a failure between Memory and Reflecti
       async dispose() {},
     }),
   };
+  return { memory, reflection };
+}
+
+test('independent trigger counters survive a failure between Memory and Reflection on the same boundary', async (t) => {
+  const order: string[] = [];
+  const { memory, reflection } = recordTriggers(order);
   const target: OperationDefinition = {
     id: 'test.editable',
     contract: defineContract({
@@ -375,6 +380,117 @@ test('independent trigger counters survive a failure between Memory and Reflecti
     );
 });
 
+test('loop defaults and explicit rules agree across continue, break and multiple root loops', async (t) => {
+  const run = async (memoryRule?: JsonObject, reflectionRule?: JsonObject) => {
+    const order: string[] = [];
+    const { memory, reflection } = recordTriggers(order);
+    const f = await managerFixture(async () => ({}), {
+      plugins: [memory, reflection],
+      budget: { operations: 50 },
+      reflection: { configFile: 'reflection.yaml' },
+      policy: {
+        defaults: { memory: { configFile: 'memory.yaml' } },
+        steps: [
+          {
+            id: 'prepare',
+            type: 'loop',
+            maxIterations: 1,
+            steps: [{ id: 'warm', type: 'invoke', use: 'driver' }],
+          },
+          {
+            id: 'search',
+            type: 'loop',
+            maxIterations: 6,
+            steps: [
+              { id: 'propose', type: 'invoke', use: 'driver' },
+              {
+                id: 'skip',
+                type: 'if',
+                if: '${{ loop.index == 1 }}',
+                then: {
+                  steps: [{ id: 'next', type: 'control', control: 'continue' }],
+                },
+              },
+              { id: 'select', type: 'invoke', use: 'driver' },
+              {
+                id: 'done',
+                type: 'if',
+                if: '${{ loop.index == 2 }}',
+                then: {
+                  steps: [{ id: 'stop', type: 'control', control: 'break' }],
+                },
+              },
+            ],
+          },
+        ],
+        output: {},
+      },
+    });
+    t.after(f.dispose);
+    await writeFile(
+      join(f.manager.rootDirectory, 'memory.yaml'),
+      JSON.stringify({
+        trigger: memoryRule,
+        implementation: { ref: memory.id },
+      }),
+    );
+    await writeFile(
+      join(f.manager.rootDirectory, 'reflection.yaml'),
+      JSON.stringify({
+        trigger: reflectionRule,
+        targets: { policy: true },
+        implementation: { ref: reflection.id },
+      }),
+    );
+    await f.run();
+    const runs = await f.manager.facts.list('evolution-runs');
+    assert.ok(
+      runs.every((r) => r.status === 'no-change'),
+      JSON.stringify(runs.map((r) => r.reason)),
+    );
+    const visits = (kind: string) =>
+      runs
+        .filter((r) => r.kind === kind)
+        .sort((a, b) => Number(a.triggerCount) - Number(b.triggerCount))
+        .map((r) => [r.triggerCount, r.triggerPath]);
+    return {
+      order,
+      memory: visits('memory'),
+      reflection: visits('reflection'),
+    };
+  };
+  const defaults = await run();
+  const explicit = { on: 'loop', every: 1 };
+  assert.deepEqual(await run(explicit, explicit), defaults);
+  const visits = [
+    [1, 'steps/prepare/iteration-0'],
+    [2, 'steps/search/iteration-0'],
+    [3, 'steps/search/iteration-1'],
+    [4, 'steps/search/iteration-2'],
+  ];
+  assert.deepEqual(defaults, {
+    order: visits.flatMap(() => ['memory', 'reflection']),
+    memory: visits,
+    reflection: visits,
+  });
+  assert.deepEqual(await run(undefined, { every: 2 }), {
+    order: ['memory', 'memory', 'reflection', 'memory', 'memory', 'reflection'],
+    memory: visits,
+    reflection: [visits[1], visits[3]],
+  });
+  assert.deepEqual(
+    (await run(undefined, { on: 'after-step', step: 'select' })).reflection,
+    [
+      [1, 'steps/search/iteration-0/select'],
+      [2, 'steps/search/iteration-2/select'],
+    ],
+  );
+  assert.deepEqual(
+    (await run(undefined, { on: 'after-step', step: 'search' })).reflection,
+    [[1, 'steps/search']],
+  );
+});
+
 test('step triggers and loop cadence select their serial boundaries', async (t) => {
   const call = { id: 'work', type: 'invoke', use: 'driver' };
   const loop = { id: 'train', type: 'loop', maxIterations: 2, steps: [call] };
@@ -413,6 +529,11 @@ test('step triggers and loop cadence select their serial boundaries', async (t) 
         loop,
       ],
       expected: ['steps/train/iteration-0'],
+    },
+    {
+      name: 'only a branch contains a loop',
+      steps: [{ id: 'branch', type: 'if', if: true, then: { steps: [loop] } }],
+      expected: ['steps'],
     },
     {
       name: 'zero iterations',

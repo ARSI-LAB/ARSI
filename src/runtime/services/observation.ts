@@ -1,4 +1,9 @@
 import {
+  strategyChanges,
+  historicalSource,
+  executionTrace,
+} from './revision-observation.js';
+import {
   ExperimentReader,
   compareCalls,
   recordedLineage,
@@ -209,13 +214,32 @@ export class ObservationQueries {
     return { directory: this.directory ? resolve(this.directory) : null };
   }
 
-  /** The saved declaration only: no source files, artifact reads or resource restoration. */
-  async policyStructure(id: string): Promise<PolicyStructure> {
+  /** Read only committed definitions and the selected experiment’s immutable revision. */
+  async policyStructure(
+    id: string,
+    revisionRef?: string,
+  ): Promise<PolicyStructure> {
     await this.experiment(id);
+    let revision: JsonObject | undefined;
+    if (revisionRef !== undefined) {
+      await this.assertRevision(id, revisionRef);
+      revision = await this.records(id).read('revisions', revisionRef);
+      if (revision.ref !== revisionRef)
+        throw new Error('Revision identity mismatch');
+    }
     return queryPolicyStructure(id, {
+      ...(revision
+        ? {
+            applyRevision: (source) =>
+              historicalSource(source, revision!, this.artifactsFor(id)),
+          }
+        : {}),
       readDefinition: () => this.records(id).read('definitions', id),
       collectSecrets: async (locked) =>
-        payloadSecrets(locked, await this.secrets(id)),
+        payloadSecrets(
+          locked,
+          payloadSecrets(revision, await this.secrets(id)),
+        ),
       clean: (value, secrets, redactKeys) =>
         this.clean(value, secrets, redactKeys),
       isSecretField: (field) => secretField.test(field),
@@ -344,6 +368,34 @@ export class ObservationQueries {
     return paths;
   }
 
+  private async revisionSnapshots(id: string): Promise<JsonObject[]> {
+    const journal = this.records(id).journal;
+    if (!journal) return this.owned('revisions', id);
+    const index = await journal.index();
+    const snapshots: JsonObject[] = [];
+    for (const ref of index.objects.get('revisions')?.keys() ?? []) {
+      try {
+        snapshots.push(await journal.published(index, 'revisions', ref));
+      } catch (error) {
+        if (
+          !(
+            error instanceof SyntaxError ||
+            (error instanceof Error &&
+              error.message.startsWith('Missing committed revisions record'))
+          )
+        )
+          throw error;
+        snapshots.push({
+          ref,
+          kind: 'unavailable',
+          status: 'unknown',
+          reason: 'Historical revision snapshot unavailable',
+        });
+      }
+    }
+    return snapshots;
+  }
+
   async evolution(
     id: string,
     collection: 'revisions' | 'memories',
@@ -351,10 +403,9 @@ export class ObservationQueries {
     const [secrets, runs, snapshots] = await Promise.all([
       this.secrets(id),
       this.owned('evolution-runs', id),
-      this.owned(
-        collection === 'memories' ? 'memory-revisions' : collection,
-        id,
-      ),
+      collection === 'memories'
+        ? this.owned('memory-revisions', id)
+        : this.revisionSnapshots(id),
     ]);
     const memory = collection === 'memories';
     const depths = memory ? undefined : revisionDepths(snapshots);
@@ -369,9 +420,27 @@ export class ObservationQueries {
         snapshot.artifactRef ?? snapshot.resourceRef,
       ]),
     );
+    const byRef = new Map(snapshots.map((s) => [s.ref, s]));
+    const traces = new Map<string, JsonObject[]>();
     const firstCalls = new Map<string, Map<string, JsonObject>>();
-    if (!memory && snapshots.some((entry) => entry.kind === 'generated')) {
-      for (const call of await this.compactCalls(id)) {
+    if (!memory && snapshots.length) {
+      const journal = this.records(id).journal;
+      const calls = journal
+        ? [...(await journal.index()).attempts.values()]
+        : await this.ownedReceipts(id);
+      const initial = snapshots.find((r) => r.kind === 'initial')?.ref;
+      for (const call of calls.sort(compareCalls)) {
+        const policyRef = call.policyRevisionRef ?? call.revisionRef ?? initial;
+        if (
+          typeof policyRef === 'string' &&
+          artifacts.has(policyRef) &&
+          call.parentCallId === 'root' &&
+          String(call.path).startsWith('steps/')
+        ) {
+          const trace = traces.get(policyRef) ?? [];
+          trace.push(executionTrace(call));
+          traces.set(policyRef, trace);
+        }
         const { revisionRef, bindingId } = call;
         if (
           typeof revisionRef !== 'string' ||
@@ -389,6 +458,11 @@ export class ObservationQueries {
     }
     const details = (run: JsonObject | undefined): JsonObject => ({
       evolutionId: run?.evolutionId ?? null,
+      finishedAt: optionalText(run?.finishedAt),
+      evidenceViewRef: optionalText(run?.evidenceViewRef),
+      evidenceView: optionalText(run?.evidenceView),
+      authority: optionalText(run?.authority),
+      grants: run?.grants ?? [],
       triggerOn: optionalText(run?.triggerOn),
       triggerCount:
         typeof run?.triggerCount === 'number' ? run.triggerCount : null,
@@ -397,8 +471,14 @@ export class ObservationQueries {
       inProgress: isEvolutionInProgress(run?.status),
     });
     const records: JsonObject[] = snapshots.map((entry) => {
-      const run = attempts.get(entry.evolutionId);
-      attempts.delete(entry.evolutionId);
+      const run =
+        attempts.get(entry.evolutionId) ??
+        (entry.kind === 'unavailable'
+          ? [...attempts.values()].find(
+              (r) => r.reflectionRevisionRef === entry.ref,
+            )
+          : undefined);
+      if (run) attempts.delete(run.evolutionId);
       return {
         id: entry.ref ?? null,
         ...details(run),
@@ -412,6 +492,16 @@ export class ObservationQueries {
                   }
                 : { binding: entry.binding ?? null }),
               depth: depths!.get(String(entry.ref)) ?? 0,
+              hasStrategy: !!entry.strategy,
+              configChanges: entry.configChanges ?? [],
+              strategyChanges: strategyChanges(
+                entry,
+                byRef.get(entry.parentRef),
+              ),
+              continuation: entry.continuation ?? [],
+              restoredFrom: entry.restoredFrom ?? null,
+              executions: traces.get(String(entry.ref)) ?? [],
+              snapshotMissing: entry.kind === 'unavailable',
               firstCalls: [
                 ...(firstCalls.get(String(entry.ref))?.values() ?? []),
               ]
@@ -842,6 +932,7 @@ export class ObservationQueries {
           'bindingId',
           'memoryRef',
           'revisionRef',
+          'policyRevisionRef',
           'pluginId',
           'contractId',
           'path',
@@ -874,6 +965,11 @@ export class ObservationQueries {
     return pendingScan;
   }
 
+  private async ownedReceipts(id: string): Promise<JsonObject[]> {
+    const records: JsonObject[] = [];
+    for await (const entry of this.scanOwned('calls', id)) records.push(entry);
+    return records;
+  }
   private async owned(kind: string, id: string): Promise<JsonObject[]> {
     if (kind === 'calls') return this.compactCalls(id);
     const records: JsonObject[] = [];
@@ -895,6 +991,9 @@ export class ObservationQueries {
       contractId: optionalText(record.contractId),
       path: optionalText(record.path),
       revisionRef: optionalText(record.revisionRef),
+      ...(typeof record.policyRevisionRef === 'string'
+        ? { policyRevisionRef: record.policyRevisionRef }
+        : {}),
       memoryRef: optionalText(
         record.memoryRef ??
           record.memoryVersion ??

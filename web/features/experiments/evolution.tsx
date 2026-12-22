@@ -1,3 +1,4 @@
+import { RevisionEvidence, outcome, duration } from './revision-evidence';
 import React, { useRef, useState } from 'react';
 import {
   parseEvolution,
@@ -367,9 +368,11 @@ function ApplySnapshot({
 function Detail({
   id,
   record,
+  records,
   memory,
 }: {
   id: string;
+  records: EvolutionRecord[];
   record: EvolutionRecord;
   memory: boolean;
 }): React.JSX.Element {
@@ -390,13 +393,14 @@ function Detail({
         <div className="section-heading">
           <h2>{title(record)}</h2>
           <span className="status-badge" data-status={record.status}>
-            {record.kind === 'initial' ? 'Initial' : record.status}
+            {outcome(record)}
           </span>
         </div>
         <p className="muted">
           {[
             bindingLabel(record),
             record.triggerOn,
+            duration(record),
             roundLabel(record.path),
             record.triggerCount && record.triggerEvery
               ? `Match ${record.triggerCount} · Every ${record.triggerEvery}`
@@ -420,7 +424,11 @@ function Detail({
             <p>{record.reason}</p>
           </div>
         ) : null}
-        {record.resourceRef ? (
+        {!memory ? (
+          <RevisionEvidence id={id} record={record} records={records} />
+        ) : null}
+        {record.resourceRef &&
+        (record.hasConfiguration || record.hasResources) ? (
           <>
             <div className="section-heading">
               {record.hasConfiguration && record.hasResources ? (
@@ -482,7 +490,7 @@ function Detail({
               <Snapshot id={id} artifact={record.resourceRef} prefix={prefix} />
             )}
           </>
-        ) : (
+        ) : record.hasStrategy ? null : (
           <p className="empty-state">
             {record.inProgress
               ? memory
@@ -502,6 +510,7 @@ function Detail({
           </a>
         ) : null}
         {!memory &&
+        !record.hasStrategy &&
         record.status === 'activated' &&
         record.changedBindings.length ? (
           <div className="section-stack">
@@ -539,6 +548,7 @@ function Detail({
       {record.resourceRef &&
       record.hasResources &&
       !record.inProgress &&
+      (memory || record.kind === 'initial' || record.status === 'activated') &&
       record.status !== 'rejected' ? (
         <ApplySnapshot
           id={id}
@@ -567,13 +577,30 @@ export function Evolution({
     parseEvolution,
     finished ? null : 10000,
   );
-  const items = records.data ?? [];
+  const all = records.data ?? [];
+  const [filter, setFilter] = useState('');
+  const [status, setStatus] = useState('');
+  const items = memory
+    ? all
+    : all.filter(
+        (item) =>
+          (!status || outcome(item) === status) &&
+          [
+            item.path ?? '',
+            item.id,
+            title(item),
+            item.kind === 'attempt' ? '' : 'V' + (item.depth + 1),
+            item.parentRef ?? '',
+          ].some((value) =>
+            value.toLowerCase().includes(filter.trim().toLowerCase()),
+          ),
+      );
   const selected = selection.revision
-    ? items.find(
+    ? (items.find(
         (item) =>
           item.id === selection.revision ||
           item.evolutionId === selection.revision,
-      )
+      ) ?? (filter || status ? items[0] : undefined))
     : items[0];
   const reset = {
     revision: undefined,
@@ -609,16 +636,43 @@ export function Evolution({
         </button>
       </div>
       <Feedback {...records} />
+      {!memory && all.length ? (
+        <div className="actions">
+          <label className="evolution-field">
+            Step or version
+            <input
+              type="search"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value)}
+              placeholder="Step path or revision"
+            />
+          </label>
+          <label className="evolution-field">
+            Outcome
+            <select value={status} onChange={(e) => setStatus(e.target.value)}>
+              <option value="">All outcomes</option>
+              {[...new Set(all.map(outcome))].map((value) => (
+                <option key={value}>{value}</option>
+              ))}
+            </select>
+          </label>
+          <span className="muted">
+            {items.length} of {all.length} records
+          </span>
+        </div>
+      ) : null}
       {records.data && !items.length ? (
         <Card>
           <div className="empty-state">
-            {memory
-              ? 'No Memory records found.'
-              : reflectionEnabled === false
-                ? 'Reflection is disabled.'
-                : reflectionEnabled === true
-                  ? 'Reflection is enabled and has not triggered yet.'
-                  : 'Reflection status is unknown.'}
+            {all.length
+              ? 'No matching records.'
+              : memory
+                ? 'No Memory records found.'
+                : reflectionEnabled === false
+                  ? 'Reflection is disabled.'
+                  : reflectionEnabled === true
+                    ? 'Reflection is enabled and has not triggered yet.'
+                    : 'Reflection status is unknown.'}
           </div>
         </Card>
       ) : null}
@@ -647,7 +701,8 @@ export function Evolution({
                 <span>{bindingLabel(item)}</span>
                 {item.kind !== 'initial' ? (
                   <span className="muted">
-                    {item.status} · <Timestamp value={item.startedAt} />
+                    {outcome(item)} · <Timestamp value={item.startedAt} />
+                    {duration(item) ? ' · ' + duration(item) : ''}
                   </span>
                 ) : null}
               </a>
@@ -659,6 +714,7 @@ export function Evolution({
                 key={`${id}:${selected.id}`}
                 id={id}
                 record={selected}
+                records={all}
                 memory={memory}
               />
             ) : (

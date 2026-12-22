@@ -1,3 +1,4 @@
+import { grantedFields } from '../evolution/schema.js';
 import { verifyFinalMeasurement } from './delivery.js';
 import { ObservationQueries } from '../services/observation.js';
 import {
@@ -952,7 +953,10 @@ export class Manager {
         registry: this.options.registry,
         revisionRefs: activation.revisionRefs,
         ...(reflection
-          ? { policyRevision: () => activation.reflectionRevisionRef }
+          ? {
+              policyRevision: () => activation.reflectionRevisionRef,
+              grantedFields: (name) => grantedFields(reflection, name),
+            }
           : {}),
         memoryForBinding: (name) =>
           memory?.consumers.includes(name) ? activation.memory : null,

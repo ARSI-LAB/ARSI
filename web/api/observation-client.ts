@@ -178,6 +178,9 @@ function parseCall(raw: unknown): CallSummary {
     parentCallId: nullable(data.parentCallId),
     bindingId: text(data.bindingId),
     memoryRef: data.memoryRef == null ? null : text(data.memoryRef),
+    ...(data.policyRevisionRef == null
+      ? {}
+      : { policyRevisionRef: text(data.policyRevisionRef) }),
     revisionRef: data.revisionRef == null ? null : text(data.revisionRef),
     triggerPath: data.triggerPath == null ? null : text(data.triggerPath),
     pluginId: text(data.pluginId),
@@ -546,7 +549,7 @@ export function parsePolicyStructure(raw: unknown): PolicyStructure {
       experimentId: text(source.experimentId),
       policyId: nullable(source.policyId),
       definitionDigest: nullable(source.definitionDigest),
-      snapshot: choice(source.snapshot, ['initial']),
+      snapshot: choice(source.snapshot, ['initial', 'revision']),
     },
     availability: {
       overall: choice(availability.overall, states),

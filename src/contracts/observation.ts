@@ -53,6 +53,7 @@ export interface CallSummary {
   /** Full history key for the attempt currently represented by this row. */
   attemptId?: string;
   revisionRef?: string | null;
+  policyRevisionRef?: string;
   memoryRef?: string | null;
   /** Persisted runtime evolution trigger location, separate from the call execution path. */
   triggerPath?: string | null;

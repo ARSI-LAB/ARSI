@@ -62,6 +62,8 @@ declare module './context.js' {
     artifacts: ArtifactStore;
     facts: FactStore;
     workspaces: WorkspaceService;
+    /** Report configuration pointers actually used during this attempt. Only granted paths are retained. */
+    reportRevisionUse?(...pointers: string[]): void;
     readCandidate(this: RuntimeContext, ref: string): Promise<Candidate>;
     recordCandidate(
       this: RuntimeContext,

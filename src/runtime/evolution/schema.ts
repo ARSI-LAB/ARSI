@@ -45,6 +45,7 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
   seedArtifactRef?: string;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
+  authority?: 'default' | 'recipe';
   evidenceWindow?: ReflectionEvidenceWindow;
   strategy?: StrategyPermissions;
   targets: Record<
@@ -135,6 +136,7 @@ export function parseLockedConfig(
               seedArtifactRef: text,
             }
           : {
+              authority: { enum: ['default', 'recipe'] },
               strategy: {
                 type: 'object',
                 minProperties: 1,
@@ -162,4 +164,18 @@ export function parseLockedConfig(
     'locked ' + kind,
   );
   return raw as MemoryConfig | ReflectionConfig;
+}
+
+export function grantedFields(
+  config: ReflectionConfig,
+  name: string,
+): string[] {
+  const target = config.targets[name];
+  return target
+    ? [
+        ...(target.config ?? []),
+        ...Object.keys(target.parameters ?? {}),
+        ...target.resources,
+      ]
+    : [];
 }

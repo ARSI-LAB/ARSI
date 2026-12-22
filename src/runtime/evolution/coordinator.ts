@@ -166,6 +166,7 @@ export class RuntimeEvolutionCoordinator {
             this.strategy?.trigger('reflection') ?? this.reflection.trigger,
         },
         strategy: this.strategy,
+        activeRevision: activation.reflectionRevisionRef,
         checkDelivery: this.options.checkDelivery,
         initialStrategy: () =>
           this.strategy?.snapshot ?? {

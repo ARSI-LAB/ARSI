@@ -18,6 +18,7 @@ export interface RouteSelection {
   content?: string;
   display?: string;
   call?: string;
+  attempt?: string;
   measurement?: string;
   file?: string;
   directory?: string;
@@ -47,6 +48,7 @@ const textKeys = [
   'content',
   'display',
   'call',
+  'attempt',
   'measurement',
   'file',
   'directory',

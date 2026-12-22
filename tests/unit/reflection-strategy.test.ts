@@ -142,6 +142,14 @@ test('round three repairs V1 C5 under the revised Policy, prompt and rules befor
       });
       const diff = object(await context.callAgentTool('policy_diff', {}));
       assert.deepEqual(diff.changedBindings, ['repairer']);
+      assert.deepEqual(diff.configChanges, [
+        {
+          binding: 'repairer',
+          pointer: '/rules/enabled',
+          before: ['syntax'],
+          after: ['syntax', 'imports'],
+        },
+      ]);
       assert.deepEqual(diff.addedFields, ['repairCount']);
       assert.ok(Array.isArray(diff.scopes));
       assert.deepEqual(object(diff.scopes[1]).skipped, ['review']);
@@ -245,6 +253,7 @@ test('round three repairs V1 C5 under the revised Policy, prompt and rules befor
                 enabled.includes('imports') &&
                 instructions === 'Restore missing imports.'
               ) {
+                ctx.reportRevisionUse?.('/rules/enabled', '/prompt', '/apiKey');
                 uses.push({
                   candidateRef: input.label!,
                   enabled,
@@ -362,6 +371,45 @@ test('round three repairs V1 C5 under the revised Policy, prompt and rules befor
     (c) => c.bindingId === 'repairer',
   );
   assert.equal(call?.revisionRef, head);
+  assert.deepEqual(call?.usedRevisionFields, ['/rules/enabled', '/prompt']);
+  assert.equal(call?.revisionDelivered, true);
+  const [activated, baseline] = await f.manager.observations.evolution(
+    'test',
+    'revisions',
+  );
+  assert.equal(activated?.authority, 'recipe');
+  assert.deepEqual(activated?.configChanges, [
+    {
+      binding: 'repairer',
+      pointer: '/rules/enabled',
+      before: ['syntax'],
+      after: ['syntax', 'imports'],
+    },
+  ]);
+  assert.ok(Array.isArray(activated?.executions));
+  const visits = activated.executions.map((value) => object(value));
+  assert.equal(visits[0]?.bindingId, 'checker');
+  const visit = visits.find((r) => r.bindingId === 'repairer');
+  assert.deepEqual(visit?.used, ['/rules/enabled', '/prompt']);
+  assert.equal(visit?.attemptId, call?.callId);
+  assert.equal(visit?.inputCandidate, object(call?.input).candidateRef);
+  assert.equal(visit?.outputCandidate, object(call?.output).candidateRef);
+  const graph = await f.manager.observations.policyStructure('test', head);
+  const original = await f.manager.observations.policyStructure(
+    'test',
+    string(baseline?.id),
+  );
+  assert.ok(
+    graph.steps.some((s) => s.localId === 'repair'),
+    JSON.stringify(graph.diagnostics),
+  );
+  assert.ok(!original.steps.some((s) => s.localId === 'repair'));
+  assert.notEqual(
+    graph.source.definitionDigest,
+    original.source.definitionDigest,
+  );
+  assert.match(JSON.stringify(graph.bindings), /imports/);
+  assert.doesNotMatch(JSON.stringify(original.bindings), /imports/);
   const repaired = string(object(call?.output).candidateRef);
   const candidate = await f.manager.facts.read('candidates', repaired);
   assert.equal(candidate.parentRef, object(call?.input).candidateRef);

@@ -21,6 +21,47 @@ export interface EvolutionRecord {
   inProgress: boolean;
   path: string | null;
   startedAt: string | null;
+  finishedAt: string | null;
+  authority: string | null;
+  grants: string[];
+  evidenceView: string | null;
+  evidenceViewRef: string | null;
+  hasStrategy: boolean;
+  configChanges: {
+    binding: string;
+    pointer: string;
+    before: string;
+    after: string;
+  }[];
+  snapshotMissing: boolean;
+  restoredFrom: string | null;
+  strategyChanges: {
+    path: string;
+    action: string;
+    before: string | null;
+    after: string | null;
+  }[];
+  continuation: {
+    path: string;
+    preserved: string[];
+    skipped: string[];
+    nextStep: string | null;
+    active: string | null;
+  }[];
+  executions: {
+    callId: string;
+    attemptId: string;
+    path: string | null;
+    status: string;
+    bindingId: string;
+    delivered: boolean;
+    used: string[];
+    revisionRef: string | null;
+    inputCandidate: string | null;
+    outputCandidate: string | null;
+    measurement: string | null;
+    configDigest: string | null;
+  }[];
 }
 export interface ApplicationPreview {
   applicationAllowed: boolean;
@@ -85,6 +126,71 @@ export function parseEvolution(raw: unknown): EvolutionRecord[] {
       inProgress: item.inProgress === true,
       path: optional(item.path),
       startedAt: optional(item.startedAt),
+      finishedAt: optional(item.finishedAt),
+      authority: optional(item.authority),
+      grants: Array.isArray(item.grants) ? item.grants.map(text) : [],
+      evidenceView: optional(item.evidenceView),
+      evidenceViewRef: optional(item.evidenceViewRef),
+      hasStrategy: item.hasStrategy === true,
+      configChanges: Array.isArray(item.configChanges)
+        ? item.configChanges.map((value) => {
+            const change = record(value);
+            return {
+              binding: text(change.binding),
+              pointer: text(change.pointer),
+              before: JSON.stringify(change.before) ?? 'absent',
+              after: JSON.stringify(change.after) ?? 'absent',
+            };
+          })
+        : [],
+      snapshotMissing: item.snapshotMissing === true,
+      restoredFrom: optional(item.restoredFrom),
+      strategyChanges: Array.isArray(item.strategyChanges)
+        ? item.strategyChanges.map((value) => {
+            const change = record(value);
+            return {
+              path: text(change.path),
+              action: text(change.action),
+              before: optional(change.before),
+              after: optional(change.after),
+            };
+          })
+        : [],
+      continuation: Array.isArray(item.continuation)
+        ? item.continuation.map((value) => {
+            const scope = record(value);
+            return {
+              path: text(scope.path),
+              nextStep: optional(scope.nextStep),
+              active: optional(scope.active),
+              preserved: Array.isArray(scope.preserved)
+                ? scope.preserved.map(text)
+                : [],
+              skipped: Array.isArray(scope.skipped)
+                ? scope.skipped.map(text)
+                : [],
+            };
+          })
+        : [],
+      executions: Array.isArray(item.executions)
+        ? item.executions.map((value) => {
+            const visit = record(value);
+            return {
+              callId: text(visit.callId),
+              attemptId: text(visit.attemptId),
+              bindingId: text(visit.bindingId),
+              path: optional(visit.path),
+              status: text(visit.status),
+              revisionRef: optional(visit.revisionRef),
+              delivered: visit.delivered === true,
+              used: Array.isArray(visit.used) ? visit.used.map(text) : [],
+              inputCandidate: optional(visit.inputCandidate),
+              outputCandidate: optional(visit.outputCandidate),
+              measurement: optional(visit.measurement),
+              configDigest: optional(visit.configDigest),
+            };
+          })
+        : [],
     };
   });
 }

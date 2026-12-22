@@ -396,6 +396,10 @@ export async function validateRuntimeEvolution(
     throw new Error('reflection.targets.triggers: Memory is disabled');
   const result = {
     ...common,
+    authority:
+      typeof override === 'object' && parsed.declaration.targets
+        ? ('recipe' as const)
+        : ('default' as const),
     ...(flow || state || triggers
       ? {
           strategy: {

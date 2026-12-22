@@ -1,3 +1,4 @@
+import type { EvolutionRecord } from '../../api/evolution-client';
 import React, { useCallback, useId, useMemo, useRef, useState } from 'react';
 import type { JsonValue } from '../../../src/contracts/json.js';
 import {
@@ -125,9 +126,18 @@ function stepSubtitle(
   }
 }
 
-export function PolicyStructure({ id }: { id: string }): React.JSX.Element {
+export function PolicyStructure({
+  id,
+  revision,
+  comparison,
+}: {
+  id: string;
+  revision?: string;
+  comparison?: EvolutionRecord;
+}): React.JSX.Element {
   const result = useObservation(
-    `/${encodeURIComponent(id)}/policy-structure`,
+    `/${encodeURIComponent(id)}/policy-structure` +
+      (revision ? '?' + new URLSearchParams({ revision }) : ''),
     parsePolicyStructure,
     null,
     true,
@@ -139,6 +149,8 @@ export function PolicyStructure({ id }: { id: string }): React.JSX.Element {
         <PolicyGraphs
           key={`${id}:${result.data.source.definitionDigest}`}
           model={result.data}
+          comparison={comparison}
+          parent={revision === comparison?.parentRef}
         />
       ) : null}
     </section>
@@ -147,8 +159,12 @@ export function PolicyStructure({ id }: { id: string }): React.JSX.Element {
 
 export function PolicyGraphs({
   model,
+  comparison,
+  parent,
 }: {
   model: PolicyStructureModel;
+  comparison?: EvolutionRecord;
+  parent?: boolean;
 }): React.JSX.Element {
   const detailsId = useId();
   const [view, setView] = useState<View>('flow');
@@ -175,6 +191,45 @@ export function PolicyGraphs({
     () => new Map(model.data.nodes.map((node) => [node.id, node])),
     [model],
   );
+  const annotations = useMemo(() => {
+    const result = new Map<string, string>();
+    if (!comparison) return result;
+    const scopes = new Map(model.scopes.map((s) => [s.id, s]));
+    function pathFor(step: StructureStep): string {
+      const scope = scopes.get(step.scopeId);
+      const owner = scope?.parentStepId
+        ? steps.get(scope.parentStepId)
+        : undefined;
+      const branch =
+        scope?.region === 'then' || scope?.region === 'else'
+          ? '/' + scope.region
+          : '';
+      return (owner ? pathFor(owner) : 'steps') + branch + '/' + step.localId;
+    }
+    const changes = new Map(
+      comparison.strategyChanges.map((change) => [change.path, change.action]),
+    );
+    const boundary = new Set(
+      comparison.continuation
+        .filter((scope) => !scope.active && scope.nextStep)
+        .map(
+          (scope) =>
+            scope.path.replace(
+              /\/(iteration-\d+|key-[a-f0-9]{64})(?=\/|$)/g,
+              '',
+            ) +
+            '/' +
+            scope.nextStep,
+        ),
+    );
+    for (const step of steps.values()) {
+      const path = pathFor(step);
+      const action = changes.get(path);
+      if (!parent && boundary.has(path)) result.set(step.id, 'next');
+      else if (action) result.set(step.id, action);
+    }
+    return result;
+  }, [steps, model.scopes, comparison, parent]);
   const flowNodes = useMemo(
     () => new Map(model.flow.nodes.map((node) => [node.id, node])),
     [model],
@@ -353,7 +408,11 @@ export function PolicyGraphs({
           <h2>Policy structure</h2>
           <p>
             {model.source.policyId ?? 'Policy unavailable'}{' '}
-            <span className="policy-snapshot">Initial snapshot</span>
+            <span className="policy-snapshot">
+              {model.source.snapshot === 'revision'
+                ? 'Revision snapshot'
+                : 'Initial snapshot'}
+            </span>
           </p>
         </div>
         <p
@@ -592,6 +651,7 @@ export function PolicyGraphs({
                   key={box.id}
                   className="policy-step"
                   data-step-id={step.id}
+                  data-revision-change={annotations.get(step.id)}
                   data-selected={selected === step.id}
                   data-type={step.type}
                   style={{ ...position(box), height: 82 }}
@@ -604,7 +664,12 @@ export function PolicyGraphs({
                     title={`${step.label}\n${step.location}`}
                   >
                     <PolicyNodeKind appearance={stepAppearance[step.type]} />
-                    <strong>{step.label}</strong>
+                    <strong>
+                      {annotations.has(step.id)
+                        ? annotations.get(step.id) + ' · '
+                        : ''}
+                      {step.label}
+                    </strong>
                     <small title={subtitle}>{subtitle}</small>
                   </button>
                   {step.childScopeIds.length ? (

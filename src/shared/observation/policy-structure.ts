@@ -1,6 +1,6 @@
 import type { JsonValue } from '../../contracts/json.js';
 
-/** Static initial-definition projection. No coordinates, execution state or evaluated values. */
+/** Static definition projection. No coordinates, execution state or evaluated values. */
 export type StructureAvailability = 'complete' | 'partial' | 'unavailable';
 export type PolicyStepType =
   | 'invoke'
@@ -116,7 +116,7 @@ export interface PolicyStructure {
     experimentId: string;
     policyId: string | null;
     definitionDigest: string | null;
-    snapshot: 'initial';
+    snapshot: 'initial' | 'revision';
   };
   availability: {
     overall: StructureAvailability;

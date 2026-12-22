@@ -204,9 +204,11 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 实验取消、实验级预算耗尽和关键持久化失败仍会停止实验。版本和运行结果保存在 `.rsi/experiments/<experiment-id>/evolution/`（`revisions/`、`runs/`）下。
 
-在 Dashboard 打开 **Reflection & Memory → Reflection**，可以查看每次反思，包括未生成修订的尝试。选中记录后可查看已记录的触发方式、匹配次数、执行路径和原因。若生成了修订，可与父版本快照对比插件配置或资源。
+在 Dashboard 打开 **Reflection & Memory → Reflection**，按步骤、版本或结果筛选反思记录。每次尝试使用固定标识，显示触发方式、累计次数、耗时、授权来源、证据引用及原因。回滚会保留父版本和恢复来源。激活结果待确认或快照不可用时，不能据此推断策略未使用。
 
-**View Reflection call** 打开提出修改的调用。**First recorded calls for this revision** 按变更的绑定列出当前记录中最早关联该修订的业务调用。展开 **Call information**，点击 **Reflection revision** 可返回修订页面。仅凭修订 ID 无法确认插件实际使用了某个字段，也不能判断修改是否提升了效果。
+**Show Policy graph** 在父版本和选中版本间切换。节点标记新增、修改、删除和下一步。边界列表标出已完成与本轮跳过的步骤。配置和资源差异使用历史快照。**View Reflection call** 打开提出修订的调用。**Execution under this Policy** 中的链接打开具体业务调用尝试，可从 **Call information** 返回当时的 Policy 和绑定版本。
+
+插件在实际读取配置或资源后可调用 `context.reportRevisionUse?.('/historyWindow')`。Runtime 仅保留授权字段。页面区分已记录调用、交付和插件报告的使用。仅凭这些记录无法判断效果是否提升，仍需比较质量和成本。
 
 没有记录时，Dashboard 会区分 Reflection 已关闭和已开启但尚未触发。未记录开关的旧实验会显示状态未知。
 

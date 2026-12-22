@@ -54,6 +54,7 @@ interface CallExecutorOptions {
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
+  grantedFields?(binding: string): string[];
   sources?: ReadonlyMap<string, string[]>;
   memoryForBinding?(bindingId: string): ActiveMemory | null;
   retryCalls?: ReadonlyMap<string, JsonObject>;
@@ -538,6 +539,17 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         };
         logger.debug('Running {label}', { ...info, label, activeTask });
         let committed = false;
+        const reported = new Set<string>();
+        const granted =
+          revisionRef && !evolutionCall
+            ? options.grantedFields?.(bindingId)
+            : undefined;
+        ctx = ctx.extend({
+          reportRevisionUse(...pointers: string[]) {
+            for (const pointer of pointers)
+              if (granted?.includes(pointer)) reported.add(pointer);
+          },
+        });
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
         const commit = (value: CallOutcome): Promise<boolean> => {
@@ -545,6 +557,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             if (committed) return false;
             await records.finishCall(receipt, {
               ...value,
+              ...(reported.size ? { usedRevisionFields: [...reported] } : {}),
               finishedAt: new Date().toISOString(),
             });
             committed = true;
@@ -608,6 +621,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               () => {},
             );
             await write;
+          }
+          if (revisionRef && !evolutionCall) {
+            await records.confirmRevisionDelivery(receipt);
           }
           const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);

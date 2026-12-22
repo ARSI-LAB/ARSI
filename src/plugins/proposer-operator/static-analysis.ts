@@ -240,6 +240,11 @@ export async function prepareStatic(
       'Static diagnosis did not produce a valid result; no empty-diagnosis claim is available',
     );
   }
+  const history =
+    config.historyWindow === 0
+      ? []
+      : (prior?.summaries ?? []).slice(-(config.historyWindow ?? 5));
+  context.reportRevisionUse?.('/historyWindow');
   return {
     parent: await readOperatorCandidate(identity.entryCandidateRef, context),
     baseline: await readAssessment(
@@ -250,10 +255,7 @@ export async function prepareStatic(
     analysisRef,
     generationContext: {
       analysis,
-      history:
-        config.historyWindow === 0
-          ? []
-          : (prior?.summaries ?? []).slice(-(config.historyWindow ?? 5)),
+      history,
       hardwareContext: hardware?.text ?? null,
     },
     generatePrompt: loaded.prompts.generate,

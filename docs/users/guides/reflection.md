@@ -204,9 +204,11 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 
 Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and run results live under `.rsi/experiments/<experiment-id>/evolution/` (`revisions/`, `runs/`).
 
-In the Dashboard, open **Reflection & Memory → Reflection** to see each attempt, including attempts that produced no revision. Select an entry to inspect the trigger, match count, execution path and reason when recorded. For a revision, compare plugin configuration or resources with the parent snapshot.
+In the Dashboard, open **Reflection & Memory → Reflection** to filter attempts by step, version or outcome. Each attempt has a stable identity and shows its trigger, cumulative count, duration, permissions, evidence reference and reason when available. A rollback retains its parent and restoration source. Pending activation or missing history leaves use unconfirmed.
 
-**View Reflection call** opens the call that proposed the change. For each changed binding, **First recorded calls for this revision** links to the earliest matching business call in the current records. Expand **Call information** and follow **Reflection revision** to return. A matching revision ID alone cannot confirm that the plugin used a particular field or that the change improved the result.
+**Show Policy graph** switches between the parent and the selected version. Nodes mark additions, changes, removals and the next step. The boundary lists completed and skipped steps for this visit. Configuration and resource comparisons use historical snapshots. **View Reflection call** opens the proposing call. Links in **Execution under this Policy** open exact business attempts. Return to their Policy and binding versions from **Call information**.
+
+Plugins can call `context.reportRevisionUse?.('/historyWindow')` after consuming a setting or resource. Runtime retains only granted fields. The Dashboard distinguishes recorded calls, delivery and plugin-reported use. Assess improvements separately by comparing quality and cost.
 
 With no records, the Dashboard distinguishes disabled Reflection from an enabled rule that has not fired. Older experiments without a recorded setting show an unknown status.
 

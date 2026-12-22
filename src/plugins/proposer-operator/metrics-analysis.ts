@@ -170,6 +170,7 @@ export async function prepareMetrics(
         : prior.summaries.slice(-(config.historyWindow ?? 5)),
     staticHistory: staticHistory?.summaries ?? [],
   };
+  context.reportRevisionUse?.('/historyWindow');
   if (input.action === 'propose') {
     const diagnosis = await requestOperatorDiagnosis(
       'diagnose-metrics',

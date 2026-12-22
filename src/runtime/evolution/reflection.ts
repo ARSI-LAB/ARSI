@@ -1,3 +1,4 @@
+import type { PreparedStrategy } from './strategy.js';
 import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import {
@@ -620,6 +621,42 @@ async function reviseResources(
     }
     return { configs, after, prepared };
   }
+  function configChanges(configs: Map<string, JsonObject>): JsonObject[] {
+    const edits: JsonObject[] = [];
+    for (const {
+      binding,
+      values,
+      fields,
+      configSchema,
+    } of parameters.values()) {
+      const config = configs.get(binding);
+      if (!config) continue;
+      const current = selectParameters(
+        configSchema,
+        config,
+        {},
+        Object.keys(fields),
+      ).values;
+      for (const pointer of Object.keys(fields)) {
+        const before = values[pointer],
+          after = current[pointer];
+        if (before === undefined && after === undefined) continue;
+        if (
+          before !== undefined &&
+          after !== undefined &&
+          canonical(before) === canonical(after)
+        )
+          continue;
+        edits.push({
+          binding,
+          pointer,
+          ...(before === undefined ? {} : { before }),
+          ...(after === undefined ? {} : { after }),
+        });
+      }
+    }
+    return edits;
+  }
   const selectedConstraints = canonical(input.editConstraints);
   const directories = roots
     .filter((root) => root.kind === 'directory')
@@ -657,25 +694,12 @@ async function reviseResources(
                   valid: true,
                   changedFiles: [...changedFilePaths(prior, parseFiles(tree))],
                   changedBindings: [...configs.keys()],
+                  configChanges: configChanges(configs),
                   addedFields: Object.keys(
                     object(prepared.change.record.added),
                   ),
                   restoredFrom: prepared.rollback?.ref ?? null,
-                  scopes: prepared.change.stack.map(
-                    ({ frame, block, next, active }) => ({
-                      path: frame.path,
-                      active: active?.id ?? null,
-                      nextStep: frame.control ?? block.steps[next]?.id ?? null,
-                      preserved: [...frame.visited],
-                      skipped: block.steps
-                        .slice(0, next)
-                        .filter(
-                          (step) =>
-                            !frame.visited.has(step.id) && step !== active,
-                        )
-                        .map((step) => step.id),
-                    }),
-                  ),
+                  scopes: continuationSummary(prepared),
                 };
               } catch (error) {
                 const redact = redactConfiguration(object(options.bindings));
@@ -768,6 +792,7 @@ async function reviseResources(
             triggers: strategy.triggers,
           },
           transition: strategy.change.record,
+          continuation: continuationSummary(strategy),
           ...(strategy.rollback
             ? { restoredFrom: strategy.rollback.ref! }
             : {}),
@@ -781,6 +806,7 @@ async function reviseResources(
     generationPolicyScopeId: options.invocation.policyScopeId,
     bindings,
     changedBindings,
+    configChanges: configChanges(configs),
     sourceRoots: roots,
     ...(targetRules ? { targetRules } : {}),
     resourceRef: after,
@@ -812,4 +838,17 @@ async function reviseResources(
       strategy.change,
     );
   return finish('activated', prepared);
+}
+
+function continuationSummary(prepared: PreparedStrategy): JsonObject[] {
+  return prepared.change.stack.map(({ frame, block, next, active }) => ({
+    path: frame.path,
+    active: active?.id ?? null,
+    nextStep: frame.control ?? block.steps[next]?.id ?? null,
+    preserved: [...frame.visited],
+    skipped: block.steps
+      .slice(0, next)
+      .filter((step) => !frame.visited.has(step.id) && step !== active)
+      .map((step) => step.id),
+  }));
 }

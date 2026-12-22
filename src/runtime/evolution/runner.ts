@@ -1,3 +1,4 @@
+import { grantedFields } from './schema.js';
 import { persistFact, PersistenceError } from '../storage/persistence-error.js';
 import type {
   Binding,
@@ -34,6 +35,7 @@ export interface CycleOptions {
     attempt?: string;
   };
   triggerCount?: number;
+  activeRevision?: string | null;
   priorAttempts?: readonly JsonObject[];
   context: RuntimeContext;
   directory: string;
@@ -146,6 +148,23 @@ export async function runEvolutionCycle(
     policyScopeId: invocation.policyScopeId,
     stepPath: invocation.stepPath,
     triggerPath: invocation.triggerPath,
+    ...('targets' in config
+      ? {
+          parentRef: options.activeRevision ?? null,
+          authority: config.authority ?? 'default',
+          grants: [
+            ...Object.keys(config.targets).flatMap((name) =>
+              grantedFields(config, name).map((pointer) => name + pointer),
+            ),
+            ...(config.strategy?.policy ? ['Policy flow'] : []),
+            ...(config.strategy?.state ? ['State additions'] : []),
+            ...(config.strategy?.triggers ?? []).map(
+              (name) => name + ' trigger',
+            ),
+          ],
+          evidenceView: config.evidenceView,
+        }
+      : {}),
     triggerOn: config.trigger.on,
     triggerEvery: config.trigger.every,
     ...(options.triggerCount === undefined
@@ -166,7 +185,12 @@ export async function runEvolutionCycle(
       revisionRefs: status === 'activated' ? (data.revisions ?? {}) : {},
       memoryRef: data.memoryRef ?? null,
     });
-    await save(status, { ...data, result, reason: result.reason });
+    await save(status, {
+      ...data,
+      result,
+      reason: result.reason,
+      finishedAt: new Date().toISOString(),
+    });
     return result;
   };
   const elapsed = Date.now() - Date.parse(startedAt);

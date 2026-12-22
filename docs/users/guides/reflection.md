@@ -206,7 +206,7 @@ Experiment cancellation, experiment-wide budget exhaustion, and critical persist
 
 In the Dashboard, open **Reflection & Memory → Reflection** to filter attempts by step, version or outcome. Each attempt has a stable identity and shows its trigger, cumulative count, duration, permissions, evidence reference and reason when available. A rollback retains its parent and restoration source. Pending activation or missing history leaves use unconfirmed.
 
-**Show Policy graph** switches between the parent and the selected version. Nodes mark additions, changes, removals and the next step. The boundary lists completed and skipped steps for this visit. Configuration and resource comparisons use historical snapshots. **View Reflection call** opens the proposing call. Links in **Execution under this Policy** open exact business attempts. Return to their Policy and binding versions from **Call information**.
+**Show Policy graph** switches between the parent and the selected version. The graph opens the blocks active at the switch. Public read-only dashboards hide snapshot application controls. Nodes mark additions, changes, removals and the next step. The boundary lists completed and skipped steps for this visit. Configuration and resource comparisons use historical snapshots. **View Reflection call** opens the proposing call. Links in **Execution under this Policy** open exact business attempts. Return to their Policy and binding versions from **Call information**.
 
 Plugins can call `context.reportRevisionUse?.('/historyWindow')` after consuming a setting or resource. Runtime retains only granted fields. The Dashboard distinguishes recorded calls, delivery and plugin-reported use. Assess improvements separately by comparing quality and cost.
 

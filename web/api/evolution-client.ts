@@ -6,6 +6,7 @@ export interface EvolutionRecord {
   triggerEvery: number | null;
   hasConfiguration: boolean;
   hasResources: boolean;
+  readOnly: boolean;
   binding: string | null;
   bindings: string[];
   changedBindings: string[];
@@ -100,6 +101,7 @@ export function parseEvolution(raw: unknown): EvolutionRecord[] {
       triggerEvery: positive(item.triggerEvery),
       hasConfiguration: item.hasConfiguration === true,
       hasResources: item.hasResources !== false,
+      readOnly: item.readOnly === true,
       binding: optional(item.binding),
       bindings: Array.isArray(item.bindings) ? item.bindings.map(text) : [],
       changedBindings: Array.isArray(item.changedBindings)

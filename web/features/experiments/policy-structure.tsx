@@ -172,7 +172,6 @@ export function PolicyGraphs({
   const [activeExpression, setActiveExpression] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [fullData, setFullData] = useState(true);
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [viewports, setViewports] = useState<
     Record<View, PolicyViewportState | null>
   >({ flow: null, data: null });
@@ -191,9 +190,10 @@ export function PolicyGraphs({
     () => new Map(model.data.nodes.map((node) => [node.id, node])),
     [model],
   );
-  const annotations = useMemo(() => {
+  const { annotations, activeBlocks } = useMemo(() => {
     const result = new Map<string, string>();
-    if (!comparison) return result;
+    const activeBlocks = new Set<string>();
+    if (!comparison) return { annotations: result, activeBlocks };
     const scopes = new Map(model.scopes.map((s) => [s.id, s]));
     function pathFor(step: StructureStep): string {
       const scope = scopes.get(step.scopeId);
@@ -209,27 +209,28 @@ export function PolicyGraphs({
     const changes = new Map(
       comparison.strategyChanges.map((change) => [change.path, change.action]),
     );
-    const boundary = new Set(
-      comparison.continuation
-        .filter((scope) => !scope.active && scope.nextStep)
-        .map(
-          (scope) =>
-            scope.path.replace(
-              /\/(iteration-\d+|key-[a-f0-9]{64})(?=\/|$)/g,
-              '',
-            ) +
-            '/' +
-            scope.nextStep,
-        ),
-    );
+    const boundary = new Set<string>();
+    const containers = new Set<string>();
+    for (const scope of comparison.continuation) {
+      const path = scope.path.replace(
+        /\/(iteration-\d+|key-[a-f0-9]{64})(?=\/|$)/g,
+        '',
+      );
+      if (scope.active) containers.add(path + '/' + scope.active);
+      else if (scope.nextStep) boundary.add(path + '/' + scope.nextStep);
+    }
     for (const step of steps.values()) {
       const path = pathFor(step);
+      if (containers.has(path)) activeBlocks.add(step.id);
       const action = changes.get(path);
       if (!parent && boundary.has(path)) result.set(step.id, 'next');
       else if (action) result.set(step.id, action);
     }
-    return result;
+    return { annotations: result, activeBlocks };
   }, [steps, model.scopes, comparison, parent]);
+  const [expanded, setExpanded] = useState<Set<string>>(
+    () => new Set(activeBlocks),
+  );
   const flowNodes = useMemo(
     () => new Map(model.flow.nodes.map((node) => [node.id, node])),
     [model],

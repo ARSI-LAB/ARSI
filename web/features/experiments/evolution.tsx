@@ -547,6 +547,7 @@ function Detail({
       </div>
       {record.resourceRef &&
       record.hasResources &&
+      !record.readOnly &&
       !record.inProgress &&
       (memory || record.kind === 'initial' || record.status === 'activated') &&
       record.status !== 'rejected' ? (

@@ -44,7 +44,12 @@ export function registerEvolutionRoutes(
     app.get<{ Params: { id: string } }>(
       `/api/observation/experiments/:id/${kind}`,
       { schema: { params } },
-      (request) => queries.evolution(request.params.id, kind),
+      async (request) => {
+        const rows = await queries.evolution(request.params.id, kind);
+        return publicReadOnly
+          ? rows.map((row) => ({ ...row, readOnly: true }))
+          : rows;
+      },
     );
     const service = kind === 'memories' ? 'memory' : 'reflection';
     const assertOwnership = ({ id, ref }: Params) =>

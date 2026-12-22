@@ -4,7 +4,10 @@ import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseOverview } from '../../web/api/observation-client.js';
-import { createServer } from '../../src/entries/web/server.js';
+import {
+  createServer,
+  type ServerRuntime,
+} from '../../src/entries/web/server.js';
 import { seedEvolution } from '../fixtures/evolution/seed.js';
 import {
   parseEvolution,
@@ -59,7 +62,7 @@ test('evolution HTTP projects owned records, previews changes and applies throug
       startedAt: `2026-11-05T01:0${minute}:00.000Z`,
       status: 'succeeded',
     });
-  const server = await createServer({
+  const runtime: ServerRuntime = {
     manager: {
       ...f,
       artifactsFor: () => f.artifacts,
@@ -70,7 +73,10 @@ test('evolution HTTP projects owned records, previews changes and applies throug
       cancel: async () => {},
     },
     registry: { catalog: () => ({ plugins: [], policies: [] }) },
-  });
+  };
+  const server = await createServer(runtime);
+  const readOnly = await createServer(runtime, { publicReadOnly: true });
+  t.after(() => readOnly.close());
   t.after(() => server.close());
   const base = '/api/observation/experiments/evolution-run';
   assert.equal(
@@ -90,6 +96,13 @@ test('evolution HTTP projects owned records, previews changes and applies throug
   const revisions = await server.inject(`${base}/revisions`);
   assert.equal(revisions.statusCode, 200);
   const chain = parseEvolution(revisions.json());
+  assert.ok(chain.every((item) => !item.readOnly));
+  for (const kind of ['revisions', 'memories']) {
+    const rows = parseEvolution(
+      (await readOnly.inject(base + '/' + kind)).json(),
+    );
+    assert.ok(rows.length && rows.every((item) => item.readOnly));
+  }
   assert.deepEqual(
     chain.map((r) => [r.id, r.depth]),
     [

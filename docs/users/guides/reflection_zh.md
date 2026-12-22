@@ -206,7 +206,7 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 在 Dashboard 打开 **Reflection & Memory → Reflection**，按步骤、版本或结果筛选反思记录。每次尝试使用固定标识，显示触发方式、累计次数、耗时、授权来源、证据引用及原因。回滚会保留父版本和恢复来源。激活结果待确认或快照不可用时，不能据此推断策略未使用。
 
-**Show Policy graph** 在父版本和选中版本间切换。节点标记新增、修改、删除和下一步。边界列表标出已完成与本轮跳过的步骤。配置和资源差异使用历史快照。**View Reflection call** 打开提出修订的调用。**Execution under this Policy** 中的链接打开具体业务调用尝试，可从 **Call information** 返回当时的 Policy 和绑定版本。
+**Show Policy graph** 在父版本和选中版本间切换。流程图自动展开切换时活动的步骤块。公开只读模式隐藏快照写回入口。节点标记新增、修改、删除和下一步。边界列表标出已完成与本轮跳过的步骤。配置和资源差异使用历史快照。**View Reflection call** 打开提出修订的调用。**Execution under this Policy** 中的链接打开具体业务调用尝试，可从 **Call information** 返回当时的 Policy 和绑定版本。
 
 插件在实际读取配置或资源后可调用 `context.reportRevisionUse?.('/historyWindow')`。Runtime 仅保留授权字段。页面区分已记录调用、交付和插件报告的使用。仅凭这些记录无法判断效果是否提升，仍需比较质量和成本。
 

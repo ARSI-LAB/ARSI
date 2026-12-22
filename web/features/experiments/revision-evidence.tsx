@@ -118,7 +118,7 @@ function Visits({
                   </td>
                   <td>{v.status}</td>
                   <td>
-                    {[v.inputCandidate, v.outputCandidate].map(
+                    {[...new Set([v.inputCandidate, v.outputCandidate])].map(
                       (candidate, index) =>
                         candidate ? (
                           <React.Fragment key={index}>

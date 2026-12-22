@@ -219,7 +219,9 @@ test('Reflection preserves root overrides and resumes from locked definitions wi
     (record) => record.experimentId === 'scoped' && record.kind === 'initial',
   );
   assert(initialRevision);
-  const preview = await manager.reflection().show(string(initialRevision.ref));
+  const preview = await manager
+    .snapshots('reflection')
+    .show(string(initialRevision.ref));
   assert.equal(
     preview.applicationAllowed,
     true,

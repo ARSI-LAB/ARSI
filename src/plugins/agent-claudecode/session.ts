@@ -1,3 +1,4 @@
+import { nativeTask } from '../../shared/agent-memory.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import { claudeObservations } from './observations.js';
 import type {
@@ -51,7 +52,7 @@ export async function runSession(options: {
   // Submit the fully composed user message without native slash-command routing.
   const frame = JSON.stringify({
     type: 'user',
-    message: { role: 'user', content: request.message },
+    message: { role: 'user', content: nativeTask(request) },
     parent_tool_use_id: null,
     session_id: 'default',
     client_composed: true,
@@ -110,7 +111,7 @@ export async function runSession(options: {
     options.launch,
     {
       record,
-      taskMessage: request.message,
+      taskMessage: nativeTask(request),
     },
   );
   if (!result) throw new Error('Claude Code returned no terminal result');

@@ -9,6 +9,7 @@ import { join } from 'node:path';
 import { test } from 'node:test';
 import { defineContract, type JsonObject } from '../../src/contracts/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
+import { registerMemory } from '../helpers/memory-agent.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
@@ -416,38 +417,35 @@ test('resume rejects earlier definition lock formats before modifying the experi
   }
 });
 
-test('resume preserves a definition locked before Memory supported message templates', async () => {
+test('resume rejects a different implementation of a locked Memory plugin', async () => {
+  let unregister!: () => void;
   const { managerFixture } = await import('../helpers/manager-fixture.js');
   const fixture = await managerFixture(
     async () => {
       throw new Error('interrupt before completion');
     },
-    { plugins: [piDefinition], policy: { defaults: { memory: true } } },
+    {
+      plugins: [piDefinition],
+      register: (registry) => {
+        unregister = registerMemory(registry);
+      },
+      policy: { defaults: { memory: true } },
+    },
   );
   try {
     const { manager } = fixture;
     const { registry } = manager.options;
-    const configSchema = object(structuredClone(memoryDefinition.configSchema));
-    delete object(configSchema.properties).messageTemplates;
-    const unregister = registry.registerOperation({
-      ...memoryDefinition,
-      configSchema,
-    });
     await assert.rejects(fixture.run(), /interrupt before completion/);
     const failed = await manager.get('test');
     const definition = await manager.facts.read('definitions', 'test');
-    assert.ok(
-      !Object.hasOwn(
-        object(object(definition.memory).config),
-        'messageTemplates',
-      ),
-    );
-
+    assert.equal(object(definition.memory).plugin, memoryDefinition.id);
+    const configSchema = object(structuredClone(memoryDefinition.configSchema));
+    object(configSchema.properties).newOption = { type: 'boolean' };
     unregister();
-    registry.registerOperation(memoryDefinition);
+    registry.registerOperation({ ...memoryDefinition, configSchema });
     await assert.rejects(
       manager.run(String(failed.recipePath), { id: 'test', resume: true }),
-      /Locked runtime evolution implementation changed: memory\.agent/,
+      /Locked runtime evolution implementation changed: memory\.experience/,
     );
     assert.deepEqual(await manager.get('test'), failed);
     assert.deepEqual(

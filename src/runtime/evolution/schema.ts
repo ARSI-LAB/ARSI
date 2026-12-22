@@ -1,4 +1,5 @@
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
+import type { JsonSchema } from '../../contracts/index.js';
 import {
   runtimeEvolutionNames,
   reflectionParameterRulesSchema,
@@ -23,8 +24,6 @@ export type RuntimeEvolutionObserve = {
 };
 type RuntimeEvolutionConfig = {
   digest: string;
-  goal: string;
-  goalFile: string;
   plugin: string;
   config: JsonObject;
   agentBinding?: { plugin: string; config: JsonObject };
@@ -38,10 +37,22 @@ type RuntimeEvolutionConfig = {
 };
 export type MemoryConfig = RuntimeEvolutionConfig & {
   consumers: string[];
-  seed?: { directory: string };
-  seedArtifactRef?: string;
+  library: string;
+  shared?: string;
+  maxMaterialBytes: number;
+  recommendation:
+    | false
+    | {
+        agentRef: string;
+        limit: number;
+        timeoutSeconds: number;
+        maxToolCalls: number;
+      };
+  policy?: JsonObject;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
+  goal: string;
+  goalFile: string;
   evidenceWindow?: ReflectionEvidenceWindow;
   targets: Record<
     string,
@@ -50,6 +61,33 @@ export type ReflectionConfig = RuntimeEvolutionConfig & {
 };
 const text = { type: 'string', minLength: 1 };
 const number = { type: 'integer', minimum: 1 };
+
+/** File resources owned by a module outside its plugin configuration. */
+export const evolutionResourceSchemas: Partial<
+  Record<RuntimeEvolutionKind, JsonSchema>
+> = {
+  reflection: {
+    type: 'object',
+    properties: { goalFile: { type: 'string', 'x-rsi-path': 'file' } },
+  },
+};
+
+export function lockedEvolution(definition: JsonObject): {
+  lockedEvolution: true;
+  memory?: MemoryConfig;
+  reflection?: ReflectionConfig;
+} {
+  return {
+    lockedEvolution: true,
+    ...(definition.memory
+      ? { memory: parseLockedConfig('memory', definition.memory) }
+      : {}),
+    ...(definition.reflection
+      ? { reflection: parseLockedConfig('reflection', definition.reflection) }
+      : {}),
+  };
+}
+
 export function parseLockedConfig(kind: 'memory', raw: JsonValue): MemoryConfig;
 export function parseLockedConfig(
   kind: 'reflection',
@@ -66,20 +104,18 @@ export function parseLockedConfig(
       required: [
         'digest',
         'plugin',
-        'goal',
-        'goalFile',
         'config',
         'trigger',
         'observe',
         'evidenceView',
         'budget',
-        kind === 'memory' ? 'consumers' : 'targets',
+        ...(kind === 'memory'
+          ? ['consumers', 'library', 'maxMaterialBytes', 'recommendation']
+          : ['targets', 'goal', 'goalFile']),
       ],
       properties: {
         digest: text,
         plugin: text,
-        goal: text,
-        goalFile: text,
         config: { type: 'object' },
         agentBinding: {
           type: 'object',
@@ -118,15 +154,35 @@ export function parseLockedConfig(
         ...(kind === 'memory'
           ? {
               consumers: runtimeEvolutionNames,
-              seed: {
-                type: 'object',
-                properties: { directory: text },
-                required: ['directory'],
-                additionalProperties: false,
+              library: text,
+              shared: text,
+              maxMaterialBytes: number,
+              policy: { type: 'object' },
+              recommendation: {
+                oneOf: [
+                  { const: false },
+                  {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: [
+                      'agentRef',
+                      'limit',
+                      'timeoutSeconds',
+                      'maxToolCalls',
+                    ],
+                    properties: {
+                      agentRef: text,
+                      limit: number,
+                      timeoutSeconds: number,
+                      maxToolCalls: number,
+                    },
+                  },
+                ],
               },
-              seedArtifactRef: text,
             }
           : {
+              goal: text,
+              goalFile: text,
               evidenceWindow: { enum: [...runtimeEvolutionEvidenceWindows] },
               targets: {
                 type: 'object',

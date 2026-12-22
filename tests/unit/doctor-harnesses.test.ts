@@ -2,7 +2,6 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   access,
-  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -216,7 +215,8 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
       'evaluator.sdk.coverage',
       'evaluator.sdk.network',
       'memory.binding.agentRef',
-      'memory.prepare-project',
+      'memory.prompts',
+      'memory.library',
       'reflection.binding.agentRef',
       'reflection.prepare-project',
       independentChecks[name],
@@ -478,19 +478,19 @@ test('identical scripted Recipe checks stay deterministic across two conversatio
   verifyReport(reduceLatency);
 });
 
-test('Doctor checks Memory seed contents, permits a future directory, and reports built-in Reflection destinations', async (t) => {
+test('Doctor checks a named Memory library without creating it and reports built-in Reflection destinations', async (t) => {
   const f = await fixture(t, 'dsh-harness2');
   delete object(f.data.bindings).domainProposer;
   f.data.reflection = true;
-  f.data.memory = { configFile: './memory-directory.yaml' };
+  f.data.memory = { configFile: './memory-library.yaml' };
   await writeFile(
-    join(dirname(f.path), 'memory-directory.yaml'),
-    JSON.stringify({ directory: './new-memory' }),
+    join(dirname(f.path), 'memory-library.yaml'),
+    JSON.stringify({ library: 'team' }),
   );
   await writeFile(f.path, JSON.stringify(f.data));
   const report = await doctorRecipe(f.runtime, f.path);
   assert.equal(
-    report.checks.find((check) => check.id === 'memory.directory')?.status,
+    report.checks.find((check) => check.id === 'memory.library')?.status,
     'passed',
     JSON.stringify(report.checks),
   );
@@ -498,34 +498,18 @@ test('Doctor checks Memory seed contents, permits a future directory, and report
     report.checks.find((check) => check.id === 'reflection.targets')?.status,
     'passed',
   );
-  const directory = join(dirname(f.path), 'new-memory');
-  const path = join(directory, 'lesson.md');
-  await mkdir(directory);
-  const seedChecks = async () => {
-    const { checks } = await doctorRecipe(f.runtime, f.path);
-    return new Map(checks.map((check) => [check.id, check]));
-  };
-  await writeFile(path, 'Learned from training.');
-  assert.equal((await seedChecks()).get('memory.directory')?.status, 'passed');
-  for (const [bytes, reason] of [
-    [Buffer.from([0]), /Binary Memory resource: lesson\.md/],
-    [Buffer.from([0xff]), /Invalid UTF-8 Memory resource: lesson\.md/],
-  ] as const) {
-    await writeFile(path, bytes);
-    const checks = await seedChecks();
-    const check = checks.get('memory.directory');
-    assert.equal(check?.status, 'failed');
-    assert.match(check.reason ?? '', reason);
-    assert.equal(checks.get('memory.plugin')?.status, 'unchecked');
-    assert.equal(checks.has('memory.prepare-project'), false);
-    assert.equal(checks.get('reflection.prepare-project')?.status, 'passed');
-  }
-  if (process.platform !== 'win32') {
-    await writeFile(path, 'executable text');
-    await chmod(path, 0o755);
-    const checks = await seedChecks();
-    const check = checks.get('memory.directory');
-    assert.equal(check?.status, 'failed');
-    assert.match(check.reason ?? '', /Executable Memory file: lesson\.md/);
-  }
+  const path = join(f.runtime.manager.directory, 'memory', 'team');
+  await assert.rejects(access(path), { code: 'ENOENT' });
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, 'memory.sqlite'), 'invalid database');
+  const failure = await doctorRecipe(f.runtime, f.path);
+  assert.equal(
+    failure.checks.find((check) => check.id === 'memory.library')?.status,
+    'failed',
+  );
+  assert.equal(
+    failure.checks.find((check) => check.id === 'reflection.prepare-project')
+      ?.status,
+    'passed',
+  );
 });

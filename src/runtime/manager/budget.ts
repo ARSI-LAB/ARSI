@@ -39,7 +39,9 @@ export class BudgetLedger {
   private snapshot: BudgetSnapshot = { usage: {}, scopes: {} };
   private pending = Promise.resolve();
   constructor(
-    private readonly records: Pick<ExperimentRecords, 'recordUsage'>,
+    private readonly records:
+      | Pick<ExperimentRecords, 'recordUsage'>
+      | undefined,
     private readonly limits: Record<string, number>,
     private readonly fail: (error: unknown) => void,
   ) {}
@@ -57,9 +59,12 @@ export class BudgetLedger {
 
   admit(
     context: RuntimeContext,
-    publish: (operation: OperationCharge) => Promise<void>,
+    publish: (operation?: OperationCharge) => Promise<void>,
   ): Promise<void> {
-    return this.debit('operations', 1, context, publish);
+    // Independent executions publish receipts but keep their charges in this ledger.
+    return this.debit('operations', 1, context, (operation) =>
+      publish(this.records ? operation : undefined),
+    );
   }
 
   charge(
@@ -67,8 +72,8 @@ export class BudgetLedger {
     amount: number,
     context: RuntimeContext,
   ): Promise<void> {
-    return this.debit(metric, amount, context, ({ scope, counters }) =>
-      this.records.recordUsage(
+    return this.debit(metric, amount, context, async ({ scope, counters }) =>
+      this.records?.recordUsage(
         metric,
         amount,
         context.callId,

@@ -52,7 +52,7 @@ arsi（Recursive Self-Improvement）是面向 Agent 和 AI 基础设施的插件
 | 概念                | 含义                                                                                                                                        |
 | ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
 | Candidate（候选）   | 优化对象的一个版本。同时关联该版本保存的文件或配置，并记录父候选和所属实验。<br>由 Application 负责初始化和提交候选，Manager 管理候选记录。 |
-| Artifact（制品）    | 不可变的已保存内容。例如 JSON 文档或文件树快照。候选文件、Memory 和证据内容都可以保存为制品。                                               |
+| Artifact（制品）    | 不可变的已保存内容。例如 JSON 文档或文件树快照。候选文件和证据内容都可以保存为制品。                                               |
 | Measurement（测量） | 与候选关联的评测记录，包括执行状态、覆盖率、评测条件、指标和证据引用。                                                                      |
 
 步骤之间传递 `candidateRef`、`artifactRef`、`measurementRef` 等标识，分别用来找到对应的候选、保存内容和评测记录。数据定义见 [Candidate 模型](../../../src/contracts/models/candidate.ts)和 [Measurement 模型](../../../src/contracts/models/measurement.ts)。
@@ -80,7 +80,7 @@ Memory 和 Reflection 默认使用 `training`。需要对评判结果盲测时�
 
 ## 插件级自进化
 
-Memory 和 Reflection 在插件层提供运行时演进能力。在 Policy 或 Recipe 中引用外部文件，在文件中配置串行触发边界、证据范围和目标。
+Memory 将发现整理到项目内指定的经验库，为接入的 Agent 提供推荐和查询工具。Reflection 修订选定的插件资源。Policy 和 Recipe 可通过外部文件配置触发时机、证据范围和目标。
 
 具体配置与更新生效方式见 [Memory 使用指南](../guides/memory_zh.md)和 [Reflection 使用指南](../guides/reflection_zh.md)；可用实现见[内置组件](../guides/built-in-components_zh.md)。
 
@@ -118,7 +118,7 @@ sequenceDiagram
   Proposer->>Core: 读取候选和授权执行记录
   Core-->>Proposer: 候选文件与执行记录
   Proposer->>Core: 使用当前项目调用 Agent
-  Core->>Agent: 请求文件修改方案，有可用 Memory 时附上固定版本
+  Core->>Agent: 请求文件修改方案，接入 Memory 时附上相关发现和查询工具
   Agent->>Agent: 编辑候选副本
   Agent-->>Core: 完成任务，可附上说明
   Core-->>Proposer: 已保存的文件快照和说明

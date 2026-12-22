@@ -149,6 +149,53 @@ async function artifactDecision(
   };
 }
 
+function candidateReader(
+  context: RuntimeContext,
+): (ref: string) => Promise<Snapshot> {
+  const snapshots = new Map<string, Snapshot>();
+  async function snapshot(ref: string): Promise<Snapshot> {
+    const cached = snapshots.get(ref);
+    if (cached) return cached;
+    const candidate = await context.readCandidate(ref);
+    if (candidate.experimentId !== context.experimentId)
+      throw new Error('Observed candidate belongs to another experiment');
+    const artifact = await context.artifacts.readJson(candidate.artifactRef);
+    const files =
+      artifact &&
+      typeof artifact === 'object' &&
+      !Array.isArray(artifact) &&
+      artifact.kind === 'file-tree'
+        ? parseFileTree(artifact).files
+        : [
+            {
+              path: 'candidate.json',
+              mode: 0o644,
+              base64: Buffer.from(canonical(artifact)).toString('base64'),
+            },
+          ];
+    const value = {
+      candidate,
+      files: new Map(files.map((file) => [file.path, file])),
+    };
+    snapshots.set(ref, value);
+    return value;
+  }
+
+  return snapshot;
+}
+
+/** Compare the published candidate and its real parent, independent of the plugin's proposed diff. */
+export async function candidatePatch(
+  context: RuntimeContext,
+  ref: string,
+): Promise<string | undefined> {
+  const read = candidateReader(context);
+  const after = await read(ref);
+  const parent = after.candidate.parentRef;
+  if (!parent) return undefined;
+  return diffTrees(await read(parent), after);
+}
+
 /** Project only candidates referenced by selected calls and their explicit diff anchors. */
 export async function projectCandidateEvidence(
   context: RuntimeContext,
@@ -209,34 +256,7 @@ export async function projectCandidateEvidence(
       ? (await context.applicationMetadata()).initialCandidateRef
       : null;
   if (typeof baseline === 'string') refs.add(baseline);
-  const snapshots = new Map<string, Snapshot>();
-  async function snapshot(ref: string): Promise<Snapshot> {
-    const cached = snapshots.get(ref);
-    if (cached) return cached;
-    const candidate = await context.readCandidate(ref);
-    if (candidate.experimentId !== context.experimentId)
-      throw new Error('Observed candidate belongs to another experiment');
-    const artifact = await context.artifacts.readJson(candidate.artifactRef);
-    const files =
-      artifact &&
-      typeof artifact === 'object' &&
-      !Array.isArray(artifact) &&
-      artifact.kind === 'file-tree'
-        ? parseFileTree(artifact).files
-        : [
-            {
-              path: 'candidate.json',
-              mode: 0o644,
-              base64: Buffer.from(canonical(artifact)).toString('base64'),
-            },
-          ];
-    const value = {
-      candidate,
-      files: new Map(files.map((file) => [file.path, file])),
-    };
-    snapshots.set(ref, value);
-    return value;
-  }
+  const snapshot = candidateReader(context);
   const candidates: JsonObject[] = [];
   let difference = 0;
   const inlineLimit = Math.max(512, Math.floor(24000 / Math.max(1, refs.size)));

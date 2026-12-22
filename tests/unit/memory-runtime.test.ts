@@ -1,0 +1,1084 @@
+import test, { type TestContext } from 'node:test';
+import assert from 'node:assert/strict';
+import { join } from 'node:path';
+import { execFileSync, spawnSync } from 'node:child_process';
+import { MemorySync } from '../../src/runtime/services/memory-sync.js';
+import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
+import { appendFile, writeFile } from 'node:fs/promises';
+import { stringify } from 'yaml';
+import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+import { object, string } from '../../src/shared/json.js';
+import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
+import { editLibrary } from '../../src/runtime/services/experience-library.js';
+import { ObservationQueries } from '../../src/runtime/services/observation.js';
+import { parseCallDetail } from '../../web/api/observation-client.js';
+import { snapshotLibrary } from '../../src/runtime/services/memory-transfer.js';
+import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
+import { typedArtifact } from '../../src/contracts/models/measurement.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
+import {
+  scriptedAgent,
+  registerMemory,
+  assignments,
+  reviewed,
+  messageData,
+  inspectAssignment,
+  type AgentHandler,
+} from '../helpers/memory-agent.js';
+
+async function setup(
+  t: TestContext,
+  execute: (ctx: RuntimeContext) => Promise<JsonObject>,
+  handler: AgentHandler,
+  config: JsonObject = {},
+  rounds = 2,
+  steps?: JsonObject[],
+  agentBindings: Record<string, { plugin: string; config: JsonObject }> = {},
+) {
+  const fixture = await managerFixture(execute, {
+    register: registerMemory,
+    plugins: [scriptedAgent(handler)],
+    bindings: {
+      backend: { plugin: 'test.backend', config: { model: 'original' } },
+      ...agentBindings,
+    },
+    budget: { operations: 100 },
+    policy: {
+      defaults: { memory: { configFile: './memory.yaml' } },
+      steps: steps ?? [
+        {
+          id: 'looping',
+          type: 'loop',
+          maxIterations: rounds,
+          steps: [{ id: 'work', type: 'invoke', use: 'driver' }],
+        },
+      ],
+      output: {},
+    },
+  });
+  t.after(() => fixture.dispose());
+  await writeFile(
+    join(fixture.manager.rootDirectory, 'memory.yaml'),
+    stringify(config),
+  );
+  const lib = new ExperienceLibrary(fixture.manager.directory, 'default');
+  return { ...fixture, lib };
+}
+const names = [
+  'memory_search',
+  'memory_read',
+  'material_read',
+  'material_grep',
+];
+const message = 'Optimize the batch.';
+async function runWorker(ctx: RuntimeContext): Promise<JsonObject> {
+  const cwd = await prepareAgentProject(ctx, 'Work on this task', {}, [], []);
+  const result = await ctx.invokeAgent('backend', {
+    message,
+    cwd,
+    tools: [
+      {
+        name: 'submit',
+        description: 'Submit',
+        inputSchema: { type: 'object' },
+      },
+    ],
+  });
+  assert.deepEqual(result.toolCalls, [{ name: 'submit', input: {} }]);
+  return {
+    summary: result.text,
+    apiKey: 'do-not-distribute',
+    privateData: 'secret material',
+    thinking: 'not public',
+  };
+}
+
+test('Dreaming writes evidence, a later call receives original findings and can query without recording a business delivery', async (t) => {
+  const rg = spawnSync('rg', ['--version'], {
+    windowsHide: true,
+    timeout: 5000,
+  });
+  const missingRg =
+    rg.error && 'code' in rg.error && rg.error.code === 'ENOENT';
+  if (missingRg) {
+    t.diagnostic('Testing material_grep without ripgrep on PATH.');
+  } else {
+    assert.ifError(rg.error);
+    assert.equal(rg.status, 0);
+  }
+  const steps: string[] = [];
+  const delivered: JsonObject[] = [];
+  let ref = '';
+  const f = await setup(
+    t,
+    runWorker,
+    async (request, ctx, config) => {
+      if (request.message === message) {
+        steps.push('business');
+        assert.equal(config.model, 'original');
+        assert.deepEqual(
+          request.tools?.map((tool) => tool.name),
+          ['submit', ...names],
+        );
+        assert.ok(request.memory);
+        delivered.push(request.memory);
+        if (request.memory.findings.length) {
+          const finding = request.memory.findings[0];
+          assert.equal(finding.finding, 'A measured improvement.');
+          assert.equal(finding.total, 2);
+          assert.equal(finding.injected, 1);
+          const lines = object(
+            await ctx.callAgentTool('material_read', {
+              ref,
+              offset: 1,
+              limit: 2,
+            }),
+          );
+          assert.equal(string(lines.text).split('\n').length, 2);
+          const search = ctx.callAgentTool('material_grep', {
+            ref,
+            pattern: 'succeeded',
+          });
+          if (missingRg) {
+            await assert.rejects(
+              search,
+              /material_grep requires ripgrep \(rg\)/,
+            );
+          } else {
+            const { matches } = object(await search);
+            assert.ok(Array.isArray(matches) && matches.length > 0);
+            assert.match(string(object(matches[0]).text), /succeeded/);
+          }
+        }
+        await ctx.callAgentTool('submit', {});
+        return { text: 'done' };
+      }
+      const data = messageData(request.message);
+      if (ctx.bindingId === '_recommender') {
+        steps.push('recommend');
+        assert.equal(config.model, 'light');
+        const hits = await ctx.callAgentTool('memory_search', {
+          query: 'measured',
+        });
+        assert.ok(Array.isArray(hits));
+        const topics = await ctx.callAgentTool('memory_read', {
+          ids: ['missing', object(hits[0]).id],
+        });
+        assert.ok(Array.isArray(topics));
+        assert.equal(object(topics[0]).notFound, true);
+        const observations = object(topics[1]).observations;
+        assert.ok(Array.isArray(observations));
+        const selected = object(observations[0]);
+        assert.ok(Array.isArray(selected.evidence));
+        ref = string(selected.evidence[0]);
+        return {
+          text: JSON.stringify([
+            'not-read',
+            selected.id,
+            selected.id,
+            object(observations[1]).id,
+          ]),
+        };
+      }
+      if (data.calls) {
+        steps.push('lead');
+        assert.equal(config.model, 'original');
+        assert.ok(!request.tools?.some((item) => item.name === 'memory_write'));
+        assert.ok(!JSON.stringify(data.calls).includes('secret material'));
+        return { text: JSON.stringify(assignments(data)) };
+      }
+      if (data.task) {
+        steps.push('analyzer');
+        const { materials } = await inspectAssignment(data, ctx);
+        assert.ok(Array.isArray(materials));
+        const receipt = object(
+          materials.find((item) => object(item).name === 'call receipt'),
+        );
+        const visible = await ctx.callAgentTool('material_read', {
+          ref: receipt.ref,
+        });
+        assert.doesNotMatch(
+          JSON.stringify(visible),
+          /do-not-distribute|secret material|not public/,
+        );
+        if (!ref)
+          await ctx.callAgentTool('memory_write', {
+            topic: 'Batch',
+            changes: [
+              {
+                op: 'add_observation',
+                observation: {
+                  finding: 'A measured improvement.',
+                  evidence: [receipt.ref],
+                },
+              },
+              {
+                op: 'add_observation',
+                observation: { finding: 'Check the counterexample.' },
+              },
+            ],
+          });
+        return reviewed;
+      }
+      steps.push('organizer');
+      return reviewed;
+    },
+    {
+      implementation: { config: { agentRef: 'backend' } },
+      recommendation: { limit: 1, maxToolCalls: 2, agentRef: 'reviewer' },
+    },
+    2,
+    undefined,
+    { reviewer: { plugin: 'test.backend', config: { model: 'light' } } },
+  );
+  const result = await f.run();
+  const runs = await f.manager.records('test').list('evolution-runs');
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(
+    steps,
+    [
+      'business',
+      'lead',
+      'analyzer',
+      'organizer',
+      'recommend',
+      'business',
+      'lead',
+      'analyzer',
+      'organizer',
+    ],
+    JSON.stringify(runs),
+  );
+  assert.equal(runs.length, 2);
+  assert.deepEqual(
+    runs.map((row) => row.status),
+    ['updated', 'no-change'],
+  );
+  assert.equal(snapshotLibrary(f.lib).materials[ref].view, 'training');
+  assert.equal(delivered.length, 2);
+  assert.deepEqual(
+    f.lib.read((db) =>
+      db
+        .prepare('SELECT status FROM experiment_records')
+        .all()
+        .map((row) => row.status),
+    ),
+    ['processed', 'processed'],
+  );
+  const calls = await f.manager.records('test').list('calls');
+  assert.equal(
+    calls.filter((row) => row.bindingId === '_recommender').length,
+    1,
+  );
+  const record = calls.find((row) => asDelivery(row)?.status === 'delivered');
+  assert.equal(asDelivery(record!)?.toolCalls, 2);
+  const queries = new ObservationQueries(
+    f.manager.facts,
+    f.manager.artifactsFor,
+    f.manager.directory,
+  );
+  const actual = parseCallDetail(
+    await queries.callDetail('test', string(record!.callId)),
+  );
+  assert.equal(actual.memoryFindings?.[0]?.finding, 'A measured improvement.');
+  assert.equal(actual.memoryFindings?.[0]?.total, 2);
+  assert.deepEqual(
+    actual.memoryQueries?.map(({ name, status }) => [name, status]),
+    [
+      ['material_read', 'succeeded'],
+      ['material_grep', missingRg ? 'failed' : 'succeeded'],
+    ],
+  );
+  const recommender = calls.find((row) => row.bindingId === '_recommender')!;
+  const lookup = parseCallDetail(
+    await queries.callDetail('test', string(recommender.callId)),
+  );
+  assert.deepEqual(
+    lookup.memoryQueries?.map((query) => query.name),
+    ['memory_search', 'memory_read'],
+  );
+  function asDelivery(row: JsonObject): JsonObject | undefined {
+    return row.metadata && object(row.metadata).memory
+      ? object(object(row.metadata).memory)
+      : undefined;
+  }
+});
+
+test('Recommendation failures fall back to search and do not stop a caller or expose writes', async (t) => {
+  for (const mode of [
+    'off',
+    'over-budget',
+    'invalid',
+    'excluded',
+    'invalid-tool',
+    'timeout',
+  ]) {
+    await t.test(mode, async (t) => {
+      let recommended = 0,
+        ran = 0;
+      const f = await setup(
+        t,
+        async (ctx) => {
+          const cwd = await prepareAgentProject(
+            ctx,
+            'Instructions',
+            {},
+            [],
+            [],
+          );
+          return ctx.invokeAgent('backend', { cwd, message });
+        },
+        async (request, ctx) => {
+          if (ctx.bindingId === '_recommender') {
+            recommended++;
+            if (mode === 'invalid') return { text: 'not JSON' };
+            if (mode === 'timeout') {
+              await new Promise<void>((resolve) =>
+                ctx.signal.addEventListener('abort', () => resolve(), {
+                  once: true,
+                }),
+              );
+              return { text: '[]' };
+            }
+            if (mode === 'invalid-tool') {
+              await assert.rejects(
+                ctx.callAgentTool('memory_search', { page: -1 }),
+              );
+            } else await ctx.callAgentTool('memory_search', {});
+            await ctx.callAgentTool('memory_search', {});
+            return { text: '[]' };
+          }
+          if (request.message === message) {
+            ran++;
+            if (mode === 'excluded') {
+              assert.equal(request.memory, undefined);
+              assert.equal(request.tools, undefined);
+            } else {
+              assert.match(request.memory!.guidance, /memory_search/);
+              assert.deepEqual(
+                request.tools?.map((item) => item.name),
+                names,
+              );
+              assert.deepEqual(request.memory!.findings, []);
+            }
+            return { text: 'done' };
+          }
+          const data = messageData(request.message);
+          if (data.calls) return { text: JSON.stringify(assignments(data)) };
+          if (data.task) await inspectAssignment(data, ctx);
+          return reviewed;
+        },
+        {
+          recommendation:
+            mode === 'off' ? false : { maxToolCalls: 1, timeoutSeconds: 1 },
+          targets: mode === 'excluded' ? { include: [] } : {},
+          trigger: { every: 5 },
+        },
+        1,
+      );
+      editLibrary(f.manager.directory, {
+        op: 'create',
+        topic: 'Test',
+        first: { finding: 'First' },
+      });
+      await f.run();
+      assert.equal(ran, 1);
+      assert.equal(recommended, mode === 'off' || mode === 'excluded' ? 0 : 1);
+      if (recommended) {
+        const calls = await f.manager.records('test').list('calls');
+        const info = object(
+          object(
+            calls.find(
+              (row) =>
+                row.bindingId === 'backend' &&
+                object(row.input).message === message,
+            )!.metadata,
+          ).memory,
+        );
+        assert.equal(info.status, 'failed');
+        if (mode === 'invalid-tool' || mode === 'over-budget')
+          assert.match(string(info.reason), /maxToolCalls/);
+        if (mode === 'timeout') assert.match(string(info.reason), /timed out/);
+      }
+      assert.equal(
+        f.lib.read(
+          (db) =>
+            db.prepare('SELECT status FROM experiment_records').get()!.status,
+        ),
+        'processed',
+      );
+    });
+  }
+});
+
+test('Failed and omitted calls stay pending, skip ordinary triggers and are retried once at completion', async (t) => {
+  const batches: number[] = [];
+  let analyzer = 0;
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) {
+        const tasks = assignments(data);
+        batches.push(tasks.length);
+        return { text: JSON.stringify(batches.length === 2 ? [] : tasks) };
+      }
+      if (data.task) {
+        analyzer++;
+        if (analyzer === 1) throw new Error('Analyzer unavailable.');
+        await inspectAssignment(data, ctx);
+      }
+      return reviewed;
+    },
+    {},
+    3,
+  );
+  await f.run();
+  const runs = await f.manager.records('test').list('evolution-runs');
+  assert.deepEqual(batches, [1, 1, 3], JSON.stringify(runs));
+  assert.equal(analyzer, 4);
+  assert.deepEqual(
+    f.lib.read((db) =>
+      db
+        .prepare('SELECT status FROM experiment_records')
+        .all()
+        .map((r) => r.status),
+    ),
+    ['processed', 'processed', 'processed'],
+  );
+});
+
+test('A failed business step is registered without an automatic review', async (t) => {
+  let agents = 0;
+  const f = await setup(
+    t,
+    async () => {
+      throw new Error('Cannot start the evaluator');
+    },
+    async () => {
+      agents++;
+      return reviewed;
+    },
+  );
+  await assert.rejects(f.run(), /Cannot start the evaluator/);
+  const calls = await f.manager.records('test').list('calls');
+  const step = calls.find((row) => row.bindingId === 'driver')!;
+  assert.equal(step.status, 'failed');
+  const status = f.lib.read((db) =>
+    db
+      .prepare(
+        'SELECT status FROM experiment_records WHERE origin=? AND callId=?',
+      )
+      .get('test', string(step.callId)),
+  );
+  assert.equal(status?.status, 'pending');
+  assert.equal(agents, 0);
+});
+
+test('An exhausted local review budget preserves other receipts and defers only the unfinished review', async (t) => {
+  const batches: number[] = [];
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) {
+        const tasks = assignments(data);
+        batches.push(tasks.length);
+        if (batches.length === 1) {
+          await new Promise<void>((resolve) =>
+            ctx.signal.addEventListener('abort', () => resolve(), {
+              once: true,
+            }),
+          );
+          ctx.signal.throwIfAborted();
+        }
+        return { text: JSON.stringify(tasks) };
+      }
+      if (data.task) await inspectAssignment(data, ctx);
+      return reviewed;
+    },
+    { budget: { timeoutSeconds: 1 } },
+    3,
+  );
+  await f.run();
+  const runs = await f.manager.records('test').list('evolution-runs');
+  assert.deepEqual(batches, [1, 1, 2]);
+  assert.equal(runs[0]?.status, 'rejected');
+  assert.equal(object((runs[0]?.results as JsonObject[])[0]).status, 'pending');
+  assert.equal(
+    f.lib.read(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) as count FROM experiment_records WHERE status='processed'",
+          )
+          .get()?.count,
+    ),
+    3,
+  );
+});
+
+test('Memory separates verified environments, private native fields, execution logs and training summaries', async (t) => {
+  for (const view of ['execution', 'training-summary', 'training']) {
+    await t.test(view, async (t) => {
+      let second = false;
+      let recommendation = '';
+      const materials: string[] = [];
+      const f = await setup(
+        t,
+        async (ctx) => {
+          if (second) {
+            const cwd = await prepareAgentProject(
+              ctx,
+              'Choose a batch',
+              {},
+              [],
+              [],
+            );
+            return ctx.invokeAgent('backend', { cwd, message });
+          }
+          second = true;
+          const typed = async (schema: string, body: JsonObject) =>
+            typedArtifact(
+              schema,
+              { type: 'object' },
+              await ctx.artifacts.putJson(body),
+            );
+          const measurementRef = await ctx.recordMeasurement({
+            ...(await measurementFixture(ctx)),
+            conditions: await typed('measurement.conditions/v1', {
+              fixed: {
+                serviceResources: {
+                  verified: true,
+                  software: 'engine-7',
+                  modelIdentity: 'actual-model',
+                  devices: ['device-1'],
+                  host: 'host-hidden',
+                },
+                config: {
+                  expected_output: 'hidden-answer',
+                  api_key: 'never-share',
+                },
+              },
+            }),
+            provenance: await typed('measurement.provenance/v1', {
+              sdkVersion: 'sdk-11',
+              source: { commit: 'source-id' },
+            }),
+            profile: await typed('measurement.profile/v1', {
+              raw: 'native-only',
+              metrics: { score: 'raw-score' },
+              harnessVersion: 'harness-3',
+            }),
+            extensions: [
+              await typed('measurement.environment-summary/v1', {
+                workload: { inputTokens: 1024, requestRate: 7 },
+              }),
+            ],
+            diagnosticsRef: await ctx.artifacts.putJson({
+              phase: 'compile',
+              errorCode: 9,
+              reason: 'compile log /srv/customer/private.log',
+              ground_truth: 'reference-hidden',
+              details: [
+                JSON.stringify({
+                  answer: 'judge-hidden',
+                  apiKey: 'private-credential',
+                  visible: 'safe-details',
+                }),
+                JSON.stringify({
+                  expected: 'expected-hidden',
+                  reasoning: 'internal-hidden',
+                }),
+              ].join('\n'),
+            }),
+          });
+          return { measurementRef };
+        },
+        async (request, ctx) => {
+          if (ctx.bindingId === '_recommender') {
+            recommendation = request.message;
+            return { text: '[]' };
+          }
+          if (request.message === message) {
+            for (const runId of ['parent', 'child']) {
+              ctx.event.emit('rsi/agent-observation', {
+                runId,
+                event: {
+                  type: 'tool.started',
+                  toolCallId: 'same',
+                  name: 'inspect-batch',
+                  input: { task: 'raw tool input' },
+                },
+              });
+            }
+            for (const runId of ['child', 'parent']) {
+              ctx.event.emit('rsi/agent-observation', {
+                runId,
+                event: {
+                  type: 'tool.completed',
+                  toolCallId: 'same',
+                  output: { answer: 'tool-hidden', text: 'raw tool output' },
+                  status: runId === 'child' ? 'failed' : 'succeeded',
+                },
+              });
+            }
+            return { text: 'done' };
+          }
+          const data = messageData(request.message);
+          if (data.calls) {
+            assert.ok(Array.isArray(data.calls));
+            const row = object(
+              data.calls.find(
+                (entry) => object(entry).path === 'steps/inspect',
+              ),
+            );
+            const refs = object(row.inputRefs);
+            assert.equal(refs.candidateMeasurementRef, refs.measurementRef);
+            assert.deepEqual(refs.evidenceRefs, [refs.measurementRef]);
+            assert.deepEqual(refs.sourceMeasurementRefs, [refs.measurementRef]);
+            assert.equal(
+              'sourceCandidateRefs' in refs,
+              view !== 'training-summary',
+            );
+            assert.ok(object(object(data.constraints).experiment).recipe);
+            return { text: JSON.stringify(assignments(data)) };
+          }
+          if (data.task) {
+            const catalog = await inspectAssignment(data, ctx);
+            assert.ok(Array.isArray(catalog.materials));
+            for (const raw of catalog.materials) {
+              const result = object(
+                await ctx.callAgentTool('material_read', {
+                  ref: object(raw).ref,
+                }),
+              );
+              materials.push(string(result.text));
+            }
+          }
+          return reviewed;
+        },
+        { evidence: { view } },
+        1,
+        [
+          { id: 'measure', type: 'invoke', use: 'driver', with: {} },
+          {
+            id: 'inspect',
+            type: 'invoke',
+            use: 'driver',
+            with: {
+              measurementRef: '${{ steps.measure.output.measurementRef }}',
+              candidateMeasurementRef:
+                '${{ steps.measure.output.measurementRef }}',
+              evidenceRefs: ['${{ steps.measure.output.measurementRef }}'],
+              sources: [
+                {
+                  candidateRef: 'candidate-first',
+                  measurementRef: '${{ steps.measure.output.measurementRef }}',
+                },
+              ],
+            },
+          },
+        ],
+      );
+      editLibrary(f.manager.directory, {
+        op: 'create',
+        topic: 'Batch size',
+        first: { finding: 'Check model versions.' },
+      });
+      await f.run();
+      const combined = materials.join('\n');
+      assert.ok(recommendation);
+      assert.doesNotMatch(
+        combined + recommendation,
+        /never-share|native-only|hidden-answer|host-hidden|reference-hidden|raw-score|customer|owned by plugin|judge-hidden|expected-hidden|internal-hidden|private-credential|tool-hidden/,
+      );
+      for (const text of [recommendation, combined]) {
+        for (const label of [
+          'actual-model',
+          'engine-7',
+          'sdk-11',
+          'source-id',
+          'harness-3',
+          '1024',
+        ])
+          assert.equal(
+            text.includes(label),
+            view !== 'training-summary',
+            label,
+          );
+      }
+      assert.equal(
+        combined.includes('compile log'),
+        view !== 'training-summary',
+      );
+      assert.equal(
+        combined.includes('execution trace'),
+        view !== 'training-summary',
+      );
+      assert.equal(combined.includes('Test score'), view !== 'execution');
+      assert.equal(
+        combined.includes('safe-details'),
+        view !== 'training-summary',
+      );
+      assert.equal(
+        combined.includes('inspect-batch'),
+        view !== 'training-summary',
+      );
+      assert.equal(combined.includes('raw tool input'), view === 'training');
+      assert.equal(combined.includes('raw tool output'), view === 'training');
+      if (view !== 'training-summary') {
+        const timeline: unknown = JSON.parse(
+          materials.find((body) => body.includes('inspect-batch'))!,
+        );
+        assert.ok(Array.isArray(timeline));
+        const tools = timeline
+          .map((row) => object(row))
+          .filter((row) => row.type === 'tool.started');
+        assert.equal(tools.length, 2);
+        for (const tool of tools)
+          assert.equal(object(tool.completion).runId, tool.runId);
+      }
+      const runs = await f.manager.records('test').list('evolution-runs');
+      assert.equal(runs[0]?.status, 'no-change', JSON.stringify(runs));
+    });
+  }
+});
+
+test('A second conflicting edit stays pending until the Organizer reads and resolves the original Analyzer conflict', async (t) => {
+  for (const resolve of [false, true]) {
+    await t.test(
+      resolve ? 'confirmed by the Organizer' : 'unresolved',
+      async (t) => {
+        let id = '',
+          conflict = '',
+          checked = false;
+        const f = await setup(
+          t,
+          async () => ({}),
+          async (request, ctx) => {
+            const data = messageData(request.message);
+            if (data.calls) return { text: JSON.stringify(assignments(data)) };
+            if (data.task) {
+              await inspectAssignment(data, ctx);
+              for (const [before, after] of [
+                ['First', 'Second'],
+                ['Second', 'Third'],
+              ] as const) {
+                await ctx.callAgentTool('memory_read', { id });
+                editLibrary(f.manager.directory, {
+                  op: 'topic',
+                  id,
+                  before: { topic: before },
+                  after: { topic: after },
+                });
+                const result = object(
+                  await ctx.callAgentTool('memory_write', {
+                    id,
+                    changes: [{ op: 'update_topic', set: { topic: 'Stale' } }],
+                    ...(conflict ? { conflictRef: conflict } : {}),
+                  }),
+                );
+                conflict = string(result.conflictRef);
+              }
+            } else {
+              assert.deepEqual(
+                (data.localConflicts as JsonObject[]).map((item) => item.ref),
+                [conflict],
+              );
+              if (resolve) {
+                await ctx.callAgentTool('memory_read', {
+                  conflictRef: conflict,
+                });
+                await assert.rejects(
+                  ctx.callAgentTool('memory_write', {
+                    conflictRef: conflict,
+                    resolution: 'local',
+                  }),
+                  /Read topic/,
+                );
+                const latest = object(
+                  await ctx.callAgentTool('memory_read', { id }),
+                );
+                assert.equal(latest.topic, 'Third');
+                await ctx.callAgentTool('memory_write', {
+                  conflictRef: conflict,
+                  resolution: 'local',
+                });
+              }
+              checked = true;
+            }
+            return reviewed;
+          },
+          {},
+          1,
+        );
+        id = editLibrary(f.manager.directory, {
+          op: 'create',
+          topic: 'First',
+          first: { finding: 'original' },
+        }).id;
+        await f.run();
+        assert.ok(checked);
+        assert.equal(
+          f.lib.read(
+            (db) =>
+              db.prepare('SELECT status FROM experiment_records').get()?.status,
+          ),
+          resolve ? 'processed' : 'pending',
+        );
+        assert.equal(snapshotLibrary(f.lib).experiences[0]?.topic, 'Third');
+      },
+    );
+  }
+});
+
+test('Resuming a failed Agent keeps the original delivery while a fresh lookup reads the edited topic', async (t) => {
+  let recommended = 0;
+  const messages: JsonObject[] = [];
+  let id = '';
+  const f = await setup(
+    t,
+    async (ctx) => {
+      const cwd = await prepareAgentProject(
+        ctx,
+        'Review the batch',
+        {},
+        [],
+        [],
+      );
+      return ctx.invokeAgent('backend', { cwd, message });
+    },
+    async (request, ctx) => {
+      if (ctx.bindingId === '_recommender') {
+        recommended++;
+        const topic = object(await ctx.callAgentTool('memory_read', { id }));
+        return {
+          text: JSON.stringify([(topic.observations as JsonObject[])[0]!.id]),
+        };
+      }
+      if (request.message === message) {
+        messages.push(object(request.memory));
+        if (messages.length === 1)
+          throw new Error('Interrupted business Agent');
+        const fresh = object(await ctx.callAgentTool('memory_read', { id }));
+        assert.equal(
+          (fresh.observations as JsonObject[])[0]!.finding,
+          'New advice',
+        );
+        return { text: 'done' };
+      }
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) await inspectAssignment(data, ctx);
+      return reviewed;
+    },
+    {},
+    1,
+  );
+  id = editLibrary(f.manager.directory, {
+    op: 'create',
+    topic: 'Batch',
+    first: { finding: 'Original advice' },
+  }).id;
+  await assert.rejects(f.run(), /Interrupted business Agent/);
+  const original = snapshotLibrary(f.lib).experiences[0].observations[0];
+  editLibrary(f.manager.directory, {
+    op: 'finding',
+    id,
+    before: { id: original.id, finding: original.finding },
+    after: { finding: 'New advice' },
+  });
+  const resumed = await f.manager.run(
+    join(f.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.equal(resumed.status, 'succeeded');
+  assert.equal(recommended, 1);
+  assert.equal(messages.length, 2);
+  assert.deepEqual(messages[1], messages[0]);
+  assert.match(JSON.stringify(messages[1]), /Original advice/);
+  assert.equal(
+    f.lib.read(
+      (db) =>
+        db.prepare('SELECT count(*) AS count FROM experiment_records').get()
+          ?.count,
+    ),
+    1,
+  );
+});
+
+test('Newly completed Agent traces invalidate a stale write and reopen a previously processed call', async (t) => {
+  let file = '';
+  let reviews = 0;
+  const extendTrace = () =>
+    appendFile(
+      file,
+      JSON.stringify({
+        sequence: 100 + reviews,
+        round: 1,
+        type: 'message.completed',
+        runId: 'main',
+        recordedAt: new Date().toISOString(),
+        payload: null,
+        event: {
+          type: 'message.completed',
+          messageId: 'later',
+          role: 'assistant',
+          text: 'Extra execution detail.',
+        },
+      }) + '\n',
+    );
+  const f = await setup(
+    t,
+    async (ctx) => {
+      const cwd = await prepareAgentProject(
+        ctx,
+        'Review the batch',
+        {},
+        [],
+        [],
+      );
+      return ctx.invokeAgent('backend', { cwd, message });
+    },
+    async (request, ctx) => {
+      if (request.message === message) {
+        file = join(ctx.directory, 'agent', 'events.jsonl');
+        return { text: 'done' };
+      }
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) {
+        await inspectAssignment(data, ctx);
+        if (++reviews === 1) {
+          await extendTrace();
+          await assert.rejects(
+            ctx.callAgentTool('memory_write', {
+              topic: 'Stale',
+              changes: [
+                {
+                  op: 'add_observation',
+                  observation: { finding: 'Stale data' },
+                },
+              ],
+            }),
+            /Source material changed/,
+          );
+        }
+      }
+      return reviewed;
+    },
+    {},
+    1,
+  );
+  await f.run();
+  const status = () =>
+    f.lib.read(
+      (db) => db.prepare('SELECT status FROM experiment_records').get()?.status,
+    );
+  assert.equal(reviews, 1);
+  assert.equal(status(), 'pending');
+  assert.deepEqual(snapshotLibrary(f.lib).experiences, []);
+  await backfillMemory(f.manager, 'test');
+  assert.equal(status(), 'processed');
+  await extendTrace();
+  await backfillMemory(f.manager, 'test');
+  assert.equal(reviews, 3);
+  assert.equal(status(), 'processed');
+});
+test(
+  'A shared backfill with no pending calls runs only the Organizer on conflict and otherwise publishes local edits without an Agent',
+  { timeout: 120000 },
+  async (t) => {
+    const stages: string[] = [];
+    const f = await setup(
+      t,
+      async () => ({ status: 'done' }),
+      async (request, ctx) => {
+        const data = messageData(request.message);
+        if (data.calls) {
+          stages.push('lead');
+          return { text: JSON.stringify(assignments(data)) };
+        }
+        if (data.task) {
+          stages.push('analyzer');
+          await inspectAssignment(data, ctx);
+        } else {
+          stages.push('organizer');
+          assert.ok(Array.isArray(data.sharedConflicts));
+          if (data.sharedConflicts.length) {
+            const conflictRef = object(data.sharedConflicts[0]).ref;
+            const { base, local, remote } = object(
+              await ctx.callAgentTool('memory_read', { conflictRef }),
+            );
+            assert.match(JSON.stringify(base), /initial/);
+            assert.match(JSON.stringify(local), /local edit/);
+            assert.match(JSON.stringify(remote), /peer edit/);
+            await ctx.callAgentTool('memory_write', {
+              conflictRef,
+              resolution: 'remote',
+            });
+          }
+        }
+        return reviewed;
+      },
+      {},
+      1,
+    );
+    const remote = join(f.manager.rootDirectory, 'memory.git');
+    execFileSync('git', ['init', '--bare', '-q', remote], {
+      windowsHide: true,
+    });
+    await writeFile(
+      join(f.manager.rootDirectory, 'memory.yaml'),
+      stringify({ shared: remote, recommendation: false }),
+    );
+    const { id } = editLibrary(f.manager.directory, {
+      op: 'create',
+      topic: 'Batch',
+      first: { finding: 'initial' },
+    });
+    await f.run();
+    assert.deepEqual(stages, ['lead', 'analyzer', 'organizer']);
+    stages.length = 0;
+    const peer = new ExperienceLibrary(f.manager.directory, 'peer');
+    const sync = new MemorySync(peer, remote, 262144);
+    await sync.pull();
+    const finding = (lib: ExperienceLibrary) =>
+      snapshotLibrary(lib).experiences[0].observations[0];
+    const edit = (lib: ExperienceLibrary, library: string, value: string) => {
+      const before = finding(lib);
+      editLibrary(f.manager.directory, {
+        op: 'finding',
+        id,
+        library,
+        before: { id: before.id, finding: before.finding },
+        after: { finding: value },
+      });
+    };
+    edit(f.lib, 'default', 'local edit');
+    edit(peer, 'peer', 'peer edit');
+    assert.equal(await sync.publish(), 'pushed');
+    const result = await backfillMemory(f.manager, 'test');
+    assert.deepEqual(result.pending, []);
+    assert.deepEqual(stages, ['organizer']);
+    assert.equal(finding(f.lib).finding, 'peer edit');
+    edit(f.lib, 'default', 'dashboard edit');
+    await backfillMemory(f.manager, 'test');
+    assert.deepEqual(stages, ['organizer']);
+    await sync.pull();
+    assert.equal(finding(peer).finding, 'dashboard edit');
+    assert.equal(
+      f.lib.read(
+        (db) =>
+          db.prepare('SELECT status FROM experiment_records').get()?.status,
+      ),
+      'processed',
+    );
+  },
+);

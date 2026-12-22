@@ -111,7 +111,11 @@ export function Experiment({
           candidate={candidate}
         />
       ) : result.data && view === 'evolution' ? (
-        <Evolution id={id} finished={!!result.data.finishedAt} />
+        <Evolution
+          id={id}
+          finished={!!result.data.finishedAt}
+          library={result.data.memoryLibrary}
+        />
       ) : result.data && view === 'watchdog' ? (
         <Watchdog data={result.data} />
       ) : result.data && view === 'recipe' ? (

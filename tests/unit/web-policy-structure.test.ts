@@ -115,11 +115,8 @@ async function fixture(
       artifactsFor: () => artifacts,
       list: () => facts.list('experiments'),
       get: (id) => facts.read('experiments', id),
-      memory: () => {
-        throw new Error('Unexpected Memory application');
-      },
-      reflection: () => {
-        throw new Error('A structure read must not activate Reflection');
+      snapshots: (kind) => {
+        throw new Error('Unexpected snapshot access for ' + kind);
       },
       cancel: async () => {
         throw new Error('A structure read must not cancel an experiment');

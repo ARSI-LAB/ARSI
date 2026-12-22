@@ -18,10 +18,11 @@ import {
 import type { Binding } from '../loaders/binding.js';
 import { resolveConfig } from '../loaders/config.js';
 import { readYaml } from '../loaders/yaml.js';
-import type { Policy } from '../policy/policy.js';
+import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
 import { selectParameters } from './parameters.js';
-import { validateSnapshotDestination } from './snapshot-paths.js';
+import { libraryName } from '../../shared/experience.js';
+import { checkShared } from '../storage/memory-git.js';
 import {
   pointerValue,
   selectedResourceFields,
@@ -40,6 +41,7 @@ export const evolutionAgentBinding = '_evolutionAgent';
 interface Resolution {
   policy: Policy;
   override?: JsonValue;
+  ignoreDefaults?: boolean;
   recipeDirectory: string;
   rootDirectory?: string;
   runtimeDirectory?: string;
@@ -161,7 +163,7 @@ export async function validateRuntimeEvolution(
   source: Resolution,
 ): Promise<MemoryConfig | ReflectionConfig | undefined> {
   const { policy, registry, bindings, override } = source;
-  const fallback = policy.defaults[kind];
+  const fallback = source.ignoreDefaults ? undefined : policy.defaults[kind];
   const enabled = override ?? fallback;
   if (enabled === false || (kind === 'reflection' && enabled === undefined))
     return undefined;
@@ -203,7 +205,18 @@ export async function validateRuntimeEvolution(
         };
   const { declaration } = parsed;
   const directory = file ? dirname(file) : source.recipeDirectory;
-  const trigger = compileTrigger(declaration.trigger ?? {}, policy.flowIndex);
+  const trigger = compileTrigger(
+    parsed.kind === 'memory'
+      ? {
+          ...parsed.declaration.trigger,
+          on:
+            parsed.declaration.trigger?.on === 'after-step'
+              ? 'after-step'
+              : 'loop-iteration',
+        }
+      : (parsed.declaration.trigger ?? {}),
+    policy.flowIndex,
+  );
   const {
     view = 'training',
     includeSteps,
@@ -240,28 +253,35 @@ export async function validateRuntimeEvolution(
     includeBaseline: true,
     includeCandidateDiffs: true,
   };
-  const plugin = declaration.implementation?.ref ?? kind + '.agent';
+  const plugin =
+    declaration.implementation?.ref ??
+    (kind === 'memory' ? 'memory.experience' : 'reflection.agent');
   registry.assertContract(registry.contract('contract.' + kind), plugin, kind);
   const schema = registry.get(plugin).configSchema;
   const config = structuredClone(declaration.implementation?.config ?? {});
   let agentBinding: MemoryConfig['agentBinding'];
-  if (config.agentRef !== undefined || plugin === kind + '.agent') {
-    const ref = selectAgentRef(
-      policy,
+  const agentRef = (requested: unknown, field: string): string => {
+    const ref = selectAgentRef(policy, requested, field);
+    if (ref !== undefined) return ref;
+    agentBinding ??= defaultAgentBinding(
+      evolutionAgentBinding,
+      registry,
+      directory,
+    ).toJSON();
+    return evolutionAgentBinding;
+  };
+  if (
+    config.agentRef !== undefined ||
+    plugin === 'reflection.agent' ||
+    plugin === 'memory.experience'
+  )
+    config.agentRef = agentRef(
       config.agentRef,
       kind + '.implementation.config.agentRef',
     );
-    if (ref !== undefined) config.agentRef = ref;
-    else {
-      config.agentRef = evolutionAgentBinding;
-      agentBinding = defaultAgentBinding(
-        evolutionAgentBinding,
-        registry,
-        directory,
-      ).toJSON();
-    }
-  }
-  if (plugin === kind + '.agent')
+  if (plugin === 'memory.experience')
+    config.policyRef ??= 'policy.memory.dreaming';
+  if (plugin === 'reflection.agent')
     config.prompt ??= fileURLToPath(
       new URL('../../plugins/' + kind + '-agent/prompt.md', import.meta.url),
     );
@@ -276,30 +296,12 @@ export async function validateRuntimeEvolution(
         kind + '.implementation.config' + f.pointer,
       );
   }
-  const goalFile = declaration.goal
-    ? resolve(directory, declaration.goal)
-    : fileURLToPath(
-        new URL(
-          kind === 'memory'
-            ? '../../plugins/memory-agent/goal.md'
-            : '../../plugins/reflection-agent/goals/generic/prompt.md',
-          import.meta.url,
-        ),
-      );
-  await regularResource(goalFile, 'file', kind + '.goal');
-  const goal = new TextDecoder('utf-8', { fatal: true }).decode(
-    await readFile(goalFile),
-  );
-  if (!goal.trim()) throw new Error(kind + '.goal is empty: ' + goalFile);
   const { timeoutSeconds, ...budget } = declaration.budget ?? {};
   const common = {
     plugin,
     config: resolvedConfig,
-    ...(agentBinding ? { agentBinding } : {}),
     trigger,
     observe,
-    goal,
-    goalFile,
     evidenceView: view,
     budget: {
       ...budget,
@@ -314,21 +316,68 @@ export async function validateRuntimeEvolution(
     checkNames(include ?? [], names, 'memory.targets.include');
     checkNames(exclude ?? [], names, 'memory.targets.exclude');
     const consumers = (include ?? names).filter((n) => !exclude?.includes(n));
-    const seed = memory.directory
-      ? { directory: resolve(directory, memory.directory) }
-      : undefined;
-    if (seed)
-      await validateSnapshotDestination(
-        seed.directory,
-        'directory',
-        source.rootDirectory ?? source.recipeDirectory,
-        source.runtimeDirectory,
+    const rec =
+      typeof memory.recommendation === 'object' ? memory.recommendation : {};
+    const recommendation: MemoryConfig['recommendation'] =
+      memory.recommendation === false
+        ? false
+        : {
+            agentRef:
+              rec.agentRef === undefined && typeof config.agentRef === 'string'
+                ? config.agentRef
+                : agentRef(rec.agentRef, 'memory.recommendation.agentRef'),
+            limit: rec.limit ?? 12,
+            maxToolCalls: rec.maxToolCalls ?? 6,
+            timeoutSeconds: rec.timeoutSeconds ?? 600,
+          };
+    let internal: Policy | undefined;
+    if (plugin === 'memory.experience') {
+      const policyRef = string(
+        config.policyRef,
+        'memory.implementation.config.policyRef',
       );
-    const result = { ...common, consumers, ...(seed ? { seed } : {}) };
+      internal = await Policy.load(registry.policy(policyRef), registry);
+      if (
+        internal.id !== policyRef ||
+        !Object.keys(internal.requirements).length ||
+        Object.values(internal.requirements).some(
+          (contract) => contract.id !== 'contract.memory.stage',
+        )
+      )
+        throw new Error(
+          'memory.implementation.config.policyRef must select a registered Memory Policy with contract.memory.stage.',
+        );
+    }
+    const result = {
+      ...common,
+      consumers,
+      library: libraryName(memory.library),
+      ...(memory.shared ? { shared: checkShared(memory.shared) } : {}),
+      maxMaterialBytes: memory.evidence?.maxMaterialBytes ?? 262144,
+      ...(internal ? { policy: internal.toJSON() } : {}),
+      ...(agentBinding ? { agentBinding } : {}),
+      recommendation,
+    };
     return { ...result, digest: digest(result) };
   }
+  const goalFile = parsed.declaration.goal
+    ? resolve(directory, parsed.declaration.goal)
+    : fileURLToPath(
+        new URL(
+          '../../plugins/reflection-agent/goals/generic/prompt.md',
+          import.meta.url,
+        ),
+      );
+  await regularResource(goalFile, 'file', 'reflection.goal');
+  const goal = new TextDecoder('utf-8', { fatal: true }).decode(
+    await readFile(goalFile),
+  );
+  if (!goal.trim()) throw new Error('reflection.goal is empty: ' + goalFile);
   const result = {
     ...common,
+    ...(agentBinding ? { agentBinding } : {}),
+    goal,
+    goalFile,
     ...(parsed.declaration.evidence?.window
       ? { evidenceWindow: parsed.declaration.evidence.window }
       : {}),

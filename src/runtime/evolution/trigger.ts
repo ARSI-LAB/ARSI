@@ -25,6 +25,10 @@ export function compileTrigger(
     );
   if (trigger.on === 'after-step') {
     const matches = stepLocations(index, trigger.step!);
+    if (matches.length !== 1)
+      throw new Error(
+        'trigger.step must uniquely identify one serial step: ' + trigger.step,
+      );
     if (matches.some((match) => match.parallel))
       throw new Error(
         'Runtime evolution trigger inside a parallel foreach: ' + trigger.step,

@@ -1,3 +1,4 @@
+import { nativeTask } from '../../shared/agent-memory.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import {
   AgentOutputError,
@@ -109,7 +110,7 @@ export async function runSession(options: {
   await runNativeJsonProcess(
     config.executable ?? 'opencode',
     args,
-    request.message,
+    nativeTask(request),
     (line) => {
       let event: JsonObject;
       try {

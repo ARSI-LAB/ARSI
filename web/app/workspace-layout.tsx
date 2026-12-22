@@ -11,6 +11,7 @@ import React, { useSyncExternalStore } from 'react';
 import { readObservationSource } from '../api/observation-client';
 import ARsiLogo from '../../docs/users/assets/arsi-logo.png';
 import { useRoute } from './use-route';
+import { route } from './routing';
 import { viewRoute } from './view-memory';
 
 export function WorkspaceLayout({
@@ -23,6 +24,7 @@ export function WorkspaceLayout({
   isList: boolean;
 }): React.JSX.Element {
   const navigation = useRoute();
+  const memory = navigation.view === 'memory';
   const disconnected = useSyncExternalStore(
     subscribeConnection,
     connectionSnapshot,
@@ -106,6 +108,13 @@ export function WorkspaceLayout({
           >
             Experiments
           </a>
+          <a
+            href={route(null, 'memory')}
+            className={memory ? 'active' : undefined}
+            aria-current={memory ? 'page' : undefined}
+          >
+            Memory
+          </a>
           {source?.tracerUrl ? (
             <a
               href={source.tracerUrl}
@@ -181,8 +190,11 @@ export function WorkspaceLayout({
               <path d="M9 4v16" />
             </svg>
           </button>
-          <a href="#" className="breadcrumbs">
-            RSI / Experiments
+          <a
+            href={memory ? route(null, 'memory') : '#'}
+            className="breadcrumbs"
+          >
+            RSI / {memory ? 'Memory' : 'Experiments'}
           </a>
           <details className="workspace-source">
             <summary>Data source</summary>

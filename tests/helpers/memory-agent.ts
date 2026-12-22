@@ -1,0 +1,149 @@
+import { fileURLToPath } from 'node:url';
+import {
+  memoryStageContract,
+  agentContract,
+  type AgentInput,
+  type AgentOutput,
+  type OperationDefinition,
+  type RuntimeContext,
+  type JsonObject,
+} from '../../src/contracts/index.js';
+import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
+import type { Registry } from '../../src/runtime/registry/index.js';
+import { object, string } from '../../src/shared/json.js';
+
+export function registerMemory(registry: Registry): () => void {
+  const unregister = registry.registerOperation(memoryDefinition);
+  registry.registerContract(memoryStageContract);
+  registry.registerPolicy(
+    'policy.memory.dreaming',
+    fileURLToPath(
+      new URL('../../src/policies/memory/dreaming.yaml', import.meta.url),
+    ),
+  );
+  return unregister;
+}
+
+export type AgentHandler = (
+  request: AgentInput,
+  ctx: RuntimeContext,
+  config: JsonObject,
+) => Promise<AgentOutput>;
+export function scriptedAgent(
+  handler: AgentHandler,
+): OperationDefinition<AgentInput, AgentOutput> {
+  return {
+    id: 'test.backend',
+    contract: agentContract,
+    configSchema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: { model: { type: 'string' } },
+    },
+    async create(config) {
+      return {
+        execute: (request, ctx) => handler(request, ctx, config),
+        async dispose() {},
+      };
+    },
+  };
+}
+export function messageData(text: string): JsonObject {
+  return object(JSON.parse(text.slice(text.lastIndexOf('\n') + 1)));
+}
+export function assignments(data: JsonObject): JsonObject[] {
+  if (!Array.isArray(data.calls)) throw new Error('Missing call list');
+  return data.calls.map((call) => ({
+    calls: [{ origin: object(call).origin, callId: object(call).callId }],
+    focus: 'Verify execution.',
+  }));
+}
+export async function inspectAssignment(
+  data: JsonObject,
+  ctx: RuntimeContext,
+): Promise<JsonObject> {
+  const calls = object(data.task).calls;
+  if (!Array.isArray(calls)) throw new Error('Missing assigned calls.');
+  const first = object(calls[0]);
+  return object(
+    await ctx.callAgentTool('memory_read', {
+      origin: string(first.origin),
+      callId: string(first.callId),
+    }),
+  );
+}
+export const reviewed = {
+  text: JSON.stringify({ reviewed: true, report: 'Verified.' }),
+};
+
+/** A deterministic Agent backend for integration with real Policy and measurement fixtures. */
+export async function reviewMeasurements(
+  input: JsonObject,
+  ctx: RuntimeContext,
+  lesson: string,
+  onLead?: (data: JsonObject) => void,
+): Promise<JsonObject | undefined> {
+  if (ctx.bindingId === '_recommender') {
+    const hits = await ctx.callAgentTool('memory_search', {});
+    if (!Array.isArray(hits) || !hits.length)
+      throw new Error('No topic to recommend.');
+    const topic = object(
+      await ctx.callAgentTool('memory_read', { id: object(hits[0]).id }),
+    );
+    if (!Array.isArray(topic.observations)) throw new Error('No observations.');
+    return { text: JSON.stringify([object(topic.observations[0]).id]) };
+  }
+  if (
+    input.memory ||
+    !Array.isArray(input.tools) ||
+    !input.tools.some((tool) => object(tool).name === 'memory_search')
+  )
+    return;
+  const data = messageData(string(input.message));
+  if (Array.isArray(data.calls)) {
+    onLead?.(data);
+    const calls = data.calls.map((item) => ({
+      origin: object(item).origin,
+      callId: object(item).callId,
+    }));
+    return {
+      text: JSON.stringify([{ focus: 'Check training measurements', calls }]),
+    };
+  }
+  if (data.task) {
+    const calls = object(data.task).calls;
+    if (!Array.isArray(calls)) throw new Error('Missing calls.');
+    const refs: string[] = [];
+    for (const ref of calls) {
+      const catalog = object(
+        await ctx.callAgentTool('memory_read', object(ref)),
+      );
+      if (!Array.isArray(catalog.materials))
+        throw new Error('Missing materials.');
+      for (const raw of catalog.materials) {
+        const material = object(raw);
+        if (!string(material.name).startsWith('measurement measurement-'))
+          continue;
+        const content = object(
+          await ctx.callAgentTool('material_read', { ref: material.ref }),
+        );
+        if (/score/i.test(string(content.text)))
+          refs.push(string(material.ref));
+      }
+    }
+    const topics = await ctx.callAgentTool('memory_search', {});
+    if (!Array.isArray(topics)) throw new Error('Expected search results.');
+    if (!topics.length && refs.length) {
+      await ctx.callAgentTool('memory_write', {
+        topic: 'Measured changes',
+        changes: [
+          {
+            op: 'add_observation',
+            observation: { finding: lesson, evidence: refs },
+          },
+        ],
+      });
+    }
+  }
+  return reviewed;
+}

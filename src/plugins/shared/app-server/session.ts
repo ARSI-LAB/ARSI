@@ -1,3 +1,4 @@
+import { nativeTask } from '../../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../native-agent/session.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeNative } from '../native-agent/observe.js';
@@ -17,7 +18,10 @@ import type {
 } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
-import { writableAgentProject } from '../../../shared/agent-delivery.js';
+import {
+  usesDeclaredTools,
+  writableAgentProject,
+} from '../../../shared/agent-delivery.js';
 import { runAppServerProcess } from './process.js';
 
 const backendNames = { 'agent.codex': 'Codex', 'agent.trae': 'TRAE CLI' };
@@ -109,8 +113,9 @@ async function runSessionAttempt(
   const writable =
     writableAgentProject in options.context &&
     options.context[writableAgentProject] === true;
+  const restricted = usesDeclaredTools(options.context);
   const checkWindowsSandbox =
-    !trae && process.platform === 'win32' && !writable;
+    !trae && !restricted && process.platform === 'win32' && !writable;
   const launchConfig = [
     'approval_policy="never"',
     `project_root_markers=[${JSON.stringify(projectMarker)}]`,
@@ -279,7 +284,9 @@ async function runSessionAttempt(
       }
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
-        if (trae) {
+        if (restricted) {
+          startThread(send, { approvalPolicy: 'never', sandbox: 'read-only' });
+        } else if (trae) {
           startThread(send, {
             approvalPolicy: 'never',
             sandbox:
@@ -343,7 +350,7 @@ async function runSessionAttempt(
           native: { sessionId: threadId },
           event: {
             type: 'task.submitted',
-            text: request.message,
+            text: nativeTask(request),
           },
         });
         send({
@@ -351,7 +358,7 @@ async function runSessionAttempt(
           method: 'turn/start',
           params: {
             threadId,
-            input: [{ type: 'text', text: request.message }],
+            input: [{ type: 'text', text: nativeTask(request) }],
             cwd: options.directory,
           },
         });

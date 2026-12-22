@@ -1,0 +1,135 @@
+import { randomUUID } from 'node:crypto';
+import { resolve } from 'node:path';
+import type { JsonObject } from '../../contracts/index.js';
+import { agentContract } from '../../contracts/plugin-types/agent.js';
+import { validate } from '../../shared/schema.js';
+import type { Manager } from '../manager/index.js';
+import { callIdentity } from '../manager/calls.js';
+import { experimentBindings } from './bindings.js';
+import { memoryConstraints, remember } from './memory.js';
+import { MemoryHistory } from './memory-history.js';
+import { cycleInvoker } from './runner.js';
+import { parseLockedConfig } from './schema.js';
+import { validateRuntimeEvolution } from './validation.js';
+
+export interface MemoryBackfillOptions {
+  config?: string;
+  callIds?: string[];
+  dryRun?: boolean;
+  signal?: AbortSignal;
+}
+
+/** Review saved business calls without resuming the experiment or invoking its Recommender. */
+export function backfillMemory(
+  manager: Manager,
+  id: string,
+  options: MemoryBackfillOptions = {},
+): Promise<JsonObject> {
+  return manager.withSavedExperiment(id, options.signal, async (experiment) => {
+    const { definition, recipe, registry, context } = experiment;
+    const file =
+      options.config === undefined ? undefined : resolve(options.config);
+    const original = file === undefined ? definition.memory : undefined;
+    const config = original
+      ? parseLockedConfig('memory', original)
+      : await validateRuntimeEvolution('memory', {
+          policy: recipe.policy,
+          bindings: recipe.bindings,
+          registry,
+          recipeDirectory: process.cwd(),
+          ignoreDefaults: true,
+          memoryEnabled: false,
+          override: file ? { configFile: file } : true,
+        });
+    if (!config) throw new Error('Backfill requires a Memory configuration.');
+    const bindings = experimentBindings(recipe, { memory: config });
+    registry.assertContract(
+      registry.contract('contract.memory'),
+      config.plugin,
+      'memory',
+    );
+    validate(
+      registry.get(config.plugin).configSchema,
+      config.config,
+      'memory.implementation.config',
+    );
+    const agentRef = config.config.agentRef;
+    const agent = typeof agentRef === 'string' ? bindings[agentRef] : undefined;
+    if (
+      typeof agentRef === 'string' &&
+      (!agent || registry.get(agent.plugin).contract.id !== agentContract.id)
+    )
+      throw new Error('Unknown Memory Agent binding: ' + agentRef);
+    const callIds = options.callIds && [...new Set(options.callIds)];
+    const selection = await new MemoryHistory(context, config).select(
+      'backfill',
+      callIds,
+      true,
+    );
+    const preview: JsonObject = {
+      origin: id,
+      source: file ?? (original ? 'experiment' : 'default'),
+      library: config.library,
+      shared: config.shared ?? null,
+      agent:
+        agent && typeof agentRef === 'string'
+          ? {
+              ref: agentRef,
+              plugin: agent.plugin,
+              model:
+                typeof agent.config.model === 'string'
+                  ? agent.config.model
+                  : null,
+            }
+          : null,
+      pending: [...selection.values()].map((item) => item.summary),
+      dryRun: !!options.dryRun,
+    };
+    context.signal.throwIfAborted();
+    if (options.dryRun) return preview;
+    return experiment.execute(bindings, async (execution) => {
+      const root = execution.context;
+      const result = await remember({
+        config,
+        context: root,
+        directory: root.dataDirectory,
+        bindings,
+        revisionRefs: {},
+        trigger: 'backfill',
+        callIds,
+        constraints: memoryConstraints(recipe),
+        invocation: {
+          policyScopeId: 'memory-backfill',
+          stepPath: 'backfill/' + randomUUID(),
+          triggerPath: 'backfill',
+        },
+        getDefinition: (name) => registry.get(name),
+        callId: (binding, input, path) =>
+          callIdentity(id, binding, path, input),
+        invoke: cycleInvoker(root, execution.invoke),
+      });
+      const record = await root.facts.read(
+        'evolution-runs',
+        result.evolutionId,
+      );
+      const usage = execution.usage;
+      await root.facts.write('evolution-runs', result.evolutionId, {
+        ...record,
+        usage,
+      });
+      return {
+        ...preview,
+        status: result.status,
+        reason: result.reason,
+        usage,
+        evolutionId: result.evolutionId,
+        results: record.results ?? [],
+        processedRefs: record.processedRefs ?? [],
+        warnings: [
+          ...(Array.isArray(record.warnings) ? record.warnings : []),
+          ...execution.diagnostics,
+        ],
+      };
+    });
+  });
+}

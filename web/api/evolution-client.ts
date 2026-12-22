@@ -1,4 +1,13 @@
 export interface EvolutionRecord {
+  library?: string | null;
+  trigger?: string | null;
+  warnings?: string[];
+  results?: {
+    origin: string;
+    callId: string;
+    status: string;
+    reason: string;
+  }[];
   id: string;
   binding: string | null;
   bindings: string[];
@@ -40,6 +49,26 @@ export function parseEvolution(raw: unknown): EvolutionRecord[] {
     const item = record(value);
     return {
       id: text(item.id),
+      ...(item.library
+        ? {
+            library: text(item.library),
+            trigger: optional(item.trigger),
+            warnings: Array.isArray(item.warnings)
+              ? item.warnings.map(text)
+              : [],
+            results: Array.isArray(item.results)
+              ? item.results.map((value) => {
+                  const result = record(value);
+                  return {
+                    origin: text(result.origin),
+                    callId: text(result.callId),
+                    status: text(result.status),
+                    reason: text(result.reason),
+                  };
+                })
+              : [],
+          }
+        : {}),
       binding: optional(item.binding),
       bindings: Array.isArray(item.bindings) ? item.bindings.map(text) : [],
       changedBindings: Array.isArray(item.changedBindings)

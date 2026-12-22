@@ -6,6 +6,7 @@ import type {
   JsonValue,
   OperationDefinition,
   RuntimeContext,
+  MemoryRuntime,
 } from '../../contracts/index.js';
 import type { SummaryEvidence } from '../../contracts/models/summary-evidence.js';
 import { digest, string } from '../../shared/json.js';
@@ -47,10 +48,36 @@ export interface CycleOptions {
     key: string,
     scope: BudgetScope,
     validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
+    memory?: MemoryRuntime,
   ): Promise<JsonValue>;
 }
+/** Apply the same edit and evidence scope to online and standalone evolution calls. */
+export function cycleInvoker(
+  root: RuntimeContext,
+  invoke: (
+    binding: string,
+    input: JsonValue,
+    context: RuntimeContext,
+    path: string,
+  ) => Promise<JsonValue>,
+): CycleOptions['invoke'] {
+  return (binding, input, path, scope, validateResourceEdit, memory) =>
+    invoke(
+      binding,
+      input,
+      root.extend({
+        scope,
+        signal: scope.signal,
+        validateResourceEdit,
+        memory,
+      }),
+      path,
+    );
+}
+
 export interface EvolutionCycle {
   identity: string;
+  signal: AbortSignal;
   prior: JsonObject | null;
   assertScope(): void;
   save(status: RuntimeEvolutionStatus, data?: JsonObject): Promise<void>;
@@ -62,6 +89,7 @@ export interface EvolutionCycle {
   invoke(
     input: JsonObject,
     validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
+    memory?: MemoryRuntime,
   ): Promise<JsonValue>;
 }
 interface EvolutionHandler {
@@ -176,6 +204,7 @@ export async function runEvolutionCycle(
   );
   const scope: BudgetScope = {
     id: identity,
+    ...(wall === undefined ? {} : { deadlineAt: Date.parse(startedAt) + wall }),
     signal: timeout
       ? AbortSignal.any([context.signal, timeout])
       : context.signal,
@@ -192,6 +221,7 @@ export async function runEvolutionCycle(
   };
   const cycle: EvolutionCycle = {
     identity,
+    signal: scope.signal,
     prior,
     assertScope,
     save,
@@ -233,7 +263,7 @@ export async function runEvolutionCycle(
         });
       return evidence;
     },
-    async invoke(input, validateResourceEdit) {
+    async invoke(input, validateResourceEdit, memory) {
       assertScope();
       const key = 'evolution/' + identity,
         binding = '_' + kind;
@@ -245,6 +275,7 @@ export async function runEvolutionCycle(
         key,
         scope,
         validateResourceEdit,
+        memory,
       );
       assertScope();
       return output;

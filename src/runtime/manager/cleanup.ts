@@ -19,7 +19,7 @@ import {
   acquireResourceGate,
   type ResourceGate,
 } from '../evolution/exclusion.js';
-import { evolutionAgentBinding } from '../evolution/validation.js';
+import { savedEvolutionBindings } from '../evolution/bindings.js';
 import type { Registry } from '../registry/index.js';
 import type { ManagedEvents } from '../services/events.js';
 import { safeId } from '../storage/index.js';
@@ -478,21 +478,11 @@ async function readCleanupBindings({
     signal.throwIfAborted();
     assertDefinitionDigest(definition);
     addRecipe(object(definition.recipe));
-    if (definition.schemaVersion === definitionLockVersion) {
-      for (const kind of ['memory', 'reflection'] as const) {
-        if (!definition[kind]) continue;
-        const module = object(definition[kind]);
-        addBinding('_' + kind, module);
-        if (module.agentBinding)
-          addBinding(evolutionAgentBinding, module.agentBinding);
-      }
-    } else if (definition.reflection) {
-      // Earlier locks kept the Reflection plugin under implementation.ref.
-      const implementation = object(
-        object(definition.reflection).implementation,
-      );
-      add('_reflection', implementation.ref, implementation.config);
-    }
+    for (const [name, binding] of savedEvolutionBindings(
+      definition,
+      definition.schemaVersion === definitionLockVersion,
+    ))
+      addBinding(name, binding);
     if (definition.retry === undefined) break;
     const ref = string(
       object(definition.retry).previousDefinition,

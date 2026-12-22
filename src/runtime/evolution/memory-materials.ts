@@ -1,0 +1,338 @@
+import type {
+  JsonObject,
+  JsonValue,
+  MemoryMaterial,
+  RuntimeContext,
+  RuntimeEvolutionEvidenceView,
+} from '../../contracts/index.js';
+import { canonical, digest, object, string } from '../../shared/json.js';
+import { secretValues } from '../../shared/secrets.js';
+import { readAgentTrace } from '../storage/agent-records.js';
+import { bodyKeys, candidateLinks } from '../storage/history.js';
+import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
+import { projectMeasurementTrainingFeedback } from '../services/facts/evidence.js';
+import { measuredEnvironment, memoryProjection } from './memory-visibility.js';
+import {
+  containsFeedback,
+  materialVisible,
+} from '../storage/experience-library.js';
+import { candidatePatch } from './candidate-evidence.js';
+import { asObject } from './evidence-window.js';
+import {
+  memoryInputRefs,
+  type MemoryAttempt,
+  type MemorySelection,
+  type MemorySource,
+} from './memory-history.js';
+import type { MemoryConfig } from './schema.js';
+
+async function expand(
+  ctx: RuntimeContext,
+  record: JsonObject,
+): Promise<JsonObject> {
+  const result = { ...record };
+  for (const field of bodyKeys) {
+    const ref = record[field + 'Ref'];
+    if (typeof ref === 'string')
+      result[field] = await ctx.artifacts.readJson(ref);
+  }
+  return result;
+}
+const activityFields: Record<string, string[]> = {
+  'run.started': ['backend', 'parentRunId'],
+  'run.linked': ['parentRunId'],
+  'session.started': ['model', 'version'],
+  'tool.started': ['toolCallId', 'name'],
+  'tool.completed': ['toolCallId', 'name', 'status', 'durationMs'],
+  'subagent.activity': ['activity', 'childRunId'],
+  'run.finished': ['status'],
+};
+// Keep the tool timeline without mixed task, model or tool payloads that may contain feedback.
+function activity(row: JsonObject): JsonObject | undefined {
+  const { sequence, round, runId, recordedAt } = row;
+  const event = object(row.event);
+  const fields = activityFields[string(event.type)];
+  if (!fields) return;
+  const detail: JsonObject = { type: event.type };
+  for (const key of fields)
+    if (typeof event[key] !== 'object' && event[key] !== undefined)
+      detail[key] = event[key];
+  return {
+    sequence,
+    round,
+    runId,
+    recordedAt,
+    type: event.type,
+    event: detail,
+  };
+}
+async function trace(path: string, execution: boolean): Promise<JsonValue[]> {
+  const lines = await readAgentTrace(path);
+  const result: JsonValue[] = [];
+  const tools = new Map<string, JsonObject>();
+  for (const line of lines.split('\n').filter(Boolean)) {
+    const raw = object(JSON.parse(line));
+    const row = execution ? activity(raw) : raw;
+    if (!row) continue;
+    const event = object(row.event);
+    if (
+      event.type === 'message.appended' ||
+      (event.type === 'message.completed' && event.role !== 'assistant')
+    )
+      continue;
+    const key = JSON.stringify([row.round, row.runId, event.toolCallId]);
+    if (event.type === 'tool.started') tools.set(key, row);
+    if (event.type === 'tool.completed' && tools.has(key)) {
+      const start = tools.get(key)!;
+      start.completion = row;
+      tools.delete(key);
+    } else result.push(row);
+  }
+  return result;
+}
+
+type Add = (
+  name: string,
+  role: RuntimeEvolutionEvidenceView,
+  value: JsonValue,
+) => void;
+async function measurementMaterials(
+  context: RuntimeContext,
+  config: MemoryConfig,
+  ref: string,
+  add: Add,
+): Promise<void> {
+  const m = await context.readMeasurement(ref);
+  if (m.experimentId !== context.experimentId || m.ref !== ref)
+    throw new Error('Measurement ownership mismatch.');
+  const { artifacts } = context;
+  const info = {
+    measurementRef: ref,
+    candidateRef: m.candidateRef ?? null,
+    status: m.status ?? null,
+    coverage: m.coverage ?? null,
+    startedAt: m.startedAt ?? null,
+    finishedAt: m.finishedAt ?? null,
+  };
+  if (config.evidenceView !== 'execution') {
+    const feedback = await projectMeasurementTrainingFeedback(
+      m,
+      artifacts,
+      Infinity,
+      secretValues(),
+    );
+    add('measurement ' + ref, 'training-summary', { ...info, ...feedback });
+  }
+  if (config.evidenceView === 'training-summary') return;
+  add('measurement status ' + ref, 'execution', info);
+  const environment = await measuredEnvironment(context, m);
+  for (const [key, value] of Object.entries(environment))
+    add(key + ' ' + ref, 'execution', value);
+  if (typeof m.diagnosticsRef === 'string') {
+    const diagnostics = await artifacts.readJson(m.diagnosticsRef);
+    const report = asObject(diagnostics);
+    if (report.access !== 'private' && report.visibility !== 'private') {
+      const phase = String(report.phase ?? report.stage ?? '');
+      const execution =
+        /^(startup|compile|build|launch|runtime|execution|shutdown|cleanup)$/i.test(
+          phase,
+        );
+      add(
+        'diagnostics ' + ref,
+        execution ? 'execution' : 'training',
+        diagnostics,
+      );
+    }
+  }
+  if (typeof m.evidenceIndexRef === 'string') {
+    const evidence = await projectEvidenceFiles({
+      measurements: [m],
+      artifacts,
+      view: 'execution',
+    });
+    add('execution evidence index ' + ref, 'execution', evidence.measurements);
+    for (const [path, value] of Object.entries(object(evidence.files)))
+      add(ref + ' ' + path, 'execution', value);
+  }
+}
+
+async function attemptMaterials(
+  ctx: RuntimeContext,
+  config: MemoryConfig,
+  attempt: MemoryAttempt,
+  add: Add,
+): Promise<void> {
+  const { key, receipt, objects, retryOf } = attempt;
+  const record = await expand(ctx, receipt);
+  const { input, output, status, bindingId, callId, contractId } = record;
+  const result = asObject(output);
+  const measurements = new Set<string>(),
+    candidates = new Set<string>();
+  for (const publication of objects) {
+    if (publication.collection === 'measurements')
+      measurements.add(string(publication.ref));
+    if (publication.collection === 'candidates')
+      candidates.add(string(publication.ref));
+  }
+  if (
+    !objects.length &&
+    typeof result.measurementRef === 'string' &&
+    String(contractId).startsWith('contract.evaluator')
+  ) {
+    const m = await ctx.readMeasurement(result.measurementRef);
+    if (m.callId === callId) measurements.add(result.measurementRef);
+  }
+  if (config.evidenceView !== 'training-summary') {
+    const statusRecord = {
+      callId,
+      bindingId,
+      attemptId: key,
+      retryOf,
+      status,
+      startedAt: record.startedAt ?? null,
+      finishedAt: record.finishedAt ?? null,
+      inputRefs: memoryInputRefs(input),
+      outputRefs: candidateLinks(output),
+      candidateRefs: [...candidates],
+      measurementRefs: [...measurements],
+    };
+    add('execution status', 'execution', statusRecord);
+    if (config.evidenceView === 'training')
+      add('call receipt', 'training', {
+        ...statusRecord,
+        input: input ?? null,
+        output: output ?? null,
+        error: record.error ?? null,
+      });
+    else if (record.error !== undefined)
+      add('execution failure', 'execution', record.error);
+    if (String(contractId).startsWith('contract.selector')) {
+      const { selectedCandidateRef, accepted, decisionRef } = result;
+      add('selection', 'execution', {
+        selectedCandidateRef:
+          selectedCandidateRef ?? result.candidateRef ?? null,
+        accepted: accepted ?? null,
+        decisionRef: decisionRef ?? null,
+      });
+    }
+    for (const ref of candidates) {
+      const diff = await candidatePatch(ctx, ref);
+      if (diff !== undefined) add('candidate diff ' + ref, 'execution', diff);
+    }
+    if (attempt.trace) {
+      try {
+        const rows = await trace(
+          attempt.trace,
+          config.evidenceView === 'execution',
+        );
+        if (rows.length) add('Agent trace', config.evidenceView, rows);
+      } catch (error) {
+        if (
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'ENOENT'
+          )
+        )
+          throw error;
+        add('trace availability', 'execution', { status: 'missing' });
+      }
+    }
+    for (const field of [
+      'stdoutRef',
+      'stderrRef',
+      'logRef',
+      'diagnosticsRef',
+      'decisionRef',
+    ]) {
+      const ref = result[field] ?? record[field];
+      if (typeof ref !== 'string' || !ref.startsWith('artifact:')) continue;
+      const data = await ctx.artifacts.readJson(ref);
+      if (
+        asObject(data).access === 'private' ||
+        asObject(data).visibility === 'private'
+      )
+        continue;
+      add(
+        field.slice(0, -3),
+        field === 'decisionRef' || field === 'diagnosticsRef'
+          ? 'training'
+          : 'execution',
+        data,
+      );
+    }
+  }
+  for (const ref of measurements)
+    await measurementMaterials(ctx, config, ref, add);
+}
+
+function links(source: MemorySource): Set<string> {
+  const refs = new Set<string>();
+  for (const value of [source.summary.inputRefs, source.summary.outputRefs]) {
+    for (const ref of Object.values(asObject(value)))
+      for (const key of Array.isArray(ref) ? ref : [ref])
+        if (typeof key === 'string') refs.add(key);
+  }
+  return refs;
+}
+
+/** The catalog is scoped to one Dreaming batch. No model-supplied string is a filesystem path or an artifact capability. */
+export class MemoryMaterials {
+  readonly temporary = new Map<
+    string,
+    { callId: string; material: MemoryMaterial }
+  >();
+  constructor(
+    private readonly context: RuntimeContext,
+    private readonly config: MemoryConfig,
+    private readonly selected: MemorySelection,
+  ) {}
+  async list(origin: string, callId: string): Promise<JsonObject> {
+    const source = this.selected.get(callId);
+    if (origin !== this.context.experimentId || !source)
+      throw new Error('Call is outside this Memory batch.');
+    const materials: JsonObject[] = [];
+    for (const attempt of source.attempts) {
+      this.context.signal.throwIfAborted();
+      await attemptMaterials(
+        this.context,
+        this.config,
+        attempt,
+        (name, view, value) => {
+          const clean = memoryProjection(value, 'training');
+          const text =
+            typeof clean === 'string' ? clean : JSON.stringify(clean, null, 2);
+          const material: MemoryMaterial = {
+            name,
+            view:
+              view === 'execution' && containsFeedback(text)
+                ? 'training'
+                : view,
+            text,
+          };
+          if (!materialVisible(this.config.evidenceView, material)) return;
+          const ref =
+            'temporary-' +
+            digest({ origin, callId, attemptId: attempt.key, material });
+          this.temporary.set(ref, { callId, material });
+          const bytes = Buffer.byteLength(canonical(material));
+          materials.push({
+            attemptId: attempt.key,
+            name,
+            ref,
+            bytes,
+            readOnly: bytes > this.config.maxMaterialBytes,
+          });
+        },
+      );
+    }
+    const refs = links(source);
+    const related = [...this.selected.values()]
+      .filter(
+        (entry) =>
+          entry !== source && [...links(entry)].some((ref) => refs.has(ref)),
+      )
+      .map((entry) => entry.callId);
+    return { origin, callId, related, materials };
+  }
+}

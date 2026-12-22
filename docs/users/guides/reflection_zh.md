@@ -114,14 +114,16 @@ Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
-| `evidence.view` | 否 | `'training'` \| `'execution'` \| `'training-summary'` | `'training'` | `training`：同时提供 `context/evolution/training-summary.json` 中已授权的评分反馈、脱敏执行文件、调用记录、符合条件的子 Agent 诊断与工作区，以及本次更新产生的 Memory 快照（如有）。<br>`execution`：提供脱敏执行文件、调用记录、符合条件的子 Agent 诊断与工作区及 Memory 快照，屏蔽评分与判题反馈，适合对评判结果盲测。<br>`training-summary`：提供精简调用摘要、有界预览、已授权的评分反馈，对 Memory 仅保留更新回执（不含快照文本）。<br>详见 [Evidence](../concepts/architecture_zh.md#evidence)。 |
+| `evidence.view` | 否 | `'training'` \| `'execution'` \| `'training-summary'` | `'training'` | `training` 提供 `context/evolution/training-summary.json` 中已授权的评分反馈、脱敏执行文件、调用记录、符合条件的子 Agent 诊断与工作区。<br>`execution` 排除评分与判题反馈。<br>`training-summary` 提供精简调用摘要、有界预览和已授权的评分反馈。<br>详见 [Evidence](../concepts/architecture_zh.md#evidence)。 |
 | `evidence.window` | 否 | `'incremental'` 或 `'cumulative'` | `'incremental'` | 累计模式可选取当前触发时刻之前、同一实验及 Policy 范围内各轮已完成的调用。绑定、步骤、可见性和字节限制继续生效。 |
 | `evidence.includeBindings` | 否 | 无重复的 Policy 绑定名和/或 `'memory'` 数组 | 全部 Policy 绑定；Memory 启用时另含 `'memory'` | 仅观察指定绑定的主调用。显式填写 `'memory'` 要求启用 Memory。 |
 | `evidence.excludeBindings` | 否 | 无重复的 Policy 绑定名和/或 `'memory'` 数组 | 无 | 排除指定绑定的调用。即使 Recipe 关闭了 Memory，共用的 Reflection 配置文件仍可在 `excludeBindings` 中列出 `'memory'`。 |
 | `evidence.includeSteps` | 否 | 无重复的 Policy 步骤 ID 数组 | 全部 Policy 步骤 | 仅观察指定步骤内的 Policy 调用（不作用于 Memory 更新回执）。 |
 | `evidence.excludeSteps` | 否 | 无重复的 Policy 步骤 ID 数组 | 无 | 排除指定步骤内的 Policy 调用（例如留出的验证集或测试集步骤）。 |
 
-**Memory 快照隔离。** 观察 `memory` 绑定时，`training` 和 `execution` 视图会提供本次更新产生的 Memory 快照（如有），其中可能保留 Memory 自身证据窗口中的观察结果。需要隔离留出集时，应让两者的过滤范围一致，或在 Reflection 中设置 `excludeBindings: [memory]`。证据窗口为空时跳过本次生成。
+**Memory 与留出集隔离**
+
+`excludeBindings: [memory]` 从证据窗口中排除整理回执。Memory 开启时，Reflection 仍会收到经验库的推荐或检索提示以及只读工具。需要隔离时请分库。Reflection 的证据窗口为空时跳过本次生成。
 
 算子搜索的训练视图会提供获准访问的轮次摘要正文。摘要生成器、提案、修复、测量和决定都需在授权范围内。可通过调用索引中的 `summaryPath` 查阅。完成的性能采集通过 `OPERATOR_PROFILE` 诊断提供实测内核信息。
 
@@ -191,4 +193,4 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 **需要跨实验持续原地写回时**，建议在编写 Recipe 时就将所有计划演化的资源放入自己项目的专用子目录，并让绑定指向这些副本。启动前运行 `arsi doctor recipe.yaml`，查看 `reflection.targets` 是否提示需要导出内置资源。应用具体修订前，再用 `reflection show` 确认写入路径。
 
-如需恢复基线，请预览并应用初始版本（**Initial version**）。其预览会将所有选中的根与当前目标逐一比较。用 `arsi reflection apply <initialRevisionID> --to ./baseline` 可导出完整基线。共享经验目录见 [Memory](memory_zh.md)。
+如需恢复基线，请预览并应用初始版本（**Initial version**）。其预览会将所有选中的根与当前目标逐一比较。用 `arsi reflection apply <initialRevisionID> --to ./baseline` 可导出完整基线。项目经验库和共享配置见 [Memory](memory_zh.md)。

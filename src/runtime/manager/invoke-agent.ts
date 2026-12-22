@@ -2,22 +2,39 @@ import { basename, dirname } from 'node:path';
 import type {
   AgentInput,
   AgentOutput,
+  BeforeAgentInvokeEvent,
+  JsonObject,
   RuntimeContext,
 } from '../../contracts/index.js';
-import { freezeSnapshot, digest } from '../../shared/json.js';
+import { freezeSnapshot } from '../../shared/json.js';
 import { isUnknownOutcome } from '../../shared/errors.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { parseConfig } from '../../shared/schema.js';
 import { agentExecutionDeadline } from '../../shared/agent-deadline.js';
-import type { MemoryDelivery } from '../evolution/memory-delivery.js';
+import { assertAgentAdmission } from '../services/agent-execution/runtime-tools.js';
 import { assertCallAdmitted, type CallExecutor } from './calls.js';
 import { agentReplayKey } from './retry.js';
 import { withEventSignal } from '../services/events.js';
 
+export interface AgentPreparation {
+  attach(
+    event: BeforeAgentInvokeEvent,
+    caller: RuntimeContext,
+    input: AgentInput,
+    path: string,
+    signal: AbortSignal,
+    deadline: number,
+  ): Promise<
+    | { input: AgentInput; context: RuntimeContext; metadata: JsonObject }
+    | undefined
+  >;
+}
+
 export function createAgentInvoker(
   calls: CallExecutor,
-  delivery: MemoryDelivery | undefined,
+  delivery: AgentPreparation | undefined,
   bindingTimeout: (agentRef: string) => number | undefined,
+  experimentDeadline?: number,
 ): (
   this: RuntimeContext,
   agentRef: string,
@@ -29,6 +46,11 @@ export function createAgentInvoker(
   const unconfirmed = new Map<string, unknown>();
   return async function (agentRef, input, options, policyPath) {
     const timeoutMs = bindingTimeout(agentRef);
+    const deadlineAt = Math.min(
+      experimentDeadline ?? Infinity,
+      this.scope?.deadlineAt ?? Infinity,
+      timeoutMs === undefined ? Infinity : Date.now() + timeoutMs,
+    );
     using deadline =
       timeoutMs === undefined
         ? undefined
@@ -60,7 +82,6 @@ export function createAgentInvoker(
       agentRef,
       input: request,
     });
-    delivery?.pin(event, this);
     const decision = await this.event.waterfall(
       'rsi/before-agent-invoke',
       withEventSignal(event, signal),
@@ -69,22 +90,27 @@ export function createAgentInvoker(
     signal.throwIfAborted();
     assertCallAdmitted(decision);
     const admitted = structuredClone(decision.input);
-    if (
-      digest(admitted.tools ?? []) !== digest(request.tools ?? []) ||
-      digest(admitted.capture ?? []) !== digest(request.capture ?? [])
-    )
-      throw new Error(
-        'Agent admission cannot change the business tools or capture directories',
-      );
+    assertAgentAdmission(request, admitted);
     if (unconfirmed.has(owner)) throw unconfirmed.get(owner);
+    const attached = await delivery?.attach(
+      event,
+      this,
+      admitted,
+      path,
+      signal,
+      deadlineAt,
+    );
+    signal.throwIfAborted();
     const output = await calls
       .invoke(
         agentRef,
-        admitted,
-        this.extend({ agentDelivery: options }),
+        attached?.input ?? admitted,
+        (attached?.context ?? this).extend({ agentDelivery: options }),
         path,
         {
-          metadata: decision.metadata,
+          metadata: attached
+            ? { ...decision.metadata, ...attached.metadata }
+            : decision.metadata,
           deadlineSignal: deadline?.signal,
         },
       )

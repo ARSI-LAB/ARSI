@@ -168,7 +168,7 @@ export type ConcreteConfigChecks = [
       : false
   >,
   Check<Equal<Config<typeof proposerDefinition>['prompt'], string>>,
-  Check<Equal<Config<typeof memoryDefinition>['prompt'], string>>,
+  Check<Equal<Config<typeof memoryDefinition>['policyRef'], string>>,
   Check<Equal<Config<typeof reflectionDefinition>['prompt'], string>>,
   Check<Equal<Config<typeof artifactSelectorDefinition>['prompt'], string>>,
   Check<
@@ -583,16 +583,16 @@ test('typed inputs and outputs satisfy public contract Schemas', () => {
     {
       contract: contracts.memoryContract,
       input: {
-        parentVersionRef: null,
-        resourceRef: null,
-        goal: 'Learn',
-        evidenceRefs: [],
-        editConstraints: {},
+        origin: 'experiment',
+        library: 'default',
+        trigger: 'loop',
+        constraints: {},
       } satisfies MemoryInput,
       output: {
         status: 'no-change',
-        resourceRef: null,
-        changeRef: null,
+        processedRefs: [],
+        results: [],
+        warnings: [],
         reason: '',
       } satisfies MemoryOutput,
     },
@@ -784,7 +784,7 @@ test('contract Schemas retain required fields, discriminated branches and collec
     assert.throws(() => validate(schema, value));
 });
 
-test('Memory exposes immutable proposal schemas', () => {
+test('Memory exposes immutable consolidation schemas', () => {
   assert.equal(Object.isFrozen(contracts.memoryContract.input_schema), true);
   assert.equal(Object.isFrozen(contracts.memoryContract.output_schema), true);
 });

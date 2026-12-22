@@ -231,16 +231,8 @@ test('operator search shares its benchmark task and scopes default Reflection ed
   );
   const experiment = await f.manager.get('default-evolution');
   assert.ok(object(experiment.application).initialCandidateRef);
-  const activation = await f.manager.facts.read(
-    'activations',
-    'default-evolution',
-  );
-  const initial = await f.manager.facts.read(
-    'memory-revisions',
-    string(object(activation.memory).ref),
-  );
-  assert.equal(initial.kind, 'initial');
-  assert.equal(initial.sourceDirectory, null);
+  assert.equal(object(experiment.evolution).memoryLibrary, 'default');
+  assert.deepEqual(await f.manager.facts.list('memory-revisions'), []);
 });
 test('operator search inherits policy prompt paths while resolving recipe overrides from the recipe', async (t) => {
   const f = await setup(t);

@@ -129,6 +129,9 @@ export function parseOverview(raw: unknown): ExperimentOverview {
     config === undefined || config === false ? config : record(config);
   return {
     ...parseExperiment(data),
+    ...(data.memoryLibrary == null
+      ? {}
+      : { memoryLibrary: text(data.memoryLibrary) }),
     ...(settings === false && { watchdogConfig: false as const }),
     ...(settings && {
       watchdogConfig: {
@@ -167,7 +170,20 @@ export function parseOverview(raw: unknown): ExperimentOverview {
 }
 function parseCall(raw: unknown): CallSummary {
   const data = record(raw);
+  const memory = data.memory == null ? undefined : record(data.memory);
   return {
+    ...(memory
+      ? {
+          memory: {
+            library: text(memory.library),
+            status: text(memory.status),
+            reason: text(memory.reason),
+            durationMs: number(memory.durationMs),
+            toolCalls: number(memory.toolCalls),
+            injected: number(memory.injected),
+          },
+        }
+      : {}),
     callId: text(data.callId),
     ...(data.attemptId === undefined
       ? {}
@@ -205,6 +221,37 @@ export function parseCallDetail(raw: unknown): CallDetail {
   const data = record(raw);
   return {
     ...parseCall(data),
+    ...(data.memoryFindings
+      ? {
+          memoryFindings: array(data.memoryFindings, (raw) => {
+            const item = record(raw);
+            return {
+              id: text(item.id),
+              experienceId: text(item.experienceId),
+              topic: text(item.topic),
+              finding: text(item.finding),
+              updatedAt: text(item.updatedAt),
+              conditions: nullable(item.conditions),
+              advice: nullable(item.advice),
+              ...(item.total !== undefined
+                ? { total: number(item.total), injected: number(item.injected) }
+                : {}),
+            };
+          }),
+        }
+      : {}),
+    ...(data.memoryQueries
+      ? {
+          memoryQueries: array(data.memoryQueries, (raw) => {
+            const query = record(raw);
+            return {
+              name: text(query.name),
+              status: text(query.status),
+              input: text(query.input),
+            };
+          }),
+        }
+      : {}),
     input: preview(data.input),
     output: preview(data.output),
   };
@@ -351,7 +398,7 @@ export async function readObservationSource(
     signal,
   );
 }
-async function readProjection<T>(
+export async function readProjection<T>(
   url: string,
   parse: (raw: unknown) => T,
   signal?: AbortSignal,

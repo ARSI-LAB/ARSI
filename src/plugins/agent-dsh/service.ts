@@ -1,3 +1,5 @@
+import { usesDeclaredTools } from '../../shared/agent-delivery.js';
+import { nativeTask } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import {
   withAgentToolServer,
@@ -52,7 +54,7 @@ export const createAgentDsh: OperationDefinition<
         request.sessionId,
       );
       if (
-        request.capture &&
+        (request.capture || usesDeclaredTools(context)) &&
         options.some((option) =>
           /^--(?:session-id|resume|continue)(?:=|$)/.test(option),
         )
@@ -129,7 +131,7 @@ export const createAgentDsh: OperationDefinition<
               ? [...options, '--session-id', request.sessionId]
               : options,
             patch,
-            request.message,
+            nativeTask(request),
             async (line) => {
               const event = object(JSON.parse(line));
               if (event.type === 'session') {

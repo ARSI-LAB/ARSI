@@ -13,6 +13,10 @@ export {
 export { Registry } from './runtime/registry/index.js';
 export { Manager } from './runtime/manager/index.js';
 export {
+  backfillMemory,
+  type MemoryBackfillOptions,
+} from './runtime/evolution/memory-backfill.js';
+export {
   Policy,
   evaluateTemplate,
   type ContractResolver,

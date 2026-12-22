@@ -35,6 +35,8 @@ export type AgentInput = {
   message: string;
   cwd: string;
   role?: string;
+  /** Runtime-supplied reference material, separate from the original user task. */
+  memory?: { guidance: string; findings: JsonObject[] };
   tools?: AgentTool[];
   /** Supplied to the backend only by Runtime when continuing a confirmed round. */
   sessionId?: string;
@@ -57,6 +59,15 @@ export const agentContract = defineContract({
       cwd: { type: 'string', minLength: 1 },
       role: { type: 'string', pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' },
       message: { type: 'string', minLength: 1, pattern: '\\S' },
+      memory: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['guidance', 'findings'],
+        properties: {
+          guidance: { type: 'string', minLength: 1 },
+          findings: { type: 'array', items: { type: 'object' } },
+        },
+      },
       tools: {
         type: 'array',
         items: {

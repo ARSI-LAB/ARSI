@@ -1,3 +1,2 @@
+library: skill-demo
 targets: { include: [proposer] }
-implementation:
-  config: { prompt: ./memory.md }

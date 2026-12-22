@@ -3,6 +3,11 @@ import type {
   OperationCharge,
   CallOutcome,
 } from '../storage/experiment-records.js';
+import { activeTools } from '../services/agent-execution/runtime-tools.js';
+import {
+  isEvolutionBinding,
+  scopeEvolutionCall,
+} from '../evolution/bindings.js';
 import { persistFact } from '../storage/persistence-error.js';
 import {
   AgentDeliveryIncompleteError,
@@ -15,8 +20,6 @@ import { agentContract } from '../../contracts/index.js';
 import { artifactSelectorContract } from '../../contracts/plugin-types/selector-artifacts.js';
 import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
 import { assertOwnedAgentProject } from '../../shared/agent-project.js';
-import { pinnedMemory } from '../evolution/memory-delivery.js';
-import type { ActiveMemory } from '../evolution/memory.js';
 import type {
   Binding,
   RuntimeContext,
@@ -49,11 +52,12 @@ import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
-interface CallExecutorOptions {
+export interface CallExecutorOptions {
   records: ExperimentRecords;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
-  memoryForBinding?(bindingId: string): ActiveMemory | null;
+  /** Keep the call's logical identity while leasing the selected live binding. */
+  aliases?: ReadonlyMap<string, string>;
   retryCalls?: ReadonlyMap<string, JsonObject>;
   retryRef?: string;
   onReusedCall?(receipt: JsonObject): void;
@@ -217,8 +221,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     let definition: OperationDefinition;
     let agentInput: JsonObject | undefined;
     let project: string | undefined;
+    const instanceId = options.aliases?.get(bindingId) ?? bindingId;
     try {
-      const selected = options.binding(bindingId);
+      const selected = options.binding(instanceId);
       if (!selected) throw new Error(`Unknown binding ${bindingId}`);
       definition = options.registry.get(selected.plugin);
       json(input);
@@ -299,16 +304,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       return output;
     };
     const evolutionCall =
-      bindingId === '_memory' ||
-      bindingId === '_reflection' ||
-      optionalCalls.has(caller.callId);
-    const memory = evolutionCall
-      ? null
-      : (options.memoryForBinding?.(bindingId) ?? null);
+      isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
     const job = (async (): Promise<JsonValue> => {
-      let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
-        [pinnedMemory]: memory,
-      });
+      let ctx = scopeEvolutionCall(context(bindingId, callId, caller));
       const parentSignal = ctx.signal;
       if (deadlineSignal)
         ctx = ctx.extend({ signal: deadlineSignal, [timedAgentCall]: callId });
@@ -330,9 +328,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ? options.onReusedCall
           : undefined;
       // Read the active binding after the receipt lookup, in the same turn as lease acquisition.
-      const binding = options.binding(bindingId);
+      const binding = options.binding(instanceId);
       if (!binding) throw new Error(`Unknown binding ${bindingId}`);
-      const revisionRef = options.revisionRefs[bindingId];
+      const revisionRef = options.revisionRefs[instanceId];
       const sameRequest =
         !prior ||
         !options.retryRef ||
@@ -418,7 +416,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           },
         });
       }
-      const lease = await options.operation(bindingId, binding);
+      const lease = await options.operation(instanceId, binding);
       ctx = ctx.extend({ event: lease.event });
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
@@ -515,8 +513,19 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const commit = (value: CallOutcome): Promise<boolean> => {
           const write = writes.then(async () => {
             if (committed) return false;
+            const toolMetadata =
+              agentInput &&
+              activeTools(ctx)?.receiptMetadata?.(bindingId, agentInput);
             await records.finishCall(receipt, {
               ...value,
+              ...(toolMetadata
+                ? {
+                    metadata: {
+                      ...object(receipt.metadata ?? {}),
+                      ...toolMetadata,
+                    },
+                  }
+                : {}),
               finishedAt: new Date().toISOString(),
             });
             committed = true;

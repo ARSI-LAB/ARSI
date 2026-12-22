@@ -312,7 +312,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   const workspace = fixture.manager.rootDirectory;
   await writeFile(
     join(workspace, 'memory.yaml'),
-    'trigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
+    'recommendation: false\ntrigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
   );
   const run = (...flags: string[]) =>
     fixtureCommand(fixture, logging)(
@@ -351,7 +351,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   const output = terminal.join('');
   assert.equal(resumed.exitCode, 0, output);
   assert.equal(evaluations, 4);
-  assert.equal(memories, 1);
+  assert.equal(memories, 2);
   assert.match(output, /Failed _memory/);
   assert.match(
     output,
@@ -379,7 +379,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   terminal.length = 0;
   assert.equal((await run('--resume')).exitCode, 0);
   assert.equal(evaluations, 4);
-  assert.equal(memories, 1);
+  assert.equal(memories, 2);
   const replay = terminal.join('');
   assert.match(replay, /Reused Round 1 · driver \(train\)/);
   assert.doesNotMatch(replay, /Missing items artifact|score=0\.2500/);

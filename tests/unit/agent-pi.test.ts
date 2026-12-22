@@ -5,6 +5,12 @@ import { createServer, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { declaredAgentTools } from '../../src/shared/agent-delivery.js';
+import { memoryTools } from '../../src/runtime/evolution/memory-tool-definitions.js';
+import {
+  runtimeTools,
+  type RuntimeTools,
+} from '../../src/runtime/services/agent-execution/runtime-tools.js';
 import { object } from '../../src/shared/json.js';
 import type {
   AgentInput,
@@ -151,14 +157,16 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   const invoke = async (
     project: string,
     message: string,
-    extra: Pick<AgentInput, 'tools' | 'capture'> = {},
+    extra: Pick<AgentInput, 'tools' | 'capture' | 'memory'> = {},
     agentDelivery?: AgentDeliveryOptions,
+    review?: RuntimeTools,
   ) => {
     const id = 'call-' + serial++;
     const scope = context.extend({
       directory: join(directory, id),
       callId: id,
       agentDelivery,
+      ...(review ? { [runtimeTools]: review, [declaredAgentTools]: true } : {}),
     });
     const ref = await scope.artifacts.capture(project);
     const input = join(
@@ -203,6 +211,16 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
       }
     },
     definition: registry.get(piDefinition.id),
+    runReview: (review: RuntimeTools) =>
+      invoke(
+        cwd,
+        agentTaskMessage,
+        { tools: memoryTools('recommender') },
+        undefined,
+        review,
+      ),
+    runWithMemory: (memory: AgentInput['memory']) =>
+      invoke(cwd, agentTaskMessage, { memory, tools: memoryTools('consumer') }),
     runFreeForm: (message: string, capture?: string[]) =>
       invoke(cwd, message, capture ? { capture } : {}),
     run: (agentDelivery?: AgentDeliveryOptions, tools?: AgentInput['tools']) =>
@@ -398,6 +416,67 @@ test('Pi uses the workspace instructions, default tools, and on-demand skill con
   } finally {
     await fixture.close();
   }
+});
+
+test('Pi scopes review tools and adds reference findings to the business system prompt once', async (t) => {
+  const fixture = await modelFixture([
+    { tool: { name: 'memory_search', arguments: '{"query":"batch"}' } },
+    { content: '[]' },
+    { content: 'done' },
+  ]);
+  t.after(() => fixture.close());
+  const output = await fixture.runReview({
+    handles: (name) =>
+      memoryTools('recommender').some((tool) => tool.name === name),
+    async execute(name, input, validate) {
+      validate(input);
+      assert.equal(name, 'memory_search');
+      assert.deepEqual(input, { query: 'batch' });
+      return [{ topic: 'concurrency limits' }];
+    },
+  });
+  assert.deepEqual(output, { text: '[]' });
+  const names = (index: number) =>
+    (fixture.requests[index]!.tools as JsonObject[])
+      .map((t) => object(t.function).name)
+      .sort();
+  assert.deepEqual(names(0), [
+    'material_grep',
+    'material_read',
+    'memory_read',
+    'memory_search',
+  ]);
+  assert.match(JSON.stringify(fixture.requests[1]), /concurrency limits/);
+  await fixture.runWithMemory({
+    guidance: 'Review these conditions',
+    findings: [
+      {
+        topic: 'Batch size',
+        finding: 'try a lower value',
+        total: 3,
+        injected: 1,
+      },
+    ],
+  });
+  const messages = fixture.requests[2]!.messages as JsonObject[];
+  assert.deepEqual(messages.find((m) => m.role === 'user')?.content, [
+    { type: 'text', text: agentTaskMessage },
+  ]);
+  const instructions = JSON.stringify(
+    messages.filter((m) => m.role === 'system' || m.role === 'developer'),
+  );
+  assert.equal(instructions.match(/Review these conditions/g)?.length, 1);
+  assert.equal(instructions.match(/try a lower value/g)?.length, 1);
+  assert.deepEqual(names(2), [
+    'bash',
+    'edit',
+    'material_grep',
+    'material_read',
+    'memory_read',
+    'memory_search',
+    'read',
+    'write',
+  ]);
 });
 
 test('Pi direct bash uses the project cwd and host account permissions when available', async (t) => {

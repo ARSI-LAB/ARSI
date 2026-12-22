@@ -16,6 +16,7 @@ import { operatorSummarizerDefinition } from '../plugins/summarizer-operator/ind
 import { gridProposerDefinition } from '../plugins/proposer-grid/index.js';
 import { optunaProposerDefinition } from '../plugins/proposer-optuna/index.js';
 import { paretoEvolutionProposerDefinition } from '../plugins/proposer-pareto-evolution/index.js';
+import { memoryStageContract } from '../contracts/plugin-types/memory.js';
 import { memoryDefinition } from '../plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../plugins/reflection-agent/index.js';
 import { agentbenchDefinition } from '../plugins/evaluator-agentbench/index.js';
@@ -73,7 +74,9 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
     operatorbenchDefinition,
   ];
   for (const definition of definitions) registry.registerOperation(definition);
+  registry.registerContract(memoryStageContract);
   for (const path of [
+    'memory/dreaming.yaml',
     'harness2/policy.yaml',
     'wikiskill/policy.yaml',
     'gym-rsi/policy.yaml',

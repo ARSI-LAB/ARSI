@@ -10,11 +10,8 @@ import {
   unavailablePolicyStructure,
   policyStructureLimits,
 } from '../compiler/policy-structure.js';
-import {
-  definitionLockVersion,
-  parseLockedReflection,
-  parseLockedMemory,
-} from '../manager/definition-lock.js';
+import { definitionLockVersion } from '../manager/definition-lock.js';
+import { parseLockedConfig } from '../evolution/schema.js';
 
 class DefinitionLockError extends Error {
   constructor(
@@ -75,8 +72,8 @@ function readDefinitionLock(locked: JsonObject): {
       if (policy[field] !== undefined)
         object(policy[field], `locked policy.${field}`);
     if (locked.reflection !== null && locked.reflection !== undefined)
-      parseLockedReflection(locked.reflection);
-    if (locked.memory != null) parseLockedMemory(locked.memory);
+      parseLockedConfig('reflection', locked.reflection);
+    if (locked.memory != null) parseLockedConfig('memory', locked.memory);
     return {
       definitionDigest: expected,
       policy,

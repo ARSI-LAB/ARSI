@@ -10,6 +10,12 @@ import {
 } from 'commander';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { Runtime } from '../../runtime/context.js';
+import { backfillMemory } from '../../runtime/evolution/memory-backfill.js';
+import { ExperienceLibrary } from '../../runtime/storage/experience-library.js';
+import {
+  exportMemory,
+  importMemory,
+} from '../../runtime/services/memory-transfer.js';
 import { string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { formatDoctorSummary } from '../../runtime/doctor/report.js';
@@ -182,7 +188,80 @@ export async function runCommand(
       '\nWith no ID or flags, cleanup previews the workspace. Checkpoints, results and logs are kept for --resume. Required images may be pulled or built again.',
     )
     .action(cleanup);
-  registerSnapshotCommands('memory', 'versionID', 'Memory ID');
+  const memory = registerSnapshotCommands(
+    'memory',
+    'versionID',
+    'Memory ID',
+  ).description(
+    'Consolidate experiment calls and transfer local experience libraries',
+  );
+  memory
+    .command('backfill <experiment-id>')
+    .description('Consolidate pending calls from a saved experiment')
+    .option(
+      '--config <file>',
+      'Replace the saved Memory settings for this backfill',
+    )
+    .option(
+      '--call <callId>',
+      'Limit to this business call (repeatable)',
+      (id: string, ids: string[] = []) => [...ids, id],
+    )
+    .option(
+      '--dry-run',
+      'Preview settings and pending calls without writing, contacting Git, or running Agents',
+    )
+    .action(
+      (
+        id: string,
+        options: { config?: string; call?: string[]; dryRun?: boolean },
+        command: Command,
+      ) =>
+        runAction(command, async () => {
+          const { manager } = await openRuntime();
+          const report = await backfillMemory(manager, id, {
+            signal: context.signal,
+            config: options.config,
+            callIds: options.call,
+            dryRun: options.dryRun,
+          });
+          return {
+            exitCode: report.status === 'rejected' ? 1 : 0,
+            stdout: JSON.stringify(report, null, 2) + '\n',
+          };
+        }),
+    );
+  for (const action of ['export', 'import'] as const) {
+    const transfer = memory
+      .command(action + ' <file>')
+      .description(
+        action === 'export'
+          ? 'Export the graph and its referenced materials as JSON'
+          : 'Import an exported experience library',
+      )
+      .option('--library <name>', 'Select the local library', 'default');
+    if (action === 'import')
+      transfer.option(
+        '--replace',
+        'Replace the graph in a library that has never been shared',
+      );
+    transfer.action(
+      (
+        file: string,
+        options: { library: string; replace?: boolean },
+        command: Command,
+      ) =>
+        runJson(command, ({ manager }) => {
+          const library = new ExperienceLibrary(
+            manager.directory,
+            options.library,
+          );
+          return action === 'export'
+            ? exportMemory(library, resolve(file))
+            : importMemory(library, resolve(file), options.replace);
+        }),
+    );
+  }
   registerSnapshotCommands('reflection', 'revisionID', 'Revision ID');
   program
     .command('catalog')
@@ -223,16 +302,18 @@ export async function runCommand(
     kind: RuntimeEvolutionKind,
     idParameter: string,
     idLabel: string,
-  ): void {
+  ): Command {
     const group = program
       .command(kind)
       .description(`Inspect and apply ${kind} snapshots`);
     group
       .command('list [experiment-id]')
-      .description(`List ${kind} snapshots`)
+      .description(
+        `List ${kind} snapshots${kind === 'memory' ? ' saved by earlier experiments' : ''}`,
+      )
       .action((id: string | undefined, _options: unknown, command: Command) =>
         runJson(command, ({ manager }) =>
-          manager[kind]().list(id || undefined),
+          manager.snapshots(kind).list(id || undefined),
         ),
       );
     for (const operation of ['show', 'apply'] as const) {
@@ -245,10 +326,11 @@ export async function runCommand(
         .action((id: string, options: { to?: string }, command: Command) => {
           if (!id) throw new Error(`${idLabel} is required`);
           return runJson(command, ({ manager }) =>
-            manager[kind]()[operation](id, options),
+            manager.snapshots(kind)[operation](id, options),
           );
         });
     }
+    return group;
   }
 
   function openRuntime(): Promise<Runtime> {

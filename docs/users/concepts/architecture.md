@@ -52,7 +52,7 @@ The flow passes optimization objects and results through shared data models:
 | Concept     | Meaning                                                                                                                                                                                                                                       |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Candidate   | A version of the optimization object. It links to that version's saved files or configuration and records its parent candidate and experiment.<br>The Application initializes and commits candidates; the Manager owns the candidate records. |
-| Artifact    | Immutable saved content, such as a JSON document or file-tree snapshot. Candidate files, Memory, and evidence content can be stored as artifacts.                                                                                             |
+| Artifact    | Immutable saved content, such as a JSON document or file-tree snapshot. Candidate files and evidence content can be stored as artifacts.                                                                                             |
 | Measurement | An evaluation record associated with a candidate, including execution status, coverage, evaluation conditions, metrics, and evidence references.                                                                                              |
 
 Steps pass identifiers such as `candidateRef`, `artifactRef`, and `measurementRef` to locate candidate records, saved content, and evaluation records. See the [Candidate model](../../../src/contracts/models/candidate.ts) and [Measurement model](../../../src/contracts/models/measurement.ts) for their data definitions.
@@ -80,7 +80,7 @@ Plugins can use [Runtime evidence services](../../../src/runtime/services/facts/
 
 ## Plugin self-evolution
 
-Memory and Reflection provide runtime evolution at the plugin level. Use the Policy or Recipe to reference external files that configure serial triggers, evidence and targets.
+Memory consolidates findings in a named project library and provides recommendations and lookup tools to eligible Agents. Reflection revises selected plugin resources. Policies and Recipes can select external files for triggers, evidence and targets.
 
 Follow the [Memory guide](../guides/memory.md) and [Reflection guide](../guides/reflection.md) for configuration and how updates affect later execution. See [built-in components](../guides/built-in-components.md) for available implementations.
 
@@ -118,7 +118,7 @@ sequenceDiagram
   Proposer->>Core: Read candidate files<br/>and authorized execution records
   Core-->>Proposer: Candidate files and execution records
   Proposer->>Core: Invoke Agent with the project
-  Core->>Agent: Request file changes with the pinned Memory when available
+  Core->>Agent: Request file changes with relevant findings and lookup tools when eligible
   Agent->>Agent: Edit the candidate copy
   Agent-->>Core: Finish with an optional explanation
   Core-->>Proposer: Saved file snapshot and explanation

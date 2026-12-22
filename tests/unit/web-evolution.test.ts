@@ -42,8 +42,8 @@ test('evolution HTTP projects owned records, previews changes and applies throug
     manager: {
       ...f,
       artifactsFor: () => f.artifacts,
-      reflection: () => f.application,
-      memory: () => f.memoryApplication,
+      snapshots: (kind) =>
+        kind === 'memory' ? f.memoryApplication : f.application,
       list: () => f.facts.list('experiments'),
       get: (id) => f.facts.read('experiments', id),
       cancel: async () => {},

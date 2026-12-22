@@ -580,10 +580,6 @@ export function register(registry) {
     operatorExample,
     { recursive: true },
   );
-  const sdkWorker = join(operatorExample, 'sdk-fixture-worker.mjs');
-  await cp(join(root, 'tests/fixtures/operator-sdk/worker.mjs'), sdkWorker);
-  const { chmod } = await import('node:fs/promises');
-  await chmod(sdkWorker, 0o755);
   execFileSync(
     process.execPath,
     [

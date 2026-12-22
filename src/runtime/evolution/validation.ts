@@ -174,7 +174,14 @@ async function editableTargets(
       ...(paths.length ? { config: paths } : {}),
     };
   }
-  if (explicit && selection !== '*' && !Object.keys(targets).length)
+  if (
+    explicit &&
+    !explicit.policy &&
+    !explicit.state &&
+    !explicit.triggers &&
+    selection !== '*' &&
+    !Object.keys(targets).length
+  )
     throw new Error(
       'reflection.targets must select at least one editable resource or parameter',
     );
@@ -357,8 +364,25 @@ export async function validateRuntimeEvolution(
     const result = { ...common, consumers, ...(seed ? { seed } : {}) };
     return { ...result, digest: digest(result) };
   }
+  const {
+    policy: flow,
+    state,
+    triggers,
+  } = (typeof override === 'object' ? parsed.declaration.targets : undefined) ??
+  {};
+  if (triggers?.includes('memory') && !source.memoryEnabled)
+    throw new Error('reflection.targets.triggers: Memory is disabled');
   const result = {
     ...common,
+    ...(flow || state || triggers
+      ? {
+          strategy: {
+            ...(flow ? { policy: flow } : {}),
+            ...(state ? { state } : {}),
+            ...(triggers ? { triggers } : {}),
+          },
+        }
+      : {}),
     ...(parsed.declaration.evidence?.window
       ? { evidenceWindow: parsed.declaration.evidence.window }
       : {}),

@@ -2,6 +2,7 @@ import type { JsonObject } from '../json.js';
 import { defineContract } from '../contract.js';
 
 export type ReflectionInput = {
+  draftId?: string;
   parentRevisionRefs: Record<string, string>;
   resourceRef: string;
   goal: string;
@@ -12,6 +13,7 @@ export type ReflectionOutput =
   | {
       status: 'proposed';
       proposal: {
+        draftId?: string;
         parentRevisionRefs: Record<string, string>;
         resourceRef: string;
         changeRef: string;
@@ -39,12 +41,13 @@ export const reflectionContract = defineContract({
         minLength: 1,
         type: 'string',
       },
+      draftId: { type: 'string', minLength: 1 },
       parentRevisionRefs: {
         additionalProperties: {
           minLength: 1,
           type: 'string',
         },
-        minProperties: 1,
+
         type: 'object',
       },
       resourceRef: {
@@ -52,6 +55,10 @@ export const reflectionContract = defineContract({
         type: 'string',
       },
     },
+    anyOf: [
+      { required: ['draftId'] },
+      { properties: { parentRevisionRefs: { minProperties: 1 } } },
+    ],
     required: [
       'parentRevisionRefs',
       'resourceRef',
@@ -73,12 +80,13 @@ export const reflectionContract = defineContract({
                 minLength: 1,
                 type: 'string',
               },
+              draftId: { type: 'string', minLength: 1 },
               parentRevisionRefs: {
                 additionalProperties: {
                   minLength: 1,
                   type: 'string',
                 },
-                minProperties: 1,
+
                 type: 'object',
               },
               resourceRef: {
@@ -86,6 +94,10 @@ export const reflectionContract = defineContract({
                 type: 'string',
               },
             },
+            anyOf: [
+              { required: ['draftId'] },
+              { properties: { parentRevisionRefs: { minProperties: 1 } } },
+            ],
             required: ['parentRevisionRefs', 'resourceRef', 'changeRef'],
             type: 'object',
           },

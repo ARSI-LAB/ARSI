@@ -47,3 +47,19 @@ In your final reply, briefly explain the observation, intended improvement,
 and uncertainty. Leave the resources as they are when the evidence supports
 no useful change and explain why. The Runtime records references and decides
 whether to activate a revision.
+
+## Online Policy revisions
+
+When `candidate/policy/inspect.json` is present, read its active scopes, parent,
+permissions and dependency names. Treat it as read-only. Edit only listed files
+under `candidate/policy/`. In `flow.json`, preserve the exact boundary object in
+each active step list. Add work after it for this visit or before it for future
+visits. Never move existing steps across it. Retain active containers and
+validate dependencies on every reachable branch. Use only existing bindings.
+In `state.json`, keep existing declarations and initializers and add only new
+typed fields with initial values. In `triggers.json`, use loop, before-step
+or after-step. Keep all trigger and observation targets valid.
+
+To request a whole-version rollback, set only `revisionRef` in `restore.json`
+to a listed ancestor. State and observations remain current. Explain the
+evidence, intended continuation and uncertainties in your final reply.

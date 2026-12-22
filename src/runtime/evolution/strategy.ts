@@ -1,0 +1,355 @@
+import type {
+  FileTreeFile,
+  JsonObject,
+  JsonValue,
+} from '../../contracts/index.js';
+import {
+  runtimeEvolutionTriggerSchema,
+  type RuntimeEvolutionKind,
+  type RuntimeEvolutionTrigger,
+  type StrategyPermissions,
+} from '../../contracts/runtime-evolution.js';
+import {
+  canonical,
+  digest,
+  object,
+  string,
+  unknownKeys,
+} from '../../shared/json.js';
+import { parseConfig } from '../../shared/schema.js';
+import {
+  PolicyContinuation,
+  policyBody,
+  type PolicySwitch,
+} from '../policy/continuation.js';
+import type { Policy } from '../policy/policy.js';
+import type { MemoryConfig, ReflectionConfig } from './schema.js';
+import { compileTrigger } from './trigger.js';
+
+export function strategyRevisionRef(
+  parentRef: string,
+  after: string,
+  evolutionId: string,
+  transition: JsonValue,
+  triggers: JsonValue,
+): string {
+  return (
+    'revision-' +
+    digest({ parentRef, after, evolutionId, transition, triggers })
+  );
+}
+
+const kinds = ['memory', 'reflection'] as const;
+type Triggers = Partial<Record<RuntimeEvolutionKind, RuntimeEvolutionTrigger>>;
+type Rules = { memory?: MemoryConfig; reflection: ReflectionConfig };
+export interface PreparedStrategy {
+  change: PolicySwitch;
+  triggers: Triggers;
+  rollback?: JsonObject;
+  changed: boolean;
+}
+export interface StrategyDraft {
+  id: string;
+  files: FileTreeFile[];
+  allowed: string[];
+  check(files: Map<string, FileTreeFile>): PreparedStrategy;
+}
+
+function file(path: string, value: JsonValue): FileTreeFile {
+  return {
+    path: 'policy/' + path + '.json',
+    mode: process.platform === 'win32' ? 0o666 : 0o644,
+    base64: Buffer.from(JSON.stringify(value, null, 2) + '\n').toString(
+      'base64',
+    ),
+  };
+}
+
+function read(files: Map<string, FileTreeFile>, path: string): JsonObject {
+  const entry = files.get(path);
+  if (!entry) throw new Error('Missing Policy file ' + path);
+  return object(
+    JSON.parse(
+      new TextDecoder('utf-8', { fatal: true }).decode(
+        Buffer.from(entry.base64, 'base64'),
+      ),
+    ),
+    path,
+  );
+}
+
+function checkRules(policy: Policy, rules: Rules, raw: JsonObject): Triggers {
+  const triggers: Triggers = {};
+  unknownKeys(
+    raw,
+    kinds.filter((k) => rules[k]),
+    'triggers',
+  );
+  for (const kind of kinds) {
+    const config = rules[kind];
+    if (!config) continue;
+    const trigger = parseConfig<Partial<RuntimeEvolutionTrigger>>(
+      runtimeEvolutionTriggerSchema,
+      raw[kind],
+      kind + '.trigger',
+    );
+    triggers[kind] = compileTrigger(trigger, policy.flowIndex);
+    const locations = new Set(
+      policy.flowIndex.locations.map((item) => item.location),
+    );
+    for (const path of [
+      ...(config.observe.steps ?? []),
+      ...(config.observe.excludeSteps ?? []),
+    ])
+      if (!locations.has(path))
+        throw new Error(kind + ' evidence filter target is missing: ' + path);
+  }
+  return triggers;
+}
+
+export function triggerSnapshot(
+  memory?: MemoryConfig,
+  reflection?: ReflectionConfig,
+): Triggers {
+  return {
+    ...(memory ? { memory: memory.trigger } : {}),
+    ...(reflection ? { reflection: reflection.trigger } : {}),
+  };
+}
+
+/** One session per experiment. Rule changes are applied after both subscribers finish the old boundary. */
+export class StrategyEvolution {
+  readonly progress = new PolicyContinuation((key) => this.apply(key));
+  private readonly generations: Partial<Record<RuntimeEvolutionKind, string>> =
+    {};
+  private readonly switches = new Map<
+    string,
+    { ref: string; triggers: Triggers }
+  >();
+  private triggers: Triggers;
+
+  constructor(
+    private readonly initial: Policy,
+    private readonly rules: Rules,
+    private readonly permissions: StrategyPermissions,
+  ) {
+    this.triggers = triggerSnapshot(rules.memory, rules.reflection);
+  }
+
+  get snapshot(): JsonObject {
+    return { body: this.progress.body, triggers: this.triggers };
+  }
+  trigger(kind: RuntimeEvolutionKind): RuntimeEvolutionTrigger | undefined {
+    return this.triggers[kind];
+  }
+  generation(kind: RuntimeEvolutionKind): string | undefined {
+    return this.generations[kind];
+  }
+
+  private apply(key: string): void {
+    const entry = this.switches.get(key)!;
+    for (const kind of kinds)
+      if (
+        canonical(this.triggers[kind] ?? null) !==
+        canonical(entry.triggers[kind] ?? null)
+      )
+        this.generations[kind] = entry.ref;
+    this.triggers = entry.triggers;
+  }
+
+  schedule(
+    ref: string,
+    record: JsonObject,
+    triggers: Triggers,
+    live?: PolicySwitch,
+  ): void {
+    const key = string(object(record.boundary).key);
+    this.switches.set(key, { ref, triggers });
+    if (live) this.progress.publish(live);
+    else this.progress.restore(record);
+  }
+
+  restore(revision: JsonObject): void {
+    const transition = object(revision.transition);
+    const snapshot = object(revision.strategy);
+    if (
+      revision.ref !==
+        strategyRevisionRef(
+          string(revision.parentRef),
+          string(revision.resourceRef),
+          string(revision.evolutionId),
+          transition,
+          object(snapshot.triggers),
+        ) ||
+      canonical(snapshot.body) !== canonical(transition.body)
+    )
+      throw new Error('Policy activation and revision differ');
+    const triggers: Triggers = {};
+    for (const kind of kinds) {
+      if (!this.rules[kind]) continue;
+      triggers[kind] = parseConfig<RuntimeEvolutionTrigger>(
+        { ...runtimeEvolutionTriggerSchema, required: ['on', 'every'] },
+        object(snapshot.triggers)[kind],
+        kind + '.trigger',
+      );
+    }
+    this.schedule(string(revision.ref), transition, triggers);
+  }
+
+  prepareSaved(revision: JsonObject): PreparedStrategy {
+    const transition = object(revision.transition);
+    if (
+      revision.ref !==
+      strategyRevisionRef(
+        string(revision.parentRef),
+        string(revision.resourceRef),
+        string(revision.evolutionId),
+        transition,
+        object(object(revision.strategy).triggers),
+      )
+    )
+      throw new Error('Stale Policy activation');
+    const change = this.progress.prepare(
+      this.progress.draft(object(transition.body), object(transition.cuts)),
+      transition.rollback === true,
+      object(transition.added),
+    );
+    if (canonical(change.record) !== canonical(transition))
+      throw new Error('Stale Policy activation');
+    return {
+      change,
+      changed: true,
+      triggers: checkRules(
+        change.policy,
+        this.rules,
+        object(object(revision.strategy).triggers),
+      ),
+    };
+  }
+
+  workspace(
+    parent: JsonObject,
+    history: Map<string, JsonObject>,
+    evidenceRef: string | null,
+  ): StrategyDraft {
+    const draft = this.progress.draft();
+    const { policy, state, triggers } = this.permissions;
+    const base = {
+      parent: parent.ref!,
+      boundary: this.progress.boundary,
+      permissions: this.permissions,
+      evidenceRef,
+    };
+    const id = digest(base);
+    const files: FileTreeFile[] = [];
+    if (policy)
+      files.push(file('flow', { steps: draft.steps!, output: draft.output! }));
+    if (state)
+      files.push(
+        file('state', {
+          state_schema: draft.state_schema!,
+          state: draft.state!,
+        }),
+      );
+    if (triggers)
+      files.push(
+        file(
+          'triggers',
+          Object.fromEntries(
+            triggers.map((kind) => [kind, this.triggers[kind]!]),
+          ),
+        ),
+      );
+    if (history.size) files.push(file('restore', { revisionRef: null }));
+    const allowed = files.map((item) => item.path);
+    files.push(
+      file('inspect', {
+        ...base,
+        draftId: id,
+        history: [...history.keys()],
+        requirements: Object.fromEntries(
+          Object.entries(this.initial.requirements).map(([key, value]) => [
+            key,
+            value.id,
+          ]),
+        ),
+        stateFields: Object.keys(
+          object(object(draft.state_schema).properties ?? {}),
+        ),
+      }),
+    );
+    return {
+      id,
+      files,
+      allowed,
+      check: (updated) => {
+        for (const entry of files) {
+          const next = updated.get(entry.path);
+          if (
+            !next ||
+            next.mode !== entry.mode ||
+            (!allowed.includes(entry.path) && next.base64 !== entry.base64)
+          )
+            throw new Error('Unauthorized Policy change at ' + entry.path);
+        }
+        let rollback: JsonObject | undefined;
+        if (history.size) {
+          const request = read(updated, 'policy/restore.json');
+          unknownKeys(request, ['revisionRef'], 'restore');
+          if (request.revisionRef !== null) {
+            rollback = history.get(string(request.revisionRef));
+            if (!rollback)
+              throw new Error('Unknown or uncommitted rollback target');
+            if (
+              files.some(
+                (entry) =>
+                  entry.path !== 'policy/restore.json' &&
+                  updated.get(entry.path)?.base64 !== entry.base64,
+              )
+            )
+              throw new Error('Rollback cannot include other Policy edits');
+          }
+        }
+        const body = structuredClone(draft);
+        const proposed: JsonObject = { ...this.triggers };
+        if (policy) {
+          const flow = read(updated, 'policy/flow.json');
+          unknownKeys(flow, ['steps', 'output'], 'flow');
+          if (!Object.hasOwn(flow, 'steps') || !Object.hasOwn(flow, 'output'))
+            throw new Error('Incomplete Policy flow');
+          Object.assign(body, flow);
+        }
+        if (state) {
+          const additions = read(updated, 'policy/state.json');
+          unknownKeys(additions, ['state_schema', 'state'], 'state');
+          if (!additions.state_schema || !additions.state)
+            throw new Error('Incomplete State declaration');
+          Object.assign(body, additions);
+        }
+        if (triggers) {
+          const proposedRules = read(updated, 'policy/triggers.json');
+          unknownKeys(proposedRules, triggers, 'triggers');
+          for (const kind of triggers) {
+            if (!proposedRules[kind])
+              throw new Error('Missing trigger for ' + kind);
+            proposed[kind] = proposedRules[kind]!;
+          }
+        }
+        const target = rollback ? object(rollback.strategy) : undefined;
+        const change = this.progress.prepare(
+          target ? this.progress.draft(object(target.body)) : body,
+          !!target,
+        );
+        const next = checkRules(
+          change.policy,
+          this.rules,
+          target ? object(target.triggers) : proposed,
+        );
+        const changed =
+          canonical(this.snapshot) !==
+          canonical({ body: policyBody(change.policy), triggers: next });
+        return { change, triggers: next, changed, rollback };
+      },
+    };
+  }
+}

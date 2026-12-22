@@ -1,0 +1,586 @@
+import assert from 'node:assert/strict';
+import { readFile, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import test from 'node:test';
+import {
+  agentContract,
+  defineContract,
+  type OperationDefinition,
+  type JsonObject,
+  type JsonValue,
+} from '../../src/contracts/index.js';
+import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
+import { object, string } from '../../src/shared/json.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
+
+function editor(
+  edit: (directory: string, message: string) => Promise<void>,
+): OperationDefinition {
+  return {
+    id: 'agent.strategy',
+    contract: agentContract,
+    configSchema: {},
+    create: async () => ({
+      async execute(input) {
+        await edit(
+          join(string(object(input).cwd), 'candidate'),
+          String(object(input).message),
+        );
+        return { text: 'Change the strategy at this boundary.' };
+      },
+      async dispose() {},
+    }),
+  };
+}
+
+function invoke(id: string, use: string, payload: JsonValue = {}): JsonObject {
+  return { type: 'invoke', id, use, with: payload };
+}
+
+async function read(directory: string, path: string): Promise<JsonObject> {
+  return object(JSON.parse(await readFile(join(directory, path), 'utf8')));
+}
+function list(value: JsonObject): JsonObject[] {
+  assert.ok(Array.isArray(value.steps));
+  return value.steps.map((s) => object(s));
+}
+const proposer = invoke('propose', 'proposer');
+const measure = invoke('measure', 'evaluator', '${{ steps.propose.output }}');
+const select = invoke('select', 'selector', {
+  incumbent: '${{ state.incumbent }}',
+  measurement: '${{ steps.measure.output }}',
+});
+const save = {
+  type: 'state',
+  id: 'save',
+  state: { incumbent: '${{ steps.select.output.label }}' },
+};
+
+test('round three repairs V1 C5 under the revised Policy, prompt and rules before measuring C6', async (t) => {
+  const trace: string[] = [];
+  let proposed = 0;
+  let edits = 0;
+  const loaded: JsonObject[] = [];
+  const uses: JsonObject[] = [];
+  const plugins: OperationDefinition[] = [
+    reflectionDefinition,
+    editor(async (dir) => {
+      edits++;
+      const draft = await read(dir, 'policy/flow.json');
+      const search = list(draft)[0]!;
+      const [, marker] = list(search);
+      search.steps = [
+        invoke('review', 'reviewer'),
+        invoke('propose', 'proposer', {
+          history: '${{ steps.review.output }}',
+        }),
+        marker!,
+        invoke('check', 'checker', '${{ steps.propose.output }}'),
+        {
+          id: 'resolve',
+          type: 'if',
+          if: '${{ steps.check.output.passed }}',
+          then: { steps: [], output: '${{ steps.propose.output }}' },
+          else: {
+            steps: [
+              invoke('repair', 'repairer', '${{ steps.propose.output }}'),
+              {
+                id: 'count',
+                type: 'state',
+                state: { repairCount: '${{ state.repairCount + 1 }}' },
+              },
+            ],
+            output: '${{ steps.repair.output }}',
+          },
+        },
+        invoke('measure', 'evaluator', '${{ steps.resolve.output }}'),
+        select,
+        save,
+      ];
+      const state = await read(dir, 'policy/state.json');
+      object(object(state.state_schema).properties).repairCount = {
+        type: 'integer',
+        minimum: 0,
+      };
+      object(state.state).repairCount = 0;
+      await writeFile(join(dir, 'policy/flow.json'), JSON.stringify(draft));
+      await writeFile(join(dir, 'policy/state.json'), JSON.stringify(state));
+      await writeFile(
+        join(dir, 'parameters/repairer.json'),
+        JSON.stringify({ '/rules/enabled': ['syntax', 'imports'] }),
+      );
+      await writeFile(
+        join(dir, 'resources/repairer/prompt'),
+        'Restore missing imports.',
+      );
+    }),
+  ];
+  const bindings: Record<string, { plugin: string; config: JsonObject }> = {
+    editor: { plugin: 'agent.strategy', config: {} },
+  };
+  for (const role of [
+    'reviewer',
+    'proposer',
+    'checker',
+    'repairer',
+    'evaluator',
+    'selector',
+  ]) {
+    const id = 'demo.' + role;
+    bindings[role] = {
+      plugin: id,
+      config:
+        role === 'repairer'
+          ? { rules: { enabled: ['syntax'] }, prompt: './repair.md' }
+          : {},
+    };
+    plugins.push({
+      id,
+      contract: defineContract({
+        id: 'contract.' + role,
+        input_schema: {},
+        output_schema: {},
+      }),
+      configSchema:
+        role === 'repairer'
+          ? {
+              type: 'object',
+              properties: {
+                prompt: { type: 'string', 'x-rsi-path': 'file' },
+                rules: {
+                  type: 'object',
+                  properties: {
+                    enabled: {
+                      type: 'array',
+                      'x-rsi-tunable': true,
+                      items: { enum: ['syntax', 'imports'] },
+                    },
+                  },
+                },
+              },
+            }
+          : {},
+      async create(config) {
+        const instructions =
+          role === 'repairer'
+            ? await readFile(string(config.prompt), 'utf8')
+            : '';
+        if (role === 'repairer') loaded.push({ instructions, config });
+        return {
+          async execute(payload, ctx): Promise<JsonValue> {
+            const candidate = async (
+              label: string,
+              code: string,
+              parent: string | null = null,
+            ) => {
+              const artifact = await ctx.artifacts.putJson({
+                kind: 'file-tree',
+                files: [
+                  {
+                    path: 'example.py',
+                    mode: 420,
+                    base64: Buffer.from(code).toString('base64'),
+                  },
+                ],
+              });
+              return {
+                label,
+                candidateRef: await ctx.recordCandidate(artifact, parent),
+                code,
+              };
+            };
+            const input = object(payload);
+            trace.push(role + (input.label ? '/' + input.label : ''));
+            if (role === 'proposer') {
+              const candidateRef = ['C1', 'C2', 'C5', 'C7'][proposed++]!;
+              assert.deepEqual(
+                input,
+                proposed === 4 ? { history: { reviewed: true } } : {},
+              );
+              return candidate(
+                candidateRef,
+                candidateRef === 'C5' ? 'sqrt(9)' : '3 # ' + candidateRef,
+              );
+            }
+            if (role === 'reviewer') return { reviewed: true };
+            if (role === 'checker') return { passed: input.code !== 'sqrt(9)' };
+            if (role === 'repairer') {
+              const enabled = object(config.rules).enabled;
+              if (
+                Array.isArray(enabled) &&
+                enabled.includes('imports') &&
+                instructions === 'Restore missing imports.'
+              ) {
+                uses.push({
+                  candidateRef: input.label!,
+                  enabled,
+                  instructions,
+                });
+                return candidate(
+                  'C6',
+                  'from math import sqrt\nsqrt(9)',
+                  string(input.candidateRef),
+                );
+              }
+            }
+            if (role === 'evaluator') {
+              assert.notEqual(input.code, 'sqrt(9)');
+              const measurementRef = await ctx.recordMeasurement({
+                ...(await measurementFixture(ctx)),
+                candidateRef: input.candidateRef!,
+              });
+              return { ...input, measurementRef };
+            }
+            if (role === 'selector')
+              return {
+                label:
+                  object(input.measurement).label === 'C6'
+                    ? 'C6'
+                    : input.incumbent!,
+              };
+            throw new Error('Unexpected role ' + role);
+          },
+          async dispose() {},
+        };
+      },
+    });
+  }
+  const f = await managerFixture(async () => ({}), {
+    plugins,
+    bindings,
+    budget: { operations: 100 },
+    reflection: { configFile: './reflection.yaml' },
+    policy: {
+      state_schema: {
+        type: 'object',
+        properties: { incumbent: { type: 'string' } },
+        additionalProperties: false,
+      },
+      state: { incumbent: 'C3' },
+      output: '${{ state }}',
+      steps: [
+        {
+          type: 'loop',
+          id: 'search',
+          maxIterations: 4,
+          steps: [proposer, measure, select, save],
+        },
+      ],
+    },
+  });
+  t.after(f.dispose);
+  const root = f.manager.rootDirectory;
+  await writeFile(join(root, 'repair.md'), 'Only fix syntax.');
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    JSON.stringify({
+      implementation: { config: { agentRef: 'editor' } },
+      trigger: { on: 'after-step', step: 'propose', every: 3 },
+      targets: {
+        policy: true,
+        state: true,
+        config: { repairer: ['/rules/enabled'] },
+        include: { repairer: ['prompt'] },
+      },
+    }),
+  );
+  const result = await f.run();
+  const runs = await f.manager.facts.list('evolution-runs');
+  assert.deepEqual(
+    runs.map((r) => r.status),
+    ['activated'],
+    JSON.stringify(runs.map((r) => r.reason)),
+  );
+  assert.equal(edits, 1);
+  assert.deepEqual(result.output, { incumbent: 'C6', repairCount: 1 });
+  assert.equal(proposed, 4);
+  assert.deepEqual(trace.slice(6), [
+    'proposer',
+    'checker/C5',
+    'repairer/C5',
+    'evaluator/C6',
+    'selector',
+    'reviewer',
+    'proposer',
+    'checker/C7',
+    'evaluator/C7',
+    'selector',
+  ]);
+  assert.equal(loaded.at(-1)?.instructions, 'Restore missing imports.');
+  assert.deepEqual(uses, [
+    {
+      candidateRef: 'C5',
+      enabled: ['syntax', 'imports'],
+      instructions: 'Restore missing imports.',
+    },
+  ]);
+  assert.equal(
+    await readFile(join(root, 'repair.md'), 'utf8'),
+    'Only fix syntax.',
+  );
+  const head = string(runs[0]!.reflectionRevisionRef);
+  const revision = await f.manager.facts.read('revisions', head);
+  assert.equal(
+    object(object(revision.transition).cuts)['steps/search/iteration-2'],
+    2,
+  );
+  const call = (await f.manager.facts.list('calls')).find(
+    (c) => c.bindingId === 'repairer',
+  );
+  assert.equal(call?.revisionRef, head);
+  const repaired = string(object(call?.output).candidateRef);
+  const candidate = await f.manager.facts.read('candidates', repaired);
+  assert.equal(candidate.parentRef, object(call?.input).candidateRef);
+  const measured = await f.manager.facts.list('measurements');
+  assert.equal(measured.length, 4);
+  assert.ok(measured.some((m) => m.candidateRef === repaired));
+  assert.ok(!measured.some((m) => m.candidateRef === candidate.parentRef));
+});
+
+test('trigger-only revision resets the changed rule after the current hit and rejects retired event names', async (t) => {
+  const attempts: string[] = [];
+  let count = 0;
+  const f = await managerFixture(async () => ({ count: ++count }), {
+    plugins: [
+      reflectionDefinition,
+      editor(async (dir) => {
+        const inspect = await read(dir, 'policy/inspect.json');
+        attempts.push(string(object(inspect.boundary).key));
+        const reflection =
+          attempts.length === 1
+            ? { on: 'after-step', step: 'work', every: 2 }
+            : { on: 'loop-end' };
+        await writeFile(
+          join(dir, 'policy/triggers.json'),
+          JSON.stringify({ reflection }),
+        );
+      }),
+    ],
+    bindings: { editor: { plugin: 'agent.strategy', config: {} } },
+    reflection: { configFile: './reflection.yaml' },
+    budget: { operations: 80 },
+    policy: {
+      steps: [
+        {
+          id: 'search',
+          type: 'loop',
+          maxIterations: 4,
+          steps: [invoke('work', 'driver')],
+        },
+      ],
+      output: {},
+    },
+  });
+  t.after(f.dispose);
+  await writeFile(
+    join(f.manager.rootDirectory, 'reflection.yaml'),
+    JSON.stringify({
+      implementation: { config: { agentRef: 'editor' } },
+      targets: { triggers: ['reflection'] },
+      trigger: { on: 'after-step', step: 'work' },
+    }),
+  );
+  await f.run();
+  assert.equal(count, 4);
+  const runs = await f.manager.facts.list('evolution-runs');
+  assert.deepEqual(
+    runs.map((r) => [r.status, r.triggerCount]).sort(),
+    [
+      ['activated', 1],
+      ['rejected', 2],
+    ],
+    JSON.stringify(runs.map((r) => r.reason)),
+  );
+  assert.match(
+    string(runs.find((r) => r.status === 'rejected')?.reason),
+    /trigger/,
+  );
+  assert.equal(attempts[0], 'steps/search/iteration-0/work/@step-completed');
+  assert.ok(
+    attempts
+      .slice(1)
+      .every(
+        (path) => path === 'steps/search/iteration-2/work/@step-completed',
+      ),
+  );
+});
+
+test('whole-version rollback and reactivation preserve state, contracts and the original plugin configuration', async (t) => {
+  let edits = 0;
+  const seen: JsonObject[] = [];
+  const worker: OperationDefinition = {
+    id: 'test.worker',
+    contract: defineContract({
+      id: 'contract.worker',
+      input_schema: {},
+      output_schema: {},
+    }),
+    configSchema: {
+      type: 'object',
+      properties: { size: { type: 'integer', 'x-rsi-tunable': true } },
+    },
+    create: async (config) => ({
+      async execute(input) {
+        seen.push({ input, size: config.size! });
+        return {};
+      },
+      async dispose() {},
+    }),
+  };
+  const f = await managerFixture(async () => ({}), {
+    plugins: [
+      worker,
+      reflectionDefinition,
+      editor(async (dir) => {
+        const inspect = await read(dir, 'policy/inspect.json');
+        if (++edits === 1) {
+          const draft = await read(dir, 'policy/flow.json');
+          const search = list(draft)[0]!;
+          search.steps = [
+            ...list(search),
+            {
+              type: 'state',
+              id: 'count',
+              state: { extra: '${{ state.extra + 1 }}' },
+            },
+          ];
+          const state = await read(dir, 'policy/state.json');
+          object(object(state.state_schema).properties).extra = {
+            type: 'integer',
+          };
+          object(state.state).extra = 0;
+          await writeFile(join(dir, 'policy/flow.json'), JSON.stringify(draft));
+          await writeFile(
+            join(dir, 'policy/state.json'),
+            JSON.stringify(state),
+          );
+          await writeFile(
+            join(dir, 'parameters/worker.json'),
+            JSON.stringify({ '/size': 10 }),
+          );
+        } else if (edits <= 3) {
+          assert.ok(Array.isArray(inspect.history));
+          await writeFile(
+            join(dir, 'policy/restore.json'),
+            JSON.stringify({ revisionRef: inspect.history[0] }),
+          );
+        }
+      }),
+    ],
+    bindings: {
+      editor: { plugin: 'agent.strategy', config: {} },
+      worker: { plugin: worker.id, config: { size: 5 } },
+    },
+    reflection: { configFile: './reflection.yaml' },
+    budget: { operations: 80 },
+    policy: {
+      state_schema: {
+        type: 'object',
+        properties: { incumbent: { type: 'string' } },
+        additionalProperties: false,
+      },
+      state: { incumbent: 'C3' },
+      steps: [
+        {
+          id: 'search',
+          type: 'loop',
+          maxIterations: 4,
+          steps: [
+            invoke('work', 'worker', '${{ state }}'),
+            { type: 'state', id: 'save', state: { incumbent: 'C6' } },
+          ],
+        },
+      ],
+      output: '${{ state }}',
+    },
+  });
+  t.after(f.dispose);
+  await writeFile(
+    join(f.manager.rootDirectory, 'reflection.yaml'),
+    JSON.stringify({
+      implementation: { config: { agentRef: 'editor' } },
+      targets: { policy: true, state: true, config: '*' },
+    }),
+  );
+  const result = await f.run();
+  const runs = await f.manager.facts.list('evolution-runs');
+  assert.deepEqual(
+    runs.map((r) => r.status).sort(),
+    ['activated', 'activated', 'activated', 'no-change'],
+    JSON.stringify(runs.map((r) => r.reason)),
+  );
+  assert.equal(runs.filter((r) => r.restoredFrom).length, 2);
+  assert.deepEqual(seen, [
+    { input: { incumbent: 'C3' }, size: 5 },
+    { input: { incumbent: 'C6', extra: 0 }, size: 10 },
+    { input: { incumbent: 'C6' }, size: 5 },
+    { input: { incumbent: 'C6', extra: 1 }, size: 10 },
+  ]);
+  assert.deepEqual(result.output, { incumbent: 'C6', extra: 2 });
+});
+
+test('resume uses a committed switch without repeating the proposal or initializing new state twice', async (t) => {
+  let edits = 0,
+    work = 0;
+  const f = await managerFixture(
+    async () => {
+      work++;
+      if (work === 2) throw new Error('interrupted revised work');
+      return {};
+    },
+    {
+      plugins: [
+        reflectionDefinition,
+        editor(async (dir) => {
+          edits++;
+          const draft = await read(dir, 'policy/flow.json');
+          draft.steps = [
+            ...list(draft),
+            {
+              type: 'state',
+              id: 'count',
+              state: { extra: '${{ state.extra + 1 }}' },
+            },
+            invoke('later', 'driver'),
+          ];
+          const state = await read(dir, 'policy/state.json');
+          object(state.state_schema).properties = {
+            extra: { type: 'integer' },
+          };
+          object(state.state).extra = 0;
+          await writeFile(join(dir, 'policy/flow.json'), JSON.stringify(draft));
+          await writeFile(
+            join(dir, 'policy/state.json'),
+            JSON.stringify(state),
+          );
+        }),
+      ],
+      bindings: { editor: { plugin: 'agent.strategy', config: {} } },
+      reflection: { configFile: './reflection.yaml' },
+      policy: { output: '${{ state }}' },
+    },
+  );
+  t.after(f.dispose);
+  const root = f.manager.rootDirectory;
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    JSON.stringify({
+      implementation: { config: { agentRef: 'editor' } },
+      targets: { policy: true, state: true },
+      trigger: { on: 'after-step', step: 'drive' },
+    }),
+  );
+  await assert.rejects(f.run(), /interrupted revised work/);
+  await writeFile(join(root, 'reflection.yaml'), 'invalid: true');
+  const result = await f.manager.run(join(root, 'recipe.yaml'), {
+    id: 'test',
+    resume: true,
+  });
+  assert.deepEqual(result.output, { extra: 1 });
+  assert.equal(work, 3);
+  assert.equal(edits, 1);
+  assert.equal((await f.manager.facts.list('evolution-runs')).length, 1);
+});

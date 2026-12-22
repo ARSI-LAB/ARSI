@@ -7,6 +7,10 @@ import type { PolicyCheckpoints } from '../policy/checkpoint.js';
 import type { JsonObject } from '../../contracts/json.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { RuntimeEvolutionActivation } from '../manager/activation.js';
+import type { Policy } from '../policy/policy.js';
+import { string } from '../../shared/json.js';
+import { policyBody } from '../policy/continuation.js';
+import { StrategyEvolution, triggerSnapshot } from './strategy.js';
 import { remember } from './memory.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { reflect, type ReflectionOptions } from './reflection.js';
@@ -22,6 +26,7 @@ type CoordinatorOptions = Pick<
   | 'invoke'
   | 'summaryEvidence'
 > & {
+  policy: Policy;
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
   activation: RuntimeEvolutionActivation;
@@ -34,6 +39,7 @@ type CoordinatorOptions = Pick<
 
 /** Dispatch serial Policy hooks against the current activation and their durable attempts. */
 export class RuntimeEvolutionCoordinator {
+  readonly strategy?: StrategyEvolution;
   readonly memory: MemoryConfig | undefined;
   readonly reflection: ReflectionConfig | undefined;
   private readonly priorRuns = new Map<string, JsonObject[]>();
@@ -41,6 +47,12 @@ export class RuntimeEvolutionCoordinator {
   constructor(private readonly options: CoordinatorOptions) {
     this.memory = options.memory;
     this.reflection = options.reflection;
+    if (this.reflection?.strategy)
+      this.strategy = new StrategyEvolution(
+        options.policy,
+        { memory: this.memory, reflection: this.reflection },
+        this.reflection.strategy,
+      );
   }
 
   subscribe(event: EventPipeline): void {
@@ -53,14 +65,18 @@ export class RuntimeEvolutionCoordinator {
           boundary.policyScopeId !== 'root'
         )
           return;
-        const trigger = config.trigger;
+        const trigger = this.strategy?.trigger(kind) ?? config.trigger;
         if (!matchesBoundary(trigger, boundary)) return;
         const path =
           boundary.iteration === undefined
             ? (boundary.stepPath ?? 'steps')
             : `${boundary.stepPath}/iteration-${boundary.iteration}`;
         const key = `${path}/@${boundary.boundary}/${kind}`;
-        const count = await this.options.checkpoints.triggerHit(kind, key);
+        const count = await this.options.checkpoints.triggerHit(
+          kind,
+          key,
+          this.strategy?.generation(kind),
+        );
         if (count % trigger.every !== 0) return;
         const execute = () => this.execute(kind, key, path, count);
         if (this.options.dispatch) await this.options.dispatch.run(execute);
@@ -86,6 +102,22 @@ export class RuntimeEvolutionCoordinator {
       this.priorRuns.set(record.stepPath, prior);
     }
     await activation.restore();
+    if (this.strategy) {
+      const seen = new Set<string>();
+      let ref = activation.reflectionRevisionRef;
+      while (ref) {
+        if (seen.has(ref)) throw new Error('Cyclic Policy activation history');
+        seen.add(ref);
+        const revision = await context.facts.read('revisions', ref);
+        if (
+          revision.experimentId !== context.experimentId ||
+          revision.ref !== ref
+        )
+          throw new Error('Invalid Policy activation owner');
+        if (revision.kind === 'generated') this.strategy.restore(revision);
+        ref = revision.parentRef === null ? null : string(revision.parentRef);
+      }
+    }
   }
 
   async execute(
@@ -125,7 +157,17 @@ export class RuntimeEvolutionCoordinator {
     if (kind === 'reflection' && this.reflection)
       return reflect({
         ...common,
-        config: this.reflection,
+        config: {
+          ...this.reflection,
+          trigger:
+            this.strategy?.trigger('reflection') ?? this.reflection.trigger,
+        },
+        strategy: this.strategy,
+        initialStrategy: () =>
+          this.strategy?.snapshot ?? {
+            body: policyBody(this.options.policy),
+            triggers: triggerSnapshot(this.memory, this.reflection),
+          },
         bindingSchemas: this.options.bindingSchemas,
         sourceResources,
         reflectionRevisionRef: activation.reflectionRevisionRef,
@@ -137,7 +179,10 @@ export class RuntimeEvolutionCoordinator {
       throw new Error('Unknown runtime evolution module ' + kind);
     return remember({
       ...common,
-      config: this.memory,
+      config: {
+        ...this.memory,
+        trigger: this.strategy?.trigger('memory') ?? this.memory.trigger,
+      },
       active: () => activation.memory,
       saveMemory: (memory, id) => activation.saveMemory(memory, id),
     });

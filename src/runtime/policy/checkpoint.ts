@@ -221,6 +221,7 @@ export class PolicyCheckpoints implements IncrementalPolicyCheckpoint {
   async triggerHit(
     kind: 'memory' | 'reflection',
     boundary: string,
+    generation?: string,
   ): Promise<number> {
     const collection = 'policy-trigger-checkpoints';
     const key = `${this.id}.${kind}`;
@@ -238,7 +239,7 @@ export class PolicyCheckpoints implements IncrementalPolicyCheckpoint {
         throw new Error('Invalid Policy trigger checkpoint');
       }
       if (prior.boundary === boundary) return prior.hits;
-      count = prior.hits;
+      if (generation === prior.generation) count = prior.hits;
     } catch (error) {
       if (!missing(error)) throw error;
     }
@@ -247,6 +248,7 @@ export class PolicyCheckpoints implements IncrementalPolicyCheckpoint {
       experimentId: this.id,
       kind,
       boundary,
+      ...(generation ? { generation } : {}),
       hits,
     });
     return hits;

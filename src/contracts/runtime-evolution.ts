@@ -74,9 +74,24 @@ export const reflectionParameterRulesSchema = {
   },
 };
 type ParameterSelection = Record<string, ReflectionParameterRules>;
+export type StrategyPermissions = {
+  policy?: true;
+  state?: true;
+  triggers?: RuntimeEvolutionKind[];
+};
+export const strategyPermissionFields = {
+  policy: { const: true },
+  state: { const: true },
+  triggers: {
+    type: 'array',
+    minItems: 1,
+    uniqueItems: true,
+    items: { enum: ['memory', 'reflection'] },
+  },
+};
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
-  targets?: {
+  targets?: StrategyPermissions & {
     config?: '*' | Record<string, string[]>;
     include?: ResourceSelection;
     exclude?: ResourceSelection;
@@ -200,8 +215,12 @@ export function runtimeEvolutionFileSchema(
                 { required: ['include'] },
                 { required: ['parameters'] },
                 { required: ['config'] },
+                ...Object.keys(strategyPermissionFields).map((key) => ({
+                  required: [key],
+                })),
               ],
               properties: {
+                ...strategyPermissionFields,
                 config: {
                   oneOf: [
                     { const: '*' },

@@ -16,6 +16,7 @@ import {
   selectParameters,
   type SelectedParameters,
 } from './parameters.js';
+import { errorText } from '../../shared/errors.js';
 import { validate } from '../../shared/schema.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { persistFact } from '../storage/persistence-error.js';
@@ -37,10 +38,13 @@ import {
   type CycleOptions,
   type EvolutionCycle,
 } from './runner.js';
+import { strategyRevisionRef, type StrategyEvolution } from './strategy.js';
 import type { ReflectionConfig } from './validation.js';
 
 export interface ReflectionOptions extends CycleOptions {
   config: ReflectionConfig;
+  strategy?: StrategyEvolution;
+  initialStrategy?(): JsonObject;
   bindingSchemas?: Readonly<Record<string, JsonSchema>>;
   reflectionRevisionRef: string | null;
   sourceResources?: Readonly<Record<string, Readonly<Record<string, string>>>>;
@@ -191,12 +195,14 @@ async function initialSnapshot(
   const resourceRef = await artifacts.putJson(tree);
   const experimentId = options.context.experimentId,
     policyScopeId = options.invocation.policyScopeId;
+  const strategy = options.initialStrategy?.();
   const ref =
     'revision-' +
     digest({
       experimentId,
       policyScopeId,
       roots,
+      ...(strategy ? { strategy } : {}),
       resourceRef,
       bindings: bindings.map((key) => options.bindings[key]),
     });
@@ -205,6 +211,7 @@ async function initialSnapshot(
     parentRef: null,
     rootRef: ref,
     kind: 'initial',
+    ...(strategy ? { strategy } : {}),
     experimentId,
     policyScopeId,
     bindings,
@@ -300,12 +307,16 @@ function checkMembers(
             );
     }
 }
+function byPath(a: FileTreeFile, b: FileTreeFile): number {
+  return a.path.localeCompare(b.path);
+}
 function changedConfigs(
   options: ReflectionOptions,
   roots: CoveringRoot[],
   parameters: ParameterFiles,
   oldFiles: Map<string, FileTreeFile>,
   newFiles: Map<string, FileTreeFile>,
+  rollback = false,
 ): Map<string, JsonObject> {
   const configs = new Map<string, JsonObject>();
   const draft = (key: string) =>
@@ -325,6 +336,12 @@ function changedConfigs(
       throw new OperationRejectedError(
         'Reflection edit outside authorized resource: ' + path,
       );
+    if (!after && rollback && root?.kind === 'directory') {
+      for (const member of root.members)
+        if (covers(root, member, path))
+          configs.set(member.binding, draft(member.binding));
+      continue;
+    }
     if (!after)
       throw new OperationRejectedError('Reflection delete denied: ' + path);
     if (root?.kind === 'directory')
@@ -425,6 +442,12 @@ async function reviseResources(
           ];
         }),
       );
+      const ref = string(prior.reflectionRevisionRef);
+      const prepared =
+        options.strategy &&
+        options.strategy.prepareSaved(
+          await options.context.facts.read('revisions', ref),
+        );
       await options.save(
         changes,
         object(prior.revisions),
@@ -432,11 +455,18 @@ async function reviseResources(
         string(prior.reflectionRevisionRef),
         assertScope,
       );
+      if (prepared)
+        options.strategy!.schedule(
+          ref,
+          prepared.change.record,
+          prepared.triggers,
+          prepared.change,
+        );
     }
     return finish('activated', prior);
   }
   const bindings = Object.keys(options.config.targets).sort();
-  if (!bindings.length)
+  if (!bindings.length && !options.strategy)
     return finish('skipped', { reason: 'no editable configuration' });
   const collected = await cycle.evidence();
   const existingHead = options.reflectionRevisionRef;
@@ -470,10 +500,36 @@ async function reviseResources(
       parents,
       reason: 'no usable observations in this evidence window',
     });
+  const artifacts = options.context.artifacts;
+  const oldFiles = parseFiles(await artifacts.readJson(before));
+  const history = new Map<string, JsonObject>();
+  if (options.strategy) {
+    let previous = parent.parentRef;
+    while (typeof previous === 'string') {
+      if (history.has(previous)) throw new Error('Cyclic Policy history');
+      const item = await options.context.facts.read('revisions', previous);
+      if (
+        item.experimentId !== options.context.experimentId ||
+        item.rootRef !== parent.rootRef ||
+        item.ref !== previous
+      )
+        throw new Error('Invalid historical Policy owner');
+      history.set(previous, item);
+      previous = item.parentRef;
+    }
+  }
+  const workspace = options.strategy?.workspace(parent, history, collected.ref);
+  const editableRef = workspace
+    ? await artifacts.putJson({
+        kind: 'file-tree',
+        files: [...oldFiles.values(), ...workspace.files],
+      })
+    : before;
   const input: JsonObject = {
+    ...(workspace ? { draftId: workspace.id } : {}),
     goal: options.config.goal,
     parentRevisionRefs: parents,
-    resourceRef: before,
+    resourceRef: editableRef,
     evidenceRefs: collected.ref ? [collected.ref] : [],
     editConstraints: {
       allowedPaths: [
@@ -483,6 +539,7 @@ async function reviseResources(
             : root.artifactPath + '/**/*',
         ),
         ...parameters.keys(),
+        ...(workspace?.allowed ?? []),
       ],
     },
   };
@@ -500,20 +557,61 @@ async function reviseResources(
       parentRef,
       resourceRef: before,
       input,
+      ...(workspace ? { boundary: options.strategy!.progress.boundary } : {}),
       callIds: collected.callIds,
       evidenceViewRef: collected.ref,
     });
   assertScope();
-  const artifacts = options.context.artifacts;
-  const oldFiles = parseFiles(await artifacts.readJson(before));
   async function readChanges(artifactRef: string) {
-    return changedConfigs(
-      options,
-      roots,
-      parameters,
-      oldFiles,
-      parseFiles(await artifacts.readJson(artifactRef)),
-    );
+    const files = parseFiles(await artifacts.readJson(artifactRef));
+    const prepared = (() => {
+      try {
+        return workspace?.check(files);
+      } catch (cause) {
+        throw new OperationRejectedError(
+          'Invalid Policy draft: ' + errorText(cause),
+          { cause },
+        );
+      }
+    })();
+    for (const file of workspace?.files ?? []) files.delete(file.path);
+    let configs = changedConfigs(options, roots, parameters, oldFiles, files);
+    let after = artifactRef;
+    if (prepared?.rollback) {
+      if (
+        configs.size ||
+        canonical([...files.values()].sort(byPath)) !==
+          canonical([...oldFiles.values()].sort(byPath))
+      )
+        throw new Error('Rollback cannot include resource edits');
+      after = string(prepared.rollback.resourceRef);
+      configs = changedConfigs(
+        options,
+        roots,
+        parameters,
+        oldFiles,
+        parseFiles(await artifacts.readJson(after)),
+        true,
+      );
+    } else if (workspace) {
+      after = await artifacts.putJson({
+        kind: 'file-tree',
+        files: [...files.values()].sort(byPath),
+      });
+    }
+    for (const [name, config] of configs) {
+      const schema = options.bindingSchemas?.[name];
+      if (schema !== undefined)
+        validate(
+          schema,
+          {
+            plugin: options.bindings[name]!.plugin,
+            config: structuredClone(config),
+          },
+          'Revised binding ' + name,
+        );
+    }
+    return { configs, after, prepared };
   }
   const selectedConstraints = canonical(input.editConstraints);
   const directories = roots
@@ -540,13 +638,28 @@ async function reviseResources(
   if (result.status !== 'proposed')
     throw new Error('Invalid reflection proposal status');
   const proposal = object(result.proposal);
+  if (proposal.draftId !== input.draftId)
+    throw new Error(
+      'Reflection draft does not match the current parent, evidence and boundary',
+    );
   if (canonical(proposal.parentRevisionRefs) !== canonical(parents))
     throw new Error('Reflection parent revisions differ');
-  const after = string(proposal.resourceRef);
-  const configs = await readChanges(after);
-  if (!configs.size) return finish('no-change', { parents, reason });
-  const revision =
-    'revision-' + digest({ parentRef, after, evolutionId: identity });
+  const {
+    configs,
+    after,
+    prepared: strategy,
+  } = await readChanges(string(proposal.resourceRef));
+  if (!configs.size && !strategy?.changed)
+    return finish('no-change', { parents, reason });
+  const revision = strategy
+    ? strategyRevisionRef(
+        parentRef,
+        after,
+        identity,
+        strategy.change.record,
+        strategy.triggers,
+      )
+    : 'revision-' + digest({ parentRef, after, evolutionId: identity });
   const permanent = await materializeRevision(options, revision, after, roots);
   for (const root of roots)
     for (const member of root.members) {
@@ -586,6 +699,21 @@ async function reviseResources(
     parentRef,
     rootRef: string(parent.rootRef),
     kind: 'generated',
+    ...(strategy
+      ? {
+          strategy: {
+            body: strategy.change.record.body!,
+            triggers: strategy.triggers,
+          },
+          transition: strategy.change.record,
+          ...(strategy.rollback
+            ? { restoredFrom: strategy.rollback.ref! }
+            : {}),
+        }
+      : parent.strategy
+        ? { strategy: parent.strategy }
+        : {}),
+    evidenceViewRef: collected.ref,
     experimentId: options.context.experimentId,
     policyScopeId: parent.policyScopeId!,
     generationPolicyScopeId: options.invocation.policyScopeId,
@@ -609,9 +737,17 @@ async function reviseResources(
     revisions,
     reflectionRevisionRef: revision,
     reason: generationReason,
+    ...(strategy?.rollback ? { restoredFrom: strategy.rollback.ref! } : {}),
   };
   await save('validated', prepared);
   assertScope();
   await options.save(changes, revisions, identity, revision, assertScope);
+  if (strategy)
+    options.strategy!.schedule(
+      revision,
+      strategy.change.record,
+      strategy.triggers,
+      strategy.change,
+    );
   return finish('activated', prepared);
 }

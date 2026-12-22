@@ -133,6 +133,8 @@ function validateExtension(before: JsonObject, after: JsonObject): void {
 
 /** Only the executor moves a live cursor. Previewing a proposal never modifies a frame. */
 export class PolicyContinuation {
+  constructor(private readonly onSwitch?: (key: string) => void) {}
+
   private position?: Position;
   private hidden: JsonObject = {};
   private readonly changes = new Map<string, JsonObject>();
@@ -451,6 +453,7 @@ export class PolicyContinuation {
       frame.active = active;
       frame.declared = new Set(block.steps.map((step) => step.id));
     }
+    this.onSwitch?.(key);
     this.hidden = change.hidden;
     for (const [name, shape] of Object.entries(
       fields(policyBody(change.policy)),

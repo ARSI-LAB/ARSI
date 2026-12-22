@@ -535,6 +535,13 @@ export class Manager {
         );
         publishLogRedactor(options, recipe);
         assertRetryShape(locked, recipe.policy);
+        if (
+          recipe.reflection?.strategy &&
+          digest(locked.policy) !== digest(recipe.policy.toJSON())
+        )
+          throw new Error(
+            'Retry requires the original Policy declaration for online strategy revisions',
+          );
         retryCalls = await readRetryCalls(facts, id);
         restore = await checkpoints.restore();
         if (restore) {
@@ -560,6 +567,13 @@ export class Manager {
           },
           locked,
         );
+        if (
+          recipe.reflection?.strategy &&
+          digest(locked.bindingVersions) !== digest(definition.bindingVersions)
+        )
+          throw new Error(
+            'Retry cannot replace bindings underneath an online Policy revision',
+          );
         if (restore && locked.policyApplicationConfig === true)
           assertRetryApplicationState(
             readPolicy(),
@@ -895,6 +909,9 @@ export class Manager {
         records,
         registry: this.options.registry,
         revisionRefs: activation.revisionRefs,
+        ...(reflection
+          ? { policyRevision: () => activation.reflectionRevisionRef }
+          : {}),
         memoryForBinding: (name) =>
           memory?.consumers.includes(name) ? activation.memory : null,
         retryCalls,
@@ -1111,6 +1128,7 @@ export class Manager {
       }
       const root = context('_root', 'root');
       const evolution = new RuntimeEvolutionCoordinator({
+        policy,
         context: root,
         summaryEvidence:
           this.options.registry.context.get('rsiSummaryEvidence'),
@@ -1197,6 +1215,7 @@ export class Manager {
       }
       const result = await businessWait(
         executeControlledPolicy(policy, {
+          continuation: evolution.strategy?.progress,
           dispatch,
           input: recipe.policyInput,
           config: recipe.policyConfig,
@@ -1207,7 +1226,8 @@ export class Manager {
           routing: {
             committedOutput(path, binding) {
               // Uncheckpointed Agent receipts require admission and request matching.
-              if (isAgentBinding(binding)) return undefined;
+              if (reflection?.strategy || isAgentBinding(binding))
+                return undefined;
               const call = retryCalls?.get(path);
               if (call?.status !== 'succeeded' || call.output === undefined)
                 return undefined;

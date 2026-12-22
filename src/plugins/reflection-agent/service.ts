@@ -52,6 +52,7 @@ export const createReflectionAgent: OperationDefinition<
         return {
           status: 'proposed',
           proposal: {
+            ...(input.draftId ? { draftId: input.draftId } : {}),
             parentRevisionRefs: input.parentRevisionRefs,
             resourceRef: string(updated.resourceRef),
             changeRef: updated.changeRef,

@@ -53,6 +53,7 @@ interface CallExecutorOptions {
   records: ExperimentRecords;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
+  policyRevision?(): string | null;
   memoryForBinding?(bindingId: string): ActiveMemory | null;
   retryCalls?: ReadonlyMap<string, JsonObject>;
   retryRef?: string;
@@ -333,6 +334,26 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const binding = options.binding(bindingId);
       if (!binding) throw new Error(`Unknown binding ${bindingId}`);
       const revisionRef = options.revisionRefs[bindingId];
+      const policyRevisionRef = options.policyRevision?.();
+      const bindingConfigDigest =
+        policyRevisionRef !== undefined ? digest(binding.config) : undefined;
+      if (
+        prior &&
+        policyRevisionRef !== undefined &&
+        !agentInput &&
+        path?.startsWith('steps/') &&
+        (prior.path !== path ||
+          prior.bindingId !== bindingId ||
+          prior.pluginId !== binding.plugin ||
+          prior.contractId !== definition.contract.id ||
+          prior.policyRevisionRef !== policyRevisionRef ||
+          prior.bindingConfigDigest !== bindingConfigDigest ||
+          prior.revisionRef !== (revisionRef ?? null) ||
+          digest(prior.input) !== digest(input))
+      )
+        throw new Error(
+          'Saved call does not match the active Policy at ' + path,
+        );
       const sameRequest =
         !prior ||
         !options.retryRef ||
@@ -465,6 +486,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           pluginId: binding.plugin,
           contractId: definition.contract.id,
           status: 'running',
+          ...(policyRevisionRef !== undefined
+            ? { policyRevisionRef, bindingConfigDigest: bindingConfigDigest! }
+            : {}),
           input,
           ...(deliveryKey
             ? {

@@ -68,6 +68,9 @@ budget: { timeoutSeconds: 3600 }
 | `targets.exclude` | No | Map with the same selectors as `include` | Exclude selected resource fields. Excluding a binding with `'*'` or `['*']` conflicts with a parameter grant for that binding. |
 | `targets.config` | No | `'*'` or binding names mapped to nonempty JSON pointer lists | Allow tunable scalars, objects or arrays. Pointers cannot overlap each other or `parameters`. |
 | `targets.parameters` | No | Binding names mapped to pointers and JSON Schema constraints | Restrict configured tunable scalars. |
+| `targets.policy` | No | `true` | Edit steps and final output in `policy/flow.json`. Policy ID, contracts, dependencies and binding set stay fixed. |
+| `targets.state` | No | `true` | Add typed fields and initialization rules in `policy/state.json`. Changing a writing step also requires `policy`. |
+| `targets.triggers` | No | Nonempty list of `reflection` or `memory` | Edit only those enabled modules' rules in `policy/triggers.json`. |
 
 Per-binding selector syntax:
 
@@ -102,6 +105,28 @@ targets:
 ```
 
 The Agent edits JSON pointers in `candidate/parameters/<binding>.json`. Optional settings may be added or removed under `config`. The Runtime verifies the entire plugin configuration and any Policy binding schema. Resource paths, binding references, credentials, environment and budget remain protected.
+
+### Revise a running Policy
+
+Use a Recipe-supplied configuration to authorize a joint edit. This example permits changing the flow, adding State, revising the repair prompt and rule list, and changing the Reflection trigger.
+
+```yaml
+trigger: { on: after-step, step: propose, every: 3 }
+targets:
+  config:
+    repairer: [/rules/enabled]
+  include:
+    repairer: [prompt]
+  policy: true
+  state: true
+  triggers: [reflection]
+```
+
+The editor receives a read-only `policy/inspect.json` with the current scopes, dependencies, editable categories and ancestor references. Keep every `boundary` separator in its original block. Insert steps on its right to run them on this visit. Steps inserted on its left first run on the next visit. A deleted completed step stays committed. A new check cannot depend on a skipped review, even in an optional branch. Keep active containers, selected branches and existing trigger and evidence targets valid.
+
+The Runtime checks the final draft and each affected plugin before committing the complete revision. Custom Reflection plugins must echo the input `draftId` in the proposal when provided. It identifies the parent, execution boundary, grants and evidence. Changed triggers start counting at the next boundary. Unchanged rules retain their counts.
+
+If the editor receives `policy/restore.json`, it can request an earlier full revision by setting `revisionRef` to a listed ancestor and making no other edits. The Runtime rejects ambiguous continuation points. Rollback keeps committed work, consumption, Memory and the latest State. The active Policy sees only its fields. Reactivating a field restores its value. A retry uses the original Policy and bindings plus committed switches. File-only application cannot reproduce changes to flow, State or triggers.
 
 ### `trigger` fields
 

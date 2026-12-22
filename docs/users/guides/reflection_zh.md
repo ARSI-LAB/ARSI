@@ -68,6 +68,9 @@ budget: { timeoutSeconds: 3600 }
 | `targets.exclude` | 否 | 与 `include` 选择器相同的映射 | 排除指定资源字段。用 `'*'` 或 `['*']` 排除整个绑定时，不能同时授权该绑定的参数。 |
 | `targets.config` | 否 | `'*'` 或绑定名到非空 JSON 指针列表的映射 | 允许修改可调标量、对象或数组。指针不能彼此重叠，也不能与 `parameters` 重叠。 |
 | `targets.parameters` | 否 | 绑定名到 JSON 指针和 JSON Schema 约束的映射 | 限制已配置的可调标量。 |
+| `targets.policy` | 否 | `true` | 在 `policy/flow.json` 修改步骤和最终输出。Policy ID、契约、依赖和绑定集合保持不变。 |
+| `targets.state` | 否 | `true` | 在 `policy/state.json` 增加字段声明和初始化规则。修改写入步骤还需要 `policy` 权限。 |
+| `targets.triggers` | 否 | 由 `reflection` 或 `memory` 组成的非空列表 | 在 `policy/triggers.json` 修改列出的已启用模块的规则。 |
 
 单个绑定的字段选择语法：
 
@@ -102,6 +105,28 @@ targets:
 ```
 
 Agent 在 `candidate/parameters/<绑定名>.json` 中修改对应的 JSON 指针。通过 `config` 授权的可选字段可以增删。Runtime 校验完整插件配置和 Policy 声明的绑定 Schema。资源路径、绑定引用、凭据、环境和预算始终受保护。
+
+### 在运行中修订 Policy
+
+在 Recipe 指定的文件中授权联合修订。下例允许修改流程、扩展 State、更新修复提示词和规则列表，以及修改 Reflection 的触发规则。
+
+```yaml
+trigger: { on: after-step, step: propose, every: 3 }
+targets:
+  config:
+    repairer: [/rules/enabled]
+  include:
+    repairer: [prompt]
+  policy: true
+  state: true
+  triggers: [reflection]
+```
+
+编辑器从只读的 `policy/inspect.json` 查看活动作用域、依赖、授权和历史版本引用。每个 `boundary` 分隔标记都要留在原来的步骤块中。要在本次执行新增的步骤，将其放在标记右侧。放在左侧的新增步骤等下次进入时执行。已完成的步骤即使从定义中移除也保留提交结果。新增检查不能依赖本次跳过的回顾，即使只有可选分支读取该结果。活动容器、已选分支和触发、证据过滤目标都须保持有效。
+
+Runtime 在提交完整修订前校验最终草稿并准备受影响的插件。自定义 Reflection 插件收到 `draftId` 时须在提案中原样返回，标识父版本、执行边界、授权和证据。发生变化的触发规则从下个边界重新计数。未变规则保留原计数。
+
+若收到 `policy/restore.json`，编辑器可将 `revisionRef` 设为清单中的祖先版本，不作其他修改，以请求整体回滚。无法唯一确定接续位置时 Runtime 拒绝回滚。已提交的工作、用量、Memory 和最新 State 都保留。活动 Policy 只看到自己声明的字段，重新启用字段后恢复它的值。续跑使用原始 Policy、绑定和已提交的切换记录。仅写回文件无法复现流程、State 或触发规则的修改。
 
 ### `trigger` 字段
 

@@ -1,6 +1,8 @@
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   runtimeEvolutionNames,
+  type StrategyPermissions,
+  strategyPermissionFields,
   reflectionParameterRulesSchema,
   reflectionConfigPathsSchema,
   type ReflectionParameterRules,
@@ -44,6 +46,7 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
   evidenceWindow?: ReflectionEvidenceWindow;
+  strategy?: StrategyPermissions;
   targets: Record<
     string,
     {
@@ -132,6 +135,12 @@ export function parseLockedConfig(
               seedArtifactRef: text,
             }
           : {
+              strategy: {
+                type: 'object',
+                minProperties: 1,
+                properties: strategyPermissionFields,
+                additionalProperties: false,
+              },
               evidenceWindow: { enum: [...runtimeEvolutionEvidenceWindows] },
               targets: {
                 type: 'object',

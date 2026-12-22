@@ -128,6 +128,27 @@ export async function runCommand(
     )
     .action(list);
   program
+    .command('export-harness <experiment-id> <directory>')
+    .description('Export a native Harness and a standalone evaluation file')
+    .option(
+      '--candidate <ref>',
+      'Choose a specific candidate instead of the winner',
+    )
+    .action(
+      (
+        id: string,
+        directory: string,
+        options: { candidate?: string },
+        command: Command,
+      ) =>
+        runJson(command, async ({ manager }) => {
+          const { exportHarness } = await import(
+            '../../runtime/manager/export-harness.js'
+          );
+          return exportHarness(manager, id, directory, options.candidate);
+        }),
+    );
+  program
     .command('show <experiment-id>')
     .description('Show an experiment')
     .option(

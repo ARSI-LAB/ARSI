@@ -36,6 +36,8 @@ optimization:
 
 When source edits are allowed, the Portable artifact digest can vary by candidate. The build recipe and target platform remain fixed for comparison. Resource-only optimization also requires an unchanged runtime artifact.
 
+The [calculator](../../../examples/harness/custom-greedy/joint/recipe.yaml) edits a module in `project/` and a Skill in `resources/` together. Limit edits to the intended modules. Protect tests, dependency locks and access controls. Remove credentials and private files before capture.
+
 A full Recipe also supports an existing Policy such as [WikiSkill](../../../examples/harness/dsh-wikiskill/recipe.yaml). With a standard Evaluator binding, omit `application.config.harness` and the default `root: resources`. Gym still needs a Harness name. Use `root: source` for a source-only tree or `root: project` for a source tree with separate resources. `plugins/` is a directory inside the native resources. Put edits under the Target and keep the plugin manifest protected unless you intend to change it.
 
 [Gym](../../../examples/harness/dsh-gym-gaia/README.md) manages its runtime and accepts DSH plugins only. Its temporary transport manifest stays out of exports.

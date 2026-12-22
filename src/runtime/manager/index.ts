@@ -1154,6 +1154,30 @@ export class Manager {
         const partial = await readPartialOutput();
         if (partial !== undefined) complete.partialOutput = partial;
       }
+      if (
+        result.status === 'succeeded' &&
+        recipe.application.pluginId === 'application.harness'
+      ) {
+        try {
+          const { saveHarnessResult } = await import('./export-harness.js');
+          const saved = await saveHarnessResult(this, id, complete);
+          if (saved)
+            complete.result = {
+              ...saved,
+              harness: recipe.application.config.harness ?? null,
+            };
+        } catch (error) {
+          // An export error must never discard an otherwise valid selection.
+          const code = (error as NodeJS.ErrnoException).code;
+          complete.result = {
+            error:
+              code === 'EEXIST'
+                ? 'Result already exists. Existing files were preserved.'
+                : 'Standalone export failed.',
+            retry: 'arsi export-harness ' + id + ' <new-directory>',
+          };
+        }
+      }
       await cleanup.markPending();
       terminalSaveAttempted = true;
       await records.saveExperiment(complete);

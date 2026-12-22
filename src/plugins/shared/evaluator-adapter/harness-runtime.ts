@@ -131,6 +131,14 @@ export async function lockHarnessRuntime(
     delete resources.settings;
     if (!Object.keys(resources).length) delete options.resources;
   }
+  if (current.root === 'source' && resources.path) {
+    const fixed = string(resources.path);
+    await checkHarnessInventory(fixed, signal);
+    resources.path = resolve(
+      directory,
+      await stage(fixed, directory, 'fixed-resources', signal),
+    );
+  }
   if (current.root !== 'resources') {
     if (previous?.program)
       throw new Error(
@@ -234,6 +242,7 @@ export async function exportHarnessReplay(
   root: string,
   execution: JsonObject,
   program?: JsonObject,
+  taskIds: string[] = [],
 ): Promise<string> {
   const { name, runtime, options, config } = binding;
   const source = execution.root === 'project' || execution.root === 'source';
@@ -248,8 +257,10 @@ export async function exportHarnessReplay(
   }
   const projected = prepareEvaluationConfig(config, {
     directory: root,
-    taskIds: [],
+    taskIds,
     execution,
   });
   return writeReplay(projected, root, { source });
 }
+
+export { exportPortableArtifact } from 'arsi-evaluator';

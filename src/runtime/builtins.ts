@@ -99,3 +99,4 @@ export {
   planHarnessTarget,
 } from '../plugins/application-harness/target.js';
 export { validateHarnessInputs } from '../plugins/application-harness/project.js';
+export { exportCandidate } from '../plugins/application-harness/export.js';

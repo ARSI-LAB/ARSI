@@ -36,6 +36,8 @@ optimization:
 
 允许修改源码时，Portable 产物摘要随候选变化。构建配方和目标平台仍是固定比较条件。只优化资源时，运行产物也必须保持一致。
 
+[计算器示例](../../../examples/harness/custom-greedy/joint/recipe.yaml)同时修改 `project/` 下的源码模块和 `resources/` 下的 Skill。只授权目标模块，保护测试、依赖锁和访问控制。捕获前移除凭证和私有文件。
+
 完整 Recipe 也能用 [WikiSkill](../../../examples/harness/dsh-wikiskill/recipe.yaml) 等现有策略。使用标准 Evaluator 时可省略 `application.config.harness` 和默认的 `root: resources`。Gym 仍需指定 Harness 名称。纯源码目录使用 `root: source`，同时提供源码和独立资源目录时使用 `root: project`。`plugins/` 是原生资源目录下的子目录。通过 Target 限定可编辑路径，除非需要修改插件清单，否则应保护该文件。
 
 [Gym](../../../examples/harness/dsh-gym-gaia/README.md) 自行管理运行时，仅接受 DSH 插件。临时传输清单不进入导出结果。

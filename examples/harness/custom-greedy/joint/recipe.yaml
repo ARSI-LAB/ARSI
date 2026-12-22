@@ -1,0 +1,26 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+watchdog: false
+
+worker:
+  plugin: agent.pi
+  config:
+    timeoutMs: 180000
+    executionTimeoutMs: 300000
+
+optimization:
+  goal: |
+    Improve the calculator agent's context selection and tool routing.
+    In source/context.mjs select the last multiplication request, ignoring stale ones.
+    In resources/skills/calculator/SKILL.md correct the directive to "Tool: multiply".
+    Change both files. Preserve skill metadata and syntax. Never hardcode inputs or answers.
+  editable:
+    source: true
+    skills:
+      - name: calculator
+        operations: [modify]
+        include: [SKILL.md]
+  source:
+    include: [context.mjs]
+    protected: [main.mjs, build.mjs, test.mjs]

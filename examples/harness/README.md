@@ -4,15 +4,16 @@ English | [简体中文](README.zh-CN.md)
 
 Choose a `<harness>-<policy>` directory. `runtime` keeps the program fixed and optimizes native resources. `source` edits only the supplied project. `joint` edits project files and separate resources in one candidate. Existing DSH policies keep their own recipe layouts.
 
-| Harness | Policy    | Scope     | Example                                           | What changes and what you need                                                 |
-| ------- | --------- | --------- | ------------------------------------------------- | ------------------------------------------------------------------------------ |
-| Codex   | Greedy    | `runtime` | [runtime](codex-greedy/runtime/recipe.yaml)       | Create a Skill from an empty baseline. Sign in to Codex and set `CODEX_MODEL`. |
-| Codex   | Greedy    | `runtime` | [plugin](codex-greedy/runtime/plugin/recipe.yaml) | Edit one Skill in a plugin. Keep its manifest and references fixed.            |
-| Custom  | Greedy    | `source`  | [source](custom-greedy/source/recipe.yaml)        | Repair a Node.js arithmetic function. The worker uses your Codex CLI.          |
-| DSH     | WikiSkill | `runtime` | [recipe](dsh-wikiskill/README.md)                 | Learn Skills from Terminal-Bench 4.0 tasks.                                    |
-| DSH     | Harness²  | `runtime` | [recipe](dsh-harness2/README.md)                  | Compose and compare WorkBuddy improvements.                                    |
-| DSH     | GEPA      | `runtime` | [recipe](dsh-gepa/README.md)                      | Evolve the Office plugin prompt.                                               |
-| DSH     | Gym RSI   | `runtime` | [recipe](dsh-gym-gaia/README.md)                  | Search GAIA tasks with a Gym-managed runtime.                                  |
+| Harness | Policy    | Scope     | Example                                           | What changes and what you need                                                      |
+| ------- | --------- | --------- | ------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| Codex   | Greedy    | `runtime` | [runtime](codex-greedy/runtime/recipe.yaml)       | Create a Skill from an empty baseline. Sign in to Codex and set `CODEX_MODEL`.      |
+| Codex   | Greedy    | `runtime` | [plugin](codex-greedy/runtime/plugin/recipe.yaml) | Edit one Skill in a plugin. Keep its manifest and references fixed.                 |
+| Custom  | Greedy    | `source`  | [source](custom-greedy/source/recipe.yaml)        | Repair a Node.js arithmetic function. The worker uses your Codex CLI.               |
+| Custom  | Greedy    | `joint`   | [joint](custom-greedy/joint/recipe.yaml)          | Fix context selection and Skill routing together. Build the export with Node.js 24. |
+| DSH     | WikiSkill | `runtime` | [recipe](dsh-wikiskill/README.md)                 | Learn Skills from Terminal-Bench 4.0 tasks.                                         |
+| DSH     | Harness²  | `runtime` | [recipe](dsh-harness2/README.md)                  | Compose and compare WorkBuddy improvements.                                         |
+| DSH     | GEPA      | `runtime` | [recipe](dsh-gepa/README.md)                      | Evolve the Office plugin prompt.                                                    |
+| DSH     | Gym RSI   | `runtime` | [recipe](dsh-gym-gaia/README.md)                  | Search GAIA tasks with a Gym-managed runtime.                                       |
 
 ## Run a Greedy example
 
@@ -24,4 +25,4 @@ arsi run recipe.yaml --id review
 arsi show review
 ```
 
-When overriding a home or executable, pass the same options to Doctor and Run. If a local runtime resolves to an unsupported wrapper, put the native binary first on `PATH` or set `runtime.path` in the evaluation file. Greedy keeps the incumbent on a tie. Inspect the result in `.rsi/experiments/review/result/`. See [edit permissions](../../docs/users/guides/configuration.md#select-editable-resources), [replay](../../docs/users/guides/running-experiments.md#replay-a-harness-evaluation) and standalone use.
+When overriding a home or executable, pass the same options to Doctor and Run. If a local runtime resolves to an unsupported wrapper, put the native binary first on `PATH` or set `runtime.path` in the evaluation file. Greedy keeps the incumbent on a tie. Inspect the result in `.rsi/experiments/review/result/`. See [edit permissions](../../docs/users/guides/configuration.md#select-editable-resources), [replay](../../docs/users/guides/running-experiments.md#replay-a-harness-evaluation) and [standalone use](../../docs/users/guides/harness-delivery.md).

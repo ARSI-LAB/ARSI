@@ -586,7 +586,6 @@ test('typed inputs and outputs satisfy public contract Schemas', () => {
         origin: 'experiment',
         library: 'default',
         trigger: 'loop',
-        goal: 'Learn',
         constraints: {},
       } satisfies MemoryInput,
       output: {

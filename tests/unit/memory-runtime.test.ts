@@ -1,7 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
 import { appendFile, writeFile } from 'node:fs/promises';
@@ -97,6 +97,18 @@ async function runWorker(ctx: RuntimeContext): Promise<JsonObject> {
 }
 
 test('Dreaming writes evidence, a later call receives original findings and can query without recording a business delivery', async (t) => {
+  const rg = spawnSync('rg', ['--version'], {
+    windowsHide: true,
+    timeout: 5000,
+  });
+  const missingRg =
+    rg.error && 'code' in rg.error && rg.error.code === 'ENOENT';
+  if (missingRg) {
+    t.diagnostic('Testing material_grep without ripgrep on PATH.');
+  } else {
+    assert.ifError(rg.error);
+    assert.equal(rg.status, 0);
+  }
   const steps: string[] = [];
   const delivered: JsonObject[] = [];
   let ref = '';
@@ -126,14 +138,20 @@ test('Dreaming writes evidence, a later call receives original findings and can 
             }),
           );
           assert.equal(string(lines.text).split('\n').length, 2);
-          assert.ok(
-            JSON.stringify(
-              await ctx.callAgentTool('material_grep', {
-                ref,
-                pattern: 'succeeded',
-              }),
-            ).includes('succeeded'),
-          );
+          const search = ctx.callAgentTool('material_grep', {
+            ref,
+            pattern: 'succeeded',
+          });
+          if (missingRg) {
+            await assert.rejects(
+              search,
+              /material_grep requires ripgrep \(rg\)/,
+            );
+          } else {
+            const { matches } = object(await search);
+            assert.ok(Array.isArray(matches) && matches.length > 0);
+            assert.match(string(object(matches[0]).text), /succeeded/);
+          }
         }
         await ctx.callAgentTool('submit', {});
         return { text: 'done' };
@@ -268,8 +286,11 @@ test('Dreaming writes evidence, a later call receives original findings and can 
   assert.equal(actual.memoryFindings?.[0]?.finding, 'A measured improvement.');
   assert.equal(actual.memoryFindings?.[0]?.total, 2);
   assert.deepEqual(
-    actual.memoryQueries?.map((query) => query.name),
-    ['material_read', 'material_grep'],
+    actual.memoryQueries?.map(({ name, status }) => [name, status]),
+    [
+      ['material_read', 'succeeded'],
+      ['material_grep', missingRg ? 'failed' : 'succeeded'],
+    ],
   );
   const recommender = calls.find((row) => row.bindingId === '_recommender')!;
   const lookup = parseCallDetail(

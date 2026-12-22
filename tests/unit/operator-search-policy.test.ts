@@ -202,7 +202,7 @@ test('operator search shares its benchmark task and scopes default Reflection ed
   const recipe = await Recipe.fromJSON(declaration, f.registry, {
     sourcePath: f.recipePath,
   });
-  assert.equal(recipe.memory?.trigger.on, 'loop-iteration');
+  assert.equal(recipe.memory?.trigger.on, 'loop');
   assert.equal(recipe.memory?.evidenceView, 'training');
   assert.equal(recipe.reflection?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');

@@ -93,7 +93,7 @@ export function validateCheckpointBoundary(
   if (
     typeof complete !== 'boolean' ||
     (path !== 'policy-completed' &&
-      !/^steps\/.+\/(iteration-\d+|@step-completed|@loop-completed)$/.test(
+      !/^steps\/.+\/(iteration-\d+|@step-starting|@step-completed|@loop-completed)$/.test(
         path,
       ))
   )

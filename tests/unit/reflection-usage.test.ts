@@ -311,7 +311,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
   await writeFile(
     join(directory, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'loop-iteration' },
+      trigger: { on: 'loop' },
       evidence: { includeBindings: ['proposer'] },
       targets: { include: { proposer: ['prompt'] } },
       goal: './goal.md',

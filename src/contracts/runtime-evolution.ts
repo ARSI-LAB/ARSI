@@ -2,8 +2,9 @@ import type { JsonObject } from './json.js';
 
 export type RuntimeEvolutionKind = 'memory' | 'reflection';
 export type RuntimeEvolutionDeclaration = boolean | { configFile: string };
+const stepTriggers = ['before-step', 'after-step'] as const;
 export type RuntimeEvolutionTrigger = {
-  on: 'loop-iteration' | 'loop-end' | 'experiment-end' | 'after-step';
+  on: 'loop' | (typeof stepTriggers)[number];
   every: number;
   step?: string;
 };
@@ -96,11 +97,14 @@ export const runtimeEvolutionTriggerSchema = {
   type: 'object',
   properties: {
     on: {
-      enum: ['loop-iteration', 'loop-end', 'experiment-end', 'after-step'],
+      enum: ['loop', ...stepTriggers],
     },
     every: positive,
     step: name,
   },
+  if: { required: ['on'], properties: { on: { enum: [...stepTriggers] } } },
+  then: { required: ['step'] },
+  else: { not: { required: ['step'] } },
   additionalProperties: false,
 };
 export const runtimeEvolutionDeclarationSchema: JsonObject = {

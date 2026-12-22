@@ -96,7 +96,7 @@ async function fixture(t: TestContext) {
   let reflectionRevisionRef: string | null = null;
   const options: ReflectionOptions = {
     config: {
-      trigger: { on: 'experiment-end', every: 1 },
+      trigger: { on: 'loop', every: 1 },
       goalFile: join(root, 'goal.md'),
       evidenceView: 'execution',
       digest: 'config',

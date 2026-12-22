@@ -21,9 +21,9 @@ Memory 默认启用。Policy 通过 `defaults.memory` 设置默认行为，Recip
 | --- | --- |
 | `policy.wikiskill` | 启用（`./memory.yaml`）：`trigger: { on: after-step, step: train }`，`evidence.view: training`，`excludeSteps: [baseline, baseline_score, validate, test]`，使用专用 `memory.md` 提示词。 |
 | `policy.gym-rsi` | 启用（`./memory.yaml`）：`trigger: { on: after-step, step: train }`，`evidence.view: training`，`excludeSteps: [baseline, baseline_score, validate, promotion]`，复用 WikiSkill 的 `memory.md` 提示词。 |
-| `policy.harness2` | 启用（`./memory.yaml`）：`trigger: { on: loop-iteration }`（每个任务结束后），`evidence.view: execution`（对评判结果盲测），`targets.exclude: [selector]`，使用专用 `memory.md` 提示词。 |
-| `policy.gepa` | 启用（`./memory.yaml`）：`trigger: { on: loop-iteration }`，`evidence.view: training`，`includeSteps: [proposal, proposal_evaluation]`。 |
-| `policy.parameter-agent`、`policy.operator-search` | 按内置默认值启用（`loop-iteration`、`evidence.view: training`、覆盖全部 Policy 绑定）。 |
+| `policy.harness2` | 启用（`./memory.yaml`）：`trigger: { on: loop }`（每个任务结束后），`evidence.view: execution`（对评判结果盲测），`targets.exclude: [selector]`，使用专用 `memory.md` 提示词。 |
+| `policy.gepa` | 启用（`./memory.yaml`）：`trigger: { on: loop }`，`evidence.view: training`，`includeSteps: [proposal, proposal_evaluation]`。 |
+| `policy.parameter-agent`、`policy.operator-search` | 按内置默认值启用（`loop`、`evidence.view: training`、覆盖全部 Policy 绑定）。 |
 | `policy.parameter-grid`、`policy.parameter-optuna` | 默认关闭（`defaults.memory: false`）。 |
 
 ## 配置文件字段说明
@@ -48,7 +48,7 @@ budget:
 | 字段 | 必填 | 类型 / 取值 | 默认值 | 用途 |
 | --- | --- | --- | --- | --- |
 | `directory` | 否 | 非空路径字符串 | 省略（从空树开始） | 实验启动时快照的种子目录，也是 `arsi memory show/apply` 的默认写回目标。必须是用户自有的专用目录（不能含符号链接、目录联接，不能位于 `.rsi/`、`.git/` 等受保护路径下，也不能是整个项目目录或文件系统根目录）。磁盘上目录尚不存在时从空树开始。 |
-| `trigger` | 否 | 对象 | `{ on: 'loop-iteration', every: 1 }` | 触发 Memory 更新的串行 Policy 边界与频次。 |
+| `trigger` | 否 | 对象 | `{ on: 'loop', every: 1 }` | 触发 Memory 更新的串行 Policy 边界与频次。 |
 | `evidence` | 否 | 对象 | `{ view: 'training' }` | 证据视图及每次更新窗口的绑定/步骤过滤条件。 |
 | `targets` | 否 | 对象 | 全部 Policy 绑定 | 哪些调用方绑定在调用 `ctx.invokeAgent` 时挂载 Memory 快照。 |
 | `goal` | 否 | 非空路径字符串 | 内置 [`memory-agent/goal.md`](../../../src/plugins/memory-agent/goal.md) | UTF-8 非空文本文件，说明本次需要整理什么经验。 |
@@ -59,9 +59,9 @@ budget:
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
-| `trigger.on` | 否 | `'loop-iteration'` \| `'loop-end'` \| `'experiment-end'` \| `'after-step'` | `'loop-iteration'` | `loop-iteration`：顶层循环每轮结束时触发；若 Policy 无顶层循环，则在实验结束时触发。<br>`loop-end`：顶层循环结束时触发一次。<br>`experiment-end`：最后一个顶层步骤结束后、生成最终输出前触发一次。<br>`after-step`：匹配 `trigger.step` 的串行步骤结束后触发。 |
+| `trigger.on` | 否 | `loop` \| `before-step` \| `after-step` | `loop` | `loop` 跨顶层循环累计完成的轮次，包括以 `break` 或 `continue` 结束的轮次。若未声明顶层循环，在最终输出求值前匹配一次。已声明但执行零轮时不匹配。步骤触发分别在输入求值前和结果提交后执行。 |
 | `trigger.every` | 否 | `>= 1` 的整数 | `1` | 每匹配 *N* 次边界执行一次（如 `every: 2` 在第 2、4、6 等次匹配时执行）。 |
-| `trigger.step` | 条件必填 | 非空步骤 ID 字符串 | 无 | 仅当 `trigger.on` 为 `'after-step'` 时必填，其他触发类型禁止填写。必须是 Policy 中位于并行 `foreach` 分支之外的串行步骤 ID。 |
+| `trigger.step` | 条件必填 | 非空步骤 ID 字符串 | 无 | `before-step` 和 `after-step` 必填，`loop` 禁止填写。必须唯一定位一个串行步骤。并行 `foreach` 只能监听整体。 |
 
 Memory 和 Reflection 分别维护独立的证据窗口和命中计数；在同一边界同时命中时，先执行 Memory。
 

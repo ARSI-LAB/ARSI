@@ -97,6 +97,7 @@ export interface PolicyBoundaryCompletedEvent extends PolicyEventInfo {
   readonly boundary:
     | 'iteration-completed'
     | 'loop-completed'
+    | 'step-starting'
     | 'step-completed'
     | 'policy-completed';
   readonly iteration?: number;

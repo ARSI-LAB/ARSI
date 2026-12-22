@@ -657,7 +657,7 @@ export async function runGepa(options: {
       join(root, 'reflection.yaml'),
       stringify({
         implementation: { ref: 'test.gepa-reflection' },
-        trigger: { on: 'experiment-end' },
+        trigger: { on: 'after-step', step: 'optimize' },
         targets: { include: { proposer: ['prompt'] } },
       }),
     );

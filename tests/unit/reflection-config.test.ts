@@ -246,7 +246,7 @@ test('a custom Policy enables Memory by default and only enables Reflection with
   assert.equal(recipe.memory?.config.agentRef, 'backend');
   assert.equal(recipe.reflection?.config.agentRef, 'backend');
   assert.equal(recipe.bindings._evolutionAgent, undefined);
-  assert.deepEqual(recipe.memory?.trigger, { on: 'loop-iteration', every: 1 });
+  assert.deepEqual(recipe.memory?.trigger, { on: 'loop', every: 1 });
   assert.deepEqual(recipe.reflection?.targets, {
     proposer: { resources: ['/instructions'] },
   });
@@ -570,7 +570,7 @@ test('Recipe toggles preserve or replace a Policy file and skip disabled configu
     join(f.recipeDir, 'override.md'),
   );
   assert.deepEqual(override.memory?.trigger, {
-    on: 'loop-iteration',
+    on: 'loop',
     every: 1,
   });
   assert.equal(override.memory?.config.agentRef, undefined);
@@ -664,6 +664,7 @@ test('invalid evolution declarations, resources, filters and parallel triggers r
   const f = await fixture(t);
   const steps = f.policy.steps;
   assert.ok(Array.isArray(steps));
+  steps.push({ id: 'propose', type: 'invoke', use: 'proposer' });
   steps.push({
     id: 'fanout',
     type: 'foreach',
@@ -684,12 +685,22 @@ test('invalid evolution declarations, resources, filters and parallel triggers r
       { trigger: { on: 'after-step', step: 'inside' } },
       /parallel foreach/,
     ],
+    ['memory', { trigger: { on: 'loop', step: 'search' } }, /trigger/],
+    ['memory', { trigger: { every: 0 } }, /every/],
+    ['memory', { trigger: { on: 'before-step' } }, /step/],
     [
       'memory',
-      { trigger: { on: 'loop-end', step: 'search' } },
-      /step|required/,
+      { trigger: { on: 'before-step', step: 'inside' } },
+      /parallel foreach/,
     ],
-    ['memory', { trigger: { every: 0 } }, /every/],
+    [
+      'memory',
+      { trigger: { on: 'after-step', step: 'propose' } },
+      /ambiguous/i,
+    ],
+    ['memory', { trigger: { on: 'loop-end' } }, /trigger/],
+    ['memory', { trigger: { on: 'loop-iteration' } }, /trigger/],
+    ['memory', { trigger: { on: 'experiment-end' } }, /trigger/],
     ['memory', { evidence: { window: 'cumulative' } }, /window/],
     [
       'reflection',

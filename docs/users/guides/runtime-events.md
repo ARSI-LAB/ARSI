@@ -126,6 +126,7 @@ A `rsi/policy-boundary-completed` listener can branch on `event.boundary`:
 | --- | --- |
 | `iteration-completed` | After each iteration of a top-level loop. `iteration` is zero-based. |
 | `loop-completed` | Once when a top-level loop finishes. |
+| `step-starting` | Before evaluating the input of a serial step selected for execution. Parallel `foreach` item steps do not produce this boundary. |
 | `step-completed` | After a serial step. Parallel `foreach` item steps do not produce this boundary. |
 | `policy-completed` | After the last top-level step, before the Policy finalizes its output. |
 

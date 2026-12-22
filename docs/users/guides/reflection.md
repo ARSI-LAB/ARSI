@@ -21,11 +21,11 @@ The six built-in Agent Policies each supply a Reflection configuration; Paramete
 
 | Policy | Default Reflection configuration |
 | --- | --- |
-| `policy.wikiskill` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, test]`, `targets.include: { proposer: '*' }`. |
-| `policy.gym-rsi` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, promotion]`, `targets.include: { proposer: '*' }`. |
-| `policy.harness2` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }` (after each task), `evidence.view: execution` (verifier-blind), `targets.include: { invariantProposer: '*', domainProposer: '*' }`, `budget: { timeoutSeconds: 3600 }`. |
-| `policy.gepa` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`, `targets.include: { proposer: '*' }`. |
-| `policy.parameter-agent` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `targets.include: { proposer: '*' }`. |
+| `policy.wikiskill` | Enabled (`./reflection.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, test]`, `targets.include: { proposer: '*' }`. |
+| `policy.gym-rsi` | Enabled (`./reflection.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, promotion]`, `targets.include: { proposer: '*' }`. |
+| `policy.harness2` | Enabled (`./reflection.yaml`): `trigger: { on: loop }` (after each task), `evidence.view: execution` (verifier-blind), `targets.include: { invariantProposer: '*', domainProposer: '*' }`, `budget: { timeoutSeconds: 3600 }`. |
+| `policy.gepa` | Enabled (`./reflection.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`, `targets.include: { proposer: '*' }`. |
+| `policy.parameter-agent` | Enabled (`./reflection.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `targets.include: { proposer: '*' }`. |
 | `policy.operator-search` | Enabled. At `before_metrics_proposal` in each entered metrics round from round 2 onward, Reflection uses cumulative training evidence. It can revise `proposer.promptsDirectory`, `summarizer.promptFile`, the Proposer’s `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
 | `policy.parameter-grid`, `policy.parameter-optuna` | Disabled by default (`defaults.reflection: false`). |
 
@@ -38,7 +38,7 @@ Declare `targets.include`, `targets.parameters` or both. Each can select differe
 This Harness²-style configuration grants access to the local resources of its two Proposers:
 
 ```yaml
-trigger: { on: loop-iteration, every: 2 }
+trigger: { on: loop, every: 2 }
 evidence: { view: execution }
 targets:
   include:
@@ -52,7 +52,7 @@ budget: { timeoutSeconds: 3600 }
 | Field | Required | Type / Values | Default | Purpose |
 | --- | --- | --- | --- | --- |
 | `targets` | **Yes** | Object | None | Select at least one editable resource or parameter on a Policy binding. |
-| `trigger` | No | Object | `{ on: 'loop-iteration', every: 1 }` | Serial Policy boundary and cadence for running Reflection. |
+| `trigger` | No | Object | `{ on: 'loop', every: 1 }` | Serial Policy boundary and cadence for running Reflection. |
 | `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each reflection window. |
 | `goal` | No | Nonempty path string | Built-in [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 nonempty text file describing what Reflection should improve. |
 | `implementation` | No | Object | `reflection.agent` (`contract.reflection`) | Select and configure the Reflection generator plugin. |
@@ -104,9 +104,9 @@ The Agent edits the values of existing JSON pointers in `candidate/parameters/<b
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `trigger.on` | No | `'loop-iteration'` \| `'loop-end'` \| `'experiment-end'` \| `'after-step'` | `'loop-iteration'` | `loop-iteration`: after each top-level loop iteration, or at experiment end when the Policy has no top-level loop.<br>`loop-end`: once when a top-level loop finishes.<br>`experiment-end`: once after the last top-level step, before the Policy finalizes its output.<br>`after-step`: after a serial step matching `trigger.step`. |
+| `trigger.on` | No | `loop` \| `before-step` \| `after-step` | `loop` | `loop` counts completed iterations across top-level loops, including `break` and `continue`. With no top-level loop it matches once before final output evaluation. Declared loops with zero iterations contribute no matches. Step triggers run before input evaluation or after the step result commits, respectively. |
 | `trigger.every` | No | Integer `>= 1` | `1` | Run on every *N*-th matching boundary (for example, `every: 2` runs on matches 2, 4, 6, ...). |
-| `trigger.step` | Conditional | Nonempty step ID string | None | Required when `trigger.on` is `'after-step'` and forbidden otherwise. Must match a Policy step ID outside parallel `foreach` branches. |
+| `trigger.step` | Conditional | Nonempty step ID string | None | Required for `before-step` and `after-step`, forbidden for `loop`. Must identify one unique serial step. A parallel `foreach` can only be targeted as a whole. |
 
 Memory runs before Reflection when both match the same boundary.
 

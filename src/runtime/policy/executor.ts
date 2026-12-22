@@ -416,6 +416,12 @@ export async function runPolicy(
   ): Promise<StepResult> {
     signal.throwIfAborted();
     const stepPath = `${path}/${step.id}`;
+    if (eventInfo && !parallel && !Object.hasOwn(journal, stepPath))
+      await boundary(`${stepPath}/@step-starting`, {
+        stepId: step.id,
+        stepPath,
+        boundary: 'step-starting',
+      });
     if (options.dispatch && step.type !== 'invoke')
       await options.dispatch.wait();
     const execute = () => executeStep(step, scope, path, parallel, stepPath);

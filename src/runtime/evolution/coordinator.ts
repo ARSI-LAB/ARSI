@@ -145,15 +145,15 @@ function matchesBoundary(
   event: PolicyBoundaryCompletedEvent,
 ): boolean {
   switch (trigger.on) {
+    case 'before-step':
+      return (
+        event.boundary === 'step-starting' && event.stepId === trigger.step
+      );
     case 'after-step':
       return (
         event.boundary === 'step-completed' && event.stepId === trigger.step
       );
-    case 'loop-end':
-      return event.boundary === 'loop-completed';
-    case 'experiment-end':
-      return event.boundary === 'policy-completed';
-    case 'loop-iteration':
+    case 'loop':
       return event.hasTopLevelLoop
         ? event.boundary === 'iteration-completed'
         : event.boundary === 'policy-completed';

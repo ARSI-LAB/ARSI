@@ -21,9 +21,9 @@ Memory is enabled by default. A Policy sets `defaults.memory` and a Recipe overr
 | --- | --- |
 | `policy.wikiskill` | Enabled (`./memory.yaml`): `trigger: { on: after-step, step: train }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, test]`, custom `memory.md` prompt. |
 | `policy.gym-rsi` | Enabled (`./memory.yaml`): `trigger: { on: after-step, step: train }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, promotion]`, shares WikiSkill's `memory.md` prompt. |
-| `policy.harness2` | Enabled (`./memory.yaml`): `trigger: { on: loop-iteration }` (after each task), `evidence.view: execution` (verifier-blind), `targets.exclude: [selector]`, custom `memory.md` prompt. |
-| `policy.gepa` | Enabled (`./memory.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`. |
-| `policy.parameter-agent`, `policy.operator-search` | Enabled with built-in defaults (`loop-iteration`, `evidence.view: training`, all Policy bindings). |
+| `policy.harness2` | Enabled (`./memory.yaml`): `trigger: { on: loop }` (after each task), `evidence.view: execution` (verifier-blind), `targets.exclude: [selector]`, custom `memory.md` prompt. |
+| `policy.gepa` | Enabled (`./memory.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`. |
+| `policy.parameter-agent`, `policy.operator-search` | Enabled with built-in defaults (`loop`, `evidence.view: training`, all Policy bindings). |
 | `policy.parameter-grid`, `policy.parameter-optuna` | Disabled by default (`defaults.memory: false`). |
 
 ## Configuration file reference
@@ -48,7 +48,7 @@ budget:
 | Field | Required | Type / Values | Default | Purpose |
 | --- | --- | --- | --- | --- |
 | `directory` | No | Nonempty path string | Omitted (empty tree) | Seed directory snapshotted at experiment start and default write-back path for `arsi memory show/apply`. Must be a dedicated user-owned directory (no symlinks, junctions, protected trees such as `.rsi/` or `.git/`, or project/filesystem roots). If absent on disk, starts empty. |
-| `trigger` | No | Object | `{ on: 'loop-iteration', every: 1 }` | Serial Policy boundary and cadence for running Memory updates. |
+| `trigger` | No | Object | `{ on: 'loop', every: 1 }` | Serial Policy boundary and cadence for running Memory updates. |
 | `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each update window. |
 | `targets` | No | Object | All Policy bindings | Which calling bindings receive the mounted Memory snapshot during `ctx.invokeAgent`. |
 | `goal` | No | Nonempty path string | Built-in [`memory-agent/goal.md`](../../../src/plugins/memory-agent/goal.md) | UTF-8 nonempty text file describing what experience to consolidate. |
@@ -59,9 +59,9 @@ budget:
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `trigger.on` | No | `'loop-iteration'` \| `'loop-end'` \| `'experiment-end'` \| `'after-step'` | `'loop-iteration'` | `loop-iteration`: after each top-level loop iteration, or at experiment end when the Policy has no top-level loop.<br>`loop-end`: once when a top-level loop finishes.<br>`experiment-end`: once after the last top-level step, before the Policy finalizes its output.<br>`after-step`: after a serial step matching `trigger.step`. |
+| `trigger.on` | No | `loop` \| `before-step` \| `after-step` | `loop` | `loop` counts completed iterations across top-level loops, including `break` and `continue`. With no top-level loop it matches once before final output evaluation. Declared loops with zero iterations contribute no matches. Step triggers run before input evaluation or after the step result commits, respectively. |
 | `trigger.every` | No | Integer `>= 1` | `1` | Run on every *N*-th matching boundary (for example, `every: 2` runs on matches 2, 4, 6, ...). |
-| `trigger.step` | Conditional | Nonempty step ID string | None | Required when `trigger.on` is `'after-step'` and forbidden otherwise. Must match a Policy step ID outside parallel `foreach` branches. |
+| `trigger.step` | Conditional | Nonempty step ID string | None | Required for `before-step` and `after-step`, forbidden for `loop`. Must identify one unique serial step. A parallel `foreach` can only be targeted as a whole. |
 
 Memory and Reflection track independent windows and match counts. When both match the same boundary, Memory runs first.
 

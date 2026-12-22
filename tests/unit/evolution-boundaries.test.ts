@@ -375,7 +375,7 @@ test('independent trigger counters survive a failure between Memory and Reflecti
     );
 });
 
-test('configured loop-end, after-step, experiment-end and loopless default select their serial boundaries', async (t) => {
+test('step triggers and loop cadence select their serial boundaries', async (t) => {
   const call = { id: 'work', type: 'invoke', use: 'driver' };
   const loop = { id: 'train', type: 'loop', maxIterations: 2, steps: [call] };
   const scenarios: {
@@ -385,8 +385,8 @@ test('configured loop-end, after-step, experiment-end and loopless default selec
     expected: string[];
   }[] = [
     {
-      name: 'loop-end',
-      trigger: { on: 'loop-end' },
+      name: 'after the whole loop',
+      trigger: { on: 'after-step', step: 'train' },
       steps: [loop],
       expected: ['steps/train'],
     },
@@ -400,10 +400,30 @@ test('configured loop-end, after-step, experiment-end and loopless default selec
       ],
     },
     {
-      name: 'experiment-end',
-      trigger: { on: 'experiment-end' },
+      name: 'before the second call',
+      trigger: { on: 'before-step', step: 'work', every: 2 },
       steps: [loop],
-      expected: ['steps'],
+      expected: ['steps/train/iteration-1/work'],
+    },
+    {
+      name: 'loop counts across top-level loops',
+      trigger: { on: 'loop', every: 2 },
+      steps: [
+        { ...structuredClone(loop), id: 'prepare', maxIterations: 1 },
+        loop,
+      ],
+      expected: ['steps/train/iteration-0'],
+    },
+    {
+      name: 'zero iterations',
+      steps: [{ ...loop, while: false }],
+      expected: [],
+    },
+    {
+      name: 'loopless below frequency',
+      trigger: { every: 2 },
+      steps: [call],
+      expected: [],
     },
     { name: 'loopless default', steps: [call], expected: ['steps'] },
   ];

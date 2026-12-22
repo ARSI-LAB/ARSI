@@ -1,7 +1,11 @@
 import { parseDocument } from 'yaml';
+import { solverResourceFormat } from 'arsi-evaluator';
 import { isDeepStrictEqual } from 'node:util';
 import { OperationRejectedError } from '../../contracts/index.js';
-import type { ChangedFile } from '../shared/file-application/target.js';
+import type {
+  ChangedFile,
+  FileTree,
+} from '../shared/file-application/target.js';
 
 // Only canonical resource IDs are accepted here. The Solver normalizes aliases
 // in declarations before the editor ever sees the inventory.
@@ -50,6 +54,8 @@ export function verifyActivation(
   changes: ChangedFile[],
   grants: Record<string, string[]> | undefined,
   project: boolean,
+  after?: FileTree,
+  solver?: string,
 ) {
   const file = changes.find(
     (c) => c.path === (project ? 'resources/' : '') + 'activation.json',
@@ -58,10 +64,30 @@ export function verifyActivation(
   try {
     const previous = activation(file.before),
       next = activation(file.after);
+    let removed = false;
     for (const id of new Set([
       ...Object.keys(previous),
       ...Object.keys(next),
     ])) {
+      if (
+        previous[id] === true &&
+        next[id] === undefined &&
+        after &&
+        solver &&
+        grants?.[id]?.includes('delete')
+      ) {
+        const location = solverResourceFormat.resourceLocation(solver, id);
+        const base = (project ? 'resources/' : '') + location.path;
+        const belongs = (path: string) =>
+          location.directory ? path.startsWith(base + '/') : path === base;
+        if (
+          changes.some((c) => c.change === 'delete' && belongs(c.path)) &&
+          !Object.keys(after).some(belongs)
+        ) {
+          removed = true;
+          continue;
+        }
+      }
       if (
         previous[id] !== next[id] &&
         (previous[id] ?? true) === (next[id] ?? true)
@@ -70,7 +96,7 @@ export function verifyActivation(
     }
     const edits = switches(file.before, file.after);
     if (
-      !edits.length ||
+      (!edits.length && !removed) ||
       edits.some(({ path, operation }) => !grants?.[path]?.includes(operation))
     )
       throw new TypeError('No matching permission');

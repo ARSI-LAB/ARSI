@@ -91,3 +91,6 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
     registry.registerPolicy(String(policy.id), file);
   }
 }
+
+// Offline application operations do not require an experiment or a running evaluator.
+export { planHarnessTarget } from '../plugins/application-harness/target.js';

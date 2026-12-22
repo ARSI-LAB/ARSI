@@ -52,6 +52,8 @@ export async function createHarness(
           changes,
           config.resourceOperations,
           root === 'project',
+          after,
+          config.harness,
         );
       verifyFields(
         config.fieldScope,
@@ -59,6 +61,7 @@ export async function createHarness(
         config.registrationRemovals,
         after,
         root === 'project',
+        config.harness,
       );
     },
     async verify(directory, context): Promise<JsonObject> {

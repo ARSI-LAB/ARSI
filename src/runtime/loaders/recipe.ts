@@ -1,3 +1,7 @@
+import {
+  harnessCredentials,
+  isHarnessEvaluation,
+} from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
 import { dirname, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
 import {
@@ -201,6 +205,13 @@ export class Recipe {
         applicationData,
       );
     }
+    // Policy defaults and Recipe overrides have now been merged.
+    const evaluator = bindings.evaluator;
+    if (
+      evaluator &&
+      isHarnessEvaluation(application.pluginId, evaluator.pluginId)
+    )
+      harnessCredentials(evaluator.config);
     const watchdog = data.watchdog as WatchdogConfig | false;
     if (watchdog && watchdog.agentRef !== undefined)
       selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');

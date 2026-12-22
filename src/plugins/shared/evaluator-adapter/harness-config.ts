@@ -1,3 +1,4 @@
+import { harnessCredentials } from './harness-credentials.js';
 import { solverCapabilities } from 'arsi-evaluator';
 import { join } from 'node:path';
 import type { JsonObject } from '../../../contracts/index.js';
@@ -7,30 +8,6 @@ import {
   type SdkEvaluatorConfig,
 } from './configuration.js';
 import { plain } from './data.js';
-
-const reference = /^\$\{[A-Za-z_][A-Za-z0-9_]*\}$/u;
-
-/** Template credentials must remain references even before the experiment definition is saved. */
-export function checkSecrets(value: unknown): void {
-  if (!value || typeof value !== 'object') return;
-  for (const [key, entry] of Object.entries(value)) {
-    if (typeof entry === 'string') {
-      if (
-        /^(?:api[_-]?key|hfToken|(?:access[_-]?)?token|password|(?:client[_-]?)?secret|authorization)$/iu.test(
-          key,
-        ) &&
-        !reference.test(entry)
-      )
-        throw new Error(key + ' must be an environment reference');
-      if (
-        /^https?:\/\/[^/\s]*@|[?&](?:api[_-]?key|token|password|access_token)=/iu.test(
-          entry,
-        )
-      )
-        throw new Error('Use a credential-free URL in evaluation settings');
-    } else checkSecrets(entry);
-  }
-}
 
 /** The SDK assembles file lists into a complete tree. These settings stay
  * in the template because they are independent of the selected files. */
@@ -66,7 +43,7 @@ export function prepareEvaluationConfig(
 ): SdkEvaluatorConfig {
   const config = object(rawConfig, 'evaluator config');
   const prepared = object(structuredClone(config));
-  checkSecrets(prepared);
+  harnessCredentials(prepared);
 
   if (plain(prepared.output).directory !== undefined)
     throw new Error('output.directory is owned by RSI');

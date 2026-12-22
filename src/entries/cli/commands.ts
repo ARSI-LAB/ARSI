@@ -101,6 +101,10 @@ export async function runCommand(
     .description('Run or resume an experiment')
     .option('--id <experiment-id>', 'Set the experiment ID')
     .option('--resume', 'Resume an experiment using a compatible Recipe')
+    .option(
+      '--allow-native-auth-in-docker',
+      'Allow personal credentials in trusted local Docker tasks during this run',
+    )
     .action(runExperiment);
   program
     .command('doctor <recipe.yaml>')
@@ -346,13 +350,14 @@ export async function runCommand(
     command: Command,
     execute: (runtime: Runtime) => unknown,
   ): Promise<void> {
-    return runAction(command, async () => {
-      const runtime = await openRuntime();
-      return {
-        exitCode: 0,
-        stdout: JSON.stringify(await execute(runtime), null, 2) + '\n',
-      };
-    });
+    return runStandalone(command, async () => execute(await openRuntime()));
+  }
+
+  function runStandalone(command: Command, execute: () => unknown) {
+    return runAction(command, async () => ({
+      exitCode: 0,
+      stdout: JSON.stringify(await execute(), null, 2) + '\n',
+    }));
   }
 
   async function runAction(
@@ -377,7 +382,11 @@ export async function runCommand(
 
   function runExperiment(
     file: string,
-    { id, resume = false }: { id?: string; resume?: boolean },
+    {
+      id,
+      resume = false,
+      allowNativeAuthInDocker,
+    }: { id?: string; resume?: boolean; allowNativeAuthInDocker?: boolean },
     command: Command,
   ): Promise<void> {
     if (resume && !id) command.error('--resume requires --id');
@@ -385,6 +394,7 @@ export async function runCommand(
       const { manager } = await openRuntime();
       const { executeRun } = await import('./run/index.js');
       const experiment = await executeRun(manager, resolve(file), {
+        ...(allowNativeAuthInDocker && { allowNativeAuthInDocker }),
         id,
         resume,
         signal: context.signal,

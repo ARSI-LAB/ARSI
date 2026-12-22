@@ -1,3 +1,5 @@
+import { optionalFact } from '../../shared/optional-fact.js';
+import { dockerAuthConsent } from '../../shared/docker-auth.js';
 import { ObservationQueries } from '../services/observation.js';
 import {
   ExperimentRecords,
@@ -99,6 +101,7 @@ export interface RunSession {
 }
 
 export interface RunOptions {
+  allowNativeAuthInDocker?: boolean;
   [workerAttempt]?: WatchdogAttempt;
   id?: string;
   signal?: AbortSignal;
@@ -199,7 +202,9 @@ export class Manager {
   run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
     const session: RunSession = { controller: new AbortController() };
     const execute = (attempt: AttemptOptions) =>
-      this.execute(recipePath, attempt, session);
+      dockerAuthConsent.run(attempt.allowNativeAuthInDocker === true, () =>
+        this.execute(recipePath, attempt, session),
+      );
     const job = options[workerAttempt]
       ? execute(options)
       : runWithWatchdog(this, recipePath, options, session, execute);
@@ -439,7 +444,11 @@ export class Manager {
     controller: AbortController,
     releaseLock: () => Promise<void>,
   ): Promise<JsonObject> {
-    const { id, continuing } = identity;
+    const { id } = identity;
+    let continuing = identity.continuing;
+    const retrySignal = options.signal
+      ? AbortSignal.any([controller.signal, options.signal])
+      : controller.signal;
     const facts = this.records(id);
     let execution: RuntimeContext;
     const records = new ExperimentRecords(id, facts);
@@ -481,6 +490,27 @@ export class Manager {
         resumedRecord = readExperimentRecord(await this.get(id));
         if (resumedRecord.id !== id)
           throw new Error('Experiment identity mismatch');
+        retrySignal.throwIfAborted();
+        if (
+          resumedRecord.initializationPending === true &&
+          (resumedRecord.status === 'failed' ||
+            resumedRecord.status === 'cancelled') &&
+          !(await optionalFact(facts, 'definitions', id))
+        ) {
+          recipe = await Recipe.fromJSON(
+            options.declaration ?? (await readYaml(recipePath)),
+            this.options.registry,
+            {
+              sourcePath: recipePath,
+              rootDirectory: this.rootDirectory,
+              runtimeDirectory: this.directory,
+            },
+          );
+          publishLogRedactor(options, recipe);
+          continuing = false;
+        }
+      }
+      if (continuing && resumedRecord) {
         const locked = await records.definition();
         assertDefinitionLock(locked);
         if (
@@ -559,7 +589,9 @@ export class Manager {
             ...(recovery ? { recovery: { ...recovery } } : {}),
           },
           locked,
+          retrySignal,
         );
+        retrySignal.throwIfAborted();
         if (restore && locked.policyApplicationConfig === true)
           assertRetryApplicationState(
             readPolicy(),
@@ -575,6 +607,7 @@ export class Manager {
             ...lockedEvolution(definition),
           },
         );
+        retrySignal.throwIfAborted();
         await archiveUnresolvedCleanup(facts, id, archiveId);
         await records.lockDefinition(definition, {
           ref: archiveId,
@@ -583,7 +616,8 @@ export class Manager {
         resourceOrigins = readResourceOrigins(definition);
       } else {
         await assertCleanupResolved(facts, id);
-        await records.assertNew();
+        if (!resumedRecord) await records.assertNew();
+        else retrySignal.throwIfAborted();
       }
     } catch (error) {
       await releaseLock();
@@ -792,6 +826,9 @@ export class Manager {
           this.options.registry,
           artifacts,
           resources,
+          undefined,
+          undefined,
+          signal,
         );
         definition = locked;
         await records.lockDefinition(locked);
@@ -1156,6 +1193,7 @@ export class Manager {
       terminalSaveAttempted = true;
       await records.saveExperiment({
         ...previous,
+        ...(!definition ? { initializationPending: true } : {}),
         ...(retryRef
           ? {
               recipeId: recipe.id,

@@ -100,6 +100,16 @@ arsi show terminal-skills-01
 - 用 `arsi attempts <experiment-id> <call-id>` 查看历次尝试，追加 `--attempt <attempt-id>` 预览输入和输出。
 - 重试时需保留存储，并提供有效的 Recipe 及其引用的资源。
 
+## 独立复测 Harness 候选
+
+### 单独复测某次调用
+
+以实验 `review` 为例，打开 `.rsi/experiments/review/traces/<call-id>/`，核对 `candidate.json` 与测量记录中的调用和候选。回执记录了候选文件树、有资源时的资源摘要，以及本次 YAML 的 SHA-256。两个候选可能使用相同的相对路径，仅看 YAML 摘要无法区分文件内容。
+
+将 `evaluator.yaml` 和它引用的输入复制到新目录。计算器示例需要复制 `source/`、`resources/` 和 `dataset.csv`。准备好运行时和构建工具，在新目录运行 `arsi-evaluator run evaluator.yaml`。复测无需回执，结果写入 `runs/`。原调用中的 `evaluator.json` 用于 SDK 执行和资源清理，请留在原位置。调用目录的 YAML 保留本次实际任务切片。导出候选时请核对实际任务 ID。GEPA 使用选优集，WikiSkill 使用验证集。未选定切片时沿用模板中的任务范围。
+
+对照任务 ID、程序和资源摘要、工具调用及得分。通过环境变量提供凭证，准备外部服务、数据集和构建工具。分享前检查私有输入。按 Harness 成果交付在新的原生会话中检查实际行为。
+
 ## 取消与恢复
 
 实验出错时，Watchdog 默认会尝试恢复。需要允许它修改设置或关闭自动恢复时，见 [Watchdog 使用指南](watchdog_zh.md)。

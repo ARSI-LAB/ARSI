@@ -1,4 +1,6 @@
 import { prepareEvaluationConfig } from '../shared/evaluator-adapter/harness-config.js';
+import { writeReplay } from '../shared/evaluator-adapter/harness-replay.js';
+import { dockerAuthConsent } from '../../shared/docker-auth.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
@@ -43,6 +45,26 @@ export async function createAgentbench(
             execution,
             directory: context.directory,
           });
+          // The SDK uses the original locked dataset and workspace identities for
+          // comparisons and Docker cleanup. Persist an independent, relocatable
+          // view of exactly this input before releasing the instance.
+          await writeReplay(evaluationConfig, context.directory, {
+            source: execution.root === 'source' || execution.root === 'project',
+            candidateRef,
+            execution,
+            signal: context.signal,
+          });
+          // Activation may select files from a shared SDK cache. The replay
+          // already contains an exclusive copy owned by this evaluation call.
+          if (execution.activeResources && execution.resourceDigest) {
+            const solver = object(
+              object(object(evaluationConfig).evaluation).solver,
+            );
+            object(object(solver.config).resources).path = join(
+              context.directory,
+              'resources',
+            );
+          }
           const configPath = join(context.directory, 'evaluator.json');
           await writeFile(configPath, JSON.stringify(evaluationConfig), {
             mode: 0o600,
@@ -53,6 +75,9 @@ export async function createAgentbench(
             result = await runner(
               {
                 configPath,
+                ...(dockerAuthConsent.getStore() === true
+                  ? { allowNativeAuthInDocker: true }
+                  : {}),
                 signal: context.signal,
                 env: process.env,
               },

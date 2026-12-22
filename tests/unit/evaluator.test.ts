@@ -629,6 +629,9 @@ test('agentbench injects native path/taskIds while preserving solver config, sto
           revision: 1,
           metrics: {
             'success-rate': {
+              included: 2,
+              failed: 2,
+              value: 0,
               rate: 0,
               passed: 0,
               denominator: 2,
@@ -729,6 +732,15 @@ test('agentbench injects native path/taskIds while preserving solver config, sto
     const source = meanReward.source as JsonObject;
     assert.equal(source.pointer, '/metrics/harbor-score/meanReward');
     const envelope = stored.get(source.artifactRef as string) as JsonObject;
+    const archived = object(object(envelope.metrics)['success-rate']);
+    assert.deepEqual(
+      [archived.included, archived.failed, archived.value],
+      [2, 2, 0],
+    );
+    const profile = object(
+      stored.get(object(measurements[0].profile).artifactRef as string),
+    );
+    assert.equal(object(profile.summary).included, undefined);
     assert.deepEqual((envelope.metrics as JsonObject)['harbor-score'], {
       meanReward: 0.625,
       denominator: 4,

@@ -100,6 +100,16 @@ Experiment records and artifacts live in `.rsi/experiments/<experiment-id>/`. Ba
 - `arsi attempts <experiment-id> <call-id>` lists attempts. Add `--attempt <attempt-id>` to preview inputs and outputs.
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
 
+## Replay a Harness evaluation
+
+### Replay an individual call
+
+For an experiment called `review`, open `.rsi/experiments/review/traces/<call-id>/`. Match `candidate.json` to the call and candidate in the measurement. This receipt identifies the candidate tree, the resource digest when present and the SHA-256 of the call's YAML. A YAML digest alone cannot distinguish two candidates with identical relative paths.
+
+Copy `evaluator.yaml` and only the inputs referenced by it into a new directory. In the calculator example, copy `source/`, `resources/` and `dataset.csv`. Run `arsi-evaluator run evaluator.yaml` from the copy with the appropriate runtime and build tools. A copied receipt is optional. Each replay writes its results under `runs/`. ARSI keeps `evaluator.json` for the original SDK execution and cleanup, so leave it in the trace directory. The call YAML reproduces that call’s exact task slice. For a selected measurement, check the exported task IDs. GEPA uses the selection split and WikiSkill uses validation tasks. Without a selected slice the template determines the tasks.
+
+Compare task IDs, program and resource digests, tool calls and scores. Supply credentials through the environment and prepare any external services, datasets and build tools. Inspect private inputs before sharing. To check behavior in a new native session, follow Harness delivery.
+
 ## Cancellation and resume
 
 Watchdog tries to recover failed runs by default. To allow repairs or turn off automatic recovery, see the [Watchdog guide](watchdog.md).

@@ -208,7 +208,12 @@ test('Evaluator plugins check native configuration before charging or invoking t
     assert.deepEqual(binding.config, config);
     const operation = await binding.definition.create(binding.config, context);
     await operation.dispose();
+    const literal = {
+      ...config,
+      services: { default: { ...service, api_key: 'fixture-secret' } },
+    };
     const invalidConfigs: JsonObject[] = [
+      literal,
       { ...config, unexpected: true },
       {
         ...config,
@@ -221,15 +226,6 @@ test('Evaluator plugins check native configuration before charging or invoking t
       },
       { ...config, scheduler: { concurrency: 2, config: { concurrency: 3 } } },
       { ...config, output: { directory: '/caller-output' } },
-      {
-        ...config,
-        services: {
-          default: {
-            ...service,
-            api_key: 'fixture-secret',
-          },
-        },
-      },
     ];
     if (definition === agentbenchDefinition) {
       invalidConfigs.push(

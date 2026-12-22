@@ -1,4 +1,5 @@
 import type {
+  FactStore,
   FileTreeFile,
   JsonObject,
   JsonValue,
@@ -16,6 +17,7 @@ import {
   string,
   unknownKeys,
 } from '../../shared/json.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 import { parseConfig } from '../../shared/schema.js';
 import {
   PolicyContinuation,
@@ -170,20 +172,8 @@ export class StrategyEvolution {
   }
 
   restore(revision: JsonObject): void {
-    const transition = object(revision.transition);
+    const transition = checkedTransition(revision);
     const snapshot = object(revision.strategy);
-    if (
-      revision.ref !==
-        strategyRevisionRef(
-          string(revision.parentRef),
-          string(revision.resourceRef),
-          string(revision.evolutionId),
-          transition,
-          object(snapshot.triggers),
-        ) ||
-      canonical(snapshot.body) !== canonical(transition.body)
-    )
-      throw new Error('Policy activation and revision differ');
     const triggers: Triggers = {};
     for (const kind of kinds) {
       if (!this.rules[kind]) continue;
@@ -352,4 +342,46 @@ export class StrategyEvolution {
       },
     };
   }
+}
+
+function checkedTransition(revision: JsonObject): JsonObject {
+  const transition = object(revision.transition);
+  const snapshot = object(revision.strategy);
+  if (
+    revision.ref !==
+      strategyRevisionRef(
+        string(revision.parentRef),
+        string(revision.resourceRef),
+        string(revision.evolutionId),
+        transition,
+        object(snapshot.triggers),
+      ) ||
+    canonical(snapshot.body) !== canonical(transition.body)
+  )
+    throw new Error('Policy activation and revision differ');
+  return transition;
+}
+
+/** A checkpoint projection reads only committed definitions. Initialization has already happened. */
+export async function projectionTransitions(
+  facts: FactStore,
+  experimentId: string,
+): Promise<JsonObject[]> {
+  const activation = await optionalFact(facts, 'activations', experimentId);
+  let ref = activation?.reflectionRevisionRef;
+  const transitions: JsonObject[] = [];
+  const seen = new Set<string>();
+  while (typeof ref === 'string') {
+    const revision = await facts.read('revisions', ref);
+    if (
+      seen.has(ref) ||
+      revision.experimentId !== experimentId ||
+      revision.ref !== ref
+    )
+      throw new Error('Invalid Policy projection history');
+    seen.add(ref);
+    if (revision.transition) transitions.push(checkedTransition(revision));
+    ref = revision.parentRef;
+  }
+  return transitions.reverse();
 }

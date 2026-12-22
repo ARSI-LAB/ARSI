@@ -130,6 +130,8 @@ If the editor receives `policy/restore.json`, it can request an earlier full rev
 
 For a strategy draft, the built-in Reflection Agent offers three read-only tools. Call each with `{}`. `policy_inspect` lists scopes and permissions. `policy_validate` checks the current candidate. `policy_diff` reports changed files, affected bindings, new fields and the next steps in each active block. These previews do not activate a revision. The Runtime validates the captured final draft again before committing.
 
+On resume, the local store reconstructs committed checkpoints and activations from experiment history. The history pins the exact call attempts and verified artifacts. Missing or inconsistent required facts stop recovery. Usage and completed external calls stay recorded. Partial output uses the active State view, including newly initialized fields and excluding fields hidden by rollback.
+
 ### `trigger` fields
 
 | Field | Required | Allowed values | Default | Behavior |

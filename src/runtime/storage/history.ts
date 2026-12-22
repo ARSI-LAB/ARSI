@@ -347,6 +347,14 @@ export class HistoryIndex {
           current
         )
           this.definitions.set(previous, current);
+        if (
+          type === 'checkpoint.published' &&
+          typeof event.entryKey === 'string'
+        )
+          this.state.set(
+            'checkpoint-entries/' + event.entryKey,
+            object(event.entryBackup),
+          );
         this.state.set(key, state);
       };
     }

@@ -11,7 +11,7 @@ import {
 import { validate } from '../../shared/schema.js';
 import { compileFlow, type ContinuationScope } from '../compiler/flow.js';
 import { evaluateTemplate } from './expression.js';
-import { Policy } from './policy.js';
+import type { Policy } from './policy.js';
 import {
   ForEachStep,
   IfStep,
@@ -262,20 +262,7 @@ export class PolicyContinuation {
       }
     }
     if (!rollback) validateExtension(this.body, body);
-    const contracts = Object.values(policy.requirements);
-    const revised = new Policy(
-      { ...policy.toJSON(), ...body },
-      {
-        sourcePath: policy.sourcePath,
-        contracts: {
-          contract(id) {
-            const match = contracts.find((c) => c.id === id);
-            if (!match) throw new Error('Unknown Policy dependency ' + id);
-            return match;
-          },
-        },
-      },
-    );
+    const revised = policy.withBody(body);
     const scopes = new Map<string, ContinuationScope>();
     const stack: PolicySwitch['stack'] = [];
     let block: StepBlock = revised;
@@ -370,7 +357,11 @@ export class PolicyContinuation {
       const output = evaluateTemplate(revised.output, {
         ...inputs,
         state: view,
-        steps: frames[0]!.outputs,
+        steps: Object.fromEntries(
+          Object.entries(frames[0]!.outputs).filter(([id]) =>
+            revised.steps.some((step) => step.id === id),
+          ),
+        ),
       });
       validate(
         revised.outputSchema,

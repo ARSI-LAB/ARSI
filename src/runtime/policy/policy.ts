@@ -224,6 +224,31 @@ export class Policy {
     });
   }
 
+  /** Recompile an editable body against the same declarations and resource origins. */
+  withBody(body: JsonObject): Policy {
+    unknownKeys(
+      body,
+      ['steps', 'state', 'state_schema', 'output'],
+      'Policy body',
+    );
+    const contracts = Object.values(this.requirements);
+    return new Policy(
+      { ...this.toJSON(), ...body },
+      {
+        sourcePath: this.sourcePath,
+        directory: this.directory,
+        resourceDirectories: this.resourceDirectories,
+        contracts: {
+          contract(id) {
+            const match = contracts.find((c) => c.id === id);
+            if (!match) throw new Error('Unknown Policy dependency ' + id);
+            return match;
+          },
+        },
+      },
+    );
+  }
+
   /** Resolve runtime evolution resources relative to the YAML file that supplied each field, including local refs. */
   resourceDirectory(pointer: string): string {
     return this.resourceDirectories.get(pointer) ?? this.directory;

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, writeFile, readdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
@@ -591,7 +591,10 @@ test('resume uses a committed switch without repeating the proposal or initializ
       ],
       bindings: { editor: { plugin: 'agent.strategy', config: {} } },
       reflection: { configFile: './reflection.yaml' },
-      policy: { output: '${{ state }}' },
+      policy: {
+        output: '${{ state }}',
+        partial_output: { value: '${{ state }}', schema: { type: 'object' } },
+      },
     },
   );
   t.after(f.dispose);
@@ -605,6 +608,22 @@ test('resume uses a committed switch without repeating the proposal or initializ
     }),
   );
   await assert.rejects(f.run(), /interrupted revised work/);
+  assert.deepEqual((await f.manager.get('test')).partialOutput, { extra: 1 });
+  const runtime = join(f.manager.directory, 'experiments/test/runtime');
+  const entries = join(runtime, 'checkpoints/entries');
+  let corrupted = 0;
+  for (const path of await readdir(entries)) {
+    const entry = await read(entries, path);
+    if (entry.path === 'steps/count') {
+      object(entry.value).patch = { extra: 999 };
+      await writeFile(join(entries, path), JSON.stringify(entry));
+      corrupted++;
+    }
+  }
+  assert.equal(corrupted, 1);
+  await rm(join(entries, 'test.0.json'));
+  await rm(join(runtime, 'activations'), { recursive: true });
+  await rm(join(runtime, 'checkpoints/triggers'), { recursive: true });
   await writeFile(join(root, 'reflection.yaml'), 'invalid: true');
   const result = await f.manager.run(join(root, 'recipe.yaml'), {
     id: 'test',
@@ -713,3 +732,79 @@ test('renamed validation data, whole State and derived summaries stay out of Ref
   );
   assert.match(JSON.stringify(snapshots), /public-signal/);
 });
+
+for (const at of ['before', 'after'])
+  test(
+    'interruption ' +
+      at +
+      ' joint publication preserves exactly one proposal, activation and charge',
+    async (t) => {
+      let edits = 0,
+        work = 0;
+      const f = await managerFixture(async () => ({ n: ++work }), {
+        plugins: [
+          reflectionDefinition,
+          editor(async (dir) => {
+            edits++;
+            const draft = await read(dir, 'policy/flow.json');
+            draft.steps = [...list(draft), invoke('continued', 'driver')];
+            draft.output = '${{ steps.continued.output }}';
+            await writeFile(
+              join(dir, 'policy/flow.json'),
+              JSON.stringify(draft),
+            );
+          }),
+        ],
+        reflection: { configFile: './reflection.yaml' },
+        bindings: { editor: { plugin: 'agent.strategy', config: {} } },
+      });
+      t.after(f.dispose);
+      const root = f.manager.rootDirectory;
+      await writeFile(
+        join(root, 'reflection.yaml'),
+        JSON.stringify({
+          implementation: { config: { agentRef: 'editor' } },
+          targets: { policy: true },
+          trigger: { on: 'after-step', step: 'drive' },
+        }),
+      );
+      const records = f.manager.records('test');
+      const write = records.write.bind(records);
+      records.write = async (kind, key, value) => {
+        if (
+          (at === 'before' &&
+            kind === 'activations' &&
+            String(value.activationId).startsWith('evolution-')) ||
+          (at === 'after' &&
+            kind === 'evolution-runs' &&
+            value.status === 'activated')
+        )
+          throw new Error('interrupted publication');
+        await write(kind, key, value);
+      };
+      await assert.rejects(f.run(), /interrupted publication/);
+      records.write = write;
+      assert.equal(work, 1);
+      const before = object((await f.manager.get('test')).usage);
+      const result = await f.manager.run(join(root, 'recipe.yaml'), {
+        id: 'test',
+        resume: true,
+      });
+      assert.deepEqual(result.output, { n: 2 });
+      assert.equal(edits, 1);
+      assert.equal(
+        object(result.usage).operations,
+        Number(before.operations) + 1,
+      );
+      assert.deepEqual(
+        (await f.manager.facts.list('evolution-runs')).map((r) => r.status),
+        ['activated'],
+      );
+      assert.equal(
+        (await f.manager.facts.list('revisions')).filter(
+          (r) => r.kind === 'generated',
+        ).length,
+        1,
+      );
+    },
+  );

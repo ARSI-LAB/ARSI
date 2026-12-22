@@ -67,6 +67,7 @@ import {
   reconcilePersistedCleanup,
 } from './cleanup.js';
 import { RuntimeEvolutionActivation } from './activation.js';
+import { projectionTransitions } from '../evolution/strategy.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
 import { MemoryDelivery } from '../evolution/memory-delivery.js';
 import { initializeMemory } from '../evolution/memory.js';
@@ -332,6 +333,9 @@ export class Manager {
         identity: string(saved.identity),
         initialState: object(saved.initialState),
       },
+      locked.reflection
+        ? await projectionTransitions(this.records(id), id)
+        : [],
     );
     return partial === undefined
       ? record
@@ -678,6 +682,7 @@ export class Manager {
             },
             snapshot,
             recovery,
+            recipe.reflection ? await projectionTransitions(facts, id) : [],
           );
       } catch (error) {
         diagnose('rsi/partial-policy-output', error);

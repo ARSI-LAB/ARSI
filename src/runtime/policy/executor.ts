@@ -237,12 +237,21 @@ export function partialPolicyOutput(
   options: PolicyInputs,
   checkpoint: JsonObject,
   recovery?: PolicyRecovery,
+  transitions: JsonObject[] = [],
 ): JsonValue | undefined {
   const initial = initializePolicy(policy, options, recovery?.initialState);
   const { application, config, input } = initial;
   const identity = recovery?.identity ?? checkpointIdentity(policy, initial);
   const { journal } = readPolicyCheckpoint(checkpoint, identity);
   let state = initial.state;
+  const added = new Set<string>();
+  for (const transition of transitions) {
+    const initialized = object(transition.added);
+    for (const key of Object.keys(initialized)) added.add(key);
+    state = { ...state, ...initialized };
+  }
+  if (transitions.length)
+    policy = policy.withBody(object(transitions.at(-1)!.body));
   const projection = policy.partialOutput;
   // Only checkpoint templates can explicitly guard an unfinished top-level step.
   const steps: JsonObject = projection
@@ -254,7 +263,11 @@ export function partialPolicyOutput(
     const record = object(raw);
     state = { ...state, ...object(record.patch) };
     const [, id, child] = path.split('/');
-    if (child === undefined && id !== undefined) {
+    if (
+      child === undefined &&
+      id !== undefined &&
+      policy.steps.some((step) => step.id === id)
+    ) {
       const result = readStepResult(record.result);
       if (result.kind === 'completed')
         steps[id] = { status: 'completed', output: result.output };
@@ -266,6 +279,8 @@ export function partialPolicyOutput(
           : unavailableStep(result.reason);
     }
   }
+  for (const key of added)
+    if (!Object.hasOwn(policy.stateInitial, key)) delete state[key];
   validate(policy.stateSchema, state, 'policy.state');
   const bindings = { application, config, input, state, steps };
   if (projection) {

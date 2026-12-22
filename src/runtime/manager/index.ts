@@ -646,6 +646,7 @@ export class Manager {
         recipeId: recipe.id,
         recipePath: recipe.sourcePath,
         recipe: recipe.toJSON(),
+        reflectionEnabled: !!recipe.reflection,
         status: 'running',
         startedAt: experimentStartedAt,
         application: initial,
@@ -1284,6 +1285,7 @@ export class Manager {
         recipePath: recipe.sourcePath,
         startedAt: experimentStartedAt,
         recipe: recipe.toJSON(),
+        reflectionEnabled: !!recipe.reflection,
         application: initial,
       };
       try {
@@ -1315,6 +1317,7 @@ export class Manager {
               recipeId: recipe.id,
               recipePath: recipe.sourcePath,
               recipe: recipe.toJSON(),
+              reflectionEnabled: !!recipe.reflection,
               application: initial,
             }
           : {}),

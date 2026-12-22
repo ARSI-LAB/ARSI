@@ -173,6 +173,12 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 实验取消、实验级预算耗尽和关键持久化失败仍会停止实验。版本和运行结果保存在 `.rsi/experiments/<experiment-id>/evolution/`（`revisions/`、`runs/`）下。
 
+在 Dashboard 打开 **Reflection & Memory → Reflection**，可以查看每次反思，包括未生成修订的尝试。选中记录后可查看已记录的触发方式、匹配次数、执行路径和原因。若生成了修订，可与父版本快照对比插件配置或资源。
+
+**View Reflection call** 打开提出修改的调用。**First recorded calls for this revision** 按变更的绑定列出当前记录中最早关联该修订的业务调用。展开 **Call information**，点击 **Reflection revision** 可返回修订页面。仅凭修订 ID 无法确认插件实际使用了某个字段，也不能判断修改是否提升了效果。
+
+没有记录时，Dashboard 会区分 Reflection 已关闭和已开启但尚未触发。未记录开关的旧实验会显示状态未知。
+
 ## 将版本应用到后续实验
 
 若参数值与初始版本不同，`arsi reflection apply` 会拒绝整份修订，包括其中的文件改动。可在 `arsi reflection show <revisionID>` 返回的 `snapshot` 中检查参数文件，并在后续实验的 Policy 或 Recipe 中设置所需的值。

@@ -129,6 +129,9 @@ export function parseOverview(raw: unknown): ExperimentOverview {
     config === undefined || config === false ? config : record(config);
   return {
     ...parseExperiment(data),
+    ...(typeof data.reflectionEnabled === 'boolean' && {
+      reflectionEnabled: data.reflectionEnabled,
+    }),
     ...(settings === false && { watchdogConfig: false as const }),
     ...(settings && {
       watchdogConfig: {

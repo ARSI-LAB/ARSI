@@ -1,8 +1,15 @@
 export interface EvolutionRecord {
   id: string;
+  evolutionId: string | null;
+  triggerOn: string | null;
+  triggerCount: number | null;
+  triggerEvery: number | null;
+  hasConfiguration: boolean;
+  hasResources: boolean;
   binding: string | null;
   bindings: string[];
   changedBindings: string[];
+  firstCalls: { bindingId: string; callId: string; path: string | null }[];
   depth: number;
   kind: string;
   parentRef: string | null;
@@ -34,16 +41,38 @@ function text(value: unknown): string {
 function optional(value: unknown): string | null {
   return value == null ? null : text(value);
 }
+function positive(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+    throw new Error('Invalid evolution trigger count');
+  return value;
+}
 export function parseEvolution(raw: unknown): EvolutionRecord[] {
   if (!Array.isArray(raw)) throw new Error('Invalid evolution records');
   return raw.map((value) => {
     const item = record(value);
     return {
       id: text(item.id),
+      evolutionId: optional(item.evolutionId),
+      triggerOn: optional(item.triggerOn),
+      triggerCount: positive(item.triggerCount),
+      triggerEvery: positive(item.triggerEvery),
+      hasConfiguration: item.hasConfiguration === true,
+      hasResources: item.hasResources !== false,
       binding: optional(item.binding),
       bindings: Array.isArray(item.bindings) ? item.bindings.map(text) : [],
       changedBindings: Array.isArray(item.changedBindings)
         ? item.changedBindings.map(text)
+        : [],
+      firstCalls: Array.isArray(item.firstCalls)
+        ? item.firstCalls.map((value) => {
+            const call = record(value);
+            return {
+              bindingId: text(call.bindingId),
+              callId: text(call.callId),
+              path: optional(call.path),
+            };
+          })
         : [],
       depth: typeof item.depth === 'number' ? item.depth : 0,
       kind: text(item.kind),

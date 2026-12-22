@@ -621,6 +621,33 @@ test('the third proposal uses the new window and a later binding schema violatio
   assert.deepEqual(windows, [5, 5, 10, 10, 10, 10]);
   const runs = await fixture.manager.facts.list('evolution-runs');
   assert.equal(edits, 2);
+  const history = await fixture.manager.observations.evolution(
+    'test',
+    'revisions',
+  );
+  assert.deepEqual(
+    history.map((r) => [r.kind, r.triggerOn, r.triggerCount, r.triggerEvery]),
+    [
+      ['attempt', 'before-step', 6, 3],
+      ['generated', 'before-step', 3, 3],
+      ['initial', null, null, null],
+    ],
+  );
+  assert.equal(history[1]?.hasConfiguration, true);
+  assert.equal(history[1]?.hasResources, false);
+  const calls = await fixture.manager.facts.list('calls');
+  const third = calls.find(
+    (call) => call.path === 'steps/search/iteration-2/propose',
+  );
+  assert.ok(third);
+  assert.equal(third.revisionRef, history[1]?.id);
+  assert.deepEqual(history[1]?.firstCalls, [
+    { bindingId: 'proposer', callId: third.callId, path: third.path },
+  ]);
+  assert.equal(
+    (await fixture.manager.observations.overview('test')).reflectionEnabled,
+    true,
+  );
   assert.deepEqual(runs.map((r) => r.status).sort(), ['activated', 'rejected']);
   assert.match(
     string(runs.find((r) => r.status === 'rejected')?.reason),

@@ -37,6 +37,8 @@ export interface WatchdogIncident {
   error: string | null;
 }
 export interface ExperimentOverview extends ExperimentSummary {
+  /** Absent when the experiment predates explicit Reflection switch recording. */
+  reflectionEnabled?: boolean;
   watchdog?: WatchdogIncident[];
   /** Experiment-local mode and optional overrides recorded at run time. Older runs can omit this. */
   watchdogConfig?:

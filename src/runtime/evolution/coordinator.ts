@@ -62,7 +62,7 @@ export class RuntimeEvolutionCoordinator {
         const key = `${path}/@${boundary.boundary}/${kind}`;
         const count = await this.options.checkpoints.triggerHit(kind, key);
         if (count % trigger.every !== 0) return;
-        const execute = () => this.execute(kind, key, path);
+        const execute = () => this.execute(kind, key, path, count);
         if (this.options.dispatch) await this.options.dispatch.run(execute);
         else await execute();
       });
@@ -92,6 +92,7 @@ export class RuntimeEvolutionCoordinator {
     kind: RuntimeEvolutionKind,
     stepPath: string,
     triggerPath: string,
+    triggerCount: number,
   ): Promise<RuntimeEvolutionResult> {
     const {
       context,
@@ -110,6 +111,7 @@ export class RuntimeEvolutionCoordinator {
         triggerPath,
         ...(attempt ? { attempt } : {}),
       },
+      triggerCount,
       priorAttempts: this.priorRuns.get(stepPath),
       context,
       directory,

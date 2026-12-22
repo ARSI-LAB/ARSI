@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { parseOverview } from '../../web/api/observation-client.js';
 import { createServer } from '../../src/entries/web/server.js';
 import { seedEvolution } from '../fixtures/evolution/seed.js';
 import {
@@ -21,6 +22,10 @@ test('evolution HTTP projects owned records, previews changes and applies throug
     experimentId: 'evolution-run',
     evolutionId: 'reflection-test',
     kind: 'reflection',
+    triggerOn: 'before-step',
+    triggerCount: 3,
+    triggerEvery: 3,
+    status: 'activated',
     triggerPath: 'loop/3/renamed',
     callId: 'reflection-call',
   });
@@ -38,6 +43,22 @@ test('evolution HTTP projects owned records, previews changes and applies throug
     path: 'evolution/reflection-test',
     status: 'succeeded',
   });
+  for (const [experimentId, callId, revisionRef, minute] of [
+    ['other-run', 'unrelated', 'revision-next', 1],
+    ['evolution-run', 'prior', 'revision-initial', 2],
+    ['evolution-run', 'later', 'revision-next', 4],
+    ['evolution-run', 'first', 'revision-next', 3],
+  ] as const)
+    await f.facts.write('calls', callId, {
+      experimentId,
+      callId,
+      revisionRef,
+      bindingId: 'proposer',
+      pluginId: 'proposer.agent',
+      path: 'steps/' + callId,
+      startedAt: `2026-11-05T01:0${minute}:00.000Z`,
+      status: 'succeeded',
+    });
   const server = await createServer({
     manager: {
       ...f,
@@ -52,6 +73,20 @@ test('evolution HTTP projects owned records, previews changes and applies throug
   });
   t.after(() => server.close());
   const base = '/api/observation/experiments/evolution-run';
+  assert.equal(
+    parseOverview((await server.inject(base)).json()).reflectionEnabled,
+    undefined,
+  );
+  for (const reflectionEnabled of [false, true]) {
+    await f.facts.write('experiments', 'evolution-run', {
+      ...(await f.facts.read('experiments', 'evolution-run')),
+      reflectionEnabled,
+    });
+    assert.equal(
+      parseOverview((await server.inject(base)).json()).reflectionEnabled,
+      reflectionEnabled,
+    );
+  }
   const revisions = await server.inject(`${base}/revisions`);
   assert.equal(revisions.statusCode, 200);
   const chain = parseEvolution(revisions.json());
@@ -65,6 +100,13 @@ test('evolution HTTP projects owned records, previews changes and applies throug
   assert.deepEqual(chain[0]?.changedBindings, ['proposer', 'summarizer']);
   assert.deepEqual(chain[1]?.bindings, ['proposer', 'summarizer']);
   assert.equal(chain[0]?.binding, null);
+  assert.equal(chain[0]?.evolutionId, 'reflection-test');
+  assert.equal(chain[0]?.triggerOn, 'before-step');
+  assert.equal(chain[0]?.triggerCount, 3);
+  assert.equal(chain[0]?.triggerEvery, 3);
+  assert.deepEqual(chain[0]?.firstCalls, [
+    { bindingId: 'proposer', callId: 'first', path: 'steps/first' },
+  ]);
   await f.facts.write('revisions', 'legacy-revision', {
     experimentId: 'other-run',
     ref: 'legacy-revision',
@@ -119,6 +161,31 @@ test('evolution HTTP projects owned records, previews changes and applies throug
       kind: 'memory',
       status,
     });
+  for (const [status] of attemptStatuses)
+    await f.facts.write('evolution-runs', 'reflection-' + status, {
+      experimentId: 'evolution-run',
+      evolutionId: 'reflection-' + status,
+      kind: 'reflection',
+      status,
+      reason: 'reason for ' + status + ' evolution-secret-value',
+      resourceRef: 'uncommitted-preview',
+      startedAt: '2026-11-05T01:20:00.000Z',
+    });
+  const response = await server.inject(`${base}/revisions`);
+  assert.doesNotMatch(
+    response.body,
+    /evolution-secret-value|uncommitted-preview/,
+  );
+  const history = parseEvolution(response.json());
+  assert.equal(history.length, attemptStatuses.length + 2);
+  for (const [status, inProgress] of attemptStatuses) {
+    const attempt = history.find((r) => r.id === 'reflection-' + status);
+    assert.equal(attempt?.kind, 'attempt');
+    assert.equal(attempt?.status, status);
+    assert.equal(attempt?.inProgress, inProgress);
+    assert.equal(attempt?.resourceRef, null);
+    assert.match(attempt?.reason ?? '', /REDACTED/);
+  }
   const memories = parseEvolution(
     (await server.inject(`${base}/memories`)).json(),
   );

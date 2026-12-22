@@ -173,6 +173,12 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 
 Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and run results live under `.rsi/experiments/<experiment-id>/evolution/` (`revisions/`, `runs/`).
 
+In the Dashboard, open **Reflection & Memory → Reflection** to see each attempt, including attempts that produced no revision. Select an entry to inspect the trigger, match count, execution path and reason when recorded. For a revision, compare plugin configuration or resources with the parent snapshot.
+
+**View Reflection call** opens the call that proposed the change. For each changed binding, **First recorded calls for this revision** links to the earliest matching business call in the current records. Expand **Call information** and follow **Reflection revision** to return. A matching revision ID alone cannot confirm that the plugin used a particular field or that the change improved the result.
+
+With no records, the Dashboard distinguishes disabled Reflection from an enabled rule that has not fired. Older experiments without a recorded setting show an unknown status.
+
 ## Apply a revision to future experiments
 
 If parameter values differ from the initial revision, `arsi reflection apply` rejects the entire revision, including any file edits. Inspect the parameter files in the `snapshot` returned by `arsi reflection show <revisionID>` and set them in the Policy or Recipe for future experiments.

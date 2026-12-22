@@ -238,7 +238,7 @@ function CallPayload({
                     <dt>
                       {kind === 'memory'
                         ? 'Memory snapshot'
-                        : 'Resource revision'}
+                        : 'Reflection revision'}
                     </dt>
                     <dd>
                       <a

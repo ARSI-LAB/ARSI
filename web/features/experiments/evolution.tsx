@@ -27,6 +27,7 @@ function title(record: EvolutionRecord): string {
     if (record.kind === 'initial') return 'Initial memory';
     return record.kind === 'attempt' ? 'Memory attempt' : 'Memory update';
   }
+  if (record.kind === 'attempt') return 'Reflection attempt';
   return record.kind === 'initial'
     ? 'Initial version'
     : `Revision ${record.depth}`;
@@ -375,32 +376,35 @@ function Detail({
   const selection = useRoute();
   const parent = record.parentArtifactRef;
   const full = !parent || selection.content === 'full';
-  const prefix = memory
-    ? ''
-    : record.binding
-      ? `bindings/${record.binding}/resources/`
-      : 'resources/';
+  const [showSettings, setShowSettings] = useState(record.hasConfiguration);
+  const prefix = showSettings
+    ? 'parameters/'
+    : memory
+      ? ''
+      : record.binding
+        ? `bindings/${record.binding}/resources/`
+        : 'resources/';
   return (
     <Card>
       <div className="ui-card-header">
         <div className="section-heading">
           <h2>{title(record)}</h2>
-          <span
-            className="status-badge"
-            data-status={memory ? record.status : undefined}
-          >
-            {memory
-              ? record.status
-              : record.kind === 'initial'
-                ? 'Initial'
-                : 'Generated'}
+          <span className="status-badge" data-status={record.status}>
+            {record.kind === 'initial' ? 'Initial' : record.status}
           </span>
         </div>
         <p className="muted">
-          {bindingLabel(record)}
-          {record.kind !== 'initial' && roundLabel(record.path)
-            ? ` · ${memory ? '' : 'Triggered after '}${roundLabel(record.path)}`
-            : null}
+          {[
+            bindingLabel(record),
+            record.triggerOn,
+            roundLabel(record.path),
+            record.triggerCount && record.triggerEvery
+              ? `Match ${record.triggerCount} · Every ${record.triggerEvery}`
+              : null,
+            record.path === 'steps' ? 'Top-level steps completed' : record.path,
+          ]
+            .filter(Boolean)
+            .join(' · ')}
           {record.startedAt ? (
             <>
               {' '}
@@ -412,18 +416,39 @@ function Detail({
       <div className="ui-card-content section-stack">
         {record.reason ? (
           <div className="evolution-reason">
-            <h3>{memory ? 'What was learned' : 'Why this changed'}</h3>
+            <h3>{memory ? 'What was learned' : 'Reflection reason'}</h3>
             <p>{record.reason}</p>
           </div>
         ) : null}
         {record.resourceRef ? (
           <>
             <div className="section-heading">
-              <h3>
-                {full || !parent
-                  ? 'Snapshot contents'
-                  : 'Changes from previous version'}
-              </h3>
+              {record.hasConfiguration && record.hasResources ? (
+                <label className="evolution-field">
+                  Compare
+                  <select
+                    value={showSettings ? 'configuration' : 'resources'}
+                    onChange={(event) => {
+                      setShowSettings(event.target.value === 'configuration');
+                      replaceRouteSelection({
+                        file: undefined,
+                        diffFile: undefined,
+                      });
+                    }}
+                  >
+                    <option value="configuration">Plugin configuration</option>
+                    <option value="resources">Plugin resources</option>
+                  </select>
+                </label>
+              ) : (
+                <h3>
+                  {showSettings
+                    ? 'Plugin configuration'
+                    : full || !parent
+                      ? 'Snapshot contents'
+                      : 'Changes from previous version'}
+                </h3>
+              )}
               <div
                 className="actions"
                 role="group"
@@ -460,7 +485,9 @@ function Detail({
         ) : (
           <p className="empty-state">
             {record.inProgress
-              ? 'Memory update is in progress.'
+              ? memory
+                ? 'Memory update is in progress.'
+                : 'Reflection is in progress.'
               : 'No resource snapshot was recorded.'}
           </p>
         )}
@@ -471,11 +498,48 @@ function Detail({
               call: record.callId,
             })}
           >
-            View call
+            {memory ? 'View call' : 'View Reflection call'}
           </a>
         ) : null}
+        {!memory &&
+        record.status === 'activated' &&
+        record.changedBindings.length ? (
+          <div className="section-stack">
+            <h3>First recorded calls for this revision</h3>
+            <p className="muted">
+              Current call records identify the revision. Check the plugin
+              output to confirm which changes it used.
+            </p>
+            {record.changedBindings.map((binding) => {
+              const call = record.firstCalls.find(
+                (entry) => entry.bindingId === binding,
+              );
+              return (
+                <div key={binding}>
+                  <strong>{binding}</strong>
+                  {' · '}
+                  {call ? (
+                    <a
+                      className="text-link"
+                      href={route(id, 'calls', undefined, undefined, {
+                        call: call.callId,
+                      })}
+                    >
+                      {call.path ?? call.callId}
+                    </a>
+                  ) : (
+                    'No matching call recorded'
+                  )}
+                </div>
+              );
+            })}
+          </div>
+        ) : null}
       </div>
-      {record.resourceRef ? (
+      {record.resourceRef &&
+      record.hasResources &&
+      !record.inProgress &&
+      record.status !== 'rejected' ? (
         <ApplySnapshot
           id={id}
           revision={record.id}
@@ -490,9 +554,11 @@ function Detail({
 export function Evolution({
   id,
   finished,
+  reflectionEnabled,
 }: {
   id: string;
   finished: boolean;
+  reflectionEnabled?: boolean;
 }): React.JSX.Element {
   const selection = useRoute();
   const memory = selection.evolution === 'memory';
@@ -503,7 +569,11 @@ export function Evolution({
   );
   const items = records.data ?? [];
   const selected = selection.revision
-    ? items.find((item) => item.id === selection.revision)
+    ? items.find(
+        (item) =>
+          item.id === selection.revision ||
+          item.evolutionId === selection.revision,
+      )
     : items[0];
   const reset = {
     revision: undefined,
@@ -544,7 +614,11 @@ export function Evolution({
           <div className="empty-state">
             {memory
               ? 'No Memory records found.'
-              : 'No Reflection revisions recorded.'}
+              : reflectionEnabled === false
+                ? 'Reflection is disabled.'
+                : reflectionEnabled === true
+                  ? 'Reflection is enabled and has not triggered yet.'
+                  : 'Reflection status is unknown.'}
           </div>
         </Card>
       ) : null}
@@ -552,16 +626,16 @@ export function Evolution({
         <div className="evolution-workspace">
           <nav
             className="evolution-records"
-            aria-label={memory ? 'Memory history' : 'Reflection revisions'}
+            aria-label={memory ? 'Memory history' : 'Reflection history'}
           >
             {items.map((item) => (
               <a
-                key={item.id}
+                key={item.evolutionId ?? item.id}
                 className="evolution-record"
                 aria-current={selected?.id === item.id ? 'true' : undefined}
                 href={route(id, 'evolution', undefined, undefined, {
                   evolution: memory ? 'memory' : undefined,
-                  revision: item.id,
+                  revision: item.evolutionId ?? item.id,
                 })}
               >
                 <div className="evolution-record-heading">
@@ -571,7 +645,7 @@ export function Evolution({
                   ) : null}
                 </div>
                 <span>{bindingLabel(item)}</span>
-                {memory ? (
+                {item.kind !== 'initial' ? (
                   <span className="muted">
                     {item.status} · <Timestamp value={item.startedAt} />
                   </span>

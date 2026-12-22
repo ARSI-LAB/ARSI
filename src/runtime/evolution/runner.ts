@@ -33,6 +33,7 @@ export interface CycleOptions {
     triggerPath: string;
     attempt?: string;
   };
+  triggerCount?: number;
   priorAttempts?: readonly JsonObject[];
   context: RuntimeContext;
   directory: string;
@@ -144,6 +145,11 @@ export async function runEvolutionCycle(
     policyScopeId: invocation.policyScopeId,
     stepPath: invocation.stepPath,
     triggerPath: invocation.triggerPath,
+    triggerOn: config.trigger.on,
+    triggerEvery: config.trigger.every,
+    ...(options.triggerCount === undefined
+      ? {}
+      : { triggerCount: options.triggerCount }),
     configDigest: config.digest,
   };
   const save: EvolutionCycle['save'] = async (status, data = {}) => {

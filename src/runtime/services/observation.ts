@@ -73,6 +73,7 @@ import { safeId } from '../storage/index.js';
 import type { PolicyStructure } from '../../shared/observation/policy-structure.js';
 import { queryPolicyStructure } from './policy-structure-query.js';
 import { isExecutionActive } from '../manager/execution-lock.js';
+import { revisionParameterPaths } from '../evolution/parameters.js';
 import { isEvolutionInProgress, revisionDepths } from '../evolution/records.js';
 
 function restrictedFile(path: string): boolean {
@@ -368,11 +369,39 @@ export class ObservationQueries {
         snapshot.artifactRef ?? snapshot.resourceRef,
       ]),
     );
+    const firstCalls = new Map<string, Map<string, JsonObject>>();
+    if (!memory && snapshots.some((entry) => entry.kind === 'generated')) {
+      for (const call of await this.compactCalls(id)) {
+        const { revisionRef, bindingId } = call;
+        if (
+          typeof revisionRef !== 'string' ||
+          typeof bindingId !== 'string' ||
+          !artifacts.has(revisionRef)
+        )
+          continue;
+        const byBinding =
+          firstCalls.get(revisionRef) ?? new Map<string, JsonObject>();
+        const previous = byBinding.get(bindingId);
+        if (!previous || compareCalls(call, previous) < 0)
+          byBinding.set(bindingId, call);
+        firstCalls.set(revisionRef, byBinding);
+      }
+    }
+    const details = (run: JsonObject | undefined): JsonObject => ({
+      evolutionId: run?.evolutionId ?? null,
+      triggerOn: optionalText(run?.triggerOn),
+      triggerCount:
+        typeof run?.triggerCount === 'number' ? run.triggerCount : null,
+      triggerEvery:
+        typeof run?.triggerEvery === 'number' ? run.triggerEvery : null,
+      inProgress: isEvolutionInProgress(run?.status),
+    });
     const records: JsonObject[] = snapshots.map((entry) => {
       const run = attempts.get(entry.evolutionId);
-      if (memory) attempts.delete(entry.evolutionId);
+      attempts.delete(entry.evolutionId);
       return {
         id: entry.ref ?? null,
+        ...details(run),
         ...(memory
           ? { binding: 'memory' }
           : {
@@ -383,39 +412,55 @@ export class ObservationQueries {
                   }
                 : { binding: entry.binding ?? null }),
               depth: depths!.get(String(entry.ref)) ?? 0,
+              firstCalls: [
+                ...(firstCalls.get(String(entry.ref))?.values() ?? []),
+              ]
+                .filter(
+                  (call) =>
+                    Array.isArray(entry.changedBindings) &&
+                    entry.changedBindings.includes(string(call.bindingId)),
+                )
+                .map((call) => ({
+                  bindingId: string(call.bindingId),
+                  callId: string(call.callId),
+                  path: optionalText(call.path),
+                })),
+              hasConfiguration: revisionParameterPaths(entry).length > 0,
+              hasResources:
+                !Array.isArray(entry.sourceRoots) ||
+                entry.sourceRoots.length > 0,
             }),
         kind: entry.kind ?? 'legacy',
         parentRef: entry.parentRef ?? null,
         parentArtifactRef:
           entry.parentArtifactRef ?? artifacts.get(entry.parentRef) ?? null,
         resourceRef: entry.artifactRef ?? entry.resourceRef ?? null,
-        reason: entry.reason ?? run?.reason ?? null,
+        reason: run?.reason ?? entry.reason ?? null,
         status: run?.status ?? entry.status ?? 'unknown',
         path: run?.triggerPath ?? entry.triggerPath ?? null,
         startedAt: run?.startedAt ?? entry.startedAt ?? null,
         callId: run?.callId ?? entry.callId ?? null,
       };
     });
-    if (memory)
-      for (const run of attempts.values())
-        records.push({
-          id: run.evolutionId ?? null,
-          binding: 'memory',
-          kind: 'attempt',
-          inProgress: isEvolutionInProgress(run.status),
-          parentRef: run.parentRef ?? null,
-          parentArtifactRef: run.parentArtifactRef ?? null,
-          resourceRef: null,
-          reason: run.reason ?? null,
-          status: run.status ?? 'unknown',
-          path: run.triggerPath ?? null,
-          callId: run.callId ?? null,
-          startedAt: run.startedAt ?? null,
-        });
+    for (const run of attempts.values())
+      records.push({
+        id: run.evolutionId ?? null,
+        binding: memory ? 'memory' : null,
+        kind: 'attempt',
+        ...details(run),
+        parentRef: run.parentRef ?? null,
+        parentArtifactRef: run.parentArtifactRef ?? null,
+        resourceRef: null,
+        reason: run.reason ?? null,
+        status: run.status ?? 'unknown',
+        path: run.triggerPath ?? null,
+        callId: run.callId ?? null,
+        startedAt: run.startedAt ?? null,
+      });
     records.sort(
       (a, b) =>
-        Number(b.depth ?? 0) - Number(a.depth ?? 0) ||
         String(b.startedAt ?? '').localeCompare(String(a.startedAt ?? '')) ||
+        Number(b.depth ?? 0) - Number(a.depth ?? 0) ||
         String(a.id).localeCompare(String(b.id)),
     );
     return records.map((record) => object(this.clean(record, secrets)));
@@ -728,6 +773,9 @@ export class ObservationQueries {
     }
     return {
       ...(await this.summary(record, secrets)),
+      ...(typeof record.reflectionEnabled === 'boolean' && {
+        reflectionEnabled: record.reflectionEnabled,
+      }),
       observedAt: new Date().toISOString(),
       ...(declaration === false && { watchdogConfig: false as const }),
       ...(config && {

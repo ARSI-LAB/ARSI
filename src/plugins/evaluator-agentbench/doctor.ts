@@ -1,3 +1,4 @@
+import { string } from '../../shared/json.js';
 import { projectResources } from '../shared/harness-source.js';
 import { join } from 'node:path';
 import type {
@@ -95,11 +96,15 @@ async function prepareAgentbenchConfig(
   const hasResources = combined
     ? !!(await projectResources(directory, context.signal))
     : root === 'resources' && !!app.baseline;
+  const policy = context.recipe.policyConfig;
+  const selected = Array.isArray(policy.unitIds)
+    ? policy.unitIds.map((id) => string(id, 'unitIds'))
+    : [...new Set(taskIds(policy))];
   return prepareEvaluationConfig(context.binding.config, {
     ...(project && typeof app.resources === 'string'
       ? { baselineResources: app.resources }
       : {}),
-    taskIds: [...new Set(taskIds(context.recipe.policyConfig))],
+    taskIds: selected,
     execution: {
       directory,
       ...(app.harness ? { harness: app.harness } : {}),

@@ -78,6 +78,7 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
   for (const path of [
     'memory/dreaming.yaml',
     'harness2/policy.yaml',
+    'greedy/policy.yaml',
     'wikiskill/policy.yaml',
     'gym-rsi/policy.yaml',
     'operator-search/policy.yaml',
@@ -93,5 +94,8 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
 }
 
 // Offline application operations do not require an experiment or a running evaluator.
-export { planHarnessTarget } from '../plugins/application-harness/target.js';
+export {
+  bindHarnessInputs,
+  planHarnessTarget,
+} from '../plugins/application-harness/target.js';
 export { validateHarnessInputs } from '../plugins/application-harness/project.js';

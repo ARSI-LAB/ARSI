@@ -59,6 +59,7 @@ interface ExecutionOptions {
 
 type DispatchOptions = Pick<
   CallExecutorOptions,
+  | 'evidenceTime'
   | 'retryCalls'
   | 'retryRef'
   | 'revisionRefs'
@@ -142,6 +143,7 @@ export class ExperimentExecution {
       (name) => bindings[name]?.plugin,
     );
     const calls = createCallExecutor({
+      evidenceTime: options.evidenceTime,
       records,
       registry,
       aliases,

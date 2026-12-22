@@ -1,3 +1,5 @@
+import { editsSource } from './source-scope.js';
+import { installation } from './native/registry.js';
 import { resourceScope } from './resource-scope.js';
 import { resolveSolverResources } from 'arsi-evaluator';
 import type { JsonObject } from '../../contracts/json.js';
@@ -10,24 +12,56 @@ export interface HarnessInputs {
   program?: string;
   sourceCommit?: string;
   resourceCommits?: Record<string, string>;
-  nativeTree?: string | null;
   skill?: { pattern: string; standalone?: boolean };
+}
+
+function editsProjectResources(app: JsonObject) {
+  const entries = object(object(app.target ?? {}).schema ?? {}).entries;
+  return (
+    Array.isArray(entries) &&
+    entries.some((entry) => {
+      const path = object(entry).path;
+      return (
+        typeof path === 'string' &&
+        (path === 'resources' || path.startsWith('resources/'))
+      );
+    })
+  );
+}
+
+export async function bindHarnessInputs(
+  app: JsonObject,
+  inputs: HarnessInputs,
+  needsResources = !inputs.sourceDirectory || editsProjectResources(app),
+) {
+  const { name, sourceDirectory, resourceCommits, sourceCommit } = inputs;
+  // Some Solvers require a packaged host even for the first authored resource.
+  const path =
+    inputs.path ??
+    (needsResources && installation(name).profile?.includeDefaults
+      ? (await resolveSolverResources(name, {}, '.', {})).path
+      : undefined);
+  app.harness ??= name;
+  if (sourceDirectory) {
+    app.root ??= 'project';
+    if (app.root === 'resources')
+      throw new Error('Use a project root for source inputs');
+    app.baseline = { directory: sourceDirectory };
+    if (path) app.resources = path;
+  } else if (path) app.baseline = { directory: path };
+  const commits = {
+    ...resourceCommits,
+    ...(sourceCommit ? { 'runtime.repository': sourceCommit } : {}),
+  };
+  if (Object.keys(commits).length) app.resourceCommits = commits;
+  return path;
 }
 
 export async function planHarnessTarget(
   optimization: JsonObject,
   inputs: HarnessInputs,
 ) {
-  const {
-    name,
-    path: suppliedPath,
-    sourceDirectory,
-    program,
-    sourceCommit: repositoryCommit,
-    resourceCommits,
-    nativeTree,
-    skill: role,
-  } = inputs;
+  const { name, sourceDirectory, program, skill: role } = inputs;
   unknownKeys(
     optimization,
     [
@@ -57,9 +91,13 @@ export async function planHarnessTarget(
     throw new Error(
       'optimization.editable must select skill, source, or both exactly once',
     );
-  const editSource = selected ? selected.source === true : roles.includes('source');
+  const editSource = selected
+    ? selected.source === true
+    : roles.includes('source');
   if (!editSource && optimization.source !== undefined)
-    throw new Error('Select source in optimization.editable before setting optimization.source');
+    throw new Error(
+      'Select source in optimization.editable before setting optimization.source',
+    );
   const filesMode = !!selected || editSource;
   const skills = roles.includes('skill');
   if ((skills || selected?.skills !== undefined) && !role?.standalone)
@@ -74,33 +112,12 @@ export async function planHarnessTarget(
   const project = sourceDirectory !== undefined;
   if (editSource && !project)
     throw new Error('Source editing requires runtime.path');
-  // A Skill-only DeepAgents proposal still needs its graph and factory.
-  // Resolve the same packaged host as a standalone Solver resource list.
-  const needsHost =
-    nativeTree === 'deepagents' &&
-    (skills || Object.keys(selected ?? {}).some((key) => key !== 'source'));
-  const path =
-    suppliedPath ??
-    (needsHost
-      ? (await resolveSolverResources(name, {}, '.', {})).path
-      : undefined);
-  const app: JsonObject = project
-    ? {
-        root: 'project',
-        editSource,
-        baseline: { directory: sourceDirectory! },
-        ...(path ? { resources: path } : {}),
-      }
-    : path
-      ? { baseline: { directory: path } }
-      : {};
-  if (resourceCommits && Object.keys(resourceCommits).length)
-    app.resourceCommits = resourceCommits;
-  if (repositoryCommit)
-    app.resourceCommits = {
-      ...object(app.resourceCommits ?? {}),
-      'runtime.repository': repositoryCommit,
-    };
+  const app: JsonObject = {};
+  const path = await bindHarnessInputs(
+    app,
+    inputs,
+    skills || Object.keys(selected ?? {}).some((key) => key !== 'source'),
+  );
   const constraints = object(optimization.constraints ?? {}, 'constraints');
   unknownKeys(
     constraints,
@@ -194,5 +211,9 @@ export async function planHarnessTarget(
       },
     },
   };
+  if (project)
+    config.editSource = editsSource(
+      entries.map((entry) => ({ path: string(entry.path) })),
+    );
   return { id, config, filesMode };
 }

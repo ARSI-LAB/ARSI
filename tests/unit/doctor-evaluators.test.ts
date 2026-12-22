@@ -600,3 +600,32 @@ for (const root of ['project', 'source']) {
     },
   );
 }
+
+test('a full Greedy Recipe preflights the same ordered unit IDs as execution', async (t) => {
+  const f = await fixture(t);
+  const unitIds = ['test:2', 'test:0'];
+  const cfg = { ...agentConfig(), run: { maxUnits: 1, offset: 4 } };
+  const data = f.recipe.toJSON();
+  const recipe = await Recipe.fromJSON(
+    {
+      schemaVersion: data.schemaVersion,
+      id: data.id,
+      application: data.application,
+      policy: {
+        id: 'policy.greedy',
+        config: { goal: 'Improve', maxRounds: 1, unitIds },
+      },
+      memory: false,
+      reflection: false,
+      bindings: { evaluator: { plugin: 'evaluator.agentbench', config: cfg } },
+    },
+    f.registry,
+  );
+  const ctx = f.context(cfg, 'evaluator.agentbench', { recipe });
+  let run: unknown;
+  await createAgentbenchDoctor(async (options) => {
+    run = object(JSON.parse(await readFile(options.configPath, 'utf8'))).run;
+    return nativeReport();
+  })(ctx);
+  assert.deepEqual(run, { unitIds });
+});

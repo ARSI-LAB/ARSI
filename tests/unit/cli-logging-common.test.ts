@@ -54,7 +54,12 @@ import {
   measurementFixture,
 } from '../helpers/manager-fixture.js';
 
-const envKeys = ['ARSI_LOG_LEVEL', 'ARSI_LOG_LEVELS', 'ARSI_LOG_TEST_TOKEN'];
+const envKeys = [
+  'ARSI_LOG_LEVEL',
+  'ARSI_LOG_LEVELS',
+  'ARSI_LOG_TEST_TOKEN',
+  'ARSI_LOG_FIXTURE',
+];
 const originalEnvironment = envKeys.map(
   (key) => [key, process.env[key]] as const,
 );
@@ -533,12 +538,13 @@ test('committed calls log only their own available mean reward to the file', asy
 
 test('run failures log the original stack once and turn repeated causes into a single summary', async (t) => {
   const token = 'secret-cli-logging-fixture';
-  const literal = 'literal-recipe-credential-fixture';
+  const configured = 'referenced-recipe-credential-fixture';
   process.env.ARSI_LOG_TEST_TOKEN = token;
+  process.env.ARSI_LOG_FIXTURE = configured;
   const nested = new AggregateError(
     [
       new Error(`Denied with ${token}`),
-      new Error(`Configured credential ${literal}`),
+      new Error(`Configured credential ${configured}`),
     ],
     'service refused the request',
   );
@@ -548,7 +554,7 @@ test('run failures log the original stack once and turn repeated causes into a s
     async () => {
       throw failure;
     },
-    { config: { api_key: literal } },
+    { config: { api_key: '${ARSI_LOG_FIXTURE}' } },
   );
   t.after(() => fixture.dispose());
   const terminal: string[] = [];
@@ -573,7 +579,7 @@ test('run failures log the original stack once and turn repeated causes into a s
     /Finished failed-run failed in [\s\S]*Log \.rsi\/logs\/failed-run\.log/,
   );
   assert.doesNotMatch(output, /\n +at |Exit 1|secret-cli-logging-fixture/);
-  assert.ok(!output.includes(literal));
+  assert.ok(!output.includes(configured));
   assert.match(output, /Configured credential \[redacted\]/i);
   const saved = await readFile(
     join(workspace, '.rsi', 'logs', 'failed-run.log'),
@@ -586,7 +592,7 @@ test('run failures log the original stack once and turn repeated causes into a s
   );
   assert.match(saved, /Caused by: Error: Denied with \[REDACTED\]/);
   assert.match(saved, /Caused by: Error: Configured credential \[redacted\]/i);
-  assert.ok(!saved.includes(literal));
+  assert.ok(!saved.includes(configured));
   assert.match(saved, /Caused by: \[circular error\]/);
   assert.doesNotMatch(saved, /secret-cli-logging-fixture|\x1b/);
   assert.doesNotMatch(formatErrorStack(failure), /secret-cli-logging-fixture/);

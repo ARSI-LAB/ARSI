@@ -19,6 +19,7 @@
 | Policy                                                         | 适用场景                                             | 使用说明                                                                    |
 | -------------------------------------------------------------- | ---------------------------------------------------- | --------------------------------------------------------------------------- |
 | `policy.harness2`（[论文](https://arxiv.org/abs/2610.14224)）  | 尝试多种 Agent 改进方案，按最终交付质量选择结果。`deliveries` 保存选中结果，`missingDeliveries` 列出未选出结果的任务及原因。    | [README](../../../examples/harness/dsh-harness2/README.md)                  |
+| `policy.greedy` | 先评测基线，每轮提出修改，仅在相同任务上得分提高时替换当前候选。 | [示例](../../../examples/harness/README.zh-CN.md) |
 | `policy.wikiskill`（[论文](https://arxiv.org/abs/2608.27454)） | 根据训练任务的经验持续改进 Agent 的 Skill。          | [README](../../../examples/harness/dsh-wikiskill/README.md)                 |
 | `policy.gepa` | 通过反馈驱动的变异和种群搜索优化模块化提示词。 | [README](../../../examples/harness/dsh-gepa/README.md) |
 | `policy.parameter-agent` | 先建立可测量的基线，再由 Agent 提出并验证推理引擎参数。 | [README](../../../examples/artifacts/inference/parameter-agent/README.md) |

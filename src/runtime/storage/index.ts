@@ -67,6 +67,8 @@ export async function atomic(path: string, value: unknown): Promise<void> {
 export { removePrivateTree } from '../../shared/remove-private-tree.js';
 
 export class ArtifactEntryError extends Error {}
+/** The supplied content cannot be kept as a retryable Agent checkpoint. */
+export class ArtifactAdmissionError extends Error {}
 
 /** Classify an OS read failure only when an entry in the Agent's own work tree explains it. */
 export async function artifactSourceError(
@@ -109,7 +111,10 @@ export async function artifactSourceError(
 }
 
 export class FileArtifacts implements ArtifactStore {
-  constructor(readonly directory: string) {}
+  constructor(
+    readonly directory: string,
+    private readonly admitFiles?: (files: FileTreeFile[]) => void,
+  ) {}
   private path(ref: string): string {
     if (!/^artifact:[a-f0-9]{64}$/.test(ref))
       throw new Error('Invalid artifact reference');
@@ -188,6 +193,14 @@ export class FileArtifacts implements ArtifactStore {
   }
   async capture(directory: string): Promise<string> {
     const files = await this.captureFiles(directory);
+    try {
+      this.admitFiles?.(files);
+    } catch (cause) {
+      throw new ArtifactAdmissionError(
+        cause instanceof Error ? cause.message : 'Rejected artifact',
+        { cause },
+      );
+    }
     const seen = new Set<string>();
     try {
       for (const { path } of files) validateFileTreePath(path, seen);

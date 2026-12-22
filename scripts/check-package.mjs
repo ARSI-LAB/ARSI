@@ -513,6 +513,7 @@ export function register(registry) {
     [...catalog.policies].sort(),
     [
       'policy.gepa',
+      'policy.greedy',
       'policy.gym-rsi',
       'policy.harness2',
       'policy.memory.dreaming',

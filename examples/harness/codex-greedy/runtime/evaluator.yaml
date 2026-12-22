@@ -1,0 +1,24 @@
+services:
+  default:
+    auth: native
+    model: ${CODEX_MODEL}
+
+benchmark:
+  name: gpqa
+  config:
+    localPath: ./questions.csv
+
+environment: local
+
+evaluation:
+  solver:
+    name: codex
+    config:
+      runtime:
+        version: '0.167.0'
+
+run:
+  unitIds: ['test:0']
+
+output:
+  directory: ./runs

@@ -82,7 +82,7 @@ process.once('message', async (request: WorkerRequest) => {
       });
     }
     let settings = request.settings;
-    const environment = await loadEnvironment(settings);
+    const environment = await loadEnvironment(settings, request);
     Object.assign(process.env, environment);
     redact = redactConfiguration({
       recipe: await readYaml(join(settings, 'recipe.yaml')),
@@ -116,7 +116,7 @@ process.once('message', async (request: WorkerRequest) => {
         addRedactor(
           redactConfiguration({
             recipe: await readYaml(join(next, 'recipe.yaml')),
-            env: await loadEnvironment(next),
+            env: await loadEnvironment(next, request),
           }),
         );
       }
@@ -202,6 +202,7 @@ process.once('message', async (request: WorkerRequest) => {
     try {
       await registerWorkerWatchdog(runtime.registry);
       result = await runtime.manager.run(request.recipePath, {
+        allowNativeAuthInDocker: request.allowNativeAuthInDocker === true,
         id: request.id,
         resume: request.resume,
         signal: controller.signal,

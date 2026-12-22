@@ -12,10 +12,12 @@ type WorkerRuntimeOptions = Pick<
 >;
 
 export interface WorkerRequest {
+  allowNativeAuthInDocker?: boolean;
   attemptId: string;
   runtime: WorkerRuntimeOptions;
   id: string;
   recipePath: string;
+  credentialVariables?: string[];
   config: WatchdogConfig;
   instructions: string;
   resume: boolean;

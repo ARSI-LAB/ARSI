@@ -1,0 +1,27 @@
+# Harness examples
+
+English | [简体中文](README.zh-CN.md)
+
+Choose a `<harness>-<policy>` directory. `runtime` keeps the program fixed and optimizes native resources. `source` edits only the supplied project. `joint` edits project files and separate resources in one candidate. Existing DSH policies keep their own recipe layouts.
+
+| Harness | Policy    | Scope     | Example                                           | What changes and what you need                                                 |
+| ------- | --------- | --------- | ------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Codex   | Greedy    | `runtime` | [runtime](codex-greedy/runtime/recipe.yaml)       | Create a Skill from an empty baseline. Sign in to Codex and set `CODEX_MODEL`. |
+| Codex   | Greedy    | `runtime` | [plugin](codex-greedy/runtime/plugin/recipe.yaml) | Edit one Skill in a plugin. Keep its manifest and references fixed.            |
+| Custom  | Greedy    | `source`  | [source](custom-greedy/source/recipe.yaml)        | Repair a Node.js arithmetic function. The worker uses your Codex CLI.          |
+| DSH     | WikiSkill | `runtime` | [recipe](dsh-wikiskill/README.md)                 | Learn Skills from Terminal-Bench 4.0 tasks.                                    |
+| DSH     | Harness²  | `runtime` | [recipe](dsh-harness2/README.md)                  | Compose and compare WorkBuddy improvements.                                    |
+| DSH     | GEPA      | `runtime` | [recipe](dsh-gepa/README.md)                      | Evolve the Office plugin prompt.                                               |
+| DSH     | Gym RSI   | `runtime` | [recipe](dsh-gym-gaia/README.md)                  | Search GAIA tasks with a Gym-managed runtime.                                  |
+
+## Run a Greedy example
+
+Run the commands in the selected directory. `evaluator.yaml` defines the program, resources and tasks. `recipe.yaml` selects the policy, worker and allowed edits. Pi uses Chat Completions and reads `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY` from the environment by default. Codex API runs require Responses. For native login set `CODEX_MODEL`. Keep credentials outside the project.
+
+```sh
+arsi doctor recipe.yaml
+arsi run recipe.yaml --id review
+arsi show review
+```
+
+When overriding a home or executable, pass the same options to Doctor and Run. If a local runtime resolves to an unsupported wrapper, put the native binary first on `PATH` or set `runtime.path` in the evaluation file. Greedy keeps the incumbent on a tie. Inspect the result in `.rsi/experiments/review/result/`. See [edit permissions](../../docs/users/guides/configuration.md#select-editable-resources), [replay](../../docs/users/guides/running-experiments.md#replay-a-harness-evaluation) and standalone use.

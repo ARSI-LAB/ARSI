@@ -560,6 +560,9 @@ export class Manager {
             sourcePath: recipePath,
             rootDirectory: this.rootDirectory,
             runtimeDirectory: this.directory,
+            ...(locked.program
+              ? { lockedProgram: object(locked.program) }
+              : {}),
             ...lockedEvolution(locked),
           },
         );
@@ -855,8 +858,23 @@ export class Manager {
         bindingVersions: definition && object(definition.bindingVersions),
       });
       activeEvolution = activation;
+      // Calls and the evolution windows that consume them must agree on order.
+      // A backwards wall-clock adjustment must not hide a completed call from
+      // its own boundary. Keep this clock local to this execution.
+      let epoch = Date.now();
+      let anchor = performance.now();
+      const evidenceTime = () => {
+        const tick = performance.now();
+        const wall = Date.now();
+        const projected = epoch + Math.floor(tick - anchor);
+        if (wall <= projected) return projected;
+        epoch = wall;
+        anchor = tick;
+        return wall;
+      };
       const { calls, experimentFacts, isAgentBinding, invokeBinding } =
         environment.bind({
+          evidenceTime,
           bindings: activation.bindings,
           application: recipe.application.toJSON(),
           ...prepareEvolutionAgents(
@@ -1015,6 +1033,7 @@ export class Manager {
       }
       const root = context('_root', 'root');
       const evolution = new RuntimeEvolutionCoordinator({
+        evidenceTime,
         context: root,
         diagnose,
         summaryEvidence:

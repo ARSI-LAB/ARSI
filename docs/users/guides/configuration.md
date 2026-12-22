@@ -2,24 +2,133 @@
 
 English | [简体中文](configuration_zh.md) · [Getting started](../getting-started.md)
 
-This guide explains experiment configuration, including Recipe fields, Agent backends and environment variables, metric selection, and how limits and budgets apply at each layer.
+## Optimize a release or a source checkout
+
+Use [Codex with a Skill](../../../examples/harness/codex-greedy/runtime/recipe.yaml) to start. Set the task, model, Solver, `runtime`, `capabilities` and `resources` in `evaluator.yaml`. Reference it from `recipe.yaml` and choose the algorithm, worker, iterations and edit permissions. Check the Solver matrix before choosing a resource format.
+
+For a managed release, omit `evaluation.solver.config.runtime` or use `version: latest`. ARSI resolves the version once per experiment. Set `runtime.version` to pin it. For a single executable, set `runtime.path`. Resume reuses the locked copy. Supply the entire project if the program needs companion files. Use the same experiment ID and `--resume` after a failed release lookup.
+
+Keep official installations on their release path, with no automatic source checkout. Use `runtime.path` for a supplied tree and keep the native Solver when its protocol still matches. Evaluator detects supported standard workspaces. A supplied `runtime.build` takes precedence. CLI adapters can use `runtime.entry` for a changed layout. Python and SDK adapters retain their native layout. Use `custom` for a new Agent protocol.
+
+The [custom program example](../../../examples/harness/custom-greedy/source/recipe.yaml) uses `name: custom` and `runtime.path` without an Evaluator plugin. Use `runtime.entry` for a directory and optional `runtime.build` steps for compilation. The program receives prompts on stdin and prints an answer on stdout by default. `invocation.args: ["--task", "{task}"]` passes one argument instead. Programs can read skills under `ARSI_SKILLS_DIR`.
+
+Use `algorithm: greedy` in a short recipe. Its built-in Policy, `policy.greedy`, compares each proposal with the current best on the same tasks. The default metric is `successRate`. A tie keeps the incumbent. Choose what may change with `optimization.editable`.
+
+| Editable selection | Allowed edits |
+| --- | --- |
+| `[skill]` | Create or update a Skill Markdown file. A supplied project stays fixed. |
+| `[source]` | Edit only files matching `optimization.source.include` in a supplied project. |
+| `[source, skill]` | Edit both within one candidate, as in the configuration below. |
+| Named resources | Select individual files, fields and operations. Add `source: true` and a source scope for joint optimization. |
+
+```yaml
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+worker: agent.codex
+optimization:
+  editable: [source, skill]
+  source:
+    include: ['src/**/*.ts']
+    protected: ['src/auth/**']
+    changes: [modify]
+```
+
+When source edits are allowed, the Portable artifact digest can vary by candidate. The build recipe and target platform remain fixed for comparison. Resource-only optimization also requires an unchanged runtime artifact.
+
+A full Recipe also supports an existing Policy such as [WikiSkill](../../../examples/harness/dsh-wikiskill/recipe.yaml). With a standard Evaluator binding, omit `application.config.harness` and the default `root: resources`. Gym still needs a Harness name. Use `root: source` for a source-only tree or `root: project` for a source tree with separate resources. `plugins/` is a directory inside the native resources. Put edits under the Target and keep the plugin manifest protected unless you intend to change it.
+
+[Gym](../../../examples/harness/dsh-gym-gaia/README.md) manages its runtime and accepts DSH plugins only. Its temporary transport manifest stays out of exports.
+
+## Select editable resources
+
+Use literal names from the snapshot. The [plugin example](../../../examples/harness/codex-greedy/runtime/plugin/recipe.yaml) selects one Skill inside one plugin. Unselected paths stay protected.
+
+Use the following scope with a Codex capture that already has these resources and explicit `enabled` settings. The worker can change one plugin file, disable the plugin, enable the MCP server and adjust one setting. It cannot change the MCP address or re-enable the plugin.
+
+```yaml
+optimization:
+  editable:
+    plugins:
+      - name: arithmetic
+        include: [skills/check-product/SKILL.md]
+        operations: [modify, disable]
+    mcpServers:
+      - name: proof
+        operations: [enable]
+    nativeConfig:
+      fields:
+        /agents/max_threads: { type: integer, min: 1, max: 3 }
+```
+
+* `create`, `modify` and `delete` act on individual files. Limit plugin internals with literal `include` paths. Whole-directory grants also cover the Solver's recognized hidden manifests. `protected` always wins. Each round checks the parent and the original baseline, so deleting then recreating a file cannot bypass a missing `modify` grant.
+* `enable` and `disable` grant one direction each. Codex uses unambiguous captured TOML registrations for plugins and MCP. Other Harnesses use `activation.json` for named candidate resources. Every round checks the affected IDs and directions. A switch grants no content permissions. With explicit operations, select `nativeConfig.fields` instead of granting the whole settings file.
+
+Use `plugins: [arithmetic]` for the full package. An `include` list selects existing literal paths inside the package. By default, files allow modification and directories allow creation and modification below them. Unselected paths, including plugin manifests, hooks and executable files, stay fixed. Relative paths cannot contain wildcards, links or traversal. Duplicate or overlapping selections are rejected. Whole-plugin access can change code that runs with the solver’s permissions.
+
+For a whole resource, grant `operations: [delete]` without `include` and remove the matching registration with the last file. To create a missing resource, grant `create` by name.
+
+To create a local Skill and plugin from an empty baseline, select `worker: agent.pi` and grant access by name.
+
+```yaml
+optimization:
+  discovery: false
+  editable:
+    skills: [{ name: verification, operations: [create, modify] }]
+    plugins: [{ name: engineering, operations: [create, modify] }]
+```
+
+The multi-file preset defaults to 8 changed files and 256 KiB per step. The single-skill preset defaults to 1 file and 64 KiB. Use positive integer budgets. Source code defaults to modification. Restrict actions with `changes` on a named resource or `optimization.source.changes`. Grant `delete` explicitly. Inspect the diff even after the automated checks.
+
+Choose either `resources.activation` in the evaluation file or a directory containing `activation.json` to specify initial state. Entries default to enabled. For example, a candidate can contain `{"skills/verify":false,"plugins/inspection":true}`. Use canonical IDs such as `extensions/review` on Pi. A plugin switch covers its whole package. `include` limits content edits. Evaluation, replay and standalone export include only active files. If all are disabled an export can have no runnable resources. Review the operations in `candidate.json`.
+
+### Limit configuration fields
+
+Use slash-separated paths to existing scalar fields in TOML, JSON or YAML. Dots inside names stay literal. Types are `boolean`, `integer`, `number` and `string`. Use `values` to restrict the allowed set. Numeric rules also accept `min` and `max`. A named `mcpServers` entry may carry `fields` for its JSON file. Other parsed values must stay unchanged. The Solver still validates the result. Use whole-file access only if you trust edits to all settings.
+
+For a named directory such as a plugin or subagent, use `include` with `fields` to select one existing configuration file for modification only. For string lists, `type: array` requires explicit complete alternatives. This example lets the proposer edit reviewer instructions and choose between two MCP tool sets. No other combination or empty list is authorized here.
+
+```yaml
+optimization:
+  editable:
+    subagents:
+      - name: reviewer
+        include: [agent.toml]
+        fields:
+          /developer_instructions: { type: string }
+    nativeConfig:
+      fields:
+        /mcp_servers/proof/enabled_tools:
+          type: array
+          values: [[verify_receipt], [verify_receipt, optional_audit]]
+```
+
+Use `mcp/<name>.json` for an editable MCP descriptor. Other servers stay fixed. For DSH select supported fields of `cordis.patch.yml` with `nativeConfig.fields`.
+
+### Authorship and research
+
+The initial Evaluator YAML can declare local files or explicit HTTPS Git entries. For example, set `resources.skills` to `[{ git: https://github.com/your-org/your-repo.git, ref: v1.0, path: skills/product }]`. The Evaluator SDK checks out this input and ARSI captures the files and resolved commit in the experiment. Use a commit SHA for repeatable launches. Candidate edits operate on the captured files. They cannot add Git sources to the Evaluator template. Creating a Skill or plugin authors local content.
+
+Explicit operations, the test source strategy and optional research use a text-only `agent.pi` worker within `policy.greedy`. The target Solver can differ. The worker receives bounded editable text, the goal and summary feedback. It has no shell, filesystem tools or delegated agents. The Application validates every full-file replacement against scope and budgets. It compares the candidate with the original tree. New files are marked `arsi-authored` on this path. Changed and deleted originals are `user-provided`. A creation through an unclassified editor is `candidate-created`. Read `resourceChanges` in the exported `candidate.json`. The preview also lists actual installation changes.
+
+Search is off by default. To request public ideas, place `research: { endpoint: "https://search.example.org/find", query: "inspection checklist design" }` under `optimization`, replacing the endpoint with a trusted HTTPS service. Only the explicit query is sent as `q`. The service must return JSON with `results[].snippet`. The reader rejects redirects, attachments and responses over 64 KiB. At most five 600-character snippets reach the worker. Links are never followed. Review generated code before use. The worker restriction does not sandbox the Harness, upstream package installation, user build commands or trusted custom recipes.
 
 ## Recipe fields and binding overrides
 
 The following table lists the top-level Recipe fields. For a complete Recipe example, see [Getting started](../getting-started.md#2-write-the-recipe-and-choose-a-built-in-policy).
 
-| Field           | Required | Responsibility                                                          | How to fill it                                                                                                                                                                                                                                            |
-| --------------- | -------- | ----------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion` | Yes      | Specify the Recipe format version.                                      | Specify the Recipe protocol version identifier, for example `rsi.recipe/v1` (currently the only supported version).                                                                                                                                       |
-| `id`            | Yes      | Name this experiment configuration.                                     | For example, `my-terminal-skills`; use the CLI's `--id` to specify the experiment ID for a particular run.                                                                                                                                                |
-| `description`   | No       | Explain the purpose of this configuration.                              | Write a short description.                                                                                                                                                                                                                                |
-| `application`   | Yes      | Specify what to optimize and how it is managed.                         | Set `plugin` to an Application ID, such as `application.agentbundle`; fill `config` with the implementation's parameters, such as `target` and `baseline`. See [Application](built-in-components.md#application).                                         |
-| `policy`        | Yes      | Choose the experiment flow and provide its parameters and initial data. | Set `id` to a Policy ID, such as `policy.wikiskill`; fill `config` with parameters required by the Policy, such as round counts and datasets, and `input` with its required input data, such as an initial candidate.                                     |
-| `bindings`      | No       | Specify the plugins and configuration used by actions in the flow.      | Keys match the selected Policy's `require` names. The Policy uses these names to call plugins; the corresponding Recipe entry selects the implementation and parameters through `plugin` and `config`.                                                    |
-| `budget`        | No       | Limit experiment calls, execution time, and other resources.            | For example, `evaluationRuns: 20` or `elapsedWallMs: 21600000`; see [Limits and budgets](#limits-and-budgets) for the fields.                                                                                                                             |
-| `memory` | No | Update experience at a serial boundary. | Use a boolean or `{ configFile: ./memory.yaml }`. See [Memory](memory.md). |
-| `watchdog` | No | Handle experiment failures automatically. | Defaults to `basic`. Set `false` to turn it off or `{ mode: repair }` to let the Agent adjust this run’s settings. See the [Watchdog guide](watchdog.md). |
-| `reflection` | No | Revise selected binding resources or parameters. | Omit it to inherit the Policy setting. `true` requires a Policy configuration file. Use `false` to disable, or `{ configFile: ./reflection.yaml }` to supply a complete file with `targets.include`, `targets.parameters` or both. See [Reflection](reflection.md). |
+| Field           | Required | Responsibility                                                          | How to fill it                                                                                                                                                                                                                                                      |
+| --------------- | -------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion` | Yes      | Specify the Recipe format version.                                      | Specify the Recipe protocol version identifier, for example `rsi.recipe/v1` (currently the only supported version).                                                                                                                                                 |
+| `id`            | Yes      | Name this experiment configuration.                                     | For example, `my-terminal-skills`; use the CLI's `--id` to specify the experiment ID for a particular run.                                                                                                                                                          |
+| `description`   | No       | Explain the purpose of this configuration.                              | Write a short description.                                                                                                                                                                                                                                          |
+| `application`   | Yes      | Specify what to optimize and how it is managed.                         | Set `plugin` to an Application ID, such as `application.harness`; fill `config` with the implementation's parameters, such as `target` and `baseline`. See [Application](built-in-components.md#application).                                                       |
+| `policy`        | Yes      | Choose the experiment flow and provide its parameters and initial data. | Set `id` to a Policy ID, such as `policy.wikiskill`; fill `config` with parameters required by the Policy, such as round counts and datasets, and `input` with its required input data, such as an initial candidate.                                               |
+| `bindings`      | No       | Specify the plugins and configuration used by actions in the flow.      | Keys match the selected Policy's `require` names. The Policy uses these names to call plugins; the corresponding Recipe entry selects the implementation and parameters through `plugin` and `config`.                                                              |
+| `budget`        | No       | Limit experiment calls, execution time, and other resources.            | For example, `evaluationRuns: 20` or `elapsedWallMs: 21600000`; see [Limits and budgets](#limits-and-budgets) for the fields.                                                                                                                                       |
+| `memory`        | No       | Update experience at a serial boundary.                                 | Use a boolean or `{ configFile: ./memory.yaml }`. See [Memory](memory.md).                                                                                                                                                                                          |
+| `watchdog`      | No       | Handle experiment failures automatically.                               | Defaults to `basic`. Set `false` to turn it off or `{ mode: repair }` to let the Agent adjust this run’s settings. See the [Watchdog guide](watchdog.md).                                                                                                           |
+| `reflection`    | No       | Revise selected binding resources or parameters.                        | Omit it to inherit the Policy setting. `true` requires a Policy configuration file. Use `false` to disable, or `{ configFile: ./reflection.yaml }` to supply a complete file with `targets.include`, `targets.parameters` or both. See [Reflection](reflection.md). |
 
 - A Recipe's `config` objects configure the selected Application, Policy, or plugin. Each component's configuration Schema defines the fields and their requirements.
   - You can use Schema defaults, and plugin bindings can also inherit the Policy's default configuration.
@@ -48,6 +157,8 @@ RSI does not automatically load `.env` files. Export variables in the process th
 
 Evaluator plugins use the installed Evaluator SDK's configuration types and parser. RSI binds the candidate, selected tasks, and per-call output directory, then writes the SDK-parsed configuration before charging the evaluation budget. Use environment references for credentials. The SDK applies defaults and validates benchmark-specific options when evaluation starts. An error at that stage consumes one `evaluationRuns` charge.
 
+When `application.harness` uses `evaluator.agentbench`, ARSI checks the Evaluator configuration before saving recovery settings or exporting a replay. Reference an API key as `${MODEL_API_KEY}` or use native login if the Solver supports it. Watchdog cannot override these credential variables during recovery. The Policy, optimization Agent and other plugins validate their own settings.
+
 `evaluator.agentbench` uses `services` to configure the model services used by the evaluated Agent in benchmark tasks, separately from the optimization flow's `agent` binding. This example uses TerminalBench 4.0:
 
 ```yaml
@@ -73,11 +184,11 @@ bindings:
 
 The `model`, `base_url`, and `api_key` fields in `services.default` specify the model name, service endpoint, and credential environment-variable reference.
 
-AgentBench binds the candidate Bundle to the `agentbundle` solver and replaces sampling, offset, and task-count limits with the Policy's explicit task IDs.
+The AgentBench Binding preserves fixed evaluation conditions and binds complete candidate trees at `evaluation.solver.config.resources.path` and `evaluation.solver.config.runtime.path` when present. Each call records a [standalone replay](running-experiments.md#replay-a-harness-evaluation) with the selected task IDs. The original template stays unchanged.
 
-When the optimizer needs the public task prompt, set `run.includeTaskAnswer: true` in the Evaluator configuration so the SDK records task data. RSI publishes the public prompt as `task-input` execution evidence for later plugins; reference answers remain in private native records.
+When the optimizer needs the public task prompt, set `evaluation.includeTaskAnswer: true` in the Evaluator configuration so the SDK records task data. RSI publishes the public prompt as `task-input` execution evidence for later plugins; reference answers remain in private native records.
 
-InferenceBench takes the workload in `benchmark.workload`, concurrency points in `benchmark.concurrency`, and load-generator settings in `target.load`. ARSI supplies the model, endpoint and credential reference in `target.service` from the active Application instance. The AISBench load generator is reached over SSH. Put additional service options in `target.service` and configure the credential reference under `application.config.credentials.apiKeyEnv`. The [grid Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) shows AgentX replay at concurrency 4.
+InferenceBench takes the workload in `evaluation.workload`, concurrency points in `evaluation.concurrency`, and load-generator settings in `evaluation.target.load`. ARSI supplies the model, endpoint and credential reference in `evaluation.target.service` from the active Application instance. The AISBench load generator is reached over SSH. Put additional service options in `evaluation.target.service` and configure the credential reference under `application.config.credentials.apiKeyEnv`. The [grid Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) shows AgentX replay at concurrency 4.
 
 OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. The built-in operator search sets `task.requireReplay: true` for this evaluator. Doctor and evaluator initialization check the `task.json` replay declaration and read the adapter before any evaluation. Standalone assessments can omit this setting and the adapter. After selecting the case, RSI builds and checks the final SDK configuration before acquiring the candidate. Kernel replay runs in operator mode. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. OperatorBench includes the kernel format (`triton-ascend` or `ascendc`) in the SDK task manifest, the `evaluate` response and the measurement conditions for completed evaluations. RSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml).
 
@@ -140,13 +251,13 @@ settings:
 - **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts RSI, then verify the model through the CLI. Reuse existing settings without duplicating API addresses or keys in the Recipe.
 - **RSI** prepares the workspace, prompt and session, runs the CLI, validates the result and cleans up temporary files and processes.
 
-| Backend | Installation and configuration | Sign in or verify | Recipe `plugin` |
-| --- | --- | --- | --- |
-| Codex | [Official guide](https://developers.openai.com/codex/cli/) | Sign in with `codex login`, check with `codex login status`, then verify the model in `codex` | `agent.codex` |
-| Claude Code 2.1.248 or newer | [Official guide](https://code.claude.com/docs/en/setup) | Sign in with `claude auth login`, check with `claude auth status`, then verify the model in `claude` | `agent.claudecode` |
-| DSH | [Official guide](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | Configure the headless profile, then verify with `dsh --profile headless "Reply with OK."` | `agent.dsh` |
-| OpenCode V2 | [Official guide](https://opencode.ai/docs/cli/); `npm install -g @opencode/cli` | Run `opencode` to configure and verify model access | `agent.opencode` |
-| TRAE CLI | [Official guide](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | Reuse the CLI's API configuration or check account sign-in with `traecli login status` | `agent.trae` |
+| Backend                      | Installation and configuration                                                         | Sign in or verify                                                                                    | Recipe `plugin`    |
+| ---------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------ |
+| Codex                        | [Official guide](https://developers.openai.com/codex/cli/)                             | Sign in with `codex login`, check with `codex login status`, then verify the model in `codex`        | `agent.codex`      |
+| Claude Code 2.1.248 or newer | [Official guide](https://code.claude.com/docs/en/setup)                                | Sign in with `claude auth login`, check with `claude auth status`, then verify the model in `claude` | `agent.claudecode` |
+| DSH                          | [Official guide](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | Configure the headless profile, then verify with `dsh --profile headless "Reply with OK."`           | `agent.dsh`        |
+| OpenCode V2                  | [Official guide](https://opencode.ai/docs/cli/); `npm install -g @opencode/cli`        | Run `opencode` to configure and verify model access                                                  | `agent.opencode`   |
+| TRAE CLI                     | [Official guide](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh)         | Reuse the CLI's API configuration or check account sign-in with `traecli login status`               | `agent.trae`       |
 
 For a custom model service, follow the CLI's official configuration instructions instead of account sign-in. Authentication status alone does not confirm model access: verify that the CLI can answer a message. DSH requires a working **headless** profile, not just Web UI configuration.
 
@@ -163,25 +274,25 @@ bindings:
 
 For Codex and TRAE CLI, see `codex app-server --help` and `traecli app-server --help` for native options. Claude Code receives them in print mode, DSH receives them before the stdin task marker `-`, and OpenCode receives them as options to `run` in standalone mode.
 
-| Backend | How to configure model and reasoning |
-| --- | --- |
-| Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
-| Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH | Set the model in the headless profile. With session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes an earlier RSI session that used the same data directory without file capture. |
-| OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional. |
-| TRAE CLI | `options: ["-c", 'model="your-model"']` |
+| Backend     | How to configure model and reasoning                                                                                                                                                                               |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Codex       | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']`                                                                                                                                     |
+| Claude Code | `options: ["--model", "sonnet", "--effort", "low"]`                                                                                                                                                                |
+| DSH         | Set the model in the headless profile. With session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes an earlier RSI session that used the same data directory without file capture. |
+| OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional.                                                                                                                               |
+| TRAE CLI    | `options: ["-c", 'model="your-model"']`                                                                                                                                                                            |
 
 File capture starts a fresh session in the prepared workspace. Omit native options that resume a session or switch workspaces, such as DSH’s `--session-id`, OpenCode’s `--session` and Claude Code’s `--worktree`.
 
 RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
 
-| Backend | Reserved protocol options |
-| --- | --- |
-| Codex | `--listen`, `--stdio`, `--print-startup-config`, `--startup-sign-out` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema`, `generate-internal-json-schema`, and `help` subcommands. Config overrides reserve `approval_policy`, `project_root_markers`, `sandbox_workspace_write.network_access`, `features.multi_agent`, `agents.max_depth`, and `agents.<role>.config_file`, including whole-table assignments to `sandbox_workspace_write`, `features`, or `agents`. The `--enable` and `--disable` switches also reserve `multi_agent`. |
-| Claude Code | `-p` / `--print`, `--input-format`, `--output-format`, `--verbose`, `--no-session-persistence`, `--forward-subagent-text`, `--json-schema`, `-v`. |
-| DSH | `--profile`, `--from-default-profile`, `--patch`, `--json`, `--dump-config`, `--dump-config-schema`, `--dump-default-config`. |
-| OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles. |
-| TRAE CLI | `-v`, `-w` / `--worktree`, `--stdio`, `--listen`, `--ws-*`, `--session-source`, `--code-mode-host` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema` and `help` subcommands. Reserved config keys include `approval_policy`, `sandbox_mode`, `sandbox_workspace_write`, `project_root_markers`, `agents` and their nested keys. |
+| Backend     | Reserved protocol options                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex       | `--listen`, `--stdio`, `--print-startup-config`, `--startup-sign-out` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema`, `generate-internal-json-schema`, and `help` subcommands. Config overrides reserve `approval_policy`, `project_root_markers`, `sandbox_workspace_write.network_access`, `features.multi_agent`, `agents.max_depth`, and `agents.<role>.config_file`, including whole-table assignments to `sandbox_workspace_write`, `features`, or `agents`. The `--enable` and `--disable` switches also reserve `multi_agent`. |
+| Claude Code | `-p` / `--print`, `--input-format`, `--output-format`, `--verbose`, `--no-session-persistence`, `--forward-subagent-text`, `--json-schema`, `-v`.                                                                                                                                                                                                                                                                                                                                                                                                        |
+| DSH         | `--profile`, `--from-default-profile`, `--patch`, `--json`, `--dump-config`, `--dump-config-schema`, `--dump-default-config`.                                                                                                                                                                                                                                                                                                                                                                                                                            |
+| OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles.                                                                                                                                                                                                                                                                                                                                                            |
+| TRAE CLI    | `-v`, `-w` / `--worktree`, `--stdio`, `--listen`, `--ws-*`, `--session-source`, `--code-mode-host` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema` and `help` subcommands. Reserved config keys include `approval_policy`, `sandbox_mode`, `sandbox_workspace_write`, `project_root_markers`, `agents` and their nested keys.                                                                                                                                                                                                           |
 
 ARSI runs `traecli app-server --stdio` non-interactively. It requests `workspace-write` for file delivery and Watchdog repairs, and `read-only` otherwise.
 
@@ -250,7 +361,7 @@ For a ranked batch, edit `candidates/01/`, `candidates/02/`, and so on in priori
 
 ## Agent delivery and supplements
 
-When captured files fail validation or a required submission is missing, the Runtime requests up to three supplements within the same call budget and deadline. Accepted files and tool calls carry over. A batch Proposer publishes accepted changes in priority order. The proposal fails if any copy was rejected and none has accepted changes. Missing required tool submissions also fail the delivery.
+When captured files fail validation, a required submission is missing, or a JSON proposal fails format or Application checks, the Runtime requests up to three supplements within the same call budget and deadline. Accepted files and tool calls carry over. A batch Proposer publishes accepted changes in priority order. The proposal fails if any copy was rejected and none has accepted changes. Missing required tool submissions also fail the delivery.
 
 After the Runtime seals an Agent delivery, a permission error (`EPERM` or `EACCES`) while removing its temporary workspace produces a warning. The delivery remains available. The warning identifies the call and the directory under `agent-delivery/` that may need cleanup. Snapshot publication errors and cancellation still propagate.
 

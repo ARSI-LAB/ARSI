@@ -1,5 +1,5 @@
 {
-  "name": "@agentbundle/dsh-terminal-base",
+  "name": "@arsi/dsh-terminal-base",
   "version": "0.1.0",
   "type": "module",
   "main": "index.js",

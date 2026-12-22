@@ -18,6 +18,7 @@ import type { MemoryConfig, ReflectionConfig } from './schema.js';
 
 type CoordinatorOptions = Pick<
   CycleOptions,
+  | 'evidenceTime'
   | 'context'
   | 'directory'
   | 'getDefinition'
@@ -160,6 +161,7 @@ export class RuntimeEvolutionCoordinator {
         triggerPath,
         ...(attempt ? { attempt } : {}),
       },
+      evidenceTime: this.options.evidenceTime,
       priorAttempts: this.priorRuns.get(stepPath),
       context,
       directory,

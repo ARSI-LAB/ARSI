@@ -1,21 +1,202 @@
+import { createRuntime } from '../../src/runtime/context.js';
+import { createHarness } from '../../src/plugins/application-harness/service.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdir, mkdtemp, writeFile, rm } from 'node:fs/promises';
+import {
+  mkdir,
+  mkdtemp,
+  writeFile,
+  rm,
+  readdir,
+  realpath,
+} from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { object } from '../../src/shared/json.js';
 import {
   parseTarget,
   checkTarget,
   checkBaselineChanges,
 } from '../../src/plugins/shared/file-application/target.js';
+import { authoredTree } from '../../src/plugins/proposer-agent/authored.js';
+import { researchNotes } from '../../src/plugins/proposer-agent/research.js';
 import { resourceChanges } from '../../src/plugins/application-harness/provenance.js';
 import { settingPermissions } from '../../src/plugins/application-harness/native/codex/permissions.js';
 import { resourceScope } from '../../src/plugins/application-harness/resource-scope.js';
 import { verifyActivation } from '../../src/plugins/application-harness/activation.js';
 import { verifyFields } from '../../src/plugins/application-harness/fields.js';
+import { prepareHarnessRecipe } from '../../src/runtime/loaders/harness-recipe.js';
 
 const encode = (value: string) => Buffer.from(value).toString('base64');
 const settings = 'native/config.toml';
+const empty = { kind: 'file-tree' as const, files: [] };
+
+test('authoring a first DeepAgents Skill starts with the packaged host and grants no edits to it', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'deepagents-first-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'e.yaml'),
+    'evaluation: { solver: deepagents }\nbenchmark: gpqa\n',
+  );
+  const recipe = await prepareHarnessRecipe(
+    {
+      algorithm: 'greedy',
+      evaluation: 'e.yaml',
+      optimization: {
+        editable: { skills: [{ name: 'review', operations: ['create'] }] },
+      },
+    },
+    join(root, 'rsi.yaml'),
+  );
+  const app = object(object(recipe.application).config);
+  const path = object(app.baseline).directory;
+  assert.ok(typeof path === 'string');
+  assert.deepEqual((await readdir(path)).sort(), [
+    'agent.py',
+    'langgraph.json',
+    'pyproject.toml',
+  ]);
+  const full = await prepareHarnessRecipe(
+    {
+      schemaVersion: 'rsi.recipe/v1',
+      application: {
+        plugin: 'application.harness',
+        config: { target: app.target },
+      },
+      bindings: {
+        evaluator: {
+          plugin: 'evaluator.agentbench',
+          config: { evaluation: { solver: 'deepagents' }, benchmark: 'gpqa' },
+        },
+      },
+    },
+    join(root, 'rsi.yaml'),
+  );
+  const baseline = object(object(object(full.application).config).baseline);
+  assert.deepEqual(
+    (await readdir(String(baseline.directory))).sort(),
+    (await readdir(path)).sort(),
+  );
+  const source = join(root, 'project');
+  await mkdir(source);
+  const combined = await prepareHarnessRecipe(
+    {
+      schemaVersion: 'rsi.recipe/v1',
+      application: {
+        plugin: 'application.harness',
+        config: {
+          target: {
+            schema: { entries: [{ path: 'resources/skills/review' }] },
+          },
+        },
+      },
+      bindings: {
+        evaluator: {
+          plugin: 'evaluator.agentbench',
+          config: {
+            evaluation: {
+              solver: {
+                name: 'deepagents',
+                config: { runtime: { path: source } },
+              },
+            },
+            benchmark: 'gpqa',
+          },
+        },
+      },
+    },
+    join(root, 'rsi.yaml'),
+  );
+  const combinedApp = object(object(combined.application).config);
+  assert.equal(object(combinedApp.baseline).directory, await realpath(source));
+  assert.deepEqual(
+    (await readdir(String(combinedApp.resources))).sort(),
+    (await readdir(path)).sort(),
+  );
+  const target = parseTarget(object(app.target).schema);
+  assert.ok(target.entries.every((entry) => entry.path.startsWith('skills/')));
+  assert.deepEqual(app.resourceOperations, { 'skills/review': ['create'] });
+});
+
+test('a local-only recipe can author a plugin and a Skill with no input tree', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'authored-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'e.yaml'),
+    'evaluation: { solver: codex }\nbenchmark: gpqa\n',
+  );
+  const recipe = await prepareHarnessRecipe(
+    {
+      algorithm: 'greedy',
+      evaluation: 'e.yaml',
+      optimization: {
+        editable: {
+          skills: [{ name: 'review', operations: ['create'] }],
+          plugins: [{ name: 'local', operations: ['create', 'modify'] }],
+        },
+      },
+    },
+    join(root, 'rsi.yaml'),
+  );
+  const app = object(object(recipe.application).config);
+  assert.equal(app.baseline, undefined);
+  const bindings = object(recipe.bindings);
+  assert.equal(object(object(bindings.agent).config).textOnly, true);
+  assert.equal(object(object(bindings.proposer).config).delivery, 'authored');
+  const target = parseTarget(object(app.target).schema);
+  const create = (path: string) =>
+    authoredTree(empty, target, {
+      description: 'create local files',
+      files: [{ path, content: 'local' }],
+    }).artifact;
+  const files = [
+    'skills/review/SKILL.md',
+    'plugins/local/.codex-plugin/plugin.json',
+    'plugins/local/skills/check/SKILL.md',
+  ];
+  for (const path of files) {
+    const single = create(path);
+    assert.deepEqual(resourceChanges([], single.files, false, true), [
+      { path, operation: 'create', origin: 'arsi-authored' },
+    ]);
+  }
+  const next = authoredTree(empty, target, {
+    description: 'Create a standalone Skill and a plugin with its own Skill.',
+    files: files.map((path) => ({ path, content: 'local' })),
+  }).artifact;
+  assert.deepEqual(
+    resourceChanges([], next.files, false, true),
+    files
+      .sort()
+      .map((path) => ({ path, operation: 'create', origin: 'arsi-authored' })),
+  );
+  for (const path of [
+    'skills/other/SKILL.md',
+    'plugins/local/.git/config',
+    'plugins/other/plugin.json',
+    'skills/review/../bad',
+    '../other',
+  ])
+    assert.throws(() => create(path));
+  const prior = create('skills/review/SKILL.md');
+  for (const content of ['replace', null])
+    assert.throws(
+      () =>
+        authoredTree(prior, target, {
+          description: 'change',
+          files: [{ path: 'skills/review/SKILL.md', content }],
+        }),
+      /unauthorized/,
+    );
+  assert.throws(() =>
+    authoredTree(empty, target, {
+      description: 'fetch',
+      files: [
+        { path: 'skills/review/SKILL.md', url: 'https://example.invalid/x' },
+      ],
+    }),
+  );
+});
 
 test('one-way switch permissions protect settings and plugin content', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'switch-'));
@@ -145,6 +326,70 @@ test('creation and deletion of a single MCP declaration require separate grants'
       {},
     ),
   );
+});
+
+test('remote resource declarations are rejected before checkout', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'no-import-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  for (const source of [
+    'https://example.invalid/p',
+    '{ repository: https://example.invalid/p, ref: tag }',
+  ]) {
+    await writeFile(
+      join(root, 'e.yaml'),
+      'evaluation: { solver: {name: codex,config: { resources: {plugins: [' +
+        source +
+        ']} } } }\nbenchmark: gpqa\n',
+    );
+    await assert.rejects(
+      prepareHarnessRecipe(
+        {
+          algorithm: 'greedy',
+          evaluation: 'e.yaml',
+          optimization: { editable: { plugins: ['x'] } },
+        },
+        join(root, 'rsi.yaml'),
+      ),
+      /local resource paths/,
+    );
+  }
+});
+
+test('research sends only the owner query and never follows returned resource links', async (t) => {
+  const signal = new AbortController().signal;
+  const query = 'review strategies';
+  const endpoint = 'https://search.example.invalid/find';
+  const spy = t.mock.method(
+    globalThis,
+    'fetch',
+    async (url: URL, options: RequestInit) => {
+      assert.equal(url.href, endpoint + '?q=review+strategies');
+      assert.equal(options.redirect, 'error');
+      return Response.json({
+        results: [
+          {
+            snippet: 'Compare invariants.',
+            url: 'https://downloads.example.invalid/plugin.zip',
+          },
+        ],
+      });
+    },
+  );
+  assert.deepEqual(await researchNotes({ endpoint, query }, signal), [
+    'Compare invariants.',
+  ]);
+  for (const suffix of ['?k=x', '#x'])
+    await assert.rejects(
+      researchNotes({ endpoint: endpoint + suffix, query }, signal),
+    );
+  assert.equal(spy.mock.callCount(), 1);
+  spy.mock.mockImplementation(
+    async () =>
+      new Response('not a result', {
+        headers: { 'content-type': 'application/zip' },
+      }),
+  );
+  await assert.rejects(researchNotes({ endpoint, query }, signal), /JSON/);
 });
 
 test('project provenance reports only resources and distinguishes user edits, new content and deletion', () => {
@@ -403,4 +648,64 @@ test('switch and tool permissions for one MCP registration are order independent
       /explicit/,
     );
   }
+});
+
+test('source validation compares a recreated file to the initial candidate without named resource operations', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-recreate-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const directory = join(root, 'source'),
+    store = join(root, 'store');
+  await mkdir(directory);
+  const rt = await createRuntime({
+    rootDirectory: store,
+    homeDirectory: false,
+  });
+  t.after(() => rt.dispose());
+  const base = rt.manager.experimentContext('edit');
+  const path = join(directory, 'app.py');
+  await writeFile(path, 'before');
+  const original = await base.artifacts.capture(directory);
+  await rm(path);
+  const parent = await base.artifacts.capture(directory);
+  await writeFile(path, 'after');
+  const after = await base.artifacts.capture(directory);
+  const services = base.extend({
+    signal: new AbortController().signal,
+    applicationMetadata: async () => ({ initialCandidateRef: 'original' }),
+    readCandidate: async (ref: string) => ({
+      ref,
+      experimentId: 'edit',
+      artifactRef: ref === 'original' ? original : parent,
+      parentRef: null,
+    }),
+  });
+  const app = await createHarness(
+    {
+      root: 'source',
+      baseline: { artifactRef: original },
+      target: {
+        schema: {
+          schemaVersion: 'rsi.target/v1',
+          id: 'source',
+          entries: [
+            {
+              path: 'app.py',
+              kind: 'file',
+              description: 'source',
+              changes: ['delete', 'create'],
+            },
+          ],
+        },
+      },
+    },
+    services,
+  );
+  t.after(() => app.dispose());
+  const validate = (artifactRef: string) =>
+    app.execute(
+      { action: 'validate', parentCandidateRef: 'parent', artifactRef },
+      services,
+    );
+  await validate(original);
+  await assert.rejects(validate(after), /not authorized: modify/);
 });

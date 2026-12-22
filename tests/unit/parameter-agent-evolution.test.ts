@@ -26,8 +26,13 @@ import { object, string } from '../../src/shared/json.js';
 import { reviewMeasurements } from '../helpers/memory-agent.js';
 import { measurementFixture } from '../helpers/manager-fixture.js';
 
-for (const customized of [false, true]) {
-  test(`policy.parameter-agent delivers ${customized ? 'scenario' : 'generic'} evolution resources and resumes without replay`, async (t) => {
+for (const scenario of ['generic', 'scenario', 'clock rollback']) {
+  const customized = scenario === 'scenario';
+  test(`policy.parameter-agent delivers ${scenario} evolution resources and resumes without replay`, async (t) => {
+    const skew = scenario === 'clock rollback';
+    const epoch = Date.now();
+    let adjusted = false;
+    if (skew) t.mock.timers.enable({ apis: ['Date'], now: epoch });
     const root = await mkdtemp(
       join(await realpath(tmpdir()), 'rsi-parameter-evolution-'),
     );
@@ -82,6 +87,15 @@ for (const customized of [false, true]) {
               candidateRef,
               'inference-endpoint',
               async (parameters) => {
+                if (skew && parameters.batch === 4) {
+                  context.event.on('rsi/call-succeeded', (event) => {
+                    if (event.bindingId === 'selector' && !adjusted) {
+                      // Rewind between the final selection and its evidence capture.
+                      adjusted = true;
+                      t.mock.timers.setTime(epoch + 250);
+                    }
+                  });
+                }
                 events.push(`evaluate:${parameters.batch}`);
                 const measurement = await measurementFixture(context);
                 return {
@@ -164,6 +178,7 @@ for (const customized of [false, true]) {
               return { text: 'Improve hypothesis discrimination' };
             }
             proposals++;
+            if (skew && proposals === 4) t.mock.timers.tick(2000);
             events.push('propose');
             if (proposals === 1) {
               assert.match(
@@ -278,6 +293,7 @@ for (const customized of [false, true]) {
       }),
     );
     const result = await runtime.manager.run(recipe, { id: 'evolution' });
+    assert.equal(adjusted, skew);
     assert.equal(result.status, 'succeeded');
     const output = object(result.output);
     assert.equal(output.stopReason, 'max-proposal-rounds');

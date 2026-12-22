@@ -1,4 +1,3 @@
-import { createHarness } from '../../src/plugins/application-harness/service.js';
 import { createRuntime } from '../../src/runtime/context.js';
 import { dockerAuthConsent } from '../../src/shared/docker-auth.js';
 import { readFile } from 'node:fs/promises';
@@ -42,6 +41,20 @@ async function fixture(t: TestContext) {
   return { root, store, project, directory, context, capture };
 }
 
+function isolateHome(t: TestContext, root: string) {
+  const original = {
+    HOME: process.env.HOME,
+    USERPROFILE: process.env.USERPROFILE,
+  };
+  t.after(() => {
+    for (const [key, value] of Object.entries(original)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+  process.env.HOME = process.env.USERPROFILE = root;
+}
+
 test('reject nested credentials, private caches and authenticated dependencies before capture and on verification', async (t) => {
   const { directory, project, store, context, capture } = await fixture(t);
   const nested = join(directory, 'lib');
@@ -53,6 +66,10 @@ test('reject nested credentials, private caches and authenticated dependencies b
     ['.pypirc', ''],
     ['.git-credentials', ''],
     ['id_rsa', ''],
+    ['id_ecdsa', ''],
+    ['oauth.dpapi', ''],
+    ['.credentials.json', ''],
+    ['kimi-code.json', ''],
     ['id_ed25519.backup', ''],
     ['client.PEM', ''],
     ['tls.key', ''],
@@ -288,17 +305,7 @@ test('reject private inputs before SDK cache publication, including disabled Ski
       },
     }),
   );
-  const original = {
-    HOME: process.env.HOME,
-    USERPROFILE: process.env.USERPROFILE,
-  };
-  t.after(() => {
-    for (const [key, value] of Object.entries(original)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-  process.env.HOME = process.env.USERPROFILE = root;
+  isolateHome(t, root);
   for (const [i, path] of [
     join(directory, 'credentials.yaml'),
     join(skill, 'client.key'),
@@ -338,17 +345,7 @@ test('reject private inputs before SDK cache publication, including disabled Ski
 
 test('reject invalid active and inactive Skill contents before publishing the SDK inventory', async (t) => {
   const { root, store, directory } = await fixture(t);
-  const original = {
-    HOME: process.env.HOME,
-    USERPROFILE: process.env.USERPROFILE,
-  };
-  t.after(() => {
-    for (const [key, value] of Object.entries(original)) {
-      if (value === undefined) delete process.env[key];
-      else process.env[key] = value;
-    }
-  });
-  process.env.HOME = process.env.USERPROFILE = root;
+  isolateHome(t, root);
   const rt = await createRuntime({
     rootDirectory: store,
     homeDirectory: false,
@@ -357,6 +354,24 @@ test('reject invalid active and inactive Skill contents before publishing the SD
   const skill = join(directory, 'skills/review');
   await mkdir(skill, { recursive: true });
   await writeFile(join(skill, 'SKILL.md'), 'not a valid Skill');
+  const pkg = join(directory, 'review');
+  await mkdir(join(pkg, 'tools/audit'), { recursive: true });
+  await writeFile(
+    join(pkg, 'package.json'),
+    JSON.stringify({ pi: { skills: ['./tools/audit'] } }),
+  );
+  await writeFile(join(pkg, 'tools/audit/SKILL.md'), 'not a valid Skill');
+  const mixed = join(directory, 'mixed');
+  await mkdir(join(mixed, 'tools/audit'), { recursive: true });
+  await writeFile(
+    join(mixed, 'package.json'),
+    JSON.stringify({ pi: { skills: ['./tools'] } }),
+  );
+  await writeFile(
+    join(mixed, 'tools/audit/SKILL.md'),
+    '---\nname: audit\ndescription: Audit\n---\nInspect',
+  );
+  await writeFile(join(mixed, 'tools/direct.md'), 'not a valid Skill');
   const recipe = join(root, 'rsi.yaml');
   await writeFile(
     recipe,
@@ -371,30 +386,37 @@ test('reject invalid active and inactive Skill contents before publishing the SD
   );
   for (const name of ['pi', 'simpleagent']) {
     for (const enabled of [true, false]) {
-      const resources = {
-        skills: [skill],
-        activation: { 'skills/review': enabled },
-      };
-      await writeFile(
-        join(root, 'evaluation.yaml'),
-        JSON.stringify({
-          benchmark: 'gpqa',
-          evaluation: {
-            solver: {
-              name,
-              config: { runtime: { version: '1.1.0' }, resources },
+      for (const [index, resources] of [
+        {
+          skills: [skill],
+          activation: { 'skills/review': enabled },
+        },
+        { plugins: [pkg], activation: { 'plugins/review': enabled } },
+        { plugins: [mixed], activation: { 'plugins/mixed': enabled } },
+      ].entries()) {
+        await writeFile(
+          join(root, 'evaluation.yaml'),
+          JSON.stringify({
+            benchmark: 'gpqa',
+            evaluation: {
+              solver: {
+                name,
+                config: { runtime: { version: '1.1.0' }, resources },
+              },
             },
-          },
-        }),
-      );
-      await assert.rejects(
-        rt.manager.run(recipe, { id: 'invalid-' + name + '-' + enabled }),
-        /Skill frontmatter is missing/,
-      );
-      await assert.rejects(
-        readdir(join(root, '.cache/arsi-evaluator/resources')),
-        { code: 'ENOENT' },
-      );
+          }),
+        );
+        await assert.rejects(
+          rt.manager.run(recipe, {
+            id: 'invalid-' + name + '-' + enabled + '-' + index,
+          }),
+          /Skill frontmatter is missing/,
+        );
+        await assert.rejects(
+          readdir(join(root, '.cache/arsi-evaluator/resources')),
+          { code: 'ENOENT' },
+        );
+      }
     }
   }
 });
@@ -479,6 +501,49 @@ test('full recipes validate the initial inventory using the bound Solver when ap
       rt.manager.run(recipe, { id: 'unsafe-' + name }),
       /environment reference/,
     );
+    delete unsafe.watchdog;
+    for (const [index, key] of [
+      secret,
+      695824061572,
+      null,
+      { bad: secret },
+    ].entries()) {
+      const id = 'default-' + name + '-' + index;
+      unsafe.bindings.evaluator.config.services.default.api_key = key;
+      await writeFile(recipe, JSON.stringify(unsafe));
+      await assert.rejects(
+        rt.manager.run(recipe, { id }),
+        /environment reference/,
+      );
+      await assert.rejects(
+        readdir(join(rt.manager.directory, 'experiments', id, 'watchdog')),
+        { code: 'ENOENT' },
+      );
+    }
+    unsafe.bindings.evaluator.config.services.default.api_key =
+      '${SERVICE_KEY}';
+    for (const watch of [false, undefined]) {
+      unsafe.watchdog = watch;
+      const config = unsafe.bindings.evaluator.config;
+      for (const kind of ['hf', 'url']) {
+        config.benchmark.config = kind === 'hf' ? { hfToken: secret } : {};
+        config.services.default.base_url =
+          'http://127.0.0.1:1/v1' +
+          (kind === 'url' ? '?api_key=' + secret : '');
+        await writeFile(recipe, JSON.stringify(unsafe));
+        const id = 'private-' + kind + '-' + name + '-' + String(watch);
+        await assert.rejects(
+          rt.manager.run(recipe, { id }),
+          kind === 'hf'
+            ? /hfToken must be an environment reference/
+            : /credential-free URL/,
+        );
+        await assert.rejects(
+          readdir(join(rt.manager.directory, 'experiments', id, 'watchdog')),
+          { code: 'ENOENT' },
+        );
+      }
+    }
     await writeFile(recipe, clean);
     // Stop a valid Pi recipe at service validation, before any model request.
     await assert.rejects(
@@ -507,96 +572,11 @@ test('full recipes validate the initial inventory using the bound Solver when ap
   }
 });
 
-test('default watchdog assigns an experiment ID to a short recipe before launching the worker', async (t) => {
-  const { root, store } = await fixture(t);
-  const rt = await createRuntime({
-    rootDirectory: store,
-    homeDirectory: false,
-  });
-  t.after(() => rt.dispose());
-  const recipe = join(root, 'rsi.yaml');
-  await writeFile(
-    recipe,
-    JSON.stringify({
-      algorithm: 'greedy',
-      evaluation: 'missing.yaml',
-      optimization: { editable: ['skill'] },
-    }),
-  );
-  const controller = new AbortController();
-  let started = false;
+test('private source state is rejected before it reaches candidate storage', async (t) => {
+  const { directory, context } = await fixture(t);
+  await writeFile(join(directory, 'auth.json'), '{}');
   await assert.rejects(
-    rt.manager.run(recipe, {
-      signal: controller.signal,
-      onLogRedactor() {
-        started = true;
-        controller.abort();
-      },
-    }),
+    checkSourceTree(directory, context.signal),
+    /private state/,
   );
-  assert.ok(started);
-  const startups = await rt.manager.facts.list('watchdog-startups');
-  assert.ok(
-    startups.some(
-      (row) =>
-        row.recipeId === 'native-skill' &&
-        /^native-skill-/.test(String(row.id)),
-    ),
-  );
-});
-
-test('source validation compares a recreated file to the initial candidate without named resource operations', async (t) => {
-  const { directory, store } = await fixture(t);
-  const rt = await createRuntime({
-    rootDirectory: store,
-    homeDirectory: false,
-  });
-  t.after(() => rt.dispose());
-  const base = rt.manager.experimentContext('edit');
-  const path = join(directory, 'app.py');
-  await writeFile(path, 'before');
-  const original = await base.artifacts.capture(directory);
-  await rm(path);
-  const parent = await base.artifacts.capture(directory);
-  await writeFile(path, 'after');
-  const after = await base.artifacts.capture(directory);
-  const services = base.extend({
-    signal: new AbortController().signal,
-    applicationMetadata: async () => ({ initialCandidateRef: 'original' }),
-    readCandidate: async (ref: string) => ({
-      ref,
-      experimentId: 'edit',
-      artifactRef: ref === 'original' ? original : parent,
-      parentRef: null,
-    }),
-  });
-  const app = await createHarness(
-    {
-      root: 'source',
-      baseline: { artifactRef: original },
-      target: {
-        schema: {
-          schemaVersion: 'rsi.target/v1',
-          id: 'source',
-          entries: [
-            {
-              path: 'app.py',
-              kind: 'file',
-              description: 'source',
-              changes: ['delete', 'create'],
-            },
-          ],
-        },
-      },
-    },
-    services,
-  );
-  t.after(() => app.dispose());
-  const validate = (artifactRef: string) =>
-    app.execute(
-      { action: 'validate', parentCandidateRef: 'parent', artifactRef },
-      services,
-    );
-  await validate(original);
-  await assert.rejects(validate(after), /not authorized: modify/);
 });

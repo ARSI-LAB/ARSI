@@ -1,10 +1,17 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { writeFile } from 'node:fs/promises';
+import { copyFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { prepareNodeFixture } from '../tests/fixtures/operator-sdk/executable.ts';
 
 /** Exercise the packaged search loop with explicitly supplied retrieval resources. */
 export async function checkOperatorConsumer(consumer, example) {
+  const sdkWorker = join(example, 'sdk-fixture-worker.mjs');
+  await copyFile(
+    new URL('../tests/fixtures/operator-sdk/worker.mjs', import.meta.url),
+    sdkWorker,
+  );
+  const sdkExecutable = await prepareNodeFixture(sdkWorker);
   const file = join(consumer, 'operator-search-consumer.mjs');
   await writeFile(
     file,
@@ -43,7 +50,7 @@ assert.equal(typeof examplePromptsDirectory,'string','the example explicitly sel
 const exampleSummaryBinding=recipe.bindings.summarizer;
 delete recipe.bindings.summarizer;
 const evaluator=recipe.bindings.evaluator.config;
-evaluator.benchmark.config.python=join(example,'sdk-fixture-worker.mjs');
+evaluator.benchmark.config.python=${JSON.stringify(sdkExecutable)};
 evaluator.benchmark.config.timeoutSeconds=15;
 evaluator.run.timeoutSeconds=45;
 recipe.policy={id:'policy.operator-search',config:{goal:'Installed functional fixture',caseIds:['fixed'],maxAttempts:1,repairLimit:0,metricsEnabled:false}};

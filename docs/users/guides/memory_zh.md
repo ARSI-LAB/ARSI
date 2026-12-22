@@ -2,33 +2,27 @@
 
 [English](memory.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-Memory 把实验中的发现、适用条件和依据保存在项目经验库。后续 Agent 可以在动手前收到相关发现，也可以自己检索。例如，遇到显存不足时，先查当时的并发数和批大小，再决定是否沿用建议。
+Memory 把实验中的发现、适用条件和依据保存在项目经验库。后续 Agent 可以在动手前收到相关发现，也可以自己检索。
 
-## 快速开始
+原始记录按实验分开保存，整理出的发现按主题存入**经验库**。一个项目可以有多个库。选择同一个库的实验，就能查到彼此积累的发现。
 
-Recipe 省略 `memory` 时沿用 Policy 的 `defaults.memory`。**两处都省略时，自动整理和主动推荐默认开启，使用本机 `default` 库。** 使用内置配置无需新建文件。
+## 第一次使用
 
-| 需求 | 在 Recipe 顶层设置 |
-| --- | --- |
-| 显式开启 | `memory: true`，优先复用 Policy 指定的配置文件 |
-| 全部关闭，避免额外模型调用 | `memory: false`，同时关闭整理、推荐和 Memory 工具 |
-| 换库或调整行为 | `memory: { configFile: ./memory.yaml }`，整份替换 Policy 的配置文件 |
+如果 Recipe 没写 `memory`，ARSI 会沿用 Policy 的 `defaults.memory`。**两处都没写时，Memory 自动开启，无需新建配置文件。** 按[内置默认配置](#内置默认配置)运行时，经验保存在项目的 `.rsi/memory/default/` 目录中。`default` 是库名，经验只保存在本机。
 
-例如，只让 `proposer` 接收经验，每两轮整理一次。在 Recipe 旁新建 `memory.yaml`，并使用上表第三种写法。绑定名以所用 Policy 为准。
+1. **库里还没有经验时**，Agent 直接执行原任务，Memory 跳过主动推荐。
+2. **每轮结束后**，Memory 核对本轮的执行记录和训练反馈，把可复用的发现写进库。实验正常结束时还会检查剩余记录。
+3. **下次调用 Agent 时**，如果库里已有相关发现，Memory 可以主动推荐，Agent 也可以自行查询。同一实验的下一轮就能用到这些经验。
 
-```yaml
-library: batch-tuning
-targets: { include: [proposer] }
-trigger: { on: loop, every: 2 }
-```
-
-在项目目录执行以下命令。先按 [配置指南](configuration_zh.md) 准备支持工具调用的 Agent。`doctor` 检查配置和前置条件，`run` 会实际调用模型。
+先按[配置指南](configuration_zh.md)准备支持工具调用的 Agent，再在项目目录运行以下命令。`doctor` 检查配置和前置条件。`run` 会实际调用模型，整理和推荐可能产生额外用量。
 
 ```sh
 arsi doctor ./recipe.yaml
 arsi run ./recipe.yaml --id batch-01
 arsi dashboard
 ```
+
+在 Dashboard 的 **Workspace → Memory** 查看积累的发现。在实验的 **Reflection & Memory → Memory** 查看每次整理的结果。核对后没有新发现也算整理完成。
 
 ## 经验如何产生和使用
 
@@ -77,9 +71,59 @@ Runtime 只接受本次推荐已读到的 ID，按顺序去重并注入原文。
 | `material_read` | 用发现中的 `ref` 读取依据，可用 `offset` 和 `limit` 按行查看，首行为 1。 |
 | `material_grep` | 用正则表达式搜索同一份可见依据，运行环境需要 `rg`。 |
 
-## 配置 memory.yaml
+## 配置 Memory
 
-所有字段均可省略。相对路径从声明它的文件所在目录解析。下例关闭主动推荐，保留自主查询，只整理训练步骤的纯执行材料。将 `train` 换成实际步骤 ID。
+在 Recipe 顶层选择是否开启 Memory 和使用哪份配置。需要调整行为时，再编辑 `memory.yaml`。
+
+| 需求            | 在 Recipe 顶层设置                                             |
+| ------------- | --------------------------------------------------------- |
+| 沿用 Policy      | 省略 `memory`。Policy 也未设置时使用内置默认配置                          |
+| 显式开启          | `memory: true`，优先复用 Policy 指定的配置文件                        |
+| 全部关闭，避免额外模型调用 | `memory: false`，同时关闭整理、推荐和 Memory 工具                      |
+| 换库或调整行为       | `memory: { configFile: ./memory.yaml }`，整份替换 Policy 的配置文件 |
+
+相对路径从声明它的文件所在目录解析。Recipe 自己指定 `configFile` 后，文件中省略的字段使用内置默认值。若要保留 Policy 对材料范围等选项的限制，先复制它的配置文件再改。
+
+### 内置默认配置
+
+启用 Memory 且 Recipe 和 Policy 均未指定配置文件时，效果等同于下面这份 `memory.yaml`。所有字段都可省略。
+
+```yaml
+library: default
+targets: {}
+recommendation:
+  limit: 12
+  timeoutSeconds: 600
+  maxToolCalls: 6
+trigger: { on: loop, every: 1 }
+evidence:
+  view: training
+  maxMaterialBytes: 262144
+implementation:
+  contract: contract.memory
+  ref: memory.experience
+  config:
+    policyRef: policy.memory.dreaming
+budget: {}
+```
+
+- **接收范围**由 `targets` 控制。空对象 `{}` 表示所有调用 Agent 的业务组件都能接收经验。
+- **整理**在每轮顶层循环结束后执行，可以读取训练反馈和执行记录。`budget: {}` 表示单次整理不额外限时，实验预算仍然生效。
+- **推荐**每次最多注入 12 条发现，最多调用 6 次工具，时限为 600 秒。
+- **模型**由整理和推荐共用。Policy 只声明了一个 Agent 时直接复用，未声明或声明了多个时使用内置的 `agent.pi`。
+- **共享**默认关闭。省略 `shared` 时，Memory 只读写本机库。
+
+### 自定义配置
+
+在 Recipe 中设置 `memory: { configFile: ./memory.yaml }`，再在同目录新建 `memory.yaml`。下例把经验存入 `batch-tuning` 库，每两轮整理一次。业务组件中只有 `proposer` 接收经验，请换成所用 Policy 声明的绑定名。
+
+```yaml
+library: batch-tuning
+targets: { include: [proposer] }
+trigger: { on: loop, every: 2 }
+```
+
+下例关闭主动推荐，保留自主查询。每次训练步骤结束后，只整理该步骤的纯执行材料。将 `train` 换成实际步骤 ID。
 
 ```yaml
 recommendation: false
@@ -90,18 +134,18 @@ evidence:
 budget: { timeoutSeconds: 300 }
 ```
 
-| 配置项 | 默认值和用法 |
+| 配置项 | 用法 |
 | --- | --- |
-| `library`、`shared` | 本机库名默认 `default`，只能填单个目录名。省略 `shared` 时本次不访问 Git。 |
-| `targets.include`、`targets.exclude` | 用调用 Agent 的业务绑定名，先包含再排除。默认全部接入，`include: []` 不接入任何业务绑定。已启用的 Reflection 自动接入。 |
-| `trigger.on`、`trigger.every`、`trigger.step` | 默认 `loop`，每 `1` 轮顶层循环整理一次。`after-step` 必须指定唯一串行步骤，不能选并行 `foreach` 分支内的步骤。指定循环本身时，退出整个循环计一次。 |
-| `evidence.view` | `training` 默认允许训练反馈和执行材料。`training-summary` 只提供训练反馈汇总。`execution` 只提供纯执行材料。 |
+| `library`、`shared` | 库名只能填单个目录名。要跨机器复用经验，见[开启共享](#开启共享)。 |
+| `targets.include`、`targets.exclude` | 用业务绑定名，先包含再排除。`include: []` 不接入任何业务绑定。已启用的 Reflection 单独接入。 |
+| `trigger.on`、`trigger.every`、`trigger.step` | `loop` 每 `every` 轮顶层循环整理一次。`after-step` 每完成 `every` 次指定步骤整理一次。`step` 必须唯一定位一个串行步骤，不能选并行 `foreach` 分支内的步骤。指定循环本身时，退出整个循环计一次。 |
+| `evidence.view` | `training` 允许训练反馈和执行材料。`training-summary` 只提供训练反馈汇总。`execution` 只提供纯执行材料。 |
 | `evidence` 下的 `includeSteps`、`excludeSteps`、`includeBindings`、`excludeBindings` | 用步骤 ID 或绑定名数组限定整理来源，排除优先。`targets` 只控制谁收到经验。 |
-| `evidence.maxMaterialBytes` | 默认 `262144` 字节。按每份完整材料的名称、视图和正文计算。超限可查阅，不截断入库。 |
-| `goal` | 非空 UTF-8 目标文件路径。省略时使用[内置目标](../../../src/plugins/memory-agent/goal.md)。 |
-| `implementation.contract`、`implementation.ref` | 默认 `contract.memory` 和 `memory.experience`。替换插件时需实现同一契约并完成注册。 |
-| `implementation.config` 下的 `policyRef`、`agentRef` | 内置插件默认运行 `policy.memory.dreaming`。`agentRef` 可指定已声明的 Agent 绑定。省略时复用唯一 Agent，否则用 `agent.pi`。 |
-| `budget.timeoutSeconds` | 单次整理的额外时限，默认不另设。仍受实验预算约束。 |
+| `evidence.maxMaterialBytes` | 每份新依据默认最多 256 KiB，按名称、视图和正文合计。超限的材料仍可查阅，不会截断入库。 |
+| `goal` | 整理经验时使用的指导文件路径，文件须为非空 UTF-8 文本。省略时使用[内置整理说明](../../../src/plugins/memory-agent/goal.md)。 |
+| `implementation.contract`、`implementation.ref` | 替换内置插件时需实现 `contract.memory` 并完成注册。 |
+| `implementation.config` 下的 `policyRef`、`agentRef` | `policyRef` 选择整理流程，`agentRef` 指定 Policy 声明的 Agent 绑定。 |
+| `budget.timeoutSeconds` | 给单次整理增加时限，单位为秒。 |
 
 **实验正常结束时会再检查一次剩余调用**，没有顶层循环或尚未达到 `every` 时也一样。与最后一次触发重合时只执行一次。常规触发跳过材料未变的失败或漏分配调用，结束时补试一次。
 
@@ -117,9 +161,11 @@ recommendation:
   config: { model: your-lightweight-model }
 ```
 
-默认 `limit: 12` 条发现、`timeoutSeconds: 600` 秒、`maxToolCalls: 6` 次。推荐最多占原任务剩余时间的一半。批量读取计一次，翻页和失败请求也计数。`config` 默认复用整理所用的 Agent 配置。次数、大小和时限都填正整数，单次超时最多 `2147483` 秒。
+`limit` 限制注入的发现条数。`timeoutSeconds` 以秒计，推荐还受原任务剩余时间一半的限制。`maxToolCalls` 限制工具调用次数，批量读取计一次，翻页和失败请求也计数。用 `recommendation: false` 可单独关闭推荐，保留整理和只读工具。次数、大小和时限都填正整数，单次超时最多 `2147483` 秒。
 
 ## 补录已有实验
+
+原实验关闭了 Memory、整理中断或想把记录整理到另一个库时，可以手动补录，无需重跑实验。
 
 ```sh
 arsi memory backfill batch-01 --dry-run
@@ -133,7 +179,9 @@ arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 
 ## 开启共享
 
-**首次推送会上传所选库已有的全部主题、关联和仍被引用的完整依据。** 如果历史经验应留在本机，先选一个全新的库名。将以下两项写入 `memory.yaml`，换成已有仓库地址。
+要在多台机器间复用经验，让各自的 `memory.yaml` 指向同一个 Git 仓库。`library` 选择本机库，`shared` 指定远端仓库。将示例中的地址换成已有仓库的地址。
+
+**首次推送会上传所选库已有的全部主题、关联和仍被引用的完整依据。** 如果历史经验应留在本机，先选一个全新的库名。
 
 ```yaml
 library: team
@@ -179,4 +227,4 @@ arsi memory import ./team.json --library review
 - `evidence.view` 限制材料回查，经验正文仍在同库共享。训练和留出评测需要隔离时，请分库并使用不同仓库或关闭共享。公开只读 Dashboard 隐藏依据引用和编辑入口，经验正文仍可见。
 - 优先比较实测模型、版本、硬件和负载。`updatedAt` 是编辑时间。主题命中、更新时间或引用次数都不能证明结论适用于当前任务。
 - 库位于 `.rsi/memory/<library>/`。省略 `shared` 只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
-- 迁移旧配置时，移除 `directory` 和 `implementation.config.prompt`，改用 `library`、`goal` 和新的触发方式。旧实验的快照命令不管理当前经验库。插件资源修订见 [Reflection](reflection_zh.md)。
+- 迁移旧配置时，移除 `directory` 和 `implementation.config.prompt`，用 `library` 选择经验库，并按需调整 `trigger`。使用内置整理说明时无需提供 `goal`。旧实验的快照命令不管理当前经验库。插件资源修订见 [Reflection](reflection_zh.md)。

@@ -2,33 +2,27 @@
 
 English | [简体中文](memory_zh.md) · [Getting started](../getting-started.md)
 
-Memory saves findings, their conditions and supporting evidence in a project library. Later Agents can receive relevant findings before starting work or search on demand. For example, when a process runs out of memory, check the worker count and batch size in previous runs before following a recommendation.
+Memory saves findings, their conditions and supporting evidence in a project library. Later Agents can receive relevant findings before starting work or search on demand.
 
-## Quick start
+Each experiment keeps its own records. A **library** groups the findings from those records by topic. A project can have several libraries. Experiments that select the same library can look up each other’s findings.
 
-If a Recipe omits `memory`, it inherits the Policy’s `defaults.memory`. **If both omit it, consolidation and recommendations are enabled in the local `default` library.** No configuration file is required for these defaults.
+## First run
 
-| Goal | Set at the top level of the Recipe |
-| --- | --- |
-| Enable Memory explicitly | `memory: true` reuses the Policy’s configuration file if present. |
-| Disable Memory and its model calls | `memory: false` disables consolidation, recommendations and Memory tools. |
-| Choose a library or customize behavior | `memory: { configFile: ./memory.yaml }` replaces the entire Policy configuration file for Memory. |
+If a Recipe omits `memory`, ARSI inherits the Policy’s `defaults.memory`. **If both omit it, Memory is on without a configuration file.** The [built-in defaults](#built-in-defaults) store findings in the project’s `.rsi/memory/default/` directory. The library is named `default` and stays local.
 
-For example, to deliver findings only to `proposer` and consolidate every two iterations, use the third option and save this `memory.yaml` beside the Recipe. Use a binding name declared by your Policy.
+1. **While the library is empty**, the Agent works on its original task and Memory skips recommendations.
+2. **After each iteration**, Memory reviews execution records and training feedback and saves reusable findings. It also checks remaining records when the experiment finishes normally.
+3. **On the next Agent call**, Memory can recommend relevant findings if available. The Agent can also search on demand. The next iteration of the same experiment can already use these findings.
 
-```yaml
-library: batch-tuning
-targets: { include: [proposer] }
-trigger: { on: loop, every: 2 }
-```
-
-[Configure an Agent](configuration.md) with tool support. Run these commands from the project directory. `doctor` checks configuration and prerequisites. `run` makes model calls.
+[Configure an Agent](configuration.md) with tool support, then run these commands from the project directory. `doctor` checks configuration and prerequisites. `run` makes model calls. Consolidation and recommendations can incur extra usage.
 
 ```sh
 arsi doctor ./recipe.yaml
 arsi run ./recipe.yaml --id batch-01
 arsi dashboard
 ```
+
+In the Dashboard, open **Workspace → Memory** to browse findings. In the experiment, open **Reflection & Memory → Memory** to check each consolidation result. A review can complete without a new finding.
 
 ## How Memory works
 
@@ -76,9 +70,59 @@ The Runtime keeps only IDs read during this recommendation, removes duplicates i
 | `material_read` | Read evidence by `ref` from a finding. Use `offset` and `limit` for a range of lines starting at line 1. |
 | `material_grep` | Search the same visible evidence with a regular expression. Requires `rg` on the execution host. |
 
-## Configure memory.yaml
+## Configure Memory
 
-All fields are optional. Relative paths resolve from the file that declares them. This example turns off recommendations, keeps on-demand search and reviews only execution material from the training step. Replace `train` with the actual step ID.
+Use the top level of the Recipe to enable or disable Memory and select a configuration file. Edit `memory.yaml` to change how Memory works.
+
+| Goal | Set at the top level of the Recipe |
+| --- | --- |
+| Inherit the Policy settings | Omit `memory`. If the Policy also omits it, ARSI uses the built-in defaults. |
+| Enable Memory explicitly | `memory: true` reuses the Policy’s configuration file if present. |
+| Disable Memory and its model calls | `memory: false` disables consolidation, recommendations and Memory tools. |
+| Choose a library or customize behavior | `memory: { configFile: ./memory.yaml }` replaces the entire Policy configuration file for Memory. |
+
+Relative paths resolve from the file that declares them. When the Recipe supplies its own `configFile`, omitted fields take their built-in defaults. To keep the Policy’s evidence filters or other restrictions, start with a copy of its configuration file.
+
+### Built-in defaults
+
+When Memory is enabled and neither the Recipe nor the Policy specifies a file, the settings are equivalent to this `memory.yaml`. All fields are optional.
+
+```yaml
+library: default
+targets: {}
+recommendation:
+  limit: 12
+  timeoutSeconds: 600
+  maxToolCalls: 6
+trigger: { on: loop, every: 1 }
+evidence:
+  view: training
+  maxMaterialBytes: 262144
+implementation:
+  contract: contract.memory
+  ref: memory.experience
+  config:
+    policyRef: policy.memory.dreaming
+budget: {}
+```
+
+- **Recipients** depend on `targets`. An empty object `{}` allows all business components that call an Agent to receive findings.
+- **Consolidation** reviews training feedback and execution records after each top-level iteration. With `budget: {}`, the experiment budget applies without an extra time limit per consolidation.
+- **Recommendations** can each supply up to 12 findings, make up to 6 tool calls and take up to 600 seconds.
+- **Model selection** applies to both consolidation and recommendations. If the Policy declares exactly one Agent, Memory reuses it. With zero or multiple Agents, Memory uses the built-in `agent.pi`.
+- **Sharing** is off by default. Omitting `shared` keeps the library local.
+
+### Customize the configuration
+
+Set `memory: { configFile: ./memory.yaml }` in the Recipe, then save `memory.yaml` beside it. This example uses the `batch-tuning` library and consolidates every two iterations. Among business components, only `proposer` receives findings. Substitute a binding name declared by your Policy.
+
+```yaml
+library: batch-tuning
+targets: { include: [proposer] }
+trigger: { on: loop, every: 2 }
+```
+
+This example turns off recommendations and keeps on-demand search. After each training step it reviews only execution material from that step. Replace `train` with the actual step ID.
 
 ```yaml
 recommendation: false
@@ -89,18 +133,18 @@ evidence:
 budget: { timeoutSeconds: 300 }
 ```
 
-| Setting | Defaults and usage |
+| Setting | Usage |
 | --- | --- |
-| `library`, `shared` | `library` is one local directory name, default `default`. Omitting `shared` skips Git for this run. |
-| `targets.include`, `targets.exclude` | Specify business bindings that call an Agent. Include first, then exclude. All are eligible by default. `include: []` selects none. Enabled Reflection participates automatically. |
-| `trigger.on`, `trigger.every`, `trigger.step` | `loop` runs every `1` top-level iteration by default. `after-step` needs a unique serial step outside parallel `foreach` branches. Targeting a loop counts once on loop exit. |
-| `evidence.view` | `training` includes training feedback and execution material by default. `training-summary` allows only training feedback summaries. `execution` allows pure execution material only. |
+| `library`, `shared` | Use a single directory name for the library. To reuse findings across machines, see [Enable sharing](#enable-sharing). |
+| `targets.include`, `targets.exclude` | Specify business binding names. Include first, then exclude. `include: []` selects no business bindings. Enabled Reflection participates separately. |
+| `trigger.on`, `trigger.every`, `trigger.step` | `loop` counts top-level iterations. `after-step` counts completions of the specified step. `every` sets how many to count before each review. `step` must identify a unique serial step outside parallel `foreach` branches. Targeting a loop counts once on loop exit. |
+| `evidence.view` | `training` includes training feedback and execution material. `training-summary` allows only training feedback summaries. `execution` allows pure execution material only. |
 | `includeSteps`, `excludeSteps`, `includeBindings`, `excludeBindings` under `evidence` | Filter sources by arrays of step IDs or binding names. Exclusions win. `targets` controls who receives findings. |
-| `evidence.maxMaterialBytes` | `262144` bytes per complete item, including name, view and text. Larger items remain readable and cannot be attached as truncated evidence. |
-| `goal` | Path to a nonempty UTF-8 goal file. Defaults to the [built-in goal](../../../src/plugins/memory-agent/goal.md). |
-| `implementation.contract`, `implementation.ref` | Defaults to `contract.memory` and `memory.experience`. Register any replacement under the same contract. |
-| `policyRef`, `agentRef` under `implementation.config` | The built-in plugin runs `policy.memory.dreaming` by default. Choose a declared Agent binding with `agentRef`. If omitted, the Runtime reuses the sole Agent binding or falls back to `agent.pi`. |
-| `budget.timeoutSeconds` | Optional extra time limit per consolidation. The experiment budget still applies. |
+| `evidence.maxMaterialBytes` | The default limit is 256 KiB per new evidence item, including name, view and text. Larger items remain readable and cannot be attached as truncated evidence. |
+| `goal` | Path to a nonempty UTF-8 file with instructions for consolidating findings. Omit it to use the [built-in instructions](../../../src/plugins/memory-agent/goal.md). |
+| `implementation.contract`, `implementation.ref` | Register any replacement for the built-in plugin under `contract.memory`. |
+| `policyRef`, `agentRef` under `implementation.config` | `policyRef` selects the consolidation workflow. `agentRef` selects an Agent binding declared by the Policy. |
+| `budget.timeoutSeconds` | Set an extra time limit in seconds per consolidation. |
 
 **Normal completion checks remaining calls** even without a top-level loop or before reaching `every`. A coincident final trigger runs only once. Ordinary triggers skip previously failed or unassigned calls with unchanged material. Completion retries them once.
 
@@ -116,9 +160,11 @@ recommendation:
   config: { model: your-lightweight-model }
 ```
 
-Defaults are `limit: 12` findings, `timeoutSeconds: 600` seconds and `maxToolCalls: 6`. A recommendation can use at most half the remaining task time. A batch read counts once. Page requests and failed attempts also count. `config` inherits the consolidation Agent’s settings. Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds.
+`limit` caps the number of findings delivered. `timeoutSeconds` sets a time limit in seconds, also capped at half the remaining task time. `maxToolCalls` limits tool calls. A batch read counts once. Page requests and failed attempts also count. Use `recommendation: false` to turn off recommendations while keeping consolidation and read-only tools. Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds.
 
 ## Backfill an existing experiment
+
+Use backfill if Memory was disabled, consolidation stopped early or you want to review the records for a different library. You can do this without rerunning the experiment.
 
 ```sh
 arsi memory backfill batch-01 --dry-run
@@ -132,7 +178,9 @@ Backfill uses the experiment’s locked Memory settings, or built-in defaults if
 
 ## Enable sharing
 
-**The first push uploads all existing topics, links and complete referenced evidence from the selected library.** Choose a fresh library name to keep earlier experience local. Put these settings in `memory.yaml` and substitute an existing Git repository.
+To reuse findings across machines, point each machine’s `memory.yaml` at the same Git repository. Set `library` to the local library name and `shared` to the URL of an existing repository.
+
+**The first push uploads all existing topics, links and complete referenced evidence from the selected library.** Choose a fresh library name to keep earlier experience local.
 
 ```yaml
 library: team
@@ -178,4 +226,4 @@ In the sample library below, choose `team` and search for `Concurrency 116`. The
 - `evidence.view` restricts supporting material. Finding text remains visible across the library. Separate training and held-out workloads with distinct libraries and repositories or disable sharing. A public read-only Dashboard hides evidence references and editing controls while exposing finding text.
 - Compare measured models, versions, hardware and workloads. `updatedAt` records editing time. A topic match, timestamp or reference count cannot establish applicability.
 - Libraries live under `.rsi/memory/<library>/`. Omitting `shared` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
-- When migrating configurations, remove `directory` and `implementation.config.prompt`. Use `library`, `goal` and current triggers. Historical snapshot commands do not manage this library. For plugin resource revisions see [Reflection](reflection.md).
+- When migrating configurations, remove `directory` and `implementation.config.prompt`. Select a library with `library` and adjust `trigger` as needed. Omit `goal` to use the built-in consolidation instructions. Historical snapshot commands do not manage this library. For plugin resource revisions see [Reflection](reflection.md).

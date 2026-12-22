@@ -163,7 +163,11 @@ for (const customized of [false, true]) {
                 ),
                 /proposer/,
               );
-              assert.equal(request.tools, undefined);
+              assert.ok(Array.isArray(request.tools));
+              assert.deepEqual(
+                request.tools.map((tool) => object(tool).name).sort(),
+                ['policy_diff', 'policy_inspect', 'policy_validate'],
+              );
               if (reflections !== 1)
                 return { text: 'No further prompt changes' };
               await writeFile(

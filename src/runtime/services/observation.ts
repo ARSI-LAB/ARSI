@@ -1,8 +1,5 @@
-import {
-  strategyChanges,
-  historicalSource,
-  executionTrace,
-} from './revision-observation.js';
+import { strategyChanges } from '../evolution/strategy-diff.js';
+import { historicalSource, executionTrace } from './revision-observation.js';
 import {
   ExperimentReader,
   compareCalls,

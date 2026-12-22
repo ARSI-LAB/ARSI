@@ -1,3 +1,4 @@
+import { strategyChanges } from './strategy-diff.js';
 import type { PreparedStrategy } from './strategy.js';
 import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
@@ -679,6 +680,7 @@ async function reviseResources(
                 return {
                   parentRef,
                   boundary: options.strategy!.progress.boundary,
+                  scopes: options.strategy!.progress.inspectScopes(),
                   allowedPaths: object(input.editConstraints).allowedPaths!,
                   history: [...history.keys()],
                 };
@@ -694,6 +696,15 @@ async function reviseResources(
                   valid: true,
                   changedFiles: [...changedFilePaths(prior, parseFiles(tree))],
                   changedBindings: [...configs.keys()],
+                  strategyChanges: strategyChanges(
+                    {
+                      strategy: {
+                        body: prepared.change.record.body!,
+                        triggers: prepared.triggers,
+                      },
+                    },
+                    parent ?? undefined,
+                  ),
                   configChanges: configChanges(configs),
                   addedFields: Object.keys(
                     object(prepared.change.record.added),

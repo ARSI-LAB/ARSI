@@ -49,11 +49,16 @@ export class RuntimeEvolutionCoordinator {
   constructor(private readonly options: CoordinatorOptions) {
     this.memory = options.memory;
     this.reflection = options.reflection;
-    if (this.reflection?.strategy)
+    if (
+      this.reflection &&
+      (this.reflection.strategy ||
+        (this.reflection.plugin === 'reflection.agent' &&
+          Object.keys(this.reflection.targets).length))
+    )
       this.strategy = new StrategyEvolution(
         options.policy,
         { memory: this.memory, reflection: this.reflection },
-        this.reflection.strategy,
+        this.reflection.strategy ?? {},
       );
   }
 

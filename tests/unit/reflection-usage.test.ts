@@ -88,7 +88,11 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
                 await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8')
               ).trim(),
             );
-            assert.equal(request.tools, undefined);
+            assert.ok(Array.isArray(request.tools));
+            assert.deepEqual(
+              request.tools.map((tool) => object(tool).name).sort(),
+              ['policy_diff', 'policy_inspect', 'policy_validate'],
+            );
             await writeFile(
               join(string(request.cwd), 'candidate/resources/proposer/prompt'),
               'Verify applicability first.',
@@ -268,7 +272,11 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
         if (string(request.message).includes('Inspect proposer changes')) {
           reflections++;
           reflectionCalls.push(context.callId);
-          assert.equal(request.tools, undefined);
+          assert.ok(Array.isArray(request.tools));
+          assert.deepEqual(
+            request.tools.map((tool) => object(tool).name).sort(),
+            ['policy_diff', 'policy_inspect', 'policy_validate'],
+          );
           if (reflections === 1)
             await writeFile(
               join(string(request.cwd), 'candidate/resources/proposer/prompt'),

@@ -127,6 +127,13 @@ test('round three repairs V1 C5 under the revised Policy, prompt and rules befor
         string(object(inspect.boundary).key),
         /iteration-2\/propose/,
       );
+      assert.ok(Array.isArray(inspect.scopes));
+      assert.deepEqual(object(inspect.scopes[1]).pending, [
+        'measure',
+        'select',
+        'save',
+      ]);
+      assert.deepEqual(object(inspect.scopes[1]).available, ['propose']);
       const check = list(search).find((step) => step.id === 'check')!;
       check.with = '${{ steps.review.output }}';
       await writeFile(join(dir, 'policy/flow.json'), JSON.stringify(draft));
@@ -142,6 +149,14 @@ test('round three repairs V1 C5 under the revised Policy, prompt and rules befor
       });
       const diff = object(await context.callAgentTool('policy_diff', {}));
       assert.deepEqual(diff.changedBindings, ['repairer']);
+      assert.ok(Array.isArray(diff.strategyChanges));
+      assert.ok(
+        diff.strategyChanges.some(
+          (item) =>
+            object(item).path === 'steps/search/check' &&
+            object(item).action === 'added',
+        ),
+      );
       assert.deepEqual(diff.configChanges, [
         {
           binding: 'repairer',
@@ -485,6 +500,100 @@ test('trigger-only revision resets the changed rule after the current hit and re
         (path) => path === 'steps/search/iteration-2/work/@step-completed',
       ),
   );
+});
+
+test('a configuration-only editor can restore its own settings without flow or State permissions', async (t) => {
+  const sizes: JsonValue[] = [];
+  let edits = 0;
+  const f = await managerFixture(async () => ({}), {
+    plugins: [
+      reflectionDefinition,
+      {
+        id: 'test.window',
+        contract: defineContract({
+          id: 'contract.window',
+          input_schema: {},
+          output_schema: {},
+        }),
+        configSchema: {
+          type: 'object',
+          properties: {
+            historyWindow: { type: 'integer', 'x-rsi-tunable': true },
+          },
+        },
+        create: async (config) => ({
+          async execute() {
+            sizes.push(config.historyWindow!);
+            return {};
+          },
+          async dispose() {},
+        }),
+      },
+      editor(async (dir, _message, context) => {
+        const inspect = object(
+          await context.callAgentTool('policy_inspect', {}),
+        );
+        assert.ok(Array.isArray(inspect.history));
+        assert.deepEqual(
+          await readdir(join(dir, 'policy')),
+          edits ? ['inspect.json', 'restore.json'] : ['inspect.json'],
+        );
+        if (++edits === 1) {
+          await writeFile(
+            join(dir, 'parameters/worker.json'),
+            JSON.stringify({ '/historyWindow': 10 }),
+          );
+        } else if (edits === 2) {
+          await writeFile(
+            join(dir, 'policy/restore.json'),
+            JSON.stringify({ revisionRef: inspect.history[0] }),
+          );
+          const diff = object(await context.callAgentTool('policy_diff', {}));
+          assert.deepEqual(diff.configChanges, [
+            {
+              binding: 'worker',
+              pointer: '/historyWindow',
+              before: 10,
+              after: 5,
+            },
+          ]);
+        }
+      }),
+    ],
+    bindings: {
+      editor: { plugin: 'agent.strategy', config: {} },
+      worker: { plugin: 'test.window', config: { historyWindow: 5 } },
+    },
+    reflection: { configFile: './reflection.yaml' },
+    budget: { operations: 60 },
+    policy: {
+      steps: [
+        {
+          id: 'search',
+          type: 'loop',
+          maxIterations: 7,
+          steps: [invoke('propose', 'worker')],
+        },
+      ],
+      output: {},
+    },
+  });
+  t.after(f.dispose);
+  await writeFile(
+    join(f.manager.rootDirectory, 'reflection.yaml'),
+    JSON.stringify({
+      implementation: { config: { agentRef: 'editor' } },
+      trigger: { on: 'before-step', step: 'propose', every: 3 },
+    }),
+  );
+  await f.run();
+  const runs = await f.manager.facts.list('evolution-runs');
+  assert.deepEqual(
+    sizes,
+    [5, 5, 10, 10, 10, 5, 5],
+    JSON.stringify(runs.map((r) => r.reason)),
+  );
+  assert.equal(runs.filter((r) => r.restoredFrom).length, 1);
 });
 
 test('whole-version rollback and reactivation preserve state, contracts and the original plugin configuration', async (t) => {

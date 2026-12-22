@@ -171,6 +171,17 @@ export class PolicyContinuation {
     };
   }
 
+  /** Output names describe dependencies without disclosing the values outside the evidence view. */
+  inspectScopes(): JsonObject[] {
+    return this.current.frames.map((frame) => ({
+      path: frame.path,
+      available: Object.keys(frame.outputs),
+      pending: frame.control
+        ? []
+        : frame.block.steps.slice(frame.next).map((step) => step.id),
+    }));
+  }
+
   private marker(frame: ExecutionFrame): string {
     return digest([this.boundary, frame.path]);
   }

@@ -256,6 +256,7 @@ export class StrategyEvolution {
       file('inspect', {
         ...base,
         draftId: id,
+        scopes: this.progress.inspectScopes(),
         history: [...history.keys()],
         requirements: Object.fromEntries(
           Object.entries(this.initial.requirements).map(([key, value]) => [

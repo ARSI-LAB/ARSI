@@ -260,30 +260,25 @@ export async function validateRuntimeEvolution(
   const schema = registry.get(plugin).configSchema;
   const config = structuredClone(declaration.implementation?.config ?? {});
   let agentBinding: MemoryConfig['agentBinding'];
-  let selectedAgent: string | undefined;
-  const usesAgent =
+  const agentRef = (requested: unknown, field: string): string => {
+    const ref = selectAgentRef(policy, requested, field);
+    if (ref !== undefined) return ref;
+    agentBinding ??= defaultAgentBinding(
+      evolutionAgentBinding,
+      registry,
+      directory,
+    ).toJSON();
+    return evolutionAgentBinding;
+  };
+  if (
     config.agentRef !== undefined ||
     plugin === 'reflection.agent' ||
-    plugin === 'memory.experience';
-  if (
-    usesAgent ||
-    (parsed.kind === 'memory' && parsed.declaration.recommendation !== false)
-  ) {
-    const ref = selectAgentRef(
-      policy,
+    plugin === 'memory.experience'
+  )
+    config.agentRef = agentRef(
       config.agentRef,
       kind + '.implementation.config.agentRef',
     );
-    selectedAgent = ref ?? evolutionAgentBinding;
-    if (usesAgent) config.agentRef = selectedAgent;
-    if (ref === undefined) {
-      agentBinding = defaultAgentBinding(
-        evolutionAgentBinding,
-        registry,
-        directory,
-      ).toJSON();
-    }
-  }
   if (plugin === 'memory.experience')
     config.policyRef ??= 'policy.memory.dreaming';
   if (plugin === 'reflection.agent')
@@ -301,30 +296,12 @@ export async function validateRuntimeEvolution(
         kind + '.implementation.config' + f.pointer,
       );
   }
-  const goalFile = declaration.goal
-    ? resolve(directory, declaration.goal)
-    : fileURLToPath(
-        new URL(
-          kind === 'memory'
-            ? '../../plugins/memory-agent/goal.md'
-            : '../../plugins/reflection-agent/goals/generic/prompt.md',
-          import.meta.url,
-        ),
-      );
-  await regularResource(goalFile, 'file', kind + '.goal');
-  const goal = new TextDecoder('utf-8', { fatal: true }).decode(
-    await readFile(goalFile),
-  );
-  if (!goal.trim()) throw new Error(kind + '.goal is empty: ' + goalFile);
   const { timeoutSeconds, ...budget } = declaration.budget ?? {};
   const common = {
     plugin,
     config: resolvedConfig,
-    ...(agentBinding ? { agentBinding } : {}),
     trigger,
     observe,
-    goal,
-    goalFile,
     evidenceView: view,
     budget: {
       ...budget,
@@ -345,20 +322,14 @@ export async function validateRuntimeEvolution(
       memory.recommendation === false
         ? false
         : {
+            agentRef:
+              rec.agentRef === undefined && typeof config.agentRef === 'string'
+                ? config.agentRef
+                : agentRef(rec.agentRef, 'memory.recommendation.agentRef'),
             limit: rec.limit ?? 12,
             maxToolCalls: rec.maxToolCalls ?? 6,
             timeoutSeconds: rec.timeoutSeconds ?? 600,
           };
-    if (recommendation && rec.config) {
-      const agent = agentBinding ?? bindings[string(selectedAgent)]!.toJSON();
-      const agentSchema = registry.get(agent.plugin).configSchema;
-      validate(
-        agentSchema,
-        { ...agent.config, ...rec.config },
-        'memory.recommendation.config',
-      );
-      recommendation.config = resolveConfig(rec.config, directory, agentSchema);
-    }
     let internal: Policy | undefined;
     if (plugin === 'memory.experience') {
       const policyRef = string(
@@ -384,15 +355,29 @@ export async function validateRuntimeEvolution(
       ...(memory.shared ? { shared: checkShared(memory.shared) } : {}),
       maxMaterialBytes: memory.evidence?.maxMaterialBytes ?? 262144,
       ...(internal ? { policy: internal.toJSON() } : {}),
-      ...(selectedAgent && !usesAgent
-        ? { recommendationAgent: selectedAgent }
-        : {}),
+      ...(agentBinding ? { agentBinding } : {}),
       recommendation,
     };
     return { ...result, digest: digest(result) };
   }
+  const goalFile = parsed.declaration.goal
+    ? resolve(directory, parsed.declaration.goal)
+    : fileURLToPath(
+        new URL(
+          '../../plugins/reflection-agent/goals/generic/prompt.md',
+          import.meta.url,
+        ),
+      );
+  await regularResource(goalFile, 'file', 'reflection.goal');
+  const goal = new TextDecoder('utf-8', { fatal: true }).decode(
+    await readFile(goalFile),
+  );
+  if (!goal.trim()) throw new Error('reflection.goal is empty: ' + goalFile);
   const result = {
     ...common,
+    ...(agentBinding ? { agentBinding } : {}),
+    goal,
+    goalFile,
     ...(parsed.declaration.evidence?.window
       ? { evidenceWindow: parsed.declaration.evidence.window }
       : {}),

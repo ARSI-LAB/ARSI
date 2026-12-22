@@ -452,6 +452,10 @@ Common `createRuntime` options are listed below; see the [Runtime entrypoint](..
 
 Use `runtime.manager.artifactsFor(id)` for experiment artifacts or `runtime.manager.experimentContext(id)` for both artifacts and workspaces. Set `watchdog: false` in the Recipe for custom `facts`, `artifactsFor` or `workspacesFor`. Custom `facts` must implement `commitAttempt` to commit each attempt and its operation charge atomically.
 
+To [backfill Memory](memory.md#backfill-an-existing-experiment), import `backfillMemory` from `arsi` and preview with `await backfillMemory(runtime.manager, id, { dryRun: true })`. Omit `dryRun` to consolidate pending calls. Backfill tracks usage separately from the original experiment.
+
+Use `runtime.manager.snapshots('memory')` and `runtime.manager.snapshots('reflection')` in place of `manager.memory()` and `manager.reflection()`. These methods access saved snapshots. The project library is managed separately.
+
 Registrations in a host only apply to that Runtime. A separately started CLI loads extensions from the default user-level directory, or from directories selected with `--plugin-dir`.
 
 `Recipe.load` assembles and structurally validates the definition without running prerequisite probes. Use `arsi doctor` with the same extension registrations for CLI preflight. Register a `rsi/doctor` handler for component diagnostics. See [Connecting custom components](doctor.md#4-connecting-custom-components) for the public callback and a complete registration example.

@@ -51,6 +51,30 @@ export interface CycleOptions {
     memory?: MemoryRuntime,
   ): Promise<JsonValue>;
 }
+/** Apply the same edit and evidence scope to online and standalone evolution calls. */
+export function cycleInvoker(
+  root: RuntimeContext,
+  invoke: (
+    binding: string,
+    input: JsonValue,
+    context: RuntimeContext,
+    path: string,
+  ) => Promise<JsonValue>,
+): CycleOptions['invoke'] {
+  return (binding, input, path, scope, validateResourceEdit, memory) =>
+    invoke(
+      binding,
+      input,
+      root.extend({
+        scope,
+        signal: scope.signal,
+        validateResourceEdit,
+        memory,
+      }),
+      path,
+    );
+}
+
 export interface EvolutionCycle {
   identity: string;
   signal: AbortSignal;

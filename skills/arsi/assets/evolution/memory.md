@@ -1,1 +1,0 @@
-Record reusable checking techniques supported by the experiment. State the conditions under which each finding applies. Compare the results with similar findings, keep useful counterexamples, and omit task answers. Leave the library unchanged when the evidence adds nothing.

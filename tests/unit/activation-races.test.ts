@@ -11,7 +11,7 @@ import {
 } from '../../src/contracts/index.js';
 import { CleanupLifecycle } from '../../src/runtime/manager/cleanup.js';
 import { Instances } from '../../src/runtime/manager/instances.js';
-import { RuntimeEvolutionActivation } from '../../src/runtime/manager/activation.js';
+import { RuntimeEvolutionActivation } from '../../src/runtime/evolution/activation.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { ManagedEvents } from '../../src/runtime/services/events.js';
 import { FileFacts } from '../../src/runtime/storage/index.js';

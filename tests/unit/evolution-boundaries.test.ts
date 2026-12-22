@@ -268,7 +268,7 @@ test('Reflection repairs a blocked directory and an unportable name before expor
     (r) => r.kind === 'generated',
   );
   assert.ok(revision);
-  await fixture.manager.reflection().apply(String(revision.ref));
+  await fixture.manager.snapshots('reflection').apply(String(revision.ref));
   assert.equal(
     await readFile(join(root, 'guide/.settings/.instructions'), 'utf8'),
     'Updated',

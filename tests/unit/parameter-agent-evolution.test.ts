@@ -118,12 +118,10 @@ for (const customized of [false, true]) {
               ctx,
               lesson,
               (data) => {
-                assert.match(
-                  string(data.goal),
-                  customized
-                    ? /Scenario Memory instructions/
-                    : /Learn from measured changes/,
-                );
+                assert.equal('goal' in data, false);
+                const experiment = object(object(data.constraints).experiment);
+                assert.equal(experiment.recipe, 'parameter-evolution');
+                assert.equal(experiment.description, 'Tune the batch size.');
                 events.push('memory');
                 if (++memories === 2)
                   throw new Error('Simulated Memory backend failure');
@@ -207,17 +205,12 @@ for (const customized of [false, true]) {
       'Research supported configuration changes.',
     );
     await mkdir(join(root, 'scene'));
-    await writeFile(
-      join(root, 'scene/memory.md'),
-      'Scenario Memory instructions',
-    );
     await writeFile(join(root, 'scene/reflection.md'), reflectionGoal);
     if (customized) {
       await writeFile(
         join(root, 'scene/memory.yaml'),
         JSON.stringify({
           evidence: { view: 'training-summary' },
-          goal: './memory.md',
           implementation: {
             config: { agentRef: 'agent' },
           },
@@ -240,6 +233,7 @@ for (const customized of [false, true]) {
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
         id: 'parameter-evolution',
+        description: 'Tune the batch size.',
         application: {
           plugin: 'evolution.application',
           config: {
@@ -351,7 +345,7 @@ for (const customized of [false, true]) {
     if (customized) {
       const revision = string(subsequent[0]!.revisionRef);
       assert.equal(
-        (await runtime.manager.reflection().apply(revision)).status,
+        (await runtime.manager.snapshots('reflection').apply(revision)).status,
         'applied',
       );
       assert.equal(

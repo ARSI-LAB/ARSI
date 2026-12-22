@@ -1,3 +1,2 @@
 evidence: { view: execution }
 targets: { exclude: [selector] }
-goal: ./memory.md

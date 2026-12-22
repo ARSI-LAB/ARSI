@@ -9,8 +9,9 @@ import type {
 import { canonical, object, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Registry } from '../registry/index.js';
-import type { Instances } from './instances.js';
-import type { CleanupLifecycle } from './cleanup.js';
+import type { Instances } from '../manager/instances.js';
+import type { CleanupLifecycle } from '../manager/cleanup.js';
+import type { Recipe } from '../loaders/recipe.js';
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
@@ -30,7 +31,6 @@ interface RuntimeEvolutionActivationOptions {
   cleanup: CleanupLifecycle;
   event: EventPipeline;
   bindingVersions?: JsonObject;
-  memoryLibrary?: string;
   diagnose(event: string, error: unknown): void;
 }
 
@@ -54,6 +54,16 @@ function parseActivation(value: JsonObject): Activation {
   };
 }
 
+export function evolutionSummary(
+  recipe: Recipe,
+  activation?: RuntimeEvolutionActivation,
+): JsonObject {
+  return {
+    memoryLibrary: recipe.memory?.library ?? null,
+    revisionRefs: { ...activation?.revisionRefs },
+  };
+}
+
 /** Saves the replacement set before switching live instances and retiring prior owners. */
 export class RuntimeEvolutionActivation {
   private readonly bindingState: Record<string, Binding>;
@@ -68,12 +78,6 @@ export class RuntimeEvolutionActivation {
 
   get reflectionRevisionRef(): string | null {
     return this.reflectionHead;
-  }
-  get summary(): JsonObject {
-    return {
-      memoryLibrary: this.options.memoryLibrary ?? null,
-      revisionRefs: { ...this.revisionState },
-    };
   }
   private serialize(write: () => Promise<void>): Promise<void> {
     const result = this.writes.then(write);

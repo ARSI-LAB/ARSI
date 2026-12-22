@@ -1,13 +1,34 @@
 import type {
+  AgentInput,
   JsonObject,
   JsonValue,
   RuntimeContext,
 } from '../../../contracts/index.js';
+import { digest } from '../../../shared/json.js';
+
+/** Only the Runtime may attach extra tools or reference data after admission. */
+export function assertAgentAdmission(
+  request: AgentInput,
+  admitted: AgentInput,
+): void {
+  if (
+    digest(admitted.tools ?? []) !== digest(request.tools ?? []) ||
+    digest(admitted.capture ?? []) !== digest(request.capture ?? [])
+  )
+    throw new Error(
+      'Agent admission cannot change the business tools or capture directories',
+    );
+  if (request.memory || admitted.memory)
+    throw new Error('Agent Memory is supplied by Runtime.');
+}
 
 /** Scoped Runtime tools return data directly and never enter the business delivery journal. */
 export const runtimeTools = Symbol('Runtime tools');
 export interface RuntimeTools {
-  readonly queries?: readonly JsonObject[];
+  receiptMetadata?(
+    bindingId: string,
+    input: JsonObject,
+  ): JsonObject | undefined;
   handles(name: string): boolean;
   execute(
     name: string,

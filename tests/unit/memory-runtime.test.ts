@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
+import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
 import { appendFile, writeFile } from 'node:fs/promises';
 import { stringify } from 'yaml';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
@@ -35,12 +36,14 @@ async function setup(
   config: JsonObject = {},
   rounds = 2,
   steps?: JsonObject[],
+  agentBindings: Record<string, { plugin: string; config: JsonObject }> = {},
 ) {
   const fixture = await managerFixture(execute, {
     register: registerMemory,
     plugins: [scriptedAgent(handler)],
     bindings: {
       backend: { plugin: 'test.backend', config: { model: 'original' } },
+      ...agentBindings,
     },
     budget: { operations: 100 },
     policy: {
@@ -206,8 +209,12 @@ test('Dreaming writes evidence, a later call receives original findings and can 
       return reviewed;
     },
     {
-      recommendation: { limit: 1, maxToolCalls: 2, config: { model: 'light' } },
+      implementation: { config: { agentRef: 'backend' } },
+      recommendation: { limit: 1, maxToolCalls: 2, agentRef: 'reviewer' },
     },
+    2,
+    undefined,
+    { reviewer: { plugin: 'test.backend', config: { model: 'light' } } },
   );
   const result = await f.run();
   const runs = await f.manager.records('test').list('evolution-runs');
@@ -956,10 +963,10 @@ test('Newly completed Agent traces invalidate a stale write and reopen a previou
   assert.equal(reviews, 1);
   assert.equal(status(), 'pending');
   assert.deepEqual(snapshotLibrary(f.lib).experiences, []);
-  await f.manager.backfillMemory('test');
+  await backfillMemory(f.manager, 'test');
   assert.equal(status(), 'processed');
   await extendTrace();
-  await f.manager.backfillMemory('test');
+  await backfillMemory(f.manager, 'test');
   assert.equal(reviews, 3);
   assert.equal(status(), 'processed');
 });
@@ -1036,12 +1043,12 @@ test(
     edit(f.lib, 'default', 'local edit');
     edit(peer, 'peer', 'peer edit');
     assert.equal(await sync.publish(), 'pushed');
-    const result = await f.manager.backfillMemory('test');
+    const result = await backfillMemory(f.manager, 'test');
     assert.deepEqual(result.pending, []);
     assert.deepEqual(stages, ['organizer']);
     assert.equal(finding(f.lib).finding, 'peer edit');
     edit(f.lib, 'default', 'dashboard edit');
-    await f.manager.backfillMemory('test');
+    await backfillMemory(f.manager, 'test');
     assert.deepEqual(stages, ['organizer']);
     await sync.pull();
     assert.equal(finding(peer).finding, 'dashboard edit');

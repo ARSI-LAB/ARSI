@@ -452,6 +452,10 @@ try {
 
 宿主通过 `runtime.manager.artifactsFor(id)` 访问实验制品，或用 `runtime.manager.experimentContext(id)` 同时访问工作区。自定义 `facts`、`artifactsFor` 或 `workspacesFor` 时，在 Recipe 中设置 `watchdog: false`。自定义 `facts` 还需实现 `commitAttempt`，将调用回执与相应的预算变更一并原子提交。
 
+要[补录 Memory](memory_zh.md#补录已有实验)，从 `arsi` 导入 `backfillMemory`，用 `await backfillMemory(runtime.manager, id, { dryRun: true })` 预览。省略 `dryRun` 即可整理待处理调用。补录用量与原实验分开统计。
+
+历史快照的入口从 `manager.memory()` 和 `manager.reflection()` 改为 `runtime.manager.snapshots('memory')` 和 `runtime.manager.snapshots('reflection')`。项目经验库单独管理。
+
 宿主中的注册只对该 Runtime 生效。另行启动 CLI 时，将扩展放入默认用户级目录自动加载，或使用 `--plugin-dir` 指定扩展目录。
 
 `Recipe.load` 装配并检查定义的结构，不执行前提探测。需要 CLI 预检时，使用相同的扩展注册运行 `arsi doctor`。注册 `rsi/doctor` 处理器即可提供组件诊断。公开回调和完整注册示例见[自定义组件如何接入 doctor](doctor_zh.md#4-自定义组件如何接入-doctor)。

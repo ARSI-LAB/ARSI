@@ -8,7 +8,6 @@ export type MemoryInput = {
   origin: string;
   library: string;
   trigger: 'loop' | 'after-step' | 'experiment-end' | 'backfill';
-  goal: string;
   constraints: JsonObject;
   callIds?: string[];
 };
@@ -52,12 +51,11 @@ export const memoryContract = defineContract({
   input_schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['origin', 'library', 'trigger', 'goal', 'constraints'],
+    required: ['origin', 'library', 'trigger', 'constraints'],
     properties: {
       origin: reference,
       library: reference,
       trigger: { enum: ['loop', 'after-step', 'experiment-end', 'backfill'] },
-      goal: reference,
       constraints: { type: 'object' },
       callIds: { type: 'array', items: reference, uniqueItems: true },
     },

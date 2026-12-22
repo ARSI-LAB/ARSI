@@ -690,6 +690,7 @@ import {register,contract,lifecycle,deliveries,admissions,creations,disposals,ap
 import {createRuntime,Recipe,Policy,Binding,proposerContract,operatorProposerContract,operatorSummarizerContract,gridProposerContract,iterativeProposerContract,RuntimeContext,prepareAgentProject} from 'arsi';
 import {RuntimeContext as ContractContext,iterativeProposerContract as ContractsIterativeProposerContract,AgentDeliveryIncompleteError,OperationRejectedError,AgentSessionUnavailableError} from 'arsi/contracts';
 assert.equal(typeof publicApi.requestFileEdit,'function');
+assert.equal(typeof publicApi.backfillMemory,'function');
 assert.equal(publicApi.agentConfigSchema.type,'object');
 assert.equal(RuntimeContext,ContractContext);
 assert.ok(new AgentDeliveryIncompleteError('missing selection') instanceof OperationRejectedError);
@@ -705,6 +706,8 @@ async function packageResource(path){
 }
 const context=new RuntimeContext().extend({traceId:'consumer'});
 const runtime=await createRuntime({rootDirectory:${JSON.stringify(outside)},context});
+assert.deepEqual(await runtime.manager.snapshots('memory').list(),[]);
+assert.deepEqual(await runtime.manager.snapshots('reflection').list(),[]);
 for(const [id,template] of [
  ['evaluator.agentbench',{benchmark:'gsm8k',services:{default:{model:'consumer',base_url:'https://consumer.invalid'}}}],
  ['evaluator.inferencebench',{benchmark:'agentx'}],
@@ -799,7 +802,7 @@ try {
   assert.equal(policy.toJSON().schemaVersion,'rsi.policy/v1');
   if(id==='policy.memory.dreaming'){
    assert.equal(policy.requirements.stage.id,'contract.memory.stage');
-   for(const name of ['lead_system','analyzer_system','organizer_system','recommender_system','work_request','goal']){
+   for(const name of ['lead_system','analyzer_system','organizer_system','recommender_system','work_request']){
     const file=await packageResource(fileURLToPath(new URL('plugins/memory-agent/'+name+'.md',installed)));
     assert.ok((await readFile(file,'utf8')).trim());
    }

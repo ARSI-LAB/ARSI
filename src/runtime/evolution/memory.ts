@@ -158,7 +158,6 @@ export async function remember(
         origin: context.experimentId,
         library: config.library,
         trigger,
-        goal: config.goal,
         constraints: {
           experiment: memoryProjection(
             options.constraints ?? {},

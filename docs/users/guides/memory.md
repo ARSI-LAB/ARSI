@@ -109,7 +109,7 @@ budget: {}
 - **Recipients** depend on `targets`. An empty object `{}` allows all business components that call an Agent to receive findings.
 - **Consolidation** reviews training feedback and execution records after each top-level iteration. With `budget: {}`, the experiment budget applies without an extra time limit per consolidation.
 - **Recommendations** can each supply up to 12 findings, make up to 6 tool calls and take up to 600 seconds.
-- **Model selection** applies to both consolidation and recommendations. If the Policy declares exactly one Agent, Memory reuses it. With zero or multiple Agents, Memory uses the built-in `agent.pi`.
+- **Consolidation and recommendations share an Agent by default.** If the Policy declares exactly one Agent, Memory reuses it. With zero or multiple Agents, Memory uses the built-in `agent.pi`.
 - **Sharing** is off by default. Omitting `shared` keeps the library local.
 
 ### Customize the configuration
@@ -137,30 +137,55 @@ budget: { timeoutSeconds: 300 }
 | --- | --- |
 | `library`, `shared` | Use a single directory name for the library. To reuse findings across machines, see [Enable sharing](#enable-sharing). |
 | `targets.include`, `targets.exclude` | Specify business binding names. Include first, then exclude. `include: []` selects no business bindings. Enabled Reflection participates separately. |
-| `trigger.on`, `trigger.every`, `trigger.step` | `loop` counts top-level iterations. `after-step` counts completions of the specified step. `every` sets how many to count before each review. `step` must identify a unique serial step outside parallel `foreach` branches. Targeting a loop counts once on loop exit. |
+| `trigger` | Set the [consolidation timing and frequency](#consolidation-timing-and-frequency). The default is once per top-level iteration. |
 | `evidence.view` | `training` includes training feedback and execution material. `training-summary` allows only training feedback summaries. `execution` allows pure execution material only. |
 | `includeSteps`, `excludeSteps`, `includeBindings`, `excludeBindings` under `evidence` | Filter sources by arrays of step IDs or binding names. Exclusions win. `targets` controls who receives findings. |
 | `evidence.maxMaterialBytes` | The default limit is 256 KiB per new evidence item, including name, view and text. Larger items remain readable and cannot be attached as truncated evidence. |
-| `goal` | Path to a nonempty UTF-8 file with instructions for consolidating findings. Omit it to use the [built-in instructions](../../../src/plugins/memory-agent/goal.md). |
 | `implementation.contract`, `implementation.ref` | Register any replacement for the built-in plugin under `contract.memory`. |
 | `policyRef`, `agentRef` under `implementation.config` | `policyRef` selects the consolidation workflow. `agentRef` selects an Agent binding declared by the Policy. |
 | `budget.timeoutSeconds` | Set an extra time limit in seconds per consolidation. |
 
-**Normal completion checks remaining calls** even without a top-level loop or before reaching `every`. A coincident final trigger runs only once. Ordinary triggers skip previously failed or unassigned calls with unchanged material. Completion retries them once.
+### Consolidation timing and frequency
 
-### Tune recommendations separately
+`trigger` determines **when to consolidate**. Omitting it is equivalent to `trigger: { on: loop, every: 1 }`, which runs after each top-level iteration. `on` selects what to count. `every` is a positive integer and defaults to `1`.
 
-Omit `recommendation`, set it to `true` or supply an object to enable recommendations. This example overrides only the recommendation backend’s model for `agent.pi`. Use a lightweight model name available on your service.
+| `trigger.on` | What counts | `trigger.step` |
+| --- | --- | --- |
+| `loop` (default) | Count completed top-level iterations and consolidate when the count reaches a multiple of `every`. Without a top-level loop, consolidate at normal completion. | Omit this field. |
+| `after-step` | Count completions of the selected step. If the step is a loop, exiting the whole loop counts once. | Required. Use an ID that identifies one serial step outside parallel `foreach` branches. |
+
+- **Every two iterations.** Set `trigger: { on: loop, every: 2 }`. In a five-iteration experiment, Memory consolidates after iterations 2 and 4 and checks remaining calls from iteration 5 at completion.
+- **After every third training step.** Set `trigger: { on: after-step, step: train, every: 3 }`. Replace `train` with the actual step ID. To review records from that step alone, also set `evidence.includeSteps` to `[train]`.
+- **Only at completion.** Without a top-level loop, keep the defaults. With a top-level loop, use `after-step` to select the last business step if every execution path reaches it exactly once. Without such a step, you cannot guarantee a single trigger at completion.
+
+**Normal completion checks pending calls independently** before generating the final output, even if the count falls short of `every`. A coincident final trigger runs only once. Ordinary triggers skip previously failed or unassigned calls whose material is unchanged. Completion retries those calls once. [Backfill](#backfill-an-existing-experiment) can retry any that remain pending.
+
+### Choose an Agent for recommendations (Recommender)
+
+Recommendations are on by default and reuse the consolidation Agent. To choose a different Agent, set `recommendation.agentRef` to a `contract.agent` binding declared in the Policy’s `require` section. The binding supplies the model, backend and credentials.
+
+Suppose the Policy declares two Agents, `agent` and `reviewer`. This `memory.yaml` uses `agent` for consolidation and `reviewer` for recommendations. Omit `recommendation.agentRef` to adjust only the limits.
 
 ```yaml
+implementation:
+  config:
+    agentRef: agent
 recommendation:
+  agentRef: reviewer
   limit: 6
   timeoutSeconds: 60
   maxToolCalls: 4
-  config: { model: your-lightweight-model }
 ```
 
-`limit` caps the number of findings delivered. `timeoutSeconds` sets a time limit in seconds, also capped at half the remaining task time. `maxToolCalls` limits tool calls. A batch read counts once. Page requests and failed attempts also count. Use `recommendation: false` to turn off recommendations while keeping consolidation and read-only tools. Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds.
+| Option | Meaning |
+| --- | --- |
+| `recommendation` | Omit it, set it to `true` or provide a settings object to enable recommendations. Set it to `false` to keep consolidation and read-only tools without recommendations. |
+| `agentRef` | Defaults to the consolidation Agent. Unknown bindings and bindings of the wrong type fail at startup. |
+| `limit` | Maximum findings to deliver, default 12. |
+| `timeoutSeconds` | Time limit per recommendation, default 600 seconds and capped at half the remaining task time. |
+| `maxToolCalls` | Maximum tool calls, default 6. A batch read counts once. Page requests and failed attempts also count. |
+
+Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds. The old `recommendation.config` field has been removed. To change the model, configure an Agent binding and reference it with `agentRef`.
 
 ## Backfill an existing experiment
 
@@ -224,6 +249,6 @@ In the sample library below, choose `team` and search for `Concurrency 116`. The
 ## Precautions
 
 - `evidence.view` restricts supporting material. Finding text remains visible across the library. Separate training and held-out workloads with distinct libraries and repositories or disable sharing. A public read-only Dashboard hides evidence references and editing controls while exposing finding text.
-- Compare measured models, versions, hardware and workloads. `updatedAt` records editing time. A topic match, timestamp or reference count cannot establish applicability.
+- Compare measured models, versions, hardware and workloads. `updatedAt` records editing time.
 - Libraries live under `.rsi/memory/<library>/`. Omitting `shared` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
-- When migrating configurations, remove `directory` and `implementation.config.prompt`. Select a library with `library` and adjust `trigger` as needed. Omit `goal` to use the built-in consolidation instructions. Historical snapshot commands do not manage this library. For plugin resource revisions see [Reflection](reflection.md).
+- When migrating, remove `goal`, `directory` and `implementation.config.prompt` from `memory.yaml`. Memory uses the experiment description, Policy inputs and visible business records to identify the objective.

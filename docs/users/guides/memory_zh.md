@@ -110,7 +110,7 @@ budget: {}
 - **接收范围**由 `targets` 控制。空对象 `{}` 表示所有调用 Agent 的业务组件都能接收经验。
 - **整理**在每轮顶层循环结束后执行，可以读取训练反馈和执行记录。`budget: {}` 表示单次整理不额外限时，实验预算仍然生效。
 - **推荐**每次最多注入 12 条发现，最多调用 6 次工具，时限为 600 秒。
-- **模型**由整理和推荐共用。Policy 只声明了一个 Agent 时直接复用，未声明或声明了多个时使用内置的 `agent.pi`。
+- **整理和推荐默认共用同一个 Agent**。Policy 只声明了一个 Agent 时直接复用，未声明或声明了多个时使用内置的 `agent.pi`。
 - **共享**默认关闭。省略 `shared` 时，Memory 只读写本机库。
 
 ### 自定义配置
@@ -134,34 +134,59 @@ evidence:
 budget: { timeoutSeconds: 300 }
 ```
 
-| 配置项 | 用法 |
-| --- | --- |
-| `library`、`shared` | 库名只能填单个目录名。要跨机器复用经验，见[开启共享](#开启共享)。 |
-| `targets.include`、`targets.exclude` | 用业务绑定名，先包含再排除。`include: []` 不接入任何业务绑定。已启用的 Reflection 单独接入。 |
-| `trigger.on`、`trigger.every`、`trigger.step` | `loop` 每 `every` 轮顶层循环整理一次。`after-step` 每完成 `every` 次指定步骤整理一次。`step` 必须唯一定位一个串行步骤，不能选并行 `foreach` 分支内的步骤。指定循环本身时，退出整个循环计一次。 |
-| `evidence.view` | `training` 允许训练反馈和执行材料。`training-summary` 只提供训练反馈汇总。`execution` 只提供纯执行材料。 |
-| `evidence` 下的 `includeSteps`、`excludeSteps`、`includeBindings`、`excludeBindings` | 用步骤 ID 或绑定名数组限定整理来源，排除优先。`targets` 只控制谁收到经验。 |
-| `evidence.maxMaterialBytes` | 每份新依据默认最多 256 KiB，按名称、视图和正文合计。超限的材料仍可查阅，不会截断入库。 |
-| `goal` | 整理经验时使用的指导文件路径，文件须为非空 UTF-8 文本。省略时使用[内置整理说明](../../../src/plugins/memory-agent/goal.md)。 |
-| `implementation.contract`、`implementation.ref` | 替换内置插件时需实现 `contract.memory` 并完成注册。 |
-| `implementation.config` 下的 `policyRef`、`agentRef` | `policyRef` 选择整理流程，`agentRef` 指定 Policy 声明的 Agent 绑定。 |
-| `budget.timeoutSeconds` | 给单次整理增加时限，单位为秒。 |
+| 配置项                                                                             | 用法                                                                                                                          |
+| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `library`、`shared`                                                              | 库名只能填单个目录名。要跨机器复用经验，见[开启共享](#开启共享)。                                                                                         |
+| `targets.include`、`targets.exclude`                                             | 用业务绑定名，先包含再排除。`include: []` 不接入任何业务绑定。已启用的 Reflection 单独接入。                                                                 |
+| `trigger`                                                                       | 设置[整理时机与频率](#整理时机与频率)。默认每轮顶层循环结束后整理一次。                                                                |
+| `evidence.view`                                                                 | `training` 允许训练反馈和执行材料。`training-summary` 只提供训练反馈汇总。`execution` 只提供纯执行材料。                                                   |
+| `evidence` 下的 `includeSteps`、`excludeSteps`、`includeBindings`、`excludeBindings` | 用步骤 ID 或绑定名数组限定整理来源，排除优先。`targets` 只控制谁收到经验。                                                                                |
+| `evidence.maxMaterialBytes`                                                     | 每份新依据默认最多 256 KiB，按名称、视图和正文合计。超限的材料仍可查阅，不会截断入库。                                                                             |
+| `implementation.contract`、`implementation.ref`                                  | 替换内置插件时需实现 `contract.memory` 并完成注册。                                                                                         |
+| `implementation.config` 下的 `policyRef`、`agentRef`                               | `policyRef` 选择整理流程，`agentRef` 指定 Policy 声明的 Agent 绑定。                                                                       |
+| `budget.timeoutSeconds`                                                         | 给单次整理增加时限，单位为秒。                                                                                                             |
 
-**实验正常结束时会再检查一次剩余调用**，没有顶层循环或尚未达到 `every` 时也一样。与最后一次触发重合时只执行一次。常规触发跳过材料未变的失败或漏分配调用，结束时补试一次。
+### 整理时机与频率
 
-### 单独调整主动推荐
+`trigger` 决定**什么时候整理**。省略它等同于 `trigger: { on: loop, every: 1 }`，即每轮顶层循环结束后整理一次。`on` 选择计数方式，`every` 是正整数，默认值为 `1`。
 
-`recommendation` 省略、设为 `true` 或对象都会开启推荐。下例给 `agent.pi` 换用轻量模型，只覆盖推荐的同名后端字段。模型名请换成服务实际提供的名称。
+| `trigger.on` | 怎样计数 | `trigger.step` |
+| --- | --- | --- |
+| `loop`（默认） | 每完成 `every` 轮顶层循环整理一次。没有顶层循环时，在实验正常结束时整理。 | 不能填写 |
+| `after-step` | 指定步骤每完成 `every` 次整理一次。选中循环步骤本身时，整个循环退出才计一次。 | 必填。用步骤 ID 唯一定位一个串行步骤，不能选并行 `foreach` 分支内的步骤。 |
+
+- **每两轮整理一次**。写 `trigger: { on: loop, every: 2 }`。如果总共运行 5 轮，第 2、4 轮结束后会整理，实验结束时再检查第 5 轮剩余的调用。
+- **每训练三次整理一次**。写 `trigger: { on: after-step, step: train, every: 3 }`。请把 `train` 换成实际步骤 ID。若还要限定只整理该步骤的记录，在 `evidence` 下设置 `includeSteps: [train]`。
+- **只在结束时整理**。没有顶层循环时保留默认配置。有顶层循环时，可以用 `after-step` 指向所有执行路径都会经过且只执行一次的最后一个业务步骤。如果没有这样的步骤，就无法保证只在结束时触发。
+
+**实验正常结束时会独立检查待整理调用**。即使未达到 `every`，也会在生成最终输出前检查。若与最后一次触发重合，只整理一次。常规触发会跳过材料未变且上次失败或漏分配的调用，结束时再试一次。仍未完成的可[手动补录](#补录已有实验)。
+
+### 单独调整主动推荐（Recommender）
+
+主动推荐默认开启，沿用整理经验的 Agent。要让 Recommender 单独使用另一个 Agent，在 `recommendation.agentRef` 填写 Policy 的 `require` 中声明的 `contract.agent` 绑定名。模型、后端和凭证都从该绑定读取。
+
+假设 Policy 声明了 `agent` 和 `reviewer` 两个 Agent。下面的 `memory.yaml` 让 `agent` 负责整理、`reviewer` 负责推荐。如果只想调整推荐数量和时限，省略 `recommendation.agentRef` 即可。
 
 ```yaml
+implementation:
+  config:
+    agentRef: agent
 recommendation:
+  agentRef: reviewer
   limit: 6
   timeoutSeconds: 60
   maxToolCalls: 4
-  config: { model: your-lightweight-model }
 ```
 
-`limit` 限制注入的发现条数。`timeoutSeconds` 以秒计，推荐还受原任务剩余时间一半的限制。`maxToolCalls` 限制工具调用次数，批量读取计一次，翻页和失败请求也计数。用 `recommendation: false` 可单独关闭推荐，保留整理和只读工具。次数、大小和时限都填正整数，单次超时最多 `2147483` 秒。
+| 选项 | 含义 |
+| --- | --- |
+| `recommendation` | 省略、设为 `true` 或填写配置对象时开启。设为 `false` 只关闭主动推荐，保留整理和只读工具。 |
+| `agentRef` | 省略时复用整理用的 Agent。绑定不存在或类型不符时，启动会报错。 |
+| `limit` | 最多注入多少条发现，默认 12 条。 |
+| `timeoutSeconds` | 单次推荐时限，默认 600 秒，最多占原任务剩余时间的一半。 |
+| `maxToolCalls` | 最多调用几次工具，默认 6 次。批量读取计一次，翻页和失败请求也计数。 |
+
+次数、大小和时限都填正整数，单次超时最多 `2147483` 秒。旧配置中的 `recommendation.config` 已移除。要换模型，请先配置对应的 Agent 绑定，再用 `agentRef` 引用。
 
 ## 补录已有实验
 
@@ -225,6 +250,6 @@ arsi memory import ./team.json --library review
 ## 注意事项
 
 - `evidence.view` 限制材料回查，经验正文仍在同库共享。训练和留出评测需要隔离时，请分库并使用不同仓库或关闭共享。公开只读 Dashboard 隐藏依据引用和编辑入口，经验正文仍可见。
-- 优先比较实测模型、版本、硬件和负载。`updatedAt` 是编辑时间。主题命中、更新时间或引用次数都不能证明结论适用于当前任务。
+- 优先比较实测模型、版本、硬件和负载。`updatedAt` 是编辑时间。
 - 库位于 `.rsi/memory/<library>/`。省略 `shared` 只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
-- 迁移旧配置时，移除 `directory` 和 `implementation.config.prompt`，用 `library` 选择经验库，并按需调整 `trigger`。使用内置整理说明时无需提供 `goal`。旧实验的快照命令不管理当前经验库。插件资源修订见 [Reflection](reflection_zh.md)。
+- 迁移旧配置时，从 `memory.yaml` 移除 `goal`、`directory` 和 `implementation.config.prompt`。整理时会结合实验描述、Policy 输入和可见的业务记录判断任务目标。

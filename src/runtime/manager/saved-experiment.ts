@@ -1,0 +1,139 @@
+import type {
+  Binding,
+  JsonObject,
+  RuntimeContext,
+} from '../../contracts/index.js';
+import { string } from '../../shared/json.js';
+import { acquireResourceGate } from '../evolution/exclusion.js';
+import { Recipe } from '../loaders/recipe.js';
+import { Policy } from '../policy/index.js';
+import type { Registry } from '../registry/index.js';
+import { ExperimentRecords } from '../storage/experiment-records.js';
+import { BudgetLedger } from './budget.js';
+import type { CallExecutor } from './calls.js';
+import { assertDefinitionLock } from './definition-lock.js';
+import { ExperimentExecution } from './execution.js';
+import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
+import type { Manager } from './index.js';
+
+interface IndependentExecution {
+  context: RuntimeContext;
+  invoke: CallExecutor['invoke'];
+  readonly usage: Record<string, number>;
+  readonly diagnostics: readonly string[];
+}
+
+export interface SavedExperiment {
+  definition: JsonObject;
+  recipe: Recipe;
+  registry: Registry;
+  context: RuntimeContext;
+  /** Acquire exclusive access only when the caller commits to running operations. */
+  execute(
+    bindings: Record<string, Binding>,
+    operation: (execution: IndependentExecution) => Promise<JsonObject>,
+  ): Promise<JsonObject>;
+}
+
+/** Inspect a locked experiment without resuming its Policy or debiting its budget. */
+export async function withSavedExperiment(
+  manager: Manager,
+  id: string,
+  controller: AbortController,
+  signal: AbortSignal,
+  inspect: (experiment: SavedExperiment) => Promise<JsonObject>,
+): Promise<JsonObject> {
+  signal.throwIfAborted();
+  const records = new ExperimentRecords(id, manager.records(id));
+  const { registry } = manager.options;
+  const definition = await records.definition();
+  assertDefinitionLock(definition);
+  const policy = new Policy(definition.policy, {
+    sourcePath: string(definition.policySourcePath),
+    contracts: registry,
+  });
+  const recipe = await Recipe.fromJSON(definition.recipe, registry, {
+    sourcePath: string(definition.recipeSourcePath),
+    policy,
+    lockedEvolution: true,
+  });
+  const base = manager.experimentContext(id).extend({ signal });
+  return inspect({
+    definition,
+    recipe,
+    registry,
+    context: base,
+    async execute(bindings, operation) {
+      signal.throwIfAborted();
+      const gate = await acquireResourceGate(manager.directory);
+      let unlock: () => Promise<void>;
+      try {
+        if (await isWatchdogActive(manager.directory, id))
+          throw new Error('Experiment execution is active');
+        unlock = await acquireExecutionLock(
+          manager.directory,
+          id,
+          gate,
+          controller,
+        );
+      } finally {
+        await gate.release();
+      }
+      try {
+        if ((await records.definition()).digest !== definition.digest)
+          throw new Error(
+            'Experiment definition changed. Run the command again.',
+          );
+        signal.throwIfAborted();
+        const diagnostics: string[] = [];
+        const diagnose = (name: string, error: unknown): void => {
+          diagnostics.push(name + ': ' + records.describeError(error));
+        };
+        const budget = new BudgetLedger(undefined, {}, (error) =>
+          controller.abort(error),
+        );
+        const execution = new ExperimentExecution({
+          base,
+          records,
+          registry,
+          budget,
+          signal,
+          diagnose,
+        });
+        const cleanup = new AbortController();
+        const { calls } = execution.bind({
+          bindings,
+          revisionRefs: {},
+          cleanup: cleanup.signal,
+          onFailure: (error, caller) => diagnose(caller.bindingId, error),
+        });
+        try {
+          return await operation({
+            context: execution.context('_root', 'root'),
+            invoke: calls.invoke,
+            get usage() {
+              return budget.usage;
+            },
+            diagnostics,
+          });
+        } finally {
+          calls.close();
+          execution.events.stop();
+          try {
+            await calls.idle();
+            await calls.unconfirmed();
+          } finally {
+            try {
+              await execution.instances.disposeAll();
+            } finally {
+              cleanup.abort();
+              await execution.events.dispose();
+            }
+          }
+        }
+      } finally {
+        await unlock();
+      }
+    },
+  });
+}

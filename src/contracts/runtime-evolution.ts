@@ -1,6 +1,7 @@
 import type { JsonObject } from './json.js';
 
-export type RuntimeEvolutionKind = 'memory' | 'reflection';
+export const runtimeEvolutionKinds = ['memory', 'reflection'] as const;
+export type RuntimeEvolutionKind = (typeof runtimeEvolutionKinds)[number];
 export type RuntimeEvolutionDeclaration = boolean | { configFile: string };
 export type RuntimeEvolutionTrigger = {
   on: 'loop-iteration' | 'loop-end' | 'experiment-end' | 'after-step';
@@ -38,14 +39,13 @@ type RuntimeEvolutionFile = {
   trigger?: Partial<RuntimeEvolutionTrigger>;
   evidence?: EvidenceDeclaration;
   implementation?: { contract?: string; ref?: string; config?: JsonObject };
-  goal?: string;
   budget?: RuntimeEvolutionBudget;
 };
 export type MemoryRecommendation = {
+  agentRef?: string;
   limit?: number;
   timeoutSeconds?: number;
   maxToolCalls?: number;
-  config?: JsonObject;
 };
 export type MemoryConfiguration = Omit<
   RuntimeEvolutionFile,
@@ -88,6 +88,7 @@ export const reflectionParameterRulesSchema = {
 };
 type ParameterSelection = Record<string, ReflectionParameterRules>;
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
+  goal?: string;
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
   targets: { exclude?: ResourceSelection } & (
     | { include: ResourceSelection; parameters?: ParameterSelection }
@@ -130,7 +131,6 @@ export const runtimeEvolutionDeclarationSchema: JsonObject = {
 };
 const common = {
   trigger: runtimeEvolutionTriggerSchema,
-  goal: name,
   budget: {
     type: 'object',
     properties: {
@@ -187,16 +187,16 @@ export function runtimeEvolutionFileSchema(
                   type: 'object',
                   additionalProperties: false,
                   properties: {
+                    agentRef: name,
                     limit: positive,
                     maxToolCalls: positive,
                     timeoutSeconds: common.budget.properties.timeoutSeconds,
-                    config: { type: 'object' },
                   },
                 },
               ],
             },
           }
-        : {}),
+        : { goal: name }),
       evidence: {
         type: 'object',
         additionalProperties: false,

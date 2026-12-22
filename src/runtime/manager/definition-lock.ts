@@ -3,7 +3,6 @@ import { basename, dirname, join } from 'node:path';
 import type {
   ArtifactStore,
   JsonObject,
-  JsonValue,
   JsonSchema,
 } from '../../contracts/index.js';
 import { object, string, digest } from '../../shared/json.js';
@@ -11,11 +10,8 @@ import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { pointerParent } from '../loaders/config.js';
 import type { Recipe } from '../loaders/recipe.js';
 import type { Registry } from '../registry/index.js';
-import {
-  parseLockedConfig,
-  type MemoryConfig,
-  type ReflectionConfig,
-} from '../evolution/schema.js';
+import { runtimeEvolutionKinds } from '../../contracts/runtime-evolution.js';
+import { evolutionResourceSchemas } from '../evolution/schema.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { inside } from '../storage/index.js';
 
@@ -23,13 +19,6 @@ export const definitionLockVersion = 'rsi.definition-lock/v3';
 
 export function definitionArchiveId(id: string, locked: JsonObject): string {
   return digest({ id, definition: locked.digest });
-}
-
-export function parseLockedMemory(value: JsonValue): MemoryConfig {
-  return parseLockedConfig('memory', value);
-}
-export function parseLockedReflection(value: JsonValue): ReflectionConfig {
-  return parseLockedConfig('reflection', value);
 }
 
 export function readResourceOrigins(
@@ -159,7 +148,7 @@ export async function lockDefinition(
     const binding = object(entry);
     await capture(string(binding.plugin), object(binding.config), name);
   }
-  const evolution: JsonObject = { memory: null, reflection: null };
+  const evolution: JsonObject = {};
   const synthesized = recipe.bindings[evolutionAgentBinding];
   if (synthesized) {
     const id = synthesized.pluginId;
@@ -173,9 +162,12 @@ export async function lockDefinition(
         'Locked runtime evolution Agent implementation changed: ' + id,
       );
   }
-  for (const kind of ['memory', 'reflection'] as const) {
+  for (const kind of runtimeEvolutionKinds) {
     const module = recipe[kind];
-    if (!module) continue;
+    if (!module) {
+      evolution[kind] = null;
+      continue;
+    }
     const owner = '_' + kind;
     const data = object(structuredClone(module));
     if (previous && previous[kind]) {
@@ -211,10 +203,8 @@ export async function lockDefinition(
       undefined,
       '/config',
     );
-    const fields = await capture('', data, owner, {
-      type: 'object',
-      properties: { goalFile: { type: 'string', 'x-rsi-path': 'file' } },
-    });
+    const schema = evolutionResourceSchemas[kind];
+    const fields = schema ? await capture('', data, owner, schema) : {};
     data.digest = digest({
       configuration: module.digest,
       pluginResources: bindingVersions[owner],

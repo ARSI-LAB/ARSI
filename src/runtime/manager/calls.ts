@@ -4,6 +4,10 @@ import type {
   CallOutcome,
 } from '../storage/experiment-records.js';
 import { activeTools } from '../services/agent-execution/runtime-tools.js';
+import {
+  isEvolutionBinding,
+  scopeEvolutionCall,
+} from '../evolution/bindings.js';
 import { persistFact } from '../storage/persistence-error.js';
 import {
   AgentDeliveryIncompleteError,
@@ -48,10 +52,12 @@ import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
-interface CallExecutorOptions {
+export interface CallExecutorOptions {
   records: ExperimentRecords;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
+  /** Keep the call's logical identity while leasing the selected live binding. */
+  aliases?: ReadonlyMap<string, string>;
   retryCalls?: ReadonlyMap<string, JsonObject>;
   retryRef?: string;
   onReusedCall?(receipt: JsonObject): void;
@@ -215,8 +221,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     let definition: OperationDefinition;
     let agentInput: JsonObject | undefined;
     let project: string | undefined;
+    const instanceId = options.aliases?.get(bindingId) ?? bindingId;
     try {
-      const selected = options.binding(bindingId);
+      const selected = options.binding(instanceId);
       if (!selected) throw new Error(`Unknown binding ${bindingId}`);
       definition = options.registry.get(selected.plugin);
       json(input);
@@ -297,14 +304,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       return output;
     };
     const evolutionCall =
-      bindingId === '_memory' ||
-      bindingId === '_recommender' ||
-      bindingId === '_reflection' ||
-      optionalCalls.has(caller.callId);
+      isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
     const job = (async (): Promise<JsonValue> => {
-      let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
-        memory: bindingId === '_memory' ? caller.memory : undefined,
-      });
+      let ctx = scopeEvolutionCall(context(bindingId, callId, caller));
       const parentSignal = ctx.signal;
       if (deadlineSignal)
         ctx = ctx.extend({ signal: deadlineSignal, [timedAgentCall]: callId });
@@ -326,9 +328,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ? options.onReusedCall
           : undefined;
       // Read the active binding after the receipt lookup, in the same turn as lease acquisition.
-      const binding = options.binding(bindingId);
+      const binding = options.binding(instanceId);
       if (!binding) throw new Error(`Unknown binding ${bindingId}`);
-      const revisionRef = options.revisionRefs[bindingId];
+      const revisionRef = options.revisionRefs[instanceId];
       const sameRequest =
         !prior ||
         !options.retryRef ||
@@ -414,7 +416,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           },
         });
       }
-      const lease = await options.operation(bindingId, binding);
+      const lease = await options.operation(instanceId, binding);
       ctx = ctx.extend({ event: lease.event });
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
@@ -511,17 +513,16 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const commit = (value: CallOutcome): Promise<boolean> => {
           const write = writes.then(async () => {
             if (committed) return false;
-            const queries =
-              agentInput && (agentInput.memory || bindingId === '_recommender')
-                ? activeTools(ctx)?.queries
-                : undefined;
+            const toolMetadata =
+              agentInput &&
+              activeTools(ctx)?.receiptMetadata?.(bindingId, agentInput);
             await records.finishCall(receipt, {
               ...value,
-              ...(queries?.length
+              ...(toolMetadata
                 ? {
                     metadata: {
                       ...object(receipt.metadata ?? {}),
-                      memoryQueries: structuredClone([...queries]),
+                      ...toolMetadata,
                     },
                   }
                 : {}),

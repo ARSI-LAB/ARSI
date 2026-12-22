@@ -114,7 +114,7 @@ export class MemoryTools implements RuntimeTools {
     { experience: Experience; observation: Observation }
   >();
   readonly queried = new Set<string>();
-  readonly queries: JsonObject[] = [];
+  private readonly queries: JsonObject[] = [];
   private readonly missing = new Set<string>();
   private readonly failedWrites = new Map<string, string>();
   private readonly materials = new Set<string>();
@@ -126,6 +126,14 @@ export class MemoryTools implements RuntimeTools {
   }
   constructor(private readonly options: ToolOptions) {
     this.tools = memoryTools(options.role);
+  }
+  receiptMetadata(
+    bindingId: string,
+    input: JsonObject,
+  ): JsonObject | undefined {
+    if (!this.queries.length || (!input.memory && bindingId !== '_recommender'))
+      return;
+    return { memoryQueries: structuredClone(this.queries) };
   }
   handles(name: string): boolean {
     return this.tools.some((tool) => tool.name === name);

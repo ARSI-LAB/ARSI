@@ -1080,8 +1080,8 @@ test('a truncated sibling is marked unreadable without breaking named evolution 
     manager.artifactsFor,
     manager.directory,
   );
-  assert.deepEqual(await manager.memory().list('test'), []);
-  assert.deepEqual(await manager.reflection().list('test'), []);
+  assert.deepEqual(await manager.snapshots('memory').list('test'), []);
+  assert.deepEqual(await manager.snapshots('reflection').list('test'), []);
   assert.equal(
     (await queries.experiments()).items.find((item) => item.id === 'sibling')
       ?.status,
@@ -1095,14 +1095,20 @@ test('a truncated sibling is marked unreadable without breaking named evolution 
   };
   await manager.records('test').write('memory-revisions', 'saved', revision);
   const preview = await manager
-    .memory()
+    .snapshots('memory')
     .show('saved', { experimentId: 'test' });
   assert.equal(preview.memoryID, 'saved');
   assert.equal(preview.applicationAllowed, false);
   assert.match(JSON.stringify(preview.restrictions), /workspace safety/);
-  await assert.rejects(manager.memory().apply('saved'), /Truncated committed/);
+  await assert.rejects(
+    manager.snapshots('memory').apply('saved'),
+    /Truncated committed/,
+  );
   await assert.rejects(manager.list(), /Truncated committed/);
-  await assert.rejects(manager.memory().list('sibling'), /Truncated committed/);
+  await assert.rejects(
+    manager.snapshots('memory').list('sibling'),
+    /Truncated committed/,
+  );
 });
 
 test('attempt selection keeps failed inputs, instructions, traces and payloads under their original owner', async (t) => {

@@ -60,7 +60,6 @@ export const createMemoryAgent: OperationDefinition<
               prompts[role],
               task,
               JSON.stringify({
-                goal: input.goal,
                 constraints: input.constraints,
                 ...stage.request,
               }),

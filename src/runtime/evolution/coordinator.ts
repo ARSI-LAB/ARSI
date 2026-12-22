@@ -6,9 +6,11 @@ import type { BusinessDispatch } from '../policy/executor.js';
 import type { PolicyCheckpoints } from '../policy/checkpoint.js';
 import type { JsonObject } from '../../contracts/json.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
-import type { RuntimeEvolutionActivation } from '../manager/activation.js';
+import type { RuntimeEvolutionActivation } from './activation.js';
+import type { Recipe } from '../loaders/recipe.js';
+import type { ManagedEvents } from '../services/events.js';
 import { MemoryHistory } from './memory-history.js';
-import { remember } from './memory.js';
+import { memoryConstraints, pullOnStartup, remember } from './memory.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { reflect, type ReflectionOptions } from './reflection.js';
 import type { CycleOptions } from './runner.js';
@@ -24,10 +26,7 @@ type CoordinatorOptions = Pick<
   | 'summaryEvidence'
 > & {
   diagnose(name: string, error: unknown): void;
-  memory?: MemoryConfig;
-  constraints?: JsonObject;
-  lastStep?: string;
-  reflection?: ReflectionConfig;
+  recipe: Recipe;
   activation: RuntimeEvolutionActivation;
   attempt?: string;
   sourceResources: ReflectionOptions['sourceResources'];
@@ -43,11 +42,26 @@ export class RuntimeEvolutionCoordinator {
   private finalMemoryDone = false;
 
   constructor(private readonly options: CoordinatorOptions) {
-    this.memory = options.memory;
-    this.reflection = options.reflection;
+    this.memory = options.recipe.memory;
+    this.reflection = options.recipe.reflection;
   }
 
-  async registerMemory(): Promise<void> {
+  async start(events: ManagedEvents, continuing: boolean): Promise<void> {
+    if (continuing) await this.restore();
+    if (!this.memory && !this.reflection) return;
+    const scope = events.prepare('_evolutionBoundaries');
+    this.subscribe(scope.event);
+    events.activate(scope);
+    if (this.memory)
+      await pullOnStartup(
+        this.options.context,
+        this.memory,
+        this.options.diagnose,
+      );
+  }
+
+  /** A failed step can leave committed receipts without a boundary. Do not start a new review. */
+  async recordPending(): Promise<void> {
     if (!this.memory) return;
     try {
       await new MemoryHistory(this.options.context, this.memory).select(
@@ -58,7 +72,7 @@ export class RuntimeEvolutionCoordinator {
     }
   }
 
-  subscribe(event: EventPipeline): void {
+  private subscribe(event: EventPipeline): void {
     for (const kind of ['memory', 'reflection'] as const) {
       const config = this[kind];
       if (!config) continue;
@@ -77,14 +91,15 @@ export class RuntimeEvolutionCoordinator {
           this.memory &&
           boundary.boundary === 'step-completed'
         ) {
-          await this.registerMemory();
+          await this.recordPending();
         }
         if (!completed && !matchesBoundary(trigger, boundary)) return;
         // Share the final checkpoint across coinciding boundaries, including recovery.
         const final =
           completed ||
           (kind === 'memory' &&
-            boundary.stepPath === 'steps/' + this.options.lastStep &&
+            boundary.stepPath ===
+              'steps/' + this.options.recipe.policy.steps.at(-1)?.id &&
             (boundary.boundary === 'step-completed' ||
               boundary.finalIteration));
         const path =
@@ -104,7 +119,7 @@ export class RuntimeEvolutionCoordinator {
     }
   }
 
-  async restore(): Promise<void> {
+  private async restore(): Promise<void> {
     const { context, activation } = this.options;
     const records = context.facts.scan
       ? context.facts.scan('evolution-runs')
@@ -175,7 +190,7 @@ export class RuntimeEvolutionCoordinator {
         : this.memory.trigger.on === 'after-step'
           ? 'after-step'
           : 'loop',
-      constraints: this.options.constraints,
+      constraints: memoryConstraints(this.options.recipe),
     });
   }
 }

@@ -10,6 +10,7 @@ import {
 } from 'commander';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { Runtime } from '../../runtime/context.js';
+import { backfillMemory } from '../../runtime/evolution/memory-backfill.js';
 import { ExperienceLibrary } from '../../runtime/storage/experience-library.js';
 import {
   exportMemory,
@@ -218,7 +219,7 @@ export async function runCommand(
       ) =>
         runAction(command, async () => {
           const { manager } = await openRuntime();
-          const report = await manager.backfillMemory(id, {
+          const report = await backfillMemory(manager, id, {
             signal: context.signal,
             config: options.config,
             callIds: options.call,
@@ -312,7 +313,7 @@ export async function runCommand(
       )
       .action((id: string | undefined, _options: unknown, command: Command) =>
         runJson(command, ({ manager }) =>
-          manager[kind]().list(id || undefined),
+          manager.snapshots(kind).list(id || undefined),
         ),
       );
     for (const operation of ['show', 'apply'] as const) {
@@ -325,7 +326,7 @@ export async function runCommand(
         .action((id: string, options: { to?: string }, command: Command) => {
           if (!id) throw new Error(`${idLabel} is required`);
           return runJson(command, ({ manager }) =>
-            manager[kind]()[operation](id, options),
+            manager.snapshots(kind)[operation](id, options),
           );
         });
     }

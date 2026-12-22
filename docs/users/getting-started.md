@@ -210,6 +210,10 @@ Inspect the saved experiment status, Measurement status and coverage, and scores
 
 ## Next steps
 
+Browse [Harness examples](../../examples/harness/README.md) by Harness, Policy and editable scope.
+
+- [Check Solver support](guides/solver-matrix.md) for your program and resources.
+- [Replay a Harness evaluation](guides/running-experiments.md#replay-a-harness-evaluation) or [use the selected candidate outside ARSI](guides/harness-delivery.md).
 - [Understand how a Recipe runs](concepts/architecture.md) and how the Runtime coordinates the Application, Policy, and plugins.
 - [Choose a built-in Policy and its components](guides/built-in-components.md) for your optimization target and evaluation setup.
 - [Configure experiments](guides/configuration.md), including Recipe fields, plugin bindings, Agents, environment variables, and budgets.

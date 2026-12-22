@@ -210,6 +210,10 @@ arsi show terminal-skills-01 # Inspect the saved status and results
 
 ## 下一步
 
+按 Harness、Policy 和可编辑范围选择 [Harness 示例](../../examples/harness/README.zh-CN.md)。
+
+- [查询 Solver 能力](guides/solver-matrix_zh.md)，确认程序与资源的支持范围。
+- [独立复测 Harness 候选](guides/running-experiments_zh.md#独立复测-harness-候选)，或[脱离 ARSI 使用优化成果](guides/harness-delivery_zh.md)。
 - [了解 Recipe 如何执行](concepts/architecture_zh.md)，以及 Runtime 如何协调 Application、Policy 和插件。
 - [选择内置 Policy 和组件](guides/built-in-components_zh.md)，匹配你的优化目标和评测环境。
 - [配置实验](guides/configuration_zh.md)，了解 Recipe 字段、插件绑定、Agent 与环境变量及预算。

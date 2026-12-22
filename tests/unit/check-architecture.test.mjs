@@ -125,8 +125,25 @@ test('architecture checks module boundaries, public layout, and the exact shrink
     "import '../../../shared/agent-project.js';",
   );
   mkdirSync(path.join(root, 'src/plugins/incomplete'));
+  const native = 'src/plugins/application-harness/native/';
+  for (const name of ['index', 'schema', 'service'])
+    write('src/plugins/application-harness/' + name + '.ts');
+  write(native + 'example/config.ts');
+  write(native + 'registry.ts', "import './example/config.js';");
+  write(native + 'inventory.ts', "import './example/config.js';");
+  write('src/plugins/shared/evaluator-adapter/harness-template.ts');
+  write(
+    'src/runtime/loaders/alternate.ts',
+    "import '../../plugins/shared/evaluator-adapter/harness-template.js';",
+  );
   const errors = checkArchitecture(root);
   const expected = [
+    [native + 'inventory.ts', 1, native + 'example/config.ts'],
+    [
+      'src/runtime/loaders/alternate.ts',
+      1,
+      'src/plugins/shared/evaluator-adapter/harness-template.ts',
+    ],
     ['src/contracts/model.ts', 1, 'src/runtime/storage/index.ts'],
     ['src/contracts/model.ts', 2, 'src/plugins/proposer-agent/index.ts'],
     ['src/contracts/model.ts', 3, 'src/entries/cli.ts'],

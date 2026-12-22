@@ -18,6 +18,8 @@
 | `arsi doctor <recipe.yaml>`            | 检查生效配置、本地资源和运行前提，不运行实验。                                                |
 | `arsi run <recipe.yaml>`               | 启动或续跑实验并保存记录。                                                                    |
 | `arsi export-harness <id> <directory>` | 导出指定的 Harness 候选。 |
+| `arsi apply-harness <id>` | 预览写回安装目录的改动。 |
+| `arsi rollback-harness <receipt>` | 按回执预览回滚。 |
 | `arsi list`                            | 列出已保存的实验。                                                                            |
 | `arsi show <experiment-id>`            | 输出已保存的实验状态、结果和错误信息。                                                        |
 | `arsi cancel <experiment-id>`          | 向指定实验发送取消请求。                                                                      |

@@ -18,6 +18,8 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi doctor <recipe.yaml>`            | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                  |
 | `arsi run <recipe.yaml>`               | Start or resume an experiment and persist its records.                                                                                    |
 | `arsi export-harness <id> <directory>` | Export a selected Harness candidate. |
+| `arsi apply-harness <id>` | Preview changes to an installation. |
+| `arsi rollback-harness <receipt>` | Preview restoration from a receipt. |
 | `arsi list`                            | List saved experiments.                                                                                                                   |
 | `arsi show <experiment-id>`            | Print saved experiment status, output, and error information.                                                                             |
 | `arsi cancel <experiment-id>`          | Send a cancellation request to the specified experiment.                                                                                  |

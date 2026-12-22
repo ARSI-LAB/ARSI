@@ -23,7 +23,7 @@ Use `algorithm: greedy` in a short recipe. Its built-in Policy, `policy.greedy`,
 | `[skill]` | Create or update a Skill Markdown file. A supplied project stays fixed. |
 | `[source]` | Edit only files matching `optimization.source.include` in a supplied project. |
 | `[source, skill]` | Edit both within one candidate, as in the configuration below. |
-| Named resources | Select individual files, fields and operations. Add `source: true` and a source scope for joint optimization. |
+| Named resources | Select individual files, fields and operations. Add `source: true` and a source scope for [joint optimization](../../../examples/harness/dsh-greedy/joint/recipe.yaml). |
 
 ```yaml
 algorithm: greedy

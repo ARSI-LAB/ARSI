@@ -12,6 +12,7 @@ import {
 } from './report.js';
 
 interface ExecuteRunOptions {
+  native?: import('../../../runtime/loaders/native-inputs.js').NativeOptions;
   allowNativeAuthInDocker?: boolean;
   id?: string;
   resume: boolean;
@@ -22,10 +23,18 @@ interface ExecuteRunOptions {
 export async function executeRun(
   manager: Manager,
   recipePath: string,
-  { id, resume, signal, logging, allowNativeAuthInDocker }: ExecuteRunOptions,
+  {
+    id,
+    resume,
+    signal,
+    logging,
+    allowNativeAuthInDocker,
+    native,
+  }: ExecuteRunOptions,
 ): Promise<JsonObject> {
   const showDetails = showsCargoRunDetails();
   const options = {
+    ...(native ? { native } : {}),
     ...(allowNativeAuthInDocker && { allowNativeAuthInDocker }),
     id,
     resume,

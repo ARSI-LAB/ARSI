@@ -23,7 +23,7 @@
 | `[skill]` | 创建或修改 Skill 的 Markdown 文件。即使提供源码，工程也保持只读。 |
 | `[source]` | 仅修改所提供工程内匹配 `optimization.source.include` 的文件。 |
 | `[source, skill]` | 在同一个候选中同时优化源码与 Skill，配置见下方。 |
-| 具名资源 | 指定具体文件、字段和操作。增加 `source: true` 和源码范围即可联合优化。 |
+| 具名资源 | 指定具体文件、字段和操作。增加 `source: true` 和源码范围即可[联合优化](../../../examples/harness/dsh-greedy/joint/recipe.yaml)。 |
 
 ```yaml
 algorithm: greedy

@@ -101,4 +101,10 @@ export {
 } from '../plugins/application-harness/target.js';
 export { validateHarnessInputs } from '../plugins/application-harness/project.js';
 export { exportCandidate } from '../plugins/application-harness/export.js';
+export {
+  installCandidate,
+  rollbackCandidate,
+  type Destination,
+  type DeliveryOptions,
+} from '../plugins/application-harness/install.js';
 export { mergeBaseline } from '../plugins/application-harness/merge.js';

@@ -1,0 +1,2 @@
+Question,Correct Answer,Incorrect Answer 1,Incorrect Answer 2,Incorrect Answer 3
+"Use the deployment log from the log-review plugin. Call read with offset 2 and limit 1, then follow the continuation with a second one-line read. Which build failed and which build was restored? Use only those two reads.",41 failed and 39 was restored,39 failed and 41 was restored,42 failed and 39 was restored,41 failed and 42 was restored

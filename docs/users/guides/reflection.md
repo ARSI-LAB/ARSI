@@ -6,34 +6,36 @@ Reflection can tune plugin parameters, edit resource files or do both in a singl
 
 ## Enable or override Reflection
 
-A Policy sets `defaults.reflection` and a Recipe overrides it with `reflection`:
+Reflection is **off** unless the Recipe opts in. Memory has its own switch. Omitting `reflection` or setting it to `false` creates no Reflection calls or runs.
 
-| Value | Behavior |
-| --- | --- |
-| Omitted | Recipe inherits `defaults.reflection` from the Policy. If the Policy also omits it, Reflection stays **off**. |
-| `false` | Disable Reflection. |
-| `true` | Use the configuration file in the Policy’s `defaults.reflection`. Loading fails if the Policy supplies no file. |
-| `{ configFile: <path> }` | Load a complete Reflection YAML file relative to the declaring Policy or Recipe file. A Recipe file replaces the Policy file. |
+- Set `reflection: true` to edit tunable plugin settings. If present, the Policy preset supplies the trigger, evidence filters, scalar constraints and budget. It cannot authorize file edits.
+- Set `reflection: { configFile: ./reflection.yaml }` to use a complete configuration relative to the Recipe. This replaces the preset. Copy any evidence filters, limits and trigger rules you need.
 
 ### Built-in Policy defaults
 
-The six built-in Agent Policies each supply a Reflection configuration; Parameter Grid and Optuna disable Reflection by default:
+The following presets apply only after opt-in. No preset grants access to prompts or Skills. Some example Recipes explicitly grant file access in their own configuration.
 
-| Policy | Default Reflection configuration |
+| Policy | Preset |
 | --- | --- |
-| `policy.wikiskill` | Enabled (`./reflection.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, test]`, `targets.include: { proposer: '*' }`. |
-| `policy.gym-rsi` | Enabled (`./reflection.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, promotion]`, `targets.include: { proposer: '*' }`. |
-| `policy.harness2` | Enabled (`./reflection.yaml`): `trigger: { on: loop }` (after each task), `evidence.view: execution` (verifier-blind), `targets.include: { invariantProposer: '*', domainProposer: '*' }`, `budget: { timeoutSeconds: 3600 }`. |
-| `policy.gepa` | Enabled (`./reflection.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`, `targets.include: { proposer: '*' }`. |
-| `policy.parameter-agent` | Enabled (`./reflection.yaml`): `trigger: { on: loop }`, `evidence.view: training`, `targets.include: { proposer: '*' }`. |
-| `policy.operator-search` | Enabled. At `before_metrics_proposal` in each entered metrics round from round 2 onward, Reflection uses cumulative training evidence. It can revise `proposer.promptsDirectory`, `summarizer.promptFile`, the Proposer’s `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
-| `policy.parameter-grid`, `policy.parameter-optuna` | Disabled by default (`defaults.reflection: false`). |
-
-Operator Search repeats static diagnosis on the next attempt if Reflection changed the Proposer prompts or the previous diagnosis was incomplete.
+| `policy.wikiskill` | Training evidence excludes `baseline`, `baseline_score`, `validate` and `test`. |
+| `policy.gym-rsi` | Training evidence excludes `baseline`, `baseline_score`, `validate` and `promotion`. |
+| `policy.harness2` | Execution evidence after each task with a 3600-second timeout. |
+| `policy.gepa` | Training evidence from `proposal` and `proposal_evaluation`. |
+| `policy.operator-search` | After `before_metrics_proposal` from metrics round 2 onward, use cumulative training evidence. Tune `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
+| `policy.parameter-agent`, `policy.parameter-grid`, `policy.parameter-optuna` | Runtime defaults, including `loop` and training evidence. |
 
 ## Configuration file reference
 
-Declare `targets.include`, `targets.parameters` or both. Each can select different bindings. Unknown fields fail validation. Relative paths resolve against the configuration file’s directory. See the [runtime evolution schema](../../../src/contracts/runtime-evolution.ts).
+Omit `targets` to allow only settings marked `x-rsi-tunable: true`. This also applies to files containing only a trigger, evidence filters or budget. Explicit `targets` replaces the default selection. Use `config: '*'` to keep the default settings alongside file grants. Paths in the file resolve relative to its directory. See the [runtime evolution schema](../../../src/contracts/runtime-evolution.ts).
+
+For example, this configuration can change only the repairer's tunable array before every third repair. The revised instance handles that same call if the revision is accepted.
+
+```yaml
+trigger: { on: before-step, step: repair, every: 3 }
+targets:
+  config:
+    repairer: [/rules/enabled]
+```
 
 This Harness²-style configuration grants access to the local resources of its two Proposers:
 
@@ -51,7 +53,7 @@ budget: { timeoutSeconds: 3600 }
 
 | Field | Required | Type / Values | Default | Purpose |
 | --- | --- | --- | --- | --- |
-| `targets` | **Yes** | Object | None | Select at least one editable resource or parameter on a Policy binding. |
+| `targets` | No | Object | Tunable plugin settings | Explicit grants must be nonempty. |
 | `trigger` | No | Object | `{ on: 'loop', every: 1 }` | Serial Policy boundary and cadence for running Reflection. |
 | `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each reflection window. |
 | `goal` | No | Nonempty path string | Built-in [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 nonempty text file describing what Reflection should improve. |
@@ -64,7 +66,8 @@ budget: { timeoutSeconds: 3600 }
 | --- | --- | --- | --- |
 | `targets.include` | For file edits | Nonempty map of `<bindingName>: '*' \| ['*'] \| string[]` | Grant access to configured local `x-rsi-path` resources. |
 | `targets.exclude` | No | Map with the same selectors as `include` | Exclude selected resource fields. Excluding a binding with `'*'` or `['*']` conflicts with a parameter grant for that binding. |
-| `targets.parameters` | For parameter edits | Nonempty map of binding names to JSON pointers and JSON Schema constraints | Grant access to configured scalar fields marked `x-rsi-tunable: true` by the plugin. |
+| `targets.config` | No | `'*'` or binding names mapped to nonempty JSON pointer lists | Allow tunable scalars, objects or arrays. Pointers cannot overlap each other or `parameters`. |
+| `targets.parameters` | No | Binding names mapped to pointers and JSON Schema constraints | Restrict configured tunable scalars. |
 
 Per-binding selector syntax:
 
@@ -98,7 +101,7 @@ targets:
       /embedding/similarityThreshold: { minimum: 0.4, maximum: 0.9 }
 ```
 
-The Agent edits the values of existing JSON pointers in `candidate/parameters/<binding>.json`. The Runtime checks the exact keys, each field constraint and the complete revised plugin configuration before activation.
+The Agent edits JSON pointers in `candidate/parameters/<binding>.json`. Optional settings may be added or removed under `config`. The Runtime verifies the entire plugin configuration and any Policy binding schema. Resource paths, binding references, credentials, environment and budget remain protected.
 
 ### `trigger` fields
 
@@ -154,7 +157,7 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 ## Integrate a custom plugin with Reflection
 
 1. In the plugin’s [`configSchema`](writing-plugins.md#configschema), mark non-sensitive settings such as `enabled: { type: 'boolean', 'x-rsi-tunable': true }`. Use `x-rsi-path` for editable files and directories.
-2. Set initial values in the Policy or Recipe or supply schema defaults. Grant parameter access through `targets.parameters` and file access through `targets.include` in the Reflection file.
+2. Set initial values in the Policy or Recipe or supply schema defaults. The Recipe can narrow access with `targets.config`, constrain scalars with `targets.parameters` and grant file edits with `targets.include`.
 3. Read the revised configuration in `create(config, context)` so subsequent calls use the new values.
 
 ## Execution outcomes and persistence
@@ -165,7 +168,7 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 | --- | --- |
 | `activated` | Validated edits were saved as a joint revision, materialized under `.rsi/experiments/<experiment-id>/revisions/<revision-id>/resources/`, and activated for all affected bindings (`changedBindings`). |
 | `no-change` | The proposal made no effective changes. Active revisions stay unchanged. |
-| `skipped` | No usable observations appeared in the evidence window; generator was not invoked. |
+| `skipped` | No editable settings or usable observations. The generator did not run. |
 | `rejected` | Generator failed, timed out locally, or proposed invalid edits (such as editing outside `targets`, deleting files, changing file permissions, or writing non-UTF-8 content). Existing active revisions remain in effect and the experiment continues. |
 
 Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and run results live under `.rsi/experiments/<experiment-id>/evolution/` (`revisions/`, `runs/`).

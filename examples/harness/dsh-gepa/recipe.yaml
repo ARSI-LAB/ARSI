@@ -3,6 +3,7 @@ id: gepa-office-prompt
 description: GEPA v2 reflective prompt optimization of the sole Office
   discipline prompt using ten WorkBuddy Office training tasks and five disjoint
   validation tasks.
+reflection: { configFile: ./reflection.yaml }
 application:
   plugin: application.agentbundle
   config:

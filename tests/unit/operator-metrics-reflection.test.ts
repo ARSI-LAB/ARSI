@@ -130,7 +130,15 @@ test('entered metrics rounds use Reflection edits before proposing and stop with
   };
   runtime.registry.registerOperation(agent);
   const recipe = parseDocument(await readFile(fixture.recipePath, 'utf8'));
-  recipe.delete('reflection');
+  recipe.set('reflection', { configFile: './reflection.yaml' });
+  await writeFile(
+    join(fixture.root, 'example', 'reflection.yaml'),
+    JSON.stringify({
+      trigger: { on: 'after-step', step: 'before_metrics_proposal' },
+      evidence: { window: 'cumulative' },
+      targets: { config: '*', include: { proposer: ['promptsDirectory'] } },
+    }),
+  );
   recipe.set('policy', {
     id: 'policy.operator-search',
     config: {

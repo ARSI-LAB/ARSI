@@ -207,7 +207,6 @@ test('Manager activates committed revisions before notifying, retains the old ch
       },
       defaults: {
         memory: false,
-        reflection: { configFile: './reflection.yaml' },
       },
       state_schema: {
         type: 'object',
@@ -259,6 +258,7 @@ test('Manager activates committed revisions before notifying, retains the old ch
     recipePath,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       watchdog: false,
       id: 'revision-events',
       application: { plugin: 'revision.application', config: {} },

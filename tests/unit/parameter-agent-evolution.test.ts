@@ -240,6 +240,11 @@ for (const customized of [false, true]) {
         }),
       );
     }
+    if (!customized)
+      await writeFile(
+        join(root, 'scene/reflection.yaml'),
+        JSON.stringify({ targets: { include: { proposer: ['prompt'] } } }),
+      );
     const recipe = join(root, 'recipe.json');
     await writeFile(
       recipe,
@@ -275,11 +280,9 @@ for (const customized of [false, true]) {
           },
         },
         ...(customized
-          ? {
-              memory: { configFile: './scene/memory.yaml' },
-              reflection: { configFile: './scene/reflection.yaml' },
-            }
+          ? { memory: { configFile: './scene/memory.yaml' } }
           : {}),
+        reflection: { configFile: './scene/reflection.yaml' },
         bindings: {
           agent: { plugin: 'evolution.agent' },
           ...(customized

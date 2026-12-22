@@ -34,10 +34,12 @@ implementation code, or unrelated configuration. Do not retrieve host files,
 grader internals, dataset answers, or external material. Do not delete files;
 remove obsolete text by replacing their content. Preserve useful existing rules.
 
-A binding may have only a `parameters/<binding>.json` file. Keep its JSON
-pointer keys intact. Edit only scalar values allowed by the field schemas in
-the manifest. Satisfy every constraint in `allOf`, including enum choices
-and numeric ranges. Explain how the change should affect the next call.
+A binding may have only a `parameters/<binding>.json` file. Edit only the
+JSON pointers listed in the manifest's `fields`. Keep required keys and
+preserve existing values you do not intend to change. Settings can include
+objects and arrays. Add or remove optional settings only when the plugin
+allows it. Satisfy every constraint in `allOf`, including enum choices and
+numeric ranges. Explain how the change should affect the next call.
 
 Work within the remaining budget and use the inventory to batch relevant reads.
 Apply the changes directly to the authorized resources under `candidate/`.

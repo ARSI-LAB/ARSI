@@ -76,10 +76,19 @@ export const reflectionParameterRulesSchema = {
 type ParameterSelection = Record<string, ReflectionParameterRules>;
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
-  targets: { exclude?: ResourceSelection } & (
-    | { include: ResourceSelection; parameters?: ParameterSelection }
-    | { include?: ResourceSelection; parameters: ParameterSelection }
-  );
+  targets?: {
+    config?: '*' | Record<string, string[]>;
+    include?: ResourceSelection;
+    exclude?: ResourceSelection;
+    parameters?: ParameterSelection;
+  };
+};
+
+export const reflectionConfigPathsSchema = {
+  type: 'array',
+  minItems: 1,
+  uniqueItems: true,
+  items: { type: 'string', pattern: '^/' },
 };
 
 const name = { type: 'string', minLength: 1, pattern: '\\S' };
@@ -150,7 +159,6 @@ export function runtimeEvolutionFileSchema(
   return {
     type: 'object',
     additionalProperties: false,
-    ...(kind === 'reflection' ? { required: ['targets'] } : {}),
     properties: {
       ...common,
       evidence: {
@@ -188,8 +196,22 @@ export function runtimeEvolutionFileSchema(
               },
             }
           : {
-              anyOf: [{ required: ['include'] }, { required: ['parameters'] }],
+              anyOf: [
+                { required: ['include'] },
+                { required: ['parameters'] },
+                { required: ['config'] },
+              ],
               properties: {
+                config: {
+                  oneOf: [
+                    { const: '*' },
+                    {
+                      type: 'object',
+                      minProperties: 1,
+                      additionalProperties: reflectionConfigPathsSchema,
+                    },
+                  ],
+                },
                 include: { ...resources, minProperties: 1 },
                 exclude: resources,
                 parameters: {

@@ -6,34 +6,36 @@ Reflection 可单独调整插件配置参数、修订资源文件，或在同一
 
 ## 在 Policy 和 Recipe 中启用或覆盖 Reflection
 
-Policy 通过 `defaults.reflection` 设置默认行为，Recipe 通过 `reflection` 覆盖：
+Reflection 默认**关闭**，由 Recipe 显式开启。Memory 有独立开关。省略 `reflection` 或设为 `false` 时，不调用反思插件，也不生成反思记录。
 
-| 取值 | 行为 |
-| --- | --- |
-| 省略 | Recipe 沿用 Policy 的 `defaults.reflection`；若 Policy 也省略，则 Reflection 保持**关闭**。 |
-| `false` | 关闭 Reflection。 |
-| `true` | 沿用 Policy 的 `defaults.reflection` 配置文件。若 Policy 未提供该文件，加载会失败。 |
-| `{ configFile: <路径> }` | 加载完整的 Reflection YAML 配置文件，路径相对于声明它的 Policy 或 Recipe 文件解析。Recipe 指定的文件会完整替换 Policy 的配置。 |
+- 设置 `reflection: true` 即可调整插件可调配置。若 Policy 提供预设，将沿用其中的触发规则、证据过滤、标量限制和预算。预设不能授权编辑文件。
+- 设置 `reflection: { configFile: ./reflection.yaml }` 使用相对于 Recipe 的完整配置文件。该文件替换预设，请保留需要的证据过滤、限制和触发规则。
 
 ### 内置 Policy 默认配置
 
-六个内置 Agent Policy 都提供 Reflection 配置文件；Parameter Grid 和 Optuna 默认关闭 Reflection：
+下列预设仅在开启后生效，均不授权编辑提示词或 Skills。部分示例 Recipe 通过自带配置文件显式开放资源。
 
-| Policy | 默认 Reflection 配置 |
+| Policy | 预设 |
 | --- | --- |
-| `policy.wikiskill` | 启用（`./reflection.yaml`）：`trigger: { on: loop }`，`evidence.view: training`，`excludeSteps: [baseline, baseline_score, validate, test]`，`targets.include: { proposer: '*' }`。 |
-| `policy.gym-rsi` | 启用（`./reflection.yaml`）：`trigger: { on: loop }`，`evidence.view: training`，`excludeSteps: [baseline, baseline_score, validate, promotion]`，`targets.include: { proposer: '*' }`。 |
-| `policy.harness2` | 启用（`./reflection.yaml`）：`trigger: { on: loop }`（每个任务结束后），`evidence.view: execution`（对评判结果盲测），`targets.include: { invariantProposer: '*', domainProposer: '*' }`，`budget: { timeoutSeconds: 3600 }`。 |
-| `policy.gepa` | 启用（`./reflection.yaml`）：`trigger: { on: loop }`，`evidence.view: training`，`includeSteps: [proposal, proposal_evaluation]`，`targets.include: { proposer: '*' }`。 |
-| `policy.parameter-agent` | 启用（`./reflection.yaml`）：`trigger: { on: loop }`，`evidence.view: training`，`targets.include: { proposer: '*' }`。 |
-| `policy.operator-search` | 默认启用。自指标优化第 2 轮起，每个实际进入的轮次在 `before_metrics_proposal` 读取累计训练证据。可修订 `proposer.promptsDirectory`、`summarizer.promptFile`，以及 Proposer 的 `historyWindow`（非负整数）和 `embedding.similarityThreshold`（0 至 1）。 |
-| `policy.parameter-grid`、`policy.parameter-optuna` | 默认关闭（`defaults.reflection: false`）。 |
-
-如果 Reflection 修改了 Proposer 提示词，或上一次诊断尚未完成，算子搜索会在下一次静态尝试时重新诊断。
+| `policy.wikiskill` | 训练证据排除 `baseline`、`baseline_score`、`validate` 和 `test`。 |
+| `policy.gym-rsi` | 训练证据排除 `baseline`、`baseline_score`、`validate` 和 `promotion`。 |
+| `policy.harness2` | 每个任务结束后使用执行证据，超时为 3600 秒。 |
+| `policy.gepa` | 仅使用 `proposal` 和 `proposal_evaluation` 的训练证据。 |
+| `policy.operator-search` | 从指标优化第 2 轮起，在 `before_metrics_proposal` 后使用累计训练证据。可调整 `historyWindow`（非负整数）和 `embedding.similarityThreshold`（0 至 1）。 |
+| `policy.parameter-agent`、`policy.parameter-grid`、`policy.parameter-optuna` | 使用 Runtime 默认值，包括 `loop` 和训练证据。 |
 
 ## 配置文件字段说明
 
-Reflection YAML 文件至少要声明 `targets.include` 或 `targets.parameters` 之一，两者可以选择不同的绑定。未知字段会导致校验失败。相对路径按配置文件所在目录解析。完整规则见[运行时演进 Schema](../../../src/contracts/runtime-evolution.ts)。
+省略 `targets` 时只开放标记为 `x-rsi-tunable: true` 的配置。仅配置触发器、证据过滤或预算时也遵守该规则。显式指定 `targets` 会替换默认范围。若希望在授权资源时保留默认可调配置，可加入 `config: '*'`。文件内路径相对于配置文件所在目录解析。详见[运行时演进 Schema](../../../src/contracts/runtime-evolution.ts)。
+
+下例只允许修改修复插件的一个可调数组，每第 3 次进入修复步骤前触发。修订通过后，这一次修复就使用新实例。
+
+```yaml
+trigger: { on: before-step, step: repair, every: 3 }
+targets:
+  config:
+    repairer: [/rules/enabled]
+```
 
 以下 Harness² 风格的配置授权两个 Proposer 各自的本地资源：
 
@@ -51,7 +53,7 @@ budget: { timeoutSeconds: 3600 }
 
 | 字段 | 必填 | 类型 / 取值 | 默认值 | 用途 |
 | --- | --- | --- | --- | --- |
-| `targets` | **是** | 对象 | 无 | 在 Policy 绑定上选择至少一个可编辑的资源或参数。 |
+| `targets` | 否 | 对象 | 插件可调配置 | 显式授权清单不能为空。 |
 | `trigger` | 否 | 对象 | `{ on: 'loop', every: 1 }` | 触发 Reflection 的串行 Policy 边界与频次。 |
 | `evidence` | 否 | 对象 | `{ view: 'training' }` | 证据视图及每次反思窗口的绑定/步骤过滤条件。 |
 | `goal` | 否 | 非空路径字符串 | 内置 [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 非空文本文件，说明 Reflection 应改进什么问题。 |
@@ -64,7 +66,8 @@ budget: { timeoutSeconds: 3600 }
 | --- | --- | --- | --- |
 | `targets.include` | 编辑文件时必填 | 非空的 `<绑定名>: '*' \| ['*'] \| string[]` 映射 | 授权修改已配置的本地 `x-rsi-path` 资源。 |
 | `targets.exclude` | 否 | 与 `include` 选择器相同的映射 | 排除指定资源字段。用 `'*'` 或 `['*']` 排除整个绑定时，不能同时授权该绑定的参数。 |
-| `targets.parameters` | 调整参数时必填 | 绑定名到 JSON 指针和 JSON Schema 约束的非空映射 | 授权修改插件标记为 `x-rsi-tunable: true` 的已配置标量字段。 |
+| `targets.config` | 否 | `'*'` 或绑定名到非空 JSON 指针列表的映射 | 允许修改可调标量、对象或数组。指针不能彼此重叠，也不能与 `parameters` 重叠。 |
+| `targets.parameters` | 否 | 绑定名到 JSON 指针和 JSON Schema 约束的映射 | 限制已配置的可调标量。 |
 
 单个绑定的字段选择语法：
 
@@ -98,7 +101,7 @@ targets:
       /embedding/similarityThreshold: { minimum: 0.4, maximum: 0.9 }
 ```
 
-Agent 在 `candidate/parameters/<绑定名>.json` 中修改现有 JSON 指针对应的值。Runtime 在激活前检查键集合、各字段约束和完整的插件配置。
+Agent 在 `candidate/parameters/<绑定名>.json` 中修改对应的 JSON 指针。通过 `config` 授权的可选字段可以增删。Runtime 校验完整插件配置和 Policy 声明的绑定 Schema。资源路径、绑定引用、凭据、环境和预算始终受保护。
 
 ### `trigger` 字段
 
@@ -153,8 +156,8 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 ## 自定义插件如何接入 Reflection
 
-1. 在插件的 [`configSchema`](writing-plugins_zh.md#configschema) 中给允许调优的非敏感标量字段添加 `'x-rsi-tunable': true`，例如 `enabled: { type: 'boolean', 'x-rsi-tunable': true }`。为允许编辑的文件和目录声明 `x-rsi-path`。
-2. 在 Policy 或 Recipe 中设置初值，也可使用 Schema 默认值。在 Reflection 文件中通过 `targets.parameters` 选择参数，通过 `targets.include` 选择文件。
+1. 在插件的 [`configSchema`](writing-plugins_zh.md#configschema) 中给非敏感配置添加 `'x-rsi-tunable': true`，例如 `enabled: { type: 'boolean', 'x-rsi-tunable': true }`。为可编辑的文件和目录声明 `x-rsi-path`。
+2. 在 Policy 或 Recipe 中设置初值，也可使用 Schema 默认值。Recipe 可通过 `targets.config` 缩小范围，通过 `targets.parameters` 限制标量，通过 `targets.include` 授权文件编辑。
 3. 在 `create(config, context)` 中读取修订后的配置，让后续调用使用新值。
 
 ## 执行结果与持久化
@@ -165,7 +168,7 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 | --- | --- |
 | `activated` | 校验通过的修改已保存为联合修订、物化到 `.rsi/experiments/<experiment-id>/revisions/<revision-id>/resources/`，并为所有受影响的绑定（`changedBindings`）激活。 |
 | `no-change` | 生成器未提出实质改动，继续沿用当前活动修订。 |
-| `skipped` | 当前证据窗口没有可用观察，跳过本次调用。 |
+| `skipped` | 没有可编辑的配置或可用观察，跳过本次生成。 |
 | `rejected` | 生成器失败、触及局部超时或提出了非法修改（如修改 `targets` 之外的路径、删除文件、变更文件权限或写入非 UTF-8 内容）。当前活动修订保持不变，实验继续运行。 |
 
 实验取消、实验级预算耗尽和关键持久化失败仍会停止实验。版本和运行结果保存在 `.rsi/experiments/<experiment-id>/evolution/`（`revisions/`、`runs/`）下。

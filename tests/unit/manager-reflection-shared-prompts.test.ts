@@ -153,6 +153,7 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
   ];
   const fixture = await managerFixture(async () => ({}), {
     plugins: [reader, reviser],
+    reflection: { configFile: reflection },
     initialize: () =>
       writeFile(join(prompts, 'diagnose.md'), 'source edited after locking'),
     bindings: {
@@ -163,7 +164,6 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
       summarizer: { plugin: reader.id, config: { promptFile: summary } },
     },
     policy: {
-      defaults: { reflection: { configFile: reflection } },
       steps: [
         { type: 'loop', id: 'search', maxIterations: 2, steps: readBoth },
         ...structuredClone(readBoth),

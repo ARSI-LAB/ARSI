@@ -76,6 +76,7 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
     },
     {
       plugins: [agent, memoryDefinition, reflectionDefinition, target],
+      reflection: { configFile: 'reflection.yaml' },
       bindings: {
         agent: { plugin: agent.id, config: {} },
         editable: { plugin: target.id, config: { prompt: './guidance.md' } },
@@ -83,7 +84,6 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
       policy: {
         defaults: {
           memory: { configFile: 'memory.yaml' },
-          reflection: { configFile: 'reflection.yaml' },
         },
         steps: [
           { id: 'work', type: 'invoke', use: 'driver' },
@@ -206,6 +206,7 @@ test('Reflection repairs a blocked directory and an unportable name before expor
   };
   const fixture = await managerFixture(async () => ({}), {
     plugins: [agent, reflectionDefinition, target],
+    reflection: { configFile: 'reflection.yaml' },
     bindings: {
       editor: { plugin: agent.id, config: {} },
       editable: {
@@ -214,7 +215,6 @@ test('Reflection repairs a blocked directory and an unportable name before expor
       },
     },
     policy: {
-      defaults: { reflection: { configFile: 'reflection.yaml' } },
       steps: [{ id: 'work', type: 'invoke', use: 'driver' }],
       output: '${{ steps.work.output }}',
     },
@@ -302,13 +302,13 @@ test('independent trigger counters survive a failure between Memory and Reflecti
   };
   const fixture = await managerFixture(async () => ({}), {
     plugins: [memory, reflection, target],
+    reflection: { configFile: 'reflection.yaml' },
     bindings: {
       editable: { plugin: target.id, config: { prompt: './guidance.md' } },
     },
     policy: {
       defaults: {
         memory: { configFile: 'memory.yaml' },
-        reflection: { configFile: 'reflection.yaml' },
       },
       steps: [
         {

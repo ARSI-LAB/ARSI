@@ -113,7 +113,7 @@ Runtime 在配置的串行边界调用 Memory 插件，校验证据生成的快�
 
 ### Reflection
 
-Runtime 在配置的边界调用 Reflection 插件，校验授权范围内的资源修改，并为后续调用激活修订。使用 `proposer.agent` 的 Policy 通过 `proposer: '*'` 授权该绑定的本地 `prompt`、`skills` 和 `subagents` 资源。Harness² 分别授权 Invariant 与 Domain Proposer。从指标优化第 2 轮起，Operator Search 会在生成本轮提案前应用已获准的 Reflection 修订。Recipe 可设置 `reflection: false` 关闭 Reflection。参见 [Reflection 使用指南](reflection_zh.md)。
+在 Recipe 中使用 `reflection: true` 开启 Reflection 后，可调整业务插件的可调配置。Operator Search 从指标优化第 2 轮起可在提案前调整历史窗口和相似度阈值。Recipe 指定的配置文件可以授权编辑提示词和 Skills。见 [Reflection 使用指南](reflection_zh.md)。
 
 ### 推理配置候选
 

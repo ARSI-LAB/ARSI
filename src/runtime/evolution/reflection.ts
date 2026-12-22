@@ -6,6 +6,7 @@ import {
   type Binding,
   type FileTreeFile,
   type JsonObject,
+  type JsonSchema,
   type JsonValue,
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
@@ -40,6 +41,7 @@ import type { ReflectionConfig } from './validation.js';
 
 export interface ReflectionOptions extends CycleOptions {
   config: ReflectionConfig;
+  bindingSchemas?: Readonly<Record<string, JsonSchema>>;
   reflectionRevisionRef: string | null;
   sourceResources?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   initialize(parents: JsonObject, reflectionRevisionRef: string): Promise<void>;
@@ -86,11 +88,12 @@ function manifestFor(
         };
     }
   }
-  for (const [path, { binding, fields }] of parameters)
+  for (const [path, { binding, fields, scalarPaths }] of parameters)
     manifest[path] = {
       kind: 'parameters',
       owners: [{ binding }],
       fields,
+      required: scalarPaths,
       changes: ['modify'],
     };
   return manifest;
@@ -105,7 +108,11 @@ function selectTargets(
   for (const key of bindings) {
     const { plugin, config } = options.bindings[key]!;
     const schema = options.getDefinition(plugin).configSchema;
-    const { resources, parameters: rules } = options.config.targets[key]!;
+    const {
+      resources,
+      parameters: rules,
+      config: paths,
+    } = options.config.targets[key]!;
     const fields = selectedResourceFields(schema, config, resources);
     for (const { pointer, kind, reference } of fields)
       entries.push({
@@ -114,10 +121,10 @@ function selectTargets(
         kind,
         path: options.sourceResources?.[key]?.[pointer] ?? string(reference),
       });
-    if (rules)
+    if (rules || paths)
       parameters.set(parameterPath(key), {
         binding: key,
-        ...selectParameters(schema, config, rules),
+        ...selectParameters(schema, config, rules ?? {}, paths),
       });
   }
   return { entries, parameters };
@@ -339,7 +346,7 @@ function changedConfigs(
     }
     if (parameter) {
       const config = draft(parameter.binding);
-      if (applyParameterEdits(content, parameter, config))
+      if (applyParameterEdits(content, parameter, config, parameter.binding))
         configs.set(parameter.binding, config);
     } else if (root) {
       for (const member of root.members)
@@ -428,10 +435,10 @@ async function reviseResources(
     }
     return finish('activated', prior);
   }
-  const collected = await cycle.evidence();
   const bindings = Object.keys(options.config.targets).sort();
   if (!bindings.length)
-    return finish('skipped', { reason: 'no editable resources or parameters' });
+    return finish('skipped', { reason: 'no editable configuration' });
+  const collected = await cycle.evidence();
   const existingHead = options.reflectionRevisionRef;
   let parent = existingHead
     ? await options.context.facts.read('revisions', existingHead)
@@ -561,6 +568,13 @@ async function reviseResources(
       config,
       'Revision config',
     );
+    const bindingSchema = options.bindingSchemas?.[key];
+    if (bindingSchema !== undefined)
+      validate(
+        bindingSchema,
+        { plugin: binding.plugin, config: structuredClone(config) },
+        'Revised binding ' + key,
+      );
     changes[key] = { ...binding, config };
   }
   const generationReason =

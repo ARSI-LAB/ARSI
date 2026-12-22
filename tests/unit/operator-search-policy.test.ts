@@ -194,11 +194,20 @@ async function setup(
   return { ...fixture, ...runtime, requests };
 }
 
-test('operator search shares its benchmark task and scopes default Reflection edits to prompts and two numeric fields', async (t) => {
+test('operator search shares its benchmark task and limits opt-in Reflection to two tunable fields', async (t) => {
   const f = await setup(t);
   const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
   delete declaration.memory;
   delete declaration.reflection;
+  assert.equal(
+    (
+      await Recipe.fromJSON(declaration, f.registry, {
+        sourcePath: f.recipePath,
+      })
+    ).reflection,
+    undefined,
+  );
+  declaration.reflection = true;
   const recipe = await Recipe.fromJSON(declaration, f.registry, {
     sourcePath: f.recipePath,
   });
@@ -211,13 +220,12 @@ test('operator search shares its benchmark task and scopes default Reflection ed
   assert.equal(recipe.reflection?.evidenceWindow, 'cumulative');
   assert.deepEqual(recipe.reflection?.targets, {
     proposer: {
-      resources: ['/promptsDirectory'],
+      resources: [],
       parameters: {
         '/historyWindow': { minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
         '/embedding/similarityThreshold': { minimum: 0, maximum: 1 },
       },
     },
-    summarizer: { resources: ['/promptFile'] },
   });
   assert.equal(
     object(recipe.bindings.evaluator!.config.task).directory,

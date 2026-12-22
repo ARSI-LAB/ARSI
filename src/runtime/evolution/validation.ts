@@ -8,6 +8,7 @@ import {
   type MemoryConfiguration,
   type ReflectionConfiguration,
 } from '../../contracts/runtime-evolution.js';
+import { errorText } from '../../shared/errors.js';
 import { digest, object, string } from '../../shared/json.js';
 import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { parseConfig, validate } from '../../shared/schema.js';
@@ -20,7 +21,7 @@ import { resolveConfig } from '../loaders/config.js';
 import { readYaml } from '../loaders/yaml.js';
 import type { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
-import { selectParameters } from './parameters.js';
+import { defaultConfigPaths, selectParameters } from './parameters.js';
 import { validateSnapshotDestination } from './snapshot-paths.js';
 import {
   pointerValue,
@@ -80,10 +81,21 @@ function selectsAll(
 async function editableTargets(
   declaration: ReflectionConfiguration,
   bindings: Resolution['bindings'],
+  recipeFile: boolean,
 ): Promise<ReflectionConfig['targets']> {
   const entries: EditableRoot[] = [];
   const targets: ReflectionConfig['targets'] = {};
-  const { include = {}, exclude, parameters = {} } = declaration.targets;
+  // A Policy preset can constrain scalars but cannot grant file access.
+  const explicit = recipeFile ? declaration.targets : undefined;
+  const { include = {}, exclude } = explicit ?? {};
+  const parameters = declaration.targets?.parameters ?? {};
+  const selection = explicit ? explicit.config : '*';
+  if (selection && selection !== '*')
+    checkNames(
+      Object.keys(selection),
+      Object.keys(bindings),
+      'reflection.targets.config',
+    );
   for (const [key, filter] of Object.entries({ include, exclude, parameters }))
     if (filter)
       checkNames(
@@ -128,19 +140,41 @@ async function editableTargets(
     }
     if (resources.length) targets[name] = { resources };
   }
-  for (const [name, rules] of Object.entries(parameters)) {
-    if (selectsAll(exclude?.[name]))
-      throw new Error(
-        'reflection.targets.parameters cannot select excluded binding ' + name,
-      );
-    const { definition, config } = bindings[name];
-    selectParameters(definition.configSchema, config, rules);
+  for (const [name, { definition, config }] of Object.entries(bindings)) {
+    const business = ![
+      'contract.agent',
+      'contract.memory',
+      'contract.reflection',
+      'contract.watchdog',
+    ].includes(definition.contract.id);
+    if (!explicit && !business) continue;
+    const rules = parameters[name];
+    const excluded = selectsAll(exclude?.[name]);
+    if (excluded && (rules || (selection !== '*' && selection?.[name])))
+      throw new Error('Reflection cannot select excluded binding ' + name);
+    if (excluded) continue;
+    const schema = definition.configSchema;
+    let paths = selection === '*' ? [] : (selection?.[name] ?? []);
+    if (selection === '*' && business) {
+      paths = defaultConfigPaths(schema, config);
+      if (!explicit && rules)
+        paths = paths.filter((path) => !Object.hasOwn(rules, path));
+    }
+    if (!rules && !paths.length) continue;
+    try {
+      selectParameters(schema, config, rules ?? {}, paths);
+    } catch (cause) {
+      throw new Error('reflection.targets.' + name + ': ' + errorText(cause), {
+        cause,
+      });
+    }
     targets[name] = {
       resources: targets[name]?.resources ?? [],
-      parameters: rules,
+      ...(rules ? { parameters: rules } : {}),
+      ...(paths.length ? { config: paths } : {}),
     };
   }
-  if (!Object.keys(targets).length)
+  if (explicit && selection !== '*' && !Object.keys(targets).length)
     throw new Error(
       'reflection.targets must select at least one editable resource or parameter',
     );
@@ -162,7 +196,7 @@ export async function validateRuntimeEvolution(
 ): Promise<MemoryConfig | ReflectionConfig | undefined> {
   const { policy, registry, bindings, override } = source;
   const fallback = policy.defaults[kind];
-  const enabled = override ?? fallback;
+  const enabled = kind === 'reflection' ? override : (override ?? fallback);
   if (enabled === false || (kind === 'reflection' && enabled === undefined))
     return undefined;
   const choice = override && typeof override === 'object' ? override : fallback;
@@ -174,10 +208,6 @@ export async function validateRuntimeEvolution(
     choice && typeof choice === 'object'
       ? resolve(base, string(object(choice).configFile))
       : undefined;
-  if (kind === 'reflection' && !file)
-    throw new Error(
-      'reflection requires a configFile declaring targets.include or targets.parameters. Provide reflection: { configFile } in the Recipe or Policy defaults',
-    );
   const raw = file
     ? await readYaml(file).catch((cause: unknown) => {
         throw new Error(kind + '.configFile ' + file + ': ' + String(cause), {
@@ -332,7 +362,11 @@ export async function validateRuntimeEvolution(
     ...(parsed.declaration.evidence?.window
       ? { evidenceWindow: parsed.declaration.evidence.window }
       : {}),
-    targets: await editableTargets(parsed.declaration, bindings),
+    targets: await editableTargets(
+      parsed.declaration,
+      bindings,
+      typeof override === 'object',
+    ),
   };
   return { ...result, digest: digest(result) };
 }

@@ -839,9 +839,9 @@ test('GEPA attaches custom Memory and Reflection from its Recipe and delivers th
   );
 });
 
-test('default GEPA evolution Agents receive only training evidence after held-out selection', async (t) => {
+test('built-in GEPA evolution Agents with authorized prompt access receive only training evidence after held-out selection', async (t) => {
   const run = await runGepa({
-    evolution: 'policy-defaults',
+    evolution: 'builtin-agents',
     seed: 11,
     maxRounds: 1,
     maxRollouts: 20,

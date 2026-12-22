@@ -1,5 +1,6 @@
 schemaVersion: rsi.recipe/v1
 id: dsh-wikiskill
+reflection: { configFile: ./reflection.yaml }
 application:
   plugin: application.agentbundle
   config:

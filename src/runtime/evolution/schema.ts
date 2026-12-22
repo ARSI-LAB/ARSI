@@ -2,6 +2,7 @@ import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   runtimeEvolutionNames,
   reflectionParameterRulesSchema,
+  reflectionConfigPathsSchema,
   type ReflectionParameterRules,
   runtimeEvolutionEvidenceViews,
   runtimeEvolutionEvidenceWindows,
@@ -45,7 +46,11 @@ export type ReflectionConfig = RuntimeEvolutionConfig & {
   evidenceWindow?: ReflectionEvidenceWindow;
   targets: Record<
     string,
-    { resources: string[]; parameters?: ReflectionParameterRules }
+    {
+      resources: string[];
+      config?: string[];
+      parameters?: ReflectionParameterRules;
+    }
   >;
 };
 const text = { type: 'string', minLength: 1 };
@@ -134,6 +139,7 @@ export function parseLockedConfig(
                   type: 'object',
                   properties: {
                     resources: runtimeEvolutionNames,
+                    config: reflectionConfigPathsSchema,
                     parameters: reflectionParameterRulesSchema,
                   },
                   required: ['resources'],

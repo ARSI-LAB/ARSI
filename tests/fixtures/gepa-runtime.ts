@@ -554,7 +554,7 @@ export async function runGepa(options: {
   modules?: { id: string; path: string }[];
   bindingNames?: { evaluator: string; proposer: string; agent: string };
   realAgentEndpoint?: string;
-  evolution?: 'custom' | 'policy-defaults';
+  evolution?: 'custom' | 'builtin-agents';
   resumeAfterEvaluation?: number;
   editWorkspaceFailures?: number;
   restartOnResume?: boolean;
@@ -640,7 +640,14 @@ export async function runGepa(options: {
     );
   registry.registerOperation(paretoEvolutionProposerDefinition);
   registry.registerOperation(proposerDefinition);
-  if (options.evolution === 'policy-defaults') {
+  if (options.evolution === 'builtin-agents') {
+    await writeFile(
+      join(root, 'reflection.yaml'),
+      stringify({
+        evidence: { includeSteps: ['proposal', 'proposal_evaluation'] },
+        targets: { include: { proposer: '*' } },
+      }),
+    );
     registry.registerOperation(memoryDefinition);
     registry.registerOperation(reflectionDefinition);
   }
@@ -774,7 +781,7 @@ export async function runGepa(options: {
           }
         : options.evolution === undefined
           ? { memory: false, reflection: false }
-          : {}),
+          : { reflection: { configFile: './reflection.yaml' } }),
       policy: {
         id: policyId,
         input: { candidateRef: '${{ application.initialCandidate }}' },

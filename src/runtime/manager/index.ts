@@ -1120,6 +1120,7 @@ export class Manager {
         activation,
         attempt: retryRef,
         sourceResources: resourceOrigins,
+        bindingSchemas: policy.bindingSchemas,
         checkpoints,
         getDefinition: (name) => this.options.registry.get(name),
         callId: (binding, input, path) => {

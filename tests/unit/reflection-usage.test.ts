@@ -116,7 +116,6 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     },
     defaults: {
       memory: false,
-      reflection: { configFile: './reflection.yaml' },
       bindings: {
         observer: { plugin: 'usage.observer', config: {} },
         proposer: {
@@ -170,6 +169,7 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     recipePath,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       id: 'usage.recipe',
       watchdog: false,
       application: { plugin: 'usage.application', config: {} },
@@ -340,7 +340,6 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
       },
       defaults: {
         memory: false,
-        reflection: { configFile: './reflection.yaml' },
         bindings: {
           proposer: {
             plugin: 'proposer.agent',
@@ -368,6 +367,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
     join(directory, 'recipe.yaml'),
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       id: 'comparison',
       watchdog: false,
       application: { plugin: 'comparison.application', config: {} },

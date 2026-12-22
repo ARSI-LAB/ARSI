@@ -27,6 +27,7 @@ type CoordinatorOptions = Pick<
   activation: RuntimeEvolutionActivation;
   attempt?: string;
   sourceResources: ReflectionOptions['sourceResources'];
+  bindingSchemas: ReflectionOptions['bindingSchemas'];
   checkpoints: PolicyCheckpoints;
   dispatch?: BusinessDispatch;
 };
@@ -123,6 +124,7 @@ export class RuntimeEvolutionCoordinator {
       return reflect({
         ...common,
         config: this.reflection,
+        bindingSchemas: this.options.bindingSchemas,
         sourceResources,
         reflectionRevisionRef: activation.reflectionRevisionRef,
         initialize: (parents, head) => activation.initialize(parents, head),

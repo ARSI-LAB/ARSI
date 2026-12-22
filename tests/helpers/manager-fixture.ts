@@ -50,6 +50,7 @@ export async function managerFixture(
     bindings?: Record<string, Binding>;
     context?: RuntimeContext;
     policy?: JsonObject;
+    reflection?: boolean | { configFile: string };
     instanceActions?: Pick<ApplicationActions, 'acquire' | 'release'>;
     initialize?(context: RuntimeContext): Promise<void>;
     disposeDriver?(): Promise<void>;
@@ -137,6 +138,9 @@ export async function managerFixture(
       stringify({
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
+        ...(options.reflection !== undefined
+          ? { reflection: options.reflection }
+          : {}),
         id: 'test',
         application: { plugin: 'test.application', config: {} },
         policy: { id: 'test.policy', config: {}, input: {} },

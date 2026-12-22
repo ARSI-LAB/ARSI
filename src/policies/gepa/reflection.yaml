@@ -1,4 +1,2 @@
 evidence:
   includeSteps: [proposal, proposal_evaluation]
-targets:
-  include: { proposer: '*' }

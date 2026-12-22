@@ -74,7 +74,7 @@ export interface StepContext {
       output?: Template;
     },
   ): Promise<StepResult>;
-  boundary(iteration: number): Promise<void>;
+  boundary(iteration: number, finalIteration?: boolean): Promise<void>;
 }
 export interface Step {
   readonly id: string;
@@ -340,26 +340,27 @@ export class LoopStep implements Step {
       `${context.stepPath}.maxIterations`,
       Number.MAX_SAFE_INTEGER,
     );
-    for (let index = 0; ; index++) {
+    const enter = (index: number) =>
+      context.decision(
+        `iteration-${index}`,
+        () =>
+          index < maximum &&
+          boolean(
+            context.evaluate(this.condition, { loop: { index } }),
+            `${context.stepPath}.while`,
+          ),
+      );
+    let entered = await enter(0);
+    for (let index = 0; entered === true; index++) {
       context.signal.throwIfAborted();
       const locals = { loop: { index } };
       const scope = `iteration-${index}`;
-      const entered = await context.decision(scope, () => {
-        return (
-          index < maximum &&
-          boolean(
-            context.evaluate(this.condition, locals),
-            `${context.stepPath}.while`,
-          )
-        );
-      });
-      if (entered !== true) break;
       const result = await context.runSteps(this.steps, {
         scope,
         locals,
       });
-      await context.boundary(index);
-      if (result.kind === 'break') break;
+      entered = result.kind !== 'break' && (await enter(index + 1));
+      await context.boundary(index, entered !== true);
     }
     return { kind: 'completed', output: context.evaluate(this.output) };
   }

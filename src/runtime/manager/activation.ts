@@ -1,6 +1,5 @@
 import { getLogger } from '@logtape/logtape';
 import { persistFact } from '../storage/persistence-error.js';
-import { parseActiveMemory, type ActiveMemory } from '../evolution/memory.js';
 import type {
   Binding,
   EventPipeline,
@@ -18,7 +17,6 @@ const logger = getLogger(['arsi', 'runtime', 'manager']);
 type PreparedInstance = Awaited<ReturnType<Instances['prepare']>>;
 interface Activation {
   reflectionRevisionRef: string | null;
-  memory: ActiveMemory | null;
   activationId: string;
   bindings: Record<string, Binding>;
   revisions: JsonObject;
@@ -32,6 +30,7 @@ interface RuntimeEvolutionActivationOptions {
   cleanup: CleanupLifecycle;
   event: EventPipeline;
   bindingVersions?: JsonObject;
+  memoryLibrary?: string;
   diagnose(event: string, error: unknown): void;
 }
 
@@ -51,7 +50,6 @@ function parseActivation(value: JsonObject): Activation {
         : string(value.reflectionRevisionRef),
     activationId: string(value.activationId),
     bindings,
-    memory: value.memory ? parseActiveMemory(value.memory) : null,
     revisions: object(value.revisions),
   };
 }
@@ -62,15 +60,10 @@ export class RuntimeEvolutionActivation {
   private readonly revisionState: JsonObject = {};
   private reflectionHead: string | null = null;
 
-  private memoryState: ActiveMemory | null = null;
   private writes: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: RuntimeEvolutionActivationOptions) {
     this.bindingState = structuredClone(options.bindings);
-  }
-
-  get memory(): ActiveMemory | null {
-    return this.memoryState;
   }
 
   get reflectionRevisionRef(): string | null {
@@ -78,8 +71,7 @@ export class RuntimeEvolutionActivation {
   }
   get summary(): JsonObject {
     return {
-      memoryRef: this.memoryState?.ref ?? null,
-      memoryArtifactRef: this.memoryState?.artifactRef ?? null,
+      memoryLibrary: this.options.memoryLibrary ?? null,
       revisionRefs: { ...this.revisionState },
     };
   }
@@ -88,42 +80,10 @@ export class RuntimeEvolutionActivation {
     this.writes = result.catch(() => {});
     return result;
   }
-  initializeMemory(memory: ActiveMemory): Promise<void> {
-    // The seed establishes the starting version before experiment lifecycle events.
-    return this.serialize(() => this.persistMemory(memory, memory.ref));
-  }
-  private async persistMemory(
-    memory: ActiveMemory,
-    activationId: string,
-  ): Promise<void> {
-    await this.persist(
-      activationId,
-      this.bindingState,
-      this.revisionState,
-      memory,
-    );
-    this.memoryState = memory;
-  }
-  saveMemory(memory: ActiveMemory, activationId: string): Promise<void> {
-    return this.serialize(async () => {
-      await this.persistMemory(memory, activationId);
-      try {
-        this.options.event.emit('rsi/memory-activated', {
-          experimentId: this.options.id,
-          activationId,
-          memoryVersionRef: memory.ref,
-          artifactRef: memory.artifactRef,
-        });
-      } catch (error) {
-        this.options.diagnose('rsi/memory-activated', error);
-      }
-    });
-  }
   private async persist(
     activationId: string,
     bindings: Record<string, Binding>,
     revisions: JsonObject,
-    memory: ActiveMemory | null,
     reflectionRevisionRef = this.reflectionHead,
     assertScope?: () => void,
   ): Promise<void> {
@@ -132,7 +92,6 @@ export class RuntimeEvolutionActivation {
       bindings: object(structuredClone(bindings)),
       revisions: { ...revisions },
       reflectionRevisionRef,
-      memory,
       ...(this.options.bindingVersions
         ? { bindingVersions: this.options.bindingVersions }
         : {}),
@@ -165,7 +124,6 @@ export class RuntimeEvolutionActivation {
         head,
         this.bindingState,
         { ...this.revisionState, ...parents },
-        this.memoryState,
         head,
       );
       Object.assign(this.revisionState, parents);
@@ -183,7 +141,6 @@ export class RuntimeEvolutionActivation {
       throw error;
     }
     const activation = parseActivation(saved);
-    this.memoryState = activation.memory;
     const savedVersions = object(saved.bindingVersions ?? {});
     let incompatible = false;
     for (const [name, binding] of Object.entries(activation.bindings)) {
@@ -216,7 +173,6 @@ export class RuntimeEvolutionActivation {
         activation.activationId,
         this.bindingState,
         this.revisionState,
-        this.memoryState,
       );
   }
 
@@ -252,7 +208,6 @@ export class RuntimeEvolutionActivation {
         activationId,
         { ...this.bindingState, ...changes },
         { ...this.revisionState, ...revisions },
-        this.memoryState,
         head,
         assertScope,
       );

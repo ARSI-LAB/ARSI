@@ -3,6 +3,7 @@ import type {
   OperationCharge,
   CallOutcome,
 } from '../storage/experiment-records.js';
+import { activeTools } from '../services/agent-execution/runtime-tools.js';
 import { persistFact } from '../storage/persistence-error.js';
 import {
   AgentDeliveryIncompleteError,
@@ -15,8 +16,6 @@ import { agentContract } from '../../contracts/index.js';
 import { artifactSelectorContract } from '../../contracts/plugin-types/selector-artifacts.js';
 import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
 import { assertOwnedAgentProject } from '../../shared/agent-project.js';
-import { pinnedMemory } from '../evolution/memory-delivery.js';
-import type { ActiveMemory } from '../evolution/memory.js';
 import type {
   Binding,
   RuntimeContext,
@@ -53,7 +52,6 @@ interface CallExecutorOptions {
   records: ExperimentRecords;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
-  memoryForBinding?(bindingId: string): ActiveMemory | null;
   retryCalls?: ReadonlyMap<string, JsonObject>;
   retryRef?: string;
   onReusedCall?(receipt: JsonObject): void;
@@ -300,14 +298,12 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     };
     const evolutionCall =
       bindingId === '_memory' ||
+      bindingId === '_recommender' ||
       bindingId === '_reflection' ||
       optionalCalls.has(caller.callId);
-    const memory = evolutionCall
-      ? null
-      : (options.memoryForBinding?.(bindingId) ?? null);
     const job = (async (): Promise<JsonValue> => {
       let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
-        [pinnedMemory]: memory,
+        memory: bindingId === '_memory' ? caller.memory : undefined,
       });
       const parentSignal = ctx.signal;
       if (deadlineSignal)
@@ -515,8 +511,20 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const commit = (value: CallOutcome): Promise<boolean> => {
           const write = writes.then(async () => {
             if (committed) return false;
+            const queries =
+              agentInput && (agentInput.memory || bindingId === '_recommender')
+                ? activeTools(ctx)?.queries
+                : undefined;
             await records.finishCall(receipt, {
               ...value,
+              ...(queries?.length
+                ? {
+                    metadata: {
+                      ...object(receipt.metadata ?? {}),
+                      memoryQueries: structuredClone([...queries]),
+                    },
+                  }
+                : {}),
               finishedAt: new Date().toISOString(),
             });
             committed = true;

@@ -109,7 +109,7 @@ Application 在提交新候选前检查实际文件改动，超出范围、包�
 
 ### Memory
 
-Runtime 在配置的串行边界调用 Memory 插件，校验证据生成的快照，并向后续获授权的绑定提供活动版本。WikiSkill 在训练评测后触发，Harness² 在任务结束后触发。参见 [Memory 使用指南](memory_zh.md)。
+`memory.experience` 运行 Dreaming Policy，把业务调用中的经验整理到项目库。后续 Agent 可以接收相关发现并查询依据。WikiSkill 在 `train` 后整理，Harness² 只使用执行材料并排除向 selector 交付。参见 [Memory 使用指南](memory_zh.md)。
 
 ### Reflection
 

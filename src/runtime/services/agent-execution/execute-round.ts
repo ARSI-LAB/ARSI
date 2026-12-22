@@ -7,6 +7,8 @@ import type {
   Operation,
   RuntimeContext,
 } from '../../../contracts/index.js';
+import { usesDeclaredTools } from '../../../shared/agent-delivery.js';
+import { activeTools } from './runtime-tools.js';
 import { object } from '../../../shared/json.js';
 
 /** Only accept tools submitted by this execution, in submission order. */
@@ -27,11 +29,19 @@ export async function executeAgentRound(
     if (!accepting) return Promise.reject(new Error('Agent round has settled'));
     const previous = pending;
     const delivery = (async () => {
-      const data = object(structuredClone(input), 'Agent tool input');
+      const raw = structuredClone(input);
       await previous;
       signal.throwIfAborted();
       const validate = tools.get(name);
-      if (!validate) throw new Error(`Unknown Agent tool ${name}`);
+      const internal = activeTools(context);
+      const unknownTool = (): never => {
+        throw new Error(`Unknown Agent tool ${name}`);
+      };
+      if (internal && (internal.handles(name) || usesDeclaredTools(context))) {
+        return internal.execute(name, raw, validate ?? unknownTool, signal);
+      }
+      if (!validate) return unknownTool();
+      const data = object(raw, 'Agent tool input');
       validate(data);
       const validation = agentDelivery?.validateTool?.(
         name,

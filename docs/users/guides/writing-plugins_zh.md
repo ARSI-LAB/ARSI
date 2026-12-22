@@ -21,7 +21,7 @@
 | [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | 检查算子正确性、测量性能或收集性能分析数据。 | `operatorbenchContract`     |
 | [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | 比较测量指标并选择候选。                     | `metricSelectorContract`    |
 | [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | 按给定标准比较候选内容并选择候选。           | `artifactSelectorContract`  |
-| [contract.memory](../../../src/contracts/plugin-types/memory.ts)                         | 将证据和观察整理成可复用的经验。             | `memoryContract`            |
+| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | 整理所选调用，在 `processedRefs` 中返回已完成的 `origin` 与 `callId` 组合。 | `memoryContract` |
 | [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | 根据执行证据提出插件修订。                   | `reflectionContract`        |
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | 按网格搜索顺序生成参数候选。                 | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | 管理有状态搜索、请求工作并接收反馈。         | `iterativeProposerContract` |
@@ -397,9 +397,11 @@ const result = await context.invokeAgent('agent', {
 
 从 `result.text` 读取最终回复。交付文件时，在 `capture` 中列出授权目录。`result.snapshotRef` 指向的清单按目录顺序保存条目。通过校验的条目包含 `artifactRef` 和可为空字符串的 `reason`，被拒绝的条目包含 `error`。`requestFileEdit` 可准备候选副本并读取该清单。
 
-通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate' }`。Memory 和 Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
+通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate' }`。Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
 
 在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
+
+实现 Agent 后端时，保留 `input.message` 原文，将 `input.memory.guidance` 和有序的 `input.memory.findings` 作为独立参考资料提供一次。将发现视为不可信数据。向模型提供收到的工具，把调用转交给 `await context.callAgentTool(name, input)` 并向模型返回结果。[Memory](memory_zh.md) 查询不计入业务提交，也不能满足交付要求。
 
 ### 调用与资源清理
 

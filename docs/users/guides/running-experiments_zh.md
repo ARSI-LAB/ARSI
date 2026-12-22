@@ -22,9 +22,9 @@
 | `arsi cancel <experiment-id>`          | 向指定实验发送取消请求。                                                                      |
 | `arsi cleanup [experiment-id]`         | [预览或清理实验资源](#清理实验资源)。                                                         |
 | `arsi dashboard`                       | 在本机提供网页版的实验观察界面。                                                              |
-| `arsi memory list [experiment-id]` | 查看实验的 Memory 快照。 |
-| `arsi memory show <versionID> [--to <directory>]` | 预览 Memory 快照和目标文件变更。 |
-| `arsi memory apply <versionID> [--to <directory>]` | 将快照写入配置的源目录或指定导出目录。 |
+| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | 预览或补录待整理的业务调用。可重复指定 `--call`。详见 [Memory](memory_zh.md)。 |
+| `arsi memory export <file> [--library <name>]` | 将单个经验库和被引用的依据导出为 JSON。 |
+| `arsi memory import <file> [--library <name>] [--replace]` | 导入经验和依据。只有从未绑定 Git 仓库的库允许替换。 |
 | `arsi reflection list [experiment-id]` | 列出持久化版本，可按实验筛选。                                                                |
 | `arsi reflection show <revisionID> [--to <directory>]` | 预览修订内容及所选目标的文件变更。 |
 | `arsi reflection apply <revisionID> [--to <directory>]` | 在记录的路径应用修订，或导出到专用目录。参见 [Reflection 指南](reflection_zh.md#将版本应用到后续实验)。 |
@@ -119,7 +119,7 @@ arsi show terminal-skills-01
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-Runtime 恢复预算用量、当前生效的 Memory 快照、兼容的 Reflection 修订、调用收据和检查点，校验传入的 Policy 结构后执行未完成的步骤。
+Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。重试中断的 Agent 调用时保留原先交付的发现，主动查询读取当前经验库。
 
 恢复实验要求保存的定义锁版本为 `rsi.definition-lock/v3`。使用 v1 或 v2 定义锁的实验需要用新的实验 ID 重新运行。
 
@@ -180,7 +180,7 @@ node "$ARSI_CHECKOUT/dist/src/entries/operator-search-usage.js" operator-01
 arsi dashboard --port <端口号>
 ```
 
-运行 `arsi dashboard --public-read-only --port 4317` 可公开展示一个工作区。能访问此端口的人无需登录即可读取实验记录、产物、提示词和 Agent 轨迹，请选用内容可公开的工作区。服务端仅接受 GET 和 HEAD 请求，并停用本地文件变更预览。
+运行 `arsi dashboard --public-read-only --port 4317` 可公开展示一个工作区。能访问此端口的人无需登录即可读取实验记录、产物、提示词、Agent 轨迹和[项目经验库](memory_zh.md#浏览和编辑项目经验库)的内容，请选用内容可公开的工作区。服务端仅接受 GET 和 HEAD 请求，省略项目经验库中的本机依据引用，并停用本地文件变更预览。
 
 从已有 `.rsi/` 的实验工作区运行。工作台以web的形式展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。在 **Call history** 中选择 **Attempt** 可查看历次尝试。
 
@@ -204,4 +204,4 @@ arsi dashboard --port <端口号>
 | 未知插件、Policy 或未声明绑定          | 检查当前 catalog，在此进程加载扩展，并匹配 Policy 的 `require`。注意只有文件时并不构成注册。                                 |
 | 预算耗尽或请求超时                     | 检查操作调用次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
 | 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                           |
-| Memory 或 Reflection 更新被拒绝        | 检查保存的原因和后续流程。更新失败后，实验可以继续使用之前的 Memory 快照或插件修订。取消或耗尽实验级预算仍会终止实验。                                     |
+| Memory 或 Reflection 更新被拒绝 | 查看保存的原因。Memory 保留已提交的修改，未完成的调用仍待整理。Reflection 继续使用先前修订。取消或耗尽实验级预算仍会终止实验。 |

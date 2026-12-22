@@ -1,3 +1,4 @@
+import { activeTools } from './runtime-tools.js';
 import {
   parseEditSnapshotItems,
   type EditSnapshotItem,
@@ -395,7 +396,11 @@ export async function deliverAgentTask(
       if (missing === undefined) {
         const output = {
           text,
-          ...(tools.size ? { toolCalls: accepted } : {}),
+          ...((request.tools ?? []).some(
+            (tool) => !activeTools(context)?.handles(tool.name),
+          )
+            ? { toolCalls: accepted }
+            : {}),
         };
         const manifest = items && {
           kind: 'agent-edit-snapshot',

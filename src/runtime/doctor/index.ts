@@ -21,8 +21,8 @@ import {
   pathContains,
   selectedResourceFields,
 } from '../evolution/resources.js';
-import { captureMemorySeed, memoryFiles } from '../evolution/memory.js';
 import { Recipe } from '../loaders/recipe.js';
+import { ExperienceLibrary } from '../storage/experience-library.js';
 import { readWatchdogPrompt } from '../loaders/watchdog-prompt.js';
 import { withBindingInstance } from '../manager/instances.js';
 import type { Registry } from '../registry/index.js';
@@ -173,6 +173,7 @@ export async function doctorRecipe(
     recipe: recipe.toJSON(),
     reflection: recipe.reflection?.config ?? {},
     memory: recipe.memory?.config ?? {},
+    recommendation: recipe.memory?.recommendation || {},
   });
   const report: DoctorReport = {
     recipeId: recipe.id,
@@ -184,6 +185,34 @@ export async function doctorRecipe(
       status: 'unchecked',
       reason: 'Not enabled for this Recipe.',
     });
+  if (recipe.memory) {
+    const id = 'memory.library';
+    try {
+      const library = new ExperienceLibrary(
+        sourceRuntime.manager.directory,
+        recipe.memory.library,
+      );
+      const existing =
+        library.read((db) => {
+          for (const table of [
+            'experiment_records',
+            'experiences',
+            'experience_relations',
+            'topic_fts',
+            'finding_fts',
+          ])
+            db.prepare('SELECT 1 FROM ' + table + ' LIMIT 1').get();
+          return true;
+        }) ?? false;
+      report.checks.push({
+        id,
+        status: 'passed',
+        details: { library: library.name, existing },
+      });
+    } catch (error) {
+      report.checks.push({ id, status: 'failed', reason: errorText(error) });
+    }
+  }
   if (recipe.reflection) {
     const builtins = ['policies', 'plugins'].map((kind) =>
       fileURLToPath(new URL(`../../${kind}/`, import.meta.url)),
@@ -302,18 +331,6 @@ async function checkBinding(
     ...declaredPathRules(binding),
     ...bindingReferenceRules(context),
   ];
-  const seed = context.recipe.memory?.seed;
-  if (binding.name === 'memory' && seed)
-    rules.push({
-      id: 'directory',
-      reason: 'Correct the files in the configured Memory seed directory.',
-      check: async () => {
-        const { artifacts } = context.runtime;
-        const ref = await captureMemorySeed(artifacts, seed.directory);
-        memoryFiles(await artifacts.readJson(ref));
-        return true;
-      },
-    });
   const prerequisites = await runDoctorRules(rules, signal);
   appendBindingResult(report, binding, prerequisites);
   if (prerequisites.checks.some((check) => check.status === 'failed')) {

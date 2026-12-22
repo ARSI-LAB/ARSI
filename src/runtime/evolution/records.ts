@@ -28,6 +28,7 @@ export function revisionDepths(
 
 const terminalStatuses = [
   'activated',
+  'updated',
   'no-change',
   'skipped',
   'rejected',

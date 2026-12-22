@@ -7,6 +7,7 @@ import type { PolicyCheckpoints } from '../policy/checkpoint.js';
 import type { JsonObject } from '../../contracts/json.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { RuntimeEvolutionActivation } from '../manager/activation.js';
+import { MemoryHistory } from './memory-history.js';
 import { remember } from './memory.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { reflect, type ReflectionOptions } from './reflection.js';
@@ -22,7 +23,10 @@ type CoordinatorOptions = Pick<
   | 'invoke'
   | 'summaryEvidence'
 > & {
+  diagnose(name: string, error: unknown): void;
   memory?: MemoryConfig;
+  constraints?: JsonObject;
+  lastStep?: string;
   reflection?: ReflectionConfig;
   activation: RuntimeEvolutionActivation;
   attempt?: string;
@@ -36,10 +40,22 @@ export class RuntimeEvolutionCoordinator {
   readonly memory: MemoryConfig | undefined;
   readonly reflection: ReflectionConfig | undefined;
   private readonly priorRuns = new Map<string, JsonObject[]>();
+  private finalMemoryDone = false;
 
   constructor(private readonly options: CoordinatorOptions) {
     this.memory = options.memory;
     this.reflection = options.reflection;
+  }
+
+  async registerMemory(): Promise<void> {
+    if (!this.memory) return;
+    try {
+      await new MemoryHistory(this.options.context, this.memory).select(
+        'register',
+      );
+    } catch (error) {
+      this.options.diagnose('memory.registration', error);
+    }
   }
 
   subscribe(event: EventPipeline): void {
@@ -53,17 +69,37 @@ export class RuntimeEvolutionCoordinator {
         )
           return;
         const trigger = config.trigger;
-        if (!matchesBoundary(trigger, boundary)) return;
+        const completed =
+          kind === 'memory' && boundary.boundary === 'policy-completed';
+        if (completed && this.finalMemoryDone) return;
+        if (
+          kind === 'memory' &&
+          this.memory &&
+          boundary.boundary === 'step-completed'
+        ) {
+          await this.registerMemory();
+        }
+        if (!completed && !matchesBoundary(trigger, boundary)) return;
+        // Share the final checkpoint across coinciding boundaries, including recovery.
+        const final =
+          completed ||
+          (kind === 'memory' &&
+            boundary.stepPath === 'steps/' + this.options.lastStep &&
+            (boundary.boundary === 'step-completed' ||
+              boundary.finalIteration));
         const path =
           boundary.iteration === undefined
             ? (boundary.stepPath ?? 'steps')
             : `${boundary.stepPath}/iteration-${boundary.iteration}`;
-        const key = `${path}/@${boundary.boundary}/${kind}`;
+        const key = final
+          ? 'steps/@policy-completed/memory'
+          : `${path}/@${boundary.boundary}/${kind}`;
         const count = await this.options.checkpoints.triggerHit(kind, key);
-        if (count % trigger.every !== 0) return;
+        if (!final && count % trigger.every !== 0) return;
         const execute = () => this.execute(kind, key, path);
         if (this.options.dispatch) await this.options.dispatch.run(execute);
         else await execute();
+        if (final) this.finalMemoryDone = true;
       });
     }
   }
@@ -134,8 +170,12 @@ export class RuntimeEvolutionCoordinator {
     return remember({
       ...common,
       config: this.memory,
-      active: () => activation.memory,
-      saveMemory: (memory, id) => activation.saveMemory(memory, id),
+      trigger: stepPath.includes('/@policy-completed/')
+        ? 'experiment-end'
+        : this.memory.trigger.on === 'after-step'
+          ? 'after-step'
+          : 'loop',
+      constraints: this.options.constraints,
     });
   }
 }

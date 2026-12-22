@@ -2,139 +2,180 @@
 
 English | [简体中文](memory_zh.md) · [Getting started](../getting-started.md)
 
-Memory keeps reusable experience in a versioned directory of non-executable UTF-8 text files. Each experiment starts from a snapshot of its configured directory, or an empty tree when the directory is absent or unspecified. A successful update activates a new immutable version. Resume restores the experiment's active version.
+Memory saves findings, their conditions and supporting evidence in a project library. Later Agents can receive relevant findings before starting work or search on demand. For example, when a process runs out of memory, check the worker count and batch size in previous runs before following a recommendation.
 
-## Enable or override Memory
+## Quick start
 
-Memory is enabled by default. A Policy sets `defaults.memory` and a Recipe overrides it with `memory`:
+If a Recipe omits `memory`, it inherits the Policy’s `defaults.memory`. **If both omit it, consolidation and recommendations are enabled in the local `default` library.** No configuration file is required for these defaults.
 
-| Value | Behavior |
+| Goal | Set at the top level of the Recipe |
 | --- | --- |
-| Omitted | Recipe inherits `defaults.memory` from the Policy. If the Policy also omits it, Memory runs with built-in defaults. |
-| `false` | Disable Memory. |
-| `true` | Enable Memory using the Policy's `defaults.memory` configuration file if present, otherwise built-in defaults. |
-| `{ configFile: <path> }` | Load a complete Memory YAML configuration file. The path resolves relative to the declaring Policy or Recipe file. A Recipe file completely replaces the Policy file; omitted fields inside that file use built-in defaults. |
+| Enable Memory explicitly | `memory: true` reuses the Policy’s configuration file if present. |
+| Disable Memory and its model calls | `memory: false` disables consolidation, recommendations and Memory tools. |
+| Choose a library or customize behavior | `memory: { configFile: ./memory.yaml }` replaces the entire Policy configuration file for Memory. |
 
-### Built-in Policy defaults
-
-| Policy | Default Memory behavior |
-| --- | --- |
-| `policy.wikiskill` | Enabled (`./memory.yaml`): `trigger: { on: after-step, step: train }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, test]`, custom `memory.md` prompt. |
-| `policy.gym-rsi` | Enabled (`./memory.yaml`): `trigger: { on: after-step, step: train }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, promotion]`, shares WikiSkill's `memory.md` prompt. |
-| `policy.harness2` | Enabled (`./memory.yaml`): `trigger: { on: loop-iteration }` (after each task), `evidence.view: execution` (verifier-blind), `targets.exclude: [selector]`, custom `memory.md` prompt. |
-| `policy.gepa` | Enabled (`./memory.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`. |
-| `policy.parameter-agent`, `policy.operator-search` | Enabled with built-in defaults (`loop-iteration`, `evidence.view: training`, all Policy bindings). |
-| `policy.parameter-grid`, `policy.parameter-optuna` | Disabled by default (`defaults.memory: false`). |
-
-## Configuration file reference
-
-Every field in a Memory YAML file is optional; unknown fields fail validation. Relative paths inside the file resolve against the configuration file's directory. See the [runtime evolution schema](../../../src/contracts/runtime-evolution.ts) for the exact rules.
-
-For compact feedback with bounded execution previews, a WikiSkill Recipe can select `memory: { configFile: ./wiki-memory.yaml }` with this configuration:
+For example, to deliver findings only to `proposer` and consolidate every two iterations, use the third option and save this `memory.yaml` beside the Recipe. Use a binding name declared by your Policy.
 
 ```yaml
-directory: ./wiki
-trigger: { on: after-step, step: train }
-evidence:
-  view: training-summary
-  excludeSteps: [baseline, baseline_score, validate, test]
+library: batch-tuning
 targets: { include: [proposer] }
-budget:
-  timeoutSeconds: 600
+trigger: { on: loop, every: 2 }
 ```
 
-### Top-level fields
-
-| Field | Required | Type / Values | Default | Purpose |
-| --- | --- | --- | --- | --- |
-| `directory` | No | Nonempty path string | Omitted (empty tree) | Seed directory snapshotted at experiment start and default write-back path for `arsi memory show/apply`. Must be a dedicated user-owned directory (no symlinks, junctions, protected trees such as `.rsi/` or `.git/`, or project/filesystem roots). If absent on disk, starts empty. |
-| `trigger` | No | Object | `{ on: 'loop-iteration', every: 1 }` | Serial Policy boundary and cadence for running Memory updates. |
-| `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each update window. |
-| `targets` | No | Object | All Policy bindings | Which calling bindings receive the mounted Memory snapshot during `ctx.invokeAgent`. |
-| `goal` | No | Nonempty path string | Built-in [`memory-agent/goal.md`](../../../src/plugins/memory-agent/goal.md) | UTF-8 nonempty text file describing what experience to consolidate. |
-| `implementation` | No | Object | `memory.agent` (`contract.memory`) | Select and configure the Memory generator plugin. |
-| `budget` | No | Object | `{}` (no local caps) | Per-invocation limits (`timeoutSeconds`, `evidenceBytes`). |
-
-### `trigger` fields
-
-| Field | Required | Allowed values | Default | Behavior |
-| --- | --- | --- | --- | --- |
-| `trigger.on` | No | `'loop-iteration'` \| `'loop-end'` \| `'experiment-end'` \| `'after-step'` | `'loop-iteration'` | `loop-iteration`: after each top-level loop iteration, or at experiment end when the Policy has no top-level loop.<br>`loop-end`: once when a top-level loop finishes.<br>`experiment-end`: once after the last top-level step, before the Policy finalizes its output.<br>`after-step`: after a serial step matching `trigger.step`. |
-| `trigger.every` | No | Integer `>= 1` | `1` | Run on every *N*-th matching boundary (for example, `every: 2` runs on matches 2, 4, 6, ...). |
-| `trigger.step` | Conditional | Nonempty step ID string | None | Required when `trigger.on` is `'after-step'` and forbidden otherwise. Must match a Policy step ID outside parallel `foreach` branches. |
-
-Memory and Reflection track independent windows and match counts. When both match the same boundary, Memory runs first.
-
-### `evidence` fields
-
-| Field | Required | Allowed values | Default | Behavior |
-| --- | --- | --- | --- | --- |
-| `evidence.view` | No | `'training'` \| `'execution'` \| `'training-summary'` | `'training'` | `training`: authorized metrics and verifier feedback in `context/evolution/training-summary.json`, plus full redacted execution packets (`context/evolution/packets/index.json`) and files (`context/evolution/evaluation-index.json`), bounded by `budget.evidenceBytes`.<br>`execution`: full redacted execution packets and files without scoring or grading feedback. Use for verifier-blind Memory.<br>`training-summary`: compact call summaries and bounded execution previews with authorized scoring feedback.<br>See [Evidence](../concepts/architecture.md#evidence). |
-| `evidence.includeBindings` | No | Unique `string[]` of Policy binding names | All Policy bindings | Restrict observed primary calls to the listed bindings declared in `require`. |
-| `evidence.excludeBindings` | No | Unique `string[]` of Policy binding names | None | Exclude calls and derived measurements from the listed bindings. |
-| `evidence.includeSteps` | No | Unique `string[]` of Policy step IDs | All Policy steps | Restrict observed Policy calls to the listed steps. |
-| `evidence.excludeSteps` | No | Unique `string[]` of Policy step IDs | None | Exclude Policy calls from the listed steps (for example, validation or test splits). |
-
-The Runtime collects calls, measurement projections, candidate diffs, and selector decisions within each window. An empty window skips generation.
-
-### `targets` fields
-
-| Field | Required | Allowed values | Default | Behavior |
-| --- | --- | --- | --- | --- |
-| `targets.include` | No | Unique `string[]` of Policy binding names | All Policy bindings | Calling bindings eligible to receive `context/memory/` when calling `ctx.invokeAgent`. |
-| `targets.exclude` | No | Unique `string[]` of Policy binding names | None | Remove listed bindings from the eligible consumer set. Internal Memory and Reflection generators are always excluded. |
-
-### `implementation` fields
-
-| Field | Required | Allowed values | Default | Behavior |
-| --- | --- | --- | --- | --- |
-| `implementation.contract` | No | `'contract.memory'` | `'contract.memory'` | Public contract required of the selected plugin. |
-| `implementation.ref` | No | Registered plugin ID | `'memory.agent'` | Plugin implementing `contract.memory`. |
-| `implementation.config` | No | Plugin config object | `{}` | Configuration validated against the plugin's `configSchema` (see fields for `memory.agent` below). |
-
-Built-in `memory.agent` accepts these fields under `implementation.config` (see [shared agent-editing schema](../../../src/plugins/shared/agent-editing/schema.ts)):
-
-| Field | Required | Allowed values | Default | Behavior |
-| --- | --- | --- | --- | --- |
-| `implementation.config.agentRef` | No | Declared `contract.agent` binding name | Sole Policy `contract.agent` binding, else `_evolutionAgent` | Select which Agent runs Memory. When omitted, `memory.agent` reuses the only `contract.agent` binding declared by the Policy; if the Policy declares zero or multiple `contract.agent` bindings, Runtime creates `_evolutionAgent` using built-in `agent.pi` (`MODEL_NAME`, `MODEL_ENDPOINT`, `MODEL_API_KEY`). |
-| `implementation.config.prompt` | No | Nonempty file path string | Built-in [`memory-agent/prompt.md`](../../../src/plugins/memory-agent/prompt.md) | Custom instruction file telling Memory how to organize and edit experience files. |
-| `implementation.config.messageTemplates.default` | No | Local Markdown file path | Built-in task message | Override the task text. |
-| `implementation.config.skills` | No | Array of directory path strings | `[]` | Local skill directories copied into `.agents/skills/` inside the Memory Agent workspace. |
-
-### `budget` fields
-
-| Field | Required | Allowed values | Default | Behavior |
-| --- | --- | --- | --- | --- |
-| `budget.timeoutSeconds` | No | Integer `1`–`2147483` | No local cap | Maximum wall time in seconds for one Memory invocation. |
-| `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. |
-
-Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Limits and budgets](configuration.md#limits-and-budgets).
-
-## Read Memory during an Agent call
-
-When an eligible binding calls `ctx.invokeAgent`, the Runtime mounts its pinned nonempty snapshot read-only at `context/memory/` in a derived copy of the caller's Agent project. `AGENTS.md` and `CLAUDE.md` list the read-only files. The resulting Agent call receipt records `metadata.memoryVersionRef`.
-
-## Execution outcomes and persistence
-
-`memory.agent` edits the active Memory’s working copy in `candidate/`. The Runtime validates the changes before activating a new version.
-
-| Status | Meaning |
-| --- | --- |
-| `activated` | Validated UTF-8 file changes were persisted as a new immutable version and activated for subsequent calls. |
-| `no-change` | Generator returned no effective changes; the previous active snapshot remains in effect. |
-| `skipped` | No usable observations appeared in the evidence window; generator was not invoked. |
-| `rejected` | Generator failed, timed out locally, or proposed invalid edits (such as binary files, executable modes, or protected paths). The previously active snapshot stays active and the experiment continues. |
-
-Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and run results live under `.rsi/experiments/<experiment-id>/evolution/` (`memory/`, `runs/`).
-
-## Keep experience for another experiment
+[Configure an Agent](configuration.md) with tool support. Run these commands from the project directory. `doctor` checks configuration and prerequisites. `run` makes model calls.
 
 ```sh
-arsi memory list my-experiment
-arsi memory show <versionID> --to ./exported-wiki
-arsi memory apply <versionID> --to ./exported-wiki
+arsi doctor ./recipe.yaml
+arsi run ./recipe.yaml --id batch-01
+arsi dashboard
 ```
 
-With a configured `directory`, preview and apply default to that recorded path. Supply `--to` for an experiment that started without one. Inspect additions, replacements and removals before applying a complete snapshot. The Dashboard offers the same preview and confirmation under **Reflection & Memory → Memory**. Apply requires a dedicated user-owned directory and no active or unresolved experiment in the store. To reuse retained experience, point a future Memory configuration at that directory.
+## How Memory works
 
-See [Reflection](reflection.md) for revision of individual plugins' resources.
+### Consolidate experiment records
+
+```mermaid
+flowchart LR
+    P["Pending calls"] --> L["Lead assigns tasks"]
+    L --> A["Analyzers verify evidence"]
+    A --> O["Organizer resolves conflicts"]
+    A --> K[("Project library")]
+    O --> K
+```
+
+- After each batch, the Runtime registers each business call by experiment ID and `callId`, including failures. Retries and child Agent traces stay with their parent call. The original records remain in `.rsi/experiments/<id>/`.
+- The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
+- A call becomes `processed` once all responsible tasks finish their review and resolve write conflicts. A confirmed no-change counts. Missed, failed or timed-out work stays `pending`. Committed edits survive. Changed source material reopens a call.
+
+### Deliver findings to a later Agent
+
+Each eligible business or Reflection call to `ctx.invokeAgent` can trigger one recommendation. Child Agents, subsequent tool rounds, Dreaming and the Recommender itself do not trigger another.
+
+```mermaid
+sequenceDiagram
+    participant R as Runtime
+    participant M as Recommender
+    participant K as Library
+    participant A as Agent or Reflection
+    opt Recommendations enabled and library populated
+        R->>M: Current task and visible conditions
+        M->>K: Search topics and read findings
+        K-->>M: Findings, conditions and evidence references
+        M-->>R: Finding IDs in relevance order
+    end
+    R->>A: Original task, findings or search guidance, read-only tools
+    A->>K: Check counterexamples and evidence as needed
+```
+
+The Runtime keeps only IDs read during this recommendation, removes duplicates in order and injects the original text. Each topic’s first entry shows the number injected and the total. Eligible Agents retain four read-only tools when recommendations are disabled, time out, fail or return no matches.
+
+| Tool | Use |
+| --- | --- |
+| `memory_search` | Search with space-separated terms, up to five topics per page. Omit the query to browse. |
+| `memory_read` | Read one topic by `id` or 1–5 distinct topics with `ids`, including all findings and links. |
+| `material_read` | Read evidence by `ref` from a finding. Use `offset` and `limit` for a range of lines starting at line 1. |
+| `material_grep` | Search the same visible evidence with a regular expression. Requires `rg` on the execution host. |
+
+## Configure memory.yaml
+
+All fields are optional. Relative paths resolve from the file that declares them. This example turns off recommendations, keeps on-demand search and reviews only execution material from the training step. Replace `train` with the actual step ID.
+
+```yaml
+recommendation: false
+trigger: { on: after-step, step: train }
+evidence:
+  view: execution
+  includeSteps: [train]
+budget: { timeoutSeconds: 300 }
+```
+
+| Setting | Defaults and usage |
+| --- | --- |
+| `library`, `shared` | `library` is one local directory name, default `default`. Omitting `shared` skips Git for this run. |
+| `targets.include`, `targets.exclude` | Specify business bindings that call an Agent. Include first, then exclude. All are eligible by default. `include: []` selects none. Enabled Reflection participates automatically. |
+| `trigger.on`, `trigger.every`, `trigger.step` | `loop` runs every `1` top-level iteration by default. `after-step` needs a unique serial step outside parallel `foreach` branches. Targeting a loop counts once on loop exit. |
+| `evidence.view` | `training` includes training feedback and execution material by default. `training-summary` allows only training feedback summaries. `execution` allows pure execution material only. |
+| `includeSteps`, `excludeSteps`, `includeBindings`, `excludeBindings` under `evidence` | Filter sources by arrays of step IDs or binding names. Exclusions win. `targets` controls who receives findings. |
+| `evidence.maxMaterialBytes` | `262144` bytes per complete item, including name, view and text. Larger items remain readable and cannot be attached as truncated evidence. |
+| `goal` | Path to a nonempty UTF-8 goal file. Defaults to the [built-in goal](../../../src/plugins/memory-agent/goal.md). |
+| `implementation.contract`, `implementation.ref` | Defaults to `contract.memory` and `memory.experience`. Register any replacement under the same contract. |
+| `policyRef`, `agentRef` under `implementation.config` | The built-in plugin runs `policy.memory.dreaming` by default. Choose a declared Agent binding with `agentRef`. If omitted, the Runtime reuses the sole Agent binding or falls back to `agent.pi`. |
+| `budget.timeoutSeconds` | Optional extra time limit per consolidation. The experiment budget still applies. |
+
+**Normal completion checks remaining calls** even without a top-level loop or before reaching `every`. A coincident final trigger runs only once. Ordinary triggers skip previously failed or unassigned calls with unchanged material. Completion retries them once.
+
+### Tune recommendations separately
+
+Omit `recommendation`, set it to `true` or supply an object to enable recommendations. This example overrides only the recommendation backend’s model for `agent.pi`. Use a lightweight model name available on your service.
+
+```yaml
+recommendation:
+  limit: 6
+  timeoutSeconds: 60
+  maxToolCalls: 4
+  config: { model: your-lightweight-model }
+```
+
+Defaults are `limit: 12` findings, `timeoutSeconds: 600` seconds and `maxToolCalls: 6`. A recommendation can use at most half the remaining task time. A batch read counts once. Page requests and failed attempts also count. `config` inherits the consolidation Agent’s settings. Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds.
+
+## Backfill an existing experiment
+
+```sh
+arsi memory backfill batch-01 --dry-run
+arsi memory backfill batch-01
+arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
+```
+
+Use `--dry-run` to check the configuration source, library, Git repository, Agent and pending calls without writing to the library, calling a model or contacting Git. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
+
+Backfill uses the experiment’s locked Memory settings, or built-in defaults if Memory was disabled. `--config` replaces the settings for this invocation and resolves from the current directory. Set `CALL_ID` to a business call ID from the preview. Repeat `--call` to select several. Backfill respects `evidence` and `budget` and ignores `trigger` and `targets`.
+
+## Enable sharing
+
+**The first push uploads all existing topics, links and complete referenced evidence from the selected library.** Choose a fresh library name to keep earlier experience local. Put these settings in `memory.yaml` and substitute an existing Git repository.
+
+```yaml
+library: team
+shared: git@github.com:my-team/my-project.git
+```
+
+```mermaid
+flowchart LR
+    G["Git · arsi-memory"] -->|"Pull at startup and before review"| M["Three-way merge"]
+    M -->|"Clean"| K[("Local library")]
+    M -->|"Conflict"| O["Organizer checks evidence"]
+    O -->|"Resolved"| K
+    K -->|"Push changes once conflicts are resolved"| G
+```
+
+- Use noninteractive Git credentials over SSH or HTTPS. HTTPS also accepts `ARSI_MEMORY_GIT_TOKEN` from the environment. The first push needs permission to create `arsi-memory`. Keep tokens out of URLs and YAML.
+- One repository represents one shared graph, even with different local library names. The last sync is the merge base. Edits to different findings merge independently. The Organizer reviews incompatible edits to the same finding. Unresolved conflicts pause pushes. Git failures preserve local work. Backfill can sync manual edits even with no pending calls.
+- Only `experiences/` and referenced `evidence/` travel on this branch. SQLite, processing state and experiment directories stay local. Oversized remote material is retained with a warning. Oversized new material pauses the push.
+
+### Transfer offline
+
+```sh
+arsi memory export ./team.json --library team
+arsi memory import ./team.json --library review
+```
+
+`--library` defaults to `default`. An ordinary import rejects the whole bundle if the same ID has different content. Only a local library that has never been bound to a repository permits `--replace`. Import leaves experiment processing state intact.
+
+## Browse and edit project Memory
+
+Run `arsi dashboard` and open **Workspace → Memory**. Search ranks a full match in one finding first, followed by a match split between that finding and its topic or aliases, then a topic-only match. Terms from separate findings never combine.
+
+In the sample library below, choose `team` and search for `Concurrency 116`. The alias matches the first term and a finding matches the second. **Matches only** keeps the original numbering. Open the [execution log](../assets/memory-evidence.png) under **Evidence** to verify the conditions.
+
+![Dashboard showing a combined alias and finding match, conditions, advice, evidence and directed links](../assets/memory-search.png)
+
+- Use **New topic** to create a topic with its first finding, **Add finding** for another and **Add link** for related topics. Edit incoming links at their source. Choose **Save changes** to update the selected library. On a conflict, compare the retained draft with the latest content. Keep at least one finding per topic.
+- In an experiment, **Reflection & Memory → Memory** shows consolidation results and pending reasons. **Open project Memory** selects the corresponding library.
+- In **Call history**, open the Agent and expand [Injected findings and Agent lookups](../assets/memory-delivery.png). **Recommender** shows its own queries. If the recommendation was skipped or failed, check the reason and whether the Agent searched on its own. Delivery confirms receipt. To establish use, check subsequent actions, candidate changes and measurements.
+
+## Precautions
+
+- `evidence.view` restricts supporting material. Finding text remains visible across the library. Separate training and held-out workloads with distinct libraries and repositories or disable sharing. A public read-only Dashboard hides evidence references and editing controls while exposing finding text.
+- Compare measured models, versions, hardware and workloads. `updatedAt` records editing time. A topic match, timestamp or reference count cannot establish applicability.
+- Libraries live under `.rsi/memory/<library>/`. Omitting `shared` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
+- When migrating configurations, remove `directory` and `implementation.config.prompt`. Use `library`, `goal` and current triggers. Historical snapshot commands do not manage this library. For plugin resource revisions see [Reflection](reflection.md).

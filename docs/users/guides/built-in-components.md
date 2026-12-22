@@ -109,7 +109,7 @@ Before committing a new candidate, the Application checks the actual file change
 
 ### Memory
 
-At a configured serial boundary, the Runtime invokes the Memory plugin, validates the proposed snapshot and makes the active version available to authorized bindings. WikiSkill triggers after training evaluation and Harness² after each task. See the [Memory guide](memory.md).
+`memory.experience` runs the Dreaming Policy to consolidate business calls in a project library. Later Agents can receive recommended findings and look up evidence. WikiSkill reviews after `train`. Harness² selects execution material and excludes the selector from delivery. See the [Memory guide](memory.md).
 
 ### Reflection
 

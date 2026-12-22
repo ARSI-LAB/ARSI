@@ -1,57 +1,93 @@
-import type { RuntimeEvolutionAgentConfig } from './schema.js';
+import { readFile } from 'node:fs/promises';
 import type {
   MemoryInput,
   MemoryOutput,
   OperationDefinition,
+  JsonObject,
 } from '../../contracts/index.js';
-import { string } from '../../shared/json.js';
-import { editResource } from '../shared/agent-editing/index.js';
-import { agentEditorDoctorRules } from '../shared/agent-editing/doctor.js';
+import { object } from '../../shared/json.js';
+import { parseConfig, validate } from '../../shared/schema.js';
 import {
-  evolutionContext,
-  evolutionTaskVariables,
-} from '../shared/agent-editing/evolution-context.js';
-import { renderTaskMessage } from '../shared/agent-editing/task-message.js';
+  assignmentsSchema,
+  reviewSchema,
+  type MemoryAgentConfig,
+} from './schema.js';
 
 export const createMemoryAgent: OperationDefinition<
   MemoryInput,
   MemoryOutput,
-  RuntimeEvolutionAgentConfig
+  MemoryAgentConfig
 >['create'] = async (config, ctx) => {
-  ctx.event?.on('rsi/doctor', (request) => agentEditorDoctorRules(request));
+  const prompt = async (name: string): Promise<string> =>
+    readFile(new URL('./' + name + '.md', import.meta.url), 'utf8');
+  const [lead, analyzer, organizer, request] = await Promise.all(
+    ['lead_system', 'analyzer_system', 'organizer_system', 'work_request'].map(
+      prompt,
+    ),
+  );
+  const prompts = { lead, analyzer, organizer };
+  ctx.event?.on('rsi/doctor', () => [
+    {
+      id: 'prompts',
+      reason: 'Restore the bundled Memory role prompts and work request.',
+      async check() {
+        const recommender = await prompt('recommender_system');
+        return [lead, analyzer, organizer, request, recommender].every(
+          (value) => Boolean(value?.trim()),
+        );
+      },
+    },
+  ]);
   return {
     async execute(input, context) {
-      const evidence = await evolutionContext(
-        'memory',
-        input.evidenceRefs,
+      if (!context.memory)
+        throw new Error('Memory requires a Runtime consolidation scope.');
+      return context.memory.runPolicy(
         context,
+        config.policyRef,
+        async (stage) => {
+          const { role, tools, cwd } = stage;
+          const task =
+            role === 'lead'
+              ? request
+              : role === 'analyzer'
+                ? 'Review the assigned calls.'
+                : 'Organize the reviewed changes and resolve outstanding conflicts.';
+          const { text } = await stage.context.invokeAgent(config.agentRef, {
+            cwd,
+            tools,
+            message: [
+              prompts[role],
+              task,
+              JSON.stringify({
+                goal: input.goal,
+                constraints: input.constraints,
+                ...stage.request,
+              }),
+            ].join('\n\n'),
+          });
+          const result: unknown = JSON.parse(text);
+          if (role === 'lead') {
+            validate(assignmentsSchema, result, 'Memory Lead tasks');
+            if (!Array.isArray(result))
+              throw new Error('Invalid Lead task list.');
+            const tasks = result.map((value) => object(value));
+            return {
+              tasks: tasks.map((task, index) => ({
+                ...task,
+                id: 'task-' + (index + 1),
+              })),
+            };
+          }
+          return object(
+            parseConfig<JsonObject>(
+              reviewSchema,
+              result,
+              'Memory ' + role + ' review',
+            ),
+          );
+        },
       );
-      const updated = await editResource(
-        config,
-        input,
-        input.resourceRef,
-        context,
-        await renderTaskMessage(
-          context,
-          config.messageTemplates,
-          `Update experiment memory for the following objective:\n\n${input.goal}`,
-          evolutionTaskVariables(input.goal, evidence),
-        ),
-        evidence,
-      );
-      if (updated.changeRef === null)
-        return {
-          status: 'no-change',
-          resourceRef: input.resourceRef,
-          changeRef: null,
-          reason: updated.reason,
-        };
-      return {
-        status: 'updated',
-        resourceRef: string(updated.resourceRef),
-        changeRef: updated.changeRef,
-        reason: updated.reason,
-      };
     },
     async dispose() {},
   };

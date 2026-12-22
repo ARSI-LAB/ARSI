@@ -16,7 +16,6 @@ import {
   type MemoryConfig,
   type ReflectionConfig,
 } from '../evolution/schema.js';
-import { captureMemorySeed } from '../evolution/memory.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { inside } from '../storage/index.js';
 
@@ -216,12 +215,6 @@ export async function lockDefinition(
       type: 'object',
       properties: { goalFile: { type: 'string', 'x-rsi-path': 'file' } },
     });
-    if (kind === 'memory') {
-      const source = recipe.memory?.seed?.directory;
-      if (source) object(resourceOrigins[owner])['/directory'] = source;
-      data.seedArtifactRef = await captureMemorySeed(artifacts, source);
-      fields['/directory'] = data.seedArtifactRef;
-    }
     data.digest = digest({
       configuration: module.digest,
       pluginResources: bindingVersions[owner],

@@ -38,8 +38,19 @@ type RuntimeEvolutionConfig = {
 };
 export type MemoryConfig = RuntimeEvolutionConfig & {
   consumers: string[];
-  seed?: { directory: string };
-  seedArtifactRef?: string;
+  library: string;
+  shared?: string;
+  recommendationAgent?: string;
+  maxMaterialBytes: number;
+  recommendation:
+    | false
+    | {
+        limit: number;
+        timeoutSeconds: number;
+        maxToolCalls: number;
+        config?: JsonObject;
+      };
+  policy?: JsonObject;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
   evidenceWindow?: ReflectionEvidenceWindow;
@@ -73,7 +84,9 @@ export function parseLockedConfig(
         'observe',
         'evidenceView',
         'budget',
-        kind === 'memory' ? 'consumers' : 'targets',
+        ...(kind === 'memory'
+          ? ['consumers', 'library', 'maxMaterialBytes', 'recommendation']
+          : ['targets']),
       ],
       properties: {
         digest: text,
@@ -118,13 +131,27 @@ export function parseLockedConfig(
         ...(kind === 'memory'
           ? {
               consumers: runtimeEvolutionNames,
-              seed: {
-                type: 'object',
-                properties: { directory: text },
-                required: ['directory'],
-                additionalProperties: false,
+              library: text,
+              shared: text,
+              recommendationAgent: text,
+              maxMaterialBytes: number,
+              policy: { type: 'object' },
+              recommendation: {
+                oneOf: [
+                  { const: false },
+                  {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['limit', 'timeoutSeconds', 'maxToolCalls'],
+                    properties: {
+                      limit: number,
+                      timeoutSeconds: number,
+                      maxToolCalls: number,
+                      config: { type: 'object' },
+                    },
+                  },
+                ],
               },
-              seedArtifactRef: text,
             }
           : {
               evidenceWindow: { enum: [...runtimeEvolutionEvidenceWindows] },

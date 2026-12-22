@@ -24,7 +24,7 @@ import { agentbundleDefinition } from '../../src/plugins/application-agentbundle
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import { operatorProposerDefinition } from '../../src/plugins/proposer-operator/index.js';
-import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
+import { registerMemory } from '../helpers/memory-agent.js';
 import { gymDefinition } from '../../src/plugins/evaluator-gym/index.js';
 import { metricSelectorDefinition } from '../../src/plugins/selector-metrics/index.js';
 
@@ -617,9 +617,7 @@ test('bundled Recipes preserve time budgets and optional token limits', async (t
     assert.equal(recipe.bindings.agent!.config.executionTimeoutMs, undefined);
     assert.equal(recipe.reflection?.config.maxModelCalls, undefined);
     const editors = Object.entries(recipe.bindings).filter(([, binding]) =>
-      ['proposer.agent', 'memory.agent', 'selector.artifact'].includes(
-        binding.pluginId,
-      ),
+      ['proposer.agent', 'selector.artifact'].includes(binding.pluginId),
     );
     for (const [bindingName, binding] of editors) {
       assert.equal(binding.config.maxModelCalls, undefined);
@@ -658,7 +656,7 @@ test('Gym GAIA Recipe separates train_full search from holdout promotion', async
   registry.registerApplication(agentbundleDefinition);
   registry.registerOperation(piDefinition);
   registry.registerOperation(proposerDefinition);
-  registry.registerOperation(memoryDefinition);
+  registerMemory(registry);
   registry.registerOperation(reflectionDefinition);
   registry.registerOperation(metricSelectorDefinition);
   registry.registerOperation(gymDefinition);

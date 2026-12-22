@@ -22,7 +22,7 @@ For a new installation, use [quickstart](quickstart.md) in an isolated workspace
 | Expression rejected                               | Expressions occupy the entire scalar; initialize state and use lexical `steps.<id>.output` references                     |
 | Unsafe configuration pointer                      | Select a configured field such as `prompt` under `targets.include.proposer`, or use `'*'` for all its local resources                                        |
 | Reflection skipped                                | Inspect the serial trigger (`on`/`every`/`step`) and the evidence window for observed calls                |
-| Memory not used                                   | Check the active snapshot, targets and metadata.memoryVersionRef on the later Agent call                                                                  |
+| Memory not used | Check the library, caller binding and `targets`. Inspect the later Agent’s injected findings, lookups and actual actions in Call history. |
 | Budget exhausted                                  | Include baseline, nested Agent/Reflection calls and original elapsed time                                                 |
 | Resume blocks uncertain effects                   | Inspect receipt and external resource state; do not edit facts or blindly retry                                           |
 | HTTP cancellation response but no terminal result | Check the process running the experiment and read its latest record with `arsi show <experiment-id>`. |

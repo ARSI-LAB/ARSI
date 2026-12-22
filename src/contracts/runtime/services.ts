@@ -80,6 +80,8 @@ declare module './context.js' {
       /** Literal directories selected by Reflection for these exact edit constraints. */
       directoryRootsFor?(constraints: JsonObject): readonly string[];
     };
+    /** Available only in the Memory operation selected by an evolution trigger. */
+    readonly memory?: import('../plugin-types/memory.js').MemoryRuntime;
     /** Business validation scoped to an admitted Agent invocation. */
     readonly agentDelivery?: AgentDeliveryOptions;
     /** Available to the executing backend. Rejects invalid tool submissions immediately. */

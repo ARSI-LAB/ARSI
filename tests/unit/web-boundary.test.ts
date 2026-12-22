@@ -24,8 +24,10 @@ test('Web imports only contract types, observation types, and approved pure util
   );
   const pagination = resolve(root, 'src/shared/observation/pagination');
   const agentRound = resolve(root, 'src/shared/observation/agent-round');
+  const experience = resolve(root, 'src/shared/experience');
   const pureUtilities = new Set([
     resolve(root, 'src/shared/iterations.js'),
+    `${experience}.js`,
     `${policyParser}.js`,
     `${rangePreview}.js`,
     `${pagination}.js`,
@@ -33,6 +35,7 @@ test('Web imports only contract types, observation types, and approved pure util
     `${agentRound}.js`,
   ]);
   const pureSources = [
+    experience,
     policyModel,
     policyParser,
     rangePreview,
@@ -66,6 +69,7 @@ test('Web imports only contract types, observation types, and approved pure util
     }
   };
   const consumer = resolve(web, 'consumer.ts');
+  verify(consumer, '../src/shared/experience.js', false);
   verify(consumer, '../src/shared/iterations.js', false);
   verify(consumer, '../src/shared/policy-expression-syntax.js', false);
   verify(consumer, '../src/shared/observation/policy-range-preview.js', false);

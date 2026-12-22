@@ -100,6 +100,7 @@ export interface PolicyBoundaryCompletedEvent extends PolicyEventInfo {
     | 'step-completed'
     | 'policy-completed';
   readonly iteration?: number;
+  readonly finalIteration?: boolean;
   readonly stepId?: string;
   readonly stepPath?: string;
   readonly hasTopLevelLoop: boolean;
@@ -124,11 +125,14 @@ export interface RevisionActivatedEvent {
   readonly revisionRefs: Readonly<Record<string, string>>;
   readonly policyRevisionRef?: string;
 }
-export interface MemoryActivatedEvent {
+export interface MemoryConsolidatedEvent {
   readonly experimentId: string;
-  readonly activationId: string;
-  readonly memoryVersionRef: string;
-  readonly artifactRef: string;
+  readonly evolutionId: string;
+  readonly library: string;
+  readonly processedRefs: readonly {
+    readonly origin: string;
+    readonly callId: string;
+  }[];
 }
 
 declare module '@deepseek-ai/cordis' {
@@ -181,8 +185,8 @@ declare module '@deepseek-ai/cordis' {
     'rsi/measurement-recorded'(event: MeasurementRecordedEvent): void;
     /** @mode emit Notify committed activation; errors do not roll it back. */
     'rsi/revision-activated'(event: RevisionActivatedEvent): void;
-    /** @mode emit Notify a committed Memory activation; errors are diagnostics. */
-    'rsi/memory-activated'(event: MemoryActivatedEvent): void;
+    /** @mode emit Report committed per-call results, including partial batches. */
+    'rsi/memory-consolidated'(event: MemoryConsolidatedEvent): void;
   }
 }
 

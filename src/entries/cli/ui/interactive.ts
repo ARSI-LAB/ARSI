@@ -31,7 +31,7 @@ const choices = [
     value: 'memory',
     label: 'Memory',
     placeholder:
-      'list [experiment-id] or show/apply <versionID> [--to <directory>]',
+      'backfill <experiment-id> [--dry-run] or export/import <file> [--library <name>]',
   },
   {
     value: 'reflection',

@@ -1,69 +1,117 @@
-import type { JsonObject } from '../json.js';
 import { defineContract } from '../contract.js';
+import type { JsonObject } from '../json.js';
+import type { AgentTool } from './agent.js';
+import type { RuntimeContext } from '../runtime/context.js';
 
+export type MemoryCallRef = { origin: string; callId: string };
 export type MemoryInput = {
-  /** Immutable file-tree artifact for the active Memory, or null on the first invocation. */
-  resourceRef: string | null;
-  parentVersionRef: string | null;
+  origin: string;
+  library: string;
+  trigger: 'loop' | 'after-step' | 'experiment-end' | 'backfill';
   goal: string;
-  /** References to Runtime-prepared runtime evolution evidence snapshots. */
-  evidenceRefs: string[];
-  editConstraints: JsonObject;
+  constraints: JsonObject;
+  callIds?: string[];
 };
-
-export type MemoryOutput =
-  | {
-      status: 'updated';
-      resourceRef: string;
-      changeRef: string;
-      reason: string;
-    }
-  | {
-      status: 'no-change';
-      resourceRef: string | null;
-      changeRef: null;
-      reason: string;
-    };
-
+export type MemoryCallResult = MemoryCallRef & {
+  status: 'processed' | 'pending';
+  reason: string;
+  fingerprint: string;
+};
+export type MemoryOutput = {
+  status: 'updated' | 'no-change' | 'skipped' | 'failed';
+  reason: string;
+  processedRefs: MemoryCallRef[];
+  results?: MemoryCallResult[];
+  warnings?: string[];
+};
+export type MemoryStage = {
+  role: 'lead' | 'analyzer' | 'organizer';
+  context: RuntimeContext;
+  cwd: string;
+  tools: AgentTool[];
+  request: JsonObject;
+};
+/** Scoped to an admitted Memory call. The runtime owns selection, execution and durable acceptance. */
+export interface MemoryRuntime {
+  runPolicy(
+    context: RuntimeContext,
+    policyRef: string,
+    invoke: (stage: MemoryStage) => Promise<JsonObject>,
+  ): Promise<MemoryOutput>;
+}
 const reference = { type: 'string', minLength: 1 };
-
+const refFields = { origin: reference, callId: reference };
+export const memoryCallRefSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['origin', 'callId'],
+  properties: refFields,
+};
 export const memoryContract = defineContract({
   id: 'contract.memory',
   input_schema: {
     type: 'object',
     additionalProperties: false,
-    required: [
-      'parentVersionRef',
-      'resourceRef',
-      'goal',
-      'evidenceRefs',
-      'editConstraints',
-    ],
+    required: ['origin', 'library', 'trigger', 'goal', 'constraints'],
     properties: {
-      parentVersionRef: { anyOf: [reference, { type: 'null' }] },
-      resourceRef: { anyOf: [reference, { type: 'null' }] },
-      goal: { type: 'string', minLength: 1 },
-      evidenceRefs: { type: 'array', items: reference },
-      editConstraints: { type: 'object' },
+      origin: reference,
+      library: reference,
+      trigger: { enum: ['loop', 'after-step', 'experiment-end', 'backfill'] },
+      goal: reference,
+      constraints: { type: 'object' },
+      callIds: { type: 'array', items: reference, uniqueItems: true },
     },
   },
   output_schema: {
-    oneOf: ['updated', 'no-change'].map((status) => {
-      const ref = status === 'updated' ? reference : { type: 'null' };
-      return {
-        type: 'object',
-        additionalProperties: false,
-        required: ['status', 'resourceRef', 'changeRef', 'reason'],
-        properties: {
-          status: { const: status },
-          resourceRef:
-            status === 'updated'
-              ? reference
-              : { anyOf: [reference, { type: 'null' }] },
-          changeRef: ref,
-          reason: { type: 'string' },
+    type: 'object',
+    additionalProperties: false,
+    required: ['status', 'reason', 'processedRefs'],
+    properties: {
+      status: { enum: ['updated', 'no-change', 'skipped', 'failed'] },
+      reason: { type: 'string' },
+      processedRefs: {
+        type: 'array',
+        uniqueItems: true,
+        items: memoryCallRefSchema,
+      },
+      results: {
+        type: 'array',
+        items: {
+          type: 'object',
+          additionalProperties: false,
+          required: ['origin', 'callId', 'status', 'reason', 'fingerprint'],
+          properties: {
+            ...refFields,
+            status: { enum: ['processed', 'pending'] },
+            reason: { type: 'string' },
+            fingerprint: reference,
+          },
         },
-      };
-    }),
+      },
+      warnings: { type: 'array', items: { type: 'string' } },
+    },
+  },
+});
+
+/** Internal Policy calls are executed in the parent Memory scope, without registering tools as plugins. */
+export const memoryStageContract = defineContract({
+  id: 'contract.memory.stage',
+  input_schema: {
+    type: 'object',
+    required: ['role'],
+    additionalProperties: false,
+    properties: {
+      role: { enum: ['lead', 'analyzer', 'organizer'] },
+      task: { type: 'object' },
+      reports: { type: 'array', items: { type: 'object' } },
+    },
+  },
+  output_schema: {
+    type: 'object',
+    properties: {
+      tasks: { type: 'array', items: { type: 'object' } },
+      reviewed: { type: 'boolean' },
+      report: { type: 'string' },
+    },
   },
 });

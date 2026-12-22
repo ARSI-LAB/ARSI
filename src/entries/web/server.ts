@@ -1,5 +1,6 @@
 import { ObservationQueries } from '../../runtime/services/observation.js';
 import { registerEvolutionRoutes } from './evolution.js';
+import { registerMemoryRoutes } from './memory.js';
 import { registerObservationRoutes } from './observation.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
@@ -83,6 +84,8 @@ export async function createServer(
     publicReadOnly ? undefined : tracerUrl,
   );
   registerEvolutionRoutes(app, runtime.manager, queries, publicReadOnly);
+  if (runtime.manager.directory)
+    registerMemoryRoutes(app, runtime.manager.directory, publicReadOnly);
   app.get('/api/catalog', async () => runtime.registry.catalog());
   app.get('/api/experiments', async () => runtime.manager.list());
   app.get<{ Params: { id: string } }>(

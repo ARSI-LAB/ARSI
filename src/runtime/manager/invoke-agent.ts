@@ -18,6 +18,7 @@ export function createAgentInvoker(
   calls: CallExecutor,
   delivery: MemoryDelivery | undefined,
   bindingTimeout: (agentRef: string) => number | undefined,
+  experimentDeadline?: number,
 ): (
   this: RuntimeContext,
   agentRef: string,
@@ -29,6 +30,11 @@ export function createAgentInvoker(
   const unconfirmed = new Map<string, unknown>();
   return async function (agentRef, input, options, policyPath) {
     const timeoutMs = bindingTimeout(agentRef);
+    const deadlineAt = Math.min(
+      experimentDeadline ?? Infinity,
+      this.scope?.deadlineAt ?? Infinity,
+      timeoutMs === undefined ? Infinity : Date.now() + timeoutMs,
+    );
     using deadline =
       timeoutMs === undefined
         ? undefined
@@ -60,7 +66,6 @@ export function createAgentInvoker(
       agentRef,
       input: request,
     });
-    delivery?.pin(event, this);
     const decision = await this.event.waterfall(
       'rsi/before-agent-invoke',
       withEventSignal(event, signal),
@@ -76,15 +81,28 @@ export function createAgentInvoker(
       throw new Error(
         'Agent admission cannot change the business tools or capture directories',
       );
+    if (request.memory || admitted.memory)
+      throw new Error('Agent Memory is supplied by Runtime.');
     if (unconfirmed.has(owner)) throw unconfirmed.get(owner);
+    const attached = await delivery?.attach(
+      event,
+      this,
+      admitted,
+      path,
+      signal,
+      deadlineAt,
+    );
+    signal.throwIfAborted();
     const output = await calls
       .invoke(
         agentRef,
-        admitted,
-        this.extend({ agentDelivery: options }),
+        attached?.input ?? admitted,
+        (attached?.context ?? this).extend({ agentDelivery: options }),
         path,
         {
-          metadata: decision.metadata,
+          metadata: attached
+            ? { ...decision.metadata, ...attached.metadata }
+            : decision.metadata,
           deadlineSignal: deadline?.signal,
         },
       )

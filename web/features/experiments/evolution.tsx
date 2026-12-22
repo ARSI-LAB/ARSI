@@ -412,11 +412,48 @@ function Detail({
       <div className="ui-card-content section-stack">
         {record.reason ? (
           <div className="evolution-reason">
-            <h3>{memory ? 'What was learned' : 'Why this changed'}</h3>
+            <h3>{memory ? 'Consolidation result' : 'Why this changed'}</h3>
             <p>{record.reason}</p>
           </div>
         ) : null}
-        {record.resourceRef ? (
+        {record.library ? (
+          <div className="section-stack">
+            <p>
+              <a
+                className="text-link"
+                href={route(null, 'memory', undefined, undefined, {
+                  library: record.library,
+                })}
+              >
+                {record.library}
+              </a>
+              {record.trigger ? ' · ' + record.trigger : ''}
+            </p>
+            {record.warnings?.map((warning, index) => (
+              <p className="error-notice" key={index}>
+                {warning}
+              </p>
+            ))}
+            {record.results?.map((row) => (
+              <div key={row.callId}>
+                <a
+                  className="text-link"
+                  href={route(row.origin, 'calls', undefined, undefined, {
+                    call: row.callId,
+                  })}
+                >
+                  {row.callId}
+                </a>
+                <p>
+                  {row.status} · {row.reason}
+                </p>
+              </div>
+            ))}
+            {record.inProgress ? (
+              <p role="status">Consolidation in progress…</p>
+            ) : null}
+          </div>
+        ) : record.resourceRef ? (
           <>
             <div className="section-heading">
               <h3>
@@ -490,7 +527,9 @@ function Detail({
 export function Evolution({
   id,
   finished,
+  library,
 }: {
+  library?: string | null;
   id: string;
   finished: boolean;
 }): React.JSX.Element {
@@ -534,9 +573,21 @@ export function Evolution({
             Memory
           </button>
         </div>
-        <button className="quiet-button" onClick={records.refresh}>
-          Refresh
-        </button>
+        <div className="actions">
+          {memory ? (
+            <a
+              className="text-link"
+              href={route(null, 'memory', undefined, undefined, {
+                library: library ?? undefined,
+              })}
+            >
+              Open project Memory
+            </a>
+          ) : null}
+          <button className="quiet-button" onClick={records.refresh}>
+            Refresh
+          </button>
+        </div>
       </div>
       <Feedback {...records} />
       {records.data && !items.length ? (

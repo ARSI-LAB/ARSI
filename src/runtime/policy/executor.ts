@@ -361,7 +361,7 @@ export async function runPolicy(
     key: string,
     event: Pick<
       PolicyBoundaryCompletedEvent,
-      'boundary' | 'stepId' | 'stepPath' | 'iteration'
+      'boundary' | 'stepId' | 'stepPath' | 'iteration' | 'finalIteration'
     >,
   ): Promise<void> {
     signal.throwIfAborted();
@@ -520,13 +520,14 @@ export async function runPolicy(
             settings.output,
           );
         },
-        async boundary(iteration) {
+        async boundary(iteration, finalIteration) {
           if (path === 'steps')
             await boundary(`${stepPath}/iteration-${iteration}`, {
               boundary: 'iteration-completed',
               stepId: step.id,
               stepPath,
               iteration,
+              ...(finalIteration ? { finalIteration: true } : {}),
             });
         },
       };

@@ -45,6 +45,14 @@ export {
 } from './runtime-evolution.js';
 export type { Candidate } from './models/candidate.js';
 export * from './models/measurement.js';
+export type {
+  Experience,
+  Observation,
+  MemoryMaterial,
+  MemoryHit,
+  MemoryChange,
+  MemoryWrite,
+} from './models/experience.js';
 export {
   parseFileTree,
   type FileTreeFile,

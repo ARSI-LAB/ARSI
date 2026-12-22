@@ -1,1 +1,1 @@
-Maintain `candidate/notes.md` as a compact record of reusable checking lessons. Read it if it exists. When authorized evidence supports a new lesson, record a short mnemonic and its meaning, leaving out task answers. In the final reply, explain the update or why you left Memory unchanged.
+Record reusable checking techniques supported by the experiment. State the conditions under which each finding applies. Compare the results with similar findings, keep useful counterexamples, and omit task answers. Leave the library unchanged when the evidence adds nothing.

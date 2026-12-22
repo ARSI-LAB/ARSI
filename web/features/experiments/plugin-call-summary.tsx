@@ -5,9 +5,12 @@ import type {
 } from '../../api/observation-client';
 import { route } from '../../app/routing';
 import { Status } from '../../components/observation-feedback';
-import { useRoundLabels } from './round-labels';
-import { scoreLabel } from './record-identifiers';
-import { metricLabel, primaryMetric } from './measurement-score';
+import { useRoundLabels } from './experiment-view';
+import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
+import {
+  metricLabel,
+  primaryMetric,
+} from '../../../src/shared/observation/measurement-score.js';
 import { eventObject } from './trace-model';
 
 export function previewObject(

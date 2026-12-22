@@ -228,7 +228,6 @@ interface PolicyStructureQuery {
     redactKeys?: boolean,
   ) => JsonValue;
   isSecretField: (field: string) => boolean;
-  pluginDescriptions?: () => (id: string) => string | undefined;
 }
 
 /** Project the initial saved declaration through the same redaction as other observations. */
@@ -239,7 +238,6 @@ export async function queryPolicyStructure(
     collectSecrets,
     clean,
     isSecretField,
-    pluginDescriptions,
   }: PolicyStructureQuery,
 ): Promise<PolicyStructure> {
   let locked: JsonObject;
@@ -316,13 +314,13 @@ export async function queryPolicyStructure(
       'The redacted structure exceeds the 4 MiB visualization limit.',
       redacted.source,
     );
-  if (pluginDescriptions && model.bindings.some((binding) => binding.plugin)) {
-    const describe = pluginDescriptions();
+  if (locked.pluginDescriptions) {
+    const saved = object(locked.pluginDescriptions);
     let remaining = policyStructureLimits.bytes - bytes;
     for (const [index, { plugin }] of model.bindings.entries()) {
       if (!plugin) continue;
-      const description = describe(plugin);
-      if (!description?.trim()) continue;
+      const description = saved[plugin];
+      if (typeof description !== 'string' || !description.trim()) continue;
       const pluginDescription = redactText(description, secrets).trim();
       // Appending the field replaces the closing brace with a comma and a field.
       const extra =

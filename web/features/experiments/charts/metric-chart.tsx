@@ -1,6 +1,6 @@
 import { useRevealSelection } from '../../../hooks/use-reveal-selection';
 import { HarnessAverage } from './harness-average';
-import { useRoundLabels } from '../round-labels';
+import { useRoundLabels } from '../experiment-view';
 import React, { useMemo } from 'react';
 import {
   Bar,
@@ -28,9 +28,13 @@ import {
 import { format } from './chart-controls';
 import { route } from '../../../app/routing';
 import { useRoute, replaceRouteSelection } from '../../../app/use-route';
-import { primaryMetric as selectPrimaryMetric } from '../measurement-score';
-import { scoreLabel } from '../record-identifiers';
-import { scoreGroups, scorePoints, type ScorePoint } from './metric-data';
+import { primaryMetric as selectPrimaryMetric } from '../../../../src/shared/observation/measurement-score.js';
+import { scoreLabel } from '../../../../src/shared/observation/record-identifiers.js';
+import {
+  scoreGroups,
+  scorePoints,
+  type ScorePoint,
+} from '../../../../src/shared/observation/metric-data.js';
 const scoreConfig = {
   value: { label: 'Recorded value', color: 'var(--brand)' },
 };
@@ -575,6 +579,7 @@ export function ScorePlot({
                   className="text-link"
                   href={route(id, 'calls', undefined, undefined, {
                     call: window[0]!.callId,
+                    attempt: window[0]!.attemptId,
                   })}
                 >
                   View call →
@@ -751,6 +756,7 @@ export function ScorePlot({
                   title={selectedPoint.callId}
                   href={route(id, 'calls', undefined, undefined, {
                     call: selectedPoint.callId,
+                    attempt: selectedPoint.attemptId,
                   })}
                 >
                   View call →
@@ -803,6 +809,7 @@ export function ScorePlot({
                         title={row.callId}
                         href={route(id, 'calls', undefined, undefined, {
                           call: row.callId,
+                          attempt: row.attemptId,
                         })}
                       >
                         View call

@@ -1,11 +1,11 @@
-import type { MeasurementSummary } from '../../api/observation-client.js';
+import type { MeasurementSummary } from '../../../contracts/observation.js';
 import {
   scoreGroups,
   scorePoints,
   type ScoreGroup,
   type ScorePoint,
-} from './charts/metric-data.js';
-import { primaryMetric } from './measurement-score.js';
+} from '../../../shared/observation/metric-data.js';
+import { primaryMetric } from '../../../shared/observation/measurement-score.js';
 
 /** Inference evaluations share a workload rather than training/validation stage labels. */
 export function candidateScores(

@@ -42,7 +42,7 @@ import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { PolicyCheckpoints } from '../../src/runtime/policy/checkpoint.js';
 import { ExperimentStore } from '../../src/runtime/storage/experiments.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
-import { loadRecords } from '../../web/api/experiment-records.js';
+import { loadRecords } from '../../src/entries/web/analysis/records.js';
 import {
   managerFixture,
   measurementFixture,
@@ -373,39 +373,33 @@ test('Dashboard polls only committed changes and replaces a running call without
     ...call,
     input: { password: 'private-value' },
   });
-  const urls: string[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
-    urls.push(url);
-    const response = await server.inject({ url: '/' + url });
-    assert.equal(response.statusCode, 200, response.body);
-    assert.equal(response.body.includes('private-value'), false);
-    return new Response(response.body, {
-      headers: { 'content-type': 'application/json' },
-    });
-  });
-  const signal = new AbortController().signal;
-  const first = await loadRecords('/one', undefined, signal);
+  const source = runtime.manager.observations;
+  const snapshots = t.mock.method(source, 'snapshot');
+  const changes = t.mock.method(source, 'changes');
+  const first = await loadRecords(source, 'one');
   assert.equal(first.calls.items[0].status, 'running');
   await records.write('calls', 'propose', {
     ...call,
     status: 'succeeded',
     output: { candidateRef: 'c1' },
   });
-  const updated = await loadRecords('/one', first, signal);
+  const updated = await loadRecords(source, 'one', first);
   assert.deepEqual(
     updated.calls.items.map((row) => row.status),
     ['succeeded'],
   );
   assert.equal((await runtime.manager.history('one', 2)).through, updated.seq);
-  assert.equal(await loadRecords('/one', updated, signal), updated);
+  assert.equal(await loadRecords(source, 'one', updated), updated);
+  assert.equal(snapshots.mock.callCount(), 1);
   assert.deepEqual(
-    urls.map((url) => url.split('/').at(-1)),
-    [
-      'snapshot?offset=0&limit=500',
-      'changes?offset=0&limit=500&after=2',
-      'changes?offset=0&limit=500&after=3',
-    ],
+    changes.mock.calls.map((call) => call.arguments[1]),
+    [2, 3],
   );
+  const view = await server.inject({
+    url: '/api/observation/experiments/one/views/calls',
+  });
+  assert.equal(view.statusCode, 200, view.body);
+  assert.equal(view.body.includes('private-value'), false);
   assert.equal(
     (
       await server.inject({
@@ -462,17 +456,10 @@ test('a damaged metric can be repaired and Retry replaces the cached prefix afte
   });
   await files.recordMeasurement(other, 0);
   await rm(join(artifacts.directory, definitionRef.slice(9) + '.json'));
-  const urls: string[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
-    urls.push(url);
-    const response = await server.inject({ url: '/' + url });
-    assert.equal(response.statusCode, 200, response.body);
-    return new Response(response.body, {
-      headers: { 'content-type': 'application/json' },
-    });
-  });
-  const signal = new AbortController().signal;
-  const incomplete = await loadRecords('/one', undefined, signal);
+  const source = runtime.manager.observations;
+  const snapshots = t.mock.method(source, 'snapshot');
+  const changes = t.mock.method(source, 'changes');
+  const incomplete = await loadRecords(source, 'one');
   assert.equal(incomplete.calls.total, 1);
   assert.equal(incomplete.candidates.total, 1);
   assert.ok(incomplete.measurementError?.includes(definitionRef));
@@ -483,21 +470,21 @@ test('a damaged metric can be repaired and Retry replaces the cached prefix afte
   );
   assert.equal(incomplete.seq, null);
   await artifacts.putJson(definition);
-  const healthy = await loadRecords('/one', incomplete, signal);
+  const healthy = await loadRecords(source, 'one', incomplete);
   assert.equal(healthy.measurements.total, 2);
   assert.equal(healthy.measurementError, undefined);
   await rm(files.directory, { recursive: true });
   await cp(backup, files.directory, { recursive: true });
-  const retry = await loadRecords('/one', healthy, signal, true);
-  assert.match(urls.at(-1)!, /snapshot/);
+  const retry = await loadRecords(source, 'one');
+  assert.equal(snapshots.mock.callCount(), 3);
   assert.equal(retry.seq, 2);
   assert.equal(retry.candidates.total, 0);
   assert.equal(retry.measurements.total, 0);
   await new ExperimentStore(manager.directory)
     .forExperiment('one')
     .write('candidates', 'c1', candidate);
-  assert.equal((await loadRecords('/one', retry, signal)).candidates.total, 1);
-  assert.match(urls.at(-1)!, /changes.*after=2/);
+  assert.equal((await loadRecords(source, 'one', retry)).candidates.total, 1);
+  assert.equal(changes.mock.calls.at(-1)?.arguments[1], 2);
 });
 
 test('evolution status, definition history and retried usage survive a cold restore', async (t) => {
@@ -578,14 +565,11 @@ test('metric pagination skips bodies and item artifacts outside the selected row
   );
 });
 
-test('a Dashboard refresh can cross 5,000 calls without reloading earlier pages', async (t) => {
+test('a Dashboard refresh can cross 5,000 calls without reloading earlier pages', async () => {
   const total = 5001;
   const urls: number[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
-    const query = new URL(url, 'http://localhost').searchParams;
-    const after = Number(query.get('after') ?? query.get('offset'));
-    if (after > 0 && after < total)
-      assert.equal(query.get('seq'), String(total));
+  const batch = async (after: number, seq?: number) => {
+    if (after > 0 && after < total) assert.equal(seq, total);
     urls.push(after);
     const through = Math.min(total, after + 500);
     const calls = Array.from({ length: through - after }, (_, i) => ({
@@ -597,19 +581,22 @@ test('a Dashboard refresh can cross 5,000 calls without reloading earlier pages'
       finishedAt: null,
       error: null,
     }));
-    return Response.json({
+    return {
       seq: total,
       nextOffset: through === total ? null : through,
       calls,
       candidates: [],
       measurements: [],
-    });
-  });
-  const signal = new AbortController().signal;
-  const records = await loadRecords('/large', undefined, signal);
+    };
+  };
+  const source: Parameters<typeof loadRecords>[0] = {
+    snapshot: (_id, offset, _limit, seq) => batch(offset ?? 0, seq),
+    changes: (_id, after) => batch(after),
+  };
+  const records = await loadRecords(source, 'large');
   assert.equal(records.calls.total, total);
   assert.equal(records.seq, total);
-  assert.equal(await loadRecords('/large', records, signal), records);
+  assert.equal(await loadRecords(source, 'large', records), records);
   assert.deepEqual(
     urls,
     [0, 500, 1000, 1500, 2000, 2500, 3000, 3500, 4000, 4500, 5000, 5001],
@@ -755,11 +742,11 @@ test('an absent terminal result leaves the journal available for inspection', as
     status: 'succeeded',
     output: { ok: true },
   });
-  assert.ok((await queries.overview('one')).output);
+  assert.ok((await queries.details('one')).result);
   await rm(join(files.directory, 'result.json'));
   const overview = await queries.overview('one');
   assert.equal(overview.status, 'succeeded');
-  assert.equal(overview.output, null);
+  assert.ok(!('output' in overview));
   const rows = await queries.snapshot('one');
   assert.equal(rows.calls.length, 1);
   assert.equal(rows.candidates.length, 1);
@@ -1007,20 +994,16 @@ test('SDK stores without journals refresh complete snapshots without requesting 
   const records = new ExperimentRecords('one', facts);
   await records.saveExperiment(experiment);
   await records.startCall(call);
-  const urls: string[] = [];
-  t.mock.method(globalThis, 'fetch', async (url: string) => {
-    urls.push(url);
-    const response = await server.inject({ url: '/' + url });
-    return new Response(response.body, { status: response.statusCode });
-  });
-  const signal = new AbortController().signal;
-  const before = await loadRecords('/one', undefined, signal);
+  const source = runtime.manager.observations;
+  const snapshots = t.mock.method(source, 'snapshot');
+  const changes = t.mock.method(source, 'changes');
+  const before = await loadRecords(source, 'one');
   assert.equal(before.seq, null);
   await records.finishCall(call, { status: 'succeeded', output: {} });
-  const after = await loadRecords('/one', before, signal);
+  const after = await loadRecords(source, 'one', before);
   assert.equal(after.calls.items[0].status, 'succeeded');
-  assert.equal(urls.length, 2);
-  assert.ok(urls.every((url) => url.includes('/snapshot?')));
+  assert.equal(snapshots.mock.callCount(), 2);
+  assert.equal(changes.mock.callCount(), 0);
 });
 
 test('an interrupted start leaves the last operation available on resume', async (t) => {
@@ -1396,4 +1379,24 @@ test('custom artifact storage serves execution and cold queries in the same expe
     /facts.*watchdog: false/,
   );
   assert.deepEqual(await manager.experimentIds(), ['custom']);
+});
+
+test('a new definition resumes an interrupted running experiment without repeating initialization', async (t) => {
+  const { files } = await workspace(t);
+  await files.write('definitions', 'one', { recipe: { id: 'test' } });
+  await files.write('experiments', 'one', experiment);
+  await files.write('experiments', 'one', { ...experiment, application: {} });
+  await files.write('definitions', 'one', {
+    recipe: { id: 'test' },
+    retry: { previousDefinition: 'first' },
+  });
+  await files.write('experiments', 'one', experiment);
+  const history = await readFile(
+    join(files.directory, 'history.jsonl'),
+    'utf8',
+  );
+  assert.deepEqual(
+    history.match(/experiment\.(started|initialized|resumed)/g),
+    ['experiment.started', 'experiment.initialized', 'experiment.resumed'],
+  );
 });

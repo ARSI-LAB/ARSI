@@ -1,0 +1,123 @@
+import type { Delivery } from '../../../contracts/dashboard.js';
+import type {
+  MeasurementSummary,
+  ResultReference,
+} from '../../../contracts/observation.js';
+import type { JsonValue } from '../../../contracts/json.js';
+
+/** Interpret each returned delivery separately. Never elect a winner by score or recency. */
+export function finalResults(
+  references: readonly ResultReference[],
+  measurements: readonly MeasurementSummary[],
+  output?: JsonValue,
+): Delivery {
+  const fields =
+    output && typeof output === 'object' && !Array.isArray(output)
+      ? output
+      : {};
+  const refs = new Map(references.map((item) => [item.path, item]));
+  function at(path: string, kind: ResultReference['kind']) {
+    const item = refs.get(path);
+    return item?.kind === kind ? item.ref : undefined;
+  }
+  const delivery: Delivery = {
+    candidates: [],
+    measurementRefs: [],
+    missingMeasurements: [],
+  };
+  const baseline = at('/baselineMeasurementRef', 'measurement');
+  const search = at('/searchBestCandidateRef', 'candidate');
+  const confirmation = at('/finalMeasurementRef', 'measurement');
+  if (baseline) delivery.baselineRef = baseline;
+  if (search) delivery.searchBest = search;
+  if (confirmation) delivery.confirmation = confirmation;
+  if (typeof fields.finalFeasible === 'boolean')
+    delivery.finalFeasible = fields.finalFeasible;
+  if (
+    fields.status === 'no-feasible-configuration' ||
+    fields.candidateFeasible === false
+  ) {
+    delivery.noFeasible = true;
+    return delivery;
+  }
+  const owned = new Map(measurements.map((m) => [m.ref, m]));
+  const candidates = new Set<string>(),
+    scores = new Set<string>(),
+    missing = new Set<string>();
+  function pair(
+    candidate: string | undefined,
+    paths: string[],
+    declared?: JsonValue,
+  ) {
+    // An explicit candidate outside this experiment cannot be replaced by a different one from a score.
+    if (!candidate && typeof declared === 'string') {
+      delivery.conflict = true;
+      return;
+    }
+    if (candidate) candidates.add(candidate);
+    for (const path of paths) {
+      const ref = at(path, 'measurement');
+      if (!ref) continue;
+      const measurement = owned.get(ref);
+      if (!measurement) {
+        missing.add(ref);
+        continue;
+      }
+      if (candidate && measurement.candidateRef !== candidate) {
+        delivery.conflict = true;
+        continue;
+      }
+      if (path === '/finalMeasurementRef' && delivery.finalFeasible === false)
+        continue;
+      candidates.add(measurement.candidateRef);
+      scores.add(ref);
+    }
+  }
+  const best = at('/bestCandidateRef', 'candidate');
+  const explicit = at('/candidateRef', 'candidate');
+  if (
+    best ||
+    typeof fields.bestCandidateRef === 'string' ||
+    at('/bestMeasurementRef', 'measurement')
+  ) {
+    pair(best, ['/bestMeasurementRef'], fields.bestCandidateRef);
+  } else if (
+    explicit ||
+    typeof fields.candidateRef === 'string' ||
+    at('/measurementRef', 'measurement') ||
+    at('/testMeasurementRef', 'measurement') ||
+    confirmation
+  ) {
+    pair(
+      explicit,
+      ['/measurementRef', '/testMeasurementRef', '/finalMeasurementRef'],
+      fields.candidateRef,
+    );
+  } else {
+    const tasks = new Set<string>();
+    for (const { path } of references) {
+      const match =
+        /^(\/deliveries\/\d+)\/(?:candidateRef|measurementRef)$/.exec(path);
+      if (match) tasks.add(match[1]!);
+    }
+    for (const task of tasks) {
+      const row = Array.isArray(fields.deliveries)
+        ? fields.deliveries[Number(task.split('/')[2])]
+        : undefined;
+      pair(
+        at(task + '/candidateRef', 'candidate'),
+        [task + '/measurementRef'],
+        row && typeof row === 'object' && !Array.isArray(row)
+          ? row.candidateRef
+          : undefined,
+      );
+    }
+    if (!tasks.size) pair(at('/result', 'candidate'), ['/result']);
+  }
+  if (confirmation && !scores.has(confirmation))
+    delivery.retestRef = confirmation;
+  delivery.candidates = [...candidates];
+  delivery.measurementRefs = [...scores];
+  delivery.missingMeasurements = [...missing];
+  return delivery;
+}

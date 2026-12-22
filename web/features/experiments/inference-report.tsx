@@ -3,7 +3,6 @@ import type {
   CandidateSummary,
   MeasurementSummary,
   ResultReference,
-  JsonPreview,
 } from '../../api/observation-client';
 import { route } from '../../app/routing';
 import { Status } from '../../components/observation-feedback';
@@ -16,15 +15,12 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table';
-import { useRoundLabels } from './round-labels';
+import { useExperimentView } from './experiment-view';
 import {
   compareThroughput,
-  inferenceSelection,
   inferenceMetric,
   inferenceSummary,
 } from './inference-summary';
-
-import { previewObject } from './plugin-call-summary';
 
 const number = (value: number | null): string =>
   value === null
@@ -36,16 +32,17 @@ export function InferenceReport({
   measurements,
   candidates,
   resultReferences,
-  result,
 }: {
   id: string;
   measurements: MeasurementSummary[];
   candidates: CandidateSummary[];
-  result?: JsonPreview | null;
   resultReferences?: ResultReference[];
 }): React.JSX.Element | null {
   const [condition, setCondition] = useState('');
-  const labels = useRoundLabels();
+  const {
+    labels,
+    page: { delivery },
+  } = useExperimentView();
   const summary = inferenceSummary(measurements, candidates, condition);
   if (!summary) return null;
   const { group, groups, points, best, measurement, baselineValue, change } =
@@ -61,11 +58,12 @@ export function InferenceReport({
     218 - ((value - low) / (high - low)) * 180;
   const detail = (ref: string): string =>
     route(id, 'measurements', undefined, undefined, { measurement: ref });
-  const { selected, searchBest, confirmation, baselineRef } =
-    inferenceSelection(resultReferences);
-  const finalFeasible = confirmation
-    ? previewObject(result).finalFeasible
-    : null;
+  const { searchBest, confirmation, baselineRef, finalFeasible, noFeasible } =
+    delivery;
+  const selected =
+    delivery.candidates.length === 1 ? delivery.candidates[0] : undefined;
+  const confirmed =
+    !!confirmation && delivery.measurementRefs.includes(confirmation);
   const baseline = measurements.find((item) => item.ref === baselineRef);
   const final = measurements.find((item) => item.ref === confirmation);
   const confirmedRate = compareThroughput(baseline, final);
@@ -106,10 +104,12 @@ export function InferenceReport({
           </select>
         </label>
       ) : null}
-      {selected || searchBest || confirmation ? (
+      {noFeasible || selected || searchBest || confirmation ? (
         <section className="inference-delivery" aria-label="Policy selection">
           <h3>Policy selection</h3>
-          {selected ? (
+          {noFeasible ? (
+            <p>No feasible configuration was found.</p>
+          ) : selected ? (
             <a href={route(id, 'candidates', selected)}>
               Selected {labels.candidate(selected)}
             </a>
@@ -118,9 +118,7 @@ export function InferenceReport({
               Search winner {labels.candidate(searchBest)}
             </a>
           ) : null}
-          {selected &&
-          final?.candidateRef === selected &&
-          confirmedRate !== null ? (
+          {selected && confirmed && confirmedRate !== null ? (
             <span>
               {baseline?.candidateRef === selected
                 ? 'Baseline retained'
@@ -134,7 +132,7 @@ export function InferenceReport({
             <a href={detail(confirmation)}>
               Final measurement
               {typeof finalFeasible === 'boolean'
-                ? selected
+                ? confirmed && selected
                   ? ' · Selected'
                   : finalFeasible
                     ? ' · Feasible, selection unconfirmed'

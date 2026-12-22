@@ -1,25 +1,19 @@
 import { HarnessResults } from './harness-results';
-import { useRoundLabels, useCallRecords } from './round-labels';
+import { useRoundLabels, useExperimentView } from './experiment-view';
 import React from 'react';
-import {
-  parseDetails,
-  type ExperimentDetails,
-} from '../../api/observation-client';
+import { type ExperimentDetails } from '../../api/observation-client';
 import { route } from '../../app/routing';
-import { scoreLabel } from './record-identifiers';
-import {
-  Feedback,
-  Preview,
-  Status,
-} from '../../components/observation-feedback';
+import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
+import { Preview, Status } from '../../components/observation-feedback';
 import { Card, CardContent, CardHeader } from '../../components/ui/card';
-import { finalResults } from './final-results';
 import { comparableBaseline } from './experiment-summary';
-import { useObservation } from './use-observation';
 import { InferenceReport } from './inference-report';
 import { inferenceSummary } from './inference-summary';
 import { Measurements } from './measurements';
-import { metricValue, primaryMetric } from './measurement-score';
+import {
+  metricValue,
+  primaryMetric,
+} from '../../../src/shared/observation/measurement-score.js';
 
 export function DegradedResult({
   outputUnavailableReason,
@@ -51,64 +45,41 @@ export function Results({
   status: string;
 }): React.JSX.Element {
   const labels = useRoundLabels();
-  const records = useCallRecords();
-  const candidates = records.candidates;
-  const details = useObservation(
-    `/${encodeURIComponent(id)}/details`,
-    parseDetails,
-  );
-  const references = details.data?.resultReferences ?? [];
-  const measurements = records.measurements;
-  const final = finalResults(references, measurements.data?.items ?? []);
+  const {
+    page: { details, candidates, measurements, generated, delivery: final },
+  } = useExperimentView();
+  const references = details?.resultReferences ?? [];
+  const byRef = new Map(measurements.map((m) => [m.ref, m]));
+  const scores = final.measurementRefs.flatMap((ref) => byRef.get(ref) ?? []);
   const metricKey = (metric: { name: string; unit: string }): string =>
     JSON.stringify([metric.name, metric.unit]);
   const preferred = primaryMetric(
-    final.scores.flatMap(({ measurement }) => measurement.metrics),
+    scores.flatMap((measurement) => measurement.metrics),
   );
   const activeMetric = preferred ? metricKey(preferred) : undefined;
   const degraded =
-    status === 'degraded' && details.data ? (
-      <DegradedResult {...details.data} />
-    ) : null;
-  if (!records.calls.data)
-    return (
-      <>
-        {degraded}
-        <Feedback {...records.calls} />
-      </>
-    );
-  if (
-    inferenceSummary(
-      measurements.data?.items ?? [],
-      candidates.data?.items ?? [],
-    )
-  )
+    status === 'degraded' && details ? <DegradedResult {...details} /> : null;
+  if (!labels.isHarness && inferenceSummary(measurements, candidates))
     return (
       <div className="section-stack">
-        <Feedback {...details} />
-        <Feedback {...measurements} />
-        <Feedback {...candidates} />
         {degraded}
         <InferenceReport
           id={id}
-          measurements={measurements.data!.items}
-          candidates={candidates.data?.items ?? []}
+          measurements={measurements}
+          candidates={candidates}
           resultReferences={references}
-          result={details.data?.result}
         />
       </div>
     );
   if (labels.isHarness)
     return (
       <div className="section-stack">
-        <Feedback {...details} />
-        <Feedback {...measurements} />
         {degraded}
-        {measurements.data && details.data ? (
+        {details ? (
           <HarnessResults
             id={id}
-            measurements={measurements.data.items}
-            references={references}
+            measurements={measurements}
+            deliveries={final}
           />
         ) : null}
       </div>
@@ -121,9 +92,9 @@ export function Results({
           <p>Review returned candidates and recorded evaluation metrics.</p>
         </div>
       </div>
-      <Feedback {...details} />
-      {details.data ? (
-        !details.data.result ? (
+
+      {details ? (
+        !details.result ? (
           (degraded ?? (
             <p className="empty-state">
               {['succeeded', 'degraded', 'failed', 'cancelled'].includes(status)
@@ -142,13 +113,7 @@ export function Results({
                 <div className="overview-metrics">
                   <div>
                     <span>Generated candidates</span>
-                    <strong>
-                      {candidates.data
-                        ? candidates.data.items.filter(
-                            (candidate) => candidate.parentRef !== null,
-                          ).length
-                        : '—'}
-                    </strong>
+                    <strong>{generated}</strong>
                   </div>
                   <div>
                     <span>
@@ -160,20 +125,15 @@ export function Results({
                           ? 'Delivered candidate'
                           : 'Final candidate'}
                     </span>
-                    {measurements.loading ? (
-                      <span>Loading…</span>
-                    ) : (
-                      final.candidates.map((candidate) => (
-                        <span key={candidate}>
-                          {labels.candidate(candidate)}
-                        </span>
-                      ))
-                    )}
+                    {final.candidates.map((candidate) => (
+                      <span key={candidate}>{labels.candidate(candidate)}</span>
+                    ))}
                   </div>
                 </div>
-                <Feedback {...candidates} />
-                <Feedback {...measurements} />
-                {!final.candidates.length && !measurements.loading ? (
+
+                {final.noFeasible ? (
+                  <p>No feasible configuration was found.</p>
+                ) : !final.candidates.length ? (
                   <p className="empty-state">
                     No final candidate reference is available in the saved
                     output.
@@ -184,7 +144,7 @@ export function Results({
             <Card>
               <CardContent className="section-stack">
                 <div className="result-stats">
-                  {final.scores.map(({ measurement }) => {
+                  {scores.map((measurement) => {
                     const metric = measurement.metrics.find(
                       (item) => metricKey(item) === activeMetric,
                     );
@@ -192,8 +152,8 @@ export function Results({
                       ? comparableBaseline(
                           measurement,
                           metric,
-                          measurements.data?.items ?? [],
-                          candidates.data?.items ?? [],
+                          measurements,
+                          candidates,
                         )
                       : null;
                     const baselineValue = baseline?.values.value;
@@ -273,9 +233,7 @@ export function Results({
                               .join(' · ') || 'Not recorded'}
                           </p>
                         ) : null}
-                        {delta == null &&
-                        candidates.data &&
-                        metric?.status === 'available' ? (
+                        {delta == null && metric?.status === 'available' ? (
                           <p className="muted">
                             No comparable baseline recorded.
                           </p>
@@ -289,15 +247,16 @@ export function Results({
                     );
                   })}
                 </div>
-                {measurements.data && final.missingMeasurements.length ? (
+                {final.missingMeasurements.length ? (
                   <p className="error-notice" role="status">
                     A returned measurement is no longer available in the
                     experiment records.
                   </p>
                 ) : null}
-                {!references.some(
-                  (reference) => reference.kind === 'measurement',
-                ) ? (
+                {!scores.length &&
+                !final.noFeasible &&
+                !final.conflict &&
+                !final.missingMeasurements.length ? (
                   <p className="empty-state">
                     No final measurement reference was recorded. Other
                     measurements are available in Measurements.
@@ -313,10 +272,14 @@ export function Results({
                     View ranked candidate replay
                   </a>
                 ) : null}
-                {details.data.result.truncated ? (
+                <details>
+                  <summary>Recorded output</summary>
+                  <Preview label="Policy output" value={details.result} />
+                </details>
+                {details.result.truncated ? (
                   <p className="filter-note">
-                    The saved output exceeds the preview limit. Only top-level
-                    references are available.
+                    The preview is truncated. References use the complete saved
+                    output.
                   </p>
                 ) : null}
               </CardContent>

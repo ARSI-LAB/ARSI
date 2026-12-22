@@ -13,13 +13,13 @@ import {
   ChartTooltip,
   ChartTooltipContent,
 } from '../../../components/ui/chart';
-import { useRoundLabels } from '../round-labels';
+import { useRoundLabels } from '../experiment-view';
 import {
   primaryMetric,
   primaryScore,
   roundAverage,
-} from '../measurement-score';
-import { scoreLabel } from '../record-identifiers';
+} from '../../../../src/shared/observation/measurement-score.js';
+import { scoreLabel } from '../../../../src/shared/observation/record-identifiers.js';
 
 export function HarnessAverage({
   evaluations,

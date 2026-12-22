@@ -37,6 +37,7 @@ export interface WatchdogIncident {
   error: string | null;
 }
 export interface ExperimentOverview extends ExperimentSummary {
+  failedCall?: { callId: string; attemptId: string };
   watchdog?: WatchdogIncident[];
   /** Experiment-local mode and optional overrides recorded at run time. Older runs can omit this. */
   watchdogConfig?:
@@ -45,7 +46,6 @@ export interface ExperimentOverview extends ExperimentSummary {
   observedAt: string;
   usage: Record<string, number> | null;
   limits: Record<string, number>;
-  output: JsonPreview | null;
 }
 export interface CallSummary {
   /** Full history key for the attempt currently represented by this row. */

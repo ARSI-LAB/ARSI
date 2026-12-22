@@ -1,4 +1,7 @@
-import type { CallSummary } from '../../api/observation-client.js';
+import type {
+  CallSummary,
+  MeasurementSummary,
+} from '../../contracts/observation.js';
 import { roundLabel, type HarnessStage } from './round-label-model.js';
 
 export function callLabels(
@@ -90,6 +93,7 @@ export function callLabels(
 export function ownerCallId(
   call: CallSummary,
   calls: readonly CallSummary[],
+  byId?: ReadonlyMap<string, CallSummary>,
 ): string {
   let current = call;
   const seen = new Set<string>();
@@ -99,7 +103,9 @@ export function ownerCallId(
     !seen.has(current.callId)
   ) {
     seen.add(current.callId);
-    const parent = calls.find((item) => item.callId === current.parentCallId);
+    const parent = byId
+      ? byId.get(current.parentCallId)
+      : calls.find((item) => item.callId === current.parentCallId);
     if (!parent) break;
     current = parent;
   }
@@ -108,4 +114,25 @@ export function ownerCallId(
 
 export function isAgentCall(call: CallSummary | undefined): boolean {
   return call?.contractId === 'contract.agent';
+}
+
+export function callStages(
+  measurements: MeasurementSummary[],
+  harness: (ref: string) => HarnessStage | null,
+): Map<string, HarnessStage> {
+  const stages = new Map<string, HarnessStage>();
+  const ambiguous = new Set<string>();
+  for (const measurement of measurements) {
+    const stage = harness(measurement.ref);
+    if (!stage) continue;
+    const prior = stages.get(measurement.callId);
+    if (
+      prior &&
+      (prior.round !== stage.round || prior.variant !== stage.variant)
+    )
+      ambiguous.add(measurement.callId);
+    stages.set(measurement.callId, stage);
+  }
+  for (const id of ambiguous) stages.delete(id);
+  return stages;
 }

@@ -1,8 +1,8 @@
-import React, { useMemo, useState } from 'react';
+import React, { useState } from 'react';
 import {
   parseMeasurement,
   parseMetricRecords,
-  parseCallDetail,
+  parseView,
 } from '../../api/observation-client';
 import { route } from '../../app/routing';
 import {
@@ -12,8 +12,6 @@ import {
   Timestamp,
 } from '../../components/observation-feedback';
 import { Card, CardContent, CardHeader } from '../../components/ui/card';
-import { cachedMeasurementLabels } from './round-labels';
-import { evaluationPathLabel } from './round-label-model';
 import { useObservation } from './use-observation';
 import { recordedDuration } from './experiment-summary';
 import { MeasurementReport } from './aisbench-report';
@@ -44,28 +42,27 @@ export function MeasurementDetail({
     parseMetricRecords,
     null,
   );
-  const labels = useMemo(
-    () => cachedMeasurementLabels(id, reference),
-    [id, reference],
-  );
-  const call = useObservation(
-    !labels && matches
+  const context = useObservation(
+    matches
       ? '/' +
           encodeURIComponent(id) +
-          '/calls/' +
-          encodeURIComponent(measurement.callId)
+          '/views/measurements?measurement=' +
+          encodeURIComponent(reference)
       : null,
-    parseCallDetail,
+    parseView,
     null,
   );
-  const evaluation =
-    labels?.evaluation(reference) ??
-    evaluationPathLabel(call.data?.path ?? '') ??
-    reference;
+  const name = context.data?.evaluationNames.find(
+    (item) => item.ref === reference,
+  );
+  const evaluation = name?.name ?? reference;
   const candidateLabel =
     measurement &&
-    (labels?.candidate(measurement.candidateRef) ?? measurement.candidateRef);
-  const taskLabel = labels?.task(reference);
+    (context.data?.candidateNames.find(
+      (item) => item.ref === measurement.candidateRef,
+    )?.name ??
+      measurement.candidateRef);
+  const taskLabel = name?.task;
   return (
     <div className="section-stack measurement-page">
       <div className="section-heading">
@@ -111,6 +108,7 @@ export function MeasurementDetail({
                     className="text-link"
                     href={route(id, 'calls', undefined, undefined, {
                       call: measurement.callId,
+                      attempt: measurement.attemptId,
                     })}
                   >
                     View call →

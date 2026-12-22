@@ -10,9 +10,9 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table';
-import { useCallRecords, useRoundLabels } from './round-labels';
-import { primaryScore } from './measurement-score';
-import { scoreLabel } from './record-identifiers';
+import { useExperimentView, useRoundLabels } from './experiment-view';
+import { primaryScore } from '../../../src/shared/observation/measurement-score.js';
+import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 
 export function HarnessCandidates({
   id,
@@ -26,8 +26,9 @@ export function HarnessCandidates({
   const labels = useRoundLabels();
   const { candidateCell } = useRoute();
   let selectionShown = false;
-  const { measurements } = useCallRecords();
-  const records = measurements.data?.items ?? [];
+  const {
+    page: { measurements: records },
+  } = useExperimentView();
   const rounds = [
     ...new Set(
       [

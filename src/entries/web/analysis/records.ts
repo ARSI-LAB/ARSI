@@ -1,13 +1,10 @@
-import {
-  parseUpdates,
-  readObservation,
-  type CandidateSummary,
-  type CallSummary,
-  type MeasurementSummary,
-  type Page,
-} from './observation-client.js';
-import { QueryCache } from './query-cache.js';
-
+import type { ObservationQueries } from '../../../runtime/services/observation.js';
+import type {
+  CandidateSummary,
+  CallSummary,
+  MeasurementSummary,
+  Page,
+} from '../../../contracts/observation.js';
 export interface ExperimentRecords {
   candidateError?: string;
   measurementError?: string;
@@ -17,8 +14,6 @@ export interface ExperimentRecords {
   candidates: Page<CandidateSummary>;
 }
 
-export const experimentRecords = new QueryCache<ExperimentRecords>(8);
-
 function page<T>(items: T[]): Page<T> {
   return { items, total: items.length, nextOffset: null };
 }
@@ -26,12 +21,11 @@ function page<T>(items: T[]): Page<T> {
 /** Publish one consistent refresh after consuming the initial committed range.
  * A poll that arrives during another page load cannot advance this cursor. */
 export async function loadRecords(
-  path: string,
-  previous: ExperimentRecords | undefined,
-  signal: AbortSignal,
-  force = false,
+  queries: Pick<ObservationQueries, 'snapshot' | 'changes'>,
+  id: string,
+  previous?: ExperimentRecords,
 ): Promise<ExperimentRecords> {
-  const after = force ? undefined : previous?.seq;
+  const after = previous?.seq;
   let candidateError: string | undefined;
   let measurementError: string | undefined;
   const base = after == null ? undefined : previous;
@@ -41,15 +35,10 @@ export async function loadRecords(
     measurements = new Map<string, MeasurementSummary>(),
     candidates = new Map<string, CandidateSummary>();
   for (;;) {
-    signal.throwIfAborted();
-    const query = new URLSearchParams({ offset: String(offset), limit: '500' });
-    if (after != null) query.set('after', String(after));
-    if (seq != null) query.set('seq', String(seq));
-    const batch = await readObservation(
-      path + (base ? '/changes?' : '/snapshot?') + query,
-      parseUpdates,
-      signal,
-    );
+    const batch =
+      after == null
+        ? await queries.snapshot(id, offset, 500, seq ?? undefined)
+        : await queries.changes(id, after, offset, 500, seq ?? undefined);
     if (
       (seq !== undefined && batch.seq !== seq) ||
       (after != null && (batch.seq === null || batch.seq < after)) ||

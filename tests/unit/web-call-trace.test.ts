@@ -1,4 +1,4 @@
-import { buildRoundLabels } from '../../web/features/experiments/round-label-model.js';
+import { buildRoundLabels } from '../../src/entries/web/analysis/labels.js';
 import { FileAgentRecorder } from '../../src/runtime/storage/agent-records.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';

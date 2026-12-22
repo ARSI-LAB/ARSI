@@ -68,7 +68,11 @@ interface CallExecutorOptions {
     publish: (operation?: OperationCharge) => Promise<void>,
   ): Promise<void>;
   diagnose(event: string, error: unknown): void;
-  onFailure(error: unknown, context: RuntimeContext): void;
+  onFailure(
+    error: unknown,
+    context: RuntimeContext,
+    receipt?: { callId: string; attemptId: string },
+  ): void;
 }
 export interface CallExecutor {
   invoke(
@@ -305,6 +309,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     const memory = evolutionCall
       ? null
       : (options.memoryForBinding?.(bindingId) ?? null);
+    let failedReceipt: { callId: string; attemptId: string } | undefined;
     const job = (async (): Promise<JsonValue> => {
       let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
         [pinnedMemory]: memory,
@@ -617,6 +622,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
                   : null,
             })
           ) {
+            if (status !== 'cancelled')
+              failedReceipt = { callId, attemptId: recoveredFrom ?? callId };
             const details = {
               ...info,
               label,
@@ -741,7 +748,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         (path?.startsWith('steps/') &&
           error instanceof AgentDeliveryIncompleteError);
       if (!optionalCalls.has(callId) && !callerCanHandle)
-        options.onFailure(error, caller);
+        options.onFailure(error, caller, failedReceipt);
       throw error;
     });
     active.set(callId, supervised);

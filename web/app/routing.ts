@@ -17,6 +17,10 @@ export interface RouteSelection {
   point?: string;
   content?: string;
   display?: string;
+  stage?: string;
+  round?: string;
+  components?: string;
+  attempt?: string;
   call?: string;
   measurement?: string;
   file?: string;
@@ -46,6 +50,10 @@ const textKeys = [
   'point',
   'content',
   'display',
+  'stage',
+  'round',
+  'components',
+  'attempt',
   'call',
   'measurement',
   'file',

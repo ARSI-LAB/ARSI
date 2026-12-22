@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeasurementSummary } from '../../web/api/observation-client.js';
-import { candidateScores } from '../../web/features/experiments/candidate-scores.js';
+import { candidateScores } from '../../src/entries/web/analysis/candidate-scores.js';
 import {
   primaryMetric,
   primaryScore,
   metricValue,
-} from '../../web/features/experiments/measurement-score.js';
+} from '../../src/shared/observation/measurement-score.js';
 
 function measurement(ref: string, value: number): MeasurementSummary {
   return {

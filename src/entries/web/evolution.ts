@@ -6,7 +6,7 @@ import type { ObservationQueries } from '../../runtime/services/observation.js';
 /** Verify experiment ownership before exposing a snapshot or mutating its destination. */
 export function registerEvolutionRoutes(
   app: FastifyInstance,
-  manager: Pick<Manager, 'reflection' | 'memory'>,
+  manager: () => Promise<Pick<Manager, 'reflection' | 'memory'>>,
   queries: ObservationQueries,
   publicReadOnly = false,
 ): void {
@@ -66,7 +66,7 @@ export function registerEvolutionRoutes(
           };
         return queries.applicationPreview(
           params.id,
-          await manager[service]().show(params.ref, {
+          await (await manager())[service]().show(params.ref, {
             to: query.targetDir,
             experimentId: params.id,
           }),
@@ -80,7 +80,7 @@ export function registerEvolutionRoutes(
         if (body !== undefined)
           validate(destination, body, 'application destination');
         await assertOwnership(params);
-        const result = await manager[service]().apply(params.ref, {
+        const result = await (await manager())[service]().apply(params.ref, {
           to: body?.targetDir,
         });
         return { status: result.status };

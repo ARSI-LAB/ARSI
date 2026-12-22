@@ -1,4 +1,4 @@
-import type { MeasurementSummary } from '../../api/observation-client.js';
+import type { MeasurementSummary } from '../../contracts/observation.js';
 
 /** A display abbreviation of the real ID, never a generation or ordering label. */
 export function candidateLabel(ref: string): string {

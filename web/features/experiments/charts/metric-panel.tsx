@@ -1,17 +1,9 @@
-import { useCallRecords, useRoundLabels } from '../round-labels';
+import { useExperimentView, useRoundLabels } from '../experiment-view';
 import React from 'react';
 import { route } from '../../../app/routing';
 import { useRoute } from '../../../app/use-route';
-import {
-  parseMetricRecords,
-  parseDetails,
-} from '../../../api/observation-client';
 import { Card, CardContent, CardHeader } from '../../../components/ui/card';
-import { useAllObservations } from '../use-observation';
-import { QueryNotice } from './chart-controls';
 import { ScorePlot } from './metric-chart';
-import { finalResults } from '../final-results';
-import { useObservation } from '../use-observation';
 export function ScoreCharts({
   id,
   comparison = false,
@@ -22,26 +14,10 @@ export function ScoreCharts({
   candidate?: string;
 }): React.JSX.Element {
   const labels = useRoundLabels();
-  const { candidates, measurements: evaluations } = useCallRecords();
+  const {
+    page: { candidates, measurements: evaluations, metrics, delivery: final },
+  } = useExperimentView();
   const selection = useRoute();
-  const result = useAllObservations(
-    `/${encodeURIComponent(id)}/metric-observations`,
-    parseMetricRecords,
-  );
-  const details = useObservation(
-    `/${encodeURIComponent(id)}/details`,
-    parseDetails,
-    15000,
-  );
-  const final = finalResults(
-    details.data?.resultReferences ?? [],
-    evaluations.data?.items ?? [],
-  );
-  const known = new Set(evaluations.data?.items.map((item) => item.ref));
-  const inconsistent =
-    !!result.data &&
-    !!evaluations.data &&
-    result.data.items.some((item) => !known.has(item.ref));
   return (
     <Card>
       <CardHeader>
@@ -52,34 +28,7 @@ export function ScoreCharts({
         </div>
       </CardHeader>
       <CardContent>
-        <QueryNotice
-          loading={
-            result.loading ||
-            evaluations.loading ||
-            candidates.loading ||
-            details.loading
-          }
-          error={
-            result.error ||
-            evaluations.error ||
-            candidates.error ||
-            details.error ||
-            (inconsistent
-              ? 'Evaluation records changed while loading. Reload the chart to align the sequence.'
-              : '')
-          }
-          refresh={() => {
-            result.refresh();
-            evaluations.refresh();
-            candidates.refresh();
-            details.refresh();
-          }}
-        />
-        {result.data &&
-        evaluations.data &&
-        candidates.data &&
-        details.data &&
-        !inconsistent ? (
+        {metrics ? (
           <>
             {candidate ? (
               <p className="filter-note">
@@ -101,13 +50,11 @@ export function ScoreCharts({
             ) : null}
             <ScorePlot
               id={id}
-              measurements={result.data.items}
-              evaluations={evaluations.data.items}
-              roots={
-                candidates.data?.items
-                  .filter((item) => item.parentRef === null)
-                  .map((item) => item.ref) ?? []
-              }
+              measurements={metrics}
+              evaluations={evaluations}
+              roots={candidates
+                .filter((item) => item.parentRef === null)
+                .map((item) => item.ref)}
               finals={final.candidates}
               candidate={candidate}
               comparison={comparison}

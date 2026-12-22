@@ -1,3 +1,9 @@
+import {
+  dashboardViews,
+  type DashboardView,
+  type ViewFilters,
+} from '../../contracts/dashboard.js';
+import { ExperimentAnalysis } from './analysis/experiment.js';
 import type { AisbenchSection } from '../../contracts/aisbench-observation.js';
 import { callSummaryPageLimit } from '../../shared/observation/pagination.js';
 import type { FastifyInstance } from 'fastify';
@@ -32,8 +38,41 @@ export function registerObservationRoutes(
     required: ['id'],
     additionalProperties: false,
   };
+  const analysis = new ExperimentAnalysis(queries);
+  const filter = { type: 'string', maxLength: 512 };
+  app.get<{
+    Params: { id: string; view: DashboardView };
+    Querystring: ViewFilters;
+  }>(
+    '/api/observation/experiments/:id/views/:view',
+    {
+      schema: {
+        params: {
+          ...params,
+          properties: { id, view: { type: 'string', enum: dashboardViews } },
+          required: ['id', 'view'],
+        },
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            offset: pagination.properties.offset,
+            search: filter,
+            round: filter,
+            stage: filter,
+            status: filter,
+            call: filter,
+            candidate: filter,
+            measurement: filter,
+            components: { type: 'string', maxLength: 4096 },
+          },
+        },
+      },
+    },
+    async ({ params: { id, view }, query }) => analysis.view(id, view, query),
+  );
   type Window = { offset?: number; limit?: number };
-  app.get<{ Querystring: Window & { policy?: string } }>(
+  app.get<{ Querystring: Window & { policy?: string; search?: string } }>(
     '/api/observation/experiments',
     {
       schema: {
@@ -42,6 +81,7 @@ export function registerObservationRoutes(
           properties: {
             ...pagination.properties,
             policy: { type: 'string', minLength: 1, maxLength: 256 },
+            search: { type: 'string', maxLength: 512 },
           },
         },
       },
@@ -51,12 +91,18 @@ export function registerObservationRoutes(
         request.query.offset,
         request.query.limit,
         request.query.policy,
+        request.query.search,
       ),
   );
   app.get<{ Params: { id: string } }>(
     '/api/observation/experiments/:id',
     { schema: { params } },
     (request) => queries.overview(request.params.id),
+  );
+  app.get<{ Params: { id: string } }>(
+    '/api/observation/experiments/:id/configuration',
+    { schema: { params } },
+    (request) => queries.configurationPreview(request.params.id),
   );
   app.get<{ Params: { id: string } }>(
     '/api/observation/experiments/:id/details',

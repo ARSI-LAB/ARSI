@@ -5,12 +5,12 @@ import {
   primaryScore,
   roundAverage,
   metricValue,
-} from '../../web/features/experiments/measurement-score.js';
+} from '../../src/shared/observation/measurement-score.js';
 import {
   parseExperiment,
   type MeasurementSummary,
 } from '../../web/api/observation-client.js';
-import { comparisonPolicy } from '../../web/features/experiments/policy-presentation.js';
+import { comparisonFromRecipe } from '../../src/entries/web/analysis/policy-presentation.js';
 
 test('primary score prefers the aggregate score and preserves zero and missing values', () => {
   const measurement: MeasurementSummary = {
@@ -81,19 +81,19 @@ test('primary score prefers the aggregate score and preserves zero and missing v
 
 test('Harness comparison reads current and historical Recipe policy identifiers', () => {
   const config = { dataset: { taskIds: ['office-task'] } };
-  const preview = (policy: object) => ({
-    text: JSON.stringify({ policy }),
-    truncated: false,
-  });
+  const recipe = (policy: object) => ({ policy, other: 'x'.repeat(40000) });
   for (const policy of [
     { id: 'policy.harness2', config },
     { ref: 'policy.harness2', config },
   ]) {
-    assert.deepEqual(comparisonPolicy(preview(policy)), {
+    assert.deepEqual(comparisonFromRecipe(recipe(policy)), {
       taskIds: ['office-task'],
     });
   }
-  assert.equal(comparisonPolicy(preview({ id: 'policy.gepa', config })), null);
+  assert.equal(
+    comparisonFromRecipe(recipe({ id: 'policy.gepa', config })),
+    null,
+  );
 });
 
 test('experiment summaries accept an omitted policy reference from older servers', () => {

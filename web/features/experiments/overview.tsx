@@ -1,11 +1,6 @@
-import { useCallRecords, useRoundLabels } from './round-labels';
+import { useExperimentView, useRoundLabels } from './experiment-view';
 import React from 'react';
-import {
-  type ExperimentOverview,
-  parseDetails,
-} from '../../api/observation-client';
-import { useObservation } from './use-observation';
-import { Feedback } from '../../components/observation-feedback';
+import { type ExperimentOverview } from '../../api/observation-client';
 import { recordedDuration } from './experiment-summary';
 import { Card, CardContent, CardHeader } from '../../components/ui/card';
 import { InferenceReport } from './inference-report';
@@ -26,26 +21,20 @@ export function Overview({
   children?: React.ReactNode;
 }): React.JSX.Element {
   const labels = useRoundLabels();
-  const { candidates, measurements } = useCallRecords();
+  const {
+    page: { candidates, measurements, details },
+  } = useExperimentView();
   const usage = data.usage;
-  const inference = inferenceSummary(
-    measurements.data?.items ?? [],
-    candidates.data?.items ?? [],
-  );
-  const details = useObservation(
-    inference && data.output ? `/${encodeURIComponent(data.id)}/details` : null,
-    parseDetails,
-    null,
-  );
+  const inference =
+    !labels.isHarness && inferenceSummary(measurements, candidates);
   return (
     <div className="section-stack">
       {inference ? (
         <InferenceReport
           id={data.id}
-          resultReferences={details.data?.resultReferences}
-          result={data.output}
-          measurements={measurements.data!.items}
-          candidates={candidates.data?.items ?? []}
+          resultReferences={details?.resultReferences}
+          measurements={measurements}
+          candidates={candidates}
         />
       ) : null}
       <div className="overview-metrics">
@@ -65,14 +54,12 @@ export function Overview({
           </span>
           <strong>
             {labels.isHarness
-              ? measurements.data
-                ? new Set(
-                    measurements.data.items
-                      .map((item) => labels.harness(item.ref)?.round)
-                      .filter(Boolean),
-                  ).size
-                : '—'
-              : (candidates.data?.total ?? '—')}
+              ? new Set(
+                  measurements
+                    .map((item) => labels.harness(item.ref)?.round)
+                    .filter(Boolean),
+                ).size
+              : candidates.length}
           </strong>
         </div>
         <div>
@@ -81,13 +68,9 @@ export function Overview({
               ? 'Measurement records'
               : 'Evaluation runs'}
           </span>
-          <strong>
-            {usage?.evaluationRuns ?? measurements.data?.total ?? '—'}
-          </strong>
+          <strong>{usage?.evaluationRuns ?? measurements.length}</strong>
         </div>
       </div>
-      <Feedback {...candidates} loading={false} />
-      <Feedback {...measurements} loading={false} />
       {inference ? null : children}
       <Card>
         <CardHeader>

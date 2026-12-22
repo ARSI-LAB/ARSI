@@ -29,13 +29,10 @@ export function Experiments(): React.JSX.Element {
     replaceRouteSelection({ offset: value });
   const query = new URLSearchParams({ offset: String(offset) });
   if (policy) query.set('policy', policy);
+  if (search.trim()) query.set('search', search.trim());
   const result = useObservation(`?${query}`, parseExperiments);
   const expiredPage = useCorrectPageOffset(offset, result.data?.total);
-  const visible = result.data?.items.filter((entry) =>
-    `${entry.id} ${entry.recipeId ?? ''} ${entry.status}`
-      .toLowerCase()
-      .includes(search.trim().toLowerCase()),
-  );
+  const visible = result.data?.items;
   return (
     <div className="page-stack">
       <header className="page-heading">
@@ -65,20 +62,17 @@ export function Experiments(): React.JSX.Element {
           </select>
         </label>
         <div className="search-field">
-          <label htmlFor="search">Filter this page</label>
+          <label htmlFor="search">Search experiments</label>
           <Input
             id="search"
             value={search}
             onChange={(event) =>
-              replaceRouteSelection({ search: event.target.value })
+              replaceRouteSelection({ search: event.target.value, offset: 0 })
             }
             placeholder="Experiment, recipe, or status"
           />
         </div>
-        <span className="muted">
-          {search ? `${visible?.length ?? '—'} matches on this page · ` : ''}
-          {result.data?.total ?? '—'} experiments
-        </span>
+        <span className="muted">{result.data?.total ?? '—'} experiments</span>
       </div>
       <Feedback {...result} loading={result.loading || expiredPage} />
       {result.data && !expiredPage ? (
@@ -129,14 +123,14 @@ export function Experiments(): React.JSX.Element {
               <div className="empty-state">
                 <h2>
                   {search
-                    ? 'No matching experiments on this page'
+                    ? 'No matching experiments'
                     : policy
                       ? 'No experiments for this policy'
                       : 'No experiments recorded'}
                 </h2>
                 <p>
                   {search
-                    ? 'Change the filter or browse another page.'
+                    ? 'Change the search or Policy filter.'
                     : policy
                       ? 'Select another policy or All policies.'
                       : 'Experiments started through your existing workflow will appear here.'}

@@ -10,6 +10,7 @@ import { parseRoute, route } from '../../web/app/routing.js';
 import {
   parseExperiments,
   parseOverview,
+  parseDetails,
   parseCalls,
   parseCallDetail,
   parseCandidates,
@@ -86,7 +87,10 @@ test('observation HTTP projects existing facts, isolates experiments and never m
   const overview = parseOverview(await get('/run-alpha'));
   assert.equal(overview.usage?.operations, 12);
   assert.equal(overview.limits.operations, 100);
-  assert.match(overview.output!.text, /REDACTED/);
+  assert.match(
+    parseDetails(await get('/run-alpha/details')).result!.text,
+    /REDACTED/,
+  );
   assert.equal(parseOverview(await get('/run-other')).usage, null);
   const calls = parseCalls(await get('/run-alpha/calls?limit=1'));
   assert.equal(calls.total, 2);

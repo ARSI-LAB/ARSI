@@ -421,7 +421,8 @@ export class ExperimentFiles implements ScopedStore {
         ? 'experiment.finished'
         : !index.experiment
           ? 'experiment.started'
-          : index.experiment.status === 'running'
+          : index.experiment.status === 'running' &&
+              index.experiment.definitionFile === data.definitionFile
             ? 'experiment.initialized'
             : 'experiment.resumed';
     const policy = recipe ? object(recipe).policy : null;

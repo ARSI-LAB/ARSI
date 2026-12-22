@@ -1,7 +1,7 @@
 import type {
   MeasurementSummary,
   MetricObservation,
-} from '../../api/observation-client.js';
+} from '../../contracts/observation.js';
 
 const primaryNames = [
   'score',

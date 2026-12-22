@@ -1,4 +1,4 @@
-import { RoundLabels, PresentationReady } from './round-labels';
+import { ExperimentView } from './experiment-view';
 import React, { lazy, Suspense } from 'react';
 import { useActiveTab } from '../../hooks/use-active-tab';
 import { ChartBoundary } from '../../components/chart-boundary';
@@ -117,58 +117,69 @@ export function Experiment({
       ) : result.data && view === 'recipe' ? (
         <Recipe id={id} />
       ) : result.data ? (
-        <RoundLabels id={id} finished={!!result.data.finishedAt}>
-          <PresentationReady
-            allowPartial={
-              view === 'calls' ||
-              view === 'candidates' ||
-              view === 'measurements'
-            }
-          >
-            {view === 'results' ? (
-              <>
-                {result.data.error ? (
-                  <p className="error-notice" role="alert">
-                    {result.data.error}
-                  </p>
-                ) : null}
-                <Results id={id} status={result.data.status} />
-              </>
-            ) : view === 'overview' ? (
-              <>
-                {result.data.error ? (
-                  <p className="error-notice">{result.data.error}</p>
-                ) : null}
-                <Overview data={result.data}>
-                  <ChartBoundary key={view}>
-                    <Suspense fallback={<p role="status">Loading charts…</p>}>
-                      <ScoreCharts id={id} />
-                    </Suspense>
-                  </ChartBoundary>
-                </Overview>
-              </>
-            ) : view === 'calls' ? (
-              <Calls id={id} call={call} />
-            ) : view === 'candidates' ? (
-              <Candidates
+        <ExperimentView
+          key={id + ':' + view}
+          id={id}
+          finished={!!result.data.finishedAt}
+        >
+          {view === 'results' ? (
+            <>
+              {result.data.error ? (
+                <p className="error-notice" role="alert">
+                  {result.data.error}
+                </p>
+              ) : null}
+              <Results id={id} status={result.data.status} />
+            </>
+          ) : view === 'overview' ? (
+            <>
+              {result.data.error ? (
+                <p className="error-notice">
+                  {result.data.error}
+                  {result.data.failedCall && (
+                    <>
+                      {' '}
+                      ·{' '}
+                      <a
+                        href={route(id, 'calls', undefined, undefined, {
+                          call: result.data.failedCall.callId,
+                          attempt: result.data.failedCall.attemptId,
+                        })}
+                      >
+                        Inspect failed attempt
+                      </a>
+                    </>
+                  )}
+                </p>
+              ) : null}
+              <Overview data={result.data}>
+                <ChartBoundary key={view}>
+                  <Suspense fallback={<p role="status">Loading charts…</p>}>
+                    <ScoreCharts id={id} />
+                  </Suspense>
+                </ChartBoundary>
+              </Overview>
+            </>
+          ) : view === 'calls' ? (
+            <Calls id={id} call={call} />
+          ) : view === 'candidates' ? (
+            <Candidates
+              id={id}
+              selected={candidate}
+              artifact={artifact}
+              file={file}
+              directory={directory}
+            />
+          ) : (
+            <>
+              <Measurements
+                key={`${candidate ?? ''}:${measurement ?? ''}`}
                 id={id}
-                selected={candidate}
-                artifact={artifact}
-                file={file}
-                directory={directory}
+                candidate={candidate}
               />
-            ) : (
-              <>
-                <Measurements
-                  key={`${candidate ?? ''}:${measurement ?? ''}`}
-                  id={id}
-                  candidate={candidate}
-                  policyRef={result.data.policyRef}
-                />
-              </>
-            )}
-          </PresentationReady>
-        </RoundLabels>
+            </>
+          )}
+        </ExperimentView>
       ) : null}
     </div>
   );

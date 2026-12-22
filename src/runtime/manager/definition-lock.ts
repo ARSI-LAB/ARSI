@@ -237,6 +237,12 @@ export async function lockDefinition(
     recipeSourcePath: recipe.sourcePath,
     policySourcePath: recipe.policy.sourcePath,
     plugins,
+    pluginDescriptions: Object.fromEntries(
+      Object.keys(plugins).flatMap((id) => {
+        const description = registry.get(id).description;
+        return description?.trim() ? [[id, description]] : [];
+      }),
+    ),
     bindingVersions,
     resources,
     resourceOrigins,

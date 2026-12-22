@@ -460,6 +460,7 @@ export class Manager {
     let resourceOrigins: Record<string, Record<string, string>> = {};
     const stopping = new AbortController();
     let failureCause: unknown;
+    let failedCall: { callId: string; attemptId: string } | undefined;
     // Validate persisted identity under the lock before changing experiment facts.
     let resumedRecord: JsonObject | undefined;
     let definition: JsonObject | undefined;
@@ -636,6 +637,7 @@ export class Manager {
     };
     const registrations = new Map<string, () => void>();
     const budget = new BudgetLedger(records, recipe.budget, (error) => {
+      failedCall = undefined;
       failureCause = error;
       stopping.abort(error);
     });
@@ -911,8 +913,9 @@ export class Manager {
           return budget.admit(ctx, publish);
         },
         diagnose,
-        onFailure: (error, caller) => {
+        onFailure: (error, caller, receipt) => {
           if (!caller.scope && !signal.aborted) {
+            failedCall = receipt;
             failureCause = error;
             stopping.abort(error);
           }
@@ -1305,6 +1308,7 @@ export class Manager {
           : undefined;
       // A retry may have stopped before it could confirm the prior attempt's projection.
       if (recipe.policy.partialOutput) delete previous.partialOutput;
+      delete previous.failedCall;
       await cleanup.markPending();
       terminalSaveAttempted = true;
       await records.saveExperiment({
@@ -1325,6 +1329,7 @@ export class Manager {
             revisionRefs: {},
           },
         error: records.describeError(error),
+        ...(failedCall && { failedCall }),
         ...(budgetMetric === undefined
           ? {}
           : { stopReason: 'budget-exhausted', budgetMetric }),

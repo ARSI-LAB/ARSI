@@ -24,7 +24,15 @@ test('Web imports only contract types, observation types, and approved pure util
   );
   const pagination = resolve(root, 'src/shared/observation/pagination');
   const agentRound = resolve(root, 'src/shared/observation/agent-round');
+  const presentation = [
+    'measurement-score',
+    'metric-data',
+    'call-labels',
+    'round-label-model',
+    'record-identifiers',
+  ].map((name) => resolve(root, 'src/shared/observation', name));
   const pureUtilities = new Set([
+    ...presentation.map((path) => path + '.js'),
     resolve(root, 'src/shared/iterations.js'),
     `${policyParser}.js`,
     `${rangePreview}.js`,
@@ -45,6 +53,14 @@ test('Web imports only contract types, observation types, and approved pure util
     specifier: string,
     typeOnly: boolean,
   ): void => {
+    if (presentation.some((path) => filename === path + '.ts')) {
+      const target = resolve(dirname(filename), specifier);
+      assert.ok(
+        pureUtilities.has(target) || (typeOnly && target.startsWith(contracts)),
+        'Presentation logic must be pure: ' + specifier,
+      );
+      return;
+    }
     if (pureSources.includes(filename)) {
       assert.ok(
         typeOnly,
@@ -89,7 +105,11 @@ test('Web imports only contract types, observation types, and approved pure util
   const webSources = (await readdir(web, { recursive: true }))
     .filter((name) => /\.tsx?$/.test(name))
     .map((name) => resolve(web, name));
-  for (const filename of [...webSources, ...pureSources]) {
+  for (const filename of [
+    ...webSources,
+    ...pureSources,
+    ...presentation.map((path) => path + '.ts'),
+  ]) {
     const source = ts.createSourceFile(
       filename,
       await readFile(filename, 'utf8'),

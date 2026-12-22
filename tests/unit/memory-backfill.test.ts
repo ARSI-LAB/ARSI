@@ -142,7 +142,9 @@ test('backfill validates and previews before writes, scopes each run and leaves 
   assert.equal(first.source, 'default');
   assert.equal(first.shared, null);
   assert.equal(first.library, 'default');
+  assert.equal(object(first.usage).operations, 4);
   assert.equal(object(first.usage).modelTokens, 10);
+  assert.deepEqual(await facts.read('budgets', 'test'), budget);
   assert.deepEqual(first.processedRefs, [{ origin: 'test', callId: calls[1] }]);
   assert.deepEqual(
     lib.read((db) =>
@@ -154,6 +156,7 @@ test('backfill validates and previews before writes, scopes each run and leaves 
     [calls[1]],
   );
   const all = await cli('backfill', 'test');
+  assert.deepEqual(all.usage, first.usage);
   assert.deepEqual(all.processedRefs, [{ origin: 'test', callId: calls[0] }]);
   assert.equal((await cli('backfill', 'test')).status, 'skipped');
   assert.deepEqual(counts(), { business: 2, reviews: 2, agents: 6 });

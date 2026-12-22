@@ -59,9 +59,12 @@ export class BudgetLedger {
 
   admit(
     context: RuntimeContext,
-    publish: (operation: OperationCharge) => Promise<void>,
+    publish: (operation?: OperationCharge) => Promise<void>,
   ): Promise<void> {
-    return this.debit('operations', 1, context, publish);
+    // Independent executions publish receipts but keep their charges in this ledger.
+    return this.debit('operations', 1, context, (operation) =>
+      publish(this.records ? operation : undefined),
+    );
   }
 
   charge(

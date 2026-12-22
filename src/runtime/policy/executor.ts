@@ -398,6 +398,7 @@ export async function runPolicy(
     const complete = boundaries[key] === true;
     if (options.dispatch) await options.dispatch.wait();
     if (eventInfo && !complete) {
+      options.incrementalCheckpoint?.assertStateRecovered?.();
       // A pending boundary is redelivered on resume. Subscribers can reconcile
       // their own effects using the stable step path, boundary and iteration.
       if (boundaries[key] !== false) {
@@ -472,7 +473,9 @@ export async function runPolicy(
     let result: StepResult;
     const frame = scope.frames.at(-1)!;
     const replayContainer =
-      Object.hasOwn(journal, stepPath) && continuation?.contains(stepPath);
+      Object.hasOwn(journal, stepPath) &&
+      (continuation?.contains(stepPath) ||
+        options.incrementalCheckpoint?.needsStateReplay?.(stepPath));
     if (Object.hasOwn(journal, stepPath) && !replayContainer) {
       const record = object(journal[stepPath]);
       const patch = object(record.patch);
@@ -528,6 +531,7 @@ export async function runPolicy(
         },
         async invoke(binding, payload) {
           signal.throwIfAborted();
+          options.incrementalCheckpoint?.assertStateRecovered?.();
           const contract = policy.requirements[binding];
           if (!contract)
             throw new Error(`${stepPath}: undeclared dependency ${binding}`);
@@ -602,6 +606,7 @@ export async function runPolicy(
           throw new Error(
             'Committed container result differs on replay at ' + stepPath,
           );
+        origins?.restore(stepPath, saved);
         return result;
       }
       for (const path of returned) dependencies.add(path);
@@ -618,6 +623,7 @@ export async function runPolicy(
         kind: 'step',
         path: stepPath,
         value: journal[stepPath]!,
+        ...(step.type === 'state' && origins ? { stateWrite: true } : {}),
       });
       if (eventInfo)
         notify('rsi/policy-step-completed', () =>

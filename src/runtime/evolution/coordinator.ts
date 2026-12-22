@@ -13,7 +13,11 @@ import { policyBody } from '../policy/continuation.js';
 import { StrategyEvolution, triggerSnapshot } from './strategy.js';
 import { remember } from './memory.js';
 import type { RuntimeEvolutionResult } from './records.js';
-import { reflect, type ReflectionOptions } from './reflection.js';
+import {
+  reflect,
+  restoreRevisionResources,
+  type ReflectionOptions,
+} from './reflection.js';
 import type { CycleOptions } from './runner.js';
 import type { MemoryConfig, ReflectionConfig } from './schema.js';
 
@@ -109,6 +113,12 @@ export class RuntimeEvolutionCoordinator {
       this.priorRuns.set(record.stepPath, prior);
     }
     await activation.restore();
+    if (this.reflection)
+      await restoreRevisionResources(
+        this.options,
+        activation.revisionRefs,
+        activation.bindings,
+      );
     if (this.strategy) {
       const seen = new Set<string>();
       let ref = activation.reflectionRevisionRef;

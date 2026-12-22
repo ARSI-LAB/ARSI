@@ -130,7 +130,7 @@ The built-in editor also supports rollback with configuration-only permission. I
 
 For a strategy draft, the built-in Reflection Agent offers three read-only tools. Call each with `{}`. `policy_inspect` lists scopes, pending steps, available output names and permissions. `policy_validate` checks the current candidate. `policy_diff` reports changed declarations, files, affected bindings, new fields and the next steps in each active block. These previews do not activate a revision. The Runtime validates the captured final draft again before committing.
 
-On resume, the local store reconstructs committed checkpoints and activations from experiment history. The history pins the exact call attempts and verified artifacts. Missing or inconsistent required facts stop recovery. Usage and completed external calls stay recorded. Partial output uses the active State view, including newly initialized fields and excluding fields hidden by rollback.
+On resume, the local store reconstructs committed checkpoints and activations from experiment history. The history pins the exact call attempts and verified artifacts. Missing revision directories are recreated from the committed snapshot. Unexpected edits stop recovery. When both copies of a large State write are lost, the Runtime replays that pure step from earlier progress and requires the original digest before continuing. The history records the repair as `checkpoint.recovered`. A missing required receipt or an unconfirmed business call stops recovery pending reconciliation. Usage and completed external calls stay recorded. Partial output uses the active State view, including newly initialized fields and excluding fields hidden by rollback.
 
 ### `trigger` fields
 

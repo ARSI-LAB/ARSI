@@ -3,16 +3,36 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
-import { object, string, strings, unknownKeys } from '../../shared/json.js';
+import {
+  digest,
+  object,
+  string,
+  strings,
+  unknownKeys,
+} from '../../shared/json.js';
 import type { ItemResult, StepResult } from './steps.js';
 
 export interface PolicyCheckpointChange {
   identity: string;
   kind: 'step' | 'boundary';
+  stateWrite?: true;
   path: string;
   value: JsonValue;
 }
+export class MissingStateCheckpoint extends Error {
+  constructor(
+    readonly path: string,
+    readonly snapshotRef: string,
+    cause: unknown,
+  ) {
+    super('Unavailable committed State checkpoint: ' + path, { cause });
+  }
+}
+
 export interface IncrementalPolicyCheckpoint {
+  /** A missing pure State step requires replay of its enclosing blocks from earlier checkpoints. */
+  needsStateReplay?(path: string): boolean;
+  assertStateRecovered?(): void;
   /** Resolves only after the entry and its commit pointer are durable. */
   append(change: PolicyCheckpointChange): Promise<void>;
 }
@@ -117,6 +137,21 @@ function missing(error: unknown): boolean {
 /** One Manager execution owns each adapter. Entry facts precede their atomic commit head. */
 export class PolicyCheckpoints implements IncrementalPolicyCheckpoint {
   private entries = 0;
+  private readonly missingState = new Map<
+    string,
+    { sequence: number; snapshotRef: string }
+  >();
+  assertStateRecovered(): void {
+    if (this.missingState.size)
+      throw new Error(
+        'Cannot start new work before verifying the missing State checkpoint',
+      );
+  }
+  needsStateReplay(path: string): boolean {
+    for (const missing of this.missingState.keys())
+      if (missing.startsWith(path + '/')) return true;
+    return false;
+  }
   private identity: string | undefined;
   private baseline: JsonObject | undefined;
   private hasBaseline = false;
@@ -129,7 +164,7 @@ export class PolicyCheckpoints implements IncrementalPolicyCheckpoint {
   ) {}
 
   /** Reconstructs the committed prefix; an orphan beyond the head remains uncommitted. */
-  async restore(): Promise<JsonObject | undefined> {
+  async restore(recoverState = false): Promise<JsonObject | undefined> {
     let head: JsonObject;
     try {
       head = await this.facts.read('checkpoints', this.id);
@@ -180,13 +215,26 @@ export class PolicyCheckpoints implements IncrementalPolicyCheckpoint {
       ({ journal, boundaries } = readPolicyCheckpoint(snapshot, identity));
     }
     for (let sequence = 0; sequence < entries; sequence++) {
-      const entry = await this.facts.read(
-        'checkpoint-entries',
-        `${this.id}.${sequence}`,
-      );
+      let entry: JsonObject;
+      try {
+        entry = await this.facts.read(
+          'checkpoint-entries',
+          `${this.id}.${sequence}`,
+        );
+      } catch (error) {
+        if (!recoverState || !(error instanceof MissingStateCheckpoint))
+          throw error;
+        if (this.missingState.has(error.path))
+          throw new Error('Duplicate missing State checkpoint');
+        this.missingState.set(error.path, {
+          sequence,
+          snapshotRef: error.snapshotRef,
+        });
+        continue;
+      }
       unknownKeys(
         entry,
-        ['identity', 'sequence', 'kind', 'path', 'value'],
+        ['identity', 'sequence', 'kind', 'path', 'value', 'stateWrite'],
         'checkpoint entry',
       );
       if (entry.identity !== identity || entry.sequence !== sequence)
@@ -276,6 +324,24 @@ export class PolicyCheckpoints implements IncrementalPolicyCheckpoint {
         throw new Error(
           'Policy checkpoint identity differs from locked inputs',
         );
+      const lost = this.missingState.get(owned.path);
+      if (lost) {
+        const rebuilt = { ...owned, sequence: lost.sequence };
+        if (
+          !owned.stateWrite ||
+          'artifact:' + digest(rebuilt) !== lost.snapshotRef
+        )
+          throw new Error(
+            'State replay differs from the committed checkpoint: ' + owned.path,
+          );
+        await this.facts.write(
+          'checkpoint-entries',
+          `${this.id}.${lost.sequence}`,
+          rebuilt,
+        );
+        this.missingState.delete(owned.path);
+        return;
+      }
       if (this.baseline) {
         await this.facts.write(
           'checkpoint-entries',

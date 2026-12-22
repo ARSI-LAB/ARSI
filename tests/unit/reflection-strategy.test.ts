@@ -11,7 +11,7 @@ import {
   type JsonValue,
 } from '../../src/contracts/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
-import { object, string } from '../../src/shared/json.js';
+import { digest, object, string } from '../../src/shared/json.js';
 import {
   managerFixture,
   measurementFixture,
@@ -1133,5 +1133,172 @@ test('independent experiments reuse the same strategy from a committed revision 
   await assert.rejects(
     start(independent, 'tampered', portable),
     /digest mismatch/,
+  );
+});
+
+test('an unknown business outcome blocks automatic replay and keeps the charge', async (t) => {
+  let work = 0;
+  const f = await managerFixture(
+    async () => {
+      work++;
+      throw Object.assign(new Error('delivery not acknowledged'), {
+        status: 'unknown',
+      });
+    },
+    {
+      reflection: true,
+      plugins: [reflectionDefinition, editor(async () => {})],
+      bindings: { editor: { plugin: 'agent.strategy', config: {} } },
+    },
+  );
+  t.after(f.dispose);
+  await assert.rejects(f.run(), /delivery not acknowledged/);
+  const before = object((await f.manager.get('test')).usage);
+  await assert.rejects(
+    f.manager.run(join(f.manager.rootDirectory, 'recipe.yaml'), {
+      id: 'test',
+      resume: true,
+    }),
+    /unconfirmed outcome/,
+  );
+  assert.equal(work, 1);
+  assert.equal(
+    object((await f.manager.get('test')).usage).operations,
+    before.operations,
+  );
+});
+
+test('resume verifies generated prompts and restores a missing projection from its committed tree', async (t) => {
+  const loaded: string[] = [];
+  const worker: OperationDefinition = {
+    id: 'test.resource',
+    contract: defineContract({
+      id: 'contract.resource',
+      input_schema: {},
+      output_schema: {},
+    }),
+    configSchema: {
+      type: 'object',
+      properties: { prompt: { type: 'string', 'x-rsi-path': 'file' } },
+    },
+    async create(config) {
+      const text = await readFile(string(config.prompt), 'utf8');
+      loaded.push(text);
+      return {
+        async execute() {
+          if (loaded.length === 1) throw new Error('retry this call');
+          return { text };
+        },
+        async dispose() {},
+      };
+    },
+  };
+  const f = await managerFixture(async () => ({}), {
+    plugins: [
+      worker,
+      reflectionDefinition,
+      editor(async (dir) => {
+        await writeFile(join(dir, 'resources/worker/prompt'), 'new');
+      }),
+    ],
+    bindings: {
+      editor: { plugin: 'agent.strategy', config: {} },
+      worker: { plugin: worker.id, config: { prompt: './instructions.md' } },
+    },
+    reflection: { configFile: './reflection.yaml' },
+    policy: {
+      steps: [invoke('observe', 'driver'), invoke('work', 'worker')],
+      output: '${{ steps.work.output }}',
+    },
+  });
+  t.after(f.dispose);
+  const root = f.manager.rootDirectory;
+  await writeFile(join(root, 'instructions.md'), 'old');
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    JSON.stringify({
+      trigger: { on: 'before-step', step: 'work' },
+      targets: { include: { worker: ['prompt'] } },
+    }),
+  );
+  await assert.rejects(f.run(), /retry this call/);
+  const [run] = await f.manager.facts.list('evolution-runs');
+  assert.equal(run?.status, 'activated', String(run?.reason));
+  const dir = join(
+    f.manager.directory,
+    'experiments/test/revisions',
+    string(run.reflectionRevisionRef),
+    'resources',
+  );
+  const resume = () =>
+    f.manager.run(join(root, 'recipe.yaml'), { id: 'test', resume: true });
+  await writeFile(join(dir, 'resources/worker/prompt'), 'changed on disk');
+  await assert.rejects(resume(), /differ from the committed snapshot/);
+  await rm(dir, { recursive: true });
+  const result = await resume();
+  assert.deepEqual(result.output, { text: 'new' });
+  assert.deepEqual(loaded, ['new', 'new']);
+  assert.equal(await readFile(join(root, 'instructions.md'), 'utf8'), 'old');
+});
+
+test('a lost State artifact and local copy fall back to previous progress without repeating later effects', async (t) => {
+  let calls = 0;
+  const saved = 'x'.repeat(7000);
+  const f = await managerFixture(
+    async () => {
+      calls++;
+      if (calls === 3) throw new Error('stop before completion');
+      return { label: saved };
+    },
+    {
+      reflection: true,
+      plugins: [reflectionDefinition, editor(async () => {})],
+      bindings: { editor: { plugin: 'agent.strategy', config: {} } },
+      policy: {
+        state_schema: {
+          type: 'object',
+          properties: { value: { type: 'string' } },
+        },
+        state: { value: '' },
+        steps: [
+          invoke('prior', 'driver'),
+          {
+            type: 'state',
+            id: 'remember',
+            state: { value: '${{ steps.prior.output.label }}' },
+          },
+          invoke('committed', 'driver'),
+          invoke('later', 'driver'),
+        ],
+        output: '${{ state }}',
+      },
+    },
+  );
+  t.after(f.dispose);
+  await assert.rejects(f.run(), /stop before completion/);
+  const before = object((await f.manager.get('test')).usage);
+  const experiment = join(f.manager.directory, 'experiments/test');
+  const entries = join(experiment, 'runtime/checkpoints/entries');
+  let lost = '';
+  for (const file of await readdir(entries)) {
+    const entry = await read(entries, file);
+    if (entry.path === 'steps/remember') {
+      lost = file;
+      await rm(join(entries, file));
+      await rm(join(experiment, 'artifacts', digest(entry) + '.json'));
+    }
+  }
+  assert.ok(lost);
+  const result = await f.manager.run(
+    join(f.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.deepEqual(result.output, { value: saved });
+  assert.equal(calls, 4);
+  assert.equal(object(result.usage).operations, Number(before.operations) + 1);
+  assert.equal((await read(entries, lost)).path, 'steps/remember');
+  assert.match(
+    await readFile(join(experiment, 'history.jsonl'), 'utf8'),
+    /checkpoint.recovered/,
   );
 });

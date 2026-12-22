@@ -23,6 +23,7 @@ import { changedFilePaths } from '../../shared/file-tree-diff.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { validate } from '../../shared/schema.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { readArtifactFiles, safeId } from '../storage/index.js';
 import { persistFact } from '../storage/persistence-error.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { validateSnapshotFile } from './snapshot-paths.js';
@@ -381,7 +382,7 @@ function changedConfigs(
 
 /** Publish only complete projection directories so interruption cannot strand a partial revision. */
 async function materializeRevision(
-  options: ReflectionOptions,
+  options: Pick<ReflectionOptions, 'context' | 'directory'>,
   ref: string,
   after: string,
   roots: CoveringRoot[],
@@ -391,7 +392,7 @@ async function materializeRevision(
     'experiments',
     options.context.experimentId,
     'revisions',
-    ref,
+    safeId(ref),
     'resources',
   );
   const exists = await lstat(permanent).catch((error: unknown) => {
@@ -402,6 +403,25 @@ async function materializeRevision(
   if (exists) {
     if (!exists.isDirectory())
       throw new Error('Invalid Reflection revision directory');
+    const expected = parseFileTree(
+      await options.context.artifacts.readJson(after),
+    );
+    const actual = await readArtifactFiles(permanent);
+    if (
+      canonical(actual.sort(byPath)) !== canonical(expected.files.sort(byPath))
+    )
+      throw new Error(
+        'Reflection revision files differ from the committed snapshot: ' + ref,
+      );
+    for (const root of roots)
+      for (const member of root.members)
+        if (
+          member.kind === 'directory' &&
+          !(
+            await lstat(join(permanent, memberPath(root, member)))
+          ).isDirectory()
+        )
+          throw new Error('Missing Reflection revision directory');
     return permanent;
   }
   await mkdir(dirname(permanent), { recursive: true });
@@ -420,6 +440,42 @@ async function materializeRevision(
     await rm(staging, { recursive: true, force: true });
   }
   return permanent;
+}
+
+// The active binding for an unchanged plugin can still refer to an older projection.
+export async function restoreRevisionResources(
+  options: Pick<ReflectionOptions, 'context' | 'directory'>,
+  revisions: JsonObject,
+  bindings: Readonly<Record<string, Binding>>,
+): Promise<void> {
+  for (const ref of new Set(Object.values(revisions))) {
+    const revision = await options.context.facts.read('revisions', string(ref));
+    if (
+      revision.ref !== ref ||
+      revision.experimentId !== options.context.experimentId
+    )
+      throw new Error('Invalid Reflection binding revision owner');
+    if (revision.kind !== 'generated') continue;
+    const roots = parseCoveringRoots(revision.sourceRoots);
+    if (!roots.length) continue;
+    const directory = await materializeRevision(
+      options,
+      string(ref),
+      string(revision.resourceRef),
+      roots,
+    );
+    for (const root of roots)
+      for (const member of root.members)
+        if (
+          revisions[member.binding] === ref &&
+          pointerValue(bindings[member.binding]!.config, member.pointer) !==
+            join(directory, memberPath(root, member))
+        )
+          throw new Error(
+            'Active Reflection binding does not match its revision: ' +
+              member.binding,
+          );
+  }
 }
 
 async function reviseResources(
@@ -448,6 +504,7 @@ async function reviseResources(
         }),
       );
       const ref = string(prior.reflectionRevisionRef);
+      await restoreRevisionResources(options, object(prior.revisions), changes);
       const prepared =
         options.strategy &&
         options.strategy.prepareSaved(

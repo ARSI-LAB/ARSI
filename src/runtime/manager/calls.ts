@@ -356,6 +356,19 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         throw new Error(
           'Saved call does not match the active Policy at ' + path,
         );
+      if (
+        prior &&
+        policyRevisionRef !== undefined &&
+        !agentInput &&
+        (prior.status === 'unknown' || prior.status === 'running')
+      )
+        throw Object.assign(
+          new Error(
+            'Cannot repeat a call with an unconfirmed outcome: ' +
+              (path ?? callId),
+          ),
+          { status: 'unknown' },
+        );
       const sameRequest =
         !prior ||
         !options.retryRef ||

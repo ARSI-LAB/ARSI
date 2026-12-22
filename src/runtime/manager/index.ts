@@ -582,7 +582,10 @@ export class Manager {
             'Retry requires the original Policy declaration for online strategy revisions',
           );
         retryCalls = await readRetryCalls(facts, id);
-        restore = await checkpoints.restore();
+        restore = await checkpoints.restore(
+          !!recipe.reflection &&
+            digest(locked.policy) === digest(recipe.policy.toJSON()),
+        );
         if (restore) {
           if (recovery) readPolicyCheckpoint(restore, recovery.identity);
           else
@@ -1284,8 +1287,7 @@ export class Manager {
           routing: {
             committedOutput(path, binding) {
               // Uncheckpointed Agent receipts require admission and request matching.
-              if (reflection?.strategy || isAgentBinding(binding))
-                return undefined;
+              if (reflection || isAgentBinding(binding)) return undefined;
               const call = retryCalls?.get(path);
               if (call?.status !== 'succeeded' || call.output === undefined)
                 return undefined;

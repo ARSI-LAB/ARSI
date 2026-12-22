@@ -1,3 +1,4 @@
+import { MissingStateCheckpoint } from '../policy/checkpoint.js';
 import type { AttemptWrite, ScopedStore } from './experiment-records.js';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -243,7 +244,12 @@ export class ExperimentFiles implements ScopedStore {
   private async backup(record: JsonObject): Promise<JsonObject> {
     if (Buffer.byteLength(JSON.stringify(record)) <= inlineLimit)
       return { snapshot: record };
-    return { snapshotRef: await this.artifacts.putJson(record) };
+    return {
+      snapshotRef: await this.artifacts.putJson(record),
+      ...(record.stateWrite === true && record.kind === 'step'
+        ? { statePath: string(record.path) }
+        : {}),
+    };
   }
   private async reconstruct(
     backup: JsonObject,
@@ -646,7 +652,21 @@ export class ExperimentFiles implements ScopedStore {
       const index = await this.history.snapshot();
       const backup = index.state.get(kind + '/' + key);
       if (backup) {
-        const record = await this.reconstruct(backup, this.path(kind, key));
+        let record: JsonObject;
+        try {
+          record = await this.reconstruct(backup, this.path(kind, key));
+        } catch (error) {
+          if (
+            kind === 'checkpoint-entries' &&
+            typeof backup.statePath === 'string'
+          )
+            throw new MissingStateCheckpoint(
+              backup.statePath,
+              string(backup.snapshotRef),
+              error,
+            );
+          throw error;
+        }
         return kind === 'checkpoint-entries'
           ? this.expandCheckpoint(record)
           : record;
@@ -779,6 +799,32 @@ export class ExperimentFiles implements ScopedStore {
         return;
       }
       if (kind === 'checkpoint-entries') {
+        const previous =
+          record.stateWrite === true &&
+          (await this.index()).state.get(kind + '/' + key);
+        if (previous) {
+          if (
+            previous.snapshotRef !== 'artifact:' + digest(record) ||
+            previous.statePath !== record.path
+          )
+            throw new Error('Cannot replace a committed State checkpoint');
+          await atomic(this.path(kind, key), record);
+          await this.history.publish(async (index) => ({
+            event: {
+              type: 'checkpoint.recovered',
+              state: kind + '/' + key,
+              data: previous,
+              ref: key,
+              path: record.path,
+              reason:
+                'State rebuilt from earlier checkpoints and verified against the committed digest',
+              revisionRef:
+                index.state.get('activations')?.reflectionRevisionRef ?? null,
+              lostSteps: 0,
+            },
+          }));
+          return;
+        }
         await this.packCheckpoint(record);
         await atomic(this.path(kind, key), record);
         this.pendingEntry = { key, record };

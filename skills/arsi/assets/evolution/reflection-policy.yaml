@@ -63,7 +63,7 @@ steps:
         use: proposer
         with:
           parent: ${{ state.candidate }}
-          goal: Include the exact phrase Check the answer in prompt.md.
+          goal: Include the exact phrase Check the answer in plugins/instructions/prompt.md.
           evidenceRefs:
             - ${{ state.measurement }}
       - id: changed

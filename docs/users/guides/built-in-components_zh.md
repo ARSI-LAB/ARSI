@@ -35,7 +35,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 | 角色        | 内置组件                                        | 用途                                                                  | 常用场景                                     |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------- |
-| Application | [`application.agentbundle`](#application)       | 管理 Agent Bundle 的文件版本和运行实例。                              | 优化提示词、Skill 和 Agent 代码。            |
+| Application | [`application.harness`](#application)       | 管理 Harness 的文件版本和运行实例。                              | 优化提示词、Skill 和 Agent 代码。            |
 | Application | [`application.inference`](#application)         | 管理推理服务的配置版本和运行实例。                                    | 调整批处理、并发等服务参数。                 |
 | Application | [`application.kernel`](#application)            | 管理 Triton-Ascend 和 Ascend C 算子源码版本与评测工作目录。                       | 优化 NPU 算子代码。                          |
 | Proposer    | `proposer.agent`                                | 根据优化目标和执行证据调用模型修改文件。                              | 改进提示词、Skill 或代码。                   |
@@ -46,7 +46,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | Evaluator   | `evaluator.agentbench`                          | 运行 Agent 基准任务并保存得分与执行证据。                             | 检验提示词、Skill 或代码修改的效果。         |
 | Evaluator   | `evaluator.inferencebench`                      | 对推理服务执行基准测试，测量吞吐量、延迟等指标。                      | 比较不同服务配置的性能。                     |
 | Evaluator   | `evaluator.operatorbench`                       | 通过 Evaluator SDK 检查算子正确性、测量耗时，并按需采集性能分析数据。 | 判断算子修改是否正确、是否更快。             |
-| Evaluator   | `evaluator.gym`（`mode: evaluate`）             | 向 Gym 发送候选目录、摘要和类型，并记录测量结果。                    | 在 Gym 管理的训练或验证 split 上测量 AgentBundle 候选。 |
+| Evaluator   | `evaluator.gym`（`mode: evaluate`）             | 向 Gym 发送候选目录、摘要和类型，并记录测量结果。                    | 在 Gym 管理的训练或验证 split 上测量 Harness 候选。 |
 | Evaluator   | `evaluator.gym`（`mode: promote`）              | 在 Gym 锁定 holdout 上比较冻结候选与 incumbent。                     | 在搜索结束后执行严格提升的发布门禁。         |
 | Selector    | `selector.metric`                               | 按指定指标及约束比较候选。                                            | 依据成功率、吞吐量或延迟等数值选择更优版本。 |
 | Selector    | `selector.inference`                            | 先改善约束违反程度，再在目标范围内优化主指标。                        | 优化推理性能，并保留逐步接近延迟目标的有效进展。 |
@@ -68,7 +68,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 ## Application
 
-Application 根据初始内容创建候选版本，检查并提交修改，并为评测准备和释放运行实例。`application.agentbundle` 管理 Agent Bundle，`application.inference` 管理推理服务配置与实例，`application.kernel` 管理算子源码与评测工作目录。
+Application 根据初始内容创建候选版本，检查并提交修改，并为评测准备和释放运行实例。`application.harness` 管理 Harness，`application.inference` 管理推理服务配置与实例，`application.kernel` 管理算子源码与评测工作目录。
 
 使用 `application.kernel` 时，必须将 `application.config.format` 设为 `triton-ascend` 或 `ascendc`。两种格式都通过基线里的 Python 入口文件 `entryFile` 提供可调用的 `kernel_function`。对于 Ascend C，此适配器按任务的调用约定构建或加载实现并启动设备内核。
 
@@ -80,15 +80,17 @@ Application 根据初始内容创建候选版本，检查并提交修改，并�
 
 ### 修改范围（Target）
 
-这一节配置的是：**优化时允许修改哪些文件、允许哪些操作，以及文件大小和一次提交的上限**。内置 `application.agentbundle`、`application.inference` 和 `application.kernel` 用 Target 文件保存这些规则。
+这一节配置的是：**优化时允许修改哪些文件、允许哪些操作，以及文件大小和一次提交的上限**。内置 `application.harness`、`application.inference` 和 `application.kernel` 用 Target 文件保存这些规则。
 
 在 Recipe 中通过 `application.config.target.schema` 指定规则文件：
 
 ```yaml
 # Recipe excerpt
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
+    root: resources
+    harness: dsh
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 ```
@@ -99,7 +101,7 @@ application:
 | ------------------ | ------------------------------------------------------------ | -------------------------------------------------------------- |
 | 哪些文件可以改     | `entries[].path`、`entries[].kind`、`entries[].include`      | 指定文件或目录，以及目录内的匹配规则，如只匹配 `*/SKILL.md`。  |
 | 允许哪些操作       | `entries[].changes`                                          | 从 `create`、`modify`、`delete` 中选择允许的操作。             |
-| 哪些文件必须保护   | `protected`                                                  | 列出禁止修改的文件或路径模式，如 `bundle.yaml`、`agent.yaml`。 |
+| 哪些文件必须保护   | `protected`                                                  | 列出禁止修改的文件或路径模式，如 `plugins/*/package.json`、`plugins/*/cordis.patch.yml`。 |
 | 单个文件可以多大   | `entries[].content.maxBytes`                                 | 按字节设置文件大小上限。                                       |
 | 一次提交可以改多少 | `constraints.maxChangedFiles`、`constraints.maxChangedBytes` | 分别限制变更文件数和这些文件的内容总大小（字节）。             |
 

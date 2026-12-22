@@ -69,11 +69,11 @@ export function sdkDoctorRules(
         const failures =
           report?.checks.filter((check) => check.status === 'failed') ?? [];
         return (
+          (failures.some((c) => c.name === 'Solver resources')
+            ? 'Check the native resource files or correct application.config.baseline.directory. '
+            : '') +
           `Check ${context.binding.name}.config, the installed SDK and its prerequisites. ` +
-          failures.map((check) => `${check.name}: ${check.detail}`).join(' ') +
-          (failures.some((check) => check.name === 'AgentBundle path')
-            ? ' Restore the AgentBundle or correct application.config.baseline.directory.'
-            : '')
+          failures.map((check) => `${check.name}: ${check.detail}`).join(' ')
         );
       },
       get details() {

@@ -16,7 +16,10 @@ const source = await readFile(request.candidate, 'utf8');
 const output = process.argv[process.argv.indexOf('--output') + 1];
 if (source.includes('fixture:wait')) {
   await mkdir(dirname(output), { recursive: true });
-  await writeFile(output + '.started', 'Test fixture device worker started\n');
+  await writeFile(
+    new URL('./worker.started', import.meta.url),
+    'Test fixture device worker started\n',
+  );
   await new Promise((resolve) => setTimeout(resolve, 30000));
 }
 const latency = Number(

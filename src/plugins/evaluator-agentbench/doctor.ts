@@ -1,3 +1,4 @@
+import { projectResources } from '../shared/harness-source.js';
 import { join } from 'node:path';
 import type {
   DoctorContext,
@@ -9,12 +10,13 @@ import { plain } from '../shared/evaluator-adapter/data.js';
 import type { SdkEvaluatorConfig } from '../shared/evaluator-adapter/configuration.js';
 import { sdkDoctorRules } from '../shared/evaluator-adapter/doctor.js';
 import type { SdkDoctorRunner } from '../shared/evaluator-adapter/doctor-sdk.js';
-import { prepareEvaluationConfig } from './service.js';
+import { prepareEvaluationConfig } from '../shared/evaluator-adapter/harness-config.js';
 
 export function createAgentbenchDoctor(run?: SdkDoctorRunner): OperationDoctor {
   return (context) => {
     const baseline = plain(context.recipe.application.config.baseline);
     const instanceScope: DoctorRule[] =
+      context.recipe.application.pluginId !== 'application.harness' &&
       typeof baseline.directory !== 'string' &&
       typeof baseline.artifactRef !== 'string'
         ? [
@@ -55,7 +57,9 @@ function taskIds(value: JsonValue): string[] {
   return [];
 }
 
-async function prepareBundleDirectory(context: DoctorContext): Promise<string> {
+async function prepareHarnessDirectory(
+  context: DoctorContext,
+): Promise<string> {
   const baseline = plain(context.recipe.application.config.baseline);
   if (typeof baseline.directory === 'string') return baseline.directory;
   if (typeof baseline.artifactRef === 'string') {
@@ -78,11 +82,30 @@ async function prepareAgentbenchConfig(
     )
   )
     throw new Error(
-      'evaluator.agentbench requires an Application with the agentbundle capability.',
+      'evaluator.agentbench requires an Application with the harness capability.',
     );
+  const app = context.recipe.application.config;
+  const directory = await prepareHarnessDirectory(context);
+  const project = app.root === 'project';
+  const combined =
+    project && typeof plain(app.baseline).artifactRef === 'string';
+  if (combined && app.resources)
+    throw new Error('Project artifact already owns its resources');
+  const root = project && !combined ? 'source' : (app.root ?? 'resources');
+  const hasResources = combined
+    ? !!(await projectResources(directory, context.signal))
+    : root === 'resources' && !!app.baseline;
   return prepareEvaluationConfig(context.binding.config, {
+    ...(project && typeof app.resources === 'string'
+      ? { baselineResources: app.resources }
+      : {}),
     taskIds: [...new Set(taskIds(context.recipe.policyConfig))],
-    execution: { directory: await prepareBundleDirectory(context) },
+    execution: {
+      directory,
+      ...(app.harness ? { harness: app.harness } : {}),
+      resourceDigest: hasResources ? 'pending' : null,
+      root,
+    },
     directory: context.directory,
   });
 }

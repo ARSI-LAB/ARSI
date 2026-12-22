@@ -10,7 +10,7 @@ function prepareInferencebenchConfig(
   context: DoctorContext,
 ): SdkEvaluatorConfig {
   if (
-    ['application.agentbundle', 'application.kernel'].includes(
+    ['application.harness', 'application.kernel'].includes(
       context.recipe.application.pluginId,
     )
   )

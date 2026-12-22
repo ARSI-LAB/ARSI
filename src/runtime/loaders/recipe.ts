@@ -20,7 +20,7 @@ import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js'
 import { selectAgentRef } from './agent-binding.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
-import { readYaml } from './yaml.js';
+import { readYaml } from '../../shared/yaml.js';
 
 export interface RecipeLoadOptions {
   sourcePath?: string;

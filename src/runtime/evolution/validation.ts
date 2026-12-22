@@ -17,7 +17,7 @@ import {
 } from '../loaders/agent-binding.js';
 import type { Binding } from '../loaders/binding.js';
 import { resolveConfig } from '../loaders/config.js';
-import { readYaml } from '../loaders/yaml.js';
+import { readYaml } from '../../shared/yaml.js';
 import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
 import { selectParameters } from './parameters.js';

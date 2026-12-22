@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { Registry } from './registry/index.js';
 import { Policy } from './policy/index.js';
-import { agentbundleDefinition } from '../plugins/application-agentbundle/index.js';
+import { harnessDefinition } from '../plugins/application-harness/index.js';
 import { inferenceDefinition } from '../plugins/application-inference/index.js';
 import { piDefinition } from '../plugins/agent-pi/index.js';
 import { claudeCodeDefinition } from '../plugins/agent-claudecode/index.js';
@@ -47,7 +47,7 @@ export async function registerWorkerWatchdog(
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.context.provide('rsiSummaryEvidence', operatorSummaryEvidence);
-  registry.registerApplication(agentbundleDefinition);
+  registry.registerApplication(harnessDefinition);
   registry.registerApplication(inferenceDefinition);
   registry.registerApplication(kernelApplicationDefinition);
   const definitions: OperationDefinition[] = [

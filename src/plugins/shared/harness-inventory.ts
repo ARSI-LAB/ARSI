@@ -1,11 +1,34 @@
 import { OperationRejectedError } from '../../contracts/index.js';
-import { scanTree } from '../shared/file-application/target.js';
+import { scanTree } from './file-application/target.js';
 import { object, string } from '../../shared/json.js';
+import { checkSourceTree } from './harness-source.js';
 
-export async function validateSkills(directory: string): Promise<void> {
+/** Check the complete inventory before publication, including disabled attachments. */
+export async function checkHarnessInventory(
+  directory: string,
+  signal?: AbortSignal,
+  skillFiles?: readonly string[],
+) {
+  await checkSourceTree(directory, signal);
+  await validateSkills(directory, skillFiles);
+  signal?.throwIfAborted();
+}
+
+export async function validateSkills(
+  directory: string,
+  skillFiles?: readonly string[],
+): Promise<void> {
   const files = await scanTree(directory);
+  // A Solver that supplies paths owns discovery, including ignore and stop rules.
+  const declared = skillFiles && new Set(skillFiles);
   for (const [path, file] of Object.entries(files)) {
-    if (!path.includes('/skills/') || !path.endsWith('/SKILL.md')) continue;
+    if (
+      declared
+        ? !declared.has(path)
+        : (!path.startsWith('skills/') && !path.includes('/skills/')) ||
+          !path.endsWith('/SKILL.md')
+    )
+      continue;
     try {
       const text = new TextDecoder('utf-8', { fatal: true }).decode(
         Buffer.from(file.content, 'base64'),

@@ -13,7 +13,7 @@ import {
 } from '../../src/contracts/index.js';
 import { Policy } from '../../src/runtime/policy/index.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
-import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { readYaml } from '../../src/shared/yaml.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { object, string } from '../../src/shared/json.js';

@@ -146,7 +146,7 @@ import {
 } from '../../src/runtime/storage/index.js';
 import { createFileApplication } from '../../src/plugins/shared/file-application/files.js';
 import { inferenceDefinition } from '../../src/plugins/application-inference/index.js';
-import { validateSkills } from '../../src/plugins/application-agentbundle/skills.js';
+import { validateSkills } from '../../src/plugins/shared/harness-inventory.js';
 import { digest } from '../../src/shared/json.js';
 
 function fixtureServices(root: string): RuntimeContext {
@@ -229,7 +229,7 @@ const tinyTarget: JsonObject = {
   ],
 };
 
-test('AgentBundle validates Skill metadata and content', async () => {
+test('Harness validates Skill metadata and content', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-bundle-skills-'));
   const directory = join(root, '.agents/skills/example');
   const skill = join(directory, 'SKILL.md');

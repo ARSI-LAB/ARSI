@@ -26,7 +26,7 @@ import type {
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 import { object, string, digest } from '../../shared/json.js';
-import { readYaml } from '../loaders/yaml.js';
+import { readYaml } from '../../shared/yaml.js';
 import { callIdentity, type CallExecutor } from './calls.js';
 import { ExperimentExecution, waitForExecution } from './execution.js';
 import {

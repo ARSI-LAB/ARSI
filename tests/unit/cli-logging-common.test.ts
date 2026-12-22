@@ -984,19 +984,19 @@ test('SDK progress uses live counters and logs each phase and task outcome once'
   });
   const first = {
     phase: 'solve',
-    taskId: 'task-a',
+    unitId: 'task-a',
     attemptId: 'a',
-    taskTotal: 5,
+    unitTotal: 5,
   };
   const completion = {
-    phase: 'task',
-    taskId: 'task-c',
+    phase: 'unit',
+    unitId: 'task-c',
     attemptId: 'c',
     message: 'Finished: completed; score=0.8; progress 3/5',
   };
   const retry = {
     phase: 'retry',
-    taskId: 'task-b',
+    unitId: 'task-b',
     attemptId: 'b',
     warning: true,
     message: 'Retrying the task',
@@ -1020,13 +1020,13 @@ test('SDK progress uses live counters and logs each phase and task outcome once'
     },
     {
       phase: 'solve',
-      taskId: 'task-b',
+      unitId: 'task-b',
       attemptId: 'b',
       message: 'Solving second task',
     },
     {
       phase: 'verify',
-      taskId: 'task-c',
+      unitId: 'task-c',
       attemptId: 'c',
       message: 'Verifying third task',
       summary: { total: 5, prepared: 4, completed: 2 },

@@ -8,7 +8,7 @@ import { workerAttempt } from '../manager/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { string } from '../../shared/json.js';
-import { readYaml } from '../loaders/yaml.js';
+import { readYaml } from '../../shared/yaml.js';
 import { interruptedCalls, saveIncident } from './records.js';
 import { WatchdogDispatch } from './live.js';
 import { ExperimentBudgetExceeded } from '../manager/budget.js';

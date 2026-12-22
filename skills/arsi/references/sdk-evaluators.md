@@ -1,8 +1,16 @@
 # Use the stock Evaluator SDK adapters
 
-The starter's `evaluator.skill-text` demonstrates a legal custom evaluator. For real benchmarks bind `evaluator.agentbench` (requires an `agentbundle` instance) or `evaluator.inferencebench` (requires an `inference-endpoint` instance). Both run the installed Evaluator SDK in-process; a separate RSIRunner daemon is not required.
+The starter's `evaluator.skill-text` demonstrates a legal custom evaluator. For real benchmarks bind `evaluator.agentbench` (requires a `harness` instance) or `evaluator.inferencebench` (requires an `inference-endpoint` instance). Both run the installed Evaluator SDK in-process; a separate RSIRunner daemon is not required.
 
-AgentBench uses named model routes in `services` and a `benchmark`. For InferenceBench, put the workload in `benchmark.workload`, concurrency points in `benchmark.concurrency`, and load-generator settings in `target.load`. The Application supplies the model, endpoint and credential reference in `target.service`. Configure its credential through `application.config.credentials.apiKeyEnv`.
+In a full Recipe, put the Evaluator settings under `bindings.evaluator.config`. The examples use the Evaluator 0.0.9 field names.
+
+| Binding | `protocol` | Fields to configure |
+| --- | --- | --- |
+| AgentBench | `harness` | Select the benchmark in `benchmark`, the Solver in `evaluation.solver` and the model routes in `services`. Put program and resource settings under `evaluation.solver.config.runtime` and `evaluation.solver.config.resources`. |
+| InferenceBench | `infer-engine` | Set `evaluation.workload`, `evaluation.concurrency` and `evaluation.target.load`. Keep dataset options in `benchmark.config`. The Application supplies the model, endpoint and credential reference in `evaluation.target.service` using `application.config.credentials.apiKeyEnv`. |
+| OperatorBench | `operator` | Select `benchmark.name: kernel` and put execution settings in `benchmark.config`. ARSI reads `task.directory` and supplies the manifest, operation and seeds. |
+
+Keep Policy task IDs in the Policy's own fields. AgentBench maps the selected tasks to `run.unitIds` for each SDK call. Use `run.maxUnits` for a fixed upper bound in a standalone evaluation.
 
 ## Start from the installed Evaluator configuration
 
@@ -18,13 +26,13 @@ After writing the Recipe, follow the [validation, concurrency analysis, diagnost
 
 ## Complete TerminalBench campaign
 
-Copy the base [starter](quickstart.md), then copy the contents of `assets/terminalbench/` into the same destination, including [terminalbench-recipe.yaml](../assets/terminalbench/terminalbench-recipe.yaml) and [terminalbench-policy.yaml](../assets/terminalbench/terminalbench-policy.yaml). This variant uses the real SDK evaluator, the bundled AgentBundle, a real model proposer and metric selection. It measures the baseline, proposes at most one changed candidate, evaluates it on the same task and retains the selected candidate/measurement pair. A no-change proposal retains the baseline. It does not use the synthetic text evaluator.
+Copy the base [starter](quickstart.md), then copy the contents of `assets/terminalbench/` into the same destination, including [terminalbench-recipe.yaml](../assets/terminalbench/terminalbench-recipe.yaml) and [terminalbench-policy.yaml](../assets/terminalbench/terminalbench-policy.yaml). This variant uses the real SDK evaluator, the bundled DSH plugin, a real model proposer and metric selection. It measures the baseline, proposes at most one changed candidate, evaluates it on the same task and retains the selected candidate/measurement pair. A no-change proposal retains the baseline. It does not use the synthetic text evaluator.
 
-The template uses `terminal-bench/html-js-filter` on TerminalBench 4.0 with one concurrent task and at most two evaluator calls. The candidate editor may change only `prompt.md`. `successRate` is the intended metric for the supported adapter; verify its actual definition, availability, coverage and comparisonKey in results. Do not rename an unrelated metric to satisfy selection.
+The template uses `terminal-bench/html-js-filter` on TerminalBench 4.0 with one concurrent task and at most two evaluator calls. The candidate editor may change only `plugins/instructions/prompt.md`. `successRate` is the intended metric for the supported adapter; verify its actual definition, availability, coverage and comparisonKey in results. Do not rename an unrelated metric to satisfy selection.
 
 Follow [TerminalBench runtime preparation](terminalbench-runtime.md) and the bundled `terminalbench-preflight.mjs` for task assets, image identities, Docker context and solver gateway connectivity. These provide the public preparation path without repository source. Before launch, confirm:
 
-- The supplied RSI/Evaluator packages and AgentBundle runtime dependencies are ready.
+- The supplied RSI/Evaluator packages and DSH plugin runtime dependencies are ready.
 - The selected task and its benchmark assets are available; changing task IDs requires supported installed tasks, not invented IDs.
 - Docker and the required images work in the actual executor environment. On ARM, `linux/amd64` requires working emulation; a successful schema check does not establish this.
 - `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY` are securely provided. The solver must reach the endpoint from its execution environment; host localhost does not imply container reachability.

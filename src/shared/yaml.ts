@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { parseDocument, isAlias, visit } from 'yaml';
-import type { JsonObject } from '../../contracts/json.js';
-import { object } from '../../shared/json.js';
+import type { JsonObject } from '../contracts/json.js';
+import { object } from './json.js';
 
 export async function readYaml(path: string): Promise<JsonObject> {
   return parseYaml(await readFile(path, 'utf8'), path);

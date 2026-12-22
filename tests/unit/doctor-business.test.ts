@@ -85,7 +85,7 @@ async function fixture(t: TestContext): Promise<{
       schemaVersion: 'rsi.recipe/v1',
       id: 'doctor-business',
       application: {
-        plugin: 'application.agentbundle',
+        plugin: 'application.harness',
         config: {
           target: { schema: join(root, 'target.yaml') },
           baseline: { directory: baseline },
@@ -298,7 +298,7 @@ test('proposer.pareto-evolution checks module identities and the real baseline f
     {
       ...artifact.recipe.toJSON(),
       application: {
-        plugin: 'application.agentbundle',
+        plugin: 'application.harness',
         config: { target: { schema: {} }, baseline: { artifactRef } },
       },
     },

@@ -85,7 +85,7 @@ export function register(registry: Registry): void {
 }
 ```
 
-An editable Application checks a captured `artifactRef` in `validate` and applies the same rules to the workspace identified by `editRef` in `commit`. Use `acquire` and `release` to manage execution resources under the supplied `instanceId`. See the [AgentBundle Application](../../../src/plugins/application-agentbundle/index.ts) for a file-backed implementation.
+An editable Application checks a captured `artifactRef` in `validate` and applies the same rules to the workspace identified by `editRef` in `commit`. Use `acquire` and `release` to manage execution resources under the supplied `instanceId`. See the [Harness Application](../../../src/plugins/application-harness/index.ts) for a file-backed implementation.
 
 ## What a plugin definition contains
 

@@ -56,11 +56,16 @@ bindings:
   evaluator:
     plugin: evaluator.agentbench
     config:
+      protocol: harness
       services:
         default:
           model: ${EVALUATOR_MODEL_NAME}
           base_url: ${MODEL_ENDPOINT}
           api_key: ${MODEL_API_KEY}
+      evaluation:
+        solver:
+          name: dsh
+          config: { runtime: { version: 0.2.2-rc.1 } }
       benchmark:
         name: terminalbench
         version: '4.0'

@@ -26,7 +26,7 @@ import {
 } from '../loaders/agent-binding.js';
 import { Binding } from '../loaders/binding.js';
 import { Policy } from '../policy/index.js';
-import { parseYaml, readYaml } from '../loaders/yaml.js';
+import { parseYaml, readYaml } from '../../shared/yaml.js';
 import { FileArtifacts, FileWorkspaces, safeId } from '../storage/index.js';
 
 interface RecoveryRequest {

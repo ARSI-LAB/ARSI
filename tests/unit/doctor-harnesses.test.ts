@@ -206,7 +206,7 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
     );
     for (const id of [
       'application.baseline',
-      'application.verify-bundle',
+      'application.verify-harness',
       'application.acquire-instance',
       'agent.model-config',
       'agent.model-access',
@@ -246,7 +246,7 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
     assert.deepEqual(await f.runtime.context.facts.list('measurements'), []);
     await assert.rejects(access(join(f.root, '.rsi')));
     assert.equal(f.calls.length, 1);
-    assert.deepEqual(object(f.calls[0].config.run).taskIds, [
+    assert.deepEqual(object(f.calls[0].config.run).unitIds, [
       ...new Set(selectedTasks(f.recipe.policyConfig)),
     ]);
     assert.equal(
@@ -281,10 +281,10 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
           ...object(await f.runner(options)),
           checks: [
             {
-              name: 'AgentBundle path',
+              name: 'Solver resources',
               status: 'failed',
               detail:
-                'The SDK could not access the configured AgentBundle path.',
+                'The SDK could not access the configured Solver resources.',
             },
           ],
         }));
@@ -323,7 +323,7 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
         assert.equal(sdkFailure?.status, 'failed');
         assert.match(
           JSON.stringify(sdkFailure.details),
-          /The SDK could not access the configured AgentBundle path/,
+          /The SDK could not access the configured Solver resources/,
         );
         assert.equal(
           report.checks.find((check) => check.id === 'evaluator.sdk.network')

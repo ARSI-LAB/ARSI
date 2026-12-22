@@ -24,9 +24,9 @@ Doctor checks Recipe assembly and dispatches `rsi/doctor` to the handlers regist
 
 ## Expected observations
 
-`run.mjs` asserts success, two candidates with baseline/child lineage, two measurements with scores `[0,1]`, two released instances, and no duplicate measurements after resuming a succeeded experiment. The first proposal changes `prompt.md`; the second reports no-change. It uses the real `application.agentbundle`, artifact capture, candidate commit, instance leases, measurement validation and `selector.metric`. There are zero model calls and no Docker or network requirements.
+`run.mjs` asserts success, two candidates with baseline/child lineage, two measurements with scores `[0,1]`, two released instances, and no duplicate measurements after resuming a succeeded experiment. The first proposal changes `plugins/instructions/prompt.md`; the second reports no-change. It uses the real `application.harness`, artifact capture, candidate commit, instance leases, measurement validation and `selector.metric`. There are zero model calls and no Docker or network requirements.
 
-The evaluator reads `prompt.md` and checks for the exact phrase `Check the answer`. It does not launch DSH or prove that an agent follows that instruction. The complete AgentBundle passes Application verification; running a real DSH benchmark additionally requires the benchmark environment and SDK service configuration.
+The evaluator reads `plugins/instructions/prompt.md` and checks for the exact phrase `Check the answer`. It does not launch DSH or prove that an agent follows that instruction. The complete DSH plugin passes Application verification; running a real DSH benchmark additionally requires the benchmark environment and SDK service configuration.
 
 ## Adapt one boundary at a time
 

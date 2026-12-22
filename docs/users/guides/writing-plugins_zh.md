@@ -85,7 +85,7 @@ export function register(registry: Registry): void {
 }
 ```
 
-支持编辑的 Application 在 `validate` 中检查已捕获的 `artifactRef`，在 `commit` 中按相同规则检查 `editRef` 指向的工作区。`acquire` 和 `release` 根据传入的 `instanceId` 管理执行资源。基于文件的实现见 [AgentBundle Application](../../../src/plugins/application-agentbundle/index.ts)。
+支持编辑的 Application 在 `validate` 中检查已捕获的 `artifactRef`，在 `commit` 中按相同规则检查 `editRef` 指向的工作区。`acquire` 和 `release` 根据传入的 `instanceId` 管理执行资源。基于文件的实现见 [Harness Application](../../../src/plugins/application-harness/index.ts)。
 
 ## 插件定义包含什么
 

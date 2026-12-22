@@ -35,7 +35,7 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 
 | Role          | Built-in component                              | Purpose                                                                                                                  | Typical use                                                                             |
 | ------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| Application   | [`application.agentbundle`](#application)       | Manage Agent Bundle file versions and execution instances.                                                               | Optimize prompts, skills, and Agent code.                                               |
+| Application   | [`application.harness`](#application)       | Manage Harness file versions and execution instances.                                                               | Optimize prompts, skills, and Agent code.                                               |
 | Application   | [`application.inference`](#application)         | Manage inference configuration versions and service instances.                                                           | Tune batching, concurrency, and other service parameters.                               |
 | Application   | [`application.kernel`](#application)            | Manage Triton-Ascend and Ascend C source versions and evaluation workspaces.                                                          | Optimize NPU kernel code.                                                               |
 | Proposer      | `proposer.agent`                                | Use a model to edit files based on optimization goals and execution evidence.                                            | Improve prompts, skills, or code.                                                       |
@@ -46,7 +46,7 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 | Evaluator     | `evaluator.agentbench`                          | Run Agent benchmark tasks and save scores and execution evidence.                                                        | Assess changes to prompts, skills, or code.                                             |
 | Evaluator     | `evaluator.inferencebench`                      | Benchmark inference services and measure throughput, latency, and other metrics.                                         | Compare the performance of service configurations.                                      |
 | Evaluator     | `evaluator.operatorbench`                       | Use the Evaluator SDK to check correctness, measure latency, and optionally collect profiling data.                      | Check whether kernel changes are correct and faster.                                    |
-| Evaluator     | `evaluator.gym` (`mode: evaluate`)               | Send the candidate directory, digest, and kind to Gym and record its measurements.                                        | Measure AgentBundle candidates on Gym training or validation splits.                    |
+| Evaluator     | `evaluator.gym` (`mode: evaluate`)               | Send the candidate directory, digest, and kind to Gym and record its measurements.                                        | Measure Harness candidates on Gym training or validation splits.                    |
 | Evaluator     | `evaluator.gym` (`mode: promote`)                | Compare the frozen candidate and incumbent on Gym's locked holdout.                                                       | Apply a strict-improvement release gate after search.                                  |
 | Selector      | `selector.metric`                               | Compare candidates using specified metrics and constraints.                                                              | Select a better version by success rate, throughput, latency, or other numeric results. |
 | Selector      | `selector.inference`                            | Improve constraint violations before optimizing the primary metric within the targets.                                   | Tune inference performance while retaining useful progress toward latency targets.      |
@@ -68,7 +68,7 @@ Each metrics-round summary records the starting conditions, proposed edits and m
 
 ## Application
 
-An Application initializes candidate versions, validates and commits changes, and acquires and releases instances for evaluation. `application.agentbundle` manages Agent Bundles, `application.inference` manages inference service configurations and instances, and `application.kernel` manages kernel source code and evaluation workspaces.
+An Application initializes candidate versions, validates and commits changes, and acquires and releases instances for evaluation. `application.harness` manages Harness projects, `application.inference` manages inference service configurations and instances, and `application.kernel` manages kernel source code and evaluation workspaces.
 
 `application.kernel` requires `application.config.format` to be `triton-ascend` or `ascendc`. Both formats use the Python `entryFile` in the baseline to expose a callable `kernel_function`. For Ascend C, this adapter builds or loads the implementation and launches the device kernel according to the task's calling convention.
 
@@ -80,15 +80,17 @@ For Triton, a static work-partition diagnosis can lead to coordinated grid and k
 
 ### Change scope (Target)
 
-This section configures **which files optimization may change, which operations are allowed, and the limits on file size and each commit**. The built-in `application.agentbundle`, `application.inference`, and `application.kernel` store these rules in a Target file.
+This section configures **which files optimization may change, which operations are allowed, and the limits on file size and each commit**. The built-in `application.harness`, `application.inference`, and `application.kernel` store these rules in a Target file.
 
 Set `application.config.target.schema` in the Recipe to select the rules file:
 
 ```yaml
 # Recipe excerpt
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
+    root: resources
+    harness: dsh
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 ```
@@ -99,7 +101,7 @@ Here, `baseline` is the initial file directory, and `target.yaml` defines the pe
 | ------------------------------ | ------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | Which files may change         | `entries[].path`, `entries[].kind`, `entries[].include`      | Specify a file or directory and the patterns within a directory, such as matching only `*/SKILL.md`. |
 | Which operations are allowed   | `entries[].changes`                                          | Choose allowed operations from `create`, `modify`, and `delete`.                                     |
-| Which files must be protected  | `protected`                                                  | List files or path patterns that must not change, such as `bundle.yaml` and `agent.yaml`.            |
+| Which files must be protected  | `protected`                                                  | List files or path patterns that must not change, such as `plugins/*/package.json` and `plugins/*/cordis.patch.yml`.            |
 | How large each file may be     | `entries[].content.maxBytes`                                 | Set the file-size limit in bytes.                                                                    |
 | How much one commit may change | `constraints.maxChangedFiles`, `constraints.maxChangedBytes` | Limit the number of changed files and their total content size in bytes, respectively.               |
 

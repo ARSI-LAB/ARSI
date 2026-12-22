@@ -23,7 +23,7 @@ export const proposer = {
         );
         try {
           await writeFile(
-            join(workspace.directory, 'prompt.md'),
+            join(workspace.directory, 'plugins/instructions/prompt.md'),
             'Check the answer before returning it.\n',
           );
           const result = await context.application({
@@ -63,10 +63,10 @@ export const evaluator = {
         await context.charge('evaluationRuns', 1);
         return context.withInstance(
           input.candidateRef,
-          'agentbundle',
+          'harness',
           async (execution) => {
             const content = await readFile(
-              join(execution.directory, 'prompt.md'),
+              join(execution.directory, 'plugins/instructions/prompt.md'),
               'utf8',
             );
             const score = content.includes('Check the answer') ? 1 : 0;

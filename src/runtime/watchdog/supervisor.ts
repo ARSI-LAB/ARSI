@@ -16,7 +16,7 @@ import { optionalFact } from '../../shared/optional-fact.js';
 import { parseConfig } from '../../shared/schema.js';
 import { acquireResourceGate } from '../evolution/exclusion.js';
 import { readWatchdogPrompt } from '../loaders/watchdog-prompt.js';
-import { parseYaml } from '../loaders/yaml.js';
+import { parseYaml } from '../../shared/yaml.js';
 import { runWorker, type WorkerExit, type WorkerRequest } from './process.js';
 import type {
   Manager,

@@ -1,18 +1,25 @@
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import test from 'node:test';
 import { loadConfig } from 'arsi-evaluator';
 import { prepareEvaluationConfig as harness } from '../../src/plugins/shared/evaluator-adapter/harness-config.js';
 import { prepareEvaluationConfig as inference } from '../../src/plugins/evaluator-inferencebench/service.js';
 import { prepareEvaluationConfig as kernel } from '../../src/plugins/evaluator-operatorbench/service.js';
+import { prepareHarnessRecipe } from '../../src/runtime/loaders/harness-recipe.js';
 import { object } from '../../src/shared/json.js';
 import { readYaml } from '../../src/shared/yaml.js';
 
 // Load the shipped Recipes through the same projections used by each binding.
 // No benchmark, model, SSH service or accelerator is started.
 const examples = [
+  [
+    'examples/harness/codex-greedy/runtime/swebench-pro/recipe.yaml',
+    'harness',
+    'swebench-pro',
+    'codex',
+  ],
   ['examples/harness/dsh-gepa/recipe.yaml', 'harness', 'workbuddy'],
   ['examples/harness/dsh-harness2/recipe.yaml', 'harness', 'workbuddy'],
   ['examples/harness/dsh-wikiskill/recipe.yaml', 'harness', 'terminalbench'],
@@ -43,7 +50,7 @@ const examples = [
   ],
 ] as const;
 
-test('the Evaluator SDK resolves the shipped full Recipe bindings', async (t) => {
+test('the Evaluator SDK resolves the shipped Recipe bindings', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'arsi-sdk-recipes-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const networkConfigPath = join(directory, 'network.yaml');
@@ -60,18 +67,22 @@ test('the Evaluator SDK resolves the shipped full Recipe bindings', async (t) =>
     AGENTX_TOKENIZER: 'fixture/tokenizer',
     VLLM_API_KEY: 'fixture',
   };
-  for (const [path, protocol, benchmark] of examples) {
+  for (const [path, protocol, benchmark, solver = 'dsh'] of examples) {
     await t.test(path, async () => {
-      const recipe = await readYaml(path);
+      const input = await readYaml(path);
+      const short = input.algorithm === 'greedy';
+      const recipe = short
+        ? await prepareHarnessRecipe(input, resolve(path))
+        : input;
       const binding = object(object(recipe.bindings).evaluator);
       const config = object(binding.config);
-      assert.equal(config.protocol, protocol);
+      if (!short) assert.equal(config.protocol, protocol);
       const projected =
         binding.plugin === 'evaluator.agentbench'
           ? harness(config, {
               directory,
               taskIds: [],
-              execution: { directory, harness: 'dsh' },
+              execution: { directory, harness: solver },
             })
           : binding.plugin === 'evaluator.inferencebench'
             ? inference(config, {
@@ -96,13 +107,24 @@ test('the Evaluator SDK resolves the shipped full Recipe bindings', async (t) =>
       });
       assert.equal(experiment.protocol, protocol);
       assert.equal(object(projected.benchmark).name, benchmark);
-      // Both public Harness benchmarks resolve to the Harbor implementation.
+      // These public Harness benchmarks resolve to the Harbor implementation.
       assert.equal(
         experiment.benchmark.name,
         protocol === 'harness' ? 'harbor' : benchmark,
       );
       if (protocol === 'harness')
-        assert.equal(experiment.components.solver?.name, 'dsh');
+        assert.equal(experiment.components.solver?.name, solver);
+      if (benchmark === 'swebench-pro') {
+        const config = object(experiment.benchmark.config);
+        assert.equal(config.dataset, 'swebench-pro@2.0');
+        assert.equal(config.grading, 'git-patch-replay');
+        assert.equal(experiment.environment.name, 'docker');
+        assert.equal(experiment.run.unitIds?.length, 1);
+        assert.match(
+          experiment.run.unitIds?.[0] ?? '',
+          /^instance_ansible__ansible-/,
+        );
+      }
       if (protocol === 'infer-engine') {
         assert.equal(
           experiment.components.driver?.name,

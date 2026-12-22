@@ -18,12 +18,12 @@
 
 简写配置统一使用 `algorithm: greedy`。对应的 `policy.greedy` 在相同任务上比较新候选和当前最优候选，默认按 `successRate` 选优，平分保留原候选。用 `optimization.editable` 指定优化对象。
 
-| 可编辑范围 | 允许的改动 |
-| --- | --- |
-| `[skill]` | 创建或修改 Skill 的 Markdown 文件。即使提供源码，工程也保持只读。 |
-| `[source]` | 仅修改所提供工程内匹配 `optimization.source.include` 的文件。 |
-| `[source, skill]` | 在同一个候选中同时优化源码与 Skill，配置见下方。 |
-| 具名资源 | 指定具体文件、字段和操作。增加 `source: true` 和源码范围即可[联合优化](../../../examples/harness/dsh-greedy/joint/recipe.yaml)。 |
+| 可编辑范围        | 允许的改动                                                                                                                    |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `[skill]`         | 创建或修改 Skill 的 Markdown 文件。即使提供源码，工程也保持只读。                                                             |
+| `[source]`        | 仅修改所提供工程内匹配 `optimization.source.include` 的文件。                                                                 |
+| `[source, skill]` | 在同一个候选中同时优化源码与 Skill，配置见下方。                                                                              |
+| 具名资源          | 指定具体文件、字段和操作。增加 `source: true` 和源码范围即可[联合优化](../../../examples/harness/dsh-greedy/joint/recipe.yaml)。 |
 
 ```yaml
 algorithm: greedy
@@ -48,6 +48,8 @@ optimization:
 
 [Gym](../../../examples/harness/dsh-gym-gaia/README.md) 自行管理运行时，仅接受 DSH 插件。临时传输清单不进入导出结果。
 
+[SWE-bench Pro 示例](../../../examples/harness/README.zh-CN.md#swe-bench-pro)在 Docker 中使用 Codex 发行版和 Pi 优化 Agent 运行一道 Ansible 任务。
+
 ## 选择允许优化的资源
 
 按快照中的实际名称授权。[插件示例](../../../examples/harness/codex-greedy/runtime/plugin/recipe.yaml)只选择指定插件内的一个 Skill。未选路径保持只读。
@@ -69,8 +71,8 @@ optimization:
         /agents/max_threads: { type: integer, min: 1, max: 3 }
 ```
 
-* `create`、`modify`、`delete` 分别控制文件新增、修改和删除。使用 `include` 指定插件内部的相对路径。授权整个插件目录时也涵盖 Solver 声明的隐藏清单文件。`protected` 优先。每轮同时检查相对父候选及最初基线的变化，无法通过先删除再重建绕过修改权限。
-* `enable` 和 `disable` 分别限定一个变更方向。Codex 在已捕获的 TOML 中操作唯一的插件或 MCP 注册。其他 Harness 选择命名资源并通过 `activation.json` 表示候选状态。每轮校验发生变化的 ID 及方向，单独授权开关不会放开内容。显式操作与 `nativeConfig.fields` 配合使用，不允许放开整个配置文件。
+- `create`、`modify`、`delete` 分别控制文件新增、修改和删除。使用 `include` 指定插件内部的相对路径。授权整个插件目录时也涵盖 Solver 声明的隐藏清单文件。`protected` 优先。每轮同时检查相对父候选及最初基线的变化，无法通过先删除再重建绕过修改权限。
+- `enable` 和 `disable` 分别限定一个变更方向。Codex 在已捕获的 TOML 中操作唯一的插件或 MCP 注册。其他 Harness 选择命名资源并通过 `activation.json` 表示候选状态。每轮校验发生变化的 ID 及方向，单独授权开关不会放开内容。显式操作与 `nativeConfig.fields` 配合使用，不允许放开整个配置文件。
 
 `plugins: [arithmetic]` 授权整个包。`include` 指定包内已经存在的相对路径，默认情况下单文件只允许修改，目录允许修改和新建内部文件。未选中的插件清单、Hooks 和代码保持原样。禁止使用通配符、链接和上级路径，重复和重叠选择会报错。授权整个插件时，优化可能改变拥有求解程序权限的执行代码。
 
@@ -393,26 +395,26 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Pi                                              | `timeoutMs`                                        | 单次模型请求的时长上限，单位毫秒。                                                                      | 底层 HTTP 客户端使用 600000 毫秒（10 分钟）。                                     |
 | Pi                                              | `executionTimeoutMs`                               | 完整 Agent 调用的时长上限，单位毫秒，包含请求、工具、压缩、重试等待和子 Agent。                         | 无整次调用的独立时长上限。                                                        |
 | Codex / Claude Code / DSH / OpenCode / TRAE CLI | `timeoutMs`                                        | 完整 Agent 调用的时长上限，单位毫秒。                                                                   | RSI 不为该调用设置独立超时。                                                      |
-| Watchdog | `watchdog.timeoutMs` | Agent 每次排查故障最多可用多少毫秒。 | 默认 30 分钟。如果 Agent 的任务时限更长，则沿用该时限。 |
-| Operator Proposer                     | `modelRequestTimeoutMs`                            | 一个完整模型阶段的共享时长上限，单位毫秒，包含工具续调与子 Agent。                                      | 120000 毫秒（2 分钟）。                                                           |
-| AgentBench Evaluator                  | `services.<service>.maxTokens`                     | 被测 Agent 所用模型服务的每轮输出 Token 上限。                                                          | 由 Solver 或模型服务的默认设置决定。                                              |
-| AgentBench / InferenceBench Evaluator | `run.timeoutSeconds`                               | 单个基准任务一次执行的时长上限，单位秒。                                                                | 使用 SDK 基准 profile 的值；profile 未指定时为 7200 秒（2 小时）。                |
-| OperatorBench Evaluator               | `benchmark.config.timeoutSeconds`                  | 单次算子评测或性能分析的时长上限，单位秒。                                                              | 默认 300 秒。启用性能分析时为 `maxAttempts × attemptTimeoutSeconds + 300` 秒。    |
-| OperatorBench Evaluator               | `benchmark.config.profiling.attemptTimeoutSeconds` | 一次性能分析尝试的时长上限，单位秒。                                                                    | SDK 默认 300 秒（5 分钟）。                                                       |
-| Inference Application                 | `remote.timeoutMs`                                 | 一次远端脚本调用的时长上限，单位毫秒。                                                                  | 无远端调用的独立时长上限。                                                        |
-| Inference Application                 | `healthcheck.timeoutMs`                            | 等待推理服务就绪的时长上限，单位毫秒。                                                                  | 远端模式继承 `remote.timeoutMs`；该值也未设置或使用本地模式时，不设就绪等待上限。 |
-| Pareto 演化提案器                     | `maxRounds`                                        | 逻辑尝试轮数上限，包含无修改和被拒绝的尝试。                                                            | 必填，无默认值。                                                                  |
-| Pareto 演化提案器                     | `maxRollouts`                                      | 初始评分、父候选与提案比较、种群选择消耗的任务 rollout 总额度，与评测调用次数预算分别计算。             | 必填，无默认值。                                                                  |
-| Optuna Proposer                       | `python.timeoutMs`                                 | 单次 Python worker 调用的时长上限，单位毫秒。                                                           | 无单次 worker 调用的独立时长上限。                                                |
-| Optuna Proposer                       | `maxSamplingAttempts`                              | 整个搜索的采样尝试次数上限，包含不进入评测的重复参数组合；评测次数另由 `policy.config.maxTrials` 限制。 | 不额外限制采样尝试次数。                                                          |
-| Memory 或 Reflection | `budget.timeoutSeconds` | 单次 Memory 或 Reflection 调用的墙钟时间上限，单位秒。 | 无额外的时长上限。 |
-| Memory | `evidence.maxMaterialBytes` | 保存或推送单份新依据时的字节数上限。 | `262144` 字节。 |
-| Reflection | `budget.evidenceBytes` | 单次证据投影的字节上限。 | 无额外的模块级字节上限。 |
-| Target                                | `entries[].content.maxBytes`                       | Target 条目内单个文件的内容大小上限，单位字节。                                                         | Target 不设置单文件大小上限。                                                     |
-| Target                                | `constraints.maxChangedFiles`                      | 一次候选提交最多允许修改的文件数。                                                                      | Target 不限制变更文件数。                                                         |
-| Target                                | `constraints.maxChangedBytes`                      | 一次候选提交中，变更文件的内容总大小上限，单位字节。                                                    | Target 不限制变更文件的内容总大小。                                               |
-| Policy 调用步骤                       | `steps[].with.editConstraints.maxChangedFiles`     | 契约支持时，限制这次编辑最多修改多少个文件。                                                            | 不增加这次编辑的文件数上限；Target 等已有约束仍生效。                             |
-| Policy 调用步骤                       | `steps[].with.editConstraints.maxChangedBytes`     | 契约支持时，限制这次编辑的变更文件内容总大小，单位字节。                                                | 不增加这次编辑的字节数上限；Target 等已有约束仍生效。                             |
-| Policy 调用步骤                       | `steps[].with.editConstraints.maxChangedSubtrees`  | 候选编辑最多涉及多少个 Target 条目对应的文件或目录范围。                                                | 不限制这次编辑涉及的 Target 条目数量。                                            |
+| Watchdog                                        | `watchdog.timeoutMs`                               | Agent 每次排查故障最多可用多少毫秒。                                                                    | 默认 30 分钟。如果 Agent 的任务时限更长，则沿用该时限。                           |
+| Operator Proposer                               | `modelRequestTimeoutMs`                            | 一个完整模型阶段的共享时长上限，单位毫秒，包含工具续调与子 Agent。                                      | 120000 毫秒（2 分钟）。                                                           |
+| AgentBench Evaluator                            | `services.<service>.maxTokens`                     | 被测 Agent 所用模型服务的每轮输出 Token 上限。                                                          | 由 Solver 或模型服务的默认设置决定。                                              |
+| AgentBench / InferenceBench Evaluator           | `run.timeoutSeconds`                               | 单个基准任务一次执行的时长上限，单位秒。                                                                | 使用 SDK 基准 profile 的值；profile 未指定时为 7200 秒（2 小时）。                |
+| OperatorBench Evaluator                         | `benchmark.config.timeoutSeconds`                  | 单次算子评测或性能分析的时长上限，单位秒。                                                              | 默认 300 秒。启用性能分析时为 `maxAttempts × attemptTimeoutSeconds + 300` 秒。    |
+| OperatorBench Evaluator                         | `benchmark.config.profiling.attemptTimeoutSeconds` | 一次性能分析尝试的时长上限，单位秒。                                                                    | SDK 默认 300 秒（5 分钟）。                                                       |
+| Inference Application                           | `remote.timeoutMs`                                 | 一次远端脚本调用的时长上限，单位毫秒。                                                                  | 无远端调用的独立时长上限。                                                        |
+| Inference Application                           | `healthcheck.timeoutMs`                            | 等待推理服务就绪的时长上限，单位毫秒。                                                                  | 远端模式继承 `remote.timeoutMs`；该值也未设置或使用本地模式时，不设就绪等待上限。 |
+| Pareto 演化提案器                               | `maxRounds`                                        | 逻辑尝试轮数上限，包含无修改和被拒绝的尝试。                                                            | 必填，无默认值。                                                                  |
+| Pareto 演化提案器                               | `maxRollouts`                                      | 初始评分、父候选与提案比较、种群选择消耗的任务 rollout 总额度，与评测调用次数预算分别计算。             | 必填，无默认值。                                                                  |
+| Optuna Proposer                                 | `python.timeoutMs`                                 | 单次 Python worker 调用的时长上限，单位毫秒。                                                           | 无单次 worker 调用的独立时长上限。                                                |
+| Optuna Proposer                                 | `maxSamplingAttempts`                              | 整个搜索的采样尝试次数上限，包含不进入评测的重复参数组合；评测次数另由 `policy.config.maxTrials` 限制。 | 不额外限制采样尝试次数。                                                          |
+| Memory 或 Reflection                            | `budget.timeoutSeconds`                            | 单次 Memory 或 Reflection 调用的墙钟时间上限，单位秒。                                                  | 无额外的时长上限。                                                                |
+| Memory                                          | `evidence.maxMaterialBytes`                        | 保存或推送单份新依据时的字节数上限。                                                                    | `262144` 字节。                                                                   |
+| Reflection                                      | `budget.evidenceBytes`                             | 单次证据投影的字节上限。                                                                                | 无额外的模块级字节上限。                                                          |
+| Target                                          | `entries[].content.maxBytes`                       | Target 条目内单个文件的内容大小上限，单位字节。                                                         | Target 不设置单文件大小上限。                                                     |
+| Target                                          | `constraints.maxChangedFiles`                      | 一次候选提交最多允许修改的文件数。                                                                      | Target 不限制变更文件数。                                                         |
+| Target                                          | `constraints.maxChangedBytes`                      | 一次候选提交中，变更文件的内容总大小上限，单位字节。                                                    | Target 不限制变更文件的内容总大小。                                               |
+| Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedFiles`     | 契约支持时，限制这次编辑最多修改多少个文件。                                                            | 不增加这次编辑的文件数上限；Target 等已有约束仍生效。                             |
+| Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedBytes`     | 契约支持时，限制这次编辑的变更文件内容总大小，单位字节。                                                | 不增加这次编辑的字节数上限；Target 等已有约束仍生效。                             |
+| Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedSubtrees`  | 候选编辑最多涉及多少个 Target 条目对应的文件或目录范围。                                                | 不限制这次编辑涉及的 Target 条目数量。                                            |
 
 搜索行为沿用 Codex 原生配置。含专家角色的调用保留父 rollout，供完整上下文的原生委派使用；无角色调用仍使用临时线程。已确认且清理完成的起服失败可被拒绝后继续；SDK 评测失败、取消或清理不明会停止实验。

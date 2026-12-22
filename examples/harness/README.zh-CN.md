@@ -9,6 +9,7 @@
 | Codex     | Greedy    | `runtime` | [runtime](codex-greedy/runtime/recipe.yaml)             | 从空基线创建 Skill。先登录 Codex，设置 `CODEX_MODEL`。                                            |
 | Codex     | Greedy    | `runtime` | [installed](codex-greedy/runtime/installed/recipe.yaml) | 在独立安装目录中准备 `skills/verify`、`arithmetic@local` 和 `agents.max_threads`，写回前核对 ID。 |
 | Codex     | Greedy    | `runtime` | [plugin](codex-greedy/runtime/plugin/recipe.yaml)       | 只修改插件内一个 Skill，保护清单和参考文件。                                                      |
+| Codex     | Greedy    | `runtime` | [SWE-bench Pro](#swe-bench-pro)                         | 在 Docker 中用一道 Ansible 任务优化 Codex Skill。                                                 |
 | Qwen Code | Greedy    | `runtime` | [runtime](qwencode-greedy/runtime/recipe.yaml)          | 在副本中修改 verify Skill。检查和运行都加 `--home "$PWD/home"`。                                  |
 | Custom    | Greedy    | `source`  | [source](custom-greedy/source/recipe.yaml)              | 修改 Node.js 算术函数。优化端使用已配置的 Codex CLI。                                             |
 | Custom    | Greedy    | `joint`   | [joint](custom-greedy/joint/recipe.yaml)                | 同时优化上下文选择和 Skill 路由。用 Node.js 24 构建导出的工程。                                   |
@@ -35,3 +36,9 @@ arsi show review
 在 [evaluator.yaml](dsh-greedy/joint/evaluator.yaml) 中将 `runtime.path` 指向可信的 DSH 源码工程，准备工程指定的 Node.js 和 pnpm 版本。示例使用内置构建，定制工程可用 `runtime.build` 覆盖构建步骤，保留 DSH 原生 CLI 和 SDK 布局。
 
 任务要求连续读取两页部署日志，找出失败和回滚的版本。[recipe.yaml](dsh-greedy/joint/recipe.yaml) 仅允许修改 `read-render.ts` 和 `log-review/review.md`。检查模型收到的插件指令、两次 `read` 调用和首次返回的 `next_offset`。平分时可用 `arsi export-harness review proposed --candidate <ref>` 单独导出 `output.lastCandidateRef` 对应的候选。独立运行时重新构建 `source/`，在隔离的 DSH 配置目录安装同一候选的 `resources/plugins/log-review`。
+
+## SWE-bench Pro
+
+先准备 Docker，确认可以访问 SWE-bench Pro 2.0 数据集和任务镜像。设置上面的三个模型环境变量，确保同一服务同时支持 Codex 的 Responses 和 Pi 的 Chat Completions。运行会产生模型和容器开销。
+
+进入 [swebench-pro](codex-greedy/runtime/swebench-pro/) 目录，按上面的命令运行。[evaluator.yaml](codex-greedy/runtime/swebench-pro/evaluator.yaml) 固定 Codex 版本和一道 Ansible 任务。[recipe.yaml](codex-greedy/runtime/swebench-pro/recipe.yaml) 关闭本机资源发现和 Watchdog，从空基线开始，只允许优化 Skill。Greedy 比较基线与一轮候选的任务成功率。单题用于验证流程，评估收益请另用独立验证集。

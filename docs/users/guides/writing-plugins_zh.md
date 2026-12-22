@@ -401,6 +401,8 @@ const result = await context.invokeAgent('agent', {
 
 在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
 
+若单个 `capture: ['candidate']` 工作区的工具均为只读查询，用 `inspectFiles(name, tree, signal)` 处理工具调用。Runtime 传入当前文件树，将查询结果返回 Agent，不计为已接受的交付。另用 `validateFile` 校验最终快照。
+
 ### 调用与资源清理
 
 - 加载 Recipe 时只装配定义。运行时，Runtime 创建实例、校验调用的输入输出，并调用对应的 Application 动作处理函数或其他插件的 `execute`。

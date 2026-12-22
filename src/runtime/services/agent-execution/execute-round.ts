@@ -1,3 +1,4 @@
+import { inspectCandidate } from './edit-snapshot.js';
 import { addAbortListener } from 'node:events';
 import type {
   AgentInput,
@@ -33,6 +34,15 @@ export async function executeAgentRound(
       const validate = tools.get(name);
       if (!validate) throw new Error(`Unknown Agent tool ${name}`);
       validate(data);
+      if (agentDelivery?.inspectFiles) {
+        if (request.capture?.length !== 1 || request.capture[0] !== 'candidate')
+          throw new Error('Draft inspection requires the candidate workspace');
+        const tree = await inspectCandidate(request.cwd);
+        signal.throwIfAborted();
+        const result = await agentDelivery.inspectFiles(name, tree, signal);
+        signal.throwIfAborted();
+        return result;
+      }
       const validation = agentDelivery?.validateTool?.(
         name,
         structuredClone(data),

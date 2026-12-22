@@ -108,6 +108,38 @@ export async function artifactSourceError(
   return error;
 }
 
+export async function readArtifactFiles(
+  directory: string,
+): Promise<FileTreeFile[]> {
+  const files: FileTreeFile[] = [];
+  const walk = async (root: string): Promise<void> => {
+    const names = await readdir(root);
+    names.sort();
+    for (const name of names) {
+      if (excludedArtifactEntries.includes(name)) continue;
+      const path = join(root, name);
+      const stat = await lstat(path);
+      if (stat.isSymbolicLink())
+        throw new ArtifactEntryError(
+          `Symbolic link rejected: ${relative(directory, path)}`,
+        );
+      if (stat.isDirectory()) await walk(path);
+      else if (stat.isFile()) {
+        files.push({
+          path: relative(directory, path).split(sep).join('/'),
+          mode: stat.mode & 0o777,
+          base64: (await readFile(path)).toString('base64'),
+        });
+      } else
+        throw new ArtifactEntryError(
+          `Special file rejected: ${relative(directory, path)}`,
+        );
+    }
+  };
+  await walk(directory);
+  return files;
+}
+
 export class FileArtifacts implements ArtifactStore {
   constructor(readonly directory: string) {}
   private path(ref: string): string {
@@ -157,37 +189,8 @@ export class FileArtifacts implements ArtifactStore {
       throw new Error('Artifact digest mismatch');
     return value;
   }
-  private async captureFiles(directory: string): Promise<FileTreeFile[]> {
-    const files: FileTreeFile[] = [];
-    const walk = async (root: string): Promise<void> => {
-      const names = await readdir(root);
-      names.sort();
-      for (const name of names) {
-        if (excludedArtifactEntries.includes(name)) continue;
-        const path = join(root, name);
-        const stat = await lstat(path);
-        if (stat.isSymbolicLink())
-          throw new ArtifactEntryError(
-            `Symbolic link rejected: ${relative(directory, path)}`,
-          );
-        if (stat.isDirectory()) await walk(path);
-        else if (stat.isFile()) {
-          files.push({
-            path: relative(directory, path).split(sep).join('/'),
-            mode: stat.mode & 0o777,
-            base64: (await readFile(path)).toString('base64'),
-          });
-        } else
-          throw new ArtifactEntryError(
-            `Special file rejected: ${relative(directory, path)}`,
-          );
-      }
-    };
-    await walk(directory);
-    return files;
-  }
   async capture(directory: string): Promise<string> {
-    const files = await this.captureFiles(directory);
+    const files = await readArtifactFiles(directory);
     const seen = new Set<string>();
     try {
       for (const { path } of files) validateFileTreePath(path, seen);
@@ -200,7 +203,7 @@ export class FileArtifacts implements ArtifactStore {
   async captureIndexed(
     directory: string,
   ): Promise<{ treeRef: string; indexRef: string }> {
-    const files = await this.captureFiles(directory);
+    const files = await readArtifactFiles(directory);
     const treeRef = await this.putJson({ kind: 'file-tree', files });
     return {
       treeRef,

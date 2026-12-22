@@ -6,6 +6,7 @@ import {
   agentContract,
   defineContract,
   type OperationDefinition,
+  type RuntimeContext,
   type JsonObject,
   type JsonValue,
 } from '../../src/contracts/index.js';
@@ -17,17 +18,22 @@ import {
 } from '../helpers/manager-fixture.js';
 
 function editor(
-  edit: (directory: string, message: string) => Promise<void>,
+  edit: (
+    directory: string,
+    message: string,
+    context: RuntimeContext,
+  ) => Promise<void>,
 ): OperationDefinition {
   return {
     id: 'agent.strategy',
     contract: agentContract,
     configSchema: {},
     create: async () => ({
-      async execute(input) {
+      async execute(input, context) {
         await edit(
           join(string(object(input).cwd), 'candidate'),
           String(object(input).message),
+          context,
         );
         return { text: 'Change the strategy at this boundary.' };
       },
@@ -67,7 +73,7 @@ test('round three repairs V1 C5 under the revised Policy, prompt and rules befor
   const uses: JsonObject[] = [];
   const plugins: OperationDefinition[] = [
     reflectionDefinition,
-    editor(async (dir) => {
+    editor(async (dir, _message, context) => {
       edits++;
       const draft = await read(dir, 'policy/flow.json');
       const search = list(draft)[0]!;
@@ -116,6 +122,31 @@ test('round three repairs V1 C5 under the revised Policy, prompt and rules befor
         join(dir, 'resources/repairer/prompt'),
         'Restore missing imports.',
       );
+      const inspect = object(await context.callAgentTool('policy_inspect', {}));
+      assert.match(
+        string(object(inspect.boundary).key),
+        /iteration-2\/propose/,
+      );
+      const check = list(search).find((step) => step.id === 'check')!;
+      check.with = '${{ steps.review.output }}';
+      await writeFile(join(dir, 'policy/flow.json'), JSON.stringify(draft));
+      const invalid = object(
+        await context.callAgentTool('policy_validate', {}),
+      );
+      assert.equal(invalid.valid, false);
+      assert.match(string(invalid.reason), /unavailable output steps.review/);
+      check.with = '${{ steps.propose.output }}';
+      await writeFile(join(dir, 'policy/flow.json'), JSON.stringify(draft));
+      assert.deepEqual(await context.callAgentTool('policy_validate', {}), {
+        valid: true,
+      });
+      const diff = object(await context.callAgentTool('policy_diff', {}));
+      assert.deepEqual(diff.changedBindings, ['repairer']);
+      assert.deepEqual(diff.addedFields, ['repairCount']);
+      assert.ok(Array.isArray(diff.scopes));
+      assert.deepEqual(object(diff.scopes[1]).skipped, ['review']);
+      assert.equal(object(diff.scopes[1]).nextStep, 'check');
+      assert.equal(loaded.length, 0);
     }),
   ];
   const bindings: Record<string, { plugin: string; config: JsonObject }> = {

@@ -128,6 +128,8 @@ Runtime 在提交完整修订前校验最终草稿并准备受影响的插件。
 
 若收到 `policy/restore.json`，编辑器可将 `revisionRef` 设为清单中的祖先版本，不作其他修改，以请求整体回滚。无法唯一确定接续位置时 Runtime 拒绝回滚。已提交的工作、用量、Memory 和最新 State 都保留。活动 Policy 只看到自己声明的字段，重新启用字段后恢复它的值。续跑使用原始 Policy、绑定和已提交的切换记录。仅写回文件无法复现流程、State 或触发规则的修改。
 
+编辑策略草稿时，内置 Reflection Agent 提供三个只读工具，均以 `{}` 调用。`policy_inspect` 列出执行位置和授权，`policy_validate` 校验当前草稿，`policy_diff` 预览变更文件、受影响的绑定、新字段和各层后续步骤。预览不会激活修订。Runtime 提交前会再次校验最终捕获的草稿。
+
 ### `trigger` 字段
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |

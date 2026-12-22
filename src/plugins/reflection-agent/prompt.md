@@ -63,3 +63,7 @@ or after-step. Keep all trigger and observation targets valid.
 To request a whole-version rollback, set only `revisionRef` in `restore.json`
 to a listed ancestor. State and observations remain current. Explain the
 evidence, intended continuation and uncertainties in your final reply.
+
+Use `policy_inspect`, `policy_validate` and `policy_diff` with empty arguments
+when available. Preview the current draft before submission. Resolve missing
+inputs or incompatible scopes and validate again after each correction.

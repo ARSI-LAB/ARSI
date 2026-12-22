@@ -12,6 +12,7 @@ import { basename, dirname, join } from 'node:path';
 import {
   parseFileTree,
   type RuntimeContext,
+  type FileTreeArtifact,
 } from '../../../contracts/index.js';
 import {
   parseEditSnapshotItems,
@@ -20,6 +21,7 @@ import {
 import { digest, object } from '../../../shared/json.js';
 import {
   ArtifactEntryError,
+  readArtifactFiles,
   artifactSourceError,
   removePrivateTree,
 } from '../../storage/index.js';
@@ -123,6 +125,18 @@ async function verifiedRoot(directory: string): Promise<string> {
   if (!(await lstat(root)).isDirectory() || (await realpath(root)) !== root)
     throw new ArtifactEntryError('Agent replaced the task project directory');
   return root;
+}
+
+/** Read an unsealed editor workspace without writing an artifact or accepting a delivery. */
+export async function inspectCandidate(
+  directory: string,
+): Promise<FileTreeArtifact> {
+  const root = await verifiedRoot(directory);
+  const candidate = await verifiedRoot(join(root, 'candidate'));
+  return parseFileTree({
+    kind: 'file-tree',
+    files: await readArtifactFiles(candidate),
+  });
 }
 
 export async function captureAgentDirectory(

@@ -128,6 +128,8 @@ The Runtime checks the final draft and each affected plugin before committing th
 
 If the editor receives `policy/restore.json`, it can request an earlier full revision by setting `revisionRef` to a listed ancestor and making no other edits. The Runtime rejects ambiguous continuation points. Rollback keeps committed work, consumption, Memory and the latest State. The active Policy sees only its fields. Reactivating a field restores its value. A retry uses the original Policy and bindings plus committed switches. File-only application cannot reproduce changes to flow, State or triggers.
 
+For a strategy draft, the built-in Reflection Agent offers three read-only tools. Call each with `{}`. `policy_inspect` lists scopes and permissions. `policy_validate` checks the current candidate. `policy_diff` reports changed files, affected bindings, new fields and the next steps in each active block. These previews do not activate a revision. The Runtime validates the captured final draft again before committing.
+
 ### `trigger` fields
 
 | Field | Required | Allowed values | Default | Behavior |

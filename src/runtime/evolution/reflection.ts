@@ -5,6 +5,7 @@ import {
   OperationRejectedError,
   type Binding,
   type FileTreeFile,
+  type FileTreeArtifact,
   type JsonObject,
   type JsonSchema,
   type JsonValue,
@@ -16,7 +17,8 @@ import {
   selectParameters,
   type SelectedParameters,
 } from './parameters.js';
-import { errorText } from '../../shared/errors.js';
+import { changedFilePaths } from '../../shared/file-tree-diff.js';
+import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { validate } from '../../shared/schema.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { persistFact } from '../storage/persistence-error.js';
@@ -562,8 +564,8 @@ async function reviseResources(
       evidenceViewRef: collected.ref,
     });
   assertScope();
-  async function readChanges(artifactRef: string) {
-    const files = parseFiles(await artifacts.readJson(artifactRef));
+  async function readChanges(artifactRef: string, tree?: FileTreeArtifact) {
+    const files = parseFiles(tree ?? (await artifacts.readJson(artifactRef)));
     const prepared = (() => {
       try {
         return workspace?.check(files);
@@ -593,7 +595,7 @@ async function reviseResources(
         parseFiles(await artifacts.readJson(after)),
         true,
       );
-    } else if (workspace) {
+    } else if (workspace && !tree) {
       after = await artifacts.putJson({
         kind: 'file-tree',
         files: [...files.values()].sort(byPath),
@@ -622,6 +624,61 @@ async function reviseResources(
       await readChanges(artifactRef);
     },
     {
+      ...(workspace
+        ? {
+            async preview(
+              name: string,
+              tree: FileTreeArtifact,
+              signal: AbortSignal,
+            ): Promise<JsonObject> {
+              assertScope();
+              signal.throwIfAborted();
+              if (name === 'policy_inspect')
+                return {
+                  parentRef,
+                  boundary: options.strategy!.progress.boundary,
+                  allowedPaths: object(input.editConstraints).allowedPaths!,
+                  history: [...history.keys()],
+                };
+              if (name !== 'policy_validate' && name !== 'policy_diff')
+                throw new Error('Unknown Policy query');
+              try {
+                const { prepared, configs } = await readChanges(before, tree);
+                if (!prepared) throw new Error('Missing strategy preview');
+                if (name === 'policy_validate') return { valid: true };
+                const prior = new Map(oldFiles);
+                for (const item of workspace.files) prior.set(item.path, item);
+                return {
+                  valid: true,
+                  changedFiles: [...changedFilePaths(prior, parseFiles(tree))],
+                  changedBindings: [...configs.keys()],
+                  addedFields: Object.keys(
+                    object(prepared.change.record.added),
+                  ),
+                  restoredFrom: prepared.rollback?.ref ?? null,
+                  scopes: prepared.change.stack.map(
+                    ({ frame, block, next, active }) => ({
+                      path: frame.path,
+                      active: active?.id ?? null,
+                      nextStep: frame.control ?? block.steps[next]?.id ?? null,
+                      preserved: [...frame.visited],
+                      skipped: block.steps
+                        .slice(0, next)
+                        .filter(
+                          (step) =>
+                            !frame.visited.has(step.id) && step !== active,
+                        )
+                        .map((step) => step.id),
+                    }),
+                  ),
+                };
+              } catch (error) {
+                const redact = redactConfiguration(object(options.bindings));
+                return { valid: false, reason: redact(errorText(error)) };
+              }
+            },
+          }
+        : {}),
       directoryRootsFor(constraints: JsonObject) {
         return canonical(constraints) === selectedConstraints
           ? directories

@@ -401,6 +401,8 @@ Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(pa
 
 Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
 
+For a read-only tool set in a single `capture: ['candidate']` workspace, use `inspectFiles(name, tree, signal)` instead of a delivery validator for tool calls. The Runtime supplies the current file tree and returns the query result to the Agent without recording an accepted delivery. Use `validateFile` separately for the final snapshot.
+
 ### Calls and resource cleanup
 
 - Loading a Recipe only assembles definitions. During execution, Runtime creates instances, validates call inputs and outputs, and dispatches to the requested Application handler or the operation's `execute`.

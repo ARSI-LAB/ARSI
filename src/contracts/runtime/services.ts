@@ -1,3 +1,4 @@
+import type { FileTreeArtifact } from '../models/file-tree.js';
 import type { Candidate } from '../models/candidate.js';
 import type { JsonObject, JsonValue } from '../json.js';
 import type { EventPipeline } from './events.js';
@@ -77,6 +78,12 @@ declare module './context.js' {
     /** During an evolution call, preflight a proposed resource tree before publishing it. */
     readonly validateResourceEdit?: {
       (artifactRef: string): Promise<void>;
+      /** Preview the exact current draft without writing an artifact or committing a revision. */
+      preview?(
+        name: string,
+        tree: FileTreeArtifact,
+        signal: AbortSignal,
+      ): Promise<JsonObject>;
       /** Literal directories selected by Reflection for these exact edit constraints. */
       directoryRootsFor?(constraints: JsonObject): readonly string[];
     };

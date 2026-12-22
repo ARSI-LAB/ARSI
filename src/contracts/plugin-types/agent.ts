@@ -1,3 +1,4 @@
+import type { FileTreeArtifact } from '../models/file-tree.js';
 import type { JsonObject } from '../json.js';
 import { defineContract } from '../contract.js';
 
@@ -14,6 +15,12 @@ export type AgentToolCall = {
 
 /** Business checks run inside one Agent call. They may reject input but must not publish effects. */
 export interface AgentDeliveryOptions {
+  /** Read-only tool mode for a single candidate workspace. Queries do not count as accepted deliveries. */
+  inspectFiles?(
+    name: string,
+    tree: FileTreeArtifact,
+    signal: AbortSignal,
+  ): Promise<JsonObject>;
   /** Return 'already-accepted' to acknowledge a repeat without recording another delivery. */
   validateTool?(
     name: string,

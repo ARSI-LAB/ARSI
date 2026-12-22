@@ -16,6 +16,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `application`   | 是   | 指定优化对象及其管理方式。               | `plugin` 填 Application ID，如 `application.agentbundle`；`config` 填该实现需要的参数，如 `target`、`baseline`。 详见 [Application](built-in-components_zh.md#application)。 |
 | `policy`        | 是   | 选择实验流程，并提供流程参数和初始数据。 | `id` 填 Policy ID，如 `policy.wikiskill`；`config` 填Policy规定需要的参数值，如轮数、数据集等；`input` 填Policy规定需要的输入数据，如初始候选等。                            |
 | `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                              |
+| `delivery` | 否 | 要求最终候选经过测量。 | 使用 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`，以 JSON Pointer 指向最终输出的字段。Runtime 核对同一实验内的候选、成功且完整的 Measurement 及其调用。修订与续跑均保留此约束。实验记录以 `finalMeasurement` 标记 `verified` 或 `unmet`，部分交付也会标记。 |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                    |
 | `memory` | 否 | 按边界更新经验。 | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。 |
 | `watchdog` | 否 | 实验出错时自动处理。 | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。 |

@@ -1,4 +1,4 @@
-import type { JsonObject } from '../../contracts/index.js';
+import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import {
   canonical,
   digest,
@@ -42,6 +42,7 @@ interface Position {
 }
 
 export interface PolicySwitch {
+  finalOutput?: JsonValue;
   record: JsonObject;
   policy: Policy;
   state: JsonObject;
@@ -353,8 +354,9 @@ export class PolicyContinuation {
     validate(revised.stateSchema, checked, 'Revised Policy state');
     if (canonical(checked) !== canonical(view))
       throw new Error('State defaults cannot modify a live state view');
+    let output: JsonValue | undefined;
     if (key === 'policy-completed') {
-      const output = evaluateTemplate(revised.output, {
+      output = evaluateTemplate(revised.output, {
         ...inputs,
         state: view,
         steps: Object.fromEntries(
@@ -370,6 +372,7 @@ export class PolicyContinuation {
       );
     }
     return {
+      ...(output !== undefined ? { finalOutput: output } : {}),
       policy: revised,
       stack,
       state: freezeSnapshot(view),

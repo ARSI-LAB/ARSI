@@ -1,3 +1,4 @@
+import { verifyFinalMeasurement } from './delivery.js';
 import { ObservationQueries } from '../services/observation.js';
 import {
   ExperimentRecords,
@@ -538,6 +539,13 @@ export class Manager {
           },
         );
         publishLogRedactor(options, recipe);
+        if (
+          digest(recipe.delivery ?? null) !==
+          digest(object(locked.recipe).delivery ?? null)
+        )
+          throw new Error(
+            'Retry cannot change the locked Recipe delivery requirement',
+          );
         assertRetryShape(locked, recipe.policy);
         if (
           recipe.reflection?.strategy &&
@@ -1135,7 +1143,13 @@ export class Manager {
           registrations.set(b.plugin, this.options.registry.retain(b.plugin));
       }
       const root = context('_root', 'root');
+      const requirement = recipe.delivery;
+      const checkDelivery = requirement
+        ? (output: JsonValue) =>
+            verifyFinalMeasurement(requirement, output, root)
+        : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
+        checkDelivery,
         dataset: recipe.policyConfig.dataset,
         policy,
         context: root,
@@ -1261,7 +1275,10 @@ export class Manager {
             invokeBinding(binding, value, root, path),
           incrementalCheckpoint: checkpoints,
         }).then(
-          (output) => ({ status: 'succeeded' as const, output }),
+          async (output) => {
+            await checkDelivery?.(output);
+            return { status: 'succeeded' as const, output };
+          },
           (error: unknown) => {
             if (!(error instanceof PolicyOutputUnavailableError)) throw error;
             return {
@@ -1279,6 +1296,12 @@ export class Manager {
       const complete: JsonObject = {
         ...(await this.get(id)),
         ...result,
+        ...(requirement
+          ? {
+              finalMeasurement:
+                result.status === 'succeeded' ? 'verified' : 'unmet',
+            }
+          : {}),
         evolution: activation.summary,
         usage: budget.usage,
         durationMs: Date.now() - Date.parse(experimentStartedAt),
@@ -1356,6 +1379,7 @@ export class Manager {
             }
           : {}),
         status,
+        ...(recipe.delivery ? { finalMeasurement: 'unmet' } : {}),
         evolution: activeEvolution?.summary ??
           previous.evolution ?? {
             memoryRef: null,

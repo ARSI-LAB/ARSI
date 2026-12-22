@@ -44,6 +44,7 @@ import { strategyRevisionRef, type StrategyEvolution } from './strategy.js';
 import type { ReflectionConfig } from './validation.js';
 
 export interface ReflectionOptions extends CycleOptions {
+  checkDelivery?(output: JsonValue): Promise<void>;
   config: ReflectionConfig;
   strategy?: StrategyEvolution;
   initialStrategy?(): JsonObject;
@@ -450,6 +451,8 @@ async function reviseResources(
         options.strategy.prepareSaved(
           await options.context.facts.read('revisions', ref),
         );
+      if (prepared?.change.finalOutput !== undefined)
+        await options.checkDelivery?.(prepared.change.finalOutput);
       await options.save(
         changes,
         object(prior.revisions),
@@ -576,6 +579,8 @@ async function reviseResources(
         );
       }
     })();
+    if (prepared?.change.finalOutput !== undefined)
+      await options.checkDelivery?.(prepared.change.finalOutput);
     for (const file of workspace?.files ?? []) files.delete(file.path);
     let configs = changedConfigs(options, roots, parameters, oldFiles, files);
     let after = artifactRef;

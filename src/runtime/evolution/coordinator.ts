@@ -28,6 +28,7 @@ type CoordinatorOptions = Pick<
   | 'dataset'
 > & {
   policy: Policy;
+  checkDelivery?: ReflectionOptions['checkDelivery'];
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
   activation: RuntimeEvolutionActivation;
@@ -165,6 +166,7 @@ export class RuntimeEvolutionCoordinator {
             this.strategy?.trigger('reflection') ?? this.reflection.trigger,
         },
         strategy: this.strategy,
+        checkDelivery: this.options.checkDelivery,
         initialStrategy: () =>
           this.strategy?.snapshot ?? {
             body: policyBody(this.options.policy),

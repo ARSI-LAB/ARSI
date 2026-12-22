@@ -3,6 +3,7 @@ import type { JsonObject } from '../../contracts/json.js';
 import {
   recipeDeclarationSchema,
   type WatchdogConfig,
+  type RecipeDeclaration,
 } from '../../contracts/recipe.js';
 import { applicationContract } from '../../contracts/plugin-types/application.js';
 import { object, string, freezeSnapshot } from '../../shared/json.js';
@@ -76,6 +77,7 @@ export class Recipe {
   readonly policyConfig: JsonObject;
   readonly policyInput: JsonObject;
   readonly bindings: Readonly<Record<string, Binding>>;
+  readonly delivery?: RecipeDeclaration['delivery'];
   readonly budget: Readonly<Record<string, number>>;
   readonly memory: MemoryConfig | undefined;
   readonly reflection: ReflectionConfig | undefined;
@@ -94,6 +96,7 @@ export class Recipe {
     policyConfig: JsonObject;
     policyInput: JsonObject;
     bindings: Record<string, Binding>;
+    delivery?: RecipeDeclaration['delivery'];
     budget: Record<string, number>;
     memory?: MemoryConfig;
     reflection?: ReflectionConfig;
@@ -109,6 +112,7 @@ export class Recipe {
     this.policyConfig = freezeSnapshot(options.policyConfig);
     this.policyInput = freezeSnapshot(options.policyInput);
     this.bindings = Object.freeze(options.bindings);
+    this.delivery = options.delivery && freezeSnapshot(options.delivery);
     this.budget = Object.freeze(options.budget);
     this.disabledEvolution = Object.freeze(options.disabledEvolution);
     this.watchdog = options.watchdog && freezeSnapshot(options.watchdog);
@@ -259,6 +263,14 @@ export class Recipe {
       policyInput,
       bindings,
       budget,
+      ...(data.delivery
+        ? {
+            delivery: {
+              candidateRef: string(object(data.delivery).candidateRef),
+              measurementRef: string(object(data.delivery).measurementRef),
+            },
+          }
+        : {}),
       disabledEvolution,
       watchdog,
       ...(memory === undefined ? {} : { memory }),
@@ -284,6 +296,7 @@ export class Recipe {
           .filter(([name]) => name !== evolutionAgentBinding)
           .map(([name, binding]) => [name, { ...binding.toJSON() }]),
       ),
+      ...(this.delivery ? { delivery: { ...this.delivery } } : {}),
       budget: { ...this.budget },
       watchdog: this.watchdog && { ...this.watchdog },
       ...structuredClone(this.evolutionDeclarations),

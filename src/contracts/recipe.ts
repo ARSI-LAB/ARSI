@@ -48,6 +48,8 @@ export interface RecipeDeclaration {
   policy: { id: string; config?: JsonObject; input?: JsonObject };
   bindings?: Record<string, BindingDeclaration>;
   budget?: Record<string, number>;
+  /** JSON pointers into the final output. Both references must resolve in this experiment. */
+  delivery?: { candidateRef: string; measurementRef: string };
   watchdog?: WatchdogConfig | false;
   memory?: RuntimeEvolutionDeclaration;
   reflection?: RuntimeEvolutionDeclaration;
@@ -97,6 +99,15 @@ export const recipeDeclarationSchema: JsonSchema = {
     budget: {
       type: 'object',
       additionalProperties: { type: 'number', minimum: 0 },
+    },
+    delivery: {
+      type: 'object',
+      properties: {
+        candidateRef: { type: 'string', pattern: '^/(?:[^~]|~[01])+$' },
+        measurementRef: { type: 'string', pattern: '^/(?:[^~]|~[01])+$' },
+      },
+      required: ['candidateRef', 'measurementRef'],
+      additionalProperties: false,
     },
     watchdog: {
       anyOf: [{ const: false }, watchdogConfigSchema],

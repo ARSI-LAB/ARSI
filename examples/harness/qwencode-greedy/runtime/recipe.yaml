@@ -1,0 +1,20 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+watchdog: false
+
+worker:
+  plugin: agent.pi
+  config:
+    timeoutMs: 180000
+    executionTimeoutMs: 300000
+
+optimization:
+  goal: |
+    Revise the inspection rule in the verify Skill. Require quarantine for conflicting
+    flags and explain the reason. Preserve the other rules and the Skill name.
+  editable:
+    skills:
+      - name: verify
+        include: [SKILL.md]
+        operations: [modify]

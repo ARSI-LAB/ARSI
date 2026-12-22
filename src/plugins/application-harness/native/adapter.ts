@@ -43,6 +43,8 @@ export interface Installation {
       ids: string[],
       path: string,
     ) => Promise<unknown>;
+    apply: typeof import('./delivery.js').applyNativeHome;
+    rollback: typeof import('./delivery.js').rollbackNativeHome;
     requiresVersion: boolean;
   };
   includeDefaults?: boolean;

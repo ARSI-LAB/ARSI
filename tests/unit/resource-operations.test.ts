@@ -709,3 +709,29 @@ test('source validation compares a recreated file to the initial candidate witho
   await validate(original);
   await assert.rejects(validate(after), /not authorized: modify/);
 });
+
+test('a standalone Codex Skill allows edits but has no native switch', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'codex-skill-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, 'skills/verify'), { recursive: true });
+  await writeFile(
+    join(root, 'skills/verify/SKILL.md'),
+    '---\nname: verify\ndescription: Verify.\n---\nCheck.\n',
+  );
+  const select = (op: string) =>
+    resourceScope(
+      'codex',
+      root,
+      false,
+      { skills: [{ name: 'verify', operations: [op] }] },
+      {},
+    );
+  for (const op of ['enable', 'disable'])
+    await assert.rejects(
+      select(op),
+      /No supported native switch for codex skills/,
+    );
+  assert.deepEqual((await select('modify')).grants, {
+    'skills/verify': ['modify'],
+  });
+});

@@ -86,6 +86,8 @@ optimization:
     plugins: [{ name: engineering, operations: [create, modify] }]
 ```
 
+To retire the [Qwen Code verify Skill](../../../examples/harness/qwencode-greedy/runtime/recipe.yaml), change the goal to disabling the Skill and replace `optimization.editable.skills` with `[{ name: verify, operations: [disable] }]`. Omit the file-level `include` to preserve the original content.
+
 The multi-file preset defaults to 8 changed files and 256 KiB per step. The single-skill preset defaults to 1 file and 64 KiB. Use positive integer budgets. Source code defaults to modification. Restrict actions with `changes` on a named resource or `optimization.source.changes`. Grant `delete` explicitly. Inspect the diff even after the automated checks.
 
 Choose either `resources.activation` in the evaluation file or a directory containing `activation.json` to specify initial state. Entries default to enabled. For example, a candidate can contain `{"skills/verify":false,"plugins/inspection":true}`. Use canonical IDs such as `extensions/review` on Pi. A plugin switch covers its whole package. `include` limits content edits. Evaluation, replay and standalone export include only active files. If all are disabled an export can have no runnable resources. Review the operations in `candidate.json`.

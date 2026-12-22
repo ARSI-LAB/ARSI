@@ -19,6 +19,34 @@
 
 导出时追加 `--candidate <ref>` 可选择已登记的候选。ARSI 读取锁定的快照，保留原工程，不会执行构建。加载插件或运行脚本前，检查 `candidate.json` 和代码。
 
+## 写回与回滚原生资源
+
+先使用受信任的安装副本。参见 Codex 本机目录示例或[其他安装目录示例](../../../examples/harness/qwencode-greedy/runtime/recipe.yaml)。程序固定、仅修改资源时，运行 `arsi doctor recipe.yaml --json` 查看资源 ID、`nativeSwitches`、`disabledResources` 和 `inactive`。检查与运行时使用相同的安装参数。允许修改源码时，使用下方的工程交付流程。
+
+写回默认使用实验记录的 Solver、目录、作用域和程序。即使关闭自动发现或因版本不符跳过捕获，ARSI 仍保留显式指定的安装参数。版本不匹配时，ARSI 会阻止写回该安装。用 `--experiment review` 将回滚回执与同一安装关联。显式切换安装时，预览、确认和回滚应沿用同一组参数。Codex 需要校验版本，其他未提供可验证程序的安装只管理资源。
+
+预览会比较实验基线、入选候选和当前安装。平分时保留基线。要试用其他已登记提案，请加 `--candidate <ref>` 重新预览，并在确认时保留该选项。检查变更、冲突和限制。部分应用和新增文件用 `--only` 指定范围，移除还需用 `--allow-removal` 指定对应资源。空变更不产生回执。
+
+```sh
+arsi apply-harness review --only skills/verify
+arsi apply-harness review --only skills/verify --confirm
+```
+
+把返回的回执 ID 保存到变量 `RECEIPT`，妥善保管 `.arsi-history/`。启动新的原生会话，要求客户端使用该 Skill，检查实际读取的文件或工具调用。恢复后另开会话重复同一任务。若存在冲突，回滚会停止。
+
+```sh
+arsi rollback-harness "$RECEIPT" --experiment review
+arsi rollback-harness "$RECEIPT" --experiment review --confirm
+```
+
+通过移出加载目录禁用的文件保存在 `.arsi-history/inactive`。重新捕获后才能启用。若要删除已移出的资源，先重新启用，再捕获启用状态的基线。开关无法安装缺失的包。评测中的工具限制和模型服务设置只在评测环境中生效。
+
+Qwen Code、MiniMax 和 Hermes 的插件开关只接受用户级 `.qwen`、`.minimax` 或 `.hermes`，从发现到回滚均提供同一受信任绝对路径 `--executable`。一次用 `--only plugins/inspection` 选择一个已安装插件，内容编辑单独交付。原生命令负责自己的存储，回滚恢复启用状态，内部代数、时间戳等元数据可能变化。挂载、移除整个市场包和授权需要按照上游安装流程处理。Hermes 需要已有离线依赖。原本未选择的插件在回滚后可能变为显式禁用。源码启动器报告版本未知时按启动器路径和内容散列标识。参见[各 Solver 的边界](solver-matrix_zh.md)。
+
+写回或回滚 Codex MCP 开关前，ARSI 会核对完整的服务声明，包括端点和工具过滤规则。声明有变化时需要重新捕获。Qwen Code 的服务已设 `trust: true` 时，须在原生客户端撤销信任，再重新捕获后修改地址。回滚同样检查当前信任状态。
+
+Codex 仅允许在 `@arsi-local` 下整包安装或移除插件，创建时同步启用。已有市场插件可禁用或修改内容，升级可能覆盖改动。配置写回要求使用已适配的单行 TOML 赋值。仅修改已支持且无凭证的 HTTP 端点，先审查新地址。
+
 ## 独立运行
 
 先审查所有变更。按工程要求准备运行平台、依赖锁、工具链、凭据和原生资源布局。根据工程文档准备依赖。在 `source/` 下按顺序执行构建步骤，遵守声明的参数和工作目录，然后启动声明的入口。隐式上游构建请遵循上游工程文档。导出不会提取评测缓存中的预编译程序。若自研程序依赖注入的环境变量，需要提供原生默认值或单独设置这些变量。

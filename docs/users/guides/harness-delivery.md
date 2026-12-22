@@ -19,6 +19,34 @@ For a release, use the active files in `resources/` with your existing client. F
 
 Append `--candidate <ref>` to export a registered candidate. ARSI reads the locked snapshots and leaves the original project unchanged. It does not run the build. Review `candidate.json` and the code before loading plugins or running scripts.
 
+## Apply and roll back native resources
+
+Use a trusted copy of the installation. Follow the Codex home example or the [directory example](../../../examples/harness/qwencode-greedy/runtime/recipe.yaml). For a fixed program with resource edits, check `arsi doctor recipe.yaml --json` for resource IDs, `nativeSwitches`, `disabledResources` and `inactive`. Use the same installation options for Doctor and Run. When source edits are authorized, use the project workflow below.
+
+Apply reuses the recorded Solver, home, scope and executable. ARSI keeps explicit installation options even when discovery is off or the installed version differs from the requested release. A version mismatch blocks write-back to that installation. Pass `--experiment review` with a receipt to reuse that installation for rollback. If you override the destination, repeat those options for preview, confirmation and rollback. Codex requires a version check. For other installations without a verified executable, only resource checks apply.
+
+The preview compares the initial snapshot, the selected candidate and the live target. A tie keeps the baseline. To test a different registered proposal, repeat the preview with `--candidate <ref>` and keep that option for confirmation. Check changes, conflicts and limitations. Supply `--only` for a subset and for new files. Removal also requires `--allow-removal` with the relevant IDs. An empty plan creates no receipt.
+
+```sh
+arsi apply-harness review --only skills/verify
+arsi apply-harness review --only skills/verify --confirm
+```
+
+Save the returned receipt ID in `RECEIPT` and keep `.arsi-history/` private. Start a fresh native session, ask the client to use the Skill and check the actual file or tool call. Run the same task again after restoring. Conflicting edits block restoration.
+
+```sh
+arsi rollback-harness "$RECEIPT" --experiment review
+arsi rollback-harness "$RECEIPT" --experiment review --confirm
+```
+
+Files disabled by moving them out of the loader path live in `.arsi-history/inactive`. Capture again before enabling. To delete a parked resource, re-enable it and capture an active baseline first. A switch alone cannot install a missing package. Evaluation tool controls and provider settings stay in the evaluation environment.
+
+Plugin switching with Qwen Code, MiniMax or Hermes requires the user-level `.qwen`, `.minimax` or `.hermes` and the same trusted absolute `--executable` from inspection through rollback. Use `--only plugins/inspection` for one installed plugin at a time. Deliver content edits separately. The original commands own their stores. Rollback restores the active state and may advance internal generations or timestamps. Use upstream installation procedures for marketplace package installation, removal and approval. Hermes needs existing offline dependencies. A previously unselected plugin can return to an explicit disabled state. A source launcher that reports an unknown version is identified by its path and content digest. See [Solver boundaries](solver-matrix.md).
+
+Before applying or rolling back a Codex MCP switch, ARSI checks the entire service registration, including the endpoint and tool filters. Capture again if they changed. When a Qwen Code service has `trust: true`, revoke trust in the native client and recapture before changing its endpoint. Rollback checks the current trust setting too.
+
+For Codex, installing or removing an entire plugin is limited to `@arsi-local`. Creation also enables it. Existing marketplace plugins can be disabled or edited in place. Updates may overwrite edits. Write-back requires supported single-line TOML settings. Only change supported, credential-free HTTP endpoints and inspect the destination first.
+
 ## Run independently
 
 Review all changes first. Use the project's own platform, dependency locks, toolchain, credentials and native resource layout. Install dependencies using its documented procedure. From `source/`, run the listed build steps with the literal arguments and working directories and launch the declared entry. For implicit upstream builds follow the project's build and launch documentation. The export includes no prebuilt binaries from evaluation caches. A custom program that depends on injected environment variables must supply its own native defaults or set those variables separately.

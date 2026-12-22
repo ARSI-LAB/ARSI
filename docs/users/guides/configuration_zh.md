@@ -86,6 +86,8 @@ optimization:
     plugins: [{ name: engineering, operations: [create, modify] }]
 ```
 
+若只允许停用 [Qwen Code 的 verify Skill](../../../examples/harness/qwencode-greedy/runtime/recipe.yaml)，将目标改为停用该技能，将 `optimization.editable.skills` 替换为 `[{ name: verify, operations: [disable] }]`。去掉文件级 `include`，保留原文件内容。
+
 多文件预设每步默认最多修改 8 个文件、256 KiB，单技能预设默认 1 个文件、64 KiB。预算必须是正整数。源码默认仅允许修改。可用命名资源的 `changes` 或 `optimization.source.changes` 限定操作。删除需明确授权 `delete`。自动检查通过后仍要审查差异。
 
 在评测文件中用 `resources.activation` 声明初始值，或从带有 `activation.json` 的目录开始，二者只选一个。未指定时默认启用。候选状态示例为 `{"skills/verify":false,"plugins/inspection":true}`。使用规范 ID，例如 Pi 的 `extensions/review`。关闭整个插件会同时排除内部资源。`include` 只约束内容改动。评测、重放和独立导出仅包含生效文件。停用全部资源时，导出可以没有可运行资源文件。可在 `candidate.json` 查看操作。

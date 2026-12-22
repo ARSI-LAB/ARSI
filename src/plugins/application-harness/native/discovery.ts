@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { delimiter, isAbsolute, join, resolve } from 'node:path';
 import { installation } from './registry.js';
 import { maybeStat } from './files.js';
+import { applyNativeHome, rollbackNativeHome } from './delivery.js';
 
 import {
   captureNativeHome,
@@ -14,6 +15,8 @@ import {
 const directoryAdapter = {
   inspect: inspectNativeHome,
   capture: captureNativeHome,
+  apply: applyNativeHome,
+  rollback: rollbackNativeHome,
   requiresVersion: false,
 };
 export function getInstallation(solver: string) {

@@ -6,6 +6,7 @@ import type {
   PolicyBoundaryCompletedEvent,
   RuntimeContext,
 } from '../../contracts/index.js';
+import type { ExecutionFrame, PolicyContinuation } from './continuation.js';
 import type { Policy } from './policy.js';
 import {
   canonical,
@@ -50,6 +51,7 @@ export interface PolicyOptions {
   checkpoint(snapshot: JsonObject): Promise<void>;
   restore?: JsonObject;
   recovery?: PolicyRecovery;
+  continuation?: PolicyContinuation;
   dispatch?: BusinessDispatch;
   routing?: {
     committedOutput?(path: string, binding: string): JsonValue | undefined;
@@ -70,12 +72,8 @@ export type PolicyExecutionOptions =
       checkpoint?: never;
       incrementalCheckpoint: IncrementalPolicyCheckpoint;
     });
-interface Frame {
-  declared: ReadonlySet<string>;
-  outputs: JsonObject;
-}
 interface Environment {
-  frames: readonly Frame[];
+  frames: readonly ExecutionFrame[];
   locals: JsonObject;
 }
 
@@ -304,6 +302,8 @@ export async function runPolicy(
     options.restore === undefined
       ? { journal: {}, boundaries: {} }
       : readPolicyCheckpoint(options.restore, identity);
+  const continuation = options.continuation;
+  continuation?.checkRestored(boundaries);
   let queue = Promise.resolve();
   if (!options.checkpoint && !options.incrementalCheckpoint)
     throw new Error('Policy execution requires a checkpoint adapter');
@@ -338,6 +338,7 @@ export async function runPolicy(
   function updateState(patch: JsonObject, parallel: boolean): JsonObject {
     if (parallel)
       throw new Error('parallel execution cannot write shared state');
+    continuation?.assertWritable(patch);
     const before = state;
     const proposed = structuredClone({ ...state, ...patch });
     validate(policy.stateSchema, proposed, 'policy.state');
@@ -356,8 +357,8 @@ export async function runPolicy(
       options.events!.diagnose(eventName, error);
     }
   }
-  const hasTopLevelLoop = policy.steps.some((step) => step.type === 'loop');
   async function boundary(
+    scope: Environment,
     key: string,
     event: Pick<
       PolicyBoundaryCompletedEvent,
@@ -365,9 +366,17 @@ export async function runPolicy(
     >,
   ): Promise<void> {
     signal.throwIfAborted();
-    if (boundaries[key] === true) return;
+    if (boundaries[key] === true && !continuation?.has(key)) return;
+    continuation?.enter({
+      key,
+      policy,
+      frames: scope.frames,
+      state,
+      inputs: { ...base, input },
+    });
+    const complete = boundaries[key] === true;
     if (options.dispatch) await options.dispatch.wait();
-    if (eventInfo) {
+    if (eventInfo && !complete) {
       // A pending boundary is redelivered on resume. Subscribers can reconcile
       // their own effects using the stable step path, boundary and iteration.
       if (boundaries[key] !== false) {
@@ -377,10 +386,16 @@ export async function runPolicy(
       await options.context.event.serial('rsi/policy-boundary-completed', {
         ...eventInfo,
         ...event,
-        hasTopLevelLoop,
+        hasTopLevelLoop: policy.steps.some((step) => step.type === 'loop'),
       });
       signal.throwIfAborted();
     }
+    const change = continuation?.leave();
+    if (change) {
+      policy = change.policy;
+      state = change.state;
+    }
+    if (complete) return;
     boundaries[key] = true;
     await persist({ kind: 'boundary', path: key, value: true });
   }
@@ -388,7 +403,8 @@ export async function runPolicy(
     const outputs: JsonObject = {};
     for (const frame of scope.frames) {
       for (const name of frame.declared) delete outputs[name];
-      Object.assign(outputs, frame.outputs);
+      for (const [name, value] of Object.entries(frame.outputs))
+        if (frame.declared.has(name)) outputs[name] = value;
     }
     return {
       ...base,
@@ -408,41 +424,6 @@ export async function runPolicy(
       evaluateTemplate(template, environment(scope, extra)),
     );
   }
-  async function runStep(
-    step: Step,
-    scope: Environment,
-    path: string,
-    parallel: boolean,
-  ): Promise<StepResult> {
-    signal.throwIfAborted();
-    const stepPath = `${path}/${step.id}`;
-    if (eventInfo && !parallel && !Object.hasOwn(journal, stepPath))
-      await boundary(`${stepPath}/@step-starting`, {
-        stepId: step.id,
-        stepPath,
-        boundary: 'step-starting',
-      });
-    if (options.dispatch && step.type !== 'invoke')
-      await options.dispatch.wait();
-    const execute = () => executeStep(step, scope, path, parallel, stepPath);
-    const result =
-      options.dispatch && step.type === 'invoke'
-        ? await options.dispatch.run(execute)
-        : await execute();
-    if (!parallel) {
-      const location = { stepId: step.id, stepPath };
-      if (step.type === 'loop' && path === 'steps')
-        await boundary(`${stepPath}/@loop-completed`, {
-          ...location,
-          boundary: 'loop-completed',
-        });
-      await boundary(`${stepPath}/@step-completed`, {
-        ...location,
-        boundary: 'step-completed',
-      });
-    }
-    return result;
-  }
   async function executeStep(
     step: Step,
     scope: Environment,
@@ -451,7 +432,10 @@ export async function runPolicy(
     stepPath: string,
   ): Promise<StepResult> {
     let result: StepResult;
-    if (Object.hasOwn(journal, stepPath)) {
+    const frame = scope.frames.at(-1)!;
+    const replayContainer =
+      Object.hasOwn(journal, stepPath) && continuation?.contains(stepPath);
+    if (Object.hasOwn(journal, stepPath) && !replayContainer) {
       const record = object(journal[stepPath]);
       const patch = object(record.patch);
       if (Object.keys(patch).length) updateState(patch, parallel);
@@ -468,6 +452,7 @@ export async function runPolicy(
         signal,
         stepPath,
         parallel,
+        currentStep: () => frame.active ?? step,
         evaluate(template, locals) {
           return evaluate(template, scope, locals);
         },
@@ -528,7 +513,7 @@ export async function runPolicy(
         },
         async boundary(iteration) {
           if (path === 'steps')
-            await boundary(`${stepPath}/iteration-${iteration}`, {
+            await boundary(scope, `${stepPath}/iteration-${iteration}`, {
               boundary: 'iteration-completed',
               stepId: step.id,
               stepPath,
@@ -555,6 +540,14 @@ export async function runPolicy(
         };
       }
       signal.throwIfAborted();
+      if (replayContainer) {
+        const saved = object(journal[stepPath]);
+        if (canonical(saved.result) !== canonical(result))
+          throw new Error(
+            'Committed container result differs on replay at ' + stepPath,
+          );
+        return result;
+      }
       journal[stepPath] = {
         result: structuredClone(result),
         patch: changedFields(before, state),
@@ -581,7 +574,11 @@ export async function runPolicy(
     parallel: boolean,
     output: Template = null,
   ): Promise<Exclude<StepResult, { kind: 'partial' }>> {
-    const frame: Frame = {
+    const frame: ExecutionFrame = {
+      path,
+      next: 0,
+      block: { steps, output },
+      visited: new Set(),
       declared: new Set(steps.map((step) => step.id)),
       outputs: {},
     };
@@ -589,27 +586,65 @@ export async function runPolicy(
       ...inherited,
       frames: [...inherited.frames, frame],
     };
-    for (const step of steps) {
-      const result = await runStep(step, scope, path, parallel);
-      if (result.kind === 'partial') {
+    while (frame.next < frame.block.steps.length) {
+      signal.throwIfAborted();
+      const step = frame.block.steps[frame.next]!;
+      const stepPath = path + '/' + step.id;
+      const location = { stepId: step.id, stepPath };
+      const start = stepPath + '/@step-starting';
+      if (
+        eventInfo &&
+        !parallel &&
+        (!Object.hasOwn(journal, stepPath) || continuation?.has(start))
+      ) {
+        await boundary(scope, start, {
+          ...location,
+          boundary: 'step-starting',
+        });
+        // A before-step switch may replace the entire pending suffix.
+        if (frame.block.steps[frame.next] !== step) continue;
+      }
+      frame.next++;
+      frame.active = step;
+      if (options.dispatch && step.type !== 'invoke')
+        await options.dispatch.wait();
+      const execute = () => executeStep(step, scope, path, parallel, stepPath);
+      const result =
+        options.dispatch && step.type === 'invoke'
+          ? await options.dispatch.run(execute)
+          : await execute();
+      frame.active = undefined;
+      frame.visited.add(step.id);
+      if (result.kind === 'partial')
         frame.outputs[step.id] = partialForEachStep(result.items);
-        continue;
-      }
-      if (result.kind === 'unavailable') {
+      else if (result.kind === 'unavailable')
         frame.outputs[step.id] = unavailableStep(result.reason);
-        continue;
+      else if (result.kind === 'completed')
+        frame.outputs[step.id] = freezeSnapshot({
+          status: 'completed',
+          output: structuredClone(result.output),
+        });
+      else frame.control = result.kind;
+      if (!parallel) {
+        if (step.type === 'loop' && path === 'steps')
+          await boundary(scope, stepPath + '/@loop-completed', {
+            ...location,
+            boundary: 'loop-completed',
+          });
+        await boundary(scope, stepPath + '/@step-completed', {
+          ...location,
+          boundary: 'step-completed',
+        });
       }
-      if (result.kind !== 'completed') return result;
-      frame.outputs[step.id] = freezeSnapshot({
-        status: 'completed',
-        output: structuredClone(result.output),
-      });
+      if (result.kind === 'break' || result.kind === 'continue') return result;
     }
     signal.throwIfAborted();
     if (path === 'steps')
-      await boundary('policy-completed', { boundary: 'policy-completed' });
+      await boundary(scope, 'policy-completed', {
+        boundary: 'policy-completed',
+      });
     try {
-      return { kind: 'completed', output: evaluate(output, scope) };
+      return { kind: 'completed', output: evaluate(frame.block.output, scope) };
     } catch (error) {
       if (!(error instanceof PolicyOutputUnavailableError)) throw error;
       return { kind: 'unavailable', reason: error.message };

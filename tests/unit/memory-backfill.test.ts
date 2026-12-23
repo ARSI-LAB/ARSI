@@ -311,7 +311,10 @@ test('An SDK receipt store exposes only measurements owned by the evaluator call
   config.library = 'sdk';
   config.evidenceView = 'training-summary';
   config.observe = {};
-  const base = manager.experimentContext('test').extend({ callId: 'evaluate' });
+  const base = manager.experimentContext('test').extend({
+    callId: 'evaluate',
+    signal: t.signal,
+  });
   const measurement = await measurementFixture(base);
   validateMeasurement(measurement);
   const receipt = {

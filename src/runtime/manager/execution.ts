@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { addAbortListener } from 'node:events';
 import { join } from 'node:path';
 import type {
   AgentInput,
@@ -27,6 +28,24 @@ import {
 import { ExperimentFacts } from './facts.js';
 import { Instances } from './instances.js';
 import { createAgentInvoker, type AgentPreparation } from './invoke-agent.js';
+
+/** Stop waiting at the caller's deadline. The owner still drains the underlying job. */
+export async function waitForExecution<T>(
+  job: Promise<T>,
+  signal: AbortSignal,
+): Promise<T> {
+  let listener: Disposable | undefined;
+  try {
+    return await Promise.race([
+      job,
+      new Promise<never>((_resolve, reject) => {
+        listener = addAbortListener(signal, () => reject(signal.reason));
+      }),
+    ]);
+  } finally {
+    listener?.[Symbol.dispose]();
+  }
+}
 
 interface ExecutionOptions {
   base: RuntimeContext;

@@ -119,7 +119,7 @@ To continue a failed, cancelled, or interrupted experiment, use the same workspa
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Retrying an interrupted Agent call preserves the original Memory delivery. New lookups read the current library.
+The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Retrying an interrupted Agent call preserves the original Memory delivery if the admitted request, Agent bindings and recommendation settings match. New lookups read the current library.
 
 Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
 

@@ -11,7 +11,7 @@ import {
   stringList,
   libraryName,
 } from '../../src/shared/experience.js';
-import { readProjection } from './observation-client';
+import { readProjection } from './observation-client.js';
 
 function count(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
@@ -118,6 +118,37 @@ export class ReviewRequired extends Error {
   ) {
     super(message);
   }
+}
+
+/** Retry only the user's patch against the exact version displayed for review. */
+export function reviewedEdit(
+  edit: MemoryEdit,
+  latest: ExperienceDetail,
+): MemoryEdit {
+  if (edit.op === 'create' || edit.id !== latest.id)
+    throw new Error('Check the selected topic before saving.');
+  if (edit.op === 'topic') {
+    const { topic, keywords } = latest;
+    return { ...edit, before: { topic, keywords } };
+  }
+  if (edit.op === 'link') {
+    const link = latest.relations.find(({ to }) => to === edit.to);
+    if ((edit.before === undefined) !== (link === undefined))
+      throw new Error('The link was added or removed. Check the latest links.');
+    // Retargeting a link alone must preserve a concurrent edit to the reason.
+    const unchanged =
+      edit.after?.replace(/\r\n?/g, '\n') ===
+      edit.before?.replace(/\r\n?/g, '\n');
+    const after = unchanged ? link?.reason : edit.after;
+    return { ...edit, before: link?.reason, after };
+  }
+  // The library deduplicates complete findings, including their conditions.
+  if (!edit.before) return edit;
+  const item = latest.observations.find(({ id }) => id === edit.before?.id);
+  if (!item)
+    throw new Error('This finding was removed or moved to another topic.');
+  const { updatedAt: _time, ...before } = item;
+  return { ...edit, before };
 }
 
 /** An interrupted POST may have committed. Only a new read can resolve that outcome. */

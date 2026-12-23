@@ -100,10 +100,15 @@ async function measurementMaterials(
   context: RuntimeContext,
   config: MemoryConfig,
   ref: string,
+  owner: string,
   add: Add,
 ): Promise<void> {
   const m = await context.readMeasurement(ref);
-  if (m.experimentId !== context.experimentId || m.ref !== ref)
+  if (
+    m.experimentId !== context.experimentId ||
+    m.ref !== ref ||
+    m.callId !== owner
+  )
     throw new Error('Measurement ownership mismatch.');
   const { artifacts } = context;
   const info = {
@@ -173,14 +178,6 @@ async function attemptMaterials(
       measurements.add(string(publication.ref));
     if (publication.collection === 'candidates')
       candidates.add(string(publication.ref));
-  }
-  if (
-    !objects.length &&
-    typeof result.measurementRef === 'string' &&
-    String(contractId).startsWith('contract.evaluator')
-  ) {
-    const m = await ctx.readMeasurement(result.measurementRef);
-    if (m.callId === callId) measurements.add(result.measurementRef);
   }
   if (config.evidenceView !== 'training-summary') {
     const statusRecord = {
@@ -263,7 +260,7 @@ async function attemptMaterials(
     }
   }
   for (const ref of measurements)
-    await measurementMaterials(ctx, config, ref, add);
+    await measurementMaterials(ctx, config, ref, string(callId), add);
 }
 
 function links(source: MemorySource): Set<string> {
@@ -292,38 +289,49 @@ export class MemoryMaterials {
     if (origin !== this.context.experimentId || !source)
       throw new Error('Call is outside this Memory batch.');
     const materials: JsonObject[] = [];
+    const catalog =
+      (attemptId: string | null): Add =>
+      (name, view, value) => {
+        const clean = memoryProjection(value, 'training');
+        const text =
+          typeof clean === 'string' ? clean : JSON.stringify(clean, null, 2);
+        const material: MemoryMaterial = {
+          name,
+          view:
+            view === 'execution' && containsFeedback(text) ? 'training' : view,
+          text,
+        };
+        if (!materialVisible(this.config.evidenceView, material)) return;
+        const ref =
+          'temporary-' + digest({ origin, callId, attemptId, material });
+        this.temporary.set(ref, { callId, material });
+        const bytes = Buffer.byteLength(canonical(material));
+        materials.push({
+          attemptId,
+          name,
+          ref,
+          bytes,
+          readOnly: bytes > this.config.maxMaterialBytes,
+        });
+      };
     for (const attempt of source.attempts) {
       this.context.signal.throwIfAborted();
       await attemptMaterials(
         this.context,
         this.config,
         attempt,
-        (name, view, value) => {
-          const clean = memoryProjection(value, 'training');
-          const text =
-            typeof clean === 'string' ? clean : JSON.stringify(clean, null, 2);
-          const material: MemoryMaterial = {
-            name,
-            view:
-              view === 'execution' && containsFeedback(text)
-                ? 'training'
-                : view,
-            text,
-          };
-          if (!materialVisible(this.config.evidenceView, material)) return;
-          const ref =
-            'temporary-' +
-            digest({ origin, callId, attemptId: attempt.key, material });
-          this.temporary.set(ref, { callId, material });
-          const bytes = Buffer.byteLength(canonical(material));
-          materials.push({
-            attemptId: attempt.key,
-            name,
-            ref,
-            bytes,
-            readOnly: bytes > this.config.maxMaterialBytes,
-          });
-        },
+        catalog(attempt.key),
+      );
+    }
+    // SDK stores can expose a call-owned measurement without identifying its retry.
+    for (const [ref, owner] of source.callMeasurements) {
+      this.context.signal.throwIfAborted();
+      await measurementMaterials(
+        this.context,
+        this.config,
+        ref,
+        owner,
+        catalog(null),
       );
     }
     const refs = links(source);

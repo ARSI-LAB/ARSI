@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
+import { digest } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Manager } from '../manager/index.js';
 import { callIdentity } from '../manager/calls.js';
@@ -37,7 +38,7 @@ export function backfillMemory(
           bindings: recipe.bindings,
           registry,
           recipeDirectory: process.cwd(),
-          ignoreDefaults: true,
+          backfill: true,
           memoryEnabled: false,
           override: file ? { configFile: file } : true,
         });
@@ -82,54 +83,78 @@ export function backfillMemory(
                   : null,
             }
           : null,
-      pending: [...selection.values()].map((item) => item.summary),
+      pending: [...selection.values()].map(({ summary }) =>
+        summary.callStatus === 'running'
+          ? {
+              ...summary,
+              callStatus: 'unknown',
+              reason: 'No terminal receipt. This call will stay pending.',
+            }
+          : summary,
+      ),
       dryRun: !!options.dryRun,
     };
     context.signal.throwIfAborted();
     if (options.dryRun) return preview;
-    return experiment.execute(bindings, async (execution) => {
-      const root = execution.context;
-      const result = await remember({
-        config,
-        context: root,
-        directory: root.dataDirectory,
-        bindings,
-        revisionRefs: {},
-        trigger: 'backfill',
-        callIds,
-        constraints: memoryConstraints(recipe),
-        invocation: {
-          policyScopeId: 'memory-backfill',
-          stepPath: 'backfill/' + randomUUID(),
-          triggerPath: 'backfill',
-        },
-        getDefinition: (name) => registry.get(name),
-        callId: (binding, input, path) =>
-          callIdentity(id, binding, path, input),
-        invoke: cycleInvoker(root, execution.invoke),
+    const stepPath =
+      'backfill/' +
+      digest({
+        config: config.digest,
+        calls: callIds ? [...callIds].sort() : null,
       });
-      const record = await root.facts.read(
-        'evolution-runs',
-        result.evolutionId,
-      );
-      const usage = execution.usage;
-      await root.facts.write('evolution-runs', result.evolutionId, {
-        ...record,
-        usage,
-      });
-      return {
-        ...preview,
-        status: result.status,
-        reason: result.reason,
-        usage,
-        evolutionId: result.evolutionId,
-        results: record.results ?? [],
-        processedRefs: record.processedRefs ?? [],
-        warnings: [
-          ...(Array.isArray(record.warnings) ? record.warnings : []),
-          ...execution.diagnostics,
-        ],
-      };
-    });
+    const outcome = await experiment.execute(
+      bindings,
+      // The preview can race another writer. Recover only under the experiment lock.
+      (base) => new MemoryHistory(base, config).preparedBackfill(stepPath),
+      async (execution) => {
+        const { context: root, prior } = execution;
+        const result = await remember({
+          config,
+          context: root,
+          directory: root.dataDirectory,
+          bindings,
+          revisionRefs: {},
+          trigger: 'backfill',
+          callIds,
+          priorAttempts: prior ? [prior] : undefined,
+          constraints: memoryConstraints(recipe),
+          invocation: {
+            policyScopeId: 'memory-backfill',
+            stepPath,
+            attempt: randomUUID(),
+            triggerPath: 'backfill',
+          },
+          getDefinition: (name) => registry.get(name),
+          callId: (binding, input, path) =>
+            callIdentity(id, binding, path, input),
+          invoke: cycleInvoker(root, execution.invoke),
+        });
+        root.signal.throwIfAborted();
+        const record = await root.facts.read(
+          'evolution-runs',
+          result.evolutionId,
+        );
+        root.signal.throwIfAborted();
+        const usage = execution.usage;
+        await root.facts.write('evolution-runs', result.evolutionId, {
+          ...record,
+          usage,
+        });
+        return {
+          status: result.status,
+          reason: result.reason,
+          usage,
+          evolutionId: result.evolutionId,
+          results: record.results ?? [],
+          processedRefs: record.processedRefs ?? [],
+          ...(record.syncStatus ? { syncStatus: record.syncStatus } : {}),
+          warnings: [
+            ...(Array.isArray(record.warnings) ? record.warnings : []),
+            ...execution.diagnostics,
+          ],
+        };
+      },
+    );
+    return { ...preview, ...outcome };
   });
 }

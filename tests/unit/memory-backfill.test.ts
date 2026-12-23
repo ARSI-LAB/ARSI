@@ -2,12 +2,22 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
+import { measurementReference } from '../../src/runtime/manager/facts.js';
 import { runCommand } from '../../src/entries/cli/commands.js';
 import { object, string } from '../../src/shared/json.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { snapshotLibrary } from '../../src/runtime/services/memory-transfer.js';
-import { managerFixture } from '../helpers/manager-fixture.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
+import { MemoryHistory } from '../../src/runtime/evolution/memory-history.js';
+import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
+import { MemoryMaterials } from '../../src/runtime/evolution/memory-materials.js';
+import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
+import { validateMeasurement } from '../../src/contracts/models/measurement.js';
 import {
   assignments,
   inspectAssignment,
@@ -17,18 +27,24 @@ import {
   scriptedAgent,
 } from '../helpers/memory-agent.js';
 
-async function setup(t: TestContext, enabled = false) {
+async function setup(
+  t: TestContext,
+  enabled = false,
+  beforeAgent?: (ctx: RuntimeContext, data: JsonObject) => Promise<void>,
+) {
   let business = 0,
     reviews = 0,
     agents = 0;
   const fixture = await managerFixture(async () => ({ work: ++business }), {
+    ...(beforeAgent ? { budget: { cleanupReserveMs: 500 } } : {}),
     plugins: [
       scriptedAgent(async (request, ctx, config) => {
         agents++;
+        const data = messageData(request.message);
+        await beforeAgent?.(ctx, data);
         assert.equal(ctx.bindingId, 'backend');
         assert.equal(config.model, 'original');
         assert.equal(request.memory, undefined);
-        const data = messageData(request.message);
         if (data.calls) return { text: JSON.stringify(assignments(data)) };
         if (data.task) {
           await inspectAssignment(data, ctx);
@@ -64,9 +80,9 @@ async function setup(t: TestContext, enabled = false) {
     .filter((row) => row.bindingId === 'driver')
     .map((row) => string(row.callId));
   assert.equal(calls.length, 2);
-  const cli = async (...argv: string[]) => {
-    const report = await runCommand(['memory', ...argv], {
-      signal: new AbortController().signal,
+  const command = (signal: AbortSignal, ...argv: string[]) =>
+    runCommand(['memory', ...argv], {
+      signal,
       async openRuntime() {
         return {
           manager,
@@ -77,6 +93,8 @@ async function setup(t: TestContext, enabled = false) {
       },
       async releaseRuntime() {},
     });
+  const cli = async (...argv: string[]) => {
+    const report = await command(t.signal, ...argv);
     assert.equal(report.exitCode, 0, report.stdout);
     return object(JSON.parse(string(report.stdout)));
   };
@@ -85,6 +103,7 @@ async function setup(t: TestContext, enabled = false) {
     record,
     calls,
     cli,
+    command,
     path,
     counts: () => ({ business, agents, reviews }),
   };
@@ -174,6 +193,67 @@ test('backfill validates and previews before writes, scopes each run and leaves 
   assert.deepEqual(await manager.get('test'), record);
 });
 
+test('A failed batch commit rolls back all completion flags and reuses the reviews on retry', async (t) => {
+  const { manager, calls, counts } = await setup(
+    t,
+    false,
+    async (ctx, data) => {
+      if (data.task && object(data.task).id === 'task-1')
+        await ctx.callAgentTool('memory_write', {
+          topic: 'Backfill',
+          changes: [
+            {
+              op: 'add_observation',
+              observation: { finding: 'Committed once.' },
+            },
+          ],
+        });
+    },
+  );
+  const lib = new ExperienceLibrary(manager.directory);
+  lib.write((db) =>
+    db.exec(`
+      CREATE TRIGGER fail_second BEFORE UPDATE OF status ON experiment_records
+      WHEN NEW.status='processed' AND EXISTS (SELECT 1 FROM experiment_records WHERE status='processed')
+      BEGIN SELECT RAISE(ABORT,'Interrupted backfill settlement'); END;
+    `),
+  );
+  await assert.rejects(
+    backfillMemory(manager, 'test', { callIds: calls }),
+    /Interrupted backfill settlement/,
+  );
+  assert.equal(
+    lib.read(
+      (db) =>
+        db
+          .prepare(
+            "SELECT count(*) AS n FROM experiment_records WHERE status='pending'",
+          )
+          .get()?.n,
+    ),
+    2,
+  );
+  lib.write((db) => db.exec('DROP TRIGGER fail_second'));
+  const prior = (await manager.records('test').list('evolution-runs')).find(
+    (run) => run.status === 'prepared',
+  );
+  assert.ok(prior);
+  const result = await backfillMemory(manager, 'test', {
+    callIds: [...calls].reverse(),
+  });
+  assert.equal(result.evolutionId, prior.evolutionId);
+  assert.equal(result.status, 'updated');
+  assert.ok(
+    Array.isArray(result.processedRefs) && result.processedRefs.length === 2,
+  );
+  assert.deepEqual(counts(), { business: 2, agents: 4, reviews: 2 });
+  assert.equal(snapshotLibrary(lib).experiences[0].observations.length, 1);
+  assert.equal(
+    (await backfillMemory(manager, 'test', { callIds: calls })).status,
+    'skipped',
+  );
+});
+
 test('backfill reads the locked definition after source removal, and --config replaces it', async (t) => {
   const { manager, cli, path, counts } = await setup(t, true);
   assert.equal(counts().reviews, 1);
@@ -189,6 +269,225 @@ test('backfill reads the locked definition after source removal, and --config re
   assert.equal(report.library, 'default');
   assert.equal(report.shared, null);
   assert.equal(counts().reviews, 3);
+});
+
+for (const interrupt of ['deadline', 'Ctrl+C'])
+  test(
+    `Backfill releases the lock when an Agent ignores ${interrupt}`,
+    { timeout: 25000 },
+    async (t) => {
+      let release!: () => void;
+      const blocked = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const controller = new AbortController();
+      const { manager, path, calls, command } = await setup(
+        t,
+        false,
+        async () => {
+          if (interrupt === 'Ctrl+C')
+            controller.abort(new Error('Cancelled by user'));
+          await blocked;
+        },
+      );
+      await writeFile(path, 'budget: {timeoutSeconds: 2}\n');
+      const fallback = setTimeout(release, 12000);
+      try {
+        const result = await command(
+          controller.signal,
+          'backfill',
+          'test',
+          ...(interrupt === 'deadline' ? ['--config', path] : []),
+          '--call',
+          calls[0],
+        );
+        const report = object(JSON.parse(string(result.stdout)));
+        assert.equal(result.exitCode, interrupt === 'Ctrl+C' ? 130 : 1);
+        assert.equal(
+          report.status,
+          interrupt === 'Ctrl+C' ? 'cancelled' : 'rejected',
+        );
+        assert.equal(report.cleanupStatus, 'unconfirmed');
+        const records = await manager.records('test').list('calls');
+        assert.ok(
+          records.some(
+            (call) => call.bindingId === 'backend' && call.status === 'unknown',
+          ),
+        );
+        release();
+        const retry = await backfillMemory(manager, 'test', {
+          callIds: [calls[0]],
+        });
+        assert.deepEqual(retry.processedRefs, [
+          { origin: 'test', callId: calls[0] },
+        ]);
+      } finally {
+        clearTimeout(fallback);
+        release();
+      }
+    },
+  );
+
+test('Backfill does not resolve online trigger steps, recipients or recommendation bindings', async (t) => {
+  const { cli, path, counts } = await setup(t);
+  await writeFile(
+    path,
+    [
+      'trigger: {on: after-step, step: anotherPolicyStep}',
+      'targets: {include: [anotherConsumer]}',
+      'recommendation: {agentRef: anotherAgent}',
+      'evidence: {includeSteps: [first]}',
+    ].join('\n'),
+  );
+  const report = await cli('backfill', 'test', '--config', path);
+  assert.ok(Array.isArray(report.processedRefs));
+  assert.equal(report.processedRefs.length, 1);
+  assert.equal(counts().reviews, 1);
+});
+
+test('Backfill previews abandoned calls without reviewing or completing them', async (t) => {
+  const { manager, cli, counts } = await setup(t);
+  const facts = manager.records('test');
+  const callId = 'interrupted';
+  const receipt = {
+    experimentId: 'test',
+    callId,
+    parentCallId: 'root',
+    path: 'steps/exited',
+    bindingId: 'driver',
+    status: 'running',
+    input: {},
+  };
+  await facts.write('calls', callId, receipt);
+  const args = ['backfill', 'test', '--call', callId];
+  const preview = await cli(...args, '--dry-run');
+  assert.ok(Array.isArray(preview.pending));
+  assert.equal(object(preview.pending[0]).callStatus, 'unknown');
+  await assert.rejects(access(join(manager.directory, 'memory')), {
+    code: 'ENOENT',
+  });
+  const result = await backfillMemory(manager, 'test', { callIds: [callId] });
+  assert.equal(result.status, 'rejected');
+  assert.deepEqual(result.processedRefs, []);
+  assert.ok(Array.isArray(result.results));
+  assert.equal(object(result.results[0]).status, 'pending');
+  assert.equal((await facts.read('calls', callId)).status, 'running');
+  assert.deepEqual(counts(), { business: 2, reviews: 0, agents: 0 });
+  const lib = new ExperienceLibrary(manager.directory);
+  assert.equal(
+    lib.read(
+      (db) =>
+        db
+          .prepare('SELECT status FROM experiment_records WHERE callId=?')
+          .get(callId)?.status,
+    ),
+    'pending',
+  );
+  await facts.write('calls', callId, { ...receipt, status: 'failed' });
+  assert.deepEqual((await cli(...args)).processedRefs, [
+    { origin: 'test', callId },
+  ]);
+});
+
+test('An SDK receipt store exposes owned measurements independently of list order', async (t) => {
+  const { manager } = await setup(t, true);
+  const saved = await manager.records('test').read('definitions', 'test');
+  const config = parseLockedConfig('memory', saved.memory!);
+  config.library = 'sdk';
+  config.evidenceView = 'training-summary';
+  config.observe = {};
+  const base = manager.experimentContext('test').extend({
+    callId: 'evaluate',
+    signal: t.signal,
+  });
+  const measurement = await measurementFixture(base);
+  validateMeasurement(measurement);
+  const interrupted = {
+    ...measurement,
+    ref: measurementReference('evaluate', measurement),
+  };
+  const callOnly = { ...measurement, ref: 'measurement-from-sdk' };
+  const otherCallOnly = { ...measurement, ref: 'measurement-from-sdk-z' };
+  const second = {
+    ...measurement,
+    ref: measurementReference('evaluate-second', measurement),
+  };
+  let reverse = false;
+  const receipt = {
+    experimentId: 'test',
+    callId: 'evaluate',
+    parentCallId: 'root',
+    path: 'steps/measure',
+    bindingId: 'evaluator',
+    contractId: 'contract.agentbench',
+    status: 'succeeded',
+    output: { measurementRef: measurement.ref },
+  };
+  const peer = { ...receipt, callId: 'peer', output: null };
+  const context = base.extend({
+    facts: {
+      async read() {
+        throw new Error('Unexpected fact read');
+      },
+      async write() {
+        throw new Error('Read-only store');
+      },
+      async list(kind) {
+        if (kind === 'call-attempts')
+          return [{ ...receipt, status: 'running', output: null }];
+        if (kind === 'calls')
+          return [{ ...receipt, attemptId: 'second' }, peer];
+        if (kind === 'measurements') {
+          const rows = [
+            measurement,
+            interrupted,
+            callOnly,
+            otherCallOnly,
+            second,
+            { ...measurement, ref: 'foreign', experimentId: 'other' },
+            { ...measurement, ref: 'unrelated', callId: 'other' },
+          ];
+          reverse = !reverse;
+          return reverse ? rows.reverse() : rows;
+        }
+        return [];
+      },
+    },
+    async readMeasurement(ref) {
+      if (ref === interrupted.ref) return interrupted;
+      if (ref === callOnly.ref) return callOnly;
+      if (ref === otherCallOnly.ref) return otherCallOnly;
+      if (ref === second.ref) return second;
+      assert.equal(ref, measurement.ref);
+      return measurement;
+    },
+  });
+  const history = new MemoryHistory(context, config);
+  const selected = await history.select('backfill');
+  assert.doesNotThrow(await history.verify(selected, ['evaluate']));
+  const catalog = await new MemoryMaterials(context, config, selected).list(
+    'test',
+    'evaluate',
+  );
+  assert.ok(Array.isArray(catalog.materials));
+  assert.deepEqual(
+    catalog.materials.map((item) => [
+      object(item).name,
+      object(item).attemptId,
+    ]),
+    [
+      ['measurement ' + interrupted.ref, 'evaluate'],
+      ['measurement ' + second.ref, 'evaluate-second'],
+      ['measurement ' + measurement.ref, 'evaluate-second'],
+      ['measurement ' + callOnly.ref, null],
+      ['measurement ' + otherCallOnly.ref, null],
+    ],
+  );
+  // A changed receipt stays pending without blocking an unchanged peer.
+  peer.status = 'failed';
+  const errors = await history.complete(selected, ['evaluate', 'peer']);
+  assert.deepEqual([...errors.keys()], ['peer']);
+  assert.deepEqual([...(await history.select('backfill')).keys()], ['peer']);
 });
 
 test('CLI transfers a named library offline without exporting processing state', async (t) => {

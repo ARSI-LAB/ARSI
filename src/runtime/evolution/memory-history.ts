@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import type {
   JsonObject,
@@ -8,7 +9,9 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { digest, object, string } from '../../shared/json.js';
+import { measurementReference } from '../manager/facts.js';
 import { safeId } from '../storage/index.js';
+import { PersistenceError } from '../storage/persistence-error.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
 import {
   attemptKey,
@@ -31,6 +34,7 @@ export interface MemorySource {
   summary: JsonObject;
   fingerprint: string;
   attempts: MemoryAttempt[];
+  callMeasurements: Map<string, string>;
 }
 export type MemorySelection = Map<string, MemorySource>;
 function traceStamp(path: string): JsonValue {
@@ -51,15 +55,19 @@ function tracePath(context: RuntimeContext, receipt: JsonObject): string {
     ? join(path, 'attempts', safeId(receipt.attemptId))
     : path;
 }
-function fingerprint(attempts: MemoryAttempt[]): string {
-  return digest(
-    attempts.map(({ key, receipt, objects, trace }) => ({
+function fingerprint(
+  attempts: MemoryAttempt[],
+  callMeasurements: Map<string, string>,
+): string {
+  return digest([
+    ...attempts.map(({ key, receipt, objects, trace }) => ({
       key,
       receipt,
       objects,
       trace: trace ? traceStamp(trace) : null,
     })),
-  );
+    ...callMeasurements,
+  ]);
 }
 export function observesMemoryCall(
   config: MemoryConfig,
@@ -139,7 +147,7 @@ function summary(
   };
 }
 
-/** Only committed attempts and their publication edges are eligible. Nested work belongs to its root business call. */
+/** Nested work belongs to its root business call. Backfill also inventories interrupted receipts. */
 export class MemoryHistory {
   readonly lib: ExperienceLibrary;
   private readonly origin: string;
@@ -175,12 +183,52 @@ export class MemoryHistory {
             string(row.parentAttemptId ?? row.parentCallId),
           );
       }
+    // SDK stores expose measurements by owner even when the evaluator has a custom contract ID.
+    const measurements = new Map<string, JsonObject>();
+    for (const row of await this.store.list('measurements')) {
+      if (
+        row.experimentId !== this.origin ||
+        typeof row.callId !== 'string' ||
+        typeof row.ref !== 'string'
+      )
+        continue;
+      const attempts = index.attemptsByCall.get(row.callId);
+      if (!attempts?.length) continue;
+      const owner =
+        attempts.length === 1
+          ? attempts[0]
+          : attempts.find((id) => {
+              const attempt = index.attempts.get(id)!;
+              return (
+                measurementReference(id, row) === row.ref ||
+                attempt.measurementRef === row.ref ||
+                asObject(attempt.outputLinks ?? attempt.output)
+                  .measurementRef === row.ref
+              );
+            });
+      measurements.set(row.ref, {
+        collection: 'measurements',
+        ref: row.ref,
+        ...(owner ? { attemptId: owner } : { callId: row.callId }),
+      });
+    }
+    // SDK list order is unspecified. Stable publication order is part of the source fingerprint.
+    index.objects.set(
+      'measurements',
+      new Map(
+        [...measurements].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      ),
+    );
     for (const row of await this.store.list('evolution-runs'))
       if (row.experimentId === this.origin)
         index.runs.set(string(row.evolutionId), row);
     return index;
   }
-  private sources(index: HistoryIndex, only?: Set<string>): MemorySelection {
+  private sources(
+    index: HistoryIndex,
+    only?: Set<string>,
+    includeRunning = false,
+  ): MemorySelection {
     const nested = new Map<string, Set<string>>();
     const attach = (owner: string, child: string): void => {
       const list = nested.get(owner) ?? new Set<string>();
@@ -191,8 +239,18 @@ export class MemoryHistory {
     for (const [child, owners] of index.reusedBy)
       for (const owner of owners) attach(owner, child);
     const publications = new Map<string, JsonObject[]>();
+    const byCall = new Map<string, string[]>();
     for (const kind of ['candidates', 'measurements'])
       for (const row of index.objects.get(kind)?.values() ?? []) {
+        if (
+          kind === 'measurements' &&
+          typeof row.callId === 'string' &&
+          !row.attemptId
+        ) {
+          const refs = byCall.get(row.callId) ?? [];
+          refs.push(string(row.ref));
+          byCall.set(row.callId, refs);
+        }
         if (typeof row.attemptId !== 'string') continue;
         const objects = publications.get(row.attemptId) ?? [];
         objects.push(row);
@@ -205,11 +263,12 @@ export class MemoryHistory {
         record.parentCallId !== 'root' ||
         typeof record.path !== 'string' ||
         !record.path.startsWith('steps/') ||
-        record.status === 'running'
+        (!includeRunning && record.status === 'running')
       )
         continue;
       const pending = new Set(index.attemptsByCall.get(callId));
       const attempts: MemoryAttempt[] = [];
+      const callMeasurements = new Map<string, string>();
       const traces = new Set<string>();
       for (const key of pending) {
         const receipt = index.attempts.get(key)!;
@@ -228,7 +287,10 @@ export class MemoryHistory {
         )
           continue;
         for (const child of nested.get(key) ?? []) pending.add(child);
-        const ids = index.attemptsByCall.get(string(receipt.callId))!;
+        const owner = string(receipt.callId);
+        for (const ref of byCall.get(owner) ?? [])
+          callMeasurements.set(ref, owner);
+        const ids = index.attemptsByCall.get(owner)!;
         const retryOf = ids[ids.indexOf(key) - 1] ?? null;
         const source =
           typeof receipt.traceAttemptId === 'string'
@@ -251,10 +313,43 @@ export class MemoryHistory {
         callId,
         summary: summary(this.origin, callId, record, this.config),
         attempts,
-        fingerprint: fingerprint(attempts),
+        callMeasurements,
+        fingerprint: fingerprint(attempts, callMeasurements),
       });
     }
     return result;
+  }
+  /** Reuse a prepared review only for the same request and unchanged source material. */
+  async preparedBackfill(stepPath: string): Promise<JsonObject | undefined> {
+    const index = await this.index();
+    const prior = [...index.runs.values()]
+      .reverse()
+      .find(
+        (run) =>
+          run.kind === 'memory' &&
+          run.policyScopeId === 'memory-backfill' &&
+          run.stepPath === stepPath &&
+          run.configDigest === this.config.digest,
+      );
+    if (prior?.status !== 'prepared' || !Array.isArray(prior.sourceStamps))
+      return;
+    const sources = this.sources(
+      index,
+      new Set(prior.sourceStamps.map((raw) => string(object(raw).callId))),
+      true,
+    );
+    if (
+      prior.sourceStamps.length &&
+      prior.sourceStamps.every((raw) => {
+        const stamp = object(raw);
+        return (
+          stamp.origin === this.origin &&
+          sources.get(string(stamp.callId))?.fingerprint ===
+            string(stamp.fingerprint)
+        );
+      })
+    )
+      return prior;
   }
   async select(
     trigger: MemoryInput['trigger'] | 'register',
@@ -263,12 +358,14 @@ export class MemoryHistory {
     replay?: { prior: JsonObject; results: MemoryCallResult[] },
   ): Promise<MemorySelection> {
     const index = await this.index();
-    const sources = this.sources(index, callIds && new Set(callIds));
+    const sources = this.sources(
+      index,
+      callIds && new Set(callIds),
+      trigger === 'backfill',
+    );
     for (const id of callIds ?? [])
       if (!sources.has(id))
-        throw new Error(
-          'Not a completed business call of this experiment: ' + id,
-        );
+        throw new Error('Not a business call of this experiment: ' + id);
     const last = new Map<string, JsonObject>();
     const resumed = new Set<string>();
     for (const row of index.runs.values()) {
@@ -289,9 +386,7 @@ export class MemoryHistory {
       }
     }
     if (!sources.size) return sources;
-    const select = (
-      db?: import('node:sqlite').DatabaseSync,
-    ): MemorySelection => {
+    const select = (db?: DatabaseSync): MemorySelection => {
       const result: MemorySelection = new Map();
       const statuses = new Map(
         db
@@ -309,7 +404,12 @@ export class MemoryHistory {
       for (const [id, source] of sources) {
         const prior = last.get(id);
         const changed = prior && prior.fingerprint !== source.fingerprint;
-        if (!statuses.has(id) || changed) upsert?.run(this.origin, id);
+        if (
+          !statuses.has(id) ||
+          changed ||
+          source.summary.callStatus === 'running'
+        )
+          upsert?.run(this.origin, id);
         else if (
           replay &&
           prior &&
@@ -343,9 +443,28 @@ export class MemoryHistory {
       }
       return result;
     };
-    return dryRun
-      ? (this.lib.read(select) ?? select())
-      : this.lib.write(select);
+    if (dryRun) return this.lib.read(select) ?? select();
+    if (trigger === 'backfill') this.context.signal.throwIfAborted();
+    return this.lib.write(select);
+  }
+  private sourceErrors(
+    index: HistoryIndex,
+    sources: MemorySelection,
+    keys: Set<string>,
+  ): Map<string, string> {
+    this.context.signal.throwIfAborted();
+    const current = this.sources(index, keys);
+    const errors = new Map<string, string>();
+    for (const id of keys)
+      if (
+        !sources.has(id) ||
+        sources.get(id)?.fingerprint !== current.get(id)?.fingerprint
+      )
+        errors.set(
+          id,
+          'Source material changed for ' + id + '. Read the call again.',
+        );
+    return errors;
   }
   async verify(
     sources: MemorySelection,
@@ -354,29 +473,31 @@ export class MemoryHistory {
     const keys = new Set(ids);
     const index = await this.index();
     return () => {
-      this.context.signal.throwIfAborted();
-      const current = this.sources(index, keys);
-      for (const id of keys)
-        if (
-          !sources.has(id) ||
-          sources.get(id)?.fingerprint !== current.get(id)?.fingerprint
-        )
-          throw new Error(
-            'Source material changed for ' + id + '. Read the call again.',
-          );
+      const [reason] = this.sourceErrors(index, sources, keys).values();
+      if (reason) throw new Error(reason);
     };
   }
-  async complete(sources: MemorySelection, id: string): Promise<boolean> {
-    const verify = await this.verify(sources, [id]);
-    return this.lib.write((db) => {
-      verify();
-      return (
-        db
-          .prepare(
-            "UPDATE experiment_records SET status='processed' WHERE origin=? AND callId=? AND status='pending'",
-          )
-          .run(this.origin, id).changes === 1
-      );
-    });
+  /** Commit eligible calls together. A stale call stays pending without blocking its peers. */
+  async complete(
+    sources: MemorySelection,
+    ids: string[],
+  ): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const index = await this.index();
+    try {
+      return this.lib.write((db) => {
+        const errors = this.sourceErrors(index, sources, new Set(ids));
+        const mark = db.prepare(
+          "UPDATE experiment_records SET status='processed' WHERE origin=? AND callId=? AND status='pending'",
+        );
+        for (const id of ids)
+          if (!errors.has(id) && !mark.run(this.origin, id).changes)
+            errors.set(id, 'Processing state changed concurrently.');
+        return errors;
+      });
+    } catch (error) {
+      this.context.signal.throwIfAborted();
+      throw new PersistenceError(error);
+    }
   }
 }

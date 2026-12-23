@@ -1,5 +1,6 @@
 import { declaredAgentTools } from '../../shared/agent-delivery.js';
 import { readFile } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 import { addAbortListener } from 'node:events';
 import type {
   AgentInput,
@@ -73,6 +74,7 @@ export class MemoryDelivery {
   constructor(
     private readonly config: MemoryConfig,
     directory: string,
+    private readonly bindingIdentity: (name: string) => string,
     private readonly retries?: ReadonlyMap<string, JsonObject>,
   ) {
     this.lib = new ExperienceLibrary(directory, config.library);
@@ -109,11 +111,28 @@ export class MemoryDelivery {
       if (tools.handles(item.name))
         throw new Error('Reserved Memory tool name: ' + item.name);
     const prior = this.retries?.get(path);
+    // Retry paths predate admission hooks. Match the admitted task and both live Agents.
+    const rec = this.config.recommendation;
+    const requestDigest = digest({
+      caller: event.callerBindingId,
+      agent: this.bindingIdentity(event.agentRef),
+      recommendation: rec && {
+        ...rec,
+        agent: this.bindingIdentity(rec.agentRef),
+      },
+      view: this.config.evidenceView,
+      library: this.config.library,
+      input: { ...input, cwd: basename(dirname(input.cwd)) },
+    });
     const saved = asObject(prior?.input).memory;
     const previous = asObject(asObject(prior?.metadata).memory);
     let memory: NonNullable<AgentInput['memory']>;
     let metadata: JsonObject;
-    if (saved && previous.library === this.config.library) {
+    if (
+      saved &&
+      previous.library === this.config.library &&
+      previous.requestDigest === requestDigest
+    ) {
       const value = object(saved);
       if (!Array.isArray(value.findings))
         throw new Error('Invalid recovered Memory delivery.');
@@ -127,6 +146,7 @@ export class MemoryDelivery {
         caller,
         input,
         path,
+        requestDigest,
         signal,
         deadline,
       );
@@ -134,7 +154,11 @@ export class MemoryDelivery {
         guidance: guidance(result.findings.length > 0),
         findings: result.findings,
       };
-      metadata = { library: this.config.library, ...result.metadata };
+      metadata = {
+        library: this.config.library,
+        requestDigest,
+        ...result.metadata,
+      };
     }
     for (const finding of memory.findings)
       if (finding.evidence)
@@ -153,6 +177,7 @@ export class MemoryDelivery {
     caller: RuntimeContext,
     input: AgentInput,
     path: string,
+    requestDigest: string,
     signal: AbortSignal,
     deadline?: number,
   ): Promise<{ findings: JsonObject[]; metadata: JsonObject }> {
@@ -196,6 +221,7 @@ export class MemoryDelivery {
       const { signal: requestSignal } = timeout;
       tools = new MemoryTools({
         role: 'recommender',
+        replayKey: requestDigest,
         lib: this.lib,
         config: this.config,
         limit: { max: rec.maxToolCalls, stop },

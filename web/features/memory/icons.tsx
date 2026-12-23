@@ -1,4 +1,4 @@
-import type React from 'react';
+import React from 'react';
 const paths = {
   edit: 'M15 5l4 4M4 16L16.8 3.2a2 2 0 0 1 2.8 0l1.2 1.2a2 2 0 0 1 0 2.8L8 20l-5 1z',
   add: 'M5 12h14M12 5v14',

@@ -119,7 +119,7 @@ arsi show terminal-skills-01
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。重试中断的 Agent 调用时保留原先交付的发现，主动查询读取当前经验库。
+Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。重试中断的 Agent 调用时，如果实际获准执行的请求、Agent 绑定和推荐设置都没变，就保留原先交付的发现。主动查询读取当前经验库。
 
 恢复实验要求保存的定义锁版本为 `rsi.definition-lock/v3`。使用 v1 或 v2 定义锁的实验需要用新的实验 ID 重新运行。
 

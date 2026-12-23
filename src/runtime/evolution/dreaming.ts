@@ -42,16 +42,16 @@ export class Dreaming implements MemoryRuntime {
   readonly results = new Map<string, MemoryCallResult>();
   readonly warnings: string[] = [];
   readonly changes: JsonObject[] = [];
+  syncStatus?: Awaited<ReturnType<MemorySync['publish']>> | 'failed';
   private readonly conflicts = new Map<string, LocalConflict>();
   private readonly tasks = new Map<string, Assignment>();
   private readonly materials: MemoryMaterials;
-  private saving = Promise.resolve();
   private organizerRuns = 0;
   constructor(
     private readonly history: MemoryHistory,
     private readonly selected: MemorySelection,
     private readonly sync: MemorySync | undefined,
-    private readonly save: (results: MemoryCallResult[]) => Promise<void>,
+    private readonly saveChanges: () => Promise<void>,
   ) {
     this.materials = new MemoryMaterials(
       history.context,
@@ -86,57 +86,52 @@ export class Dreaming implements MemoryRuntime {
       this.tasks.set(id, { task, calls });
     }
   }
-  private settle(
+  private async settle(
     context: RuntimeContext,
-    ids: Iterable<string>,
-    final = false,
     reason?: string,
   ): Promise<void> {
-    const pending = [...ids];
-    this.saving = this.saving.then(async () => {
-      for (const id of pending) {
-        context.signal.throwIfAborted();
-        if (this.results.has(id)) continue;
-        const source = this.selected.get(id)!;
-        const owners = [...this.tasks].filter(([, task]) =>
-          task.calls.includes(id),
-        );
-        const incomplete = owners.some(([, task]) => !task.report);
-        const conflicting = owners.some(([key]) =>
-          [...this.conflicts.values()].some(
-            (conflict) => conflict.taskId === key,
-          ),
-        );
-        if (!final && (!owners.length || incomplete || conflicting)) continue;
-        let message = reason;
-        if (!owners.length) message ??= 'Lead did not assign this call.';
-        if (incomplete) message ??= 'Not all assigned reviews completed.';
-        if (conflicting) message ??= 'Unresolved local write conflict.';
-        for (const [, task] of owners)
-          if (task.report?.reviewed === false)
-            message ??= string(task.report.report);
-        if (!message) {
-          try {
-            if (!(await this.history.complete(this.selected, id)))
-              message = 'Processing state changed concurrently.';
-          } catch (error) {
-            checkMemoryFailure(context, error);
-            message = errorText(error);
-          }
-        }
-        this.results.set(id, {
-          origin: context.experimentId,
-          callId: id,
-          fingerprint: source.fingerprint,
-          status: message ? 'pending' : 'processed',
-          reason:
-            message ??
-            owners.map(([, task]) => String(task.report!.report)).join(' '),
-        });
-        await this.save([...this.results.values()]);
-      }
-    });
-    return this.saving;
+    const decisions: MemoryCallResult[] = [];
+    for (const [id, source] of this.selected) {
+      context.signal.throwIfAborted();
+      const owners = [...this.tasks].filter(([, task]) =>
+        task.calls.includes(id),
+      );
+      const incomplete = owners.some(([, task]) => !task.report);
+      const conflicting = owners.some(([key]) =>
+        [...this.conflicts.values()].some(
+          (conflict) => conflict.taskId === key,
+        ),
+      );
+      let message = reason;
+      if (!owners.length) message ??= 'Lead did not assign this call.';
+      if (incomplete) message ??= 'Not all assigned reviews completed.';
+      if (conflicting) message ??= 'Unresolved local write conflict.';
+      for (const [, task] of owners)
+        if (task.report?.reviewed === false)
+          message ??= string(task.report.report);
+      decisions.push({
+        origin: context.experimentId,
+        callId: id,
+        fingerprint: source.fingerprint,
+        status: message ? 'pending' : 'processed',
+        reason:
+          message ??
+          owners.map(([, task]) => String(task.report!.report)).join(' '),
+      });
+    }
+    // Graph edits survive an interrupted review. Only the completion flags share a transaction.
+    if (this.changes.length) await this.saveChanges();
+    const eligible = decisions
+      .filter((item) => item.status === 'processed')
+      .map((item) => item.callId);
+    const errors = await this.history.complete(this.selected, eligible);
+    for (const result of decisions) {
+      const error = errors.get(result.callId);
+      this.results.set(
+        result.callId,
+        error ? { ...result, status: 'pending', reason: error } : result,
+      );
+    }
   }
   async runPolicy(
     context: RuntimeContext,
@@ -157,6 +152,18 @@ export class Dreaming implements MemoryRuntime {
     });
     const calls = [...this.selected.values()].map((item) => item.summary);
     const cwd = await memoryProject(context);
+    const replayKey = digest({
+      library: config.library,
+      config: config.digest,
+      sources: [...this.selected.values()].map(({ callId, fingerprint }) => [
+        callId,
+        fingerprint,
+      ]),
+    });
+    let reconciliation: JsonObject = {
+      reviewed: false,
+      report: 'Missing Organizer result.',
+    };
     const stage = async (
       role: MemoryStage['role'],
       taskId: string,
@@ -165,6 +172,7 @@ export class Dreaming implements MemoryRuntime {
     ): Promise<JsonObject> => {
       const tools = new MemoryTools({
         role,
+        replayKey,
         lib,
         config,
         work: {
@@ -227,9 +235,11 @@ export class Dreaming implements MemoryRuntime {
         },
         sharedOnly ? [] : [...this.selected.keys()],
       );
+      if (!sharedOnly) reconciliation = report;
       if (report.reviewed === false) this.warnings.push(String(report.report));
       return report;
     };
+    let reason: string | undefined;
     try {
       if (calls.length) {
         await policy.execute({
@@ -263,7 +273,6 @@ export class Dreaming implements MemoryRuntime {
                   assignment.calls,
                 );
                 assignment.report = result;
-                await this.settle(context, assignment.calls);
                 return { id, ...result };
               }
               case 'organizer':
@@ -279,19 +288,24 @@ export class Dreaming implements MemoryRuntime {
           },
         });
       } else if (this.sync?.conflicts.size) await organize([], true);
-      await this.settle(context, this.selected.keys(), true);
+      if (calls.length && reconciliation.reviewed !== true)
+        reason =
+          'Organizer did not finish reconciliation. ' +
+          String(reconciliation.report);
     } catch (error) {
       checkMemoryFailure(context, error);
-      this.warnings.push(errorText(error));
-      await this.settle(context, this.selected.keys(), true, errorText(error));
+      reason = errorText(error);
+      this.warnings.push(reason);
     }
+    await this.settle(context, reason);
     if (this.sync) {
       try {
-        await this.sync.publish(async () => {
+        this.syncStatus = await this.sync.publish(async () => {
           await organize([], true);
         });
       } catch (error) {
         checkMemoryFailure(context, error);
+        this.syncStatus = 'failed';
         this.warnings.push(errorText(error));
       }
       if (this.sync.conflicts.size)

@@ -20,6 +20,15 @@ import type { Registry } from '../registry/index.js';
 import { projectEvidence } from '../services/facts/evidence.js';
 import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
 
+/** A measurement ref identifies its publishing attempt even if the call never returned. */
+export function measurementReference(
+  attempt: string,
+  measurement: JsonObject,
+): string {
+  const { ref: _priorRef, ...content } = measurement;
+  return 'measurement-' + digest({ attempt, content });
+}
+
 /** Owns candidate and measurement facts and authorizes their evidence views. */
 export class ExperimentFacts {
   constructor(
@@ -95,9 +104,7 @@ export class ExperimentFacts {
           ? registration
           : digest({ adapter, registration }),
     };
-    const { ref: _priorRef, ...content } = measurement;
-    const ref =
-      'measurement-' + digest({ attempt: ctx.idempotencyKey, content });
+    const ref = measurementReference(ctx.idempotencyKey, measurement);
     measurement.ref = ref;
     validateMeasurement(measurement);
     const itemCount = await this.validateArtifacts(measurement);

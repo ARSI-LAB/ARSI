@@ -11,6 +11,7 @@ import {
   nonempty,
   readFindings,
   readTopic,
+  topicKey,
 } from '../../shared/experience.js';
 import { canonical, json } from '../../shared/json.js';
 import {
@@ -73,7 +74,7 @@ export function validateGraph(items: Experience[]): void {
     observations = new Set<string>();
   if (ids.size !== items.length) throw new Error('Duplicate experience ID.');
   for (const item of items) {
-    const key = item.topic.toLowerCase();
+    const key = topicKey(item.topic);
     if (names.has(key)) throw new Error('Duplicate topic: ' + item.topic);
     names.add(key);
     if (!item.observations.length)

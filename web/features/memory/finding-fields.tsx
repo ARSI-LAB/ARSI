@@ -35,7 +35,7 @@ export function findingFromForm(form: FormData, original?: Finding): Finding {
   // A form normalizes line endings. Preserve original text on unrelated edits.
   const originalText = (field: 'finding' | 'advice', value: string): string => {
     const previous = original?.[field];
-    return previous?.replaceAll('\r\n', '\n') === value
+    return previous?.replace(/\r\n?/g, '\n') === value
       ? previous
       : value.trim();
   };
@@ -55,9 +55,17 @@ export function findingFromForm(form: FormData, original?: Finding): Finding {
         : key.trim();
     if (conditions.has(name))
       throw new Error(`Condition “${name}” appears twice.`);
+    const value = conditionValue(
+      name,
+      String(values[index]),
+      String(types[index]),
+    );
+    const previous = original?.conditions?.[name];
     conditions.set(
       name,
-      conditionValue(name, String(values[index]), String(types[index])),
+      typeof previous === 'string' && previous.replace(/\r\n?/g, '\n') === value
+        ? previous
+        : value,
     );
   });
   const evidence = form.getAll('evidence').map(String);
@@ -128,9 +136,10 @@ export function FindingFields({
               placeholder="Name"
               required
             />
-            <input
+            <textarea
               aria-label={`Condition ${index + 1} value`}
               name="conditionValue"
+              rows={1}
               defaultValue={
                 typeof value === 'string' ? value : JSON.stringify(value)
               }

@@ -15,7 +15,10 @@ import { ExperienceLibrary } from '../storage/experience-library.js';
 import { Dreaming, checkMemoryFailure } from './dreaming.js';
 import { MemoryHistory } from './memory-history.js';
 import { memoryProjection } from './memory-visibility.js';
-import type { RuntimeEvolutionResult } from './records.js';
+import type {
+  RuntimeEvolutionResult,
+  RuntimeEvolutionTerminalStatus,
+} from './records.js';
 import { runEvolutionCycle, type CycleOptions } from './runner.js';
 import type { MemoryConfig } from './schema.js';
 
@@ -68,6 +71,7 @@ export async function remember(
       return true;
     },
     async execute(cycle) {
+      context.signal.throwIfAborted();
       const scoped = context.extend({ signal: cycle.signal });
       const history = new MemoryHistory(scoped, config);
       const recovered: MemoryCallResult[] = [];
@@ -77,8 +81,27 @@ export async function remember(
         false,
         cycle.prior ? { prior: cycle.prior, results: recovered } : undefined,
       );
+      // A saved running receipt has no confirmed outcome. Retain it for later backfill
+      // without presenting incomplete material to an Analyzer as a completed task.
+      for (const [callId, source] of selected) {
+        if (source.summary.callStatus !== 'running') continue;
+        selected.delete(callId);
+        recovered.push({
+          callId,
+          origin: context.experimentId,
+          fingerprint: source.fingerprint,
+          status: 'pending',
+          reason: 'No terminal receipt. The business outcome is unknown.',
+        });
+      }
+      const earlierChanges =
+        recovered.some((entry) => entry.status === 'processed') &&
+        Array.isArray(cycle.prior?.changes)
+          ? cycle.prior.changes
+          : [];
       const warnings: string[] = [];
       let sync: MemorySync | undefined;
+      let syncStatus: Dreaming['syncStatus'];
       if (config.shared) {
         sync = new MemorySync(
           history.lib,
@@ -88,9 +111,12 @@ export async function remember(
         );
         try {
           await sync.pull();
+          for (const change of earlierChanges)
+            sync.restoreResolution(object(change));
         } catch (error) {
           checkMemoryFailure(scoped, error);
           warnings.push(errorText(error));
+          syncStatus = 'failed';
           sync = undefined;
         }
       }
@@ -109,49 +135,66 @@ export async function remember(
         callIds: sourceStamps.map((s) => s.callId),
         sourceStamps,
       };
-      const confirmed = (results: MemoryCallResult[]) =>
-        results
+      const finish = async (
+        status: RuntimeEvolutionTerminalStatus,
+        results: MemoryCallResult[],
+        data: JsonObject,
+      ): Promise<RuntimeEvolutionResult> => {
+        const processedRefs = results
           .filter((r) => r.status === 'processed')
           .map(({ origin, callId }) => ({ origin, callId }));
-      const earlierChanges = Array.isArray(cycle.prior?.changes)
-        ? cycle.prior.changes
-        : [];
+        const result = await cycle.finish(status, {
+          ...info,
+          ...data,
+          results,
+          processedRefs,
+          ...(syncStatus ? { syncStatus } : {}),
+        });
+        if (results.length || status !== 'skipped')
+          context.event.emit('rsi/memory-consolidated', {
+            experimentId: context.experimentId,
+            evolutionId: result.evolutionId,
+            library: config.library,
+            processedRefs,
+          });
+        return result;
+      };
       if (!selected.size && sync && !sync.conflicts.size) {
         try {
-          await sync.publish();
+          syncStatus = await sync.publish();
         } catch (error) {
           checkMemoryFailure(scoped, error);
+          syncStatus = 'failed';
           warnings.push(errorText(error));
         }
       }
       // A concurrent push can introduce conflicts even when there was no work at pull time.
       if (!selected.size && !sync?.conflicts.size) {
         if (sync) warnings.push(...sync.warnings);
-        const processedRefs = confirmed(recovered);
         if (recovered.length) {
-          return cycle.finish(
-            processedRefs.length < recovered.length
+          const pending = recovered.find((entry) => entry.status === 'pending');
+          return finish(
+            pending
               ? 'rejected'
               : earlierChanges.length
                 ? 'updated'
                 : 'no-change',
+            recovered,
             {
-              ...info,
               reason:
-                'Recovered ' + recovered.length + ' confirmed Memory results.',
+                pending?.reason ??
+                `Recovered ${recovered.length} confirmed Memory results.`,
               warnings,
-              results: recovered,
-              processedRefs,
               changes: earlierChanges,
             },
           );
         }
-        return cycle.finish('skipped', {
-          ...info,
-          reason: 'No eligible Memory calls.',
+        return finish('skipped', [], {
+          reason:
+            syncStatus === 'pushed'
+              ? 'No eligible Memory calls. Published local changes.'
+              : 'No eligible Memory calls.',
           warnings,
-          results: [],
-          processedRefs: [],
         });
       }
       const input: MemoryInput = {
@@ -166,13 +209,12 @@ export async function remember(
         },
         callIds: selectedIds,
       };
-      const runtime = new Dreaming(history, selected, sync, async (results) => {
-        cycle.assertScope();
+      const runtime = new Dreaming(history, selected, sync, async () => {
         await cycle.save('prepared', {
-          results: [...recovered, ...results],
           changes: [...earlierChanges, ...runtime.changes],
         });
       });
+      context.signal.throwIfAborted();
       await cycle.save('prepared', {
         ...info,
         input,
@@ -210,12 +252,10 @@ export async function remember(
                   reason,
                 }),
         );
-        return cycle.finish('rejected', {
-          ...info,
+        syncStatus = runtime.syncStatus ?? syncStatus;
+        return finish('rejected', results, {
           reason,
           warnings,
-          results,
-          processedRefs: confirmed(results),
           changes: [...earlierChanges, ...runtime.changes],
         });
       }
@@ -237,6 +277,7 @@ export async function remember(
         throw new Error(
           'Memory returned inconsistent or out-of-scope call receipts.',
         );
+      let errors: Map<string, string> | undefined;
       if (config.plugin === 'memory.experience') {
         if (
           digest([...runtime.results.values()]) !== digest(output.results) &&
@@ -244,9 +285,7 @@ export async function remember(
         )
           throw new Error('Unverified Memory processing result.');
       } else {
-        for (const { callId } of processed)
-          if (!(await history.complete(selected, callId)))
-            throw new Error('Memory call already processed: ' + callId);
+        errors = await history.complete(selected, [...completed]);
       }
       const results: MemoryCallResult[] = [
         ...recovered,
@@ -255,34 +294,30 @@ export async function remember(
             origin: context.experimentId,
             callId,
             fingerprint,
-            status: completed.has(callId) ? 'processed' : 'pending',
-            reason: details.get(callId)?.reason ?? output.reason,
+            status:
+              completed.has(callId) && !errors?.has(callId)
+                ? 'processed'
+                : 'pending',
+            reason:
+              errors?.get(callId) ??
+              details.get(callId)?.reason ??
+              output.reason,
           }),
         ),
       ];
-      const processedRefs = confirmed(results);
-      const result = await cycle.finish(
-        output.status === 'failed' || processedRefs.length < results.length
+      syncStatus = runtime.syncStatus ?? syncStatus;
+      return finish(
+        output.status === 'failed' ||
+          results.some((entry) => entry.status === 'pending')
           ? 'rejected'
           : output.status,
+        results,
         {
-          ...info,
-          ...object({
-            ...output,
-            processedRefs,
-            results,
-            warnings: [...warnings, ...(output.warnings ?? [])],
-          }),
+          reason: output.reason,
+          warnings: [...warnings, ...(output.warnings ?? [])],
           changes: [...earlierChanges, ...runtime.changes],
         },
       );
-      context.event.emit('rsi/memory-consolidated', {
-        experimentId: context.experimentId,
-        evolutionId: result.evolutionId,
-        library: config.library,
-        processedRefs,
-      });
-      return result;
     },
   });
 }

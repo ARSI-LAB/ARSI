@@ -7,7 +7,11 @@ import type {
   TopicLink,
 } from '../../../src/contracts/models/experience.js';
 import { nonempty, memoryPageSize } from '../../../src/shared/experience.js';
-import { saveMemory, ReviewRequired } from '../../api/memory-client';
+import {
+  reviewedEdit,
+  saveMemory,
+  ReviewRequired,
+} from '../../api/memory-client';
 import { useGuardedDialog } from '../../hooks/use-guarded-dialog';
 import { QueryError, Pagination } from '../../components/observation-feedback';
 import { useMemory } from './use-memory';
@@ -173,12 +177,16 @@ function Latest({
   target,
   library,
   review,
+  saving,
+  onApply,
 }: {
   target: Target;
   library: string;
-  review: { existingId?: string; query?: string };
+  review: { existingId?: string; query?: string; remove: boolean };
+  saving: boolean;
+  onApply: (form: HTMLFormElement, latest: ExperienceDetail) => void;
 }): React.JSX.Element {
-  const { data, error, refresh } = useMemory({
+  const { data, error, refresh, loading } = useMemory({
     library,
     q: review.query,
     selected: target.kind === 'create' ? review.existingId : target.topic.id,
@@ -190,6 +198,14 @@ function Latest({
   const itemId = target.kind === 'finding' ? target.item?.id : undefined;
   const observations =
     detail?.observations.filter((item) => !itemId || item.id === itemId) ?? [];
+  const canApply =
+    target.kind !== 'create' &&
+    !!detail &&
+    detail.id === target.topic.id &&
+    (!itemId || observations.length > 0) &&
+    (target.kind !== 'link' ||
+      !target.link ||
+      detail.relations.some((link) => link.to === target.link?.to));
   return (
     <div className="memory-latest">
       <QueryError error={error} refresh={refresh} />
@@ -239,6 +255,32 @@ function Latest({
                 </p>
               ))
             : null}
+          {canApply && itemId && !review.remove ? (
+            <p>
+              Only edited fields will be replaced. Conditions and evidence are
+              each saved as a whole list.
+            </p>
+          ) : null}
+          {canApply && !error && !loading ? (
+            <button
+              type="button"
+              className={
+                review.remove
+                  ? 'memory-primary memory-danger'
+                  : 'memory-primary'
+              }
+              disabled={saving}
+              onClick={(event) => {
+                const form = event.currentTarget.form;
+                if (form && (review.remove || form.reportValidity()))
+                  onApply(form, detail);
+              }}
+            >
+              {review.remove
+                ? 'Confirm removal of latest version'
+                : 'Apply draft to latest version'}
+            </button>
+          ) : null}
         </>
       ) : data ? (
         target.kind === 'create' ? (
@@ -270,6 +312,8 @@ export function Editor({
   const [review, setReview] = useState<{
     existingId?: string;
     query?: string;
+    remove: boolean;
+    attempt: number;
   }>();
   const [confirm, setConfirm] = useState<'remove' | 'discard' | null>(null);
   const dialog = useGuardedDialog(dirty, saving, onClose);
@@ -300,18 +344,17 @@ export function Editor({
     else if (dirty) setConfirm('discard');
     else onClose();
   }
-  async function submit(form: HTMLFormElement): Promise<void> {
-    if (saving || review) return;
+  async function submit(
+    form: HTMLFormElement,
+    latest?: ExperienceDetail,
+  ): Promise<void> {
+    if (saving || (review && !latest)) return;
+    const removing = review?.remove ?? confirm === 'remove';
     setFailure('');
     try {
-      const edit = change(
-        library,
-        target,
-        new FormData(form),
-        confirm === 'remove',
-      );
+      const edit = change(library, target, new FormData(form), removing);
       setSaving(true);
-      const id = await saveMemory(edit);
+      const id = await saveMemory(latest ? reviewedEdit(edit, latest) : edit);
       onSaved(id);
     } catch (error) {
       setSaving(false);
@@ -319,6 +362,8 @@ export function Editor({
       setFailure(error instanceof Error ? error.message : String(error));
       if (error instanceof ReviewRequired)
         setReview({
+          attempt: (review?.attempt ?? 0) + 1,
+          remove: removing,
           existingId: error.existingId,
           query:
             target.kind === 'create'
@@ -327,13 +372,17 @@ export function Editor({
         });
     }
   }
+  const keepEditing = (): void => {
+    setConfirm(null);
+    if (review?.remove) setReview({ ...review, remove: false });
+  };
   const changed = (): void => {
     if (target.kind === 'create' && review) {
       setReview(undefined);
       setFailure('');
     }
     setDirty(true);
-    setConfirm(null);
+    keepEditing();
   };
   return (
     <dialog
@@ -428,7 +477,14 @@ export function Editor({
           <div className="memory-failure" role="alert">
             {failure}
             {review ? (
-              <Latest target={target} library={library} review={review} />
+              <Latest
+                key={review.attempt}
+                target={target}
+                library={library}
+                review={review}
+                saving={saving}
+                onApply={(form, latest) => void submit(form, latest)}
+              />
             ) : null}
           </div>
         ) : null}
@@ -447,7 +503,7 @@ export function Editor({
               <button
                 type="button"
                 className="quiet-button"
-                onClick={() => setConfirm(null)}
+                onClick={keepEditing}
               >
                 Keep editing
               </button>
@@ -472,7 +528,16 @@ export function Editor({
             </>
           ) : (
             <>
-              {remove && !review ? (
+              {review?.remove ? (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={saving}
+                  onClick={keepEditing}
+                >
+                  Keep editing
+                </button>
+              ) : remove && !review ? (
                 <button
                   type="button"
                   className="memory-action memory-remove"

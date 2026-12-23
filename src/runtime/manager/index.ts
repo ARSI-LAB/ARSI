@@ -28,7 +28,7 @@ import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js'
 import { object, string, digest } from '../../shared/json.js';
 import { readYaml } from '../loaders/yaml.js';
 import { callIdentity, type CallExecutor } from './calls.js';
-import { ExperimentExecution } from './execution.js';
+import { ExperimentExecution, waitForExecution } from './execution.js';
 import {
   withSavedExperiment,
   type SavedExperiment,
@@ -680,25 +680,13 @@ export class Manager {
     };
     const diagnostics = new Set<Promise<void>>();
     const businessTasks = new Set<Promise<unknown>>();
-    const businessWait = async <T>(
+    const businessWait = <T>(
       job: Promise<T>,
       waitSignal = signal,
     ): Promise<T> => {
       businessTasks.add(job);
       void job.finally(() => businessTasks.delete(job)).catch(() => {});
-      let abort: (() => void) | undefined;
-      try {
-        return await Promise.race([
-          job,
-          new Promise<never>((_resolve, reject) => {
-            abort = () => reject(waitSignal.reason);
-            if (waitSignal.aborted) abort();
-            else waitSignal.addEventListener('abort', abort, { once: true });
-          }),
-        ]);
-      } finally {
-        if (abort) waitSignal.removeEventListener('abort', abort);
-      }
+      return waitForExecution(job, waitSignal);
     };
     const diagnose = (
       eventName: string,
@@ -834,7 +822,13 @@ export class Manager {
         environment.bind({
           bindings: activation.bindings,
           application: recipe.application.toJSON(),
-          ...prepareEvolutionAgents(recipe, this.directory, events, retryCalls),
+          ...prepareEvolutionAgents(
+            recipe,
+            this.directory,
+            events,
+            activation,
+            retryCalls,
+          ),
           dispatch,
           deadline:
             elapsedWallMs === undefined

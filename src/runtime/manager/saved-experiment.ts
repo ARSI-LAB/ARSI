@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type {
   Binding,
   JsonObject,
@@ -12,12 +13,15 @@ import { ExperimentRecords } from '../storage/experiment-records.js';
 import { BudgetLedger } from './budget.js';
 import type { CallExecutor } from './calls.js';
 import { assertDefinitionLock } from './definition-lock.js';
-import { ExperimentExecution } from './execution.js';
+import { ExperimentExecution, waitForExecution } from './execution.js';
+import { CleanupDeadlineExceeded, CleanupLifecycle } from './cleanup.js';
 import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
 import type { Manager } from './index.js';
+import { readRetryCalls } from './retry.js';
 
 interface IndependentExecution {
   context: RuntimeContext;
+  prior?: JsonObject;
   invoke: CallExecutor['invoke'];
   readonly usage: Record<string, number>;
   readonly diagnostics: readonly string[];
@@ -31,6 +35,7 @@ export interface SavedExperiment {
   /** Acquire exclusive access only when the caller commits to running operations. */
   execute(
     bindings: Record<string, Binding>,
+    selectPrior: (context: RuntimeContext) => Promise<JsonObject | undefined>,
     operation: (execution: IndependentExecution) => Promise<JsonObject>,
   ): Promise<JsonObject>;
 }
@@ -63,7 +68,7 @@ export async function withSavedExperiment(
     recipe,
     registry,
     context: base,
-    async execute(bindings, operation) {
+    async execute(bindings, selectPrior, operation) {
       signal.throwIfAborted();
       const gate = await acquireResourceGate(manager.directory);
       let unlock: () => Promise<void>;
@@ -85,6 +90,12 @@ export async function withSavedExperiment(
             'Experiment definition changed. Run the command again.',
           );
         signal.throwIfAborted();
+        const prior = await selectPrior(base);
+        const retryCalls =
+          typeof prior?.callId === 'string'
+            ? await readRetryCalls(base.facts, id, prior.callId)
+            : undefined;
+        signal.throwIfAborted();
         const diagnostics: string[] = [];
         const diagnose = (name: string, error: unknown): void => {
           diagnostics.push(name + ': ' + records.describeError(error));
@@ -103,34 +114,69 @@ export async function withSavedExperiment(
         const cleanup = new AbortController();
         const { calls } = execution.bind({
           bindings,
+          retryCalls,
+          retryRef: retryCalls ? 'retry-' + randomUUID() : undefined,
           revisionRefs: {},
           cleanup: cleanup.signal,
           onFailure: (error, caller) => diagnose(caller.bindingId, error),
         });
+        let result: JsonObject;
+        let timedOut = false;
+        let pendingReceiptIds: string[];
         try {
-          return await operation({
+          result = await operation({
+            prior,
             context: execution.context('_root', 'root'),
-            invoke: calls.invoke,
+            invoke(binding, input, caller, path, options) {
+              caller.signal.throwIfAborted();
+              return waitForExecution(
+                calls.invoke(binding, input, caller, path, options),
+                caller.signal,
+              );
+            },
             get usage() {
               return budget.usage;
             },
             diagnostics,
           });
+        } catch (error) {
+          if (
+            !signal.aborted ||
+            controller.signal.aborted ||
+            error !== signal.reason
+          )
+            throw error;
+          result = {
+            status: 'cancelled',
+            reason: records.describeError(error),
+          };
         } finally {
           calls.close();
           execution.events.stop();
-          try {
-            await calls.idle();
-            await calls.unconfirmed();
-          } finally {
+          const drain = async () => {
             try {
+              await calls.idle();
               await execution.instances.disposeAll();
             } finally {
-              cleanup.abort();
               await execution.events.dispose();
             }
+          };
+          try {
+            await CleanupLifecycle.bounded(
+              drain(),
+              recipe.budget.cleanupReserveMs ?? 5000,
+            );
+          } catch (error) {
+            if (!(error instanceof CleanupDeadlineExceeded)) throw error;
+            timedOut = true;
+          } finally {
+            cleanup.abort();
           }
+          pendingReceiptIds = await calls.unconfirmed();
         }
+        if (timedOut || pendingReceiptIds.length)
+          return { ...result, cleanupStatus: 'unconfirmed', pendingReceiptIds };
+        return result;
       } finally {
         await unlock();
       }

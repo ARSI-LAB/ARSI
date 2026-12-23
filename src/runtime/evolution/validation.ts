@@ -41,7 +41,7 @@ export const evolutionAgentBinding = '_evolutionAgent';
 interface Resolution {
   policy: Policy;
   override?: JsonValue;
-  ignoreDefaults?: boolean;
+  backfill?: boolean;
   recipeDirectory: string;
   rootDirectory?: string;
   runtimeDirectory?: string;
@@ -163,7 +163,7 @@ export async function validateRuntimeEvolution(
   source: Resolution,
 ): Promise<MemoryConfig | ReflectionConfig | undefined> {
   const { policy, registry, bindings, override } = source;
-  const fallback = source.ignoreDefaults ? undefined : policy.defaults[kind];
+  const fallback = source.backfill ? undefined : policy.defaults[kind];
   const enabled = override ?? fallback;
   if (enabled === false || (kind === 'reflection' && enabled === undefined))
     return undefined;
@@ -203,6 +203,12 @@ export async function validateRuntimeEvolution(
             label,
           ),
         };
+  if (parsed.kind === 'memory' && source.backfill) {
+    // Validate the file format, but do not resolve online steps or delivery bindings.
+    delete parsed.declaration.trigger;
+    parsed.declaration.targets = { include: [] };
+    parsed.declaration.recommendation = false;
+  }
   const { declaration } = parsed;
   const directory = file ? dirname(file) : source.recipeDirectory;
   const trigger = compileTrigger(

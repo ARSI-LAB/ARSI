@@ -39,6 +39,8 @@ import {
 
 const logger = getLogger(['arsi', 'runtime', 'cleanup']);
 
+export class CleanupDeadlineExceeded extends Error {}
+
 type CleanupState = 'idle' | 'pending' | 'failed' | 'released';
 
 /** Retains ownership after a deadline or failed external disposal until settlement/reconciliation. */
@@ -84,10 +86,13 @@ export class CleanupLifecycle {
   async within<T>(job: Promise<T>): Promise<T> {
     if (this.reserveMs === undefined) return job;
     this.deadline ??= Date.now() + this.reserveMs;
-    return this.bounded(job, Math.max(0, this.deadline - Date.now()));
+    return CleanupLifecycle.bounded(
+      job,
+      Math.max(0, this.deadline - Date.now()),
+    );
   }
 
-  private async bounded<T>(
+  static async bounded<T>(
     job: Promise<T>,
     milliseconds: number | undefined,
   ): Promise<T> {
@@ -100,7 +105,7 @@ export class CleanupLifecycle {
           timer = setTimeout(
             () =>
               reject(
-                new Error(
+                new CleanupDeadlineExceeded(
                   'Cleanup deadline exceeded; cleanup is still pending',
                 ),
               ),
@@ -241,7 +246,7 @@ export class CleanupLifecycle {
         this.reserveMs === undefined ? undefined : Date.now() + this.reserveMs;
       job = this.attempt(this.retryPreparation);
     }
-    await this.bounded(job, this.reserveMs);
+    await CleanupLifecycle.bounded(job, this.reserveMs);
   }
 
   /** Caller confirms all failed external disposals have been reconciled outside Runtime. */

@@ -85,7 +85,7 @@ export interface CallExecutor {
   readonly pending: number;
   close(): void;
   idle(): Promise<void>;
-  unconfirmed(): Promise<void>;
+  unconfirmed(): Promise<string[]>;
 }
 
 interface AgentCallOptions {
@@ -347,6 +347,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const output = checkedOutput(prior.output);
         if (agentInput?.capture)
           await verifyEditSnapshot(ctx, string(object(output).snapshotRef));
+        if (agentInput)
+          activeTools(ctx)?.restoreReceipt?.(object(prior.metadata ?? {}));
         if (agentInput && caller.callId !== 'root')
           await records.reuseAgent(prior, caller.idempotencyKey);
         reportReuse?.(prior);
@@ -482,12 +484,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
         };
-        const startAttempt = async (operation?: OperationCharge) => {
-          await mkdir(ctx.directory, { recursive: true });
-          await records.startCall(receipt, operation, prior ?? undefined);
-        };
-        if (traceAttemptId) await startAttempt();
-        else await admit(ctx, startAttempt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
         const label = callLabel(
@@ -506,7 +502,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           const durationMs = performance.now() - start;
           return { durationMs, duration: formatDuration(durationMs) };
         };
-        logger.debug('Running {label}', { ...info, label, activeTask });
         let committed = false;
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
@@ -529,6 +524,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               finishedAt: new Date().toISOString(),
             });
             committed = true;
+            uncertain.delete(callId);
             return true;
           });
           writes = write.then(
@@ -537,7 +533,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           );
           return write;
         };
-        uncertain.set(callId, async () => {
+        const markUnknown = async (): Promise<void> => {
           if (
             await commit({
               status: 'unknown',
@@ -562,7 +558,28 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               options.diagnose('rsi/call-unknown', error);
             }
           }
-        });
+        };
+        const startAttempt = async (operation?: OperationCharge) => {
+          await mkdir(ctx.directory, { recursive: true });
+          if (!accepting)
+            throw new Error('Experiment no longer accepts business calls');
+          const opening = records.startCall(
+            receipt,
+            operation,
+            prior ?? undefined,
+          );
+          // A terminal receipt must follow its start, even if cancellation came first.
+          uncertain.set(callId, () => opening.then(markUnknown));
+          try {
+            await opening;
+          } catch (error) {
+            uncertain.delete(callId);
+            throw error;
+          }
+        };
+        if (traceAttemptId) await startAttempt();
+        else await admit(ctx, startAttempt);
+        logger.debug('Running {label}', { ...info, label, activeTask });
         let output: JsonValue;
         try {
           const decision = await ctx.event.waterfall(
@@ -671,7 +688,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           throw error;
         } finally {
           childFailures.delete(callId);
-          uncertain.delete(callId);
           logger.trace('Settled {label}', {
             ...info,
             label,
@@ -774,6 +790,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     },
     async unconfirmed() {
       await Promise.allSettled([...uncertain.values()].map((mark) => mark()));
+      return [...uncertain.keys()];
     },
   };
 }

@@ -2,6 +2,7 @@ import test from 'node:test';
 import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { declaredAgentTools } from '../../src/shared/agent-delivery.js';
 import { createAgentOpenCode } from '../../src/plugins/agent-opencode/service.js';
 import {
   agentFixture,
@@ -10,6 +11,17 @@ import {
 } from '../fixtures/agent-execution.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+
+test('OpenCode rejects restricted review sessions before launching a native process', async (t) => {
+  const f = await agentFixture();
+  t.after(() => f.close());
+  const scope = f.context.extend({ [declaredAgentTools]: true });
+  const agent = await createAgentOpenCode({}, scope);
+  await assert.rejects(
+    f.execute(agent, f.request, scope),
+    /OpenCode cannot restrict native tools/,
+  );
+});
 
 test('OpenCode records its V2 parts and returns only the stopped final message', async (t) => {
   const nativeConfig = String.raw`{

@@ -1,3 +1,4 @@
+import type { JsonObject } from '../../contracts/index.js';
 import { canonical, object } from '../../shared/json.js';
 import {
   allExperiences,
@@ -97,10 +98,20 @@ export class MemorySync {
       this.pulled = { head, remote, base: this.conflicts.size ? base : head };
     });
   }
+  /** The conflict ref hashes all three sides. resolveShared rechecks the current local objects. */
+  restoreResolution({ conflictRef, resolution }: JsonObject): void {
+    if (
+      typeof conflictRef === 'string' &&
+      this.conflicts.has(conflictRef) &&
+      (resolution === 'local' || resolution === 'remote')
+    )
+      this.resolve(conflictRef, resolution);
+  }
   resolve(ref: string, choice: 'local' | 'remote'): void {
     const conflict = this.conflicts.get(ref);
     if (!conflict) throw new Error('Missing shared conflict. Read it again.');
     this.lib.write((db) => {
+      this.signal?.throwIfAborted();
       const local = allExperiences(db);
       const after = resolveShared(local, conflict, choice);
       applyGraph(db, this.lib, local, after);

@@ -9,7 +9,7 @@ import type {
   Observation,
 } from '../../contracts/index.js';
 import { fields, nonempty, stringList } from '../../shared/experience.js';
-import { canonical, json, string } from '../../shared/json.js';
+import { canonical, json, object, string, strings } from '../../shared/json.js';
 import {
   MemoryConflict,
   MemoryReads,
@@ -102,6 +102,7 @@ export interface MemoryWork {
 }
 interface ToolOptions {
   role: MemoryRole;
+  replayKey?: string;
   lib: ExperienceLibrary;
   config: MemoryConfig;
   work?: MemoryWork;
@@ -127,13 +128,73 @@ export class MemoryTools implements RuntimeTools {
   constructor(private readonly options: ToolOptions) {
     this.tools = memoryTools(options.role);
   }
+  get replayKey(): string | undefined {
+    return this.options.replayKey;
+  }
   receiptMetadata(
     bindingId: string,
     input: JsonObject,
   ): JsonObject | undefined {
+    const { work, role } = this.options;
+    if (work && (role === 'analyzer' || role === 'organizer')) {
+      const { taskId } = work;
+      return {
+        memoryStage: {
+          taskId,
+          role,
+          queried: [...this.queried],
+          failedWrite: this.failedWrite ?? null,
+          changes: work.changes.filter((change) => change.taskId === taskId),
+          conflicts: [...work.conflicts.values()]
+            .filter(
+              (conflict) => role === 'organizer' || conflict.taskId === taskId,
+            )
+            .map((entry) => ({ ...entry })),
+        },
+      };
+    }
     if (!this.queries.length || (!input.memory && bindingId !== '_recommender'))
       return;
     return { memoryQueries: structuredClone(this.queries) };
+  }
+  restoreReceipt(metadata: JsonObject): void {
+    const { work, role } = this.options;
+    if (!work || (role !== 'analyzer' && role !== 'organizer')) return;
+    const stage = object(metadata.memoryStage, 'saved stage tools');
+    if (
+      stage.taskId !== work.taskId ||
+      stage.role !== role ||
+      !Array.isArray(stage.changes) ||
+      !Array.isArray(stage.conflicts)
+    )
+      throw new Error('Saved stage tools do not match the review.');
+    for (const id of strings(stage.queried)) this.queried.add(id);
+    if (stage.failedWrite !== null)
+      this.failedWrites.set('replay', string(stage.failedWrite));
+    for (const raw of stage.changes) {
+      const change = object(raw);
+      if (change.taskId !== work.taskId)
+        throw new Error('Saved change belongs to another review.');
+      if (role === 'organizer') work.sync?.restoreResolution(change);
+      work.changes.push(change);
+    }
+    if (role === 'organizer') work.conflicts.clear();
+    for (const raw of stage.conflicts) {
+      const entry = object(raw);
+      const ref = string(entry.ref);
+      work.conflicts.set(ref, {
+        ref,
+        taskId: string(entry.taskId),
+        input: object(entry.input),
+        message: string(entry.message),
+        ...(typeof entry.existingId === 'string'
+          ? { existingId: entry.existingId }
+          : {}),
+        ...(typeof entry.retriedBy === 'string'
+          ? { retriedBy: entry.retriedBy }
+          : {}),
+      });
+    }
   }
   handles(name: string): boolean {
     return this.tools.some((tool) => tool.name === name);
@@ -335,7 +396,7 @@ export class MemoryTools implements RuntimeTools {
           'Confirm a shared conflict with resolution local or remote.',
         );
       work.sync.resolve(ref, resolution);
-      work.changes.push({ conflictRef: ref, resolution });
+      work.changes.push({ taskId: work.taskId, conflictRef: ref, resolution });
       return { resolved: ref };
     }
     if (local) {

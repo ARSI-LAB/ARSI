@@ -9,6 +9,7 @@ import { stringify } from 'yaml';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { object, string } from '../../src/shared/json.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
+import { PersistenceError } from '../../src/runtime/storage/persistence-error.js';
 import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { parseCallDetail } from '../../web/api/observation-client.js';
@@ -452,6 +453,188 @@ test('Failed and omitted calls stay pending, skip ordinary triggers and are retr
   );
 });
 
+test('An unfinished Organizer keeps the Analyzer edit and leaves the call eligible for backfill', async (t) => {
+  let reviews = 0;
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) {
+        await inspectAssignment(data, ctx);
+        if (!reviews)
+          await ctx.callAgentTool('memory_write', {
+            topic: 'Batch',
+            changes: [
+              {
+                op: 'add_observation',
+                observation: { finding: 'Keep this edit.' },
+              },
+            ],
+          });
+        return reviewed;
+      }
+      return ++reviews === 1
+        ? {
+            text: JSON.stringify({
+              reviewed: false,
+              report: 'Interrupted reconciliation.',
+            }),
+          }
+        : reviewed;
+    },
+    {},
+    1,
+  );
+  await f.run();
+  const status = () =>
+    f.lib.read(
+      (db) => db.prepare('SELECT status FROM experiment_records').get()?.status,
+    );
+  assert.equal(status(), 'pending');
+  assert.equal(
+    snapshotLibrary(f.lib).experiences[0]?.observations[0]?.finding,
+    'Keep this edit.',
+  );
+  const retry = await backfillMemory(f.manager, 'test');
+  assert.equal(reviews, 2);
+  assert.equal(status(), 'processed');
+  assert.equal(retry.status, 'no-change');
+  assert.equal(snapshotLibrary(f.lib).experiences.length, 1);
+});
+
+test('Resume reports a committed batch without replaying reviews or edits', async (t) => {
+  const stages: string[] = [];
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) {
+        stages.push('lead');
+        return { text: JSON.stringify(assignments(data)) };
+      }
+      if (data.task) {
+        stages.push('analyzer');
+        await inspectAssignment(data, ctx);
+        if (object(data.task).id === 'task-1')
+          await ctx.callAgentTool('memory_write', {
+            topic: 'Batch',
+            changes: [
+              { op: 'add_observation', observation: { finding: 'Only once.' } },
+            ],
+          });
+      } else stages.push('organizer');
+      return reviewed;
+    },
+    {},
+    1,
+    [
+      { id: 'first', type: 'invoke', use: 'driver' },
+      { id: 'second', type: 'invoke', use: 'driver' },
+    ],
+  );
+  const facts = f.manager.records('test');
+  const write = facts.write.bind(facts);
+  facts.write = async (kind, key, value) => {
+    if (kind === 'evolution-runs' && value.status === 'updated') {
+      facts.write = write;
+      throw new Error('Interrupted after SQLite commit');
+    }
+    await write(kind, key, value);
+  };
+  const processed = () =>
+    f.lib.read(
+      (db) =>
+        db
+          .prepare(
+            "SELECT callId FROM experiment_records WHERE status='processed'",
+          )
+          .all().length,
+    );
+  await assert.rejects(f.run(), /Interrupted after SQLite commit/);
+  assert.equal(processed(), 2);
+  const result = await f.manager.run(
+    join(f.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.equal(result.status, 'succeeded');
+  assert.equal(processed(), 2);
+  assert.deepEqual(stages, ['lead', 'analyzer', 'analyzer', 'organizer']);
+  const [run] = (await f.manager.records('test').list('evolution-runs')).filter(
+    (run) => run.kind === 'memory' && run.status === 'updated',
+  );
+  assert.ok(Array.isArray(run.processedRefs) && run.processedRefs.length === 2);
+  assert.ok(Array.isArray(run.changes) && run.changes.length === 1);
+  assert.equal(snapshotLibrary(f.lib).experiences[0]?.observations.length, 1);
+});
+
+test('Resume restores Analyzer inspections, edits and unresolved conflicts before retrying the Organizer', async (t) => {
+  let analyses = 0;
+  const received: JsonObject[] = [];
+  let pending = '';
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) {
+        analyses++;
+        const source = await inspectAssignment(data, ctx);
+        if (object(data.task).id !== 'task-1') return reviewed;
+        pending = string(source.callId);
+        const edit = {
+          topic: 'Batch',
+          changes: [
+            {
+              op: 'add_observation',
+              observation: { finding: 'Committed once.' },
+            },
+          ],
+        };
+        await ctx.callAgentTool('memory_write', edit);
+        const duplicate = object(await ctx.callAgentTool('memory_write', edit));
+        assert.ok(duplicate.conflictRef);
+      } else {
+        received.push(data);
+        if (received.length === 1)
+          throw new PersistenceError(
+            new Error('Interrupted before reconciliation'),
+          );
+      }
+      return reviewed;
+    },
+    {},
+    1,
+    [
+      { id: 'first', type: 'invoke', use: 'driver' },
+      { id: 'second', type: 'invoke', use: 'driver' },
+    ],
+  );
+  await assert.rejects(f.run(), /Interrupted before reconciliation/);
+  const result = await f.manager.run(
+    join(f.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.equal(result.status, 'succeeded');
+  assert.equal(analyses, 2);
+  assert.equal(received.length, 2);
+  for (const field of ['changes', 'localConflicts']) {
+    const original = received[0][field];
+    assert.ok(Array.isArray(original) && original.length === 1);
+    assert.deepEqual(received[1][field], original);
+  }
+  const rows = f.lib.read((db) =>
+    db.prepare('SELECT callId, status FROM experiment_records').all(),
+  )!;
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((row) => row.callId === pending)?.status, 'pending');
+  assert.equal(rows.find((row) => row.callId !== pending)?.status, 'processed');
+  assert.equal(snapshotLibrary(f.lib).experiences[0]?.observations.length, 1);
+});
+
 test('A failed business step is registered without an automatic review', async (t) => {
   let agents = 0;
   const f = await setup(
@@ -481,19 +664,32 @@ test('A failed business step is registered without an automatic review', async (
 
 test('An exhausted local review budget preserves other receipts and defers only the unfinished review', async (t) => {
   const batches: number[] = [];
+  const firstDeadline = new AbortController();
+  const consolidated = new Map<string, unknown>();
+  let subscribed = false;
   const f = await setup(
     t,
-    async () => ({}),
+    async (ctx) => {
+      if (!subscribed) {
+        subscribed = true;
+        // Expire only the first review, independently of filesystem speed on CI.
+        t.mock.method(AbortSignal, 'timeout', () => firstDeadline.signal, {
+          times: 1,
+        });
+        ctx.event.on('rsi/memory-consolidated', (event) => {
+          consolidated.set(event.evolutionId, event.processedRefs);
+        });
+      }
+      return {};
+    },
     async (request, ctx) => {
       const data = messageData(request.message);
       if (data.calls) {
         const tasks = assignments(data);
         batches.push(tasks.length);
         if (batches.length === 1) {
-          await new Promise<void>((resolve) =>
-            ctx.signal.addEventListener('abort', () => resolve(), {
-              once: true,
-            }),
+          firstDeadline.abort(
+            new DOMException('Review timed out', 'TimeoutError'),
           );
           ctx.signal.throwIfAborted();
         }
@@ -502,13 +698,19 @@ test('An exhausted local review budget preserves other receipts and defers only 
       if (data.task) await inspectAssignment(data, ctx);
       return reviewed;
     },
-    { budget: { timeoutSeconds: 1 } },
+    { budget: { timeoutSeconds: 60 } },
     3,
   );
   await f.run();
   const runs = await f.manager.records('test').list('evolution-runs');
   assert.deepEqual(batches, [1, 1, 2]);
   assert.equal(runs[0]?.status, 'rejected');
+  assert.equal(consolidated.size, runs.length);
+  for (const run of runs)
+    assert.deepEqual(
+      consolidated.get(string(run.evolutionId)),
+      run.processedRefs,
+    );
   assert.equal(object((runs[0]?.results as JsonObject[])[0]).status, 'pending');
   assert.equal(
     f.lib.read(
@@ -838,13 +1040,20 @@ test('A second conflicting edit stays pending until the Organizer reads and reso
   }
 });
 
-test('Resuming a failed Agent keeps the original delivery while a fresh lookup reads the edited topic', async (t) => {
-  let recommended = 0;
+async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
+  const recommended: string[] = [];
+  let task = message;
   const messages: JsonObject[] = [];
   let id = '';
   const f = await setup(
     t,
     async (ctx) => {
+      ctx.event.on('rsi/before-agent-invoke', async (event, next) => {
+        const result = await next();
+        if (event.input.message !== message || result.kind !== 'proceed')
+          return result;
+        return { ...result, input: { ...result.input, message: task } };
+      });
       const cwd = await prepareAgentProject(
         ctx,
         'Review the batch',
@@ -856,13 +1065,13 @@ test('Resuming a failed Agent keeps the original delivery while a fresh lookup r
     },
     async (request, ctx) => {
       if (ctx.bindingId === '_recommender') {
-        recommended++;
+        recommended.push(string(messageData(request.message).task));
         const topic = object(await ctx.callAgentTool('memory_read', { id }));
         return {
           text: JSON.stringify([(topic.observations as JsonObject[])[0]!.id]),
         };
       }
-      if (request.message === message) {
+      if (request.message === task) {
         messages.push(object(request.memory));
         if (messages.length === 1)
           throw new Error('Interrupted business Agent');
@@ -894,15 +1103,17 @@ test('Resuming a failed Agent keeps the original delivery while a fresh lookup r
     before: { id: original.id, finding: original.finding },
     after: { finding: 'New advice' },
   });
+  if (changed) task = 'Optimize throughput';
   const resumed = await f.manager.run(
     join(f.manager.rootDirectory, 'recipe.yaml'),
     { id: 'test', resume: true },
   );
   assert.equal(resumed.status, 'succeeded');
-  assert.equal(recommended, 1);
+  assert.deepEqual(recommended, changed ? [message, task] : [message]);
   assert.equal(messages.length, 2);
-  assert.deepEqual(messages[1], messages[0]);
-  assert.match(JSON.stringify(messages[1]), /Original advice/);
+  assert.match(JSON.stringify(messages[0]), /Original advice/);
+  if (changed) assert.match(JSON.stringify(messages[1]), /New advice/);
+  else assert.deepEqual(messages[1], messages[0]);
   assert.equal(
     f.lib.read(
       (db) =>
@@ -911,7 +1122,12 @@ test('Resuming a failed Agent keeps the original delivery while a fresh lookup r
     ),
     1,
   );
-});
+}
+
+test('Resuming a failed Agent keeps the original delivery while a fresh lookup reads the edited topic', (t) =>
+  retryDelivery(t, false));
+test('A changed admission decision at the same retry path selects new advice', (t) =>
+  retryDelivery(t, true));
 
 test('Newly completed Agent traces invalidate a stale write and reopen a previously processed call', async (t) => {
   let file = '';
@@ -992,6 +1208,90 @@ test('Newly completed Agent traces invalidate a stale write and reopen a previou
   assert.equal(status(), 'processed');
 });
 test(
+  'A resumed Organizer receipt publishes the confirmed local side of a shared conflict',
+  { timeout: 120000 },
+  async (t) => {
+    let resolutions = 0;
+    const f = await setup(
+      t,
+      async () => ({}),
+      async (request, ctx) => {
+        const data = messageData(request.message);
+        if (data.calls) return { text: JSON.stringify(assignments(data)) };
+        if (data.task) await inspectAssignment(data, ctx);
+        else {
+          assert.ok(
+            Array.isArray(data.sharedConflicts) &&
+              data.sharedConflicts.length === 1,
+          );
+          const conflictRef = object(data.sharedConflicts[0]).ref;
+          await ctx.callAgentTool('memory_read', { conflictRef });
+          await ctx.callAgentTool('memory_write', {
+            conflictRef,
+            resolution: 'local',
+          });
+          resolutions++;
+        }
+        return reviewed;
+      },
+      {},
+      1,
+    );
+    const remote = join(f.manager.rootDirectory, 'memory.git');
+    execFileSync('git', ['init', '--bare', '-q', remote], {
+      windowsHide: true,
+    });
+    await writeFile(
+      join(f.manager.rootDirectory, 'memory.yaml'),
+      stringify({ shared: remote, recommendation: false }),
+    );
+    const { id } = editLibrary(f.manager.directory, {
+      op: 'create',
+      topic: 'Batch',
+      first: { finding: 'base' },
+    });
+    const initial = new MemorySync(f.lib, remote, 262144);
+    await initial.pull();
+    assert.equal(await initial.publish(), 'pushed');
+    const peer = new ExperienceLibrary(f.manager.directory, 'peer');
+    const sync = new MemorySync(peer, remote, 262144);
+    await sync.pull();
+    const finding = (lib: ExperienceLibrary) =>
+      snapshotLibrary(lib).experiences[0].observations[0];
+    const before = { id: finding(peer).id, finding: 'base' };
+    for (const library of ['default', 'peer'])
+      editLibrary(f.manager.directory, {
+        op: 'finding',
+        library,
+        id,
+        before,
+        after: { finding: library },
+      });
+    assert.equal(await sync.publish(), 'pushed');
+    const facts = f.manager.records('test');
+    const write = facts.write.bind(facts);
+    let interrupted = false;
+    facts.write = async (kind, key, value) => {
+      if (kind === 'evolution-runs' && resolutions && !interrupted) {
+        interrupted = true;
+        throw new Error('Interrupted after Organizer receipt');
+      }
+      await write(kind, key, value);
+    };
+    await assert.rejects(f.run(), /Interrupted after Organizer receipt/);
+    const result = await f.manager.run(
+      join(f.manager.rootDirectory, 'recipe.yaml'),
+      { id: 'test', resume: true },
+    );
+    assert.equal(result.status, 'succeeded');
+    assert.equal(resolutions, 1);
+    await sync.pull();
+    assert.equal(finding(peer).finding, 'default');
+    assert.equal(sync.conflicts.size, 0);
+  },
+);
+
+test(
   'A shared backfill with no pending calls runs only the Organizer on conflict and otherwise publishes local edits without an Agent',
   { timeout: 120000 },
   async (t) => {
@@ -1069,7 +1369,12 @@ test(
     assert.deepEqual(stages, ['organizer']);
     assert.equal(finding(f.lib).finding, 'peer edit');
     edit(f.lib, 'default', 'dashboard edit');
-    await backfillMemory(f.manager, 'test');
+    const publish = await backfillMemory(f.manager, 'test');
+    assert.equal(publish.syncStatus, 'pushed');
+    assert.equal(
+      (await backfillMemory(f.manager, 'test')).syncStatus,
+      'unchanged',
+    );
     assert.deepEqual(stages, ['organizer']);
     await sync.pull();
     assert.equal(finding(peer).finding, 'dashboard edit');

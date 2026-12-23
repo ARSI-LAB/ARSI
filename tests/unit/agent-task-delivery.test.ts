@@ -329,21 +329,22 @@ for (const [code, target] of [
       message: 'Edit.',
       capture: ['candidate'],
     };
-    let blocked: string | undefined;
+    let owner: string | undefined;
+    let workspace: string | undefined;
     let runs = 0;
     const operation: Operation = {
       async execute(input) {
         runs++;
         const cwd = string(object(input).cwd);
-        blocked = target === 'owner' ? dirname(cwd) : cwd;
+        workspace = cwd;
+        owner = dirname(cwd);
         await writeFile(join(cwd, 'candidate/output.txt'), 'delivered');
         return { text: 'Finished.' };
       },
       async dispose() {},
     };
     const original = fs.promises.rm;
-    const failure = Object.assign(new Error('cleanup denied'), { code });
-    let attempted = false;
+    let attemptedOwner = false;
     const warnings = t.mock.method(
       getLogger(['arsi', 'runtime', 'cleanup']),
       'warn',
@@ -352,9 +353,16 @@ for (const [code, target] of [
       fs.promises,
       'rm',
       async (...args: Parameters<typeof rm>) => {
-        if (args[0] === blocked) {
-          attempted = true;
-          throw failure;
+        if (args[0] === owner) attemptedOwner = true;
+        // Recursive rm can report a denied child while removing the owner.
+        if (
+          args[0] === owner ||
+          (target === 'workspace' && args[0] === workspace)
+        ) {
+          throw Object.assign(new Error('cleanup denied'), {
+            code,
+            path: target === 'workspace' ? workspace : owner,
+          });
         }
         await original(...args);
       },
@@ -363,7 +371,7 @@ for (const [code, target] of [
     try {
       const result = execute(operation, request);
       if (code === 'EIO') {
-        await assert.rejects(result, failure);
+        await assert.rejects(result, { code });
         assert.equal(warnings.mock.callCount(), 0);
       } else {
         const delivery = await result;
@@ -380,7 +388,7 @@ for (const [code, target] of [
         assert.equal(warning.callId, context.callId);
         assert.match(string(warning.owner), /^[a-f0-9]{64}$/);
       }
-      assert.ok(attempted);
+      assert.ok(attemptedOwner);
       assert.equal(runs, 1);
       assert.equal(
         (await context.facts.read('agent-delivery', 'agent')).phase,

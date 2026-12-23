@@ -466,7 +466,9 @@ export async function deliverAgentTask(
   } finally {
     if (!preserveWorkspace && !returned) {
       try {
-        if (directory) await removePrivateTree(directory);
+        // After sealing, remove the entire session in one pass so a denied
+        // task directory cannot prevent an attempt to clean its siblings.
+        if (!sealed && directory) await removePrivateTree(directory);
         if (!checkpoint?.session || round > maxSupplements)
           await removePrivateTree(agentSessionDirectory);
       } catch (error) {

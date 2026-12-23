@@ -102,8 +102,6 @@ export function backfillMemory(
         config: config.digest,
         calls: callIds ? [...callIds].sort() : null,
       });
-    const committed = new Set<string>();
-    let syncStatus: string | undefined;
     const outcome = await experiment.execute(
       bindings,
       // The preview can race another writer. Recover only under the experiment lock.
@@ -118,7 +116,6 @@ export function backfillMemory(
           revisionRefs: {},
           trigger: 'backfill',
           callIds,
-          committed,
           priorAttempts: prior ? [prior] : undefined,
           constraints: memoryConstraints(recipe),
           invocation: {
@@ -137,8 +134,6 @@ export function backfillMemory(
           'evolution-runs',
           result.evolutionId,
         );
-        if (typeof record.syncStatus === 'string')
-          syncStatus = record.syncStatus;
         root.signal.throwIfAborted();
         const usage = execution.usage;
         await root.facts.write('evolution-runs', result.evolutionId, {
@@ -160,13 +155,6 @@ export function backfillMemory(
         };
       },
     );
-    if (outcome.status === 'cancelled')
-      return {
-        ...preview,
-        ...outcome,
-        processedRefs: [...committed].map((callId) => ({ origin: id, callId })),
-        ...(config.shared ? { syncStatus: syncStatus ?? 'unknown' } : {}),
-      };
     return { ...preview, ...outcome };
   });
 }

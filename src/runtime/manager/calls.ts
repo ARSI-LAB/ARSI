@@ -83,12 +83,9 @@ export interface CallExecutor {
     options?: AgentCallOptions,
   ): Promise<JsonValue>;
   readonly pending: number;
-  /** Keep ownership of in-flight starts and their queued terminal receipts. */
-  readonly pendingStarts: Promise<void> | undefined;
   close(): void;
   idle(): Promise<void>;
-  /** Track receipt IDs until their terminal writes are confirmed, including after a deadline. */
-  unconfirmed(pending?: Set<string>): Promise<void>;
+  unconfirmed(): Promise<string[]>;
 }
 
 interface AgentCallOptions {
@@ -205,7 +202,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     unfinishedAgentCalls.set(parent, siblings);
   }
   const active = new Map<string, Promise<JsonValue>>();
-  const starting = new Map<string, Promise<void>>();
   const uncertain = new Map<string, () => Promise<void>>();
   const childFailures = new Map<string, unknown>();
   const optionalCalls = new Set<string>();
@@ -567,22 +563,18 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           await mkdir(ctx.directory, { recursive: true });
           if (!accepting)
             throw new Error('Experiment no longer accepts business calls');
-          // Serialize the unknown marker behind the start, even if storage stalls.
           const opening = records.startCall(
             receipt,
             operation,
             prior ?? undefined,
           );
-          starting.set(callId, opening);
-          writes = opening;
-          uncertain.set(callId, markUnknown);
+          // A terminal receipt must follow its start, even if cancellation came first.
+          uncertain.set(callId, () => opening.then(markUnknown));
           try {
             await opening;
           } catch (error) {
             uncertain.delete(callId);
             throw error;
-          } finally {
-            if (starting.get(callId) === opening) starting.delete(callId);
           }
         };
         if (traceAttemptId) await startAttempt();
@@ -790,38 +782,15 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     get pending() {
       return active.size;
     },
-    get pendingStarts() {
-      return starting.size
-        ? Promise.allSettled(starting.values()).then(() => {})
-        : undefined;
-    },
     close() {
       accepting = false;
     },
     async idle() {
       while (active.size) await Promise.allSettled([...active.values()]);
     },
-    async unconfirmed(pending) {
-      const writes = [];
-      for (const [id, mark] of uncertain) {
-        pending?.add(id);
-        const write = mark().then(
-          () => {
-            pending?.delete(id);
-          },
-          (error: unknown) => options.diagnose('call-unconfirmed', error),
-        );
-        // Transfer the start's ownership through the queued terminal write.
-        if (starting.has(id))
-          starting.set(
-            id,
-            write.finally(() => {
-              starting.delete(id);
-            }),
-          );
-        else writes.push(write);
-      }
-      await Promise.all(writes);
+    async unconfirmed() {
+      await Promise.allSettled([...uncertain.values()].map((mark) => mark()));
+      return [...uncertain.keys()];
     },
   };
 }

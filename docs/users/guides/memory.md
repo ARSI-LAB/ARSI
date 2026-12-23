@@ -202,7 +202,7 @@ Use `--dry-run` to check the configuration source, library, Git repository, Agen
 
 Backfill uses the experiment’s locked Memory settings, or built-in defaults if Memory was disabled. `--config` replaces the settings for this invocation and resolves from the current directory. Set `CALL_ID` to a business call ID from the preview. Repeat `--call` to select several. Backfill respects `evidence` and `budget` and ignores `trigger` and `targets`.
 
-If you cancel an active backfill with Ctrl+C, the CLI exits with code `130`. The JSON report shows `status: cancelled`. Check `processedRefs` for calls already committed locally and `syncStatus` for Git publication. If `cleanupStatus` is `unconfirmed`, `pendingReceiptIds` lists outstanding call receipts. The experiment stays locked while a delayed start and its final receipt are written. Once unlocked, repeat the same configuration and call selection to reuse saved reviews and decisions for unchanged material. Calls with `callStatus: unknown` stay pending.
+Press Ctrl+C to cancel backfill. The CLI exits with code `130`. Unfinished calls stay `pending`. Repeat the command with the same settings and call selection to reuse completed reviews when the source material is unchanged.
 
 ## Enable sharing
 

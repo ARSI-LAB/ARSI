@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
-import { MemoryHistory } from '../../src/runtime/evolution/memory-history.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
 import { appendFile, writeFile } from 'node:fs/promises';
 import { stringify } from 'yaml';
@@ -505,7 +504,7 @@ test('An unfinished Organizer keeps the Analyzer edit and leaves the call eligib
   assert.equal(snapshotLibrary(f.lib).experiences.length, 1);
 });
 
-test('Resume completes a partially settled batch without replaying reviews or edits', async (t) => {
+test('Resume reports a committed batch without replaying reviews or edits', async (t) => {
   const stages: string[] = [];
   const f = await setup(
     t,
@@ -536,20 +535,15 @@ test('Resume completes a partially settled batch without replaying reviews or ed
       { id: 'second', type: 'invoke', use: 'driver' },
     ],
   );
-  const complete = MemoryHistory.prototype.complete;
-  t.mock.method(
-    MemoryHistory.prototype,
-    'complete',
-    async function (this: MemoryHistory, ...args: Parameters<typeof complete>) {
-      const changed = await complete.apply(this, args);
-      if (changed)
-        throw new PersistenceError(
-          new Error('Interrupted after first settlement'),
-        );
-      return changed;
-    },
-    { times: 1 },
-  );
+  const facts = f.manager.records('test');
+  const write = facts.write.bind(facts);
+  facts.write = async (kind, key, value) => {
+    if (kind === 'evolution-runs' && value.status === 'updated') {
+      facts.write = write;
+      throw new Error('Interrupted after SQLite commit');
+    }
+    await write(kind, key, value);
+  };
   const processed = () =>
     f.lib.read(
       (db) =>
@@ -559,8 +553,8 @@ test('Resume completes a partially settled batch without replaying reviews or ed
           )
           .all().length,
     );
-  await assert.rejects(f.run(), /Interrupted after first settlement/);
-  assert.equal(processed(), 1);
+  await assert.rejects(f.run(), /Interrupted after SQLite commit/);
+  assert.equal(processed(), 2);
   const result = await f.manager.run(
     join(f.manager.rootDirectory, 'recipe.yaml'),
     { id: 'test', resume: true },

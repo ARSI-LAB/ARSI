@@ -58,7 +58,6 @@ interface MemoryOptions extends CycleOptions {
   trigger: MemoryInput['trigger'];
   constraints?: JsonObject;
   callIds?: string[];
-  committed?: Set<string>;
 }
 export async function remember(
   options: MemoryOptions,
@@ -74,7 +73,7 @@ export async function remember(
     async execute(cycle) {
       context.signal.throwIfAborted();
       const scoped = context.extend({ signal: cycle.signal });
-      const history = new MemoryHistory(scoped, config, options.committed);
+      const history = new MemoryHistory(scoped, config);
       const recovered: MemoryCallResult[] = [];
       const selected = await history.select(
         trigger,
@@ -95,9 +94,11 @@ export async function remember(
           reason: 'No terminal receipt. The business outcome is unknown.',
         });
       }
-      const earlierChanges = Array.isArray(cycle.prior?.changes)
-        ? cycle.prior.changes
-        : [];
+      const earlierChanges =
+        recovered.some((entry) => entry.status === 'processed') &&
+        Array.isArray(cycle.prior?.changes)
+          ? cycle.prior.changes
+          : [];
       const warnings: string[] = [];
       let sync: MemorySync | undefined;
       let syncStatus: Dreaming['syncStatus'];
@@ -208,23 +209,11 @@ export async function remember(
         },
         callIds: selectedIds,
       };
-      const runtime = new Dreaming(
-        history,
-        selected,
-        sync,
-        async (decisions) => {
-          cycle.assertScope();
-          await cycle.save('prepared', {
-            sourceStamps: [...recovered, ...decisions].map(
-              ({ status, ...source }) => ({
-                ...source,
-                decision: status,
-              }),
-            ),
-            changes: [...earlierChanges, ...runtime.changes],
-          });
-        },
-      );
+      const runtime = new Dreaming(history, selected, sync, async () => {
+        await cycle.save('prepared', {
+          changes: [...earlierChanges, ...runtime.changes],
+        });
+      });
       context.signal.throwIfAborted();
       await cycle.save('prepared', {
         ...info,
@@ -288,6 +277,7 @@ export async function remember(
         throw new Error(
           'Memory returned inconsistent or out-of-scope call receipts.',
         );
+      let errors: Map<string, string> | undefined;
       if (config.plugin === 'memory.experience') {
         if (
           digest([...runtime.results.values()]) !== digest(output.results) &&
@@ -295,9 +285,7 @@ export async function remember(
         )
           throw new Error('Unverified Memory processing result.');
       } else {
-        for (const { callId } of processed)
-          if (!(await history.complete(selected, callId)))
-            throw new Error('Memory call already processed: ' + callId);
+        errors = await history.complete(selected, [...completed]);
       }
       const results: MemoryCallResult[] = [
         ...recovered,
@@ -306,8 +294,14 @@ export async function remember(
             origin: context.experimentId,
             callId,
             fingerprint,
-            status: completed.has(callId) ? 'processed' : 'pending',
-            reason: details.get(callId)?.reason ?? output.reason,
+            status:
+              completed.has(callId) && !errors?.has(callId)
+                ? 'processed'
+                : 'pending',
+            reason:
+              errors?.get(callId) ??
+              details.get(callId)?.reason ??
+              output.reason,
           }),
         ),
       ];

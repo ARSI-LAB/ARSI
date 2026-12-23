@@ -51,9 +51,7 @@ export class Dreaming implements MemoryRuntime {
     private readonly history: MemoryHistory,
     private readonly selected: MemorySelection,
     private readonly sync: MemorySync | undefined,
-    private readonly saveDecisions: (
-      decisions: MemoryCallResult[],
-    ) => Promise<void>,
+    private readonly saveChanges: () => Promise<void>,
   ) {
     this.materials = new MemoryMaterials(
       history.context,
@@ -95,7 +93,6 @@ export class Dreaming implements MemoryRuntime {
     const decisions: MemoryCallResult[] = [];
     for (const [id, source] of this.selected) {
       context.signal.throwIfAborted();
-      if (this.results.has(id)) continue;
       const owners = [...this.tasks].filter(([, task]) =>
         task.calls.includes(id),
       );
@@ -122,26 +119,18 @@ export class Dreaming implements MemoryRuntime {
           owners.map(([, task]) => String(task.report!.report)).join(' '),
       });
     }
-    if (!decisions.length) return;
-    // A partial SQLite update must not change the identity of the reviewed batch.
-    await this.saveDecisions(decisions);
-    for (const decision of decisions) {
-      context.signal.throwIfAborted();
-      let result = decision;
-      if (decision.status === 'processed') {
-        try {
-          if (!(await this.history.complete(this.selected, decision.callId)))
-            result = {
-              ...decision,
-              status: 'pending',
-              reason: 'Processing state changed concurrently.',
-            };
-        } catch (error) {
-          checkMemoryFailure(context, error);
-          result = { ...decision, status: 'pending', reason: errorText(error) };
-        }
-      }
-      this.results.set(decision.callId, result);
+    // Graph edits survive an interrupted review. Only the completion flags share a transaction.
+    if (this.changes.length) await this.saveChanges();
+    const eligible = decisions
+      .filter((item) => item.status === 'processed')
+      .map((item) => item.callId);
+    const errors = await this.history.complete(this.selected, eligible);
+    for (const result of decisions) {
+      const error = errors.get(result.callId);
+      this.results.set(
+        result.callId,
+        error ? { ...result, status: 'pending', reason: error } : result,
+      );
     }
   }
   async runPolicy(
@@ -250,6 +239,7 @@ export class Dreaming implements MemoryRuntime {
       if (report.reviewed === false) this.warnings.push(String(report.report));
       return report;
     };
+    let reason: string | undefined;
     try {
       if (calls.length) {
         await policy.execute({
@@ -298,19 +288,16 @@ export class Dreaming implements MemoryRuntime {
           },
         });
       } else if (this.sync?.conflicts.size) await organize([], true);
-      // Retain graph commits, but confirm the batch's local reconciliation before
-      // advancing each call. Publishing to a shared library is independent.
-      const reason =
-        calls.length && reconciliation.reviewed !== true
-          ? 'Organizer did not finish reconciliation. ' +
-            String(reconciliation.report)
-          : undefined;
-      await this.settle(context, reason);
+      if (calls.length && reconciliation.reviewed !== true)
+        reason =
+          'Organizer did not finish reconciliation. ' +
+          String(reconciliation.report);
     } catch (error) {
       checkMemoryFailure(context, error);
-      this.warnings.push(errorText(error));
-      await this.settle(context, errorText(error));
+      reason = errorText(error);
+      this.warnings.push(reason);
     }
+    await this.settle(context, reason);
     if (this.sync) {
       try {
         this.syncStatus = await this.sync.publish(async () => {

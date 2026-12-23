@@ -255,6 +255,12 @@ function Latest({
                 </p>
               ))
             : null}
+          {canApply && itemId && !review.remove ? (
+            <p>
+              Only edited fields will be replaced. Conditions and evidence are
+              each saved as a whole list.
+            </p>
+          ) : null}
           {canApply && !error && !loading ? (
             <button
               type="button"

@@ -11,6 +11,7 @@ import type {
 import { digest, object, string } from '../../shared/json.js';
 import { measurementReference } from '../manager/facts.js';
 import { safeId } from '../storage/index.js';
+import { PersistenceError } from '../storage/persistence-error.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
 import {
   attemptKey,
@@ -154,7 +155,6 @@ export class MemoryHistory {
   constructor(
     readonly context: RuntimeContext,
     readonly config: MemoryConfig,
-    private readonly committed?: Set<string>,
   ) {
     this.lib = new ExperienceLibrary(context.dataDirectory, config.library);
     this.origin = context.experimentId;
@@ -319,7 +319,7 @@ export class MemoryHistory {
     }
     return result;
   }
-  /** Reopen a matching prepared batch, including one interrupted before its decisions were saved. */
+  /** Reuse a prepared review only for the same request and unchanged source material. */
   async preparedBackfill(stepPath: string): Promise<JsonObject | undefined> {
     const index = await this.index();
     const prior = [...index.runs.values()]
@@ -338,20 +338,18 @@ export class MemoryHistory {
       new Set(prior.sourceStamps.map((raw) => string(object(raw).callId))),
       true,
     );
-    if (this.sourcesMatch(prior.sourceStamps, sources)) return prior;
-  }
-  private sourcesMatch(stamps: JsonValue[], sources: MemorySelection): boolean {
-    return (
-      stamps.length > 0 &&
-      stamps.every((raw) => {
+    if (
+      prior.sourceStamps.length &&
+      prior.sourceStamps.every((raw) => {
         const stamp = object(raw);
-        const id = string(stamp.callId);
         return (
           stamp.origin === this.origin &&
-          sources.get(id)?.fingerprint === string(stamp.fingerprint)
+          sources.get(string(stamp.callId))?.fingerprint ===
+            string(stamp.fingerprint)
         );
       })
-    );
+    )
+      return prior;
   }
   async select(
     trigger: MemoryInput['trigger'] | 'register',
@@ -388,19 +386,6 @@ export class MemoryHistory {
       }
     }
     if (!sources.size) return sources;
-    const stamps = replay?.prior.sourceStamps;
-    // A review can compare multiple calls. Reuse decisions only for the same source set.
-    const reconciled =
-      !dryRun &&
-      Array.isArray(stamps) &&
-      this.sourcesMatch(stamps, sources) &&
-      stamps.every((raw) => {
-        const { callId, decision } = object(raw);
-        return (
-          resumed.has(string(callId)) &&
-          (decision === 'processed' || decision === 'pending')
-        );
-      });
     const select = (db?: DatabaseSync): MemorySelection => {
       const result: MemorySelection = new Map();
       const statuses = new Map(
@@ -429,21 +414,13 @@ export class MemoryHistory {
           replay &&
           prior &&
           resumed.has(id) &&
-          (statuses.get(id) === 'processed' ||
-            prior.status === 'pending' ||
-            reconciled)
+          (statuses.get(id) === 'processed' || prior.status === 'pending')
         ) {
-          const processed =
-            statuses.get(id) === 'processed' ||
-            (reconciled &&
-              prior.decision === 'processed' &&
-              db &&
-              this.markProcessed(db, id));
           replay.results.push({
             origin: this.origin,
             callId: id,
             fingerprint: source.fingerprint,
-            status: processed ? 'processed' : 'pending',
+            status: statuses.get(id) === 'processed' ? 'processed' : 'pending',
             reason:
               typeof prior.reason === 'string'
                 ? prior.reason
@@ -468,10 +445,26 @@ export class MemoryHistory {
     };
     if (dryRun) return this.lib.read(select) ?? select();
     if (trigger === 'backfill') this.context.signal.throwIfAborted();
-    const selected = this.lib.write(select);
-    for (const entry of replay?.results ?? [])
-      if (entry.status === 'processed') this.committed?.add(entry.callId);
-    return selected;
+    return this.lib.write(select);
+  }
+  private sourceErrors(
+    index: HistoryIndex,
+    sources: MemorySelection,
+    keys: Set<string>,
+  ): Map<string, string> {
+    this.context.signal.throwIfAborted();
+    const current = this.sources(index, keys);
+    const errors = new Map<string, string>();
+    for (const id of keys)
+      if (
+        !sources.has(id) ||
+        sources.get(id)?.fingerprint !== current.get(id)?.fingerprint
+      )
+        errors.set(
+          id,
+          'Source material changed for ' + id + '. Read the call again.',
+        );
+    return errors;
   }
   async verify(
     sources: MemorySelection,
@@ -480,35 +473,31 @@ export class MemoryHistory {
     const keys = new Set(ids);
     const index = await this.index();
     return () => {
-      this.context.signal.throwIfAborted();
-      const current = this.sources(index, keys);
-      for (const id of keys)
-        if (
-          !sources.has(id) ||
-          sources.get(id)?.fingerprint !== current.get(id)?.fingerprint
-        )
-          throw new Error(
-            'Source material changed for ' + id + '. Read the call again.',
-          );
+      const [reason] = this.sourceErrors(index, sources, keys).values();
+      if (reason) throw new Error(reason);
     };
   }
-  private markProcessed(db: DatabaseSync, id: string): boolean {
-    this.context.signal.throwIfAborted();
-    return (
-      db
-        .prepare(
+  /** Commit eligible calls together. A stale call stays pending without blocking its peers. */
+  async complete(
+    sources: MemorySelection,
+    ids: string[],
+  ): Promise<Map<string, string>> {
+    if (!ids.length) return new Map();
+    const index = await this.index();
+    try {
+      return this.lib.write((db) => {
+        const errors = this.sourceErrors(index, sources, new Set(ids));
+        const mark = db.prepare(
           "UPDATE experiment_records SET status='processed' WHERE origin=? AND callId=? AND status='pending'",
-        )
-        .run(this.origin, id).changes === 1
-    );
-  }
-  async complete(sources: MemorySelection, id: string): Promise<boolean> {
-    const verify = await this.verify(sources, [id]);
-    const changed = this.lib.write((db) => {
-      verify();
-      return this.markProcessed(db, id);
-    });
-    if (changed) this.committed?.add(id);
-    return changed;
+        );
+        for (const id of ids)
+          if (!errors.has(id) && !mark.run(this.origin, id).changes)
+            errors.set(id, 'Processing state changed concurrently.');
+        return errors;
+      });
+    } catch (error) {
+      this.context.signal.throwIfAborted();
+      throw new PersistenceError(error);
+    }
   }
 }

@@ -1,4 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { getLogger } from '@logtape/logtape';
 import {
   access,
   mkdir,
@@ -313,6 +316,82 @@ test('Runtime never restarts a round with unconfirmed cleanup', async (t) => {
     'pending',
   );
 });
+
+for (const [code, target] of [
+  ['EPERM', 'workspace'],
+  ['EACCES', 'owner'],
+  ['EIO', 'workspace'],
+] as const) {
+  test(`Agent delivery after ${target} cleanup reports ${code}`, async (t) => {
+    const { context, directory, execute } = await agentFixture(t);
+    const request = {
+      cwd: directory,
+      message: 'Edit.',
+      capture: ['candidate'],
+    };
+    let blocked: string | undefined;
+    let runs = 0;
+    const operation: Operation = {
+      async execute(input) {
+        runs++;
+        const cwd = string(object(input).cwd);
+        blocked = target === 'owner' ? dirname(cwd) : cwd;
+        await writeFile(join(cwd, 'candidate/output.txt'), 'delivered');
+        return { text: 'Finished.' };
+      },
+      async dispose() {},
+    };
+    const original = fs.promises.rm;
+    const failure = Object.assign(new Error('cleanup denied'), { code });
+    let attempted = false;
+    const warnings = t.mock.method(
+      getLogger(['arsi', 'runtime', 'cleanup']),
+      'warn',
+    );
+    const mock = t.mock.method(
+      fs.promises,
+      'rm',
+      async (...args: Parameters<typeof rm>) => {
+        if (args[0] === blocked) {
+          attempted = true;
+          throw failure;
+        }
+        await original(...args);
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      const result = execute(operation, request);
+      if (code === 'EIO') {
+        await assert.rejects(result, failure);
+        assert.equal(warnings.mock.callCount(), 0);
+      } else {
+        const delivery = await result;
+        assert.equal(delivery.text, 'Finished.');
+        const snapshot = object(
+          await context.artifacts.readJson(string(delivery.snapshotRef)),
+        );
+        assert.deepEqual(snapshot.paths, ['candidate']);
+        assert.deepEqual(await execute(operation, request), delivery);
+        assert.equal(warnings.mock.callCount(), 1);
+        const args: readonly unknown[] = warnings.mock.calls[0]!.arguments;
+        const warning = object(args[1]);
+        assert.equal(warning.code, code);
+        assert.equal(warning.callId, context.callId);
+        assert.match(string(warning.owner), /^[a-f0-9]{64}$/);
+      }
+      assert.ok(attempted);
+      assert.equal(runs, 1);
+      assert.equal(
+        (await context.facts.read('agent-delivery', 'agent')).phase,
+        'sealed',
+      );
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+}
 
 for (const mode of ['failure', 'cancellation'] as const) {
   test(`Runtime replays a sealed delivery after snapshot publication ${mode}`, async (t) => {

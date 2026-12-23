@@ -247,6 +247,8 @@ For a ranked batch, edit `candidates/01/`, `candidates/02/`, and so on in priori
 
 When captured files fail validation or a required submission is missing, the Runtime requests up to three supplements within the same call budget and deadline. Accepted files and tool calls carry over. A batch Proposer publishes accepted changes in priority order. The proposal fails if any copy was rejected and none has accepted changes. Missing required tool submissions also fail the delivery.
 
+After the Runtime seals an Agent delivery, a permission error (`EPERM` or `EACCES`) while removing its temporary workspace produces a warning. The delivery remains available. The warning identifies the call and the directory under `agent-delivery/` that may need cleanup. Snapshot publication errors and cancellation still propagate.
+
 ## Limits and budgets
 
 When another metrics round can run, the policy profiles each distinct feasible candidate that misses the selection threshold and is at most 5% slower than the incumbent. Each profile consumes an evaluation from any configured experiment budget.

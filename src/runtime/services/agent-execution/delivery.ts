@@ -1,4 +1,5 @@
 import { activeTools } from './runtime-tools.js';
+import { getLogger } from '@logtape/logtape';
 import {
   parseEditSnapshotItems,
   type EditSnapshotItem,
@@ -41,6 +42,7 @@ import {
 } from './edit-snapshot.js';
 
 const maxSupplements = 3;
+const logger = getLogger(['arsi', 'runtime', 'cleanup']);
 
 export type AdmittedAgentInput = Omit<AgentInput, 'sessionId'>;
 
@@ -239,6 +241,7 @@ export async function deliverAgentTask(
     ? join(agentSessionDirectory, returned.workspace)
     : undefined;
   let preserveWorkspace = false;
+  let sealed = false;
   try {
     while (round <= maxSupplements) {
       signal.throwIfAborted();
@@ -426,6 +429,7 @@ export async function deliverAgentTask(
           result: output,
           ...(manifest ? { snapshot: manifest } : {}),
         });
+        sealed = true;
         checkpoint = undefined;
         returned = undefined;
         const snapshotRef = manifest
@@ -461,9 +465,29 @@ export async function deliverAgentTask(
     );
   } finally {
     if (!preserveWorkspace && !returned) {
-      if (directory) await removePrivateTree(directory);
-      if (!checkpoint?.session || round > maxSupplements)
-        await removePrivateTree(agentSessionDirectory);
+      try {
+        if (directory) await removePrivateTree(directory);
+        if (!checkpoint?.session || round > maxSupplements)
+          await removePrivateTree(agentSessionDirectory);
+      } catch (error) {
+        // A sealed delivery can already be replayed without the working copy.
+        if (
+          !sealed ||
+          !(error instanceof Error) ||
+          !('code' in error) ||
+          (error.code !== 'EPERM' && error.code !== 'EACCES')
+        )
+          throw error;
+        logger.warn(
+          'Could not remove agent-delivery/{owner} after sealing {callId} ({code})',
+          {
+            experimentId: context.experimentId,
+            callId: context.callId,
+            owner: basename(agentSessionDirectory),
+            code: error.code,
+          },
+        );
+      }
     }
   }
 }

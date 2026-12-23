@@ -670,6 +670,7 @@ test('A failed business step is registered without an automatic review', async (
 
 test('An exhausted local review budget preserves other receipts and defers only the unfinished review', async (t) => {
   const batches: number[] = [];
+  const firstDeadline = new AbortController();
   const consolidated = new Map<string, unknown>();
   let subscribed = false;
   const f = await setup(
@@ -677,6 +678,10 @@ test('An exhausted local review budget preserves other receipts and defers only 
     async (ctx) => {
       if (!subscribed) {
         subscribed = true;
+        // Expire only the first review, independently of filesystem speed on CI.
+        t.mock.method(AbortSignal, 'timeout', () => firstDeadline.signal, {
+          times: 1,
+        });
         ctx.event.on('rsi/memory-consolidated', (event) => {
           consolidated.set(event.evolutionId, event.processedRefs);
         });
@@ -689,10 +694,8 @@ test('An exhausted local review budget preserves other receipts and defers only 
         const tasks = assignments(data);
         batches.push(tasks.length);
         if (batches.length === 1) {
-          await new Promise<void>((resolve) =>
-            ctx.signal.addEventListener('abort', () => resolve(), {
-              once: true,
-            }),
+          firstDeadline.abort(
+            new DOMException('Review timed out', 'TimeoutError'),
           );
           ctx.signal.throwIfAborted();
         }
@@ -701,7 +704,7 @@ test('An exhausted local review budget preserves other receipts and defers only 
       if (data.task) await inspectAssignment(data, ctx);
       return reviewed;
     },
-    { budget: { timeoutSeconds: 1 } },
+    { budget: { timeoutSeconds: 60 } },
     3,
   );
   await f.run();

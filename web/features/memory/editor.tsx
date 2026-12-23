@@ -366,13 +366,17 @@ export function Editor({
         });
     }
   }
+  const keepEditing = (): void => {
+    setConfirm(null);
+    if (review?.remove) setReview({ ...review, remove: false });
+  };
   const changed = (): void => {
     if (target.kind === 'create' && review) {
       setReview(undefined);
       setFailure('');
     }
     setDirty(true);
-    setConfirm(null);
+    keepEditing();
   };
   return (
     <dialog
@@ -493,7 +497,7 @@ export function Editor({
               <button
                 type="button"
                 className="quiet-button"
-                onClick={() => setConfirm(null)}
+                onClick={keepEditing}
               >
                 Keep editing
               </button>
@@ -518,7 +522,16 @@ export function Editor({
             </>
           ) : (
             <>
-              {remove && !review ? (
+              {review?.remove ? (
+                <button
+                  type="button"
+                  className="quiet-button"
+                  disabled={saving}
+                  onClick={keepEditing}
+                >
+                  Keep editing
+                </button>
+              ) : remove && !review ? (
                 <button
                   type="button"
                   className="memory-action memory-remove"

@@ -152,14 +152,29 @@ export function reviewedEdit(
   if (!item)
     throw new Error('This finding was removed or moved to another topic.');
   const { updatedAt: _time, ...before } = item;
-  if (!edit.after?.evidence) return { ...edit, before };
-  // Only detach refs explicitly unchecked in the original draft.
-  const kept = new Set(edit.after.evidence);
-  const removed = new Set(
-    edit.before.evidence?.filter((ref) => !kept.has(ref)),
-  );
-  const evidence = before.evidence?.filter((ref) => !removed.has(ref)) ?? [];
-  return { ...edit, before, after: { ...edit.after, evidence } };
+  if (!edit.after) return { ...edit, before };
+  const after = { ...edit.after };
+  // The form submits all conditions. Carry forward only the keys the user changed.
+  if (after.conditions !== undefined) {
+    const original = edit.before.conditions;
+    const draft = after.conditions ?? {};
+    const merged = new Map(Object.entries(before.conditions ?? {}));
+    for (const key of Object.keys(original ?? {}))
+      if (!Object.hasOwn(draft, key)) merged.delete(key);
+    for (const [key, value] of Object.entries(draft))
+      if (JSON.stringify(original?.[key]) !== JSON.stringify(value))
+        merged.set(key, value);
+    after.conditions = merged.size ? Object.fromEntries(merged) : null;
+  }
+  if (after.evidence) {
+    // Only detach refs explicitly unchecked in the original draft.
+    const kept = new Set(after.evidence);
+    const removed = new Set(
+      edit.before.evidence?.filter((ref) => !kept.has(ref)),
+    );
+    after.evidence = before.evidence?.filter((ref) => !removed.has(ref)) ?? [];
+  }
+  return { ...edit, before, after };
 }
 
 /** An interrupted POST may have committed. Only a new read can resolve that outcome. */

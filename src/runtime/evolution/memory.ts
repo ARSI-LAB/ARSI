@@ -6,7 +6,7 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { memoryContract } from '../../contracts/plugin-types/memory.js';
-import { digest } from '../../shared/json.js';
+import { digest, object } from '../../shared/json.js';
 import { errorText, isUnknownOutcome } from '../../shared/errors.js';
 import { parseConfig } from '../../shared/schema.js';
 import type { Recipe } from '../loaders/recipe.js';
@@ -93,6 +93,9 @@ export async function remember(
           reason: 'No terminal receipt. The business outcome is unknown.',
         });
       }
+      const earlierChanges = Array.isArray(cycle.prior?.changes)
+        ? cycle.prior.changes
+        : [];
       const warnings: string[] = [];
       let sync: MemorySync | undefined;
       let syncStatus: Dreaming['syncStatus'];
@@ -105,6 +108,8 @@ export async function remember(
         );
         try {
           await sync.pull();
+          for (const change of earlierChanges)
+            sync.restoreResolution(object(change));
         } catch (error) {
           checkMemoryFailure(scoped, error);
           warnings.push(errorText(error));
@@ -151,9 +156,6 @@ export async function remember(
           });
         return result;
       };
-      const earlierChanges = Array.isArray(cycle.prior?.changes)
-        ? cycle.prior.changes
-        : [];
       if (!selected.size && sync && !sync.conflicts.size) {
         try {
           syncStatus = await sync.publish();
@@ -204,13 +206,23 @@ export async function remember(
         },
         callIds: selectedIds,
       };
-      const runtime = new Dreaming(history, selected, sync, async (results) => {
-        cycle.assertScope();
-        await cycle.save('prepared', {
-          results: [...recovered, ...results],
-          changes: [...earlierChanges, ...runtime.changes],
-        });
-      });
+      const runtime = new Dreaming(
+        history,
+        selected,
+        sync,
+        async (decisions) => {
+          cycle.assertScope();
+          await cycle.save('prepared', {
+            sourceStamps: [...recovered, ...decisions].map(
+              ({ status, ...source }) => ({
+                ...source,
+                decision: status,
+              }),
+            ),
+            changes: [...earlierChanges, ...runtime.changes],
+          });
+        },
+      );
       await cycle.save('prepared', {
         ...info,
         input,

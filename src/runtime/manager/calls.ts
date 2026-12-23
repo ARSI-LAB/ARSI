@@ -85,7 +85,8 @@ export interface CallExecutor {
   readonly pending: number;
   close(): void;
   idle(): Promise<void>;
-  unconfirmed(): Promise<void>;
+  /** Track receipt IDs until their terminal writes are confirmed, including after a deadline. */
+  unconfirmed(pending?: Set<string>): Promise<void>;
 }
 
 interface AgentCallOptions {
@@ -774,8 +775,14 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     async idle() {
       while (active.size) await Promise.allSettled([...active.values()]);
     },
-    async unconfirmed() {
-      await Promise.allSettled([...uncertain.values()].map((mark) => mark()));
+    async unconfirmed(pending) {
+      await Promise.allSettled(
+        [...uncertain].map(async ([id, mark]) => {
+          pending?.add(id);
+          await mark();
+          pending?.delete(id);
+        }),
+      );
     },
   };
 }

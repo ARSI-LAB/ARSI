@@ -51,7 +51,9 @@ export class Dreaming implements MemoryRuntime {
     private readonly history: MemoryHistory,
     private readonly selected: MemorySelection,
     private readonly sync: MemorySync | undefined,
-    private readonly save: (results: MemoryCallResult[]) => Promise<void>,
+    private readonly saveDecisions: (
+      decisions: MemoryCallResult[],
+    ) => Promise<void>,
   ) {
     this.materials = new MemoryMaterials(
       history.context,
@@ -90,6 +92,7 @@ export class Dreaming implements MemoryRuntime {
     context: RuntimeContext,
     reason?: string,
   ): Promise<void> {
+    const decisions: MemoryCallResult[] = [];
     for (const [id, source] of this.selected) {
       context.signal.throwIfAborted();
       if (this.results.has(id)) continue;
@@ -109,16 +112,7 @@ export class Dreaming implements MemoryRuntime {
       for (const [, task] of owners)
         if (task.report?.reviewed === false)
           message ??= string(task.report.report);
-      if (!message) {
-        try {
-          if (!(await this.history.complete(this.selected, id)))
-            message = 'Processing state changed concurrently.';
-        } catch (error) {
-          checkMemoryFailure(context, error);
-          message = errorText(error);
-        }
-      }
-      this.results.set(id, {
+      decisions.push({
         origin: context.experimentId,
         callId: id,
         fingerprint: source.fingerprint,
@@ -127,7 +121,27 @@ export class Dreaming implements MemoryRuntime {
           message ??
           owners.map(([, task]) => String(task.report!.report)).join(' '),
       });
-      await this.save([...this.results.values()]);
+    }
+    if (!decisions.length) return;
+    // A partial SQLite update must not change the identity of the reviewed batch.
+    await this.saveDecisions(decisions);
+    for (const decision of decisions) {
+      context.signal.throwIfAborted();
+      let result = decision;
+      if (decision.status === 'processed') {
+        try {
+          if (!(await this.history.complete(this.selected, decision.callId)))
+            result = {
+              ...decision,
+              status: 'pending',
+              reason: 'Processing state changed concurrently.',
+            };
+        } catch (error) {
+          checkMemoryFailure(context, error);
+          result = { ...decision, status: 'pending', reason: errorText(error) };
+        }
+      }
+      this.results.set(decision.callId, result);
     }
   }
   async runPolicy(

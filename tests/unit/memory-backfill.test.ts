@@ -243,6 +243,67 @@ test(
   },
 );
 
+test(
+  'Backfill releases the lock and identifies a stalled terminal receipt',
+  { timeout: 25000 },
+  async (t) => {
+    let releaseAgent!: () => void;
+    const agent = new Promise<void>((resolve) => {
+      releaseAgent = resolve;
+    });
+    let releaseWrite!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      releaseWrite = resolve;
+    });
+    const { manager, path, calls } = await setup(t, false, () => agent);
+    await writeFile(path, 'budget: {timeoutSeconds: 2}\n');
+    const facts = manager.records('test');
+    const commit = facts.commitAttempt!.bind(facts);
+    let delayed: Promise<void> | undefined;
+    let id: string | undefined;
+    facts.commitAttempt = async (receipt, change) => {
+      if (
+        receipt.bindingId === 'backend' &&
+        change.type === 'attempt.finished' &&
+        change.patch.status === 'unknown'
+      ) {
+        id = string(receipt.callId);
+        delayed = barrier.then(() => commit(receipt, change));
+        return delayed;
+      }
+      await commit(receipt, change);
+    };
+    const fallback = setTimeout(releaseWrite, 12000);
+    try {
+      const result = await backfillMemory(manager, 'test', {
+        config: path,
+        callIds: [calls[0]],
+      });
+      assert.equal(result.status, 'rejected');
+      assert.equal(result.cleanupStatus, 'unconfirmed');
+      assert.ok(id);
+      assert.ok(
+        Array.isArray(result.pendingReceiptIds) &&
+          result.pendingReceiptIds.includes(id),
+      );
+      assert.equal((await facts.read('calls', id)).status, 'running');
+      releaseAgent();
+      const retry = await backfillMemory(manager, 'test', {
+        callIds: [calls[1]],
+      });
+      assert.deepEqual(retry.processedRefs, [
+        { origin: 'test', callId: calls[1] },
+      ]);
+    } finally {
+      clearTimeout(fallback);
+      releaseAgent();
+      releaseWrite();
+      await delayed;
+    }
+    assert.equal((await facts.read('calls', id)).status, 'unknown');
+  },
+);
+
 test('Backfill does not resolve online trigger steps, recipients or recommendation bindings', async (t) => {
   const { cli, path, counts } = await setup(t);
   await writeFile(

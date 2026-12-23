@@ -147,24 +147,47 @@ test('Dashboard selects the original library, edits by stable ID, and protects e
 test('Applying a reviewed draft keeps concurrent fields and detects any newer edit', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-review-'));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const { id } = editLibrary(root, create);
+  const original = {
+    ...first,
+    conditions: { memoryGB: 16, scope: 'local', retired: true },
+  };
+  const { id } = editLibrary(root, { ...create, first: original });
   const read = () =>
     browseLibrary(root, { library: 'team', selected: id }, true).detail!;
-  const before = { ...first, id: read().observations[0].id };
+  const before = { ...original, id: read().observations[0].id };
   const draft = {
     library: 'team',
     id,
     op: 'finding' as const,
     before,
-    after: { advice: 'Check memory.' },
+    after: {
+      advice: 'Check memory.',
+      conditions: { memoryGB: 16, scope: 'shared', tuned: true },
+    },
   };
-  editLibrary(root, { ...draft, after: { finding: 'New finding.' } });
+  editLibrary(root, {
+    ...draft,
+    after: {
+      finding: 'New finding.',
+      conditions: {
+        ...original.conditions,
+        memoryGB: 32,
+        environment: 'linux',
+      },
+    },
+  });
   assert.throws(() => editLibrary(root, draft), /changed/);
   const reviewed = reviewedEdit(draft, read());
   editLibrary(root, reviewed);
   const saved = read().observations[0];
   assert.equal(saved.finding, 'New finding.');
   assert.equal(saved.advice, 'Check memory.');
+  assert.deepEqual(saved.conditions, {
+    memoryGB: 32,
+    scope: 'shared',
+    environment: 'linux',
+    tuned: true,
+  });
   assert.throws(() => editLibrary(root, reviewed), /changed/);
   assert.throws(
     () => reviewedEdit(draft, { ...read(), observations: [] }),
@@ -217,6 +240,19 @@ test('Dashboard compares original objects, preserves unrelated edits, and keeps 
     safe: false,
   });
   assert.throws(() => update({ op: 'finding', before }), /changed/);
+  const edited = reviewedEdit(
+    {
+      library: 'team',
+      id,
+      op: 'finding',
+      before,
+      after: { advice: 'Keep this finding.' },
+    },
+    read(),
+  );
+  editLibrary(root, edited);
+  assert.equal(read().observations.length, 2);
+  assert.equal(read().observations[0].advice, 'Keep this finding.');
   update({
     op: 'finding',
     before: { ...second, id: read().observations[1].id },
@@ -225,7 +261,11 @@ test('Dashboard compares original objects, preserves unrelated edits, and keeps 
     () =>
       update({
         op: 'finding',
-        before: { ...before, conditions: { memoryGB: 8, safe: false } },
+        before: {
+          ...before,
+          conditions: { memoryGB: 8, safe: false },
+          advice: 'Keep this finding.',
+        },
       }),
     /at least one/,
   );

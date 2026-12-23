@@ -1,4 +1,5 @@
 import { statSync } from 'node:fs';
+import type { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import type {
   JsonObject,
@@ -325,9 +326,23 @@ export class MemoryHistory {
       }
     }
     if (!sources.size) return sources;
-    const select = (
-      db?: import('node:sqlite').DatabaseSync,
-    ): MemorySelection => {
+    const stamps = replay?.prior.sourceStamps;
+    // A review can compare multiple calls. Reuse decisions only for the same source set.
+    const reconciled =
+      !dryRun &&
+      Array.isArray(stamps) &&
+      stamps.length > 0 &&
+      stamps.every((raw) => {
+        const stamp = object(raw);
+        const id = string(stamp.callId);
+        return (
+          stamp.origin === this.origin &&
+          resumed.has(id) &&
+          (stamp.decision === 'processed' || stamp.decision === 'pending') &&
+          sources.get(id)?.fingerprint === stamp.fingerprint
+        );
+      });
+    const select = (db?: DatabaseSync): MemorySelection => {
       const result: MemorySelection = new Map();
       const statuses = new Map(
         db
@@ -355,13 +370,21 @@ export class MemoryHistory {
           replay &&
           prior &&
           resumed.has(id) &&
-          (statuses.get(id) === 'processed' || prior.status === 'pending')
+          (statuses.get(id) === 'processed' ||
+            prior.status === 'pending' ||
+            reconciled)
         ) {
+          const processed =
+            statuses.get(id) === 'processed' ||
+            (reconciled &&
+              prior.decision === 'processed' &&
+              db &&
+              this.markProcessed(db, id));
           replay.results.push({
             origin: this.origin,
             callId: id,
             fingerprint: source.fingerprint,
-            status: statuses.get(id) === 'processed' ? 'processed' : 'pending',
+            status: processed ? 'processed' : 'pending',
             reason:
               typeof prior.reason === 'string'
                 ? prior.reason
@@ -407,17 +430,21 @@ export class MemoryHistory {
           );
     };
   }
+  private markProcessed(db: DatabaseSync, id: string): boolean {
+    this.context.signal.throwIfAborted();
+    return (
+      db
+        .prepare(
+          "UPDATE experiment_records SET status='processed' WHERE origin=? AND callId=? AND status='pending'",
+        )
+        .run(this.origin, id).changes === 1
+    );
+  }
   async complete(sources: MemorySelection, id: string): Promise<boolean> {
     const verify = await this.verify(sources, [id]);
     return this.lib.write((db) => {
       verify();
-      return (
-        db
-          .prepare(
-            "UPDATE experiment_records SET status='processed' WHERE origin=? AND callId=? AND status='pending'",
-          )
-          .run(this.origin, id).changes === 1
-      );
+      return this.markProcessed(db, id);
     });
   }
 }

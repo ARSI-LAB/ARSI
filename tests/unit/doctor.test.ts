@@ -397,6 +397,65 @@ test('doctor checks declared paths and continues with component diagnostics', as
   }
 });
 
+test('doctor checks tool isolation only for the resolved Memory Agents', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  f.doctors({
+    'agent.dsh': () => [],
+    'agent.opencode': () => [],
+    'agent.pi': () => [],
+  });
+  const policyPath = join(f.root, 'policy.yaml');
+  const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
+  object(policy.require).agent = { contract: 'contract.agent' };
+  await writeFile(policyPath, JSON.stringify(policy));
+  const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
+  const bindings = object(recipe.bindings);
+  const failures = async () => {
+    await writeFile(f.path, JSON.stringify(recipe));
+    const report = await doctorRecipe(f.runtime, f.path);
+    assert.equal(report.checks[0].status, 'passed', report.checks[0].reason);
+    return report.checks.filter(
+      (check) => check.status === 'failed' && check.id.startsWith('memory.'),
+    );
+  };
+  const memoryPath = join(f.root, 'memory.yaml');
+  await writeFile(memoryPath, '{}');
+  recipe.memory = { configFile: './memory.yaml' };
+  for (const plugin of ['agent.dsh', 'agent.opencode']) {
+    bindings.agent = { plugin };
+    const checks = await failures();
+    assert.deepEqual(
+      checks.map((check) => check.id),
+      [
+        'memory.implementation.config.agentRef',
+        'memory.recommendation.agentRef',
+      ],
+    );
+    for (const check of checks) {
+      assert.equal(check.pluginId, plugin);
+      assert.ok(check.reason?.includes(check.id));
+    }
+  }
+  object(policy.require).reviewer = { contract: 'contract.agent' };
+  await writeFile(policyPath, JSON.stringify(policy));
+  bindings.reviewer = { plugin: 'agent.pi' };
+  const implementation = { config: { agentRef: 'reviewer' } };
+  await writeFile(
+    memoryPath,
+    JSON.stringify({ implementation, recommendation: { agentRef: 'agent' } }),
+  );
+  assert.deepEqual(
+    (await failures()).map((check) => check.id),
+    ['memory.recommendation.agentRef'],
+  );
+  await writeFile(memoryPath, JSON.stringify({ implementation }));
+  for (const plugin of ['agent.dsh', 'agent.opencode']) {
+    bindings.agent = { plugin };
+    assert.deepEqual(await failures(), []);
+  }
+});
+
 test('doctor stops a binding at its first invalid reference and continues other bindings', async (t) => {
   const f = await fixture();
   t.after(f.dispose);

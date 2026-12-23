@@ -110,6 +110,7 @@ export async function withSavedExperiment(
         });
         let result: JsonObject;
         let unconfirmed = false;
+        const pendingReceiptIds = new Set<string>();
         try {
           result = await operation({
             context: execution.context('_root', 'root'),
@@ -135,23 +136,35 @@ export async function withSavedExperiment(
               await execution.events.dispose();
             }
           };
+          const reserve = recipe.budget.cleanupReserveMs ?? 5000;
           try {
             // Never hold the saved experiment lock indefinitely for an uncooperative plugin.
-            await CleanupLifecycle.bounded(
-              drain(),
-              recipe.budget.cleanupReserveMs ?? 5000,
-            );
+            await CleanupLifecycle.bounded(drain(), reserve);
           } catch (error) {
             if (!(error instanceof CleanupDeadlineExceeded)) throw error;
             cleanup.abort(error);
-            await calls.unconfirmed();
             unconfirmed = true;
+            // A terminal write may itself be stuck. The durable running receipts
+            // keep ownership visible until the serialized writes settle.
+            try {
+              await CleanupLifecycle.bounded(
+                calls.unconfirmed(pendingReceiptIds),
+                reserve,
+              );
+            } catch (writeError) {
+              if (!(writeError instanceof CleanupDeadlineExceeded))
+                throw writeError;
+            }
           } finally {
             cleanup.abort();
           }
         }
         return unconfirmed
-          ? { ...result, cleanupStatus: 'unconfirmed' }
+          ? {
+              ...result,
+              cleanupStatus: 'unconfirmed',
+              pendingReceiptIds: [...pendingReceiptIds],
+            }
           : result;
       } finally {
         await unlock();

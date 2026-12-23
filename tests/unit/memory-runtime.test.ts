@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
+import { MemoryHistory } from '../../src/runtime/evolution/memory-history.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
 import { appendFile, writeFile } from 'node:fs/promises';
 import { stringify } from 'yaml';
@@ -502,6 +503,77 @@ test('An unfinished Organizer keeps the Analyzer edit and leaves the call eligib
   assert.equal(status(), 'processed');
   assert.equal(retry.status, 'no-change');
   assert.equal(snapshotLibrary(f.lib).experiences.length, 1);
+});
+
+test('Resume completes a partially settled batch without replaying reviews or edits', async (t) => {
+  const stages: string[] = [];
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) {
+        stages.push('lead');
+        return { text: JSON.stringify(assignments(data)) };
+      }
+      if (data.task) {
+        stages.push('analyzer');
+        await inspectAssignment(data, ctx);
+        if (object(data.task).id === 'task-1')
+          await ctx.callAgentTool('memory_write', {
+            topic: 'Batch',
+            changes: [
+              { op: 'add_observation', observation: { finding: 'Only once.' } },
+            ],
+          });
+      } else stages.push('organizer');
+      return reviewed;
+    },
+    {},
+    1,
+    [
+      { id: 'first', type: 'invoke', use: 'driver' },
+      { id: 'second', type: 'invoke', use: 'driver' },
+    ],
+  );
+  const complete = MemoryHistory.prototype.complete;
+  t.mock.method(
+    MemoryHistory.prototype,
+    'complete',
+    async function (this: MemoryHistory, ...args: Parameters<typeof complete>) {
+      const changed = await complete.apply(this, args);
+      if (changed)
+        throw new PersistenceError(
+          new Error('Interrupted after first settlement'),
+        );
+      return changed;
+    },
+    { times: 1 },
+  );
+  const processed = () =>
+    f.lib.read(
+      (db) =>
+        db
+          .prepare(
+            "SELECT callId FROM experiment_records WHERE status='processed'",
+          )
+          .all().length,
+    );
+  await assert.rejects(f.run(), /Interrupted after first settlement/);
+  assert.equal(processed(), 1);
+  const result = await f.manager.run(
+    join(f.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.equal(result.status, 'succeeded');
+  assert.equal(processed(), 2);
+  assert.deepEqual(stages, ['lead', 'analyzer', 'analyzer', 'organizer']);
+  const [run] = (await f.manager.records('test').list('evolution-runs')).filter(
+    (run) => run.kind === 'memory' && run.status === 'updated',
+  );
+  assert.ok(Array.isArray(run.processedRefs) && run.processedRefs.length === 2);
+  assert.ok(Array.isArray(run.changes) && run.changes.length === 1);
+  assert.equal(snapshotLibrary(f.lib).experiences[0]?.observations.length, 1);
 });
 
 test('Resume restores Analyzer inspections, edits and unresolved conflicts before retrying the Organizer', async (t) => {
@@ -1138,6 +1210,90 @@ test('Newly completed Agent traces invalidate a stale write and reopen a previou
   assert.equal(reviews, 3);
   assert.equal(status(), 'processed');
 });
+test(
+  'A resumed Organizer receipt publishes the confirmed local side of a shared conflict',
+  { timeout: 120000 },
+  async (t) => {
+    let resolutions = 0;
+    const f = await setup(
+      t,
+      async () => ({}),
+      async (request, ctx) => {
+        const data = messageData(request.message);
+        if (data.calls) return { text: JSON.stringify(assignments(data)) };
+        if (data.task) await inspectAssignment(data, ctx);
+        else {
+          assert.ok(
+            Array.isArray(data.sharedConflicts) &&
+              data.sharedConflicts.length === 1,
+          );
+          const conflictRef = object(data.sharedConflicts[0]).ref;
+          await ctx.callAgentTool('memory_read', { conflictRef });
+          await ctx.callAgentTool('memory_write', {
+            conflictRef,
+            resolution: 'local',
+          });
+          resolutions++;
+        }
+        return reviewed;
+      },
+      {},
+      1,
+    );
+    const remote = join(f.manager.rootDirectory, 'memory.git');
+    execFileSync('git', ['init', '--bare', '-q', remote], {
+      windowsHide: true,
+    });
+    await writeFile(
+      join(f.manager.rootDirectory, 'memory.yaml'),
+      stringify({ shared: remote, recommendation: false }),
+    );
+    const { id } = editLibrary(f.manager.directory, {
+      op: 'create',
+      topic: 'Batch',
+      first: { finding: 'base' },
+    });
+    const initial = new MemorySync(f.lib, remote, 262144);
+    await initial.pull();
+    assert.equal(await initial.publish(), 'pushed');
+    const peer = new ExperienceLibrary(f.manager.directory, 'peer');
+    const sync = new MemorySync(peer, remote, 262144);
+    await sync.pull();
+    const finding = (lib: ExperienceLibrary) =>
+      snapshotLibrary(lib).experiences[0].observations[0];
+    const before = { id: finding(peer).id, finding: 'base' };
+    for (const library of ['default', 'peer'])
+      editLibrary(f.manager.directory, {
+        op: 'finding',
+        library,
+        id,
+        before,
+        after: { finding: library },
+      });
+    assert.equal(await sync.publish(), 'pushed');
+    const facts = f.manager.records('test');
+    const write = facts.write.bind(facts);
+    let interrupted = false;
+    facts.write = async (kind, key, value) => {
+      if (kind === 'evolution-runs' && resolutions && !interrupted) {
+        interrupted = true;
+        throw new Error('Interrupted after Organizer receipt');
+      }
+      await write(kind, key, value);
+    };
+    await assert.rejects(f.run(), /Interrupted after Organizer receipt/);
+    const result = await f.manager.run(
+      join(f.manager.rootDirectory, 'recipe.yaml'),
+      { id: 'test', resume: true },
+    );
+    assert.equal(result.status, 'succeeded');
+    assert.equal(resolutions, 1);
+    await sync.pull();
+    assert.equal(finding(peer).finding, 'default');
+    assert.equal(sync.conflicts.size, 0);
+  },
+);
+
 test(
   'A shared backfill with no pending calls runs only the Organizer on conflict and otherwise publishes local edits without an Agent',
   { timeout: 120000 },

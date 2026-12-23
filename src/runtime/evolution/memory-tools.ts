@@ -175,6 +175,7 @@ export class MemoryTools implements RuntimeTools {
       const change = object(raw);
       if (change.taskId !== work.taskId)
         throw new Error('Saved change belongs to another review.');
+      if (role === 'organizer') work.sync?.restoreResolution(change);
       work.changes.push(change);
     }
     if (role === 'organizer') work.conflicts.clear();

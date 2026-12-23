@@ -11,7 +11,7 @@ import {
   stringList,
   libraryName,
 } from '../../src/shared/experience.js';
-import { readProjection } from './observation-client';
+import { readProjection } from './observation-client.js';
 
 function count(value: unknown): number {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0)
@@ -118,6 +118,48 @@ export class ReviewRequired extends Error {
   ) {
     super(message);
   }
+}
+
+/** Retry only the user's patch against the exact version displayed for review. */
+export function reviewedEdit(
+  edit: MemoryEdit,
+  latest: ExperienceDetail,
+): MemoryEdit {
+  if (edit.op === 'create' || edit.id !== latest.id)
+    throw new Error('Check the selected topic before saving.');
+  if (edit.op === 'topic') {
+    const { topic, keywords } = latest;
+    return { ...edit, before: { topic, keywords } };
+  }
+  if (edit.op === 'link') {
+    const link = latest.relations.find(({ to }) => to === edit.to);
+    if ((edit.before === undefined) !== (link === undefined))
+      throw new Error('The link was added or removed. Check the latest links.');
+    // Retargeting a link alone must preserve a concurrent edit to the reason.
+    const after = edit.after === edit.before ? link?.reason : edit.after;
+    return { ...edit, before: link?.reason, after };
+  }
+  if (!edit.before) {
+    if (
+      latest.observations.some((item) => item.finding === edit.after?.finding)
+    )
+      throw new Error(
+        'A finding with this text already exists. Check it before adding another.',
+      );
+    return edit;
+  }
+  const item = latest.observations.find(({ id }) => id === edit.before?.id);
+  if (!item)
+    throw new Error('This finding was removed or moved to another topic.');
+  const { updatedAt: _time, ...before } = item;
+  if (!edit.after?.evidence) return { ...edit, before };
+  // Only detach refs explicitly unchecked in the original draft.
+  const kept = new Set(edit.after.evidence);
+  const removed = new Set(
+    edit.before.evidence?.filter((ref) => !kept.has(ref)),
+  );
+  const evidence = before.evidence?.filter((ref) => !removed.has(ref)) ?? [];
+  return { ...edit, before, after: { ...edit.after, evidence } };
 }
 
 /** An interrupted POST may have committed. Only a new read can resolve that outcome. */

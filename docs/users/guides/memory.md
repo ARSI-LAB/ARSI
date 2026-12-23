@@ -110,6 +110,7 @@ budget: {}
 - **Consolidation** reviews training feedback and execution records after each top-level iteration. With `budget: {}`, the experiment budget applies without an extra time limit per consolidation.
 - **Recommendations** can each supply up to 12 findings, make up to 6 tool calls and take up to 600 seconds.
 - **Consolidation and recommendations share an Agent by default.** If the Policy declares exactly one Agent, Memory reuses it. With zero or multiple Agents, Memory uses the built-in `agent.pi`.
+- **Choose an Agent that can restrict tools.** DSH and OpenCode can run business tasks but cannot isolate Memory tools. Set `implementation.config.agentRef` to a binding that supports tool isolation, such as one backed by `agent.pi`. The same restriction applies to `recommendation.agentRef`.
 - **Sharing** is off by default. Omitting `shared` keeps the library local.
 
 ### Customize the configuration
@@ -199,7 +200,7 @@ arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 
 Use `--dry-run` to check the configuration source, library, Git repository, Agent and pending calls without writing to the library, calling a model or contacting Git. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
 
-Backfill uses the experiment’s locked Memory settings, or built-in defaults if Memory was disabled. `--config` replaces the settings for this invocation and resolves from the current directory. Set `CALL_ID` to a business call ID from the preview. Repeat `--call` to select several. Backfill respects `evidence` and `budget` and ignores `trigger` and `targets`.
+Backfill uses the experiment’s locked Memory settings, or built-in defaults if Memory was disabled. `--config` replaces the settings for this invocation and resolves from the current directory. For v3 experiments with snapshot-based Memory, use `--config` with a current Memory file. Set `CALL_ID` to a business call ID from the preview. Repeat `--call` to select several. Backfill respects `evidence` and `budget` and ignores `trigger` and `targets`.
 
 ## Enable sharing
 

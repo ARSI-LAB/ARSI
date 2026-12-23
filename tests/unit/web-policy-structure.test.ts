@@ -145,6 +145,33 @@ async function storedFiles(directory: string): Promise<string> {
   );
 }
 
+test('Policy structure can read a snapshot-era v3 Memory without restoring its resources', async (t) => {
+  const { directory, facts, server } = await fixture(t);
+  const lock = relock({
+    ...savedDefinition(directory),
+    memory: {
+      digest: 'previous-memory',
+      plugin: 'memory.agent',
+      config: { prompt: privateValue },
+      consumers: ['worker'],
+      seed: { directory: 'missing-snapshot' },
+      goalFile: 'memory.md',
+      goal: privateValue,
+      observe: {},
+      trigger: { on: 'loop-iteration', every: 1 },
+      evidenceView: 'training',
+      budget: {},
+    },
+  });
+  await facts.write('definitions', experimentId, lock);
+  const response = await server.inject(endpoint);
+  const model = parsePolicyStructure(response.json());
+  assert.equal(model.availability.overall, 'complete');
+  assert.equal(model.source.definitionDigest, lock.digest);
+  assert.equal(model.steps.length, 1);
+  assert.ok(!response.body.includes(privateValue));
+});
+
 test('Policy structure HTTP reads only the saved definition and redacts all projected strings', async (t) => {
   const { directory, facts, artifacts, server } = await fixture(t);
   const lock = savedDefinition(directory);

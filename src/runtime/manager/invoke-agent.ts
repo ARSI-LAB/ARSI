@@ -11,7 +11,10 @@ import { isUnknownOutcome } from '../../shared/errors.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { parseConfig } from '../../shared/schema.js';
 import { agentExecutionDeadline } from '../../shared/agent-deadline.js';
-import { assertAgentAdmission } from '../services/agent-execution/runtime-tools.js';
+import {
+  activeTools,
+  assertAgentAdmission,
+} from '../services/agent-execution/runtime-tools.js';
 import { assertCallAdmitted, type CallExecutor } from './calls.js';
 import { agentReplayKey } from './retry.js';
 import { withEventSignal } from '../services/events.js';
@@ -66,6 +69,7 @@ export function createAgentInvoker(
         this.callId,
         request,
         'artifact:' + basename(dirname(request.cwd)),
+        activeTools(this)?.replayKey,
       );
     const owner = policyPath ?? this.callId;
     if (unconfirmed.has(owner)) throw unconfirmed.get(owner);

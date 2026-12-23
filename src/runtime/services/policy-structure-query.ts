@@ -73,7 +73,13 @@ function readDefinitionLock(locked: JsonObject): {
         object(policy[field], `locked policy.${field}`);
     if (locked.reflection !== null && locked.reflection !== undefined)
       parseLockedConfig('reflection', locked.reflection);
-    if (locked.memory != null) parseLockedConfig('memory', locked.memory);
+    // Both snapshot and library experiments use v3. The diagram never executes Memory.
+    if (locked.memory != null) {
+      const memory = object(locked.memory, 'locked memory');
+      string(memory.digest, 'locked memory.digest');
+      string(memory.plugin, 'locked memory.plugin');
+      object(memory.config, 'locked memory.config');
+    }
     return {
       definitionDigest: expected,
       policy,

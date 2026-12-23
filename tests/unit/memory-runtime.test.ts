@@ -9,6 +9,7 @@ import { stringify } from 'yaml';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { object, string } from '../../src/shared/json.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
+import { PersistenceError } from '../../src/runtime/storage/persistence-error.js';
 import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { parseCallDetail } from '../../web/api/observation-client.js';
@@ -452,6 +453,122 @@ test('Failed and omitted calls stay pending, skip ordinary triggers and are retr
   );
 });
 
+test('An unfinished Organizer keeps the Analyzer edit and leaves the call eligible for backfill', async (t) => {
+  let reviews = 0;
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) {
+        await inspectAssignment(data, ctx);
+        if (!reviews)
+          await ctx.callAgentTool('memory_write', {
+            topic: 'Batch',
+            changes: [
+              {
+                op: 'add_observation',
+                observation: { finding: 'Keep this edit.' },
+              },
+            ],
+          });
+        return reviewed;
+      }
+      return ++reviews === 1
+        ? {
+            text: JSON.stringify({
+              reviewed: false,
+              report: 'Interrupted reconciliation.',
+            }),
+          }
+        : reviewed;
+    },
+    {},
+    1,
+  );
+  await f.run();
+  const status = () =>
+    f.lib.read(
+      (db) => db.prepare('SELECT status FROM experiment_records').get()?.status,
+    );
+  assert.equal(status(), 'pending');
+  assert.equal(
+    snapshotLibrary(f.lib).experiences[0]?.observations[0]?.finding,
+    'Keep this edit.',
+  );
+  const retry = await backfillMemory(f.manager, 'test');
+  assert.equal(reviews, 2);
+  assert.equal(status(), 'processed');
+  assert.equal(retry.status, 'no-change');
+  assert.equal(snapshotLibrary(f.lib).experiences.length, 1);
+});
+
+test('Resume restores Analyzer inspections, edits and unresolved conflicts before retrying the Organizer', async (t) => {
+  let analyses = 0;
+  const received: JsonObject[] = [];
+  let pending = '';
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) {
+        analyses++;
+        const source = await inspectAssignment(data, ctx);
+        if (object(data.task).id !== 'task-1') return reviewed;
+        pending = string(source.callId);
+        const edit = {
+          topic: 'Batch',
+          changes: [
+            {
+              op: 'add_observation',
+              observation: { finding: 'Committed once.' },
+            },
+          ],
+        };
+        await ctx.callAgentTool('memory_write', edit);
+        const duplicate = object(await ctx.callAgentTool('memory_write', edit));
+        assert.ok(duplicate.conflictRef);
+      } else {
+        received.push(data);
+        if (received.length === 1)
+          throw new PersistenceError(
+            new Error('Interrupted before reconciliation'),
+          );
+      }
+      return reviewed;
+    },
+    {},
+    1,
+    [
+      { id: 'first', type: 'invoke', use: 'driver' },
+      { id: 'second', type: 'invoke', use: 'driver' },
+    ],
+  );
+  await assert.rejects(f.run(), /Interrupted before reconciliation/);
+  const result = await f.manager.run(
+    join(f.manager.rootDirectory, 'recipe.yaml'),
+    { id: 'test', resume: true },
+  );
+  assert.equal(result.status, 'succeeded');
+  assert.equal(analyses, 2);
+  assert.equal(received.length, 2);
+  for (const field of ['changes', 'localConflicts']) {
+    const original = received[0][field];
+    assert.ok(Array.isArray(original) && original.length === 1);
+    assert.deepEqual(received[1][field], original);
+  }
+  const rows = f.lib.read((db) =>
+    db.prepare('SELECT callId, status FROM experiment_records').all(),
+  )!;
+  assert.equal(rows.length, 2);
+  assert.equal(rows.find((row) => row.callId === pending)?.status, 'pending');
+  assert.equal(rows.find((row) => row.callId !== pending)?.status, 'processed');
+  assert.equal(snapshotLibrary(f.lib).experiences[0]?.observations.length, 1);
+});
+
 test('A failed business step is registered without an automatic review', async (t) => {
   let agents = 0;
   const f = await setup(
@@ -481,9 +598,19 @@ test('A failed business step is registered without an automatic review', async (
 
 test('An exhausted local review budget preserves other receipts and defers only the unfinished review', async (t) => {
   const batches: number[] = [];
+  const consolidated = new Map<string, unknown>();
+  let subscribed = false;
   const f = await setup(
     t,
-    async () => ({}),
+    async (ctx) => {
+      if (!subscribed) {
+        subscribed = true;
+        ctx.event.on('rsi/memory-consolidated', (event) => {
+          consolidated.set(event.evolutionId, event.processedRefs);
+        });
+      }
+      return {};
+    },
     async (request, ctx) => {
       const data = messageData(request.message);
       if (data.calls) {
@@ -509,6 +636,12 @@ test('An exhausted local review budget preserves other receipts and defers only 
   const runs = await f.manager.records('test').list('evolution-runs');
   assert.deepEqual(batches, [1, 1, 2]);
   assert.equal(runs[0]?.status, 'rejected');
+  assert.equal(consolidated.size, runs.length);
+  for (const run of runs)
+    assert.deepEqual(
+      consolidated.get(string(run.evolutionId)),
+      run.processedRefs,
+    );
   assert.equal(object((runs[0]?.results as JsonObject[])[0]).status, 'pending');
   assert.equal(
     f.lib.read(
@@ -838,13 +971,20 @@ test('A second conflicting edit stays pending until the Organizer reads and reso
   }
 });
 
-test('Resuming a failed Agent keeps the original delivery while a fresh lookup reads the edited topic', async (t) => {
-  let recommended = 0;
+async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
+  const recommended: string[] = [];
+  let task = message;
   const messages: JsonObject[] = [];
   let id = '';
   const f = await setup(
     t,
     async (ctx) => {
+      ctx.event.on('rsi/before-agent-invoke', async (event, next) => {
+        const result = await next();
+        if (event.input.message !== message || result.kind !== 'proceed')
+          return result;
+        return { ...result, input: { ...result.input, message: task } };
+      });
       const cwd = await prepareAgentProject(
         ctx,
         'Review the batch',
@@ -856,13 +996,13 @@ test('Resuming a failed Agent keeps the original delivery while a fresh lookup r
     },
     async (request, ctx) => {
       if (ctx.bindingId === '_recommender') {
-        recommended++;
+        recommended.push(string(messageData(request.message).task));
         const topic = object(await ctx.callAgentTool('memory_read', { id }));
         return {
           text: JSON.stringify([(topic.observations as JsonObject[])[0]!.id]),
         };
       }
-      if (request.message === message) {
+      if (request.message === task) {
         messages.push(object(request.memory));
         if (messages.length === 1)
           throw new Error('Interrupted business Agent');
@@ -894,15 +1034,17 @@ test('Resuming a failed Agent keeps the original delivery while a fresh lookup r
     before: { id: original.id, finding: original.finding },
     after: { finding: 'New advice' },
   });
+  if (changed) task = 'Optimize throughput';
   const resumed = await f.manager.run(
     join(f.manager.rootDirectory, 'recipe.yaml'),
     { id: 'test', resume: true },
   );
   assert.equal(resumed.status, 'succeeded');
-  assert.equal(recommended, 1);
+  assert.deepEqual(recommended, changed ? [message, task] : [message]);
   assert.equal(messages.length, 2);
-  assert.deepEqual(messages[1], messages[0]);
-  assert.match(JSON.stringify(messages[1]), /Original advice/);
+  assert.match(JSON.stringify(messages[0]), /Original advice/);
+  if (changed) assert.match(JSON.stringify(messages[1]), /New advice/);
+  else assert.deepEqual(messages[1], messages[0]);
   assert.equal(
     f.lib.read(
       (db) =>
@@ -911,7 +1053,12 @@ test('Resuming a failed Agent keeps the original delivery while a fresh lookup r
     ),
     1,
   );
-});
+}
+
+test('Resuming a failed Agent keeps the original delivery while a fresh lookup reads the edited topic', (t) =>
+  retryDelivery(t, false));
+test('A changed admission decision at the same retry path selects new advice', (t) =>
+  retryDelivery(t, true));
 
 test('Newly completed Agent traces invalidate a stale write and reopen a previously processed call', async (t) => {
   let file = '';
@@ -1069,7 +1216,12 @@ test(
     assert.deepEqual(stages, ['organizer']);
     assert.equal(finding(f.lib).finding, 'peer edit');
     edit(f.lib, 'default', 'dashboard edit');
-    await backfillMemory(f.manager, 'test');
+    const publish = await backfillMemory(f.manager, 'test');
+    assert.equal(publish.syncStatus, 'pushed');
+    assert.equal(
+      (await backfillMemory(f.manager, 'test')).syncStatus,
+      'unchanged',
+    );
     assert.deepEqual(stages, ['organizer']);
     await sync.pull();
     assert.equal(finding(peer).finding, 'dashboard edit');

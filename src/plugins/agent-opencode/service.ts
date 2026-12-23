@@ -1,3 +1,4 @@
+import { usesDeclaredTools } from '../../shared/agent-delivery.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import type {
@@ -24,6 +25,10 @@ export const createAgentOpenCode: OperationDefinition<
   ctx.event?.on('rsi/doctor', checkOpenCodeAgent);
   const operation: Operation<AgentInput, AgentOutput> = {
     async execute(request, context) {
+      if (usesDeclaredTools(context))
+        throw new Error(
+          'OpenCode cannot restrict native tools to the declared task tools. Choose a different Agent binding for Memory.',
+        );
       if (request.role !== undefined)
         throw new Error(
           'OpenCode role dispatch is not supported by this adapter; use native delegation',

@@ -37,7 +37,7 @@ export function backfillMemory(
           bindings: recipe.bindings,
           registry,
           recipeDirectory: process.cwd(),
-          ignoreDefaults: true,
+          backfill: true,
           memoryEnabled: false,
           override: file ? { configFile: file } : true,
         });
@@ -82,7 +82,15 @@ export function backfillMemory(
                   : null,
             }
           : null,
-      pending: [...selection.values()].map((item) => item.summary),
+      pending: [...selection.values()].map(({ summary }) =>
+        summary.callStatus === 'running'
+          ? {
+              ...summary,
+              callStatus: 'unknown',
+              reason: 'No terminal receipt. This call will stay pending.',
+            }
+          : summary,
+      ),
       dryRun: !!options.dryRun,
     };
     context.signal.throwIfAborted();
@@ -125,6 +133,7 @@ export function backfillMemory(
         evolutionId: result.evolutionId,
         results: record.results ?? [],
         processedRefs: record.processedRefs ?? [],
+        ...(record.syncStatus ? { syncStatus: record.syncStatus } : {}),
         warnings: [
           ...(Array.isArray(record.warnings) ? record.warnings : []),
           ...execution.diagnostics,

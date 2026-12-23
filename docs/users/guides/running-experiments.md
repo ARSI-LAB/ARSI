@@ -25,6 +25,9 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | Preview or consolidate pending business calls. Repeat `--call` to select several. See [Memory](memory.md). |
 | `arsi memory export <file> [--library <name>]` | Export one library and its referenced evidence as JSON. |
 | `arsi memory import <file> [--library <name>] [--replace]` | Import a bundle. Replacement requires a library that has never been bound to a Git repository. |
+| `arsi memory list [experiment-id]` | List historical Memory snapshots, optionally for one experiment. |
+| `arsi memory show <versionID> [--to <directory>]` | Preview the snapshot and any destination changes. |
+| `arsi memory apply <versionID> [--to <directory>]` | Write the snapshot to its original seed directory or a dedicated export directory. Use `--to` if there is no seed directory. This leaves the experience library unchanged. |
 | `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
 | `arsi reflection show <revisionID> [--to <directory>]` | Preview the revision and changes at the selected destination. |
 | `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md#apply-a-revision-to-future-experiments). |
@@ -119,9 +122,11 @@ To continue a failed, cancelled, or interrupted experiment, use the same workspa
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Retrying an interrupted Agent call preserves the original Memory delivery. New lookups read the current library.
+The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Retrying an interrupted Agent call preserves the original Memory delivery if the admitted request, Agent bindings and recommendation settings match. New lookups read the current library.
 
 Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
+
+Some v3 experiments still use snapshot-based Memory. Resume unfinished work with the original RSI and plugin versions. To backfill into an experience library, supply a current Memory file with `arsi memory backfill <experiment-id> --config <file> --dry-run` and review the preview first.
 
 If `--resume` reports a changed locked runtime evolution implementation, use the RSI and plugin versions that started the experiment with the same workspace and experiment ID.
 

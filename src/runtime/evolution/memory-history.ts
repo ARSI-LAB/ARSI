@@ -139,7 +139,7 @@ function summary(
   };
 }
 
-/** Only committed attempts and their publication edges are eligible. Nested work belongs to its root business call. */
+/** Nested work belongs to its root business call. Backfill also inventories interrupted receipts. */
 export class MemoryHistory {
   readonly lib: ExperienceLibrary;
   private readonly origin: string;
@@ -175,12 +175,46 @@ export class MemoryHistory {
             string(row.parentAttemptId ?? row.parentCallId),
           );
       }
+    // SDK stores expose measurements by owner even when the evaluator has a custom contract ID.
+    const measurements = new Map<string, JsonObject>();
+    for (const row of await this.store.list('measurements')) {
+      if (
+        row.experimentId !== this.origin ||
+        typeof row.callId !== 'string' ||
+        typeof row.ref !== 'string'
+      )
+        continue;
+      const attempts = index.attemptsByCall.get(row.callId);
+      if (!attempts) continue;
+      const owner =
+        attempts.length === 1
+          ? attempts[0]
+          : attempts.find((id) => {
+              const attempt = index.attempts.get(id)!;
+              return (
+                attempt.measurementRef === row.ref ||
+                asObject(attempt.outputLinks ?? attempt.output)
+                  .measurementRef === row.ref
+              );
+            });
+      if (owner)
+        measurements.set(row.ref, {
+          collection: 'measurements',
+          ref: row.ref,
+          attemptId: owner,
+        });
+    }
+    index.objects.set('measurements', measurements);
     for (const row of await this.store.list('evolution-runs'))
       if (row.experimentId === this.origin)
         index.runs.set(string(row.evolutionId), row);
     return index;
   }
-  private sources(index: HistoryIndex, only?: Set<string>): MemorySelection {
+  private sources(
+    index: HistoryIndex,
+    only?: Set<string>,
+    includeRunning = false,
+  ): MemorySelection {
     const nested = new Map<string, Set<string>>();
     const attach = (owner: string, child: string): void => {
       const list = nested.get(owner) ?? new Set<string>();
@@ -205,7 +239,7 @@ export class MemoryHistory {
         record.parentCallId !== 'root' ||
         typeof record.path !== 'string' ||
         !record.path.startsWith('steps/') ||
-        record.status === 'running'
+        (!includeRunning && record.status === 'running')
       )
         continue;
       const pending = new Set(index.attemptsByCall.get(callId));
@@ -263,12 +297,14 @@ export class MemoryHistory {
     replay?: { prior: JsonObject; results: MemoryCallResult[] },
   ): Promise<MemorySelection> {
     const index = await this.index();
-    const sources = this.sources(index, callIds && new Set(callIds));
+    const sources = this.sources(
+      index,
+      callIds && new Set(callIds),
+      trigger === 'backfill',
+    );
     for (const id of callIds ?? [])
       if (!sources.has(id))
-        throw new Error(
-          'Not a completed business call of this experiment: ' + id,
-        );
+        throw new Error('Not a business call of this experiment: ' + id);
     const last = new Map<string, JsonObject>();
     const resumed = new Set<string>();
     for (const row of index.runs.values()) {
@@ -309,7 +345,12 @@ export class MemoryHistory {
       for (const [id, source] of sources) {
         const prior = last.get(id);
         const changed = prior && prior.fingerprint !== source.fingerprint;
-        if (!statuses.has(id) || changed) upsert?.run(this.origin, id);
+        if (
+          !statuses.has(id) ||
+          changed ||
+          source.summary.callStatus === 'running'
+        )
+          upsert?.run(this.origin, id);
         else if (
           replay &&
           prior &&

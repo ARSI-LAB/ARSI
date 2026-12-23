@@ -7,7 +7,15 @@ import { object, string } from '../../src/shared/json.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { snapshotLibrary } from '../../src/runtime/services/memory-transfer.js';
-import { managerFixture } from '../helpers/manager-fixture.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
+import { MemoryHistory } from '../../src/runtime/evolution/memory-history.js';
+import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
+import { MemoryMaterials } from '../../src/runtime/evolution/memory-materials.js';
+import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
+import { validateMeasurement } from '../../src/contracts/models/measurement.js';
 import {
   assignments,
   inspectAssignment,
@@ -17,14 +25,20 @@ import {
   scriptedAgent,
 } from '../helpers/memory-agent.js';
 
-async function setup(t: TestContext, enabled = false) {
+async function setup(
+  t: TestContext,
+  enabled = false,
+  beforeAgent?: () => Promise<void>,
+) {
   let business = 0,
     reviews = 0,
     agents = 0;
   const fixture = await managerFixture(async () => ({ work: ++business }), {
+    ...(beforeAgent ? { budget: { cleanupReserveMs: 500 } } : {}),
     plugins: [
       scriptedAgent(async (request, ctx, config) => {
         agents++;
+        await beforeAgent?.();
         assert.equal(ctx.bindingId, 'backend');
         assert.equal(config.model, 'original');
         assert.equal(request.memory, undefined);
@@ -189,6 +203,165 @@ test('backfill reads the locked definition after source removal, and --config re
   assert.equal(report.library, 'default');
   assert.equal(report.shared, null);
   assert.equal(counts().reviews, 3);
+});
+
+test(
+  'Backfill records unknown calls and releases the lock when an Agent ignores cancellation',
+  { timeout: 25000 },
+  async (t) => {
+    let release!: () => void;
+    const blocked = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const { manager, path, calls } = await setup(t, false, () => blocked);
+    await writeFile(path, 'budget: {timeoutSeconds: 2}\n');
+    const fallback = setTimeout(release, 12000);
+    try {
+      const result = await backfillMemory(manager, 'test', {
+        config: path,
+        callIds: [calls[0]],
+      });
+      assert.equal(result.status, 'rejected');
+      assert.equal(result.cleanupStatus, 'unconfirmed');
+      const records = await manager.records('test').list('calls');
+      assert.ok(
+        records.some(
+          (call) => call.bindingId === 'backend' && call.status === 'unknown',
+        ),
+      );
+      release();
+      const retry = await backfillMemory(manager, 'test', {
+        callIds: [calls[0]],
+      });
+      assert.deepEqual(retry.processedRefs, [
+        { origin: 'test', callId: calls[0] },
+      ]);
+    } finally {
+      clearTimeout(fallback);
+      release();
+    }
+  },
+);
+
+test('Backfill does not resolve online trigger steps, recipients or recommendation bindings', async (t) => {
+  const { cli, path, counts } = await setup(t);
+  await writeFile(
+    path,
+    [
+      'trigger: {on: after-step, step: anotherPolicyStep}',
+      'targets: {include: [anotherConsumer]}',
+      'recommendation: {agentRef: anotherAgent}',
+      'evidence: {includeSteps: [first]}',
+    ].join('\n'),
+  );
+  const report = await cli('backfill', 'test', '--config', path);
+  assert.ok(Array.isArray(report.processedRefs));
+  assert.equal(report.processedRefs.length, 1);
+  assert.equal(counts().reviews, 1);
+});
+
+test('Backfill previews abandoned calls without reviewing or completing them', async (t) => {
+  const { manager, cli, counts } = await setup(t);
+  const facts = manager.records('test');
+  const callId = 'interrupted';
+  const receipt = {
+    experimentId: 'test',
+    callId,
+    parentCallId: 'root',
+    path: 'steps/exited',
+    bindingId: 'driver',
+    status: 'running',
+    input: {},
+  };
+  await facts.write('calls', callId, receipt);
+  const args = ['backfill', 'test', '--call', callId];
+  const preview = await cli(...args, '--dry-run');
+  assert.ok(Array.isArray(preview.pending));
+  assert.equal(object(preview.pending[0]).callStatus, 'unknown');
+  await assert.rejects(access(join(manager.directory, 'memory')), {
+    code: 'ENOENT',
+  });
+  const result = await backfillMemory(manager, 'test', { callIds: [callId] });
+  assert.equal(result.status, 'rejected');
+  assert.deepEqual(result.processedRefs, []);
+  assert.ok(Array.isArray(result.results));
+  assert.equal(object(result.results[0]).status, 'pending');
+  assert.equal((await facts.read('calls', callId)).status, 'running');
+  assert.deepEqual(counts(), { business: 2, reviews: 0, agents: 0 });
+  const lib = new ExperienceLibrary(manager.directory);
+  assert.equal(
+    lib.read(
+      (db) =>
+        db
+          .prepare('SELECT status FROM experiment_records WHERE callId=?')
+          .get(callId)?.status,
+    ),
+    'pending',
+  );
+  await facts.write('calls', callId, { ...receipt, status: 'failed' });
+  assert.deepEqual((await cli(...args)).processedRefs, [
+    { origin: 'test', callId },
+  ]);
+});
+
+test('An SDK receipt store exposes only measurements owned by the evaluator call', async (t) => {
+  const { manager } = await setup(t, true);
+  const saved = await manager.records('test').read('definitions', 'test');
+  const config = parseLockedConfig('memory', saved.memory!);
+  config.library = 'sdk';
+  config.evidenceView = 'training-summary';
+  config.observe = {};
+  const base = manager.experimentContext('test').extend({ callId: 'evaluate' });
+  const measurement = await measurementFixture(base);
+  validateMeasurement(measurement);
+  const receipt = {
+    experimentId: 'test',
+    callId: 'evaluate',
+    parentCallId: 'root',
+    path: 'steps/measure',
+    bindingId: 'evaluator',
+    contractId: 'contract.agentbench',
+    status: 'succeeded',
+    output: { measurementRef: measurement.ref },
+  };
+  const context = base.extend({
+    facts: {
+      async read() {
+        throw new Error('Unexpected fact read');
+      },
+      async write() {
+        throw new Error('Read-only store');
+      },
+      async list(kind) {
+        if (kind === 'calls') return [receipt];
+        if (kind === 'measurements')
+          return [
+            measurement,
+            { ...measurement, ref: 'foreign', experimentId: 'other' },
+            { ...measurement, ref: 'unrelated', callId: 'other' },
+          ];
+        return [];
+      },
+    },
+    async readMeasurement(ref) {
+      assert.equal(ref, measurement.ref);
+      return measurement;
+    },
+  });
+  const selected = await new MemoryHistory(context, config).select(
+    'backfill',
+    undefined,
+    true,
+  );
+  const catalog = await new MemoryMaterials(context, config, selected).list(
+    'test',
+    'evaluate',
+  );
+  assert.ok(Array.isArray(catalog.materials));
+  assert.deepEqual(
+    catalog.materials.map((item) => object(item).name),
+    ['measurement ' + measurement.ref],
+  );
 });
 
 test('CLI transfers a named library offline without exporting processing state', async (t) => {

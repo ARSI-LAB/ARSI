@@ -12,7 +12,8 @@ import { ExperimentRecords } from '../storage/experiment-records.js';
 import { BudgetLedger } from './budget.js';
 import type { CallExecutor } from './calls.js';
 import { assertDefinitionLock } from './definition-lock.js';
-import { ExperimentExecution } from './execution.js';
+import { ExperimentExecution, waitForExecution } from './execution.js';
+import { CleanupDeadlineExceeded, CleanupLifecycle } from './cleanup.js';
 import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
 import type { Manager } from './index.js';
 
@@ -107,10 +108,17 @@ export async function withSavedExperiment(
           cleanup: cleanup.signal,
           onFailure: (error, caller) => diagnose(caller.bindingId, error),
         });
+        let result: JsonObject;
+        let unconfirmed = false;
         try {
-          return await operation({
+          result = await operation({
             context: execution.context('_root', 'root'),
-            invoke: calls.invoke,
+            invoke(binding, input, caller, path, options) {
+              return waitForExecution(
+                calls.invoke(binding, input, caller, path, options),
+                caller.signal,
+              );
+            },
             get usage() {
               return budget.usage;
             },
@@ -119,18 +127,32 @@ export async function withSavedExperiment(
         } finally {
           calls.close();
           execution.events.stop();
-          try {
-            await calls.idle();
-            await calls.unconfirmed();
-          } finally {
+          const drain = async () => {
             try {
+              await calls.idle();
               await execution.instances.disposeAll();
             } finally {
-              cleanup.abort();
               await execution.events.dispose();
             }
+          };
+          try {
+            // Never hold the saved experiment lock indefinitely for an uncooperative plugin.
+            await CleanupLifecycle.bounded(
+              drain(),
+              recipe.budget.cleanupReserveMs ?? 5000,
+            );
+          } catch (error) {
+            if (!(error instanceof CleanupDeadlineExceeded)) throw error;
+            cleanup.abort(error);
+            await calls.unconfirmed();
+            unconfirmed = true;
+          } finally {
+            cleanup.abort();
           }
         }
+        return unconfirmed
+          ? { ...result, cleanupStatus: 'unconfirmed' }
+          : result;
       } finally {
         await unlock();
       }

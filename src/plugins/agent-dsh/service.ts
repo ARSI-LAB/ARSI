@@ -40,6 +40,10 @@ export const createAgentDsh: OperationDefinition<
   ctx.event?.on('rsi/doctor', checkDshAgent);
   const operation: Operation<AgentInput, AgentOutput> = {
     async execute(request, context) {
+      if (usesDeclaredTools(context))
+        throw new Error(
+          'DSH cannot restrict native tools to the declared task tools. Choose a different Agent binding for Memory.',
+        );
       if (request.role !== undefined)
         throw new Error('For DSH role delegation, use native subagents');
       const { args, diagnosticValues } = resolveNativeOptions(
@@ -54,7 +58,7 @@ export const createAgentDsh: OperationDefinition<
         request.sessionId,
       );
       if (
-        (request.capture || usesDeclaredTools(context)) &&
+        request.capture &&
         options.some((option) =>
           /^--(?:session-id|resume|continue)(?:=|$)/.test(option),
         )

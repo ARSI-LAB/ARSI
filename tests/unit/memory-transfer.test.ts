@@ -60,6 +60,24 @@ async function setup(t: TestContext) {
   };
   return { root, one, two, ref, id, x, y, edit };
 }
+test('Local writes, offline transfer and Git merge agree on accented topic names', async (t) => {
+  const { one, two } = await setup(t);
+  const add = (topic: string) =>
+    writeExperience(one, new MemoryReads(), {
+      topic,
+      changes: [{ op: 'add_observation', observation: { finding: topic } }],
+    });
+  add('État');
+  add('état');
+  assert.throws(() => add('ÉTAT'), /already exists/);
+  const bundle = snapshotLibrary(one);
+  importBundle(two, bundle, true);
+  assert.deepEqual(snapshotLibrary(two), bundle);
+  const merged = mergeMemory([], [], bundle.experiences);
+  assert.equal(merged.conflicts.length, 0);
+  assert.equal(merged.items.length, 3);
+});
+
 test('Offline transfer validates the whole bundle before replacement and leaves processing state alone', async (t) => {
   const { one, two, root, ref, x, edit } = await setup(t);
   const file = join(root, 'bundle.json');

@@ -5,6 +5,7 @@ import type {
   Topic,
 } from '../../contracts/models/experience.js';
 import { digest } from '../../shared/json.js';
+import { topicKey } from '../../shared/experience.js';
 import { findingContent, MemoryConflict } from './experience-graph.js';
 import { validateGraph } from './memory-transfer.js';
 
@@ -87,7 +88,7 @@ function invalidTopics(graph: Graph): Set<string> {
     if (kind === 'relation' && !graph.has('topic/' + value.to))
       invalid.add(value.to);
     if (kind === 'topic') {
-      const name = value.topic.toLowerCase();
+      const name = topicKey(value.topic);
       const existing = names.get(name);
       if (existing) invalid.add(existing).add(id);
       names.set(name, id);

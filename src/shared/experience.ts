@@ -45,6 +45,11 @@ export function stringList(value: unknown, label: string): string[] {
   return value.map((item) => nonempty(item, label));
 }
 
+/** Match the ASCII-only case folding of SQLite's NOCASE unique index. */
+export function topicKey(topic: string): string {
+  return topic.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
 export function readTopicPatch(value: unknown): Partial<Topic> {
   const item = fields(value, ['topic', 'keywords']);
   const result: Partial<Topic> = {};

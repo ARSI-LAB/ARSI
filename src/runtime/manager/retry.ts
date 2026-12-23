@@ -14,12 +14,14 @@ export function agentReplayKey(
   parentCallId: string,
   input: JsonObject,
   projectArtifactRef: string,
+  toolKey?: string,
 ): string {
   return (
     'agent/' +
     digest({
       binding,
       parentCallId,
+      ...(toolKey ? { toolKey } : {}),
       input: { ...input, cwd: projectArtifactRef },
     })
   );

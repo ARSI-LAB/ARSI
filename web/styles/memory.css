@@ -570,6 +570,13 @@ body:has(.memory-editor[open]) {
 .memory-latest > div {
   margin-top: 10px;
 }
+.memory-latest :is(p, small) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.memory-latest button {
+  margin-top: 10px;
+}
 .memory-latest small {
   color: var(--muted-foreground);
 }
@@ -717,7 +724,7 @@ body:has(.memory-editor[open]) {
     padding-bottom: 8px;
     border-bottom: 1px solid var(--border);
   }
-  .memory-condition input:nth-child(2) {
+  .memory-condition textarea {
     grid-column: 1/-1;
     grid-row: 2;
   }

@@ -5,6 +5,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { createServer } from '../../src/entries/web/server.js';
+import { reviewedEdit } from '../../web/api/memory-client.js';
 import { createRuntime } from '../../src/runtime/context.js';
 import {
   browseLibrary,
@@ -141,6 +142,34 @@ test('Dashboard selects the original library, edits by stable ID, and protects e
     400,
   );
   assert.equal(lib.material(ref).text, 'Out of memory.');
+});
+
+test('Applying a reviewed draft keeps concurrent fields and detects any newer edit', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-review-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { id } = editLibrary(root, create);
+  const read = () =>
+    browseLibrary(root, { library: 'team', selected: id }, true).detail!;
+  const before = { ...first, id: read().observations[0].id };
+  const draft = {
+    library: 'team',
+    id,
+    op: 'finding' as const,
+    before,
+    after: { advice: 'Check memory.' },
+  };
+  editLibrary(root, { ...draft, after: { finding: 'New finding.' } });
+  assert.throws(() => editLibrary(root, draft), /changed/);
+  const reviewed = reviewedEdit(draft, read());
+  editLibrary(root, reviewed);
+  const saved = read().observations[0];
+  assert.equal(saved.finding, 'New finding.');
+  assert.equal(saved.advice, 'Check memory.');
+  assert.throws(() => editLibrary(root, reviewed), /changed/);
+  assert.throws(
+    () => reviewedEdit(draft, { ...read(), observations: [] }),
+    /removed or moved/,
+  );
 });
 
 test('Dashboard compares original objects, preserves unrelated edits, and keeps typed conditions', async (t) => {

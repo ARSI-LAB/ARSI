@@ -25,6 +25,9 @@
 | `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | 预览或补录待整理的业务调用。可重复指定 `--call`。详见 [Memory](memory_zh.md)。 |
 | `arsi memory export <file> [--library <name>]` | 将单个经验库和被引用的依据导出为 JSON。 |
 | `arsi memory import <file> [--library <name>] [--replace]` | 导入经验和依据。只有从未绑定 Git 仓库的库允许替换。 |
+| `arsi memory list [experiment-id]` | 列出历史 Memory 快照，可按实验筛选。 |
+| `arsi memory show <versionID> [--to <directory>]` | 预览快照及目标目录的文件变更。 |
+| `arsi memory apply <versionID> [--to <directory>]` | 将快照写回原始目录或导出到专用目录。没有原始目录时须指定 `--to`。此操作不会修改经验库。 |
 | `arsi reflection list [experiment-id]` | 列出持久化版本，可按实验筛选。                                                                |
 | `arsi reflection show <revisionID> [--to <directory>]` | 预览修订内容及所选目标的文件变更。 |
 | `arsi reflection apply <revisionID> [--to <directory>]` | 在记录的路径应用修订，或导出到专用目录。参见 [Reflection 指南](reflection_zh.md#将版本应用到后续实验)。 |
@@ -119,9 +122,11 @@ arsi show terminal-skills-01
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。重试中断的 Agent 调用时保留原先交付的发现，主动查询读取当前经验库。
+Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。重试中断的 Agent 调用时，如果实际获准执行的请求、Agent 绑定和推荐设置都没变，就保留原先交付的发现。主动查询读取当前经验库。
 
 恢复实验要求保存的定义锁版本为 `rsi.definition-lock/v3`。使用 v1 或 v2 定义锁的实验需要用新的实验 ID 重新运行。
+
+部分 v3 实验仍使用旧版 Memory 快照。要继续未完成的实验，请用原来的 RSI 和插件版本。要补录到经验库，请用 `arsi memory backfill <experiment-id> --config <file> --dry-run` 指定新版 Memory 配置文件，先核对预览结果。
 
 如果 `--resume` 提示定义锁中的运行时演化实现已变更，请使用启动实验时的 RSI 和插件版本，沿用原工作区和实验 ID。
 

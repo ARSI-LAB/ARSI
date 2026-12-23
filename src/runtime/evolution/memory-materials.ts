@@ -100,10 +100,15 @@ async function measurementMaterials(
   context: RuntimeContext,
   config: MemoryConfig,
   ref: string,
+  owner: string,
   add: Add,
 ): Promise<void> {
   const m = await context.readMeasurement(ref);
-  if (m.experimentId !== context.experimentId || m.ref !== ref)
+  if (
+    m.experimentId !== context.experimentId ||
+    m.ref !== ref ||
+    m.callId !== owner
+  )
     throw new Error('Measurement ownership mismatch.');
   const { artifacts } = context;
   const info = {
@@ -173,14 +178,6 @@ async function attemptMaterials(
       measurements.add(string(publication.ref));
     if (publication.collection === 'candidates')
       candidates.add(string(publication.ref));
-  }
-  if (
-    !objects.length &&
-    typeof result.measurementRef === 'string' &&
-    String(contractId).startsWith('contract.evaluator')
-  ) {
-    const m = await ctx.readMeasurement(result.measurementRef);
-    if (m.callId === callId) measurements.add(result.measurementRef);
   }
   if (config.evidenceView !== 'training-summary') {
     const statusRecord = {
@@ -263,7 +260,7 @@ async function attemptMaterials(
     }
   }
   for (const ref of measurements)
-    await measurementMaterials(ctx, config, ref, add);
+    await measurementMaterials(ctx, config, ref, string(callId), add);
 }
 
 function links(source: MemorySource): Set<string> {

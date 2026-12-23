@@ -4,7 +4,8 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { runtimeEvolutionKinds } from '../../contracts/runtime-evolution.js';
-import { object } from '../../shared/json.js';
+import { digest, object } from '../../shared/json.js';
+import type { RuntimeEvolutionActivation } from './activation.js';
 import type { Recipe } from '../loaders/recipe.js';
 import type { ManagedEvents } from '../services/events.js';
 import { MemoryDelivery } from './memory-delivery.js';
@@ -75,11 +76,22 @@ export function prepareEvolutionAgents(
   recipe: Recipe,
   directory: string,
   events: ManagedEvents,
+  activation: Pick<RuntimeEvolutionActivation, 'bindings' | 'revisionRefs'>,
   retries?: ReadonlyMap<string, JsonObject>,
 ): { preparation?: MemoryDelivery; aliases?: ReadonlyMap<string, string> } {
   const { memory } = recipe;
   if (!memory) return {};
-  const delivery = new MemoryDelivery(memory, directory, retries);
+  const delivery = new MemoryDelivery(
+    memory,
+    directory,
+    (ref) =>
+      digest({
+        ref,
+        binding: activation.bindings[ref],
+        revision: activation.revisionRefs[ref] ?? null,
+      }),
+    retries,
+  );
   const scope = events.prepare('_memoryDelivery', 'last');
   scope.event.on('rsi/before-agent-invoke', (event, next) =>
     delivery.prepare(event, next),

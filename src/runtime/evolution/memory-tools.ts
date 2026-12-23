@@ -70,8 +70,10 @@ async function grep(
         );
       },
     );
-    child.stdin?.on('error', (err) => {
-      if ((err as NodeJS.ErrnoException).code !== 'EPIPE') reject(err);
+    child.stdin?.on('error', (err: NodeJS.ErrnoException) => {
+      // At --max-count rg stops reading. Windows reports EOF for the pending
+      // write, Unix reports EPIPE. The exit status still decides search errors.
+      if (err.code !== 'EPIPE' && err.code !== 'EOF') reject(err);
     });
     child.stdin?.end(text);
   });

@@ -1,3 +1,4 @@
+import { getLogger } from '@logtape/logtape';
 import type {
   Binding,
   JsonObject,
@@ -80,6 +81,7 @@ export async function withSavedExperiment(
       } finally {
         await gate.release();
       }
+      let pendingStarts: Promise<void> | undefined;
       try {
         if ((await records.definition()).digest !== definition.digest)
           throw new Error(
@@ -125,6 +127,17 @@ export async function withSavedExperiment(
             },
             diagnostics,
           });
+        } catch (error) {
+          if (
+            !signal.aborted ||
+            controller.signal.aborted ||
+            error !== signal.reason
+          )
+            throw error;
+          result = {
+            status: 'cancelled',
+            reason: records.describeError(error),
+          };
         } finally {
           calls.close();
           execution.events.stop();
@@ -137,19 +150,21 @@ export async function withSavedExperiment(
             }
           };
           const reserve = recipe.budget.cleanupReserveMs ?? 5000;
+          const deadline = performance.now() + reserve;
           try {
-            // Never hold the saved experiment lock indefinitely for an uncooperative plugin.
-            await CleanupLifecycle.bounded(drain(), reserve);
+            // Leave time for a final receipt when calls have not returned.
+            await CleanupLifecycle.bounded(
+              drain(),
+              calls.pending ? Math.floor(reserve / 2) : reserve,
+            );
           } catch (error) {
             if (!(error instanceof CleanupDeadlineExceeded)) throw error;
             cleanup.abort(error);
             unconfirmed = true;
-            // A terminal write may itself be stuck. The durable running receipts
-            // keep ownership visible until the serialized writes settle.
             try {
               await CleanupLifecycle.bounded(
                 calls.unconfirmed(pendingReceiptIds),
-                reserve,
+                Math.max(0, deadline - performance.now()),
               );
             } catch (writeError) {
               if (!(writeError instanceof CleanupDeadlineExceeded))
@@ -157,6 +172,7 @@ export async function withSavedExperiment(
             }
           } finally {
             cleanup.abort();
+            pendingStarts = calls.pendingStarts;
           }
         }
         return unconfirmed
@@ -167,7 +183,19 @@ export async function withSavedExperiment(
             }
           : result;
       } finally {
-        await unlock();
+        if (pendingStarts) {
+          // A store may not support cancelling a start. Do not let another owner
+          // take the lock until that write has either committed or failed.
+          void pendingStarts.then(unlock).catch((error: unknown) => {
+            getLogger(['arsi', 'runtime', 'manager']).error(
+              'Could not release experiment {id} after pending starts: {error}',
+              {
+                id,
+                error: records.describeError(error),
+              },
+            );
+          });
+        } else await unlock();
       }
     },
   });

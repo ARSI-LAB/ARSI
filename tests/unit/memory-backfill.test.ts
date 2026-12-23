@@ -2,6 +2,12 @@ import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isExecutionActive } from '../../src/runtime/manager/execution-lock.js';
+import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
+import { measurementReference } from '../../src/runtime/manager/facts.js';
+import type { ScopedStore } from '../../src/runtime/storage/experiment-records.js';
+import { PersistenceError } from '../../src/runtime/storage/persistence-error.js';
 import { runCommand } from '../../src/entries/cli/commands.js';
 import { object, string } from '../../src/shared/json.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
@@ -28,21 +34,22 @@ import {
 async function setup(
   t: TestContext,
   enabled = false,
-  beforeAgent?: () => Promise<void>,
+  beforeAgent?: (ctx: RuntimeContext, data: JsonObject) => Promise<void>,
+  cleanupReserveMs = 500,
 ) {
   let business = 0,
     reviews = 0,
     agents = 0;
   const fixture = await managerFixture(async () => ({ work: ++business }), {
-    ...(beforeAgent ? { budget: { cleanupReserveMs: 500 } } : {}),
+    ...(beforeAgent ? { budget: { cleanupReserveMs } } : {}),
     plugins: [
       scriptedAgent(async (request, ctx, config) => {
         agents++;
-        await beforeAgent?.();
+        const data = messageData(request.message);
+        await beforeAgent?.(ctx, data);
         assert.equal(ctx.bindingId, 'backend');
         assert.equal(config.model, 'original');
         assert.equal(request.memory, undefined);
-        const data = messageData(request.message);
         if (data.calls) return { text: JSON.stringify(assignments(data)) };
         if (data.task) {
           await inspectAssignment(data, ctx);
@@ -78,9 +85,9 @@ async function setup(
     .filter((row) => row.bindingId === 'driver')
     .map((row) => string(row.callId));
   assert.equal(calls.length, 2);
-  const cli = async (...argv: string[]) => {
-    const report = await runCommand(['memory', ...argv], {
-      signal: new AbortController().signal,
+  const command = (signal: AbortSignal, ...argv: string[]) =>
+    runCommand(['memory', ...argv], {
+      signal,
       async openRuntime() {
         return {
           manager,
@@ -91,6 +98,8 @@ async function setup(
       },
       async releaseRuntime() {},
     });
+  const cli = async (...argv: string[]) => {
+    const report = await command(t.signal, ...argv);
     assert.equal(report.exitCode, 0, report.stdout);
     return object(JSON.parse(string(report.stdout)));
   };
@@ -99,6 +108,7 @@ async function setup(
     record,
     calls,
     cli,
+    command,
     path,
     counts: () => ({ business, agents, reviews }),
   };
@@ -188,6 +198,58 @@ test('backfill validates and previews before writes, scopes each run and leaves 
   assert.deepEqual(await manager.get('test'), record);
 });
 
+test('Repeating an interrupted backfill settles the same reviewed batch without another edit', async (t) => {
+  const { manager, calls, counts } = await setup(
+    t,
+    false,
+    async (ctx, data) => {
+      if (data.task && object(data.task).id === 'task-1')
+        await ctx.callAgentTool('memory_write', {
+          topic: 'Backfill',
+          changes: [
+            {
+              op: 'add_observation',
+              observation: { finding: 'Committed once.' },
+            },
+          ],
+        });
+    },
+  );
+  const complete = MemoryHistory.prototype.complete;
+  t.mock.method(
+    MemoryHistory.prototype,
+    'complete',
+    async function (this: MemoryHistory, ...args: Parameters<typeof complete>) {
+      await complete.apply(this, args);
+      throw new PersistenceError(new Error('Interrupted backfill settlement'));
+    },
+    { times: 1 },
+  );
+  await assert.rejects(
+    backfillMemory(manager, 'test', { callIds: calls }),
+    /Interrupted backfill settlement/,
+  );
+  const prior = (await manager.records('test').list('evolution-runs')).find(
+    (run) => run.status === 'prepared',
+  );
+  assert.ok(prior);
+  const result = await backfillMemory(manager, 'test', {
+    callIds: [...calls].reverse(),
+  });
+  assert.equal(result.evolutionId, prior.evolutionId);
+  assert.equal(result.status, 'updated');
+  assert.ok(
+    Array.isArray(result.processedRefs) && result.processedRefs.length === 2,
+  );
+  assert.deepEqual(counts(), { business: 2, agents: 4, reviews: 2 });
+  const lib = new ExperienceLibrary(manager.directory);
+  assert.equal(snapshotLibrary(lib).experiences[0].observations.length, 1);
+  assert.equal(
+    (await backfillMemory(manager, 'test', { callIds: calls })).status,
+    'skipped',
+  );
+});
+
 test('backfill reads the locked definition after source removal, and --config replaces it', async (t) => {
   const { manager, cli, path, counts } = await setup(t, true);
   assert.equal(counts().reviews, 1);
@@ -243,6 +305,24 @@ test(
   },
 );
 
+function stallUnknownReceipt(facts: ScopedStore, barrier: Promise<void>) {
+  const commit = facts.commitAttempt!.bind(facts);
+  const stalled: { id?: string; write?: Promise<void> } = {};
+  facts.commitAttempt = async (receipt, change) => {
+    if (
+      receipt.bindingId === 'backend' &&
+      change.type === 'attempt.finished' &&
+      change.patch.status === 'unknown'
+    ) {
+      stalled.id = string(receipt.callId);
+      stalled.write = barrier.then(() => commit(receipt, change));
+      return stalled.write;
+    }
+    await commit(receipt, change);
+  };
+  return stalled;
+}
+
 test(
   'Backfill releases the lock and identifies a stalled terminal receipt',
   { timeout: 25000 },
@@ -258,21 +338,7 @@ test(
     const { manager, path, calls } = await setup(t, false, () => agent);
     await writeFile(path, 'budget: {timeoutSeconds: 2}\n');
     const facts = manager.records('test');
-    const commit = facts.commitAttempt!.bind(facts);
-    let delayed: Promise<void> | undefined;
-    let id: string | undefined;
-    facts.commitAttempt = async (receipt, change) => {
-      if (
-        receipt.bindingId === 'backend' &&
-        change.type === 'attempt.finished' &&
-        change.patch.status === 'unknown'
-      ) {
-        id = string(receipt.callId);
-        delayed = barrier.then(() => commit(receipt, change));
-        return delayed;
-      }
-      await commit(receipt, change);
-    };
+    const stalled = stallUnknownReceipt(facts, barrier);
     const fallback = setTimeout(releaseWrite, 12000);
     try {
       const result = await backfillMemory(manager, 'test', {
@@ -281,12 +347,12 @@ test(
       });
       assert.equal(result.status, 'rejected');
       assert.equal(result.cleanupStatus, 'unconfirmed');
-      assert.ok(id);
+      assert.ok(stalled.id);
       assert.ok(
         Array.isArray(result.pendingReceiptIds) &&
-          result.pendingReceiptIds.includes(id),
+          result.pendingReceiptIds.includes(stalled.id),
       );
-      assert.equal((await facts.read('calls', id)).status, 'running');
+      assert.equal((await facts.read('calls', stalled.id)).status, 'running');
       releaseAgent();
       const retry = await backfillMemory(manager, 'test', {
         callIds: [calls[1]],
@@ -298,9 +364,112 @@ test(
       clearTimeout(fallback);
       releaseAgent();
       releaseWrite();
-      await delayed;
+      await stalled.write;
     }
+    assert.equal((await facts.read('calls', stalled.id)).status, 'unknown');
+  },
+);
+
+test(
+  'Cancelled backfill reports outstanding writes on the CLI within one cleanup reserve',
+  { timeout: 15000 },
+  async (t) => {
+    const controller = new AbortController();
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reserve = 1500;
+    let cancelled = 0;
+    const { manager, command } = await setup(
+      t,
+      false,
+      async () => {
+        cancelled = performance.now();
+        controller.abort(new Error('Interrupted by user'));
+        await barrier;
+      },
+      reserve,
+    );
+    const facts = manager.records('test');
+    const stalled = stallUnknownReceipt(facts, barrier);
+    const fallback = setTimeout(release, 9000);
+    try {
+      const result = await command(controller.signal, 'backfill', 'test');
+      assert.equal(result.exitCode, 130);
+      const report = object(JSON.parse(string(result.stdout)));
+      assert.equal(report.status, 'cancelled');
+      assert.match(string(report.reason), /Interrupted by user/);
+      assert.equal(report.cleanupStatus, 'unconfirmed');
+      assert.ok(
+        stalled.id &&
+          Array.isArray(report.pendingReceiptIds) &&
+          report.pendingReceiptIds.includes(stalled.id),
+      );
+      // Allow for scheduling and releasing the filesystem lock, but not a second reserve.
+      assert.ok(performance.now() - cancelled < reserve * 1.75);
+    } finally {
+      clearTimeout(fallback);
+      release();
+      await stalled.write;
+    }
+  },
+);
+
+test(
+  'A pending start holds the experiment lock until its receipt settles after cancellation',
+  { timeout: 15000 },
+  async (t) => {
+    const controller = new AbortController();
+    const { manager, counts } = await setup(t, false, async () => {});
+    const facts = manager.records('test');
+    const commit = facts.commitAttempt!.bind(facts);
+    let release!: () => void;
+    const barrier = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    let id: string | undefined;
+    let settled!: () => void;
+    const finished = new Promise<void>((resolve) => {
+      settled = resolve;
+    });
+    facts.commitAttempt = async (receipt, change) => {
+      if (
+        receipt.bindingId === 'backend' &&
+        change.type === 'attempt.started'
+      ) {
+        id = string(receipt.callId);
+        controller.abort(new Error('Cancelled during admission'));
+        await barrier;
+      }
+      await commit(receipt, change);
+      if (receipt.callId === id && change.type === 'attempt.finished')
+        settled();
+    };
+    const fallback = setTimeout(release, 9000);
+    try {
+      const result = await backfillMemory(manager, 'test', {
+        signal: controller.signal,
+      });
+      assert.equal(result.status, 'cancelled');
+      assert.equal(result.cleanupStatus, 'unconfirmed');
+      assert.ok(
+        id &&
+          Array.isArray(result.pendingReceiptIds) &&
+          result.pendingReceiptIds.includes(id),
+      );
+      await assert.rejects(backfillMemory(manager, 'test'), {
+        code: 'ELOCKED',
+      });
+    } finally {
+      clearTimeout(fallback);
+      release();
+    }
+    await finished;
+    while (await isExecutionActive(manager.directory, 'test'))
+      await delay(10, undefined, { signal: t.signal });
     assert.equal((await facts.read('calls', id)).status, 'unknown');
+    assert.equal(counts().agents, 0);
   },
 );
 
@@ -378,6 +547,11 @@ test('An SDK receipt store exposes only measurements owned by the evaluator call
   });
   const measurement = await measurementFixture(base);
   validateMeasurement(measurement);
+  const interrupted = {
+    ...measurement,
+    ref: measurementReference('evaluate', measurement),
+  };
+  const callOnly = { ...measurement, ref: 'measurement-from-sdk' };
   const receipt = {
     experimentId: 'test',
     callId: 'evaluate',
@@ -397,10 +571,14 @@ test('An SDK receipt store exposes only measurements owned by the evaluator call
         throw new Error('Read-only store');
       },
       async list(kind) {
-        if (kind === 'calls') return [receipt];
+        if (kind === 'call-attempts')
+          return [{ ...receipt, status: 'running', output: null }];
+        if (kind === 'calls') return [{ ...receipt, attemptId: 'second' }];
         if (kind === 'measurements')
           return [
             measurement,
+            interrupted,
+            callOnly,
             { ...measurement, ref: 'foreign', experimentId: 'other' },
             { ...measurement, ref: 'unrelated', callId: 'other' },
           ];
@@ -408,6 +586,8 @@ test('An SDK receipt store exposes only measurements owned by the evaluator call
       },
     },
     async readMeasurement(ref) {
+      if (ref === interrupted.ref) return interrupted;
+      if (ref === callOnly.ref) return callOnly;
       assert.equal(ref, measurement.ref);
       return measurement;
     },
@@ -423,8 +603,15 @@ test('An SDK receipt store exposes only measurements owned by the evaluator call
   );
   assert.ok(Array.isArray(catalog.materials));
   assert.deepEqual(
-    catalog.materials.map((item) => object(item).name),
-    ['measurement ' + measurement.ref],
+    catalog.materials.map((item) => [
+      object(item).name,
+      object(item).attemptId,
+    ]),
+    [
+      ['measurement ' + interrupted.ref, 'evaluate'],
+      ['measurement ' + measurement.ref, 'evaluate-second'],
+      ['measurement ' + callOnly.ref, null],
+    ],
   );
 });
 

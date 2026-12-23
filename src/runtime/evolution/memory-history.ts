@@ -9,6 +9,7 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { digest, object, string } from '../../shared/json.js';
+import { measurementReference } from '../manager/facts.js';
 import { safeId } from '../storage/index.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
 import {
@@ -32,6 +33,7 @@ export interface MemorySource {
   summary: JsonObject;
   fingerprint: string;
   attempts: MemoryAttempt[];
+  callMeasurements: Map<string, string>;
 }
 export type MemorySelection = Map<string, MemorySource>;
 function traceStamp(path: string): JsonValue {
@@ -52,15 +54,19 @@ function tracePath(context: RuntimeContext, receipt: JsonObject): string {
     ? join(path, 'attempts', safeId(receipt.attemptId))
     : path;
 }
-function fingerprint(attempts: MemoryAttempt[]): string {
-  return digest(
-    attempts.map(({ key, receipt, objects, trace }) => ({
+function fingerprint(
+  attempts: MemoryAttempt[],
+  callMeasurements: Map<string, string>,
+): string {
+  return digest([
+    ...attempts.map(({ key, receipt, objects, trace }) => ({
       key,
       receipt,
       objects,
       trace: trace ? traceStamp(trace) : null,
     })),
-  );
+    ...callMeasurements,
+  ]);
 }
 export function observesMemoryCall(
   config: MemoryConfig,
@@ -186,24 +192,24 @@ export class MemoryHistory {
       )
         continue;
       const attempts = index.attemptsByCall.get(row.callId);
-      if (!attempts) continue;
+      if (!attempts?.length) continue;
       const owner =
         attempts.length === 1
           ? attempts[0]
           : attempts.find((id) => {
               const attempt = index.attempts.get(id)!;
               return (
+                measurementReference(id, row) === row.ref ||
                 attempt.measurementRef === row.ref ||
                 asObject(attempt.outputLinks ?? attempt.output)
                   .measurementRef === row.ref
               );
             });
-      if (owner)
-        measurements.set(row.ref, {
-          collection: 'measurements',
-          ref: row.ref,
-          attemptId: owner,
-        });
+      measurements.set(row.ref, {
+        collection: 'measurements',
+        ref: row.ref,
+        ...(owner ? { attemptId: owner } : { callId: row.callId }),
+      });
     }
     index.objects.set('measurements', measurements);
     for (const row of await this.store.list('evolution-runs'))
@@ -226,8 +232,18 @@ export class MemoryHistory {
     for (const [child, owners] of index.reusedBy)
       for (const owner of owners) attach(owner, child);
     const publications = new Map<string, JsonObject[]>();
+    const byCall = new Map<string, string[]>();
     for (const kind of ['candidates', 'measurements'])
       for (const row of index.objects.get(kind)?.values() ?? []) {
+        if (
+          kind === 'measurements' &&
+          typeof row.callId === 'string' &&
+          !row.attemptId
+        ) {
+          const refs = byCall.get(row.callId) ?? [];
+          refs.push(string(row.ref));
+          byCall.set(row.callId, refs);
+        }
         if (typeof row.attemptId !== 'string') continue;
         const objects = publications.get(row.attemptId) ?? [];
         objects.push(row);
@@ -245,6 +261,7 @@ export class MemoryHistory {
         continue;
       const pending = new Set(index.attemptsByCall.get(callId));
       const attempts: MemoryAttempt[] = [];
+      const callMeasurements = new Map<string, string>();
       const traces = new Set<string>();
       for (const key of pending) {
         const receipt = index.attempts.get(key)!;
@@ -263,7 +280,10 @@ export class MemoryHistory {
         )
           continue;
         for (const child of nested.get(key) ?? []) pending.add(child);
-        const ids = index.attemptsByCall.get(string(receipt.callId))!;
+        const owner = string(receipt.callId);
+        for (const ref of byCall.get(owner) ?? [])
+          callMeasurements.set(ref, owner);
+        const ids = index.attemptsByCall.get(owner)!;
         const retryOf = ids[ids.indexOf(key) - 1] ?? null;
         const source =
           typeof receipt.traceAttemptId === 'string'
@@ -286,10 +306,52 @@ export class MemoryHistory {
         callId,
         summary: summary(this.origin, callId, record, this.config),
         attempts,
-        fingerprint: fingerprint(attempts),
+        callMeasurements,
+        fingerprint: fingerprint(attempts, callMeasurements),
       });
     }
     return result;
+  }
+  /** Reopen only the most recent confirmed batch for this request. A terminal run starts a new review. */
+  async preparedBackfill(stepPath: string): Promise<JsonObject | undefined> {
+    const index = await this.index();
+    const prior = [...index.runs.values()]
+      .reverse()
+      .find(
+        (run) =>
+          run.kind === 'memory' &&
+          run.policyScopeId === 'memory-backfill' &&
+          run.stepPath === stepPath &&
+          run.configDigest === this.config.digest,
+      );
+    if (prior?.status !== 'prepared' || !Array.isArray(prior.sourceStamps))
+      return;
+    const sources = this.sources(
+      index,
+      new Set(prior.sourceStamps.map((raw) => string(object(raw).callId))),
+      true,
+    );
+    if (this.confirmed(prior.sourceStamps, sources)) return prior;
+  }
+  private confirmed(
+    stamps: JsonValue | undefined,
+    sources: MemorySelection,
+    resumed?: Set<string>,
+  ): boolean {
+    return (
+      Array.isArray(stamps) &&
+      stamps.length > 0 &&
+      stamps.every((raw) => {
+        const stamp = object(raw);
+        const id = string(stamp.callId);
+        return (
+          stamp.origin === this.origin &&
+          (!resumed || resumed.has(id)) &&
+          (stamp.decision === 'processed' || stamp.decision === 'pending') &&
+          sources.get(id)?.fingerprint === string(stamp.fingerprint)
+        );
+      })
+    );
   }
   async select(
     trigger: MemoryInput['trigger'] | 'register',
@@ -328,20 +390,7 @@ export class MemoryHistory {
     if (!sources.size) return sources;
     const stamps = replay?.prior.sourceStamps;
     // A review can compare multiple calls. Reuse decisions only for the same source set.
-    const reconciled =
-      !dryRun &&
-      Array.isArray(stamps) &&
-      stamps.length > 0 &&
-      stamps.every((raw) => {
-        const stamp = object(raw);
-        const id = string(stamp.callId);
-        return (
-          stamp.origin === this.origin &&
-          resumed.has(id) &&
-          (stamp.decision === 'processed' || stamp.decision === 'pending') &&
-          sources.get(id)?.fingerprint === stamp.fingerprint
-        );
-      });
+    const reconciled = !dryRun && this.confirmed(stamps, sources, resumed);
     const select = (db?: DatabaseSync): MemorySelection => {
       const result: MemorySelection = new Map();
       const statuses = new Map(

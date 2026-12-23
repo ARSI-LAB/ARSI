@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
+import { digest } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Manager } from '../manager/index.js';
 import { callIdentity } from '../manager/calls.js';
@@ -95,8 +96,18 @@ export function backfillMemory(
     };
     context.signal.throwIfAborted();
     if (options.dryRun) return preview;
-    return experiment.execute(bindings, async (execution) => {
+    const outcome = await experiment.execute(bindings, async (execution) => {
       const root = execution.context;
+      // The preview can race another writer. Recover only under the experiment lock.
+      const stepPath =
+        'backfill/' +
+        digest({
+          config: config.digest,
+          calls: callIds ? [...callIds].sort() : null,
+        });
+      const prior = await new MemoryHistory(root, config).preparedBackfill(
+        stepPath,
+      );
       const result = await remember({
         config,
         context: root,
@@ -105,10 +116,12 @@ export function backfillMemory(
         revisionRefs: {},
         trigger: 'backfill',
         callIds,
+        priorAttempts: prior ? [prior] : undefined,
         constraints: memoryConstraints(recipe),
         invocation: {
           policyScopeId: 'memory-backfill',
-          stepPath: 'backfill/' + randomUUID(),
+          stepPath,
+          attempt: randomUUID(),
           triggerPath: 'backfill',
         },
         getDefinition: (name) => registry.get(name),
@@ -126,7 +139,6 @@ export function backfillMemory(
         usage,
       });
       return {
-        ...preview,
         status: result.status,
         reason: result.reason,
         usage,
@@ -140,5 +152,6 @@ export function backfillMemory(
         ],
       };
     });
+    return { ...preview, ...outcome };
   });
 }

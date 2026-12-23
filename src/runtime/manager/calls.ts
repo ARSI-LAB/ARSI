@@ -83,6 +83,8 @@ export interface CallExecutor {
     options?: AgentCallOptions,
   ): Promise<JsonValue>;
   readonly pending: number;
+  /** Once closed, keep exclusive ownership until every admitted start write settles. */
+  readonly pendingStarts: Promise<void> | undefined;
   close(): void;
   idle(): Promise<void>;
   /** Track receipt IDs until their terminal writes are confirmed, including after a deadline. */
@@ -203,6 +205,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     unfinishedAgentCalls.set(parent, siblings);
   }
   const active = new Map<string, Promise<JsonValue>>();
+  const starting = new Map<string, Promise<void>>();
   const uncertain = new Map<string, () => Promise<void>>();
   const childFailures = new Map<string, unknown>();
   const optionalCalls = new Set<string>();
@@ -485,12 +488,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
         };
-        const startAttempt = async (operation?: OperationCharge) => {
-          await mkdir(ctx.directory, { recursive: true });
-          await records.startCall(receipt, operation, prior ?? undefined);
-        };
-        if (traceAttemptId) await startAttempt();
-        else await admit(ctx, startAttempt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
         const label = callLabel(
@@ -509,7 +506,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           const durationMs = performance.now() - start;
           return { durationMs, duration: formatDuration(durationMs) };
         };
-        logger.debug('Running {label}', { ...info, label, activeTask });
         let committed = false;
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
@@ -540,7 +536,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           );
           return write;
         };
-        uncertain.set(callId, async () => {
+        const markUnknown = async (): Promise<void> => {
           if (
             await commit({
               status: 'unknown',
@@ -565,7 +561,32 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               options.diagnose('rsi/call-unknown', error);
             }
           }
-        });
+        };
+        const startAttempt = async (operation?: OperationCharge) => {
+          await mkdir(ctx.directory, { recursive: true });
+          if (!accepting)
+            throw new Error('Experiment no longer accepts business calls');
+          // Serialize the unknown marker behind the start, even if storage stalls.
+          const opening = records.startCall(
+            receipt,
+            operation,
+            prior ?? undefined,
+          );
+          starting.set(callId, opening);
+          writes = opening;
+          uncertain.set(callId, markUnknown);
+          try {
+            await opening;
+          } catch (error) {
+            uncertain.delete(callId);
+            throw error;
+          } finally {
+            starting.delete(callId);
+          }
+        };
+        if (traceAttemptId) await startAttempt();
+        else await admit(ctx, startAttempt);
+        logger.debug('Running {label}', { ...info, label, activeTask });
         let output: JsonValue;
         try {
           const decision = await ctx.event.waterfall(
@@ -769,6 +790,11 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     get pending() {
       return active.size;
     },
+    get pendingStarts() {
+      return starting.size
+        ? Promise.allSettled(starting.values()).then(() => {})
+        : undefined;
+    },
     close() {
       accepting = false;
     },
@@ -776,13 +802,17 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       while (active.size) await Promise.allSettled([...active.values()]);
     },
     async unconfirmed(pending) {
-      await Promise.allSettled(
-        [...uncertain].map(async ([id, mark]) => {
-          pending?.add(id);
-          await mark();
-          pending?.delete(id);
-        }),
-      );
+      const writes = [];
+      for (const [id, mark] of uncertain) {
+        pending?.add(id);
+        const write = mark().then(
+          () => pending?.delete(id),
+          (error: unknown) => options.diagnose('call-unconfirmed', error),
+        );
+        // The start still owns the lock. Its queued marker must not block cleanup.
+        if (!starting.has(id)) writes.push(write);
+      }
+      await Promise.all(writes);
     },
   };
 }

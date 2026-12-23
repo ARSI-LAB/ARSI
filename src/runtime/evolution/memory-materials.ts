@@ -289,38 +289,49 @@ export class MemoryMaterials {
     if (origin !== this.context.experimentId || !source)
       throw new Error('Call is outside this Memory batch.');
     const materials: JsonObject[] = [];
+    const catalog =
+      (attemptId: string | null): Add =>
+      (name, view, value) => {
+        const clean = memoryProjection(value, 'training');
+        const text =
+          typeof clean === 'string' ? clean : JSON.stringify(clean, null, 2);
+        const material: MemoryMaterial = {
+          name,
+          view:
+            view === 'execution' && containsFeedback(text) ? 'training' : view,
+          text,
+        };
+        if (!materialVisible(this.config.evidenceView, material)) return;
+        const ref =
+          'temporary-' + digest({ origin, callId, attemptId, material });
+        this.temporary.set(ref, { callId, material });
+        const bytes = Buffer.byteLength(canonical(material));
+        materials.push({
+          attemptId,
+          name,
+          ref,
+          bytes,
+          readOnly: bytes > this.config.maxMaterialBytes,
+        });
+      };
     for (const attempt of source.attempts) {
       this.context.signal.throwIfAborted();
       await attemptMaterials(
         this.context,
         this.config,
         attempt,
-        (name, view, value) => {
-          const clean = memoryProjection(value, 'training');
-          const text =
-            typeof clean === 'string' ? clean : JSON.stringify(clean, null, 2);
-          const material: MemoryMaterial = {
-            name,
-            view:
-              view === 'execution' && containsFeedback(text)
-                ? 'training'
-                : view,
-            text,
-          };
-          if (!materialVisible(this.config.evidenceView, material)) return;
-          const ref =
-            'temporary-' +
-            digest({ origin, callId, attemptId: attempt.key, material });
-          this.temporary.set(ref, { callId, material });
-          const bytes = Buffer.byteLength(canonical(material));
-          materials.push({
-            attemptId: attempt.key,
-            name,
-            ref,
-            bytes,
-            readOnly: bytes > this.config.maxMaterialBytes,
-          });
-        },
+        catalog(attempt.key),
+      );
+    }
+    // SDK stores can expose a call-owned measurement without identifying its retry.
+    for (const [ref, owner] of source.callMeasurements) {
+      this.context.signal.throwIfAborted();
+      await measurementMaterials(
+        this.context,
+        this.config,
+        ref,
+        owner,
+        catalog(null),
       );
     }
     const refs = links(source);

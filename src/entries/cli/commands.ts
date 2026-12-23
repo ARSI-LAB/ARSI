@@ -226,7 +226,12 @@ export async function runCommand(
             dryRun: options.dryRun,
           });
           return {
-            exitCode: report.status === 'rejected' ? 1 : 0,
+            exitCode:
+              report.status === 'cancelled'
+                ? 130
+                : report.status === 'rejected'
+                  ? 1
+                  : 0,
             stdout: JSON.stringify(report, null, 2) + '\n',
           };
         }),

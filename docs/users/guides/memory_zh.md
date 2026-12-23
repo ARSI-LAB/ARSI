@@ -201,7 +201,7 @@ arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 
 先用 `--dry-run` 核对配置来源、库、共享仓库、Agent 和待整理调用。预览不写库、不调模型、不访问 Git。正式补录仅处理目标库中待整理的调用，不重跑业务步骤，也不调用 Recommender。
 
-默认使用实验锁定的 Memory 配置。原实验关闭了 Memory 时采用内置默认值。`--config` 相对当前目录，整份替换本次配置。使用旧版 Memory 快照的 v3 实验需通过 `--config` 指定新版配置文件。`CALL_ID` 取预览中的业务调用编号，可重复传 `--call`。补录遵守 `evidence` 和 `budget`，不受 `trigger` 或 `targets` 限制。
+默认使用实验锁定的 Memory 配置。原实验关闭了 Memory 时采用内置默认值。`--config` 相对当前目录，整份替换本次配置。`CALL_ID` 取预览中的业务调用编号，可重复传 `--call`。补录遵守 `evidence` 和 `budget`，不受 `trigger` 或 `targets` 限制。
 
 ## 开启共享
 

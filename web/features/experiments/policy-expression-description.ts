@@ -37,9 +37,9 @@ function formatPath(parts: string[]): string {
 
 const listFormat = new Intl.ListFormat('en');
 
-function concatenatedLists(value: ExpressionAst): ExpressionAst[] {
+function concatenatedValues(value: ExpressionAst): ExpressionAst[] {
   return value.kind === 'call' && value.name === 'concat'
-    ? value.args.flatMap(concatenatedLists)
+    ? value.args.flatMap(concatenatedValues)
     : [value];
 }
 
@@ -55,10 +55,10 @@ function formatCall(
       return `Add ${item} to the end of ${list}`;
     }
     case 'concat': {
-      const lists = concatenatedLists(call).map((list, index) =>
-        operand(list, `List ${index + 1}`, `list ${index + 1} below`),
+      const values = concatenatedValues(call).map((value, index) =>
+        operand(value, `Value ${index + 1}`, `value ${index + 1} below`),
       );
-      return `Join ${listFormat.format(lists)} in order`;
+      return `Join ${listFormat.format(values)} in order`;
     }
     case 'range': {
       const start = operand(first!, 'Start', 'the start value below');

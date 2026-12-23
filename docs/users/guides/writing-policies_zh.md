@@ -66,6 +66,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # 当前共享状态
 ```
 
 - 表达式须占据整个字段值，`steps` 只能引用当前区块或外层已完成的步骤。
+- `concat(a, b)` 按顺序拼接两个数组或两个字符串。一个参数是字符串时，另一个也可以是有限数字。例如，当 `state.round` 为 `2` 时，`${{ concat('Proposal round ', state.round) }}` 生成 `Proposal round 2`。数值相加使用 `+`。
 - 通过 `steps.<id>.status` 判断能否读取步骤输出。`unavailable` 状态会提供 `reason`；`foreach` 的状态为 `partial` 时，可按索引读取成功项。
 - `application.initialCandidate` 标识初始候选，`application.config` 提供已校验的 Application 配置，`loop.index` 表示当前迭代索引。续跑时可以修改 Application 配置，但由该配置决定的 Policy 初始状态值须保持一致。
 

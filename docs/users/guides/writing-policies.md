@@ -66,6 +66,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # Current shared state
 ```
 
 - Expressions occupy the entire field value. `steps` can reference completed steps in the current or enclosing block.
+- `concat(a, b)` joins two arrays or two strings in order. When one argument is a string, the other can also be a finite number. For example, `${{ concat('Proposal round ', state.round) }}` produces `Proposal round 2` when `state.round` is `2`. Use `+` for numeric addition.
 - Use `steps.<id>.status` to guard access to step output. `unavailable` exposes a `reason`. For a `partial` `foreach`, read successful items by index.
 - `application.initialCandidate` identifies the initial candidate. `application.config` provides the validated Application configuration. `loop.index` is the current iteration index. On resume, Application configuration changes must preserve the initial state values derived from that configuration.
 

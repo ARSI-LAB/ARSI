@@ -186,15 +186,17 @@ export async function withSavedExperiment(
         if (pendingStarts) {
           // A store may not support cancelling a start. Do not let another owner
           // take the lock until that write has either committed or failed.
-          void pendingStarts.then(unlock).catch((error: unknown) => {
-            getLogger(['arsi', 'runtime', 'manager']).error(
-              'Could not release experiment {id} after pending starts: {error}',
-              {
-                id,
-                error: records.describeError(error),
-              },
-            );
-          });
+          void pendingStarts
+            .then(() => unlock())
+            .catch((error: unknown) => {
+              getLogger(['arsi', 'runtime', 'manager']).error(
+                'Could not release experiment {id} after pending starts: {error}',
+                {
+                  id,
+                  error: records.describeError(error),
+                },
+              );
+            });
         } else await unlock();
       }
     },

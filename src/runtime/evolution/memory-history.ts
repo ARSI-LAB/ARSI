@@ -154,6 +154,7 @@ export class MemoryHistory {
   constructor(
     readonly context: RuntimeContext,
     readonly config: MemoryConfig,
+    private readonly committed?: Set<string>,
   ) {
     this.lib = new ExperienceLibrary(context.dataDirectory, config.library);
     this.origin = context.experimentId;
@@ -211,7 +212,13 @@ export class MemoryHistory {
         ...(owner ? { attemptId: owner } : { callId: row.callId }),
       });
     }
-    index.objects.set('measurements', measurements);
+    // SDK list order is unspecified. Stable publication order is part of the source fingerprint.
+    index.objects.set(
+      'measurements',
+      new Map(
+        [...measurements].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      ),
+    );
     for (const row of await this.store.list('evolution-runs'))
       if (row.experimentId === this.origin)
         index.runs.set(string(row.evolutionId), row);
@@ -312,7 +319,7 @@ export class MemoryHistory {
     }
     return result;
   }
-  /** Reopen only the most recent confirmed batch for this request. A terminal run starts a new review. */
+  /** Reopen a matching prepared batch, including one interrupted before its decisions were saved. */
   async preparedBackfill(stepPath: string): Promise<JsonObject | undefined> {
     const index = await this.index();
     const prior = [...index.runs.values()]
@@ -331,23 +338,16 @@ export class MemoryHistory {
       new Set(prior.sourceStamps.map((raw) => string(object(raw).callId))),
       true,
     );
-    if (this.confirmed(prior.sourceStamps, sources)) return prior;
+    if (this.sourcesMatch(prior.sourceStamps, sources)) return prior;
   }
-  private confirmed(
-    stamps: JsonValue | undefined,
-    sources: MemorySelection,
-    resumed?: Set<string>,
-  ): boolean {
+  private sourcesMatch(stamps: JsonValue[], sources: MemorySelection): boolean {
     return (
-      Array.isArray(stamps) &&
       stamps.length > 0 &&
       stamps.every((raw) => {
         const stamp = object(raw);
         const id = string(stamp.callId);
         return (
           stamp.origin === this.origin &&
-          (!resumed || resumed.has(id)) &&
-          (stamp.decision === 'processed' || stamp.decision === 'pending') &&
           sources.get(id)?.fingerprint === string(stamp.fingerprint)
         );
       })
@@ -390,7 +390,17 @@ export class MemoryHistory {
     if (!sources.size) return sources;
     const stamps = replay?.prior.sourceStamps;
     // A review can compare multiple calls. Reuse decisions only for the same source set.
-    const reconciled = !dryRun && this.confirmed(stamps, sources, resumed);
+    const reconciled =
+      !dryRun &&
+      Array.isArray(stamps) &&
+      this.sourcesMatch(stamps, sources) &&
+      stamps.every((raw) => {
+        const { callId, decision } = object(raw);
+        return (
+          resumed.has(string(callId)) &&
+          (decision === 'processed' || decision === 'pending')
+        );
+      });
     const select = (db?: DatabaseSync): MemorySelection => {
       const result: MemorySelection = new Map();
       const statuses = new Map(
@@ -456,9 +466,12 @@ export class MemoryHistory {
       }
       return result;
     };
-    return dryRun
-      ? (this.lib.read(select) ?? select())
-      : this.lib.write(select);
+    if (dryRun) return this.lib.read(select) ?? select();
+    if (trigger === 'backfill') this.context.signal.throwIfAborted();
+    const selected = this.lib.write(select);
+    for (const entry of replay?.results ?? [])
+      if (entry.status === 'processed') this.committed?.add(entry.callId);
+    return selected;
   }
   async verify(
     sources: MemorySelection,
@@ -491,9 +504,11 @@ export class MemoryHistory {
   }
   async complete(sources: MemorySelection, id: string): Promise<boolean> {
     const verify = await this.verify(sources, [id]);
-    return this.lib.write((db) => {
+    const changed = this.lib.write((db) => {
       verify();
       return this.markProcessed(db, id);
     });
+    if (changed) this.committed?.add(id);
+    return changed;
   }
 }

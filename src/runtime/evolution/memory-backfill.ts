@@ -96,62 +96,77 @@ export function backfillMemory(
     };
     context.signal.throwIfAborted();
     if (options.dryRun) return preview;
-    const outcome = await experiment.execute(bindings, async (execution) => {
-      const root = execution.context;
+    const stepPath =
+      'backfill/' +
+      digest({
+        config: config.digest,
+        calls: callIds ? [...callIds].sort() : null,
+      });
+    const committed = new Set<string>();
+    let syncStatus: string | undefined;
+    const outcome = await experiment.execute(
+      bindings,
       // The preview can race another writer. Recover only under the experiment lock.
-      const stepPath =
-        'backfill/' +
-        digest({
-          config: config.digest,
-          calls: callIds ? [...callIds].sort() : null,
+      (base) => new MemoryHistory(base, config).preparedBackfill(stepPath),
+      async (execution) => {
+        const { context: root, prior } = execution;
+        const result = await remember({
+          config,
+          context: root,
+          directory: root.dataDirectory,
+          bindings,
+          revisionRefs: {},
+          trigger: 'backfill',
+          callIds,
+          committed,
+          priorAttempts: prior ? [prior] : undefined,
+          constraints: memoryConstraints(recipe),
+          invocation: {
+            policyScopeId: 'memory-backfill',
+            stepPath,
+            attempt: randomUUID(),
+            triggerPath: 'backfill',
+          },
+          getDefinition: (name) => registry.get(name),
+          callId: (binding, input, path) =>
+            callIdentity(id, binding, path, input),
+          invoke: cycleInvoker(root, execution.invoke),
         });
-      const prior = await new MemoryHistory(root, config).preparedBackfill(
-        stepPath,
-      );
-      const result = await remember({
-        config,
-        context: root,
-        directory: root.dataDirectory,
-        bindings,
-        revisionRefs: {},
-        trigger: 'backfill',
-        callIds,
-        priorAttempts: prior ? [prior] : undefined,
-        constraints: memoryConstraints(recipe),
-        invocation: {
-          policyScopeId: 'memory-backfill',
-          stepPath,
-          attempt: randomUUID(),
-          triggerPath: 'backfill',
-        },
-        getDefinition: (name) => registry.get(name),
-        callId: (binding, input, path) =>
-          callIdentity(id, binding, path, input),
-        invoke: cycleInvoker(root, execution.invoke),
-      });
-      const record = await root.facts.read(
-        'evolution-runs',
-        result.evolutionId,
-      );
-      const usage = execution.usage;
-      await root.facts.write('evolution-runs', result.evolutionId, {
-        ...record,
-        usage,
-      });
+        root.signal.throwIfAborted();
+        const record = await root.facts.read(
+          'evolution-runs',
+          result.evolutionId,
+        );
+        if (typeof record.syncStatus === 'string')
+          syncStatus = record.syncStatus;
+        root.signal.throwIfAborted();
+        const usage = execution.usage;
+        await root.facts.write('evolution-runs', result.evolutionId, {
+          ...record,
+          usage,
+        });
+        return {
+          status: result.status,
+          reason: result.reason,
+          usage,
+          evolutionId: result.evolutionId,
+          results: record.results ?? [],
+          processedRefs: record.processedRefs ?? [],
+          ...(record.syncStatus ? { syncStatus: record.syncStatus } : {}),
+          warnings: [
+            ...(Array.isArray(record.warnings) ? record.warnings : []),
+            ...execution.diagnostics,
+          ],
+        };
+      },
+    );
+    if (outcome.status === 'cancelled')
       return {
-        status: result.status,
-        reason: result.reason,
-        usage,
-        evolutionId: result.evolutionId,
-        results: record.results ?? [],
-        processedRefs: record.processedRefs ?? [],
-        ...(record.syncStatus ? { syncStatus: record.syncStatus } : {}),
-        warnings: [
-          ...(Array.isArray(record.warnings) ? record.warnings : []),
-          ...execution.diagnostics,
-        ],
+        ...preview,
+        ...outcome,
+        processedRefs: [...committed].map((callId) => ({ origin: id, callId })),
+        ...(config.shared ? { syncStatus: syncStatus ?? 'unknown' } : {}),
       };
-    });
     return { ...preview, ...outcome };
   });
 }

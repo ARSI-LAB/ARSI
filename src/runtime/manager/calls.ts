@@ -83,7 +83,7 @@ export interface CallExecutor {
     options?: AgentCallOptions,
   ): Promise<JsonValue>;
   readonly pending: number;
-  /** Once closed, keep exclusive ownership until every admitted start write settles. */
+  /** Keep ownership of in-flight starts and their queued terminal receipts. */
   readonly pendingStarts: Promise<void> | undefined;
   close(): void;
   idle(): Promise<void>;
@@ -528,6 +528,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               finishedAt: new Date().toISOString(),
             });
             committed = true;
+            uncertain.delete(callId);
             return true;
           });
           writes = write.then(
@@ -581,7 +582,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             uncertain.delete(callId);
             throw error;
           } finally {
-            starting.delete(callId);
+            if (starting.get(callId) === opening) starting.delete(callId);
           }
         };
         if (traceAttemptId) await startAttempt();
@@ -695,7 +696,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           throw error;
         } finally {
           childFailures.delete(callId);
-          uncertain.delete(callId);
           logger.trace('Settled {label}', {
             ...info,
             label,
@@ -806,11 +806,20 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       for (const [id, mark] of uncertain) {
         pending?.add(id);
         const write = mark().then(
-          () => pending?.delete(id),
+          () => {
+            pending?.delete(id);
+          },
           (error: unknown) => options.diagnose('call-unconfirmed', error),
         );
-        // The start still owns the lock. Its queued marker must not block cleanup.
-        if (!starting.has(id)) writes.push(write);
+        // Transfer the start's ownership through the queued terminal write.
+        if (starting.has(id))
+          starting.set(
+            id,
+            write.finally(() => {
+              starting.delete(id);
+            }),
+          );
+        else writes.push(write);
       }
       await Promise.all(writes);
     },

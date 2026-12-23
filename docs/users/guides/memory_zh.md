@@ -203,6 +203,8 @@ arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 
 默认使用实验锁定的 Memory 配置。原实验关闭了 Memory 时采用内置默认值。`--config` 相对当前目录，整份替换本次配置。`CALL_ID` 取预览中的业务调用编号，可重复传 `--call`。补录遵守 `evidence` 和 `budget`，不受 `trigger` 或 `targets` 限制。
 
+按 Ctrl+C 取消正在执行的补录时，命令以退出码 `130` 结束，JSON 报告显示 `status: cancelled`。用 `processedRefs` 查看本地已完成的调用，用 `syncStatus` 查看 Git 同步结果。若 `cleanupStatus` 为 `unconfirmed`，`pendingReceiptIds` 会列出尚未确认写入的调用回执。若调用的开始回执写入延迟，实验会保持锁定，直到开始和结束回执写完。解锁后用相同配置和调用范围重试，材料未变时会复用已保存的审核结果和决定。`callStatus: unknown` 的调用仍待处理。
+
 ## 开启共享
 
 要在多台机器间复用经验，让各自的 `memory.yaml` 指向同一个 Git 仓库。`library` 选择本机库，`shared` 指定远端仓库。将示例中的地址换成已有仓库的地址。

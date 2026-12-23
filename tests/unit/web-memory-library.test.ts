@@ -195,6 +195,39 @@ test('Applying a reviewed draft keeps concurrent fields and detects any newer ed
   );
 });
 
+test('Reviewed additions compare complete findings and retargets preserve a concurrently edited multiline reason', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-retry-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { id } = editLibrary(root, create);
+  const read = () =>
+    browseLibrary(root, { library: 'team', selected: id }, true).detail!;
+  const add = {
+    library: 'team',
+    id,
+    op: 'finding' as const,
+    after: { ...first, conditions: { memoryGB: 32 } },
+  };
+  editLibrary(root, reviewedEdit(add, read()));
+  editLibrary(root, reviewedEdit(add, read()));
+  assert.deepEqual(
+    read().observations.map((item) => item.conditions?.memoryGB),
+    [16, 32],
+  );
+
+  const to = editLibrary(root, { ...create, topic: 'Source' }).id;
+  const newTo = editLibrary(root, { ...create, topic: 'Destination' }).id;
+  const link = { library: 'team', id, op: 'link' as const, to };
+  const before = 'First\r\nSecond';
+  editLibrary(root, { ...link, after: before });
+  editLibrary(root, { ...link, before, after: 'Concurrent change' });
+  editLibrary(
+    root,
+    reviewedEdit({ ...link, before, newTo, after: 'First\nSecond' }, read()),
+  );
+  assert.equal(read().relations[0].to, newTo);
+  assert.equal(read().relations[0].reason, 'Concurrent change');
+});
+
 test('Dashboard compares original objects, preserves unrelated edits, and keeps typed conditions', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-edit-'));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -1,4 +1,5 @@
 import { getLogger } from '@logtape/logtape';
+import { randomUUID } from 'node:crypto';
 import type {
   Binding,
   JsonObject,
@@ -17,9 +18,11 @@ import { ExperimentExecution, waitForExecution } from './execution.js';
 import { CleanupDeadlineExceeded, CleanupLifecycle } from './cleanup.js';
 import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
 import type { Manager } from './index.js';
+import { readRetryCalls } from './retry.js';
 
 interface IndependentExecution {
   context: RuntimeContext;
+  prior?: JsonObject;
   invoke: CallExecutor['invoke'];
   readonly usage: Record<string, number>;
   readonly diagnostics: readonly string[];
@@ -33,6 +36,7 @@ export interface SavedExperiment {
   /** Acquire exclusive access only when the caller commits to running operations. */
   execute(
     bindings: Record<string, Binding>,
+    selectPrior: (context: RuntimeContext) => Promise<JsonObject | undefined>,
     operation: (execution: IndependentExecution) => Promise<JsonObject>,
   ): Promise<JsonObject>;
 }
@@ -65,7 +69,7 @@ export async function withSavedExperiment(
     recipe,
     registry,
     context: base,
-    async execute(bindings, operation) {
+    async execute(bindings, selectPrior, operation) {
       signal.throwIfAborted();
       const gate = await acquireResourceGate(manager.directory);
       let unlock: () => Promise<void>;
@@ -81,12 +85,21 @@ export async function withSavedExperiment(
       } finally {
         await gate.release();
       }
-      let pendingStarts: Promise<void> | undefined;
+      const owners = new Set<Promise<unknown>>();
       try {
         if ((await records.definition()).digest !== definition.digest)
           throw new Error(
             'Experiment definition changed. Run the command again.',
           );
+        signal.throwIfAborted();
+        const prior = await waitForExecution(selectPrior(base), signal);
+        const retryCalls =
+          typeof prior?.callId === 'string'
+            ? await waitForExecution(
+                readRetryCalls(base.facts, id, prior.callId),
+                signal,
+              )
+            : undefined;
         signal.throwIfAborted();
         const diagnostics: string[] = [];
         const diagnose = (name: string, error: unknown): void => {
@@ -106,6 +119,8 @@ export async function withSavedExperiment(
         const cleanup = new AbortController();
         const { calls } = execution.bind({
           bindings,
+          retryCalls,
+          retryRef: retryCalls ? 'retry-' + randomUUID() : undefined,
           revisionRefs: {},
           cleanup: cleanup.signal,
           onFailure: (error, caller) => diagnose(caller.bindingId, error),
@@ -113,10 +128,13 @@ export async function withSavedExperiment(
         let result: JsonObject;
         let unconfirmed = false;
         const pendingReceiptIds = new Set<string>();
+        let operationDone: Promise<void> | undefined;
         try {
-          result = await operation({
+          const work = operation({
+            prior,
             context: execution.context('_root', 'root'),
             invoke(binding, input, caller, path, options) {
+              caller.signal.throwIfAborted();
               return waitForExecution(
                 calls.invoke(binding, input, caller, path, options),
                 caller.signal,
@@ -127,6 +145,11 @@ export async function withSavedExperiment(
             },
             diagnostics,
           });
+          owners.add(work);
+          operationDone = Promise.allSettled([work]).then(() => {
+            owners.delete(work);
+          });
+          result = await waitForExecution(work, signal);
         } catch (error) {
           if (
             !signal.aborted ||
@@ -143,6 +166,7 @@ export async function withSavedExperiment(
           execution.events.stop();
           const drain = async () => {
             try {
+              await operationDone;
               await calls.idle();
               await execution.instances.disposeAll();
             } finally {
@@ -152,30 +176,31 @@ export async function withSavedExperiment(
           const reserve = recipe.budget.cleanupReserveMs ?? 5000;
           const deadline = performance.now() + reserve;
           try {
-            // Leave time for a final receipt when calls have not returned.
+            // Leave time to reconcile both stalled calls and failed terminal writes.
+            try {
+              await CleanupLifecycle.bounded(
+                drain(),
+                calls.pending ? Math.floor(reserve / 2) : reserve,
+              );
+            } catch (error) {
+              if (!(error instanceof CleanupDeadlineExceeded)) throw error;
+              cleanup.abort(error);
+              unconfirmed = true;
+            }
             await CleanupLifecycle.bounded(
-              drain(),
-              calls.pending ? Math.floor(reserve / 2) : reserve,
+              calls.unconfirmed(pendingReceiptIds),
+              Math.max(0, deadline - performance.now()),
             );
           } catch (error) {
             if (!(error instanceof CleanupDeadlineExceeded)) throw error;
-            cleanup.abort(error);
             unconfirmed = true;
-            try {
-              await CleanupLifecycle.bounded(
-                calls.unconfirmed(pendingReceiptIds),
-                Math.max(0, deadline - performance.now()),
-              );
-            } catch (writeError) {
-              if (!(writeError instanceof CleanupDeadlineExceeded))
-                throw writeError;
-            }
           } finally {
             cleanup.abort();
-            pendingStarts = calls.pendingStarts;
+            const starts = calls.pendingStarts;
+            if (starts) owners.add(starts);
           }
         }
-        return unconfirmed
+        return unconfirmed || pendingReceiptIds.size
           ? {
               ...result,
               cleanupStatus: 'unconfirmed',
@@ -183,14 +208,13 @@ export async function withSavedExperiment(
             }
           : result;
       } finally {
-        if (pendingStarts) {
-          // A store may not support cancelling a start. Do not let another owner
-          // take the lock until that write has either committed or failed.
-          void pendingStarts
+        if (owners.size) {
+          // The caller can stop waiting before the store has finished publishing.
+          void Promise.allSettled(owners)
             .then(() => unlock())
             .catch((error: unknown) => {
               getLogger(['arsi', 'runtime', 'manager']).error(
-                'Could not release experiment {id} after pending starts: {error}',
+                'Could not release experiment {id} after pending writes: {error}',
                 {
                   id,
                   error: records.describeError(error),

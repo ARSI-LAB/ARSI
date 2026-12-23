@@ -58,6 +58,7 @@ interface MemoryOptions extends CycleOptions {
   trigger: MemoryInput['trigger'];
   constraints?: JsonObject;
   callIds?: string[];
+  committed?: Set<string>;
 }
 export async function remember(
   options: MemoryOptions,
@@ -71,8 +72,9 @@ export async function remember(
       return true;
     },
     async execute(cycle) {
+      context.signal.throwIfAborted();
       const scoped = context.extend({ signal: cycle.signal });
-      const history = new MemoryHistory(scoped, config);
+      const history = new MemoryHistory(scoped, config, options.committed);
       const recovered: MemoryCallResult[] = [];
       const selected = await history.select(
         trigger,
@@ -223,6 +225,7 @@ export async function remember(
           });
         },
       );
+      context.signal.throwIfAborted();
       await cycle.save('prepared', {
         ...info,
         input,

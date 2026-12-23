@@ -136,18 +136,14 @@ export function reviewedEdit(
     if ((edit.before === undefined) !== (link === undefined))
       throw new Error('The link was added or removed. Check the latest links.');
     // Retargeting a link alone must preserve a concurrent edit to the reason.
-    const after = edit.after === edit.before ? link?.reason : edit.after;
+    const unchanged =
+      edit.after?.replace(/\r\n?/g, '\n') ===
+      edit.before?.replace(/\r\n?/g, '\n');
+    const after = unchanged ? link?.reason : edit.after;
     return { ...edit, before: link?.reason, after };
   }
-  if (!edit.before) {
-    if (
-      latest.observations.some((item) => item.finding === edit.after?.finding)
-    )
-      throw new Error(
-        'A finding with this text already exists. Check it before adding another.',
-      );
-    return edit;
-  }
+  // The library deduplicates complete findings, including their conditions.
+  if (!edit.before) return edit;
   const item = latest.observations.find(({ id }) => id === edit.before?.id);
   if (!item)
     throw new Error('This finding was removed or moved to another topic.');

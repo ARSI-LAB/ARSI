@@ -39,6 +39,7 @@ flowchart LR
 
 - After each batch, the Runtime registers each business call by experiment ID and `callId`, including failures. Retries and child Agent traces stay with their parent call. The original records remain in `.rsi/experiments/<id>/`.
 - The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
+- The Lead prioritizes questions that could change what a future Agent tries, checks or avoids. Even a failure seen once at a specific input size can merit investigation. Analyzers verify the evidence and decide whether to add or revise a finding.
 - The built-in prompts ask reviewers to organize topics around recurring problems, decisions or mechanisms. Look for distinguishing terms in titles, aliases in keywords and the scope of a finding in its conditions. Repeated evidence can strengthen an existing finding. Different conditions or contrary results can warrant separate findings under the same topic.
 - A call becomes `processed` once all responsible tasks finish their review and resolve write conflicts. A confirmed no-change counts. Missed, failed or timed-out work stays `pending`. Committed edits survive. Changed source material reopens a call.
 

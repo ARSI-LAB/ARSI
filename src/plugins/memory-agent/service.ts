@@ -20,20 +20,25 @@ export const createMemoryAgent: OperationDefinition<
 >['create'] = async (config, ctx) => {
   const prompt = async (name: string): Promise<string> =>
     readFile(new URL('./' + name + '.md', import.meta.url), 'utf8');
-  const [lead, analyzer, organizer, request] = await Promise.all(
-    ['lead_system', 'analyzer_system', 'organizer_system', 'work_request'].map(
-      prompt,
-    ),
+  const [lead, analyzer, organizer] = await Promise.all(
+    ['lead_system', 'analyzer_system', 'organizer_system'].map(prompt),
   );
-  const prompts = { lead, analyzer, organizer };
+  const prompts = {
+    lead: [lead],
+    analyzer: [analyzer, 'Review the assigned calls.'],
+    organizer: [
+      organizer,
+      'Organize the reviewed changes and resolve outstanding conflicts.',
+    ],
+  };
   ctx.event?.on('rsi/doctor', () => [
     {
       id: 'prompts',
-      reason: 'Restore the bundled Memory role prompts and work request.',
+      reason: 'Restore the bundled Memory role prompts.',
       async check() {
         const recommender = await prompt('recommender_system');
-        return [lead, analyzer, organizer, request, recommender].every(
-          (value) => Boolean(value?.trim()),
+        return [lead, analyzer, organizer, recommender].every((value) =>
+          Boolean(value?.trim()),
         );
       },
     },
@@ -47,18 +52,11 @@ export const createMemoryAgent: OperationDefinition<
         config.policyRef,
         async (stage) => {
           const { role, tools, cwd } = stage;
-          const task =
-            role === 'lead'
-              ? request
-              : role === 'analyzer'
-                ? 'Review the assigned calls.'
-                : 'Organize the reviewed changes and resolve outstanding conflicts.';
           const { text } = await stage.context.invokeAgent(config.agentRef, {
             cwd,
             tools,
             message: [
-              prompts[role],
-              task,
+              ...prompts[role],
               JSON.stringify({
                 constraints: input.constraints,
                 ...stage.request,

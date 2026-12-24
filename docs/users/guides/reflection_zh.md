@@ -271,3 +271,7 @@ policy:
 显式启用插件目标后，用 `plugin_inspect` 获取 `draftId` 和 `snapshot`，编辑后刷新。将它们与实现 ID 和契约传给 `plugin_scaffold`，再编辑私有文件。对相同插件和配置调用 `plugin_build`、`plugin_test`、`plugin_validate`，每项均要求构建通过测试。用 `plugin_bind` 提交绑定名、插件和配置，通过 `plugin_diff` 检查差异。宿主管理 `plugins/changes.json`，绑定草稿不会改变活动实例。改动源码后需重新绑定。
 
 验证当轮生效时，核对修订、加载的 Worker 和调用回执中的制品摘要，再比对训练引用、新操作输出和后续 Proposer 的实际输入。正式采纳还需要独立的验证决定。
+
+### 限次修复
+
+Runtime 持久化已测试插件的注册信息，在派发 Reflection 前记录修复请求。修复可获得失败步骤、契约、已知的源码位置和输入摘要。修复不能编辑 Policy 流程、State、正式协议或恢复控制。重试原调用前会核对已发布版本和生效版本。前提条件见 [Watchdog 指南](watchdog_zh.md)。

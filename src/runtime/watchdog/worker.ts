@@ -120,7 +120,20 @@ process.once('message', async (request: WorkerRequest) => {
           }),
         );
       }
-      const decision = string(report.decision);
+      if (report.decision === 'request-repair') {
+        if (
+          request.config.mode !== 'repair' ||
+          incident.trigger !== 'experiment-failed' ||
+          !Array.isArray(incident.interruptedCalls) ||
+          !incident.interruptedCalls.includes(report.callId!)
+        )
+          throw new Error('Repair must reference a failed experiment call');
+        report.repairCallId = string(report.callId);
+      }
+      const decision =
+        report.decision === 'request-repair'
+          ? 'retry'
+          : string(report.decision);
       if (decision === 'continue' && incident.canContinue !== true)
         throw new Error('Watchdog cannot continue a failed experiment');
       report.reason = redact(string(report.reason));

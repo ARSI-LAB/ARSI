@@ -152,3 +152,30 @@ test('P09 WikiSkill receives no hidden tasks and reuses the official assignment'
   assert.deepEqual(calls, [['v1', 'v2'], ['h1']]);
   assert.equal(object(result.official).testScore, 0.5);
 });
+test('P08 an unconfirmed formal write blocks replay and prior decisions survive resume', async (t) => {
+  let dispatches = 0;
+  const fixture = await runFixture(t, {
+    mutate: () => {
+      dispatches++;
+      if (dispatches === 2)
+        throw Object.assign(new Error('confirmation lost'), {
+          status: 'unknown',
+        });
+    },
+  });
+  await assert.rejects(fixture.run(), /confirmation lost/);
+  const before = await fixture.manager.facts.read('official', 'test');
+  assert.equal(Array.isArray(before.decisions) && before.decisions.length, 1);
+  await assert.rejects(
+    fixture.manager.run(join(fixture.manager.rootDirectory, 'recipe.yaml'), {
+      id: 'test',
+      resume: true,
+    }),
+    /unconfirmed|confirmed|assignment|outcome/i,
+  );
+  assert.equal(dispatches, 2);
+  assert.deepEqual(
+    (await fixture.manager.facts.read('official', 'test')).decisions,
+    before.decisions,
+  );
+});

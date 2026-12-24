@@ -7,6 +7,8 @@ import {
   type PluginRuntime,
   type EvolutionScope,
   type Binding,
+  type FactStore,
+  type ArtifactStore,
   type FileTreeFile,
 } from '../../contracts/index.js';
 import type { PluginSourceSnapshot } from '../loaders/plugin-sources.js';
@@ -27,6 +29,11 @@ export type PluginEnvironment = {
 };
 type Options = PluginEnvironment & {
   id: string;
+  journal?: {
+    facts: FactStore;
+    artifacts: ArtifactStore;
+    experimentId: string;
+  };
   parentPlugins?: JsonObject;
   readSource?: (ref: string) => Promise<unknown>;
   bindings: Readonly<Record<string, Binding>>;
@@ -203,6 +210,45 @@ export class PluginDraft {
       '../services/plugin-execution/build.js'
     );
     signal.throwIfAborted();
+    const registration = tree.files.find((f) => f.path === manifest);
+    const { journal } = this.options;
+    if (registration && journal && !this.manifests.has(digest(registration))) {
+      const saved = await journal.facts.read(
+        'plugin-drafts',
+        digest([this.options.id, registration]),
+      );
+      if (
+        saved.experimentId !== journal.experimentId ||
+        saved.draft !== this.options.id ||
+        !Array.isArray(saved.changes)
+      )
+        throw new Error('Unverified development snapshot');
+      const changes: PluginChange[] = [];
+      for (const item of saved.changes) {
+        const row = object(item);
+        const artifact = parseArtifact(
+          await journal.artifacts.readJson(string(row.ref)),
+        );
+        const plugin = identifier(row.plugin),
+          binding = identifier(row.binding);
+        if (artifact.metadata.id !== plugin || row.digest !== artifact.digest)
+          throw new Error('Invalid saved preview');
+        const action = this.authorize(
+          binding,
+          artifact.metadata.contract,
+          row.action === 'modify',
+        );
+        this.sources.set(plugin, artifact.metadata.contract);
+        changes.push({
+          binding,
+          plugin,
+          action,
+          artifact,
+          config: object(row.config),
+        });
+      }
+      this.manifests.set(digest(registration), changes);
+    }
     const changes = this.current(tree);
     for (const file of tree.files) {
       if (
@@ -218,7 +264,7 @@ export class PluginDraft {
         this.authorize(
           binding,
           artifact.metadata.contract,
-          this.copies.has(plugin),
+          change.action === 'modify',
         ) !== change.action
       )
         throw new Error('Plugin authorization changed');
@@ -415,6 +461,21 @@ export class PluginDraft {
       manifest,
       JSON.stringify({ draftId, ...summary(next) }, null, 2) + '\n',
     );
+    if (this.options.journal) {
+      const { facts, artifacts, experimentId } = this.options.journal;
+      const changes = await Promise.all(
+        next.map(async ({ artifact, ...item }) => ({
+          ...item,
+          digest: artifact.digest,
+          ref: await artifacts.putJson(artifact),
+        })),
+      );
+      await facts.write('plugin-drafts', digest([draftId, file]), {
+        experimentId,
+        draft: draftId,
+        changes,
+      });
+    }
     this.manifests.set(digest(file), next);
     return { result, edits: [file] };
   }

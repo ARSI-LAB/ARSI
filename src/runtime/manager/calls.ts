@@ -40,6 +40,7 @@ import {
   selectionLogDetails,
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
+import { matchesRepair } from '../evolution/plugin-repair.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
   agentDeliveryKey,
@@ -55,6 +56,7 @@ interface CallExecutorOptions {
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
+  repairs?: ReadonlyMap<string, JsonObject>;
   grantedFields?(binding: string): string[];
   sources?: ReadonlyMap<string, string[]>;
   memoryForBinding?(bindingId: string): ActiveMemory | null;
@@ -340,6 +342,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const policyRevisionRef = options.policyRevision?.();
       const bindingConfigDigest =
         policyRevisionRef !== undefined ? digest(binding.config) : undefined;
+      const repair = options.repairs?.get(callId);
+      const repaired =
+        prior && matchesRepair(repair, prior, policyRevisionRef, input);
       if (
         prior &&
         policyRevisionRef !== undefined &&
@@ -347,11 +352,12 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         path?.startsWith('steps/') &&
         (prior.path !== path ||
           prior.bindingId !== bindingId ||
-          prior.pluginId !== binding.plugin ||
           prior.contractId !== definition.contract.id ||
-          prior.policyRevisionRef !== policyRevisionRef ||
-          prior.bindingConfigDigest !== bindingConfigDigest ||
-          prior.revisionRef !== (revisionRef ?? null) ||
+          (!repaired &&
+            (prior.pluginId !== binding.plugin ||
+              prior.policyRevisionRef !== policyRevisionRef ||
+              prior.bindingConfigDigest !== bindingConfigDigest ||
+              prior.revisionRef !== (revisionRef ?? null))) ||
           digest(prior.input) !== digest(input))
       )
         throw new Error(
@@ -533,6 +539,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(recoveredFrom ? { recoveredFrom } : {}),
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
+          ...(repaired ? { repairId: repair!.id! } : {}),
         };
         const startAttempt = async (operation?: OperationCharge) => {
           await mkdir(ctx.directory, { recursive: true });

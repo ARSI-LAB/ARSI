@@ -56,3 +56,7 @@ arsi run recipe.yaml --id grading-01 --resume
 ```
 
 To stop the experiment and automatic recovery yourself, press Ctrl+C in the running terminal or run `arsi cancel grading-01` from the same workspace.
+
+### Repair a failed generated plugin
+
+Set `watchdog.mode` to `repair` and set a positive `pluginRuntime.maxRepairAttempts`. Enable Reflection and grant the affected implementation editing rights. For a reproducible failure, Watchdog can return `request-repair` with the failed `callId` and supporting evidence. It must leave settings unchanged. The Runtime limits the repair to this binding, keeps the request and confirmed effects, and records a new attempt. Basic mode, unknown writes and partially completed parallel work block implementation changes. A compatible committed ancestor can be activated after the allowance is spent. An unresolved dispatch requires reconciliation.

@@ -232,6 +232,8 @@ export async function diagnose(
           'environment',
         ),
       ];
+      if (report.decision === 'request-repair' && changes.length)
+        throw new Error('Plugin repair cannot change experiment settings');
       if (report.decision === 'continue' && changes.length)
         throw new Error(
           'Watchdog must request a restart to apply changed settings',

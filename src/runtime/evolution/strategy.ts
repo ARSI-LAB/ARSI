@@ -392,7 +392,8 @@ export async function projectionTransitions(
     )
       throw new Error('Invalid Policy projection history');
     seen.add(ref);
-    if (revision.transition) transitions.push(checkedTransition(revision));
+    if (revision.transition && !revision.repairId)
+      transitions.push(checkedTransition(revision));
     ref = revision.parentRef;
   }
   return transitions.reverse();

@@ -1,3 +1,7 @@
+import { workerAttempt } from '../../src/runtime/manager/index.js';
+import { WatchdogDispatch } from '../../src/runtime/watchdog/live.js';
+import { saveIncident } from '../../src/runtime/watchdog/records.js';
+import { readYaml } from '../../src/runtime/loaders/yaml.js';
 import { readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -28,13 +32,14 @@ function steps(block: JsonObject): JsonObject[] {
   if (!Array.isArray(block.steps)) throw new Error('Missing steps');
   return block.steps.map((s) => object(s));
 }
-for (const improve of [true, false, null])
+for (const improve of [true, false, null, 'repair'])
   test(
     (improve === null ? 'E01 ' : 'C08 ') +
       'WikiSkill runs a sealed analyzer before the current proposal and independently grades it ' +
       improve,
     async (t) => {
       const prompts: string[] = [];
+      let repair = false;
       const agent: OperationDefinition = {
         id: 'wiki.agent',
         contract: agentContract,
@@ -64,6 +69,7 @@ for (const improve of [true, false, null])
               await tool('plugin_scaffold', {
                 ...(await inspect()),
                 id,
+                ...(repair ? { source: true, binding: 'analyzer' } : {}),
                 contract,
               });
               const dir = join(cwd, 'plugins', id);
@@ -84,6 +90,7 @@ for (const improve of [true, false, null])
                   : `import type {OperationDefinition} from 'arsi/contracts';
  export const create:OperationDefinition['create']=async()=>({
  async execute(input,context){
+ ${improve === 'repair' && !repair ? "if(process.pid>0)throw new Error('reproducible failure');" : ''}
  if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.measurementRef!=='string')throw new Error('missing evidence');
  const evidence=await context.readEvidence([input.measurementRef]);
  const marker=JSON.stringify(evidence).match(/failure-([a-f0-9-]+)/)?.[1];
@@ -98,6 +105,7 @@ for (const improve of [true, false, null])
                 binding: 'analyzer',
                 config: {},
               });
+              if (repair) return { text: 'Fixed defect' };
               const path = join(cwd, 'policy/flow.json');
               const flow = object(JSON.parse(await readFile(path, 'utf8')));
               const search = steps(flow).find((s) => s.id === 'search')!;
@@ -135,9 +143,13 @@ for (const improve of [true, false, null])
         ],
         marker: randomUUID(),
         patch: {
+          ...(improve === 'repair'
+            ? { watchdog: { mode: 'repair', agentRef: 'agent' } }
+            : {}),
           reflection: { configFile: './reflection.yaml' },
           pluginRuntime: {
             ...processRuntime(),
+            maxRepairAttempts: 1,
             added:
               improve === null
                 ? { services: [], invoke: [] }
@@ -160,7 +172,35 @@ for (const improve of [true, false, null])
           targets: { policy: true, plugins: { create: true } },
         }),
       );
-      const result = await f.run();
+      const supervised = async (resume: boolean) => {
+        const recipe = join(f.manager.rootDirectory, 'recipe.yaml');
+        return f.manager.run(recipe, {
+          id: 'repair-attempt',
+          resume,
+          [workerAttempt]: {
+            dispatch: new WatchdogDispatch(async () => {}),
+            prepare: () => readYaml(recipe),
+            business() {},
+            terminal() {},
+          },
+        });
+      };
+      if (improve === 'repair') {
+        await assert.rejects(supervised(false), /reproducible failure/);
+        const failed = (await f.manager.facts.list('calls')).find(
+          (c) => c.bindingId === 'analyzer',
+        )!;
+        assert.equal(failed.status, 'failed');
+        repair = true;
+        await saveIncident(f.manager.facts, 'repair-attempt', {
+          id: 'fault',
+          decision: 'request-repair',
+          outcome: 'resuming',
+          repairCallId: failed.callId!,
+        });
+      }
+      const result =
+        improve === 'repair' ? await supervised(true) : await f.run();
       const runs = await f.manager.facts.list('evolution-runs');
       assert.equal(
         runs[0]?.status,
@@ -183,6 +223,11 @@ for (const improve of [true, false, null])
         'plugin-loads',
         string(analyze.pluginId),
       );
+      if (repair) {
+        assert.ok(analyze.repairId);
+        assert.ok(analyze.attemptId);
+        assert.equal((await f.manager.facts.list('plugin-repairs')).length, 1);
+      }
       assert.notEqual(load.pid, process.pid);
       assert.equal(analyze.pluginArtifactDigest, load.digest);
       const revision = await f.manager.facts.read(

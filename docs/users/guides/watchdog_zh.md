@@ -56,3 +56,7 @@ arsi run recipe.yaml --id grading-01 --resume
 ```
 
 要主动停止实验和自动恢复，在运行终端按 Ctrl+C，或在同一工作区执行 `arsi cancel grading-01`。
+
+### 修复失败的生成插件
+
+将 `watchdog.mode` 设为 `repair`，将 `pluginRuntime.maxRepairAttempts` 设为正整数。启用 Reflection 并授予对应实现的编辑权限。对于可复现的故障，Watchdog 可返回 `request-repair`，附失败的 `callId` 和证据，同时保持设置不变。Runtime 将修复限制在这个绑定内，保留原请求和已确认效果，并记录新的尝试。基础模式、结果未知的写入和部分完成的并行工作都会阻止切换实现。额度用完后可激活兼容的已提交祖先。派发状态未知时需先核实。

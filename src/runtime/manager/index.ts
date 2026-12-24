@@ -1,3 +1,4 @@
+import { readWatchdog } from '../watchdog/records.js';
 import { callScope, requireService, assertTraining } from './capabilities.js';
 import { installer } from '../evolution/plugin-revision.js';
 import { graderDigest } from '../loaders/trust.js';
@@ -489,6 +490,7 @@ export class Manager {
     let definition: JsonObject | undefined;
     let recovery: PolicyRecovery | undefined;
     let retryCalls: ReadonlyMap<string, JsonObject> | undefined;
+    const repairs = new Map<string, JsonObject>();
     let retryRef: string | undefined;
     let restore: JsonObject | undefined;
     const checkpoints = new PolicyCheckpoints(facts, id);
@@ -1002,6 +1004,7 @@ export class Manager {
         memoryForBinding: (name) =>
           memory?.consumers.includes(name) ? activation.memory : null,
         retryCalls,
+        repairs,
         retryRef,
         onReusedCall: reportReused && ((call) => reportReused([call])),
         context: (name, callId, parent) => {
@@ -1392,7 +1395,39 @@ export class Manager {
             scope.signal,
           ),
       });
-      if (continuing) await evolution.restore();
+      if (continuing) {
+        await evolution.restore();
+        const incident = (await readWatchdog(this.facts, id)).at(-1);
+        if (
+          incident?.decision === 'request-repair' &&
+          incident.outcome === 'resuming'
+        ) {
+          const callId = string(incident.repairCallId);
+          const failed = await facts.read('calls', callId);
+          if (failed.status !== 'succeeded') {
+            const outcome = await evolution.repair(
+              incident,
+              failed,
+              recipe.trust?.digest ?? '',
+              recipe.watchdog && recipe.watchdog.mode,
+            );
+            if (outcome.status === 'blocked')
+              throw new Error(
+                'Plugin repair blocked. ' + string(outcome.reason),
+              );
+            repairs.set(callId, outcome);
+          }
+        }
+        if (limits)
+          for (const row of await facts.list('plugin-repairs'))
+            if (
+              row.experimentId === id &&
+              row.trust === recipe.trust?.digest &&
+              row.revision === activation.reflectionRevisionRef &&
+              typeof row.callId === 'string'
+            )
+              repairs.set(row.callId, row);
+      }
       if (memory || reflection) {
         const scope = events.prepare('_evolutionBoundaries');
         evolution.subscribe(scope.event);

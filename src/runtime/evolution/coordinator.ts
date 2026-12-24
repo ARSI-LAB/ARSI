@@ -21,7 +21,7 @@ import {
 import type { CycleOptions } from './runner.js';
 import type { MemoryConfig, ReflectionConfig } from './schema.js';
 
-type CoordinatorOptions = Pick<
+export type CoordinatorOptions = Pick<
   CycleOptions,
   | 'context'
   | 'directory'
@@ -139,11 +139,21 @@ export class RuntimeEvolutionCoordinator {
             await this.options.installPlugins?.(
               object(object(revision.transition).plugins ?? {}),
             );
-          this.strategy.restore(revision);
+          if (!revision.repairId) this.strategy.restore(revision);
         }
         ref = revision.parentRef === null ? null : string(revision.parentRef);
       }
     }
+  }
+
+  async repair(
+    incident: JsonObject,
+    call: JsonObject,
+    trust: string,
+    mode: 'repair' | 'basic' | false,
+  ): Promise<JsonObject> {
+    const { repairFailedCall } = await import('./plugin-repair.js');
+    return repairFailedCall(this.options, incident, call, trust, mode);
   }
 
   async execute(

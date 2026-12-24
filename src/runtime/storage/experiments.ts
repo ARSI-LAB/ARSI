@@ -54,6 +54,8 @@ const folders = new Map([
   ['memory-revisions', 'evolution/memory'],
   ['revisions', 'evolution/revisions'],
   ['evolution-runs', 'evolution/runs'],
+  ['plugin-repairs', 'evolution/repairs'],
+  ['plugin-drafts', 'evolution/drafts'],
   ['evidence-views', 'evolution/evidence'],
   ['checkpoint-entries', 'runtime/checkpoints/entries'],
   ['policy-trigger-checkpoints', 'runtime/checkpoints/triggers'],

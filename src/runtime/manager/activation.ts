@@ -149,6 +149,9 @@ export class RuntimeEvolutionActivation {
     }
   }
 
+  original(name: string): Binding | undefined {
+    return this.options.bindings[name];
+  }
   get bindings(): Readonly<Record<string, Binding>> {
     return this.bindingState;
   }
@@ -239,6 +242,27 @@ export class RuntimeEvolutionActivation {
     assertScope: () => void,
   ): Promise<void> {
     const { id, registry, instances, cleanup, event, diagnose } = this.options;
+    const removed = new Set<string>();
+    // Rollback replaces the complete generated set, including aliases no longer used.
+    const active = Object.entries(this.bindingState).filter(([, value]) =>
+      value.plugin.startsWith('generated.'),
+    );
+    if (active.length) {
+      const revision = await this.options.facts.read('revisions', head);
+      const staged = object(object(revision.transition ?? {}).plugins ?? {});
+      for (const [key] of active) {
+        if (
+          Object.hasOwn(staged, key === '_memory' ? 'memory' : key) ||
+          Object.hasOwn(changes, key)
+        )
+          continue;
+        const original = this.original(key);
+        if (original) {
+          changes[key] = original;
+          revisions[key] = head;
+        } else removed.add(key);
+      }
+    }
     const prepared = new Map<string, PreparedInstance>();
     const previous = new Map<string, Promise<PreparedInstance>>();
     try {
@@ -248,10 +272,16 @@ export class RuntimeEvolutionActivation {
         validate(definition.configSchema, binding.config, 'revision config');
         prepared.set(target, await instances.prepare(target, binding));
       }
+      const nextBindings = { ...this.bindingState, ...changes };
+      const nextRevisions = { ...this.revisionState, ...revisions };
+      for (const name of removed) {
+        delete nextBindings[name];
+        delete nextRevisions[name];
+      }
       await this.persist(
         activationId,
-        { ...this.bindingState, ...changes },
-        { ...this.revisionState, ...revisions },
+        nextBindings,
+        nextRevisions,
         this.memoryState,
         head,
         assertScope,
@@ -263,6 +293,12 @@ export class RuntimeEvolutionActivation {
     }
     Object.assign(this.revisionState, revisions);
     this.reflectionHead = head;
+    for (const name of removed) {
+      delete this.bindingState[name];
+      delete this.revisionState[name];
+      const old = instances.remove(name);
+      if (old) previous.set(name, old);
+    }
     for (const [target, binding] of Object.entries(changes)) {
       this.bindingState[target] = binding;
       const prior = instances.activate(target, prepared.get(target)!);

@@ -209,3 +209,13 @@ arsi dashboard --port <端口号>
 ### 正式评测
 
 声明 `evaluationProtocol` 后，Manager 将每个已提交候选分配到完整的验证集。为正式评测器使用独立注册身份，接收 `candidateRef` 和 `taskIds` 并返回已记录的 Measurement 引用。每次重复独立调用。宿主核验逐项身份、分数、覆盖范围、调用和内容，重算均分，平分保留原候选。冻结后再派发测试。反馈列表为空时延迟到搜索结束才排名。预算用尽会保留未完成的评测义务。
+
+### G3 Office 验收
+
+在实验所有者确认模型和 DSH 版本、任务 ID、并发、用量、期限、演化范围和信任等级后，才能使用专门的集成入口。协作式 Node 子进程无法隔离恶意代码。将清单、Recipe、目标、训练适配器和原始证据放在 `.rsi/` 下。凭据保存在环境变量中。按获准的部署设置 `MODEL_ENDPOINT`、`MODEL_API_KEY`、`GEPA_WORKBUDDY_SOURCE` 和 `GEPA_WORKBUDDY_CACHE`。
+
+本地 `arsi.g3/v1` 清单固定 `model`、`dshVersion`、`concurrency`、`protocol`、`pluginRuntime`、`evolutionScope` 和 `extension`。用 `bundleDigest`、`targetDigest`、`memoryDigest`、`reflectionDigest` 和 `extensionDigest` 分别锁定原始 Office Bundle、目标、Memory、Reflection 和训练适配器。`directed` 和 `autonomous` 各自声明新的 `id`、相对路径 `recipe`、`recipeDigest`、`goalDigest`、`rounds`、`hours` 和 `tasks`。对解析后的 YAML、捕获的 Bundle 文件以及目标和适配器的 UTF-8 原文计算规范 JSON 摘要。详见[清单检查](../../../tests/helpers/adaptive-office-report.ts)。
+
+先运行一次 `pnpm build`。将 `G3_MANIFEST` 设为已确认的清单路径，执行 `G3_PHASE=directed node --import tsx --test tests/integration/adaptive-office.test.ts`。入口依次调用已构建 CLI 的 `doctor` 和 `run`，每阶段只启动一次。在 `.rsi/reports/g3/<id>/` 查看私有日志和 `report.json`。先定位故障并核对已提交的检查点，再按需设置 `G3_RESUME=1`。恢复保留既有用量和已用时间。
+
+指定任务阶段要求新增插件、下游提案实际使用和独立验证的证据齐全。通过后才以 `G3_PHASE=autonomous` 执行自主阶段，从原始 Bundle 和全新历史开始，允许自主选择不改。分别查看工程结果、已核实的使用和分数。缺失成绩视为未验证。单组 G3 结果无法证明提升的原因。

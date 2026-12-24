@@ -274,6 +274,7 @@ export function callScope(
       : child.evidence;
   }
   return ctx.extend({
+    grantedServices: Object.freeze([...effective.services]),
     [authority]: { grant: effective, path: [...(parent?.path ?? []), binding] },
   });
 }

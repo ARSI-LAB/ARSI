@@ -209,3 +209,13 @@ Metrics that share a display label include their recorded metric names so distin
 ### Official evaluation
 
 Declare `evaluationProtocol` to have the Manager assign every submitted candidate to the complete validation split. The evaluator receives `candidateRef` and `taskIds` and returns a recorded Measurement. Give it its own registered identity. Each required repeat is a separate call. The host checks item identities, scores, coverage, call identity and content, recomputes the mean, retains ties, then freezes the incumbent for the test split. An empty feedback list defers ranking until search ends. Budget exhaustion leaves unfinished assignments pending.
+
+### G3 Office acceptance
+
+Use the explicit integration test only after the owner confirms the model and DSH versions, task IDs, concurrency, charges, time limits, edit scope and trust level. A cooperative Node subprocess cannot contain malicious code. Keep the manifest, Recipes, goals, training adapter and raw evidence under `.rsi/`. Keep credentials in the environment. Set `MODEL_ENDPOINT`, `MODEL_API_KEY`, `GEPA_WORKBUDDY_SOURCE` and `GEPA_WORKBUDDY_CACHE` for the approved deployment.
+
+The local `arsi.g3/v1` manifest fixes `model`, `dshVersion`, `concurrency`, `protocol`, `pluginRuntime`, `evolutionScope` and `extension`. Pin the original Office Bundle, target, Memory, Reflection and training adapter using their respective `bundleDigest`, `targetDigest`, `memoryDigest`, `reflectionDigest` and `extensionDigest`. Each of `directed` and `autonomous` specifies a fresh `id`, a relative `recipe`, `recipeDigest`, `goalDigest`, `rounds`, `hours` and `tasks`. Use canonical JSON digests of parsed YAML, captured Bundle files and literal UTF-8 text for each goal and adapter. See [the manifest checks](../../../tests/helpers/adaptive-office-report.ts).
+
+Build once with `pnpm build`. Set `G3_MANIFEST` to the approved manifest path. Run `G3_PHASE=directed node --import tsx --test tests/integration/adaptive-office.test.ts`. The test runs the built CLI's `doctor` and `run` in sequence. Launch it once per stage. Inspect private logs and `report.json` under `.rsi/reports/g3/<id>/`. Resolve failures and verify the last committed checkpoint before setting `G3_RESUME=1`. Existing usage and elapsed time carry over.
+
+The directed run requires a new plugin, a confirmed downstream proposal and independent validation. Repeat with `G3_PHASE=autonomous` only after that run passes. Start with the original Bundle and fresh history. Choosing no edits is allowed. Read engineering success, confirmed use and scores separately. Missing scores are unverified and a single G3 run cannot establish causal improvement.

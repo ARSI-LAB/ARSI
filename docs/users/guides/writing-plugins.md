@@ -477,3 +477,5 @@ Set `concurrency.maxInFlight` only for a reentrant implementation. Respond to `c
 ### Modify a private copy
 
 Use `plugin_scaffold` with `source: true`, the current binding, implementation ID and contract. Request helpers such as `src/shared/excerpt.ts` in `privateHelpers` to edit their copies under `internal/`. The original shared modules remain read-only. Update the entry's capability requests and binding references before building. Keep relative imports statically resolvable. Supply every required resource in `resources` when building and binding. Rebind after editing. A matching snapshot grants no runtime privileges.
+
+On a scoped host call, `context.grantedServices` lists the effective services. Use this optional hint to omit optional work, such as reading full metric definitions when only a training summary is authorized. Runtime checks each request independently.

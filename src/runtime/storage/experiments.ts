@@ -54,6 +54,7 @@ const folders = new Map([
   ['memory-revisions', 'evolution/memory'],
   ['revisions', 'evolution/revisions'],
   ['evolution-runs', 'evolution/runs'],
+  ['plugin-builds', 'evolution/builds'],
   ['plugin-loads', 'evolution/loads'],
   ['plugin-repairs', 'evolution/repairs'],
   ['plugin-drafts', 'evolution/drafts'],

@@ -74,6 +74,8 @@ declare module './context.js' {
       this: RuntimeContext,
       measurement: JsonObject,
     ): Promise<string>;
+    /** Effective service names on a scoped host call. This hint never grants access. */
+    readonly grantedServices?: readonly import('../plugin-evolution.js').PluginService[];
     readMeasurement(this: RuntimeContext, ref: string): Promise<JsonObject>;
     application(this: RuntimeContext, input: JsonObject): Promise<JsonObject>;
     applicationMetadata(this: RuntimeContext): Promise<JsonObject>;

@@ -1,0 +1,131 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  summarizeG3,
+  type OfficeProtocol,
+  type RunReceipt,
+  validateManifest,
+} from '../helpers/adaptive-office-report.js';
+const protocol: OfficeProtocol = {
+  digest: 'locked',
+  train: ['t'],
+  validation: ['v1', 'v2'],
+  test: ['h'],
+  metric: 'meanReward',
+};
+const directed: RunReceipt = {
+  phase: 'directed',
+  id: 'one',
+  protocol: 'locked',
+  completed: true,
+  submissions: ['base', 'new'],
+  training: [
+    { ids: ['t'], rewards: [0.5], measurement: 'mt', candidate: 'base' },
+  ],
+  decisions: [
+    {
+      ids: ['v1', 'v2'],
+      rewards: [0, 0.5],
+      measurement: 'mv',
+      candidate: 'base',
+      incumbent: 'base',
+    },
+    {
+      ids: ['v1', 'v2'],
+      rewards: [0, 0],
+      measurement: 'mv2',
+      candidate: 'new',
+      incumbent: 'base',
+    },
+  ],
+  test: { ids: ['h'], rewards: [1], measurement: 'mh', candidate: 'base' },
+  skills: ['plugins/office-base/skills/docs/SKILL.md'],
+  plugins: [
+    {
+      revision: 'revision-1',
+      binding: 'analysis',
+      artifact: 'artifact-1',
+      contract: 'contract-1',
+      built: true,
+      loaded: true,
+      activated: true,
+      action: 'add',
+      implementation: 'diagnose',
+      attempts: [],
+    },
+  ],
+  usage: {},
+  elapsedMs: 400,
+};
+test('reports only G3 and separates activation from observed use', () => {
+  const report = summarizeG3(protocol, [directed]);
+  assert.deepEqual(report.groups, ['G3']);
+  assert.equal(report.runs[0]?.observedUse, 'unknown');
+  assert.equal(report.runs[0]?.knownTokens, null);
+  assert.equal(report.runs[0]?.directedAcceptance, false);
+  const verified = structuredClone(directed);
+  verified.plugins[0]!.attempts.push({
+    id: 'call1',
+    attemptId: 'a1',
+    path: 'steps/analyze',
+    consumer: 'call2',
+    consumerAttemptId: 'a2',
+    consumerPath: 'steps/propose',
+    consumerBinding: 'proposer',
+    candidate: 'new',
+  });
+  const [used, unchanged] = summarizeG3(protocol, [
+    verified,
+    { ...directed, phase: 'autonomous', plugins: [], id: 'two' },
+  ]).runs;
+  assert.equal(used!.directedAcceptance, true);
+  const replaced = structuredClone(verified);
+  replaced.plugins[0]!.action = 'replace';
+  assert.equal(
+    summarizeG3(protocol, [replaced]).runs[0]?.directedAcceptance,
+    false,
+  );
+  assert.equal(used!.test?.meanReward, 1);
+  assert.equal(used!.validation?.meanReward, 0.25);
+  assert.equal(used!.validation?.denominator, 2);
+  assert.equal(unchanged!.pluginChanges, 0);
+  assert.equal(unchanged!.observedUse, 'unknown');
+  for (const patch of [
+    { decisions: directed.decisions.slice(0, 1) },
+    { protocol: 'substitute' },
+    { test: { ...directed.test!, ids: ['v1'] } },
+    { test: { ...directed.test!, candidate: 'new' } },
+    { test: undefined },
+  ]) {
+    const [run] = summarizeG3(protocol, [{ ...verified, ...patch }]).runs;
+    assert.equal(run!.protocolMatched, false);
+    assert.equal(run!.directedAcceptance, false);
+    assert.equal(run!.test, null);
+  }
+});
+test('G3 manifest must be complete before any external requests', async () => {
+  await assert.rejects(
+    validateManifest({}, process.cwd()),
+    /manifest|protocol|G3/,
+  );
+  const splits = {
+    train: ['workbuddy/t'],
+    validation: ['workbuddy/v'],
+    test: ['workbuddy/h'],
+  };
+  const declaration = {
+    schemaVersion: 'arsi.g3/v1',
+    protocol: {
+      splits,
+      dataset: { id: 'workbuddy-office', version: 'wb-bench-office-v1.0' },
+      scoring: { rule: 'mean', metric: 'meanReward', range: [0, 1] },
+      acceptance: { rule: 'allow-ties' },
+    },
+  };
+  await assert.rejects(
+    validateManifest(declaration, process.cwd()),
+    /selection/,
+  );
+  splits.test = [...splits.train];
+  await assert.rejects(validateManifest(declaration, process.cwd()), /split/);
+});

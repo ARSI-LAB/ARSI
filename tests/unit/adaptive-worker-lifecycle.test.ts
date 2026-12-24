@@ -22,8 +22,9 @@ test('drains healthy siblings before starting a replacement', async (t) => {
         'index.ts': `import type {OperationDefinition} from 'arsi/contracts';
  export default {id:'plugin',contract:{id:'helper',input_schema:true,output_schema:true},configSchema:true,capabilities:{services:['readEvidence'],bindings:{}},concurrency:{maxInFlight:4},
  async create(){return {async execute(input,ctx){
- await ctx.readEvidence([String(input)]);
- if(input==='A')await new Promise(()=>{});
+ // Keep A unresponsive even if cancellation interrupts its service request.
+ try { await ctx.readEvidence([String(input)]); }
+ finally { if(input==='A')await new Promise(()=>{}); }
  return process.pid;
  },async dispose(){}}}} satisfies OperationDefinition;`,
       },
@@ -42,6 +43,8 @@ test('drains healthy siblings before starting a replacement', async (t) => {
   );
   t.after(() => worker.dispose());
   const events: string[] = [];
+  let ready!: () => void;
+  const bothRunning = new Promise<void>((r) => (ready = r));
   let unhold!: () => void;
   const wait = new Promise<void>((r) => (unhold = r));
   const run = (id: string, signal: AbortSignal) =>
@@ -49,8 +52,15 @@ test('drains healthy siblings before starting a replacement', async (t) => {
       id,
       signal,
       input: id,
-      service: async () => {
+      service: async (_method, _args, _callback, callSignal) => {
         events.push(id);
+        if (events.length === 2) ready();
+        if (id === 'A') {
+          assert.ok(callSignal);
+          await new Promise<void>((r) =>
+            callSignal.addEventListener('abort', () => r(), { once: true }),
+          );
+        }
         if (id === 'B') await wait;
         return null;
       },
@@ -59,8 +69,7 @@ test('drains healthy siblings before starting a replacement', async (t) => {
   const a = run('A', controller.signal);
   const b = run('B', signal);
   const c = run('C', signal);
-  for (let i = 0; events.length !== 2 && i < 200; i++)
-    await new Promise((r) => setTimeout(r, 5));
+  await Promise.race([bothRunning, a, b]);
   assert.deepEqual(events, ['A', 'B']);
   controller.abort();
   await assert.rejects(a, /abort/i);

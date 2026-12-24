@@ -113,8 +113,10 @@ function typecheck(root: string, names: string[]): void {
 export async function buildPlugin(
   request: BuildInput,
   signal: AbortSignal,
+  onTiming?: (timing: { buildMs: number; testMs: number }) => Promise<void>,
 ): Promise<PluginArtifact> {
   signal.throwIfAborted();
+  const started = performance.now();
   const input = structuredClone(request);
   const {
     files,
@@ -177,6 +179,7 @@ export async function buildPlugin(
       sourceDigest: digest(files),
       isolation,
     });
+    const testing = performance.now();
     const metadata = await pluginExecutor.test(
       bundle,
       {
@@ -189,6 +192,10 @@ export async function buildPlugin(
       signal,
       samples,
     );
+    await onTiming?.({
+      buildMs: testing - started,
+      testMs: performance.now() - testing,
+    });
     const contents = { ...bundle, metadata };
     return freezeSnapshot({ ...contents, digest: digest(contents) });
   } finally {

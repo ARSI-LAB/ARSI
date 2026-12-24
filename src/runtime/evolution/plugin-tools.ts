@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { resolvePluginBindings } from './plugin-bindings.js';
 import {
   defineContract,
@@ -422,6 +423,17 @@ export class PluginDraft {
           timeoutMs: runtime.workerTimeoutSeconds * 1000,
         },
         signal,
+        async (timing) => {
+          const journal = this.options.journal;
+          if (journal)
+            await journal.facts.write('plugin-builds', randomUUID(), {
+              experimentId: journal.experimentId,
+              draftId,
+              plugin,
+              inputDigest: key,
+              ...timing,
+            });
+        },
       );
       if (
         artifact.metadata.id !== plugin ||

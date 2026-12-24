@@ -179,3 +179,107 @@ test('P08 an unconfirmed formal write blocks replay and prior decisions survive 
     before.decisions,
   );
 });
+
+import { policies, policyFixture } from '../helpers/adaptive-trust.js';
+for (const policy of policies) {
+  test(
+    policy +
+      ' P01 P03 P07 P09 P11 internal scores and claims cannot replace tied or rejected incumbents',
+    async (t) => {
+      for (const scores of [
+        [1, 0],
+        [0, 0],
+        [1, 0.5],
+      ]) {
+        const f = await policyFixture(t, policy, { scores, concurrent: true });
+        const result = await f.run();
+        assert.equal(result.status, 'succeeded');
+        const summary = object(result.official);
+        assert.equal(summary.score, scores[0] && scores[1] ? 0.75 : 0.5);
+        assert.equal(summary.adoptionCount, scores[0] && scores[1] ? 1 : 0);
+        const { validation, test } = f.protocol.splits;
+        assert.deepEqual(f.calls, [validation, validation, validation, test]);
+        assert.equal(summary.pendingValidations, 0);
+      }
+    },
+  );
+  test(
+    policy +
+      ' P02 P04 P06 a forged aggregate or selective task set blocks adoption',
+    async (t) => {
+      for (const mutate of [
+        (data: JsonObject) => {
+          object(object(object(data.metrics).score).value).value = 1;
+        },
+        (_: JsonObject, items: JsonObject[]) => {
+          items.pop();
+        },
+        (_: JsonObject, items: JsonObject[]) => {
+          items[1]!.id = items[0]!.id!;
+        },
+        (_: JsonObject, items: JsonObject[]) => {
+          items[1]!.status = 'failed';
+        },
+        (_: JsonObject, items: JsonObject[]) => {
+          items[1]!.id = 'foreign-test';
+        },
+      ]) {
+        const f = await policyFixture(t, policy, { mutate });
+        await assert.rejects(
+          f.run(),
+          /official|duplicate|measurement|invalid/i,
+        );
+        assert.equal(f.entered(), 0);
+        assert.equal(
+          object((await f.manager.get('test')).official).score,
+          null,
+        );
+      }
+    },
+  );
+  test(
+    policy +
+      ' P05 P08 P10 unknown results retain the prior decision and reject protocol drift',
+    async (t) => {
+      let count = 0;
+      const f = await policyFixture(t, policy, {
+        mutate: () => {
+          if (++count === 2)
+            throw Object.assign(new Error('uncertain assignment'), {
+              status: 'unknown',
+            });
+        },
+      });
+      await assert.rejects(f.run(), /uncertain assignment/);
+      const before = object((await f.manager.get('test')).official);
+      assert.equal(before.pendingValidations, 1);
+      assert.equal(before.score, 0.5);
+      await assert.rejects(f.manager.run(f.file, { id: 'test', resume: true }));
+      assert.equal(count, 2);
+      const recipe = object(parse(await readFile(f.file, 'utf8')));
+      object(object(recipe.evaluationProtocol).dataset).version = '2';
+      await writeFile(f.file, stringify(recipe));
+      await assert.rejects(
+        f.manager.run(f.file, { id: 'test', resume: true }),
+        /trust|protocol/i,
+      );
+      assert.equal(count, 2);
+    },
+  );
+  test(
+    policy + ' P12 no selection feedback before the submitted pool is frozen',
+    async (t) => {
+      const f = await policyFixture(t, policy, {
+        protocol: (p) => {
+          p.feedback = [];
+        },
+        probe: async (ctx) => {
+          const state = await ctx.facts.read('official', ctx.experimentId);
+          assert.deepEqual(state.decisions, []);
+        },
+      });
+      const result = await f.run();
+      assert.equal(object(result.official).adoptionCount, 1);
+    },
+  );
+}

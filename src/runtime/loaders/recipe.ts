@@ -61,6 +61,7 @@ function parseBudget(value: unknown): Record<string, number> {
       [
         'operations',
         'evaluationRuns',
+        'evaluationTasks',
         'elapsedWallMs',
         'cleanupReserveMs',
       ].includes(key)

@@ -477,3 +477,5 @@ Worker 使用受限上下文。`withInstance` 的回调在 Worker 内执行，�
 ### 修改私有副本
 
 调用 `plugin_scaffold` 时传入 `source: true`、当前绑定、实现 ID 和契约。通过 `privateHelpers` 指定 `src/shared/excerpt.ts` 等辅助模块，在 `internal/` 下编辑私有副本。原共享模块保持只读。构建前更新入口的能力申请和绑定引用，使用可静态解析的相对导入。构建和绑定时用 `resources` 指定所需资源。编辑后重新绑定。匹配到源码不会增加运行权限。
+
+宿主对调用设置权限范围时，`context.grantedServices` 列出有效服务。插件可据此跳过可选工作，例如当只获准读取训练摘要时，省去读取完整指标定义的步骤。Runtime 仍会逐次检查请求。

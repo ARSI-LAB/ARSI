@@ -50,7 +50,11 @@ export const createProposerAgent: OperationDefinition<
         evidence: await context.readEvidence(refs, { view }),
         input: {},
       };
-      if (view !== 'execution') {
+      if (
+        view !== 'execution' &&
+        (!context.grantedServices ||
+          context.grantedServices.includes('readMeasurement'))
+      ) {
         const metricPath = 'context/metrics.json';
         // File projections resolve evidence-view references to the measurements they authorize.
         const metricRefs = detailed

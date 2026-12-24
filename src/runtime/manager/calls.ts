@@ -653,6 +653,14 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           if (revisionRef && !evolutionCall) {
             await records.confirmRevisionDelivery(receipt);
           }
+          if (
+            options.protocolDigest &&
+            definition.contract.id === 'contract.agentbench'
+          ) {
+            const tasks = object(input).taskIds;
+            if (Array.isArray(tasks))
+              await ctx.charge('evaluationTasks', tasks.length);
+          }
           const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);
           if (ctx.scope) ctx.signal.throwIfAborted();

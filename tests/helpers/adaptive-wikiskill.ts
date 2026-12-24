@@ -20,6 +20,10 @@ export async function wikiFixture(
     patch?: JsonObject;
     marker?: string;
     edit?: boolean;
+    propose?: (
+      input: JsonObject,
+      ctx: import('../../src/contracts/index.js').RuntimeContext,
+    ) => Promise<JsonObject>;
   } = {},
 ) {
   const calls: string[] = [];
@@ -68,7 +72,8 @@ export async function wikiFixture(
       ...(options.plugins ?? []),
       agent,
       plugin('wiki.selector', metricSelectorContract, unavailable),
-      plugin('wiki.proposer', proposerContract, async (raw) => {
+      plugin('wiki.proposer', proposerContract, async (raw, ctx) => {
+        if (options.propose) return options.propose(object(raw), ctx);
         calls.push('propose');
         return {
           status: 'no-change',

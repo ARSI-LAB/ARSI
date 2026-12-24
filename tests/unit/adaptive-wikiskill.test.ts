@@ -1,3 +1,6 @@
+import { readOfficeRun } from '../helpers/adaptive-office-evidence.js';
+import { summarizeG3 } from '../helpers/adaptive-office-report.js';
+import { digest } from '../../src/shared/json.js';
 import { workerAttempt } from '../../src/runtime/manager/index.js';
 import { WatchdogDispatch } from '../../src/runtime/watchdog/live.js';
 import { saveIncident } from '../../src/runtime/watchdog/records.js';
@@ -152,6 +155,23 @@ for (const improve of [true, false, null, 'repair'])
           pluginRuntime: {
             ...processRuntime(),
             maxRepairAttempts: 1,
+            ...(improve === true
+              ? {
+                  bindings: {
+                    proposer: {
+                      services: [
+                        'readEvidence',
+                        'readCandidate',
+                        'applicationMetadata',
+                        'proposeCandidate',
+                        'invokeAgent',
+                      ],
+                      invoke: ['agent'],
+                      evidence: 'training-summary',
+                    },
+                  },
+                }
+              : {}),
             added:
               improve === null
                 ? { services: [], invoke: [] }
@@ -251,6 +271,29 @@ for (const improve of [true, false, null, 'repair'])
       assert.deepEqual(f.calls, ['t1']);
       assert.deepEqual(calls, [['v1', 'v2'], ['v1', 'v2'], ['h1']]);
       assert.equal(object(result.official).adoptionCount, improve ? 1 : 0);
+      if (improve === true) {
+        const p = protocol();
+        const expected = {
+          digest: digest(p),
+          metric: 'meanReward',
+          ...p.splits,
+        };
+        const summary = summarizeG3(expected, [
+          await readOfficeRun(
+            f.manager.directory,
+            'test',
+            'directed',
+            expected,
+          ),
+        ]);
+        assert.equal(
+          summary.runs[0]?.directedAcceptance,
+          true,
+          JSON.stringify(summary.runs[0]).slice(0, 1000),
+        );
+        assert.equal(summary.runs[0]?.validation?.meanReward, 0.75);
+        assert.equal(summary.runs[0]?.usage.evaluationTasks, 6);
+      }
       if (improve === null) {
         const root = f.manager.rootDirectory;
         const ref = string(analyze.policyRevisionRef);

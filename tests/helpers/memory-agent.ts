@@ -60,7 +60,7 @@ export function assignments(data: JsonObject): JsonObject[] {
     focus: 'Verify execution.',
   }));
 }
-export async function inspectAssignment(
+export async function listAssignment(
   data: JsonObject,
   ctx: RuntimeContext,
 ): Promise<JsonObject> {
@@ -73,6 +73,20 @@ export async function inspectAssignment(
       callId: string(first.callId),
     }),
   );
+}
+async function readMaterial(ctx: RuntimeContext, ref: string): Promise<string> {
+  const file = object(await ctx.callAgentTool('material_path', { ref }));
+  return readFile(join(ctx.agentProject!, string(file.path)), 'utf8');
+}
+export async function inspectAssignment(
+  data: JsonObject,
+  ctx: RuntimeContext,
+): Promise<JsonObject> {
+  const catalog = await listAssignment(data, ctx);
+  if (!Array.isArray(catalog.materials)) throw new Error('Missing materials.');
+  if (catalog.materials.length)
+    await readMaterial(ctx, string(object(catalog.materials[0]).ref));
+  return catalog;
 }
 export const reviewed = {
   text: JSON.stringify({ reviewed: true, report: 'Verified.' }),
@@ -122,17 +136,15 @@ export async function reviewMeasurements(
       );
       if (!Array.isArray(catalog.materials))
         throw new Error('Missing materials.');
-      for (const raw of catalog.materials) {
-        const material = object(raw);
-        if (!string(material.name).startsWith('measurement measurement-'))
-          continue;
-        const file = object(
-          await ctx.callAgentTool('material_path', { ref: material.ref }),
+      const measurements = catalog.materials
+        .map((item) => object(item))
+        .filter((material) =>
+          string(material.name).startsWith('measurement measurement-'),
         );
-        const content = await readFile(
-          join(ctx.agentProject!, string(file.path)),
-          'utf8',
-        );
+      if (!measurements.length && catalog.materials.length)
+        await readMaterial(ctx, string(object(catalog.materials[0]).ref));
+      for (const material of measurements) {
+        const content = await readMaterial(ctx, string(material.ref));
         if (/score/i.test(content)) refs.push(string(material.ref));
       }
     }

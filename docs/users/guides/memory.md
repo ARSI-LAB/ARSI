@@ -70,7 +70,9 @@ The Recommender is asked to select findings that add useful information, includi
 | `memory_read` | Read one topic by `id` or 1–5 distinct topics with `ids`, including all findings and links. |
 | `material_path` | Pass a visible `ref` from an injected finding, a topic you read or a material list. Get the name, byte size and temporary file path. |
 
-During consolidation, `memory_read({origin,callId})` lists authorized materials by `ref`, name and byte size without writing any files. The Agent calls `material_path({ref})` for a selected item. ARSI then creates a sanitized, read-only copy and returns its project-relative `path`. The Agent manages searches, excerpt size and context with its native tools. Check subsequent read or search events to verify that the Agent inspected the copy.
+During consolidation, `memory_read({origin,callId})` lists authorized materials by `ref`, name and byte size without writing any files. The Agent calls `material_path({ref})` for a selected item. ARSI then creates a sanitized, read-only copy and returns its project-relative `path`. The Agent manages searches, excerpt size and context with its native tools.
+
+The Analyzer must list materials for each assigned call and obtain at least one path for each nonempty list. If no path can be obtained, the review remains pending for backfill. Check subsequent read or search events to verify that the Agent inspected the copy.
 
 Use `ref` for evidence. Paths expire at the end of the current Agent round, before ARSI saves a delivery checkpoint. If ARSI asks the Agent to complete a delivery in a later round, call `material_path` again. ARSI resolves evidence from the original record even if a native tool modifies a copy. A `readOnly` flag in the catalog means the material exceeds the storage limit and can only be inspected.
 
@@ -232,6 +234,7 @@ flowchart LR
 
 - Use noninteractive Git credentials over SSH or HTTPS. HTTPS also accepts `ARSI_MEMORY_GIT_TOKEN` from the environment. The first push creates the selected branch if it is missing. Keep tokens out of URLs and YAML.
 - Each branch holds its own graph. A local library binds to one repository and branch. To switch either one, choose a new `library`. To copy existing findings into that library, use [offline transfer](#transfer-offline).
+- If ARSI cannot verify the local binding, startup stops. Once the binding is verified, consolidation can continue locally during a network outage.
 - The last sync is the merge base. Edits to different findings merge independently. The Organizer reviews incompatible edits to the same finding. Unresolved conflicts pause pushes. Git failures preserve local work. Backfill can sync manual edits even with no pending calls.
 - Only `experiences/` and referenced `evidence/` travel on this branch. SQLite, processing state and experiment directories stay local. Oversized remote material is retained with a warning. Oversized new material pauses the push.
 

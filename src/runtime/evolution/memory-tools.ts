@@ -64,12 +64,16 @@ export class MemoryTools implements RuntimeTools {
     string,
     { experience: Experience; observation: Observation }
   >();
-  readonly queried = new Set<string>();
+  readonly evidenceReady = new Set<string>();
+  private readonly queried = new Set<string>();
   private readonly queries: JsonObject[] = [];
   private readonly missing = new Set<string>();
   private readonly failedWrites = new Map<string, string>();
   // Library refs resolve to immutable storage. Temporary originals live only for this review.
-  private readonly materials = new Map<string, MemoryMaterial | null>();
+  private readonly materials = new Map<
+    string,
+    { callId: string; material: MemoryMaterial } | null
+  >();
   private readonly readConflicts = new Set<string>();
   private readonly reads = new MemoryReads();
   calls = 0;
@@ -94,7 +98,7 @@ export class MemoryTools implements RuntimeTools {
         memoryStage: {
           taskId,
           role,
-          queried: [...this.queried],
+          evidenceReady: [...this.evidenceReady],
           failedWrite: this.failedWrite ?? null,
           changes: work.changes.filter((change) => change.taskId === taskId),
           conflicts: [...work.conflicts.values()]
@@ -120,7 +124,8 @@ export class MemoryTools implements RuntimeTools {
       !Array.isArray(stage.conflicts)
     )
       throw new Error('Saved stage tools do not match the review.');
-    for (const id of strings(stage.queried)) this.queried.add(id);
+    for (const id of strings(stage.evidenceReady ?? []))
+      this.evidenceReady.add(id);
     if (stage.failedWrite !== null)
       this.failedWrites.set('replay', string(stage.failedWrite));
     for (const raw of stage.changes) {
@@ -275,8 +280,10 @@ export class MemoryTools implements RuntimeTools {
         });
         signal.throwIfAborted();
         this.queried.add(callId);
+        // Empty views have nothing to open. Otherwise wait for a successful copy.
+        if (!materials.length) this.evidenceReady.add(callId);
         for (const { ref, material } of materials)
-          this.materials.set(ref, material);
+          this.materials.set(ref, { callId, material });
         return { ...catalog, materials: entries };
       }
       if ('conflictRef' in input) {
@@ -334,15 +341,15 @@ export class MemoryTools implements RuntimeTools {
     if (name === 'material_path') {
       const ref = string(input.ref);
       const material = this.material(ref);
-      const text =
-        this.materials.get(ref) === null
-          ? materialText(material.text)
-          : material.text;
+      const source = this.materials.get(ref);
+      const text = source ? material.text : materialText(material.text);
+      const path = await publish(ref, text);
+      if (source) this.evidenceReady.add(source.callId);
       return {
         ref,
         name: materialText(material.name),
         bytes: Buffer.byteLength(text),
-        path: await publish(ref, text),
+        path,
       };
     }
     if (!work) throw new Error('Memory is read-only.');
@@ -433,7 +440,7 @@ export class MemoryTools implements RuntimeTools {
         'Material is restricted. Read the finding or assigned call first.',
       );
     const { config, lib } = this.options;
-    const value = this.materials.get(ref) ?? lib.material(ref);
+    const value = this.materials.get(ref)?.material ?? lib.material(ref);
     if (!materialVisible(config.evidenceView, value))
       throw new Error('Material is restricted by evidence.view.');
     return value;

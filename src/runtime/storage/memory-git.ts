@@ -200,7 +200,18 @@ export class MemoryGit {
     });
   }
   async exclusive<T>(action: () => Promise<T>): Promise<T> {
-    this.lib.write(() => this.bind());
+    // Offline work is safe only after verifying or claiming the local target.
+    try {
+      this.lib.write(() => this.bind());
+    } catch (error) {
+      if (error instanceof MemoryBindingError) throw error;
+      throw new MemoryBindingError(
+        'Could not verify the local Memory sharing binding.',
+        {
+          cause: error,
+        },
+      );
+    }
     const release = await lockHistory(join(this.root, 'sync'));
     try {
       if (lstatSync(this.repo, { throwIfNoEntry: false })?.isSymbolicLink())

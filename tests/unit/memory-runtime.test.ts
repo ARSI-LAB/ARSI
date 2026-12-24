@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
+import { MemoryGit } from '../../src/runtime/storage/memory-git.js';
+import { ToolFiles } from '../../src/runtime/services/agent-execution/tool-files.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
 import {
   access,
@@ -35,6 +37,7 @@ import {
   reviewed,
   messageData,
   inspectAssignment,
+  listAssignment,
   type AgentHandler,
 } from '../helpers/memory-agent.js';
 
@@ -189,7 +192,7 @@ test('Dreaming writes evidence, a later call receives original findings and can 
       if (data.task) {
         steps.push('analyzer');
         const before = await readdir(request.cwd);
-        const { materials } = await inspectAssignment(data, ctx);
+        const { materials } = await listAssignment(data, ctx);
         assert.ok(Array.isArray(materials));
         assert.deepEqual(await readdir(request.cwd), before);
         for (const item of materials) {
@@ -505,6 +508,51 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
       );
     });
   }
+});
+
+test('a catalog alone or a failed copy leaves visible evidence pending for backfill', async (t) => {
+  let review = 0;
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) {
+        review++;
+        if (review === 1) await listAssignment(data, ctx);
+        else if (review === 2)
+          await assert.rejects(
+            inspectAssignment(data, ctx),
+            /copy unavailable/,
+          );
+        else await inspectAssignment(data, ctx);
+      }
+      return reviewed;
+    },
+    {},
+    1,
+  );
+  const status = () =>
+    f.lib.read(
+      (db) => db.prepare('SELECT status FROM experiment_records').get()?.status,
+    );
+  await f.run();
+  assert.equal(status(), 'pending');
+  const publish = t.mock.method(
+    ToolFiles.prototype,
+    'publish',
+    async () => {
+      throw new Error('copy unavailable');
+    },
+    { times: 1 },
+  );
+  await backfillMemory(f.manager, 'test');
+  assert.equal(publish.mock.callCount(), 1);
+  assert.equal(status(), 'pending');
+  await backfillMemory(f.manager, 'test');
+  assert.equal(status(), 'processed');
+  assert.equal(review, 3);
 });
 
 test('Failed and omitted calls stay pending, skip ordinary triggers and are retried once at completion', async (t) => {
@@ -944,7 +992,7 @@ test('Memory separates verified environments, private native fields, execution l
             return { text: JSON.stringify(assignments(data)) };
           }
           if (data.task) {
-            const catalog = await inspectAssignment(data, ctx);
+            const catalog = await listAssignment(data, ctx);
             assert.ok(Array.isArray(catalog.materials));
             for (const raw of catalog.materials) {
               const file = object(
@@ -1324,6 +1372,31 @@ test('a shared branch mismatch stops startup before business or Memory calls', a
     f.lib.read((db) => db.prepare('SELECT * FROM experiment_records').all()),
     [],
   );
+});
+
+test('an unreadable binding stops startup even if the local graph is readable', async (t) => {
+  let calls = 0;
+  const f = await setup(
+    t,
+    async () => ({ call: ++calls }),
+    async () => reviewed,
+  );
+  const shared = join(f.manager.rootDirectory, 'shared.git');
+  editLibrary(f.manager.directory, {
+    op: 'create',
+    topic: 'Local only',
+    first: { finding: 'Keep this local.' },
+  });
+  await writeFile(
+    join(f.manager.rootDirectory, 'memory.yaml'),
+    stringify({ shared }),
+  );
+  t.mock.method(MemoryGit.prototype, 'bindingWarning', () => {
+    throw Object.assign(new Error('Cannot read binding'), { code: 'EACCES' });
+  });
+  await assert.rejects(f.run(), /verify.*Memory.*binding/i);
+  assert.equal(calls, 0);
+  assert.equal(snapshotLibrary(f.lib).experiences.length, 1);
 });
 
 test('an unreachable remote still permits local review for the configured branch', async (t) => {

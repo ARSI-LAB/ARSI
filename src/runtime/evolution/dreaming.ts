@@ -201,9 +201,11 @@ export class Dreaming implements MemoryRuntime {
           throw new Error('Unconfirmed Memory write: ' + tools.failedWrite);
         if (
           role === 'analyzer' &&
-          assigned.some((id) => !tools.queried.has(id))
+          assigned.some((id) => !tools.evidenceReady.has(id))
         )
-          throw new Error('Analyzer did not inspect every assigned call.');
+          throw new Error(
+            'Analyzer must list each assigned call and obtain a material path for each nonempty list.',
+          );
         return output;
       } catch (error) {
         checkMemoryFailure(context, error);

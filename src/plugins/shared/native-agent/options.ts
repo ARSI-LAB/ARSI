@@ -59,12 +59,14 @@ export function resolveNativeOptions(
 }
 
 /** Binding selectors apply only to a task's first round. Independent jobs can run concurrently. */
-export function nativeSessionOptions(
-  options: string[],
+export function resolveNativeSessionOptions(
+  options: readonly string[] | undefined,
+  schema: JsonObject,
+  field: string,
   backend: 'claude' | 'opencode' | 'dsh',
   context: RuntimeContext,
   sessionId?: string,
-): string[] {
+): { args: string[]; diagnosticValues: string[] } {
   if (
     !sessionId &&
     !(
@@ -72,7 +74,21 @@ export function nativeSessionOptions(
     ) &&
     !(deliverySupplement in context && context[deliverySupplement] === true)
   )
-    return options;
+    return resolveNativeOptions(options, schema, field);
+  // Discard unused session variables before expansion. An expanded value can
+  // itself contain a selector, so also filter the arguments sent to the CLI.
+  const { args, diagnosticValues } = resolveNativeOptions(
+    withoutSessionSelectors(options ?? [], backend),
+    schema,
+    field,
+  );
+  return { args: withoutSessionSelectors(args, backend), diagnosticValues };
+}
+
+function withoutSessionSelectors(
+  options: readonly string[],
+  backend: 'claude' | 'opencode' | 'dsh',
+): string[] {
   const selectors = {
     claude: ['--session-id', '--resume', '--from-pr', '-r'],
     opencode: ['--session', '-s'],

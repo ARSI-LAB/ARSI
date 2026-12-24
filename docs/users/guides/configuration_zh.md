@@ -296,9 +296,9 @@ Codex 和 TRAE CLI 的原生参数分别见 `codex app-server --help` 和 `traec
 
 交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
-整理和推荐经验时，Claude Code、DSH 和 OpenCode 会忽略绑定中指定的会话，分别启动独立会话，避免并行任务互相争用。同一次调用需要补交结果时，Runtime 仍可续接该调用自己的会话。
+整理和推荐经验时，Claude Code、DSH 和 OpenCode 分别启动独立会话。它们在解析参数值之前就会忽略绑定中指定的会话，因此无需设置只用于旧会话 ID 的环境变量。同一次调用需要补交结果时，Runtime 仍可续接该调用自己的会话。
 
-启用 Memory 工具后，即使任务只读，Claude Code 和 OpenCode 也需要使用准备好的工作区。请移除 `--worktree`、`--dir` 等切换工作区的参数。接入 Memory 的业务任务也应省略切换到其他项目已有会话的参数。
+启用 Memory 工具后，即使任务只读，Claude Code 和 OpenCode 也需要使用准备好的工作区。请移除 `--worktree`、`--dir` 等切换工作区的参数。接入 Memory 的业务任务还应省略 `--resume`、`--session` 等续接会话的参数，即使旧会话属于同一项目。
 
 RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列后端专用参数也由 RSI 管理。无论参数和值分开填写，还是写成 `--flag=value`，Recipe 校验都会拒绝直接填写的保留参数。如果展开后的参数命中保留规则，调用会在 CLI 启动前报错。Claude Code 的保留短参数也不能通过 `-cv` 等组合写法传入。
 

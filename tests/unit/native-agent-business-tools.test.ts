@@ -264,6 +264,7 @@ for (const [backend, create, option] of [
 }
 
 test('concurrent DSH Memory stages start independent sessions with the same binding', async (t) => {
+  mockAgentEnvironment(t, { ARSI_TEST_PREVIOUS_SESSION: undefined });
   const directories = new Set<string>();
   let started!: () => void;
   let release!: () => void;
@@ -306,8 +307,12 @@ test('concurrent DSH Memory stages start independent sessions with the same bind
       directory,
       [runtimeTools]: memory,
     });
+    const options =
+      callId === 'first'
+        ? ['--session-id', '${ARSI_TEST_PREVIOUS_SESSION}']
+        : ['--session-id=${ARSI_TEST_PREVIOUS_SESSION}'];
     const agent = await createAgentDsh(
-      { executable: process.execPath, options: ['--session-id', 'shared'] },
+      { executable: process.execPath, options },
       scope,
     );
     return f.execute(

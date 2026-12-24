@@ -1,3 +1,5 @@
+# Reflection document fixtures
+
 `paragraphs-and-table.docx` is Mammoth's `test/test-data/tables.docx` fixture
 from version 1.11.0. It contains two paragraphs and a two-by-two table in between.
 The upstream BSD license is retained in `MAMMOTH-LICENSE`.

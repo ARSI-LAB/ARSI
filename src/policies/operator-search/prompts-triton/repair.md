@@ -10,7 +10,7 @@ RSI supplies the workspace, experiment budget and delivery instructions.
 
 Use the latest failed candidate, its test results, previous attempts and the unchanged task contract. Fix the stated failure first. Do not add unrelated optimization changes until the candidate can compile and pass precision. Preserve existing wrapper computations; a new library call cannot replace the failed Triton work. An infrastructure failure alone does not identify a candidate defect.
 
-### WHAT IS REQUIRED
+## Kernel requirements
 
 - Write actual Triton kernel code using triton.language operations
 - Use tl.load() and tl.store() for memory access

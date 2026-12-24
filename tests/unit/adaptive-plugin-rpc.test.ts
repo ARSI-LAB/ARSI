@@ -88,6 +88,11 @@ test('a confirmed service write is not replayed and an unknown one is blocked', 
   const write = () => oncePerEffect(ctx, 'write', [], async () => String(++n));
   assert.equal(await write(), '1');
   assert.equal(await write(), '1');
+  const retry = ctx.extend({ idempotencyKey: 'repair-attempt' });
+  assert.equal(
+    await oncePerEffect(retry, 'write', [], async () => String(++n)),
+    '1',
+  );
   assert.equal(n, 1);
   await assert.rejects(
     oncePerEffect(ctx, 'submit', [], async () => {
@@ -96,7 +101,7 @@ test('a confirmed service write is not replayed and an unknown one is blocked', 
     /lost/,
   );
   await assert.rejects(
-    oncePerEffect(ctx, 'submit', [], async () => String(++n)),
+    oncePerEffect(retry, 'submit', [], async () => String(++n)),
     /unconfirmed/i,
   );
   assert.equal(n, 1);
@@ -129,7 +134,8 @@ import {
   measurementFixture,
 } from '../helpers/manager-fixture.js';
 import { agentContract } from '../../src/contracts/index.js';
-import { string, object } from '../../src/shared/json.js';
+import { callScope } from '../../src/runtime/manager/capabilities.js';
+import { string, object, json } from '../../src/shared/json.js';
 import { restrictDerivedObservations } from '../../src/runtime/evolution/provenance.js';
 test('C03 isolated grants reach only approved model, application and measurement operations', async (t) => {
   let models = 0,
@@ -156,8 +162,16 @@ test('C03 isolated grants reach only approved model, application and measurement
         await model('invokeAgent', ['agent', { message: 'hello' }]),
         { text: 'response' },
       );
+      const proposer = callScope(ctx, 'driver', {
+        services: ['proposeCandidate'],
+        invoke: [],
+      });
+      await assert.rejects(
+        proposer.readCandidate(parent),
+        /Denied readCandidate/,
+      );
       const propose = workerServices(
-        ctx,
+        proposer,
         { parent },
         { services: ['proposeCandidate'], invoke: [] },
         { services: ['proposeCandidate'] },
@@ -179,7 +193,19 @@ test('C03 isolated grants reach only approved model, application and measurement
         { services: ['recordMeasurement'] },
       );
       const measurement = {
-        ...(await measurementFixture(ctx)),
+        ...(await measurementFixture(
+          ctx.extend({
+            artifacts: {
+              async putJson(value) {
+                json(value);
+                return string(await measure('putArtifact', [value]));
+              },
+              readJson: ctx.artifacts.readJson.bind(ctx.artifacts),
+              capture: ctx.artifacts.capture.bind(ctx.artifacts),
+              materialize: ctx.artifacts.materialize.bind(ctx.artifacts),
+            },
+          }),
+        )),
         candidateRef: parent,
       };
       const ref = await measure('recordMeasurement', [measurement]);
@@ -206,7 +232,8 @@ test('C03 isolated grants reach only approved model, application and measurement
         },
       ],
       instanceActions: {
-        async validate() {
+        async validate(input, ctx) {
+          await ctx.readCandidate(input.parentCandidateRef);
           checks++;
           return { action: 'validate' };
         },
@@ -260,4 +287,37 @@ test('C05 derived branch, state, memory and prompt observations stay excluded af
     );
     assert.equal(blocked.size, calls.length);
   }
+});
+test('C05 an auxiliary grader cannot relabel an unowned handle as execution evidence', async (t) => {
+  const f = await managerFixture(async (ctx) => {
+    const parent = string(
+      (await ctx.applicationMetadata()).initialCandidateRef,
+    );
+    const service = workerServices(
+      ctx,
+      { candidateRef: parent },
+      { services: ['recordMeasurement'], invoke: [] },
+      { services: ['recordMeasurement'] },
+    );
+    const secret = await ctx.artifacts.putJson({ text: 'hidden-evidence' });
+    await assert.rejects(
+      service('putArtifact', [
+        {
+          entries: [
+            { kind: 'final-text', access: 'execution', artifactRef: secret },
+          ],
+        },
+      ]),
+      /artifact handle/i,
+    );
+    const other = await measurementFixture(ctx);
+    await assert.rejects(
+      service('recordMeasurement', [{ ...other, candidateRef: parent }]),
+      /artifact handle/i,
+    );
+    return { ok: true };
+  });
+  t.after(f.dispose);
+  await f.run();
+  assert.equal((await f.manager.facts.list('measurements')).length, 0);
 });

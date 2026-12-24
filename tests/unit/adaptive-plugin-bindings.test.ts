@@ -171,3 +171,76 @@ test('E04 freezes transitive dependencies of an immutable binding', () => {
     /immutable.*aux/i,
   );
 });
+
+import { PluginDraft } from '../../src/runtime/evolution/plugin-tools.js';
+import { buildPlugin } from '../../src/runtime/services/plugin-execution/build.js';
+test('E04 a later edit cannot strand a prior addition or introduce a cycle through it', async () => {
+  const runtime = {
+    execution: { trust: 'cooperative' as const, minimumIsolation: [] },
+    workerTimeoutSeconds: 10,
+    maxAddedBindings: 1,
+    added: { services: ['invoke' as const], invoke: ['B'] },
+    bindings: { B: { services: ['invoke' as const], invoke: ['A'] } },
+  };
+  const build = async (name: string) =>
+    buildPlugin(
+      {
+        files: {
+          'index.ts':
+            "export default {id:'" +
+            name +
+            "',contract:{id:'helper',input_schema:true,output_schema:true},capabilities:{bindings:{peer:'helper'},services:['invoke']},configSchema:true,async create(){return {async execute(){return 1},async dispose(){}}}}",
+        },
+      },
+      new AbortController().signal,
+    );
+  const prior = await build('first');
+  const draft = new PluginDraft({
+    id: 'second',
+    bindings: {
+      A: { plugin: 'generated.1', config: { peer: 'B' } },
+      B: { plugin: 'old', config: {} },
+    },
+    grants: {
+      edits: { create: true, bindings: { B: ['replace'] } },
+      canExecute: true,
+      immutable: [],
+    },
+    runtime,
+    scope: { plugins: {} },
+    contractFor: () => prior.metadata.contract,
+    known: () => prior.metadata.contract,
+    parentPlugins: {
+      A: {
+        ref: 'old',
+        digest: prior.digest,
+        plugin: 'first',
+        action: 'add',
+        config: { peer: 'B' },
+      },
+    },
+    readSource: async () => prior,
+  });
+  await assert.rejects(
+    async () => draft.graph([], 'final', new Set(['B'])),
+    /unused/i,
+  );
+  const second = await build('second');
+  await assert.rejects(
+    async () =>
+      draft.graph(
+        [
+          {
+            binding: 'B',
+            plugin: 'second',
+            action: 'replace',
+            config: { peer: 'A' },
+            artifact: second,
+          },
+        ],
+        'final',
+        new Set(['A']),
+      ),
+    /cycle/i,
+  );
+});

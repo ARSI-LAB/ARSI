@@ -4,9 +4,16 @@ import type {
   PluginGrant,
   PluginRuntime,
   EvaluationProtocol,
+  EvolutionScope,
   PluginContract,
 } from '../../contracts/index.js';
-import { digest, object, string, unknownKeys } from '../../shared/json.js';
+import {
+  digest,
+  object,
+  string,
+  strings,
+  unknownKeys,
+} from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import {
   authorizePackage,
@@ -38,7 +45,15 @@ export async function loadPackages(
   registry: Registry,
   runtime?: PluginRuntime,
   protocol?: EvaluationProtocol,
-): Promise<Registry | undefined> {
+  scope?: EvolutionScope,
+  lockedTrust?: JsonObject,
+): Promise<
+  | {
+      registry: Registry;
+      inputs: Record<string, { digest: string; added: boolean }>;
+    }
+  | undefined
+> {
   const packages = object(manifest?.packages ?? {});
   const references = object(manifest?.plugins ?? {});
   const aliases = new Set([
@@ -50,6 +65,10 @@ export async function loadPackages(
   if (!aliases.size) return;
   if (!runtime) throw new Error('pluginRuntime is required for imported code');
   const incoming = new Map<string, Incoming>();
+  const inputs: Record<string, { digest: string; added: boolean }> = {};
+  const { pluginInputDigest } = await import(
+    '../services/plugin-execution/build.js'
+  );
   for (const name of aliases) {
     const original = object(provided[name] ?? {});
     const reference =
@@ -68,6 +87,16 @@ export async function loadPackages(
     )
       throw new Error('Unknown package binding ' + name);
     const added = !Object.hasOwn(base.requirements, name);
+    const immutable = scope?.plugins.immutable;
+    const originalDefinition = object(
+      object(base.defaults.bindings ?? {})[name] ?? {},
+    ).plugin;
+    if (
+      immutable?.bindings?.includes(name) ||
+      (typeof originalDefinition === 'string' &&
+        immutable?.implementations?.includes(originalDefinition))
+    )
+      throw new Error('Cannot override immutable binding ' + name);
     if (!reference && added)
       throw new Error('Standalone plugins cannot inject Policy steps');
     if (reference && original.package !== undefined)
@@ -97,6 +126,21 @@ export async function loadPackages(
       throw new Error(
         'Imported code cannot replace the trusted control Agent or official evaluator',
       );
+    if (immutable?.implementations?.includes(meta.id))
+      throw new Error('Cannot import immutable implementation ' + meta.id);
+    const buildDigest = pluginInputDigest({
+      files: Object.fromEntries(
+        Object.entries(object(payload.files)).map(([key, body]) => [
+          key,
+          string(body),
+        ]),
+      ),
+      entry: string(payload.entry),
+      npm: runtime.npm,
+      config,
+      resources: strings(object(payload.dependencies).resources),
+    });
+    inputs[name] = { digest: digest({ payload, buildDigest, config }), added };
     const contract = policy.requirements[name]!;
     if (digest(meta.contract) !== digest(contract))
       throw new Error('Incompatible imported plugin contract ' + name);
@@ -108,6 +152,13 @@ export async function loadPackages(
     runtime.maxAddedBindings
   )
     throw new Error('Imported code exceeds maxAddedBindings');
+  if (
+    lockedTrust &&
+    digest(lockedTrust.packageInputs ?? null) !== digest(inputs)
+  )
+    throw new Error(
+      'Retry cannot change a locked plugin package or its build inputs',
+    );
   const nodes = [...incoming.entries()].map(([binding, item]) => {
     const meta = authorizePackage(item.payload, { runtime, grant: item.grant });
     return {
@@ -141,13 +192,14 @@ export async function loadPackages(
         id,
         name,
         artifact,
+        item.config,
         runtime,
         item.grant,
         protocol,
       );
       provided[name] = { plugin: id, config: item.config };
     }
-    return local;
+    return { registry: local, inputs };
   } catch (error) {
     await local.dispose();
     throw error;

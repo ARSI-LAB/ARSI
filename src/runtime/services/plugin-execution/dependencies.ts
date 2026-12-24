@@ -1,10 +1,9 @@
 import { isBuiltin } from 'node:module';
-import { readFileSync, existsSync } from 'node:fs';
-import { symlink, mkdir } from 'node:fs/promises';
-import { posix, join, dirname } from 'node:path';
+import { offlinePackages } from './offline-packages.js';
+import { posix, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
-import { digest, object, string } from '../../../shared/json.js';
+import { digest, object } from '../../../shared/json.js';
 
 export type SourceTree = {
   files: Record<string, string>;
@@ -30,20 +29,6 @@ const lockPath = join(
     ? 'pnpm-lock.yaml'
     : 'dist/plugin-sources/dependencies.yaml',
 );
-const packageDirectory = (name: string) => join(root, 'node_modules', name);
-function checkModule(name: string, version: string): void {
-  if (
-    !/^(@[a-z0-9._-]+\/)?[a-z0-9][a-z0-9._-]*$/.test(name) ||
-    !/^\d+\.\d+\.\d+(-[\w.-]+)?$/.test(version)
-  )
-    throw new Error('Invalid dependency ' + name);
-  const path = join(packageDirectory(name), 'package.json');
-  if (
-    !existsSync(path) ||
-    object(JSON.parse(readFileSync(path, 'utf8'))).version !== version
-  )
-    throw new Error('Unavailable offline dependency ' + name + '@' + version);
-}
 export function imports(
   path: string,
   body: string,
@@ -138,13 +123,12 @@ export function collectDependencies(
           throw new Error(
             'Unresolved or forbidden import ' + name + ' in ' + path,
           );
-        checkModule(pkg, npm[pkg]!);
         packages[pkg] = npm[pkg]!;
       }
     }
   }
   const integrity = Object.keys(packages).length
-    ? digest(readFileSync(lockPath, 'utf8'))
+    ? offlinePackages(root, lockPath, packages).integrity
     : digest({});
   return {
     modules: [...modules].sort(),
@@ -159,22 +143,10 @@ export async function prepareDependencies(
   lock: unknown,
 ): Promise<void> {
   const { npm, integrity } = object(lock);
-  const packages = Object.entries(object(npm));
-  if (!packages.length) return;
-  if (digest(readFileSync(lockPath, 'utf8')) !== integrity)
+  const selected = object(npm);
+  if (!Object.keys(selected).length) return;
+  const copy = offlinePackages(root, lockPath, selected);
+  if (copy.integrity !== integrity)
     throw new Error('Dependency integrity mismatch');
-  const store = join(
-    directory,
-    '.pnpm',
-    digest({ platform: process.platform, arch: process.arch, npm, integrity }),
-  );
-  for (const [name, value] of packages) {
-    checkModule(name, string(value));
-    const link = join(directory, 'node_modules', name);
-    const staged = join(store, name);
-    await mkdir(dirname(staged), { recursive: true });
-    await mkdir(dirname(link), { recursive: true });
-    await symlink(packageDirectory(name), staged, 'junction');
-    await symlink(staged, link, 'junction');
-  }
+  await copy.materialize(directory);
 }

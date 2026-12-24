@@ -70,7 +70,11 @@ test('C01 C02 a valid validation reference and a private artifact deliver no evi
   assert.equal(calls.length, 2);
 });
 
-import { policies, policyFixture } from '../helpers/adaptive-trust.js';
+import {
+  policies,
+  policyFixture,
+  processRuntime,
+} from '../helpers/adaptive-trust.js';
 import {
   callScope,
   requireService,
@@ -213,3 +217,108 @@ for (const policy of policies) {
     },
   );
 }
+
+test('C08 matching identifiers, echoed inputs and past consumers are insufficient evidence of use', () => {
+  const snapshot = {
+    experimentId: 'run',
+    ref: 'revision',
+    transition: {
+      plugins: {
+        analysis: {
+          digest: 'code',
+          plugin: 'analysis',
+          contract: { id: 'diagnostic' },
+          action: 'add',
+        },
+      },
+    },
+  };
+  const loads = [{ experimentId: 'run', binding: 'analysis', digest: 'code' }];
+  const ref = 'measurement-001';
+  const finding = 'Use the account total as the denominator';
+  const producer = {
+    experimentId: 'run',
+    policyRevisionRef: 'revision',
+    pluginArtifactDigest: 'code',
+    bindingId: 'analysis',
+    callId: 'producer',
+    status: 'succeeded',
+    path: 'steps/diagnose',
+    input: { ref },
+    output: { ref, status: 'succeeded', finding },
+    finishedAt: '2026-01-01T01:00:00Z',
+  };
+  const observed = (
+    input: Record<string, string>,
+    startedAt = '2026-01-01T01:00:01Z',
+  ) =>
+    pluginEvidence(
+      snapshot,
+      [
+        producer,
+        {
+          experimentId: 'run',
+          path: 'steps/apply',
+          startedAt,
+          policySources: [producer.path],
+          callId: 'consumer',
+          bindingId: 'propose',
+          status: 'succeeded',
+          input,
+        },
+      ],
+      loads,
+      [],
+    )[0]?.observedUse;
+  assert.equal(observed({ ref, status: 'succeeded' }), 'unknown');
+  assert.equal(observed({ finding }, '2026-01-01T00:59:59Z'), 'unknown');
+  assert.equal(observed({ finding }), 'confirmed');
+});
+
+import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
+test('C02 C05 training grants reject a held-out WikiSkill handle without a formal protocol', async (t) => {
+  const f = await wikiFixture({
+    patch: {
+      pluginRuntime: {
+        ...processRuntime(),
+        bindings: {
+          proposer: {
+            services: ['readEvidence', 'readMeasurement'],
+            invoke: [],
+            evidence: 'training-summary',
+          },
+        },
+      },
+    },
+    async propose(input, ctx) {
+      const calls = await ctx.facts.list('calls');
+      const hidden = calls.find(
+        (c) =>
+          c.bindingId === 'evaluator' && JSON.stringify(c.input).includes('v1'),
+      )!;
+      const ref = string(object(hidden.output).measurementRef);
+      await assert.rejects(
+        ctx.readEvidence([ref], { view: 'training-summary' }),
+        /protected split/i,
+      );
+      await assert.rejects(ctx.readMeasurement(ref), /protected split/i);
+      const train = calls.find(
+        (c) =>
+          c.bindingId === 'evaluator' && JSON.stringify(c.input).includes('t1'),
+      )!;
+      assert.ok(
+        await ctx.readEvidence([string(object(train.output).measurementRef)], {
+          view: 'training-summary',
+        }),
+      );
+      return {
+        status: 'no-change',
+        candidateRef: input.parent!,
+        rationale: 'no change',
+        diffRef: null,
+      };
+    },
+  });
+  t.after(f.dispose);
+  assert.equal((await f.run()).status, 'succeeded');
+});

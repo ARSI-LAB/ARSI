@@ -15,7 +15,6 @@ export function oncePerEffect(
   const key = digest({
     experimentId: ctx.experimentId,
     callId: ctx.callId,
-    attempt: ctx.idempotencyKey,
     method,
     args,
   });
@@ -35,6 +34,7 @@ export function oncePerEffect(
       experimentId: ctx.experimentId,
       callId: ctx.callId,
       method,
+      attempt: ctx.idempotencyKey,
       status: 'dispatched',
     };
     await ctx.facts.write('plugin-effects', key, intent);

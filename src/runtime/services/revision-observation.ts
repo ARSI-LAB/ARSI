@@ -138,7 +138,17 @@ export function pluginEvidence(
         l.experimentId === snapshot.experimentId,
     );
     const attempts = matching.map((c) => {
-      const values = new Set(leaves(c.output));
+      const echoed = new Set(leaves(c.input));
+      // Ignore pass-through values and ordinary receipt fields shared by unrelated calls.
+      const output =
+        c.output && typeof c.output === 'object' && !Array.isArray(c.output)
+          ? Object.fromEntries(
+              Object.entries(c.output).filter(
+                ([key]) => !['status', 'schemaVersion'].includes(key),
+              ),
+            )
+          : c.output;
+      const values = new Set(leaves(output).filter((v) => !echoed.has(v)));
       const consumer =
         c.status === 'succeeded' && loaded
           ? calls.find(
@@ -146,6 +156,9 @@ export function pluginEvidence(
                 d.experimentId === c.experimentId &&
                 d.status === 'succeeded' &&
                 d.callId !== c.callId &&
+                typeof c.finishedAt === 'string' &&
+                typeof d.startedAt === 'string' &&
+                Date.parse(d.startedAt) >= Date.parse(c.finishedAt) &&
                 typeof c.path === 'string' &&
                 strings(d.policySources ?? []).includes(c.path) &&
                 leaves(d.input).some((value) => values.has(value)),

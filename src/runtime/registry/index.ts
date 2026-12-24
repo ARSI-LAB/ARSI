@@ -119,6 +119,7 @@ export class Registry {
           'configSchema',
           'implementationDigest',
           'capabilities',
+          'evaluationResources',
           'concurrency',
           'create',
         ].includes(key),
@@ -186,6 +187,9 @@ export class Registry {
         definition.implementationDigest ??
         digest({
           factory: definition.create.toString(),
+          ...(definition.evaluationResources
+            ? { evaluationResources: definition.evaluationResources.toString() }
+            : {}),
           contract,
           config: definition.configSchema,
         }),

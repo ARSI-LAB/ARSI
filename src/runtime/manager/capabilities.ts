@@ -35,7 +35,7 @@ export function containsRef(input: JsonValue, ref: string): boolean {
   );
 }
 export async function assertTraining(
-  ctx: RuntimeContext,
+  ctx: Scoped,
   ref: string,
   protocol: EvaluationProtocol | undefined,
 ): Promise<void> {
@@ -53,11 +53,20 @@ export async function assertTraining(
     object(call.output).measurementRef !== ref
   )
     throw new Error('Evidence source denied');
-  if (protocol) {
-    const ids = strings(object(call.input).taskIds);
-    if (!ids.length || !ids.every((id) => protocol.splits.train.includes(id)))
-      throw new Error('Denied evidence from a protected split');
-  }
+  const train = protocol?.splits.train ?? ctx[authority]?.training;
+  const ids = strings(object(call.input).taskIds ?? []);
+  if (!train || !ids.length || !ids.every((id) => train.includes(id)))
+    throw new Error('Denied evidence from a protected split');
+}
+function assertOwned(value: JsonValue, owned: Set<string>): void {
+  if (
+    typeof value === 'string' &&
+    value.startsWith('artifact:') &&
+    !owned.has(value)
+  )
+    throw new Error('Denied unowned artifact handle');
+  if (value && typeof value === 'object')
+    for (const child of Object.values(value)) assertOwned(child, owned);
 }
 export function workerServices(
   host: RuntimeContext,
@@ -82,6 +91,9 @@ export function workerServices(
     if (method === 'putArtifact') {
       if (ctx.bindingId !== '_memory')
         permits(grant, requested, 'recordMeasurement');
+      // Check every edge before granting the new handle so nested indexes cannot
+      // re-export a caller-supplied reference under a different access label.
+      assertOwned(args[0]!, owned);
       const ref = await ctx.artifacts.putJson(args[0]);
       owned.add(ref);
       return ref;
@@ -126,12 +138,21 @@ export function workerServices(
         throw new Error('Denied evidence file view');
       if (options.view !== undefined && options.view !== grant.evidence)
         throw new Error('Denied evidence view');
-      return ctx.readEvidence(refs, {
+      const projected = await ctx.readEvidence(refs, {
         view: grant.evidence,
         ...(typeof options.maxBytes === 'number'
           ? { maxBytes: Math.min(60000, options.maxBytes) }
           : {}),
       });
+      const receipt = {
+        experimentId: ctx.experimentId,
+        callId: ctx.callId,
+        attempt: ctx.idempotencyKey,
+        refs,
+        view: grant.evidence,
+      };
+      await ctx.facts.write('plugin-reads', digest(receipt), receipt);
+      return projected;
     }
     if (method === 'applicationMetadata') return ctx.applicationMetadata();
     if (method === 'invoke' || method === 'invokeAgent') {
@@ -195,6 +216,7 @@ export function workerServices(
     }
     if (method === 'recordMeasurement') {
       const data = object(args[0]);
+      assertOwned(data, owned);
       if (
         !containsRef(input, string(data.candidateRef)) ||
         data.candidateRef !== object(input).candidateRef
@@ -239,13 +261,49 @@ export function workerServices(
   };
 }
 const authority = Symbol('operation authority');
-type Delegation = { grant: PluginGrant; path: string[] };
+type Delegation = {
+  grant: PluginGrant;
+  path: string[];
+  training?: readonly string[];
+};
 type Scoped = RuntimeContext & { [authority]?: Delegation };
+export function trainingTasks(dataset: JsonValue | undefined): string[] {
+  if (
+    !dataset ||
+    typeof dataset !== 'object' ||
+    Array.isArray(dataset) ||
+    !Array.isArray(dataset.trainTaskIds)
+  )
+    return [];
+  const held = new Set(
+    [
+      dataset.validationTaskIds,
+      dataset.testTaskIds,
+      dataset.holdoutTaskIds,
+    ].flatMap((ids) => (Array.isArray(ids) ? ids : [])),
+  );
+  return strings(dataset.trainTaskIds).filter((id) => !held.has(id));
+}
+export function applicationScope(ctx: Scoped): RuntimeContext {
+  const parent = ctx[authority];
+  if (!parent) return ctx;
+  const services: PluginGrant['services'] = ['readCandidate'];
+  if (parent.grant.services.includes('proposeCandidate'))
+    services.push('proposeCandidate');
+  return ctx.extend({
+    grantedServices: Object.freeze([...services]),
+    [authority]: {
+      grant: { services, invoke: [] },
+      path: [...parent.path, '_application'],
+    },
+  });
+}
 export function callScope(
   ctx: Scoped,
   binding: string,
   grant: PluginGrant | undefined,
   requested?: PluginCapabilities,
+  training?: readonly string[],
 ): RuntimeContext {
   const parent = ctx[authority];
   if (!grant && !parent) return ctx;
@@ -275,7 +333,11 @@ export function callScope(
   }
   return ctx.extend({
     grantedServices: Object.freeze([...effective.services]),
-    [authority]: { grant: effective, path: [...(parent?.path ?? []), binding] },
+    [authority]: {
+      grant: effective,
+      path: [...(parent?.path ?? []), binding],
+      training: parent?.training ?? training,
+    },
   });
 }
 export function requireService(

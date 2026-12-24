@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, stat } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
-import { string } from '../../src/shared/json.js';
+import { string, digest } from '../../src/shared/json.js';
 import { readOfficeRun } from '../helpers/adaptive-office-evidence.js';
 import {
   summarizeG3,
@@ -22,7 +22,20 @@ test('G3 WorkBuddy Office explicit acceptance run', async (t) => {
   );
   const directory = resolve('.rsi');
   const receipts: RunReceipt[] = [];
+  const manifestDigest = digest(JSON.parse(manifestText));
+  const checkManifest = async (id: string) => {
+    const prior = await readFile(
+      join(directory, 'reports', 'g3', id, 'manifest.digest'),
+      'utf8',
+    );
+    assert.equal(
+      prior,
+      manifestDigest,
+      'The approved G3 stage, recipe or goal changed',
+    );
+  };
   if (phase === 'autonomous') {
+    await checkManifest(manifest.directed.id);
     receipts.push(
       await readOfficeRun(
         directory,
@@ -96,12 +109,18 @@ test('G3 WorkBuddy Office explicit acceptance run', async (t) => {
       await handle.close();
     }
   };
+  if (resume) await checkManifest(stage.id);
   await command('doctor');
   assert.ok(
     (await readFile(file, 'utf8')) === manifestText,
     'G3 manifest changed after preflight',
   );
   await validateManifest(JSON.parse(manifestText), dirname(file));
+  if (!resume)
+    await writeFile(join(destination, 'manifest.digest'), manifestDigest, {
+      flag: 'wx',
+      mode: 0o600,
+    });
   let failure: unknown;
   try {
     await command('run');
@@ -118,6 +137,7 @@ test('G3 WorkBuddy Office explicit acceptance run', async (t) => {
       path,
       JSON.stringify(
         {
+          manifestDigest,
           protocol: manifest.protocol,
           stage: {
             phase,

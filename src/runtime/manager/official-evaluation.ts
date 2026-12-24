@@ -8,6 +8,8 @@ import { digest, object, string, strings } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import type { ExperimentRecords } from '../storage/experiment-records.js';
 import { callIdentity } from './calls.js';
+import type { RecipeDeclaration } from '../../contracts/recipe.js';
+import { pointerValue, assignPointer } from '../evolution/resources.js';
 
 export const officialBinding = '_official';
 type Split = 'validation' | 'test';
@@ -204,7 +206,26 @@ export class OfficialEvaluation {
   async restore(): Promise<void> {
     const { records, lock } = this.options;
     const stored = await optionalFact(records.store, 'official', records.id);
-    if (!stored) return;
+    const published = new Set(
+      (await records.store.list('candidates'))
+        .filter((c) => c.experimentId === records.id)
+        .map((c) => string(c.ref)),
+    );
+    const journal = published.size
+      ? (await records.store.index?.())?.objects.get('candidates')
+      : undefined;
+    if (!stored) {
+      if (published.size) {
+        if (
+          !journal ||
+          journal.size !== published.size ||
+          [...journal.keys()].some((ref) => !published.has(ref))
+        )
+          throw new Error('Official submission ledger missing');
+        await this.save({ ...this.state, submitted: [...journal.keys()] });
+      }
+      return;
+    }
     const { digest: ref, ...state } = stored;
     if (
       state.experimentId !== records.id ||
@@ -212,18 +233,55 @@ export class OfficialEvaluation {
       digest(state) !== ref
     )
       throw new Error('Official protocol state mismatch');
-    this.state = state as State;
-    for (const d of this.state.decisions) {
-      const receipts = await this.evaluate(d.candidateRef, 'validation', false);
-      if (digest(receipts) !== digest(d.receipts) || mean(receipts) !== d.score)
-        throw new Error('Official validation receipt mismatch');
-    }
+    const submitted = strings(state.submitted, 'Official submissions');
     if (
-      this.state.test.length &&
-      digest(this.state.test) !==
-        digest(await this.evaluate(this.incumbent!.candidateRef, 'test', false))
+      !Array.isArray(state.decisions) ||
+      !Array.isArray(state.test) ||
+      typeof state.frozen !== 'boolean' ||
+      (submitted.length !== published.size && (state.frozen || !journal)) ||
+      submitted.some((ref) => !published.delete(ref)) ||
+      state.decisions.length > submitted.length ||
+      (!state.frozen && !this.online && state.decisions.length) ||
+      (state.test.length &&
+        (!state.frozen ||
+          !this.options.protocol.splits.test.length ||
+          state.decisions.length !== submitted.length))
     )
+      throw new Error('Official submission ledger mismatch');
+    // Only a published Candidate whose obligation was not yet written may be
+    // reconciled. Never reconstruct a decision, a score or a frozen pool.
+    const pending = [...(journal?.keys() ?? [])].filter((ref) =>
+      published.has(ref),
+    );
+    if (pending.length !== published.size)
+      throw new Error('Official publication order unavailable');
+    const decisions: Decision[] = [];
+    let current: Decision | undefined;
+    for (const [index, record] of state.decisions.entries()) {
+      const candidateRef = submitted[index]!;
+      const receipts = await this.evaluate(candidateRef, 'validation', false);
+      const expected = this.decide(candidateRef, receipts, current);
+      if (digest(expected) !== digest(record))
+        throw new Error('Official adoption or validation receipt mismatch');
+      decisions.push(expected);
+      if (expected.incumbentRef === candidateRef) current = expected;
+    }
+    const test =
+      state.test.length && current
+        ? await this.evaluate(current.candidateRef, 'test', false)
+        : [];
+    if (digest(state.test) !== digest(test))
       throw new Error('Official test receipt mismatch');
+    this.state = {
+      lock,
+      experimentId: records.id,
+      submitted,
+      decisions,
+      test,
+      frozen: state.frozen,
+    };
+    if (pending.length)
+      await this.save({ ...this.state, submitted: [...submitted, ...pending] });
   }
   submit(candidateRef: string): Promise<void> {
     return this.serialize(async () => {
@@ -281,6 +339,25 @@ export class OfficialEvaluation {
     }
     return receipts;
   }
+  private decide(
+    candidateRef: string,
+    receipts: Receipt[],
+    current?: Decision,
+  ): Decision {
+    const score = mean(receipts);
+    const accept =
+      !current ||
+      (this.options.protocol.acceptance.direction === 'maximize'
+        ? score > current.score
+        : score < current.score);
+    return {
+      candidateRef,
+      prior: current?.candidateRef ?? null,
+      score,
+      receipts,
+      incumbentRef: accept ? candidateRef : current.candidateRef,
+    };
+  }
   settle(): Promise<void> {
     return this.serialize(async () => {
       if (!this.online && !this.state.frozen) return;
@@ -288,20 +365,7 @@ export class OfficialEvaluation {
         this.state.decisions.length,
       )) {
         const receipts = await this.evaluate(candidateRef, 'validation');
-        const current = this.incumbent;
-        const score = mean(receipts);
-        const accept =
-          !current ||
-          (this.options.protocol.acceptance.direction === 'maximize'
-            ? score > current.score
-            : score < current.score);
-        const decision = {
-          candidateRef,
-          prior: current?.candidateRef ?? null,
-          score,
-          receipts,
-          incumbentRef: accept ? candidateRef : current!.candidateRef,
-        };
+        const decision = this.decide(candidateRef, receipts, this.incumbent);
         await this.save({
           ...this.state,
           decisions: [...this.state.decisions, decision],
@@ -347,7 +411,24 @@ export class OfficialEvaluation {
       };
     }
   }
-  async finish(output: JsonValue): Promise<JsonValue> {
+  checkProjection(
+    output: JsonValue,
+    delivery: NonNullable<RecipeDeclaration['delivery']>,
+  ): void {
+    const value = object(output, 'Official delivery');
+    const ref = string(pointerValue(value, delivery.candidateRef));
+    if (
+      !this.state.submitted.includes(ref) ||
+      (this.online && ref !== this.incumbent?.candidateRef)
+    )
+      throw new Error('Official delivery candidate mismatch');
+    if (pointerValue(value, delivery.measurementRef) !== this.token(ref))
+      throw new Error('Official delivery measurement mismatch');
+  }
+  async finish(
+    output: JsonValue,
+    delivery?: RecipeDeclaration['delivery'],
+  ): Promise<JsonValue> {
     await this.serialize(async () => {
       if (!this.state.frozen) await this.save({ ...this.state, frozen: true });
     });
@@ -355,9 +436,10 @@ export class OfficialEvaluation {
     const current = this.incumbent;
     if (!current || this.state.decisions.length !== this.state.submitted.length)
       throw new Error('Official validation incomplete');
+    if (delivery) this.checkProjection(output, delivery);
     const data =
       output && typeof output === 'object' && !Array.isArray(output)
-        ? output
+        ? structuredClone(output)
         : undefined;
     if (
       data?.candidateRef !== undefined &&
@@ -367,7 +449,15 @@ export class OfficialEvaluation {
       throw new Error('Official delivery candidate mismatch');
     if (
       data?.measurementRef !== undefined &&
-      data.measurementRef !== this.token(string(data.candidateRef))
+      data.measurementRef !==
+        this.token(
+          string(
+            data.candidateRef ??
+              (delivery
+                ? pointerValue(data, delivery.candidateRef)
+                : undefined),
+          ),
+        )
     )
       throw new Error('Official delivery measurement mismatch');
     if (
@@ -379,16 +469,20 @@ export class OfficialEvaluation {
       const test = await this.evaluate(current.candidateRef, 'test');
       await this.save({ ...this.state, test });
     }
-    if (!data || data.candidateRef === undefined) return output;
-    return {
-      ...data,
-      candidateRef: current.candidateRef,
-      ...('measurementRef' in data
-        ? { measurementRef: current.receipts[0]!.measurementRef }
-        : {}),
-      ...('testMeasurementRef' in data
-        ? { testMeasurementRef: this.state.test[0]?.measurementRef ?? null }
-        : {}),
-    };
+    if (!data) return output;
+    if (delivery) {
+      assignPointer(data, delivery.candidateRef, current.candidateRef);
+      assignPointer(
+        data,
+        delivery.measurementRef,
+        current.receipts[0]!.measurementRef,
+      );
+    }
+    if ('candidateRef' in data) data.candidateRef = current.candidateRef;
+    if ('measurementRef' in data)
+      data.measurementRef = current.receipts[0]!.measurementRef;
+    if ('testMeasurementRef' in data)
+      data.testMeasurementRef = this.state.test[0]?.measurementRef ?? null;
+    return data;
   }
 }

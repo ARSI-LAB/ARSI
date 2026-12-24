@@ -1,3 +1,4 @@
+import { evaluationResources } from '../../src/plugins/evaluator-agentbench/schema.js';
 import { readFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import type { JsonObject } from '../../src/contracts/index.js';
@@ -41,6 +42,8 @@ type PluginReceipt = {
     consumerAttemptId?: string;
     consumerPath?: string;
     consumerBinding?: string;
+    trainingMeasurement?: string;
+    agentCall?: string;
     candidate?: string;
   }[];
 };
@@ -140,12 +143,27 @@ function report(protocol: OfficeProtocol, run: RunReceipt) {
       )
       .map((a) => ({ ...a, action: p.action })),
   );
+  const charged =
+    run.usage.evaluationTasks ===
+    run.training.length * protocol.train.length +
+      run.decisions.length * protocol.validation.length +
+      protocol.test.length;
   const directedAcceptance =
     run.phase === 'directed' &&
     protocolMatched &&
+    charged &&
     used.some(
       (a) =>
         a.action === 'add' &&
+        !!a.agentCall &&
+        !!a.trainingMeasurement &&
+        run.training.some(
+          (m) =>
+            m.measurement === a.trainingMeasurement &&
+            scoreMatches(m, protocol.train),
+        ) &&
+        a.path.slice(0, a.path.lastIndexOf('/')) ===
+          a.consumerPath?.slice(0, a.consumerPath.lastIndexOf('/')) &&
         a.consumerBinding === 'proposer' &&
         a.consumerPath?.endsWith('/propose') &&
         !!a.candidate &&
@@ -365,6 +383,13 @@ export async function validateManifest(
     );
     const grading = object(evaluator.config);
     const benchmark = object(grading.benchmark);
+    const [dataset] = evaluationResources(grading);
+    if (!dataset) throw new Error('G3 requires a local locked dataset');
+    equal(
+      digest(await readArtifactFiles(dataset.reference)),
+      m.datasetDigest,
+      'Office source snapshot',
+    );
     equal(benchmark.name, 'workbuddy', 'benchmark');
     equal(benchmark.scenario, 'office', 'scenario');
     equal(

@@ -221,7 +221,16 @@ async function spawn(
       const meta = metadata(
         await peer.request(
           'open',
-          { binding: scope.binding, experimentId: scope.experimentId },
+          {
+            binding: scope.binding,
+            experimentId: scope.experimentId,
+            resources: Object.fromEntries(
+              strings(dependencies.resources).map((path) => [
+                path,
+                bundle.files[path]!,
+              ]),
+            ),
+          },
           timed(signal),
         ),
       );

@@ -74,6 +74,8 @@ declare module './context.js' {
       this: RuntimeContext,
       measurement: JsonObject,
     ): Promise<string>;
+    /** Sealed text resources by package-relative name, available only inside a plugin Worker. */
+    readonly pluginResources?: Readonly<Record<string, string>>;
     /** Effective service names on a scoped host call. This hint never grants access. */
     readonly grantedServices?: readonly import('../plugin-evolution.js').PluginService[];
     readMeasurement(this: RuntimeContext, ref: string): Promise<JsonObject>;

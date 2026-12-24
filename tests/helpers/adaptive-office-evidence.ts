@@ -175,6 +175,61 @@ export async function readOfficeRun(
     )
       training.push(await score(string(object(call.output).measurementRef)));
   }
+  const reads = await experiment.list('plugin-reads');
+  function directedEvidence(
+    call: JsonObject,
+    consumer: JsonObject,
+    candidate: string,
+  ) {
+    const round = string(consumer.path).slice(
+      0,
+      string(consumer.path).lastIndexOf('/'),
+    );
+    const train = calls.find(
+      (c) =>
+        c.path === round + '/train' &&
+        c.status === 'succeeded' &&
+        c.bindingId === 'evaluator',
+    );
+    const measurement = train && object(train.output).measurementRef;
+    if (
+      typeof measurement !== 'string' ||
+      consumer.policyRevisionRef !== call.policyRevisionRef ||
+      !strings(call.policySources ?? []).includes(round + '/train') ||
+      !reads.some(
+        (r) =>
+          r.callId === call.callId &&
+          r.attempt === (call.recoveredFrom ?? call.callId) &&
+          r.experimentId === id &&
+          r.view === 'training-summary' &&
+          strings(r.refs).includes(measurement),
+      )
+    )
+      return {};
+    const input = object(consumer.input);
+    const agent = calls.find(
+      (c) =>
+        c.parentCallId === consumer.callId &&
+        c.contractId === 'contract.agent' &&
+        c.status === 'succeeded' &&
+        typeof input.goal === 'string' &&
+        input.goal.length > 0 &&
+        String(object(c.input).message).includes(input.goal),
+    );
+    const published = calls.some(
+      (c) =>
+        c.parentCallId === consumer.callId &&
+        c.bindingId === '_application' &&
+        c.status === 'succeeded' &&
+        object(c.input).action === 'commit' &&
+        object(c.output).candidateRef === candidate,
+    );
+    if (!agent || !published) return {};
+    return {
+      agentCall: string(agent.callId),
+      trainingMeasurement: measurement,
+    };
+  }
   const plugins: RunReceipt['plugins'] = [];
   const revisions = rows(snapshot.revisions);
   const repairs = await experiment.list('plugin-repairs');
@@ -219,7 +274,14 @@ export async function readOfficeRun(
                   consumerPath: string(consumer.path),
                   consumerBinding: string(consumer.bindingId),
                   ...(typeof output.candidateRef === 'string'
-                    ? { candidate: output.candidateRef }
+                    ? {
+                        candidate: output.candidateRef,
+                        ...directedEvidence(
+                          call,
+                          consumer,
+                          output.candidateRef,
+                        ),
+                      }
                     : {}),
                 }
               : {}),

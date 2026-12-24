@@ -95,3 +95,61 @@ test('loads a single plugin in its own experiment without granting permission to
     false,
   );
 });
+
+import { pluginExecutor } from '../../src/runtime/services/plugin-execution/executor.js';
+test('I03 E05 reject changed package bytes, grants and immutable aliases before starting a test Worker', async (t) => {
+  const f = await wikiFixture({
+    plugins: [judge([])],
+    patch: {
+      budget: { operations: 1 },
+      pluginRuntime: {
+        ...processRuntime(),
+        bindings: { proposer: { services: [], invoke: [] } },
+      },
+      evaluationProtocol: protocol(),
+    },
+  });
+  t.after(f.dispose);
+  const root = f.manager.rootDirectory;
+  const source =
+    "import {proposerContract} from 'arsi/contracts';export default {id:'external.proposer',contract:proposerContract,configSchema:true,capabilities:{services:[],bindings:{}},async create(){return {async dispose(){},async execute(){throw new Error('unused')}}}}";
+  for (const name of ['a', 'b'])
+    await writePluginPackage(
+      join(root, name),
+      portablePlugin(
+        await buildPlugin(
+          { files: { 'index.ts': source + '//' + name } },
+          signal,
+        ),
+      ),
+    );
+  const file = join(root, 'recipe.yaml');
+  const data = await readYaml(file);
+  object(data.bindings).proposer = { package: './a', config: {} };
+  await writeFile(file, stringify(data));
+  await assert.rejects(f.run(), /budget/i);
+  const testWorker = t.mock.method(pluginExecutor, 'test');
+  const changed = structuredClone(data);
+  object(changed.bindings).proposer = { package: './b', config: {} };
+  const elevated = structuredClone(data);
+  object(object(object(elevated.pluginRuntime).bindings).proposer).services = [
+    'readMeasurement',
+  ];
+  for (const proposal of [changed, elevated]) {
+    await writeFile(file, stringify(proposal));
+    await assert.rejects(
+      f.manager.run(file, { id: 'test', resume: true }),
+      /trust|locked|package/i,
+    );
+    assert.equal(testWorker.mock.callCount(), 0);
+  }
+  await writeFile(
+    file,
+    stringify({
+      ...data,
+      evolutionScope: { plugins: { immutable: { bindings: ['proposer'] } } },
+    }),
+  );
+  await assert.rejects(f.manager.run(file, { id: 'other' }), /immutable/i);
+  assert.equal(testWorker.mock.callCount(), 0);
+});

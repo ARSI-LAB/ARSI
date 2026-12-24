@@ -5,7 +5,10 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { parse, stringify } from 'yaml';
 import { object, string } from '../../src/shared/json.js';
 import { judge, protocol } from '../helpers/official-evaluation.js';
-import { managerFixture } from '../helpers/manager-fixture.js';
+import {
+  managerFixture,
+  measurementFixture,
+} from '../helpers/manager-fixture.js';
 import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
 import type { JsonObject } from '../../src/contracts/index.js';
 
@@ -283,3 +286,133 @@ for (const policy of policies) {
     },
   );
 }
+import { OfficialEvaluation } from '../../src/runtime/manager/official-evaluation.js';
+import { ExperimentRecords } from '../../src/runtime/storage/experiment-records.js';
+import { digest } from '../../src/shared/json.js';
+test('P07 P08 P10 resume requires the original ordered submissions and an independently replayed adoption chain', async (t) => {
+  const f = await runFixture(t, { scores: [1, 0] });
+  await f.run();
+  const store = f.manager.facts;
+  const { digest: _stateDigest, ...state } = await store.read(
+    'official',
+    'test',
+  );
+  const protocolOwner = () =>
+    new OfficialEvaluation({
+      lock: string(state.lock),
+      protocol: protocol(),
+      records: new ExperimentRecords('test', store),
+      artifacts: f.manager.artifactsFor('test'),
+      async invoke() {
+        throw new Error('unexpected extra grading');
+      },
+    });
+  await protocolOwner().restore();
+  for (const mutation of ['remove', 'prior', 'tie', 'frozen']) {
+    const next = structuredClone(state);
+    assert.ok(Array.isArray(next.submitted) && Array.isArray(next.decisions));
+    const last = object(next.decisions[1]);
+    if (mutation === 'remove') next.submitted.pop();
+    if (mutation === 'prior') last.prior = null;
+    if (mutation === 'tie') last.incumbentRef = last.candidateRef!;
+    if (mutation === 'frozen') next.frozen = false;
+    await store.write('official', 'test', { ...next, digest: digest(next) });
+    await assert.rejects(protocolOwner().restore(), /Official/, mutation);
+  }
+  assert.equal(f.calls.length, 3);
+});
+
+test('P07 P11 WikiSkill rejects delivery of a later tie against a confirmed earlier submission', async (t) => {
+  const f = await policyFixture(t, 'policy.wikiskill', {
+    scores: [1, 0.5],
+    returnLaterTie: true,
+  });
+  await assert.rejects(f.run(), /Official delivery candidate mismatch/);
+  const summary = object((await f.manager.get('test')).official);
+  assert.equal(summary.score, 0.75);
+  assert.equal(summary.adoptionCount, 1);
+  assert.equal(summary.testScore, null);
+  assert.deepEqual(
+    f.calls,
+    Array.from({ length: 3 }, () => f.protocol.splits.validation),
+  );
+});
+
+test('P03 nested delivery pointers cannot substitute a successful internal score for formal validation', async (t) => {
+  const calls: string[][] = [];
+  const f = await managerFixture(
+    async (ctx) => {
+      const parent = string(
+        (await ctx.applicationMetadata()).initialCandidateRef,
+      );
+      const ref = await ctx.recordCandidate(
+        await ctx.artifacts.putJson({ data: 'bad' }),
+        parent,
+      );
+      const measurement = await ctx.recordMeasurement({
+        ...(await measurementFixture(ctx)),
+        candidateRef: ref,
+      });
+      return { winner: { ref, measurement } };
+    },
+    { plugins: [judge(calls, [0, 0])] },
+  );
+  t.after(f.dispose);
+  const path = join(f.manager.rootDirectory, 'recipe.yaml');
+  await writeFile(
+    path,
+    stringify({
+      ...parse(await readFile(path, 'utf8')),
+      evaluationProtocol: protocol(),
+      delivery: {
+        candidateRef: '/winner/ref',
+        measurementRef: '/winner/measurement',
+      },
+    }),
+  );
+  await assert.rejects(f.run(), /Official delivery/);
+  assert.deepEqual(calls, [
+    ['v1', 'v2'],
+    ['v1', 'v2'],
+  ]);
+  assert.equal((await f.manager.get('test')).finalMeasurement, 'unmet');
+});
+test('P10 retry cannot remove or increase locked experiment budgets', async (t) => {
+  const f = await runFixture(t, { budget: 3 });
+  await assert.rejects(f.run(), /budget/i);
+  const path = join(f.manager.rootDirectory, 'recipe.yaml');
+  const original = parse(await readFile(path, 'utf8'));
+  for (const budget of [{}, { operations: 100 }]) {
+    await writeFile(path, stringify({ ...original, budget }));
+    await assert.rejects(
+      f.manager.run(path, { id: 'test', resume: true }),
+      /locked.*budget/i,
+    );
+  }
+  assert.equal(f.calls.length, 1);
+});
+
+import { ExperimentStore } from '../../src/runtime/storage/experiments.js';
+test('P08 a crash between publication and submission restores the pending assignment once', async (t) => {
+  const f = await runFixture(t, { budget: 3 });
+  await assert.rejects(f.run(), /budget/i);
+  const store = new ExperimentStore(f.manager.directory).forExperiment('test');
+  const { digest: _prior, ...state } = await store.read('official', 'test');
+  assert.ok(Array.isArray(state.submitted));
+  state.submitted.pop();
+  await store.write('official', 'test', { ...state, digest: digest(state) });
+  const recovered = new OfficialEvaluation({
+    lock: string(state.lock),
+    protocol: protocol(),
+    records: new ExperimentRecords('test', store),
+    artifacts: store.artifacts,
+    async invoke() {
+      throw new Error('premature dispatch');
+    },
+  });
+  await recovered.restore();
+  assert.equal(recovered.summary.pendingValidations, 1);
+  await recovered.restore();
+  assert.equal(recovered.summary.pendingValidations, 1);
+  assert.equal(f.calls.length, 1);
+});

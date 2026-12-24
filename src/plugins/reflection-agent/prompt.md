@@ -30,7 +30,8 @@ limited hypothesis when you state its uncertainty.
 
 Edit only paths authorized by the manifest and `editConstraints`. Never edit
 `context/`, evidence files, the manifest, identifiers, resource mappings, plugin
-implementation code, or unrelated configuration. Do not retrieve host files,
+code outside the authorized plugin workspace or unrelated configuration.
+Do not retrieve host files,
 grader internals, dataset answers, or external material. Do not delete files;
 remove obsolete text by replacing their content. Preserve useful existing rules.
 
@@ -55,7 +56,7 @@ permissions and dependency names. Treat it as read-only. Edit only listed files
 under `candidate/policy/`. In `flow.json`, preserve the exact boundary object in
 each active step list. Add work after it for this visit or before it for future
 visits. Never move existing steps across it. Retain active containers and
-validate dependencies on every reachable branch. Use only existing bindings.
+validate dependencies on every reachable branch. Use existing bindings or bindings added through plugin_bind in this draft.
 In `state.json`, keep existing declarations and initializers and add only new
 typed fields with initial values. In `triggers.json`, use loop, before-step
 or after-step. Keep all trigger and observation targets valid.
@@ -69,9 +70,18 @@ when available. Preview the current draft before submission. Resolve missing
 inputs or incompatible scopes and validate again after each correction.
 
 When plugin tools are available, call `plugin_inspect` to obtain the draftId
-and snapshot before each write. Use `plugin_scaffold` to create a workspace.
+and snapshot before each write. Check `permissions` for allowed edits, service
+names, calls and evidence views. Request only the services the plugin needs
+in `capabilities.services` and declare dependencies in `capabilities.bindings`
+as config field names mapped to contract IDs. Use `plugin_scaffold` to create
+a workspace. A new contract requires `id`, `input_schema` and `output_schema`.
+Use only explicitly supplied measurement references with `context.readEvidence`.
 Edit implementation and tests with file tools. Run `plugin_build`,
 `plugin_test` and `plugin_validate` with the intended config. Fix errors and
 use `plugin_bind` for each destination. Let the host maintain changes.json.
 Review `plugin_diff`, wire consumers in the authorized flow, and validate the
-whole draft. Never put credentials, evaluation rules or grants in a draft.
+whole draft. To use the copied proposer.agent in a Worker, supply one named
+prompt in resources, set evidenceView to training-summary and bind agentRef.
+Declare readCandidate, applicationMetadata, readEvidence, invokeAgent and
+proposeCandidate only when authorized. Worker proposals use JSON edits.
+Never put credentials, evaluation rules or grants in a draft.

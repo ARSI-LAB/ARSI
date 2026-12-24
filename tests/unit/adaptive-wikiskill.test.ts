@@ -294,7 +294,7 @@ for (const improve of [true, false, null, 'repair'])
         assert.equal(summary.runs[0]?.validation?.meanReward, 0.75);
         assert.equal(summary.runs[0]?.usage.evaluationTasks, 6);
       }
-      if (improve === null) {
+      if (improve === null || improve === true) {
         const root = f.manager.rootDirectory;
         const ref = string(analyze.policyRevisionRef);
         const evidence = await f.manager.observations.adaptive('test');
@@ -305,7 +305,7 @@ for (const improve of [true, false, null, 'repair'])
         assert.equal(
           (await f.manager.observations.overview('test')).official
             ?.adoptionCount,
-          0,
+          improve ? 1 : 0,
         );
         const active =
           Array.isArray(evidence.revisions) &&
@@ -352,10 +352,7 @@ for (const improve of [true, false, null, 'repair'])
           const call = (await f.manager.facts.list('calls')).find(
             (c) => c.experimentId === id && c.bindingId === 'analyzer',
           );
-          assert.equal(
-            object(call?.output).goal,
-            'Improve reusable skills by local analysis',
-          );
+          assert.equal(object(call?.output).goal, object(analyze.output).goal);
           assert.notEqual(call?.callId, analyze.callId);
         }
       }

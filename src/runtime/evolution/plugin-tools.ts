@@ -182,15 +182,41 @@ export class PluginDraft {
     if (!changes) throw new Error('Unauthorized registration metadata');
     return changes;
   }
-  graph(changes: PluginChange[], phase: 'draft' | 'final', used?: Set<string>) {
+  async graph(
+    changes: PluginChange[],
+    phase: 'draft' | 'final',
+    used?: Set<string>,
+    snapshot = this.options.parentPlugins,
+  ) {
     const { contractFor, bindings, runtime } = this.options;
     const parent = contractFor
       ? Object.fromEntries(
           Object.keys(bindings).map((k) => [k, contractFor(k)]),
         )
       : {};
+    const staged = new Set(changes.map((item) => item.binding));
+    const effective = [...changes];
+    for (const [binding, raw] of Object.entries(snapshot ?? {})) {
+      if (staged.has(binding)) continue;
+      const row = object(raw);
+      const artifact = parseArtifact(
+        await this.options.readSource?.(string(row.ref)),
+      );
+      if (artifact.digest !== row.digest || artifact.metadata.id !== row.plugin)
+        throw new Error('Invalid retained plugin identity');
+      const action = row.action;
+      if (action !== 'add' && action !== 'modify' && action !== 'replace')
+        throw new Error('Invalid retained plugin action');
+      effective.push({
+        binding,
+        artifact,
+        action,
+        config: object(row.config),
+        plugin: artifact.metadata.id,
+      });
+    }
     return resolvePluginBindings(
-      changes.map((c) => ({
+      effective.map((c) => ({
         ...c,
         capabilities: c.artifact.metadata.capabilities!,
         contract: c.artifact.metadata.contract,
@@ -293,13 +319,39 @@ export class PluginDraft {
     const { id: draftId, bindings, runtime, contractFor } = this.options;
     const changes = this.current(tree);
     const snapshot = digest(tree);
-    const bindingNames = Object.keys(bindings);
+    const bindingNames = Object.keys(bindings).filter(
+      (k) => !k.startsWith('_'),
+    );
     const view = { draftId, snapshot, bindingNames, ...summary(changes) };
     if (name === 'plugin_inspect' || name === 'plugin_diff')
       return {
         result: {
           ...view,
           workspaces: [...this.sources.keys()],
+          permissions: structuredClone({
+            create: this.options.grants.edits.create
+              ? (this.options.scope.plugins.create ?? null)
+              : null,
+            added: this.options.grants.edits.create
+              ? (runtime.added ?? { services: [], invoke: [] })
+              : null,
+            bindings: Object.fromEntries(
+              Object.entries(this.options.grants.edits.bindings ?? {}).map(
+                ([alias, modes]) => [
+                  alias,
+                  {
+                    modes,
+                    grant: runtime.bindings?.[alias] ?? {
+                      services: [],
+                      invoke: [],
+                    },
+                  },
+                ],
+              ),
+            ),
+            maxAddedBindings: runtime.maxAddedBindings,
+            npm: runtime.npm ?? {},
+          }),
           definitions: bindingNames
             .filter(
               (k) =>
@@ -467,7 +519,7 @@ export class PluginDraft {
     const result = {
       ...view,
       ...summary(next),
-      dependencies: this.graph(next, 'draft'),
+      dependencies: await this.graph(next, 'draft'),
     };
     const file = textFile(
       manifest,

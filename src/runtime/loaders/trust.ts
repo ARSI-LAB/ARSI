@@ -25,6 +25,7 @@ type TrustInput = {
   registry: Registry;
   memory?: string;
   graderResources?: string;
+  packageInputs?: Record<string, { digest: string; added: boolean }>;
 };
 export type TrustLock = NonNullable<ReturnType<typeof resolveTrustLock>>;
 export async function graderDigest(
@@ -34,17 +35,24 @@ export async function graderDigest(
   const { plugin, config } = protocol.evaluator;
   const definition = registry.get(plugin);
   const sources: Record<string, string> = {};
-  for (const { reference, pointer, kind } of configPathFields(
-    definition.configSchema,
-    config,
-  )) {
+  const paths = [
+    ...configPathFields(definition.configSchema, config),
+    ...(definition.evaluationResources?.(config) ?? []),
+  ];
+  for (const { reference, pointer, kind } of paths) {
     if (isResourceUrl(reference))
       throw new Error('Official scoring resources require a locked local copy');
     const info = await lstat(reference);
     if (kind === 'directory' && info.isDirectory())
-      sources[pointer] = digest(await readArtifactFiles(reference));
+      sources[pointer] = digest({
+        reference,
+        files: await readArtifactFiles(reference),
+      });
     else if (kind === 'file' && info.isFile())
-      sources[pointer] = digest((await readFile(reference)).toString('base64'));
+      sources[pointer] = digest({
+        reference,
+        bytes: (await readFile(reference)).toString('base64'),
+      });
     else throw new Error('Invalid official scoring resource ' + pointer);
   }
   return digest({
@@ -61,6 +69,7 @@ export function resolveTrustLock({
   registry,
   memory,
   graderResources,
+  packageInputs,
 }: TrustInput) {
   const {
     pluginRuntime: runtime,
@@ -118,6 +127,14 @@ export function resolveTrustLock({
   const protectedPaths = grants.immutable.flatMap(paths);
   if (protocol)
     protectedPaths.push(
+      ...(
+        registry
+          .get(protocol.evaluator.plugin)
+          .evaluationResources?.(protocol.evaluator.config) ?? []
+      ).map((field) => field.reference),
+    );
+  if (protocol)
+    protectedPaths.push(
       ...configPathFields(
         registry.get(protocol.evaluator.plugin).configSchema,
         protocol.evaluator.config,
@@ -135,6 +152,7 @@ export function resolveTrustLock({
   }
   const state = {
     version: 1,
+    ...(packageInputs ? { packageInputs } : {}),
     ...(Object.values(plugins).some((id) => id.startsWith('generated.'))
       ? {
           imported: Object.fromEntries(

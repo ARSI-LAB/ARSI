@@ -752,6 +752,29 @@ try {
  const originalProposer=runtime.registry.get('proposer.agent');
  const originalIdentity=runtime.registry.identity(originalProposer.id);
  const snapshot=await resolvePluginSource(originalProposer.id,originalIdentity);
+ {
+ const copy=privateSource(snapshot,['src/shared/excerpt.ts']);
+ copy.files['internal/src/shared/excerpt.ts']="export function excerpt(text:string,limit:number){return 'private consumer excerpt'}";
+ copy.files['index.ts']=copy.files['index.ts'].replace('services:[],bindings:{}',"services:['readEvidence','readCandidate','applicationMetadata','proposeCandidate','invokeAgent'],bindings:{agentRef:'contract.agent'}");
+ copy.files['task.md']='consumer task';
+ const config={prompt:'task.md',agentRef:'agent',evidenceView:'training-summary'};
+ const signal=AbortSignal.timeout(30000);
+ const built=await buildPlugin({files:copy.files,npm:{yaml:'2.9.1',ajv:'8.20.0'},resources:['task.md'],config},signal);
+ const {pluginExecutor}=await import(new URL('runtime/services/plugin-execution/executor.js',installed));
+ const worker=await pluginExecutor.prepare(built,{config,binding:'proposer',experimentId:'consumer',timeoutMs:10000},signal);
+ try{
+ const result=await worker.execute({id:'probe',input:{parent:'parent',goal:'test',evidenceRefs:[]},signal,service:async(method,args)=>{
+ switch(method){
+ case 'readCandidate':return {ref:'parent',parentRef:null,experimentId:'consumer',artifactRef:'artifact:parent'};
+ case 'readArtifact':return {kind:'file-tree',files:[]};
+ case 'applicationMetadata':return {target:{}};
+ case 'invokeAgent':assert.match(args[1].message,/private consumer excerpt/);return {text:JSON.stringify({rationale:'edited',edits:[]})};
+ default:throw new Error('Unexpected Worker call '+method);
+ }
+ }});
+ assert.equal(result.rationale,'edited');
+ }finally{await worker.dispose();}
+ }
  const copied=privateSource(snapshot,['src/shared/excerpt.ts']);
  copied.files['internal/src/shared/excerpt.ts']="export function excerpt(){return 'private consumer'}";
  copied.files['src/plugins/proposer-agent/service.ts']="import {excerpt} from '../../../internal/src/shared/excerpt.js';export const createProposerAgent=async()=>({dispose:async()=>{},execute:async()=>({status:'no-change' as const,candidateRef:'parent',diffRef:null,rationale:excerpt()})})";

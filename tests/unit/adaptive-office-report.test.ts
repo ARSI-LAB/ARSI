@@ -54,7 +54,7 @@ const directed: RunReceipt = {
       attempts: [],
     },
   ],
-  usage: {},
+  usage: { evaluationTasks: 6 },
   elapsedMs: 400,
 };
 test('reports only G3 and separates activation from observed use', () => {
@@ -73,7 +73,22 @@ test('reports only G3 and separates activation from observed use', () => {
     consumerPath: 'steps/propose',
     consumerBinding: 'proposer',
     candidate: 'new',
+    trainingMeasurement: 'mt',
+    agentCall: 'agent-1',
   });
+  for (const bad of [{ training: [] }, { usage: { evaluationTasks: 7 } }]) {
+    assert.equal(
+      summarizeG3(protocol, [{ ...verified, ...bad }]).runs[0]
+        ?.directedAcceptance,
+      false,
+    );
+  }
+  const notDelivered = structuredClone(verified);
+  delete notDelivered.plugins[0]!.attempts[0]!.agentCall;
+  assert.equal(
+    summarizeG3(protocol, [notDelivered]).runs[0]?.directedAcceptance,
+    false,
+  );
   const [used, unchanged] = summarizeG3(protocol, [
     verified,
     { ...directed, phase: 'autonomous', plugins: [], id: 'two' },

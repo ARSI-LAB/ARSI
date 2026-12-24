@@ -479,3 +479,7 @@ Worker 使用受限上下文。`withInstance` 的回调在 Worker 内执行，�
 调用 `plugin_scaffold` 时传入 `source: true`、当前绑定、实现 ID 和契约。通过 `privateHelpers` 指定 `src/shared/excerpt.ts` 等辅助模块，在 `internal/` 下编辑私有副本。原共享模块保持只读。构建前更新入口的能力申请和绑定引用，使用可静态解析的相对导入。构建和绑定时用 `resources` 指定所需资源。编辑后重新绑定。匹配到源码不会增加运行权限。
 
 宿主对调用设置权限范围时，`context.grantedServices` 列出有效服务。插件可据此跳过可选工作，例如当只获准读取训练摘要时，省去读取完整指标定义的步骤。Runtime 仍会逐次检查请求。
+
+Worker 通过 `context.pluginResources` 按名称读取封存的文本。构建器和 Worker 各自使用已批准的离线依赖及锁定的传递依赖的私有副本。复制 `proposer.agent` 时，把提示词列为命名资源，设置 `evidenceView` 为 `training-summary`，绑定 `agentRef`，并申请 `readCandidate`、`applicationMetadata`、`readEvidence`、`invokeAgent` 和 `proposeCandidate`。Worker 请求一次 JSON 提案，包含理由和完整文件编辑。它会拒绝宿主技能、子 Agent 和消息模板。Application 校验编辑后的文件树。
+
+即使没有正式协议，受限证据读取也要核对训练来源。测量中的嵌套字段只能引用本次调用获得的制品句柄。可信评测适配器可通过 `evaluationResources` 声明 SDK 配置中的评分资源。Runtime 在评测前后核验其身份。

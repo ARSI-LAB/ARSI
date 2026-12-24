@@ -678,10 +678,11 @@ async function reviseResources(
       }
     })();
     if (prepared && development) {
-      development.graph(
+      await development.graph(
         pluginChanges,
         'final',
         consumers(object(prepared.change.record.body)),
+        object(prepared.change.record.plugins ?? {}),
       );
       const staged = Object.values(
         object(prepared.change.record.plugins ?? {}),

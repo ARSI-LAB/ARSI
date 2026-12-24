@@ -146,3 +146,17 @@ test('Agent tools patch only the captured candidate and leave concurrent edits i
     [],
   );
 });
+
+test('inspection lists usable permissions without exposing storage paths or editing their source', async () => {
+  const { run } = draftFixture();
+  const permissions = object((await run('plugin_inspect')).permissions);
+  assert.deepEqual(permissions.create, { allowNewContracts: true });
+  assert.deepEqual(permissions.added, { services: [], invoke: [] });
+  assert.equal(permissions.maxAddedBindings, 1);
+  assert.equal(permissions.sourceDirectories, undefined);
+  object(permissions.added).services = ['readMeasurement'];
+  assert.deepEqual(
+    object(object((await run('plugin_inspect')).permissions).added).services,
+    [],
+  );
+});

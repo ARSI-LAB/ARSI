@@ -1,3 +1,4 @@
+import { createWorkerProposer } from './worker-proposer.js';
 import type { AgentEditingConfig } from './schema.js';
 import {
   OperationRejectedError,
@@ -30,6 +31,8 @@ export const createProposerAgent: OperationDefinition<
   ProposerOutput,
   AgentEditingConfig
 >['create'] = async (config, services) => {
+  if (services.pluginResources)
+    return createWorkerProposer(config, services.pluginResources);
   services.event?.on('rsi/doctor', checkProposerAgent);
   return {
     async execute(input, context) {

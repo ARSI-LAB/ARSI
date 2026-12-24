@@ -8,7 +8,7 @@ import type {
 const identifier = { type: 'string', minLength: 1 };
 const descriptions: Record<string, string> = {
   plugin_inspect:
-    'Read the current draftId, snapshot, bindings and contracts. Refresh before each write.',
+    'Read the current draftId, snapshot, permitted edits and services, bindings and contracts. Refresh before each write.',
   plugin_scaffold:
     'Create a private workspace. Pass id and contract (existing ID or a new PluginContract), optionally a destination binding. Use source:true with the current id and binding to modify a verified copy. privateHelpers lists shared files to copy into internal/.',
   plugin_build: 'Compile the captured workspace and report errors.',

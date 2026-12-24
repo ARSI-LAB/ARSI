@@ -12,7 +12,7 @@ import {
   type RecipeDeclaration,
 } from '../../contracts/recipe.js';
 import { applicationContract } from '../../contracts/plugin-types/application.js';
-import { object, string, freezeSnapshot } from '../../shared/json.js';
+import { object, string, freezeSnapshot, digest } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import { Policy } from '../policy/index.js';
 import { validateTemplate } from '../compiler/scope.js';
@@ -35,6 +35,8 @@ import { resolveConfig } from './config.js';
 import { readYaml } from './yaml.js';
 
 export interface RecipeLoadOptions {
+  lockedTrust?: JsonObject;
+  packageInputs?: TrustLock['packageInputs'];
   localRegistry?: Registry;
   sourcePath?: string;
   lockedEvolution?: boolean;
@@ -245,7 +247,33 @@ export class Recipe {
     ] as const)
       if (data[field] !== undefined)
         Object.assign(security, { [field]: data[field] });
+    const protocol = security.evaluationProtocol;
+    if (protocol) {
+      const { evaluator } = protocol;
+      const registered = registry.get(evaluator.plugin);
+      validate(
+        registered.configSchema,
+        evaluator.config,
+        'evaluationProtocol.evaluator.config',
+      );
+      evaluator.config = resolveConfig(
+        evaluator.config,
+        directory,
+        registered.configSchema,
+      );
+      if (
+        policy.id === 'policy.wikiskill' &&
+        resolvedPolicyConfig.stopAtScore != null
+      )
+        throw new Error(
+          'stopAtScore requires feedback unavailable to this Policy',
+        );
+    }
+    const graderResources = protocol
+      ? await graderDigest(protocol, registry)
+      : undefined;
     let localRegistry = options.localRegistry;
+    let packageInputs = options.packageInputs;
     if (
       manifest?.plugins ||
       Object.values(provided).some(
@@ -253,7 +281,15 @@ export class Recipe {
       )
     ) {
       const { loadPackages } = await import('./plugin-packages.js');
-      localRegistry = await loadPackages(
+      if (
+        options.lockedTrust &&
+        (options.lockedTrust.optionsDigest !== digest(security) ||
+          options.lockedTrust.graderResources !== graderResources)
+      )
+        throw new Error(
+          'Retry cannot change the locked experiment trust boundary',
+        );
+      const loaded = await loadPackages(
         provided,
         manifest,
         policy,
@@ -262,7 +298,11 @@ export class Recipe {
         registry,
         security.pluginRuntime,
         security.evaluationProtocol,
+        security.evolutionScope,
+        options.lockedTrust,
       );
+      localRegistry = loaded?.registry;
+      packageInputs = loaded?.inputs;
     }
     if (localRegistry) registry = localRegistry;
     for (const name of [...Object.keys(defaults), ...Object.keys(provided)]) {
@@ -336,33 +376,10 @@ export class Recipe {
     if (data.memory !== undefined) evolutionDeclarations.memory = data.memory;
     if (data.reflection !== undefined)
       evolutionDeclarations.reflection = data.reflection;
-    const protocol = security.evaluationProtocol;
-    if (protocol) {
-      const { evaluator } = protocol;
-      const registered = registry.get(evaluator.plugin);
-      validate(
-        registered.configSchema,
-        evaluator.config,
-        'evaluationProtocol.evaluator.config',
-      );
-      evaluator.config = resolveConfig(
-        evaluator.config,
-        directory,
-        registered.configSchema,
-      );
-      if (
-        policy.id === 'policy.wikiskill' &&
-        resolvedPolicyConfig.stopAtScore != null
-      )
-        throw new Error(
-          'stopAtScore requires feedback unavailable to this Policy',
-        );
-    }
     const trust = resolveTrustLock({
-      ...(protocol
-        ? { graderResources: await graderDigest(protocol, registry) }
-        : {}),
+      graderResources,
       options: security,
+      packageInputs,
       bindings,
       reflection,
       registry,

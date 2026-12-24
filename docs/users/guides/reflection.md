@@ -279,3 +279,7 @@ The Runtime journals tested plugin registrations and records a repair request be
 ### Export code
 
 Run `arsi reflection export <revisionID> --to <directory>` for a committed strategy. Add `--binding <alias>` to write one plugin and its source tree. Code-bearing strategies use `rsi.strategy/v2` with one copy under `plugins/<digest>/` per unique package. Data-only strategies keep `rsi.strategy/v1`. File application refuses generated code. Exports contain source, tests, declared resources and dependency identities. Review source for private data before sharing. Destination experiments rebuild under local permissions and start from declared State.
+
+The `permissions` result from `plugin_inspect` lists the allowed edit modes and service grants, exact approved dependencies and binding limit. It omits source directories and credentials. The Runtime checks the actual operation against the original grants. Usage evidence requires a downstream request after the producer finished. Matching status fields or a copied input alone leave usage unknown.
+
+Validation checks earlier active plugin dependencies and their consumers together with the draft. Recovery reuses confirmed service writes for the same logical request. An unresolved write or a previously failed version blocks automatic replay.

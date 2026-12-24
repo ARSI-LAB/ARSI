@@ -6,7 +6,11 @@ import {
   resolvePluginSource,
   privateSource,
 } from '../../src/runtime/loaders/plugin-sources.js';
-import { collectDependencies } from '../../src/runtime/services/plugin-execution/dependencies.js';
+import { createRequire } from 'node:module';
+import {
+  collectDependencies,
+  prepareDependencies,
+} from '../../src/runtime/services/plugin-execution/dependencies.js';
 import { buildPlugin } from '../../src/runtime/services/plugin-execution/build.js';
 import { digest } from '../../src/shared/json.js';
 const registry = new Registry();
@@ -81,9 +85,16 @@ import type {
   FileTreeArtifact,
   JsonObject,
 } from '../../src/contracts/index.js';
-import { mkdtemp, writeFile, rm, symlink } from 'node:fs/promises';
+import {
+  mkdtemp,
+  writeFile,
+  rm,
+  symlink,
+  realpath,
+  readFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, sep } from 'node:path';
 test('E06 only verified copies can retain an implementation identity', async () => {
   const signal = AbortSignal.timeout(30000);
   const contract = proposerDefinition.contract;
@@ -171,5 +182,155 @@ test('rejects ambiguous source manifests, linked sources and modified source byt
   await assert.rejects(
     resolvePluginSource(id, identity, [directory]),
     /link denied/,
+  );
+});
+
+test('E04 private offline resolution includes the exact transitive dependency bytes', async (t) => {
+  const folder = await mkdtemp(join(tmpdir(), 'arsi-deps-'));
+  t.after(() => rm(folder, { recursive: true, force: true }));
+  const lock = collectDependencies({
+    files: { 'index.ts': "export {default} from 'ajv';" },
+    npm: { ajv: '8.20.0' },
+  });
+  await assert.rejects(
+    prepareDependencies(folder, { ...lock, integrity: 'stale' }),
+    /integrity/i,
+  );
+  await prepareDependencies(folder, lock);
+  const root = await realpath(folder);
+  const resolver = createRequire(join(root, 'plugin.mjs'));
+  const direct = resolver.resolve('ajv');
+  const nested = createRequire(direct).resolve('fast-deep-equal');
+  for (const path of [direct, nested]) assert.ok(path.startsWith(root + sep));
+  assert.equal(typeof resolver('ajv').default, 'function');
+  const original = createRequire(import.meta.url).resolve('ajv');
+  const before = await readFile(original, 'utf8');
+  await writeFile(direct, 'private change');
+  assert.equal(await readFile(original, 'utf8'), before);
+});
+
+import { agentContract } from '../../src/contracts/index.js';
+import {
+  writePluginPackage,
+  portablePlugin,
+} from '../../src/runtime/evolution/portable-plugin.js';
+import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
+import { judge, protocol } from '../helpers/official-evaluation.js';
+import { processRuntime } from '../helpers/adaptive-trust.js';
+import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { stringify } from 'yaml';
+import { object, string } from '../../src/shared/json.js';
+test('a sealed copied proposer uses its private helper in a real Worker request and submits a typed edit', async (t) => {
+  const snapshot = await resolvePluginSource(id, registry.identity(id));
+  const copied = privateSource(snapshot, ['src/shared/excerpt.ts']);
+  copied.files['internal/src/shared/excerpt.ts'] =
+    "export function excerpt(text:string,limit:number){return 'Private helper: '+text.slice(0,limit)}";
+  copied.files['index.ts'] = copied.files['index.ts']!.replace(
+    'services:[],bindings:{}',
+    "services:['readEvidence','readCandidate','applicationMetadata','proposeCandidate','invokeAgent'],bindings:{agentRef:'contract.agent'}",
+  );
+  copied.files['task.md'] = 'Test instruction';
+  const config = {
+    prompt: 'task.md',
+    agentRef: 'agent',
+    evidenceView: 'training-summary',
+  };
+  const signal = AbortSignal.timeout(25000);
+  const code = await buildPlugin(
+    {
+      files: copied.files,
+      npm: { yaml: '2.9.1', ajv: '8.20.0' },
+      config,
+      resources: ['task.md'],
+    },
+    signal,
+  );
+  const prompts: string[] = [];
+  const fixture = await wikiFixture({
+    plugins: [judge([]), proposerDefinition],
+    edit: true,
+    agent: {
+      id: 'wiki.agent',
+      contract: agentContract,
+      configSchema: { type: 'object' },
+      async create() {
+        return {
+          async dispose() {},
+          async execute(input) {
+            prompts.push(string(object(input).message));
+            return {
+              text: JSON.stringify({
+                rationale: 'test',
+                edits: [{ path: 'SKILL.md', content: 'updated' }],
+              }),
+            };
+          },
+        };
+      },
+    },
+    patch: {
+      pluginRuntime: {
+        ...processRuntime(),
+        npm: { yaml: '2.9.1', ajv: '8.20.0' },
+        bindings: {
+          proposer: {
+            services: [
+              'readEvidence',
+              'readCandidate',
+              'applicationMetadata',
+              'proposeCandidate',
+              'invokeAgent',
+            ],
+            invoke: ['agent'],
+            evidence: 'training-summary',
+          },
+        },
+      },
+      evaluationProtocol: protocol(),
+    },
+  });
+  t.after(fixture.dispose);
+  const root = fixture.manager.rootDirectory;
+  const file = join(root, 'recipe.yaml');
+  const recipe = await readYaml(file);
+  object(recipe.bindings).proposer = { package: './private-proposer', config };
+  await writePluginPackage(
+    join(root, 'private-proposer'),
+    portablePlugin(code),
+  );
+  await writeFile(file, stringify(recipe));
+  const result = await fixture.run();
+  assert.equal(result.status, 'succeeded');
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0]!, /Private helper/);
+  assert.match(prompts[0]!, /Test instruction/);
+  assert.ok(fixture.validations > 0);
+  const calls = await fixture.manager.facts.list('calls');
+  const proposal = object(
+    calls.find((c) => c.bindingId === 'proposer')?.output,
+  );
+  assert.equal(proposal.status, 'created');
+  assert.ok(
+    calls.some(
+      (c) =>
+        c.bindingId === '_official' &&
+        c.status === 'succeeded' &&
+        object(c.input).candidateRef === proposal.candidateRef,
+    ),
+  );
+  const candidate = await fixture.manager.facts.read(
+    'candidates',
+    string(proposal.candidateRef),
+  );
+  const tree = object(
+    await fixture.manager
+      .artifactsFor(string(candidate.experimentId))
+      .readJson(string(candidate.artifactRef)),
+  );
+  assert.ok(Array.isArray(tree.files));
+  const skill = object(tree.files.find((f) => object(f).path === 'SKILL.md'));
+  assert.equal(
+    Buffer.from(string(skill.base64), 'base64').toString(),
+    'updated',
   );
 });

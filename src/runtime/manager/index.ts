@@ -1,5 +1,11 @@
 import { readWatchdog } from '../watchdog/records.js';
-import { callScope, requireService, assertTraining } from './capabilities.js';
+import {
+  callScope,
+  requireService,
+  assertTraining,
+  trainingTasks,
+  applicationScope,
+} from './capabilities.js';
 import { installer } from '../evolution/plugin-revision.js';
 import { graderDigest } from '../loaders/trust.js';
 import { OfficialEvaluation, officialBinding } from './official-evaluation.js';
@@ -569,34 +575,46 @@ export class Manager {
             initialState: object(saved.initialState),
           };
         }
-        recipe = await Recipe.fromJSON(
-          options.declaration ?? (await readYaml(recipePath)),
-          this.options.registry,
-          {
-            sourcePath: recipePath,
-            rootDirectory: this.rootDirectory,
-            runtimeDirectory: this.directory,
-            lockedEvolution: true,
-            ...(locked.strategyOrigin
-              ? {
-                  lockedStrategy: {
-                    request: string(object(locked.strategyOrigin).request),
-                    manifest: object(
-                      await execution.artifacts.readJson(
-                        string(object(locked.strategyOrigin).manifestRef),
-                      ),
+        const proposed = options.declaration ?? (await readYaml(recipePath));
+        if (locked.trust) {
+          const priorBudget = object(object(locked.recipe).budget ?? {});
+          const requestedBudget = object(object(proposed).budget ?? {});
+          for (const [metric, limit] of Object.entries(priorBudget)) {
+            const current = requestedBudget[metric];
+            if (
+              typeof limit === 'number' &&
+              (typeof current !== 'number' || current > limit)
+            )
+              throw new Error(
+                'Retry exceeds locked experiment budget ' + metric,
+              );
+          }
+        }
+        recipe = await Recipe.fromJSON(proposed, this.options.registry, {
+          sourcePath: recipePath,
+          lockedTrust: object(locked.trust ?? {}),
+          rootDirectory: this.rootDirectory,
+          runtimeDirectory: this.directory,
+          lockedEvolution: true,
+          ...(locked.strategyOrigin
+            ? {
+                lockedStrategy: {
+                  request: string(object(locked.strategyOrigin).request),
+                  manifest: object(
+                    await execution.artifacts.readJson(
+                      string(object(locked.strategyOrigin).manifestRef),
                     ),
-                  },
-                }
-              : {}),
-            ...(locked.memory
-              ? { memory: parseLockedMemory(locked.memory) }
-              : {}),
-            ...(locked.reflection
-              ? { reflection: parseLockedReflection(locked.reflection) }
-              : {}),
-          },
-        );
+                  ),
+                },
+              }
+            : {}),
+          ...(locked.memory
+            ? { memory: parseLockedMemory(locked.memory) }
+            : {}),
+          ...(locked.reflection
+            ? { reflection: parseLockedReflection(locked.reflection) }
+            : {}),
+        });
         publishLogRedactor(options, recipe);
         if (digest(locked.trust ?? null) !== digest(recipe.trust ?? null))
           throw new Error(
@@ -666,6 +684,7 @@ export class Manager {
           {
             sourcePath: recipe.sourcePath,
             policy: recipe.policy,
+            packageInputs: recipe.trust?.packageInputs,
             localRegistry: recipe.localRegistry,
             lockedEvolution: true,
             ...(definition.memory
@@ -943,6 +962,7 @@ export class Manager {
         resourceOrigins = readResourceOrigins(locked);
         recipe = await Recipe.fromJSON(locked.recipe, registry, {
           sourcePath: string(locked.recipeSourcePath),
+          packageInputs: recipe.trust?.packageInputs,
           policy: recipe.policy,
           localRegistry: recipe.localRegistry,
           lockedEvolution: true,
@@ -963,6 +983,9 @@ export class Manager {
       const limits = recipe.security.pluginRuntime;
       const protocol = recipe.security.evaluationProtocol;
       const grader = protocol?.evaluator;
+      const permittedTraining =
+        protocol?.splits.train ??
+        (limits ? trainingTasks(recipe.policyConfig.dataset) : []);
       const policy = recipe.policy;
       const bindings: Record<string, Binding> = Object.fromEntries(
         Object.entries(recipe.bindings).map(([name, binding]) => [
@@ -1041,6 +1064,7 @@ export class Manager {
         onReusedCall: reportReused && ((call) => reportReused([call])),
         context: (name, callId, parent) => {
           const scoped = context(name, callId, parent);
+          if (name === '_application') return applicationScope(scoped);
           if (!limits || (name.startsWith('_') && name !== '_memory'))
             return scoped;
           const selected = activation.bindings[name];
@@ -1048,12 +1072,17 @@ export class Manager {
           const dynamic = selected.plugin.startsWith('generated.');
           const grant =
             limits.bindings?.[name === '_memory' ? 'memory' : name] ??
-            (dynamic && !recipe.bindings[name] ? limits.added : undefined);
+            (dynamic &&
+            (!recipe.bindings[name] ||
+              recipe.trust?.packageInputs?.[name]?.added)
+              ? limits.added
+              : undefined);
           return callScope(
             scoped,
             name,
             grant ?? (dynamic ? { services: [], invoke: [] } : undefined),
             registry.get(selected.plugin).capabilities,
+            permittedTraining,
           );
         },
         binding: (name) =>
@@ -1157,7 +1186,8 @@ export class Manager {
           return experimentFacts.readCandidate(ref, this);
         },
         async readMeasurement(this: RuntimeContext, ref) {
-          requireService(this, 'readMeasurement');
+          if (requireService(this, 'readMeasurement'))
+            await assertTraining(this, ref, protocol);
           const value = await experimentFacts.readMeasurement(ref, this);
           if (
             protocol &&
@@ -1342,7 +1372,20 @@ export class Manager {
               throw new Error(
                 'Official evaluator or scoring resources changed',
               );
-            return calls.invoke(officialBinding, input, root, path);
+            const result = await calls.invoke(
+              officialBinding,
+              input,
+              root,
+              path,
+            );
+            if (
+              (await graderDigest(protocol, this.options.registry)) !==
+              recipe.trust?.graderResources
+            )
+              throw new Error(
+                'Official evaluator or scoring resources changed during dispatch',
+              );
+            return result;
           },
         });
         await official.restore();
@@ -1385,7 +1428,10 @@ export class Manager {
               },
             }
           : {}),
-        checkDelivery,
+        checkDelivery:
+          official && requirement
+            ? async (output) => official!.checkProjection(output, requirement)
+            : checkDelivery,
         dataset: protocol
           ? {
               trainTaskIds: protocol.splits.train,
@@ -1554,7 +1600,7 @@ export class Manager {
           incrementalCheckpoint: checkpoints,
         }).then(
           async (output) => {
-            if (official) output = await official.finish(output);
+            if (official) output = await official.finish(output, requirement);
             await checkDelivery?.(output);
             return { status: 'succeeded' as const, output };
           },

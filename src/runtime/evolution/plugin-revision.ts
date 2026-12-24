@@ -1,3 +1,4 @@
+import { visitConfigValues } from '../../shared/config-fields.js';
 import type { PluginArtifact } from '../services/plugin-execution/artifact.js';
 import type { PluginGrant } from '../../contracts/plugin-evolution.js';
 import type {
@@ -74,6 +75,7 @@ export function installer(
         id,
         binding,
         artifact,
+        config,
         runtime,
         grant,
         protocol,
@@ -147,14 +149,26 @@ export function registerArtifact(
   id: string,
   binding: string,
   artifact: PluginArtifact,
+  config: JsonObject,
   runtime: PluginRuntime,
   grant: PluginGrant,
   protocol?: EvaluationProtocol,
 ): void {
   const metadata = artifact.metadata;
   const requested = metadata.capabilities!;
+  // Package resources are sealed in the artifact. Never resolve their names against the host Recipe directory.
+  const configSchema = structuredClone(metadata.configSchema);
+  visitConfigValues(
+    configSchema,
+    config,
+    (_path, _value, schema) => {
+      delete schema['x-rsi-path'];
+    },
+    { includeMissing: true },
+  );
   registry.registerOperation({
     ...metadata,
+    configSchema,
     id,
     implementationDigest: artifact.digest,
     async create(config, host) {

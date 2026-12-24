@@ -48,6 +48,7 @@ export async function policyFixture(
     probe?: (ctx: RuntimeContext, p: EvaluationProtocol) => Promise<void>;
     scores?: number[];
     concurrent?: boolean;
+    returnLaterTie?: boolean;
   } = {},
 ) {
   const calls: string[][] = [];
@@ -83,9 +84,16 @@ export async function policyFixture(
         }),
         parent,
       );
-    const [candidateRef] = await Promise.all([
+    if (options.returnLaterTie) await create('earlier');
+    const requests = [
       create('revised'),
       ...(options.concurrent ? [create('second')] : []),
+    ];
+    // Both proposals have identical scores. WikiSkill can present only one of
+    // them to the selector. A tie retains the first committed submission.
+    const [candidateRef] = await Promise.all([
+      Promise.race(requests),
+      Promise.all(requests),
     ]);
     return {
       status: 'created',

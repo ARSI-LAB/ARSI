@@ -83,6 +83,7 @@ test('repairs one invocation without losing confirmed work or replaying unknown 
     { calls: [failed, { parentCallId: 'c', status: 'unknown' }] },
     { call: { ...failed, status: 'running' } },
     { partial: true },
+    { effects: [{ callId: 'c', status: 'dispatched' }] },
   ]) {
     const trial = scenario();
     assert.equal(
@@ -123,4 +124,29 @@ test('reconciles publication and never sends a second repair for a prepared revi
     assert.equal(fallback.status, 'rolled-back');
     assert.equal(trial.stats().edits, 1);
   }
+});
+test('T9 rollbacks cannot revisit failed artifacts of this logical input', async () => {
+  const { request } = scenario();
+  await repairPlugin(request, signal);
+  const next = {
+    ...failed,
+    attemptId: 'next',
+    policyRevisionRef: 'v2',
+    pluginArtifactDigest: 'second',
+  };
+  const result = await repairPlugin(
+    {
+      ...request,
+      call: next,
+      incident: 'fault2',
+      async rollback(_id, failedArtifacts: ReadonlySet<string>) {
+        assert.deepEqual([...failedArtifacts].sort(), ['second', 'source']);
+        return (
+          ['source', 'second'].find((d) => !failedArtifacts.has(d)) ?? null
+        );
+      },
+    },
+    signal,
+  );
+  assert.equal(result.status, 'blocked');
 });

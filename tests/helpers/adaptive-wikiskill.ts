@@ -87,6 +87,17 @@ export async function wikiFixture(
           id = strings(request.taskIds)[0];
         calls.push(id);
         const data = await measurementFixture(ctx);
+        const items = object(
+          await ctx.artifacts.readJson(string(data.itemsRef)),
+        );
+        if (!Array.isArray(items.items)) throw new Error('Missing test items');
+        const item = object(items.items[0]);
+        items.items = strings(request.taskIds).map((id) => ({
+          ...item,
+          id,
+          subject: { ...object(item.subject), id },
+        }));
+        data.itemsRef = await ctx.artifacts.putJson(items);
         const measurementRef = await ctx.recordMeasurement({
           ...data,
           ...(options.edit

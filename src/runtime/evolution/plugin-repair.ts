@@ -8,6 +8,7 @@ export interface RepairRequest {
   maxAttempts: number;
   call: JsonObject;
   calls: JsonObject[];
+  effects?: JsonObject[];
   allowed: boolean;
   partial?: boolean;
   trust: string;
@@ -15,13 +16,20 @@ export interface RepairRequest {
   history(): Promise<JsonObject[]>;
   save(row: JsonObject): Promise<void>;
   prepare(id: string): Promise<string | null>;
-  rollback(id: string): Promise<string | null>;
+  rollback(
+    id: string,
+    failedArtifacts: ReadonlySet<string>,
+  ): Promise<string | null>;
   activate(revision: string): Promise<void>;
 }
 export type RepairOutcome = JsonObject & {
   status: 'repaired' | 'rolled-back' | 'blocked';
 };
-function hasUnknown(calls: JsonObject[], parent: string): boolean {
+function hasUnknown(
+  calls: JsonObject[],
+  parent: string,
+  effects: JsonObject[] = [],
+): boolean {
   const related = new Set([parent]);
   for (const id of related)
     for (const call of calls) {
@@ -29,7 +37,9 @@ function hasUnknown(calls: JsonObject[], parent: string): boolean {
       if (['running', 'unknown'].includes(String(call.status))) return true;
       if (typeof call.callId === 'string') related.add(call.callId);
     }
-  return false;
+  return effects.some(
+    (row) => related.has(string(row.callId)) && row.status !== 'committed',
+  );
 }
 export function matchesRepair(
   repair: JsonObject | undefined,
@@ -71,7 +81,7 @@ export async function repairPlugin(
     call.retryable === true ||
     !call.pluginArtifactDigest ||
     !call.policyRevisionRef ||
-    hasUnknown(request.calls, string(call.callId))
+    hasUnknown(request.calls, string(call.callId), request.effects)
   )
     return blocked(
       'Unconfirmed or ineligible call. Reconcile external outcomes first',
@@ -101,6 +111,7 @@ export async function repairPlugin(
     binding: call.bindingId!,
     path: call.path!,
     failedReceipt,
+    failedArtifact: call.pluginArtifactDigest,
     failedAttempt: call.attemptId ?? null,
     attemptId: digest(call).slice(0, 24),
     inputDigest: digest(call.input),
@@ -122,7 +133,18 @@ export async function repairPlugin(
     if (request.head() !== record.parent) return blocked('Stale repair parent');
     if (previous)
       return blocked('Unconfirmed repair dispatch. Reconcile before retry');
-    const next = await (rollback ? request.rollback(id) : request.prepare(id));
+    const failedArtifacts = new Set([string(call.pluginArtifactDigest)]);
+    for (const past of history)
+      if (
+        past.experimentId === call.experimentId &&
+        past.callId === call.callId &&
+        past.inputDigest === record.inputDigest &&
+        typeof past.failedArtifact === 'string'
+      )
+        failedArtifacts.add(past.failedArtifact);
+    const next = await (rollback
+      ? request.rollback(id, failedArtifacts)
+      : request.prepare(id));
     if (!next || next === record.parent) {
       const result = blocked('No compatible revision for this failed call');
       await request.save({ ...record, ...result });
@@ -154,6 +176,7 @@ import { object } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { CoordinatorOptions } from './coordinator.js';
 import { PluginDraft, type PluginChange } from './plugin-tools.js';
+import { consumers } from './plugin-bindings.js';
 import { pluginSnapshot } from './plugin-revision.js';
 import { strategyRevisionRef } from './strategy.js';
 import { persistFact } from '../storage/persistence-error.js';
@@ -247,6 +270,9 @@ export async function repairFailedCall(
       maxAttempts: plugins.runtime.maxRepairAttempts ?? 0,
       call,
       calls,
+      effects: (await facts.list('plugin-effects')).filter(
+        (e) => e.experimentId === experimentId,
+      ),
       trust,
       partial,
       allowed:
@@ -321,7 +347,11 @@ export async function repairFailedCall(
             throw new Error('Repair changed configuration or contract');
           if (change.artifact.digest === source.digest)
             throw new Error('Repair did not change the failed plugin');
-          draft.graph(changes, 'final', new Set([binding]));
+          await draft.graph(
+            changes,
+            'final',
+            consumers(object(object(parent.strategy).body)),
+          );
           const schema = options.bindingSchemas?.[binding];
           if (schema !== undefined)
             validate(
@@ -385,7 +415,7 @@ export async function repairFailedCall(
         if (added) object(snapshot[binding]).action = 'add';
         return revision(id, snapshot);
       },
-      async rollback(id) {
+      async rollback(id, failedArtifacts) {
         let ref = parent.parentRef;
         const seen = new Set<string>();
         while (typeof ref === 'string' && !seen.has(ref)) {
@@ -398,7 +428,7 @@ export async function repairFailedCall(
           ];
           if (
             entry &&
-            object(entry).digest !== source.digest &&
+            !failedArtifacts.has(string(object(entry).digest)) &&
             digest(object(entry).contract) === digest(source.contract) &&
             digest(object(entry).config) === digest(source.config)
           )

@@ -23,5 +23,11 @@ export interface OperationDefinition<
   concurrency?: { maxInFlight: number };
   contract: PluginContract;
   configSchema: JsonSchema;
+  /** Trusted evaluator adapters can identify local scoring inputs inside opaque SDK configuration. */
+  evaluationResources?(config: JsonObject): readonly {
+    pointer: string;
+    reference: string;
+    kind: 'file' | 'directory';
+  }[];
   create(config: C, context: RuntimeContext<C>): Promise<Operation<I, O>>;
 }

@@ -9,6 +9,7 @@ import { object, string, json } from '../../../shared/json.js';
 import { Peer } from './ipc.js';
 import { callbacks, workerContext } from './proxy.js';
 
+let resources: Record<string, string> = {};
 let definition: OperationDefinition;
 let operation: Operation | undefined;
 let binding: string, experimentId: string;
@@ -25,6 +26,12 @@ const peer: Peer = new Peer(
       tests = loaded.tests;
       if (!definition || typeof definition.create !== 'function')
         throw new Error('Missing OperationDefinition');
+      resources = Object.fromEntries(
+        Object.entries(object(request.resources)).map(([key, value]) => [
+          key,
+          typeof value === 'string' ? value : string(value),
+        ]),
+      );
       binding = string(request.binding);
       experimentId = string(request.experimentId);
       const { id, contract, configSchema, capabilities, concurrency } =
@@ -50,7 +57,7 @@ const peer: Peer = new Peer(
       string(request.id),
       signal,
       method === 'execute' ? string(request.session) : 'startup',
-    );
+    ).extend({ pluginResources: Object.freeze(resources) });
     switch (method) {
       case 'create':
         operation = await definition.create(object(request.config), context);

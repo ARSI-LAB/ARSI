@@ -261,3 +261,7 @@ policy:
 **需要跨实验持续原地写回时**，建议在编写 Recipe 时就将所有计划演化的资源放入自己项目的专用子目录，并让绑定指向这些副本。启动前运行 `arsi doctor recipe.yaml`，查看 `reflection.targets` 是否提示需要导出内置资源。应用具体修订前，再用 `reflection show` 确认写入路径。
 
 如需恢复基线，请预览并应用初始版本（**Initial version**）。其预览会将所有选中的根与当前目标逐一比较。用 `arsi reflection apply <initialRevisionID> --to ./baseline` 可导出完整基线。共享经验目录见 [Memory](memory_zh.md)。
+
+## 插件编辑范围
+
+在 Recipe 选定的文件中设置 `targets.plugins.create` 和 `targets.plugins.bindings`。每种操作（`modify` 或 `replace`）均须得到 `evolutionScope.plugins.bindings` 授权。创建还要求 `targets.policy` 和 `evolutionScope.plugins.create`。使用 `evolutionScope.plugins.immutable.bindings` 或 `implementations` 冻结别名或某个实现的全部绑定。Reflection 不能自行增加权限。

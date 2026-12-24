@@ -455,3 +455,7 @@ try {
 宿主中的注册只对该 Runtime 生效。另行启动 CLI 时，将扩展放入默认用户级目录自动加载，或使用 `--plugin-dir` 指定扩展目录。
 
 `Recipe.load` 装配并检查定义的结构，不执行前提探测。需要 CLI 预检时，使用相同的扩展注册运行 `arsi doctor`。注册 `rsi/doctor` 处理器即可提供组件诊断。公开回调和完整注册示例见[自定义组件如何接入 doctor](doctor_zh.md#4-自定义组件如何接入-doctor)。
+
+## Operation 权限
+
+通过 `capabilities.services` 声明所需服务，通过 `capabilities.bindings.agentRef` 等配置引用声明依赖契约 ID。宿主决定允许哪些请求。声明本身不授予权限。

@@ -248,3 +248,7 @@ Nested limits expire at the first deadline. For Pi, the request's 10 seconds are
 An RSI check timeout produces `failed` because the probe did not finish. The runner waits up to **15 additional seconds** for a cancelled probe to settle. If that wait expires after a timeout, the same check's reason says cleanup could not be confirmed. Final Runtime and temporary-directory cleanup have their own duration.
 
 On Evaluator cancellation, RSI asks the SDK to stop its probes and clean up. The SDK has up to 60 seconds to respond. RSI starts forced process-tree termination when that time expires or when it cannot deliver the cancellation message. Cleanup of Docker daemon resources is unknown after forced termination. The pinned SDK allows 30 seconds to remove probe images. Downloaded base images may stay cached.
+
+## Executor requirements
+
+Recipe loading rejects unmet isolation requirements before initialization. The Node process backend supports `separateProcess`. It provides no hostile-code confinement. A request for `untrusted` execution fails on this backend.

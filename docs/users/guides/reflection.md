@@ -261,3 +261,7 @@ Use `arsi reflection list <experiment-id>` to find a revision, newest first. A g
 **For repeated in-place updates**, put every resource you intend to evolve in a dedicated subdirectory of your own project when you first write the Recipe. Point the binding at those copies before starting the experiment. Run `arsi doctor recipe.yaml` and check `reflection.targets` for a built-in resource export notice. Use `reflection show` to verify the write destinations for a particular revision.
 
 To restore the baseline, preview and apply the **Initial version**. Its preview compares every selected root with the current destination. Use `arsi reflection apply <initialRevisionID> --to ./baseline` to export the complete baseline. See [Memory](memory.md) for the shared experience directory.
+
+## Plugin edit scope
+
+Use `targets.plugins.create` and `targets.plugins.bindings` in the Recipe-selected file. Each mode (`modify` or `replace`) must be allowed by `evolutionScope.plugins.bindings`. Creation also requires `targets.policy` and `evolutionScope.plugins.create`. Freeze aliases or all copies of an implementation under `evolutionScope.plugins.immutable.bindings` or `implementations`. Reflection cannot grant itself additional rights.

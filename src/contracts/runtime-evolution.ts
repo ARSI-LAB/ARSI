@@ -1,3 +1,4 @@
+import { type PluginTargets, pluginTargetsSchema } from './plugin-evolution.js';
 import type { JsonObject } from './json.js';
 
 export type RuntimeEvolutionKind = 'memory' | 'reflection';
@@ -92,6 +93,7 @@ export const strategyPermissionFields = {
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
   targets?: StrategyPermissions & {
+    plugins?: PluginTargets;
     config?: '*' | Record<string, string[]>;
     include?: ResourceSelection;
     exclude?: ResourceSelection;
@@ -213,6 +215,7 @@ export function runtimeEvolutionFileSchema(
           : {
               anyOf: [
                 { required: ['include'] },
+                { required: ['plugins'] },
                 { required: ['parameters'] },
                 { required: ['config'] },
                 ...Object.keys(strategyPermissionFields).map((key) => ({
@@ -221,6 +224,7 @@ export function runtimeEvolutionFileSchema(
               ],
               properties: {
                 ...strategyPermissionFields,
+                plugins: pluginTargetsSchema,
                 config: {
                   oneOf: [
                     { const: '*' },

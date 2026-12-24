@@ -455,3 +455,7 @@ Use `runtime.manager.artifactsFor(id)` for experiment artifacts or `runtime.mana
 Registrations in a host only apply to that Runtime. A separately started CLI loads extensions from the default user-level directory, or from directories selected with `--plugin-dir`.
 
 `Recipe.load` assembles and structurally validates the definition without running prerequisite probes. Use `arsi doctor` with the same extension registrations for CLI preflight. Register a `rsi/doctor` handler for component diagnostics. See [Connecting custom components](doctor.md#4-connecting-custom-components) for the public callback and a complete registration example.
+
+## Operation privileges
+
+Declare required `capabilities.services` and config references such as `capabilities.bindings.agentRef` with a contract ID. The host decides which requests are allowed. A declaration alone confers no privileges.

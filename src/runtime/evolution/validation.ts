@@ -182,6 +182,7 @@ async function editableTargets(
     !explicit.policy &&
     !explicit.state &&
     !explicit.triggers &&
+    !explicit.plugins &&
     selection !== '*' &&
     !Object.keys(targets).length
   )
@@ -387,6 +388,7 @@ export async function validateRuntimeEvolution(
     return { ...result, digest: digest(result) };
   }
   const {
+    plugins,
     policy: flow,
     state,
     triggers,
@@ -400,6 +402,7 @@ export async function validateRuntimeEvolution(
       typeof override === 'object' && parsed.declaration.targets
         ? ('recipe' as const)
         : ('default' as const),
+    ...(plugins ? { plugins } : {}),
     ...(flow || state || triggers
       ? {
           strategy: {

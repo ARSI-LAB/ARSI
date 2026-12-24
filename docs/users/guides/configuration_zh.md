@@ -288,3 +288,7 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Policy 调用步骤                       | `steps[].with.editConstraints.maxChangedSubtrees`  | 候选编辑最多涉及多少个 Target 条目对应的文件或目录范围。                                                | 不限制这次编辑涉及的 Target 条目数量。                                            |
 
 搜索行为沿用 Codex 原生配置。含专家角色的调用保留父 rollout，供完整上下文的原生委派使用；无角色调用仍使用临时线程。已确认且清理完成的起服失败可被拒绝后继续；SDK 评测失败、取消或清理不明会停止实验。
+
+## 自适应实验权限
+
+Recipe 可用 `evolutionScope.plugins` 限制编辑、`pluginRuntime` 限制执行、`evaluationProtocol` 保留宿主评测权。三个字段独立，省略时保持原有行为。运行协作式插件时，将 `pluginRuntime.execution.trust` 设为 `cooperative`，`minimumIsolation` 设为 `[separateProcess]`。提供非负的 `maxAddedBindings` 和正整数 `workerTimeoutSeconds`。新增绑定默认无特权，只有 `added.services` 和 `added.invoke` 明确授权才开放。已有别名使用同节的 `bindings`。重试时定义锁拒绝权限变化。

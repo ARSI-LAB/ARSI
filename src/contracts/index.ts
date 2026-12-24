@@ -4,6 +4,8 @@ import './runtime/execution.js';
 export type { JsonValue, JsonObject, JsonSchema } from './json.js';
 export { defineContract } from './contract.js';
 export type { PluginContract } from './contract.js';
+export * from './plugin-evolution.js';
+export * from './evaluation-protocol.js';
 export type { Operation, OperationDefinition } from './operation.js';
 export type {
   DoctorBinding,

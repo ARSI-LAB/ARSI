@@ -1,3 +1,8 @@
+import {
+  resolveTrustLock,
+  type TrustLock,
+  type TrustOptions,
+} from './trust.js';
 import { dirname, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
 import {
@@ -75,6 +80,8 @@ function parseBudget(value: unknown): Record<string, number> {
 /** An assembled definition. Loading does not create an Application or plugin instance. */
 export class Recipe {
   readonly schemaVersion = 'rsi.recipe/v1';
+  readonly trust?: TrustLock;
+  readonly security: TrustOptions;
   readonly id: string;
   readonly description: string | undefined;
   readonly sourcePath: string;
@@ -94,6 +101,8 @@ export class Recipe {
   private readonly evolutionDeclarations: JsonObject;
 
   private constructor(options: {
+    trust?: TrustLock;
+    security: TrustOptions;
     evolutionDeclarations: JsonObject;
     id: string;
     description?: string;
@@ -112,6 +121,8 @@ export class Recipe {
     disabledEvolution: RuntimeEvolutionKind[];
   }) {
     this.evolutionDeclarations = freezeSnapshot(options.evolutionDeclarations);
+    this.trust = options.trust;
+    this.security = freezeSnapshot(options.security);
     this.id = options.id;
     this.description = options.description;
     this.sourcePath = options.sourcePath;
@@ -288,7 +299,24 @@ export class Recipe {
     if (data.memory !== undefined) evolutionDeclarations.memory = data.memory;
     if (data.reflection !== undefined)
       evolutionDeclarations.reflection = data.reflection;
+    const security: TrustOptions = {};
+    for (const field of [
+      'pluginRuntime',
+      'evolutionScope',
+      'evaluationProtocol',
+    ] as const)
+      if (data[field] !== undefined)
+        Object.assign(security, { [field]: data[field] });
+    const trust = resolveTrustLock({
+      options: security,
+      bindings,
+      reflection,
+      registry,
+      memory: memory?.plugin,
+    });
     return new Recipe({
+      security,
+      trust,
       strategySource,
       evolutionDeclarations,
       id: string(data.id, 'recipe.id'),
@@ -339,6 +367,7 @@ export class Recipe {
       budget: { ...this.budget },
       watchdog: this.watchdog && { ...this.watchdog },
       ...structuredClone(this.evolutionDeclarations),
+      ...structuredClone(this.security),
     };
   }
 }

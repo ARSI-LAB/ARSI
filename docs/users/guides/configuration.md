@@ -293,3 +293,7 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | Policy call step                      | `steps[].with.editConstraints.maxChangedSubtrees`  | Maximum number of Target entries whose file or directory scopes a candidate edit may change.                                                                          | No limit on the number of Target entries affected by this edit.                                                   |
 
 Codex calls with native expert roles retain their parent rollout so full-context delegation can fork it. Calls without roles remain ephemeral. Search behavior follows the native Codex configuration.
+
+## Adaptive experiment permissions
+
+A Recipe can declare `evolutionScope.plugins` to limit edits, `pluginRuntime` to limit execution and `evaluationProtocol` to reserve host evaluation. The fields are independent. Omission preserves existing behavior. To run cooperative plugins, set `pluginRuntime.execution.trust` to `cooperative` and `minimumIsolation` to `[separateProcess]`. Supply a nonnegative `maxAddedBindings` and a positive `workerTimeoutSeconds`. Newly added bindings receive no services unless `added.services` and `added.invoke` explicitly grant them. Existing aliases use `bindings` in the same section. The definition lock rejects changed authority on retry.

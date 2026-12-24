@@ -1,3 +1,7 @@
+import {
+  type PluginTargets,
+  pluginTargetsSchema,
+} from '../../contracts/plugin-evolution.js';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   runtimeEvolutionNames,
@@ -48,6 +52,7 @@ export type ReflectionConfig = RuntimeEvolutionConfig & {
   authority?: 'default' | 'recipe';
   evidenceWindow?: ReflectionEvidenceWindow;
   strategy?: StrategyPermissions;
+  plugins?: PluginTargets;
   targets: Record<
     string,
     {
@@ -136,6 +141,7 @@ export function parseLockedConfig(
               seedArtifactRef: text,
             }
           : {
+              plugins: pluginTargetsSchema,
               authority: { enum: ['default', 'recipe'] },
               strategy: {
                 type: 'object',

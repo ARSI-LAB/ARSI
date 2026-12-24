@@ -564,6 +564,10 @@ export class Manager {
           },
         );
         publishLogRedactor(options, recipe);
+        if (digest(locked.trust ?? null) !== digest(recipe.trust ?? null))
+          throw new Error(
+            'Retry cannot change the locked experiment trust boundary',
+          );
         if (
           digest(recipe.delivery ?? null) !==
           digest(object(locked.recipe).delivery ?? null)
@@ -907,6 +911,10 @@ export class Manager {
             : {}),
         });
       }
+      if (recipe.security.evaluationProtocol)
+        throw new Error(
+          'Formal evaluation requires an enabled protocol driver',
+        );
       const policy = recipe.policy;
       const bindings: Record<string, Binding> = Object.fromEntries(
         Object.entries(recipe.bindings).map(([name, binding]) => [

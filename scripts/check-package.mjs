@@ -974,6 +974,8 @@ import type { IterativeProposerInput as ContractIterativeProposerInput, Iterativ
 import { runtimeEvolutionFileSchema, type RuntimeEvolutionTrigger, type RuntimeEvolutionDeclaration } from 'arsi';
 import { runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema } from 'arsi/contracts';
 export const evolutionSchemas = [runtimeEvolutionFileSchema('reflection'), runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema];
+import type { PluginRuntime, EvaluationProtocol, EvolutionScope } from 'arsi/contracts';
+export type ConsumerTrust = [PluginRuntime,EvaluationProtocol,EvolutionScope];
 import type { RecipeDeclaration, ReflectionConfiguration, RuntimeEvolutionEvidenceView, MemoryActivatedEvent, MemoryOutput } from 'arsi/contracts';
 export const reflectionFile:ReflectionConfiguration={targets:{include:{proposer:['prompt']}}};
 export const strategyFile:ReflectionConfiguration={trigger:{on:'before-step',step:'propose'},targets:{policy:true,state:true,triggers:['reflection'],config:'*'}};

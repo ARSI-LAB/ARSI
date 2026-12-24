@@ -1,3 +1,13 @@
+import {
+  type EvolutionScope,
+  type PluginRuntime,
+  evolutionScopeSchema,
+  pluginRuntimeSchema,
+} from './plugin-evolution.js';
+import {
+  type EvaluationProtocol,
+  evaluationProtocolSchema,
+} from './evaluation-protocol.js';
 import type { JsonObject, JsonSchema } from './json.js';
 import {
   runtimeEvolutionDeclarationSchema,
@@ -41,6 +51,9 @@ export const watchdogConfigSchema: JsonSchema = {
 };
 
 export interface RecipeDeclaration {
+  evolutionScope?: EvolutionScope;
+  pluginRuntime?: PluginRuntime;
+  evaluationProtocol?: EvaluationProtocol;
   schemaVersion: 'rsi.recipe/v1';
   id: string;
   description?: string;
@@ -83,6 +96,9 @@ export const recipeDeclarationSchema: JsonSchema = {
   type: 'object',
   properties: {
     schemaVersion: { const: 'rsi.recipe/v1' },
+    evolutionScope: evolutionScopeSchema,
+    pluginRuntime: pluginRuntimeSchema,
+    evaluationProtocol: evaluationProtocolSchema,
     id: { type: 'string', minLength: 1 },
     description: { type: 'string' },
     application: {

@@ -229,9 +229,19 @@ export async function lockDefinition(
     });
     evolution[kind] = data;
   }
+  if (previous && recipe.trust) {
+    for (const name of recipe.trust.grants.immutable) {
+      if (
+        previous.bindingVersions &&
+        object(previous.bindingVersions)[name] !== bindingVersions[name]
+      )
+        throw new Error('Retry cannot change immutable binding ' + name);
+    }
+  }
   const locked: JsonObject = {
     schemaVersion: definitionLockVersion,
     policyApplicationConfig: true,
+    ...(recipe.trust ? { trust: recipe.trust } : {}),
     recipe: declaration,
     policy: recipe.policy.toJSON(),
     ...(recipe.strategySource

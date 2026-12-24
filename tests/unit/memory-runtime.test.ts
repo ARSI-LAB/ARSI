@@ -113,9 +113,45 @@ test('Dreaming writes evidence, a later call receives original findings and can 
         return { text: 'done' };
       }
       const data = messageData(request.message);
+      const readOnly = ctx.bindingId === '_recommender' || Boolean(data.calls);
+      const instructions = await readFile(
+        join(request.cwd, 'AGENTS.md'),
+        'utf8',
+      );
+      assert.equal(
+        await readFile(join(request.cwd, 'CLAUDE.md'), 'utf8'),
+        instructions,
+      );
+      if (readOnly) {
+        assert.match(instructions, /read-only library/);
+        assert.doesNotMatch(
+          instructions,
+          /library changes|memory_write|memory_remove/,
+        );
+      } else {
+        assert.match(
+          instructions,
+          /library changes only through the supplied Memory tools/,
+        );
+      }
       if (ctx.bindingId === '_recommender') {
         steps.push('recommend');
         assert.equal(config.model, 'light');
+        const prompt = new URL(
+          '../../src/plugins/memory-agent/recommender_system.md',
+          import.meta.url,
+        );
+        assert.equal(
+          request.message.slice(0, request.message.lastIndexOf('\n')).trim(),
+          (await readFile(prompt, 'utf8')).trim(),
+        );
+        assert.deepEqual(
+          request.tools?.map((tool) => tool.name),
+          [...names, 'submit_result'],
+        );
+        assert.equal(data.caller, 'driver');
+        assert.equal(data.task, message);
+        assert.equal(data.limit, 1);
         assert.equal(data.maxToolCalls, 2);
         const hits = await ctx.callAgentTool('memory_search', {
           query: 'measured',

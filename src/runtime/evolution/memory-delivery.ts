@@ -36,7 +36,7 @@ const recommendationToolSchema: JsonObject = {
     observationIds: {
       type: 'array',
       description:
-        'Distinct finding IDs read with memory_read in this session, most relevant first, up to the requested limit. Use an empty list when none apply.',
+        'Distinct finding IDs read with memory_read this session, most relevant first, up to the limit. Use [] if none apply.',
       items: { type: 'string' },
     },
   },
@@ -296,7 +296,7 @@ export class MemoryDelivery {
           limit: rec.limit,
           maxToolCalls: rec.maxToolCalls,
         });
-      const cwd = await memoryProject(ctx);
+      const cwd = await memoryProject(ctx, tools);
       requestSignal.throwIfAborted();
       let abort: Disposable | undefined;
       try {
@@ -306,7 +306,7 @@ export class MemoryDelivery {
           '_recommender',
           { cwd, tools: tools.tools, message },
           {
-            description: 'Submit the findings to recommend to this caller.',
+            description: 'Submit recommended findings.',
             inputSchema: recommendationToolSchema,
             parse: parseRecommendation,
             validateResult(ids) {

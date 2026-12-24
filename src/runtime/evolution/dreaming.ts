@@ -209,7 +209,7 @@ export class Dreaming implements MemoryRuntime {
       },
     });
     const calls = [...this.selected.values()].map((item) => item.summary);
-    const cwd = await memoryProject(context);
+    const projects = new Map<boolean, Promise<string>>();
     const replayKey = digest({
       library: config.library,
       config: config.digest,
@@ -251,7 +251,7 @@ export class Dreaming implements MemoryRuntime {
             if (role === 'lead') this.assignments(result.tasks);
             else this.checkReview(tools, role, assigned, result);
           },
-          cwd,
+          cwd: await memoryProject(context, tools, projects),
           tools: tools.tools,
           context: context.extend({
             [runtimeTools]: tools,

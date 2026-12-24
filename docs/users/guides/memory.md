@@ -66,7 +66,9 @@ sequenceDiagram
     A->>K: Check counterexamples and evidence as needed
 ```
 
-The Recommender is asked to select findings that add useful information, including exceptions and complementary checks. It can return fewer than the limit or several findings from the same topic. An empty selection is valid. The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime injects the original findings in the submitted order. Each topic’s first entry shows the number injected and the total. Eligible Agents retain these read-only Memory tools when recommendations are disabled, time out, fail or return no matches.
+The Recommender searches for findings that help with the current task, including overlooked prerequisites, risks and counterexamples. The caller receives the original findings without the Recommender's explanation. The prompt asks it to skip misleading or redundant findings and keep those that add useful information. It can return fewer than the limit, several findings from one topic or none.
+
+The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime preserves the submitted order. Each topic’s first entry shows the number injected and the total. Eligible Agents retain these read-only Memory tools when recommendations are disabled, time out, fail or return no matches.
 
 | Tool | Use |
 | --- | --- |

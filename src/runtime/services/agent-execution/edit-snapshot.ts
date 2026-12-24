@@ -1,5 +1,6 @@
 import { constants } from 'node:fs';
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
@@ -126,13 +127,13 @@ async function verifiedRoot(directory: string): Promise<string> {
   return root;
 }
 
-/** A denied workspace must not mask an independent session file failure. */
+/** Remove siblings independently so a denied file cannot hide a second I/O failure. */
 export async function removeSealedSession(
   owner: string,
 ): Promise<string | undefined> {
   let denied: string | undefined;
-  const recordDenial = (error: unknown): void => {
-    if (isMissing(error)) return;
+  const recordDenial = (error: unknown): boolean => {
+    if (isMissing(error)) return true;
     if (
       !(error instanceof Error) ||
       !('code' in error) ||
@@ -140,19 +141,43 @@ export async function removeSealedSession(
     )
       throw error;
     denied ??= error.code;
+    return false;
   };
-  let entries: string[];
+  const remove = async (path: string): Promise<boolean> => {
+    const info = await lstat(path);
+    if (info.isDirectory()) {
+      // Restore owner access on private directories only. Windows mode bits
+      // do not describe ACLs and lack the execute bit even for readable dirs.
+      if (process.platform !== 'win32' && (info.mode & 0o700) !== 0o700)
+        await chmod(path, (info.mode & 0o777) | 0o700);
+      const entries = await readdir(path).catch((error: unknown) => {
+        if (
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'EACCES'
+          )
+        )
+          throw error;
+        return readdir(path);
+      });
+      let empty = true;
+      for (const name of entries)
+        if (!(await remove(join(path, name)).catch(recordDenial)))
+          empty = false;
+      if (!empty) return false;
+    }
+    // At this point only a leaf, a link, or an empty directory remains.
+    await removePrivateTree(path);
+    return true;
+  };
   try {
     if ((await verifiedRoot(owner)) !== owner)
       throw new ArtifactEntryError('Agent redirected its session directory');
-    entries = await readdir(owner);
+    await remove(owner);
   } catch (error) {
     recordDenial(error);
-    return denied;
   }
-  for (const name of entries)
-    await removePrivateTree(join(owner, name)).catch(recordDenial);
-  if (!denied) await removePrivateTree(owner).catch(recordDenial);
   return denied;
 }
 

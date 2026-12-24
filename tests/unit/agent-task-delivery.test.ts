@@ -343,11 +343,51 @@ test('sealed cleanup leaves a linked session entry target intact', async (t) => 
   );
 });
 
+test('sealed cleanup recovers a denied first directory listing', async (t) => {
+  const { directory, execute } = await agentFixture(t);
+  const original = fs.promises.readdir;
+  let owner: string | undefined;
+  let denied = false;
+  const listing = t.mock.method(
+    fs.promises,
+    'readdir',
+    async (...args: Parameters<typeof original>) => {
+      const [path] = args;
+      if (!denied && owner && path === owner) {
+        denied = true;
+        throw Object.assign(new Error('listing denied'), { code: 'EACCES' });
+      }
+      return original(...args);
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    const delivery = await execute(
+      {
+        async execute(input) {
+          owner = dirname(string(object(input).cwd));
+          if (process.platform !== 'win32') await fs.promises.chmod(owner, 0);
+          return { text: 'Finished.' };
+        },
+        async dispose() {},
+      },
+      { cwd: directory, message: 'Read the candidate.' },
+    );
+    assert.ok(owner && denied);
+    assert.equal(delivery.text, 'Finished.');
+    await assert.rejects(access(owner), { code: 'ENOENT' });
+  } finally {
+    listing.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
 for (const [code, target] of [
   ['EPERM', 'workspace'],
   ['EACCES', 'owner'],
   ['EIO', 'workspace'],
   ['EIO', 'sibling'],
+  ['EIO', 'nested'],
 ] as const) {
   test(`Agent delivery after ${target} cleanup reports ${code}`, async (t) => {
     const { context, directory, execute } = await agentFixture(t);
@@ -374,7 +414,7 @@ for (const [code, target] of [
       async dispose() {},
     };
     const original = fs.promises.rm;
-    const mixed = target === 'sibling';
+    const mixed = target === 'sibling' || target === 'nested';
     const warnings = t.mock.method(
       getLogger(['arsi', 'runtime', 'cleanup']),
       'warn',
@@ -384,11 +424,22 @@ for (const [code, target] of [
       'rm',
       async (...args: Parameters<typeof rm>) => {
         // A single recursive removal can report only the first error.
-        if (args[0] === owner || (target !== 'owner' && args[0] === workspace))
+        if (
+          args[0] === owner ||
+          (target !== 'owner' && args[0] === workspace) ||
+          (target === 'nested' &&
+            workspace &&
+            args[0] === join(workspace, 'candidate/input.txt'))
+        )
           throw Object.assign(new Error('cleanup denied'), {
             code: mixed ? 'EPERM' : code,
           });
-        if (mixed && args[0] === sibling)
+        if (
+          (target === 'sibling' && args[0] === sibling) ||
+          (target === 'nested' &&
+            workspace &&
+            args[0] === join(workspace, 'candidate/output.txt'))
+        )
           throw Object.assign(new Error('session cleanup failed'), { code });
         await original(...args);
       },
@@ -429,7 +480,7 @@ for (const [code, target] of [
 }
 
 for (const mode of ['failure', 'cancellation'] as const) {
-  test(`Runtime replays a sealed delivery after snapshot publication ${mode}`, async (t) => {
+  test(`Runtime preserves snapshot publication ${mode} across cleanup failure and replay`, async (t) => {
     const fixture = await agentFixture(t);
     const request: AgentInput = {
       cwd: fixture.directory,
@@ -438,9 +489,11 @@ for (const mode of ['failure', 'cancellation'] as const) {
       tools: [deliveryTool],
     };
     let runs = 0;
+    let owner: string | undefined;
     const operation: Operation = {
       async execute(input, context) {
         runs++;
+        owner = dirname(string(object(input).cwd));
         await writeFile(
           join(string(object(input).cwd), 'candidate/output.txt'),
           'ready',
@@ -455,6 +508,20 @@ for (const mode of ['failure', 'cancellation'] as const) {
     const controller = new AbortController();
     const failure = new Error('Snapshot publication interrupted');
     let interrupt = true;
+    const remove = fs.promises.rm;
+    const warnings = t.mock.method(
+      getLogger(['arsi', 'runtime', 'cleanup']),
+      'warn',
+    );
+    const cleanup = t.mock.method(
+      fs.promises,
+      'rm',
+      async (...args: Parameters<typeof rm>) => {
+        if (owner && args[0] === owner)
+          throw Object.assign(new Error('cleanup failed'), { code: 'EIO' });
+        await remove(...args);
+      },
+    );
     artifacts.putJson = async (value) => {
       if (interrupt && object(value).kind === 'agent-edit-snapshot') {
         interrupt = false;
@@ -463,14 +530,23 @@ for (const mode of ['failure', 'cancellation'] as const) {
       }
       return putJson(value);
     };
-    await assert.rejects(
-      fixture.execute(
-        operation,
-        request,
-        fixture.context.extend({ signal: controller.signal }),
-      ),
-      failure,
-    );
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        fixture.execute(
+          operation,
+          request,
+          fixture.context.extend({ signal: controller.signal }),
+        ),
+        failure,
+      );
+      assert.equal(warnings.mock.callCount(), 1);
+      const args: readonly unknown[] = warnings.mock.calls[0]!.arguments;
+      assert.equal(object(args[1]).code, 'EIO');
+    } finally {
+      cleanup.mock.restore();
+      syncBuiltinESMExports();
+    }
     assert.equal((await facts.read('agent-delivery', 'agent')).phase, 'sealed');
     const result = await fixture.execute(operation, request);
     assert.equal(runs, 1);

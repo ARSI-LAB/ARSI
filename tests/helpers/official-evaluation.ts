@@ -23,7 +23,7 @@ export function protocol(): EvaluationProtocol {
 }
 export function judge(
   calls: string[][],
-  scores = [1, 0.5],
+  scores: number[] | ((ref: string) => number[]) = [1, 0.5],
   mutate?: (data: JsonObject, items: JsonObject[]) => void,
 ): OperationDefinition {
   return {
@@ -44,7 +44,11 @@ export function judge(
           const item = object(template.items[0]);
           const candidate = await ctx.readCandidate(string(candidateRef));
           const values = ids.map((_, i) =>
-            candidate.parentRef ? scores[i]! : 0.5,
+            candidate.parentRef
+              ? (typeof scores === 'function' ? scores(candidate.ref) : scores)[
+                  i
+                ]!
+              : 0.5,
           );
           function metric(score: number) {
             return {

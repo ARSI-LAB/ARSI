@@ -51,6 +51,7 @@ const logger = getLogger(['arsi', 'runtime', 'manager']);
 
 interface CallExecutorOptions {
   records: ExperimentRecords;
+  protocolDigest?: string;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
@@ -498,6 +499,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         }
         const receipt: JsonObject = {
           ...info,
+          ...(options.protocolDigest
+            ? { protocolDigest: options.protocolDigest }
+            : {}),
           ...(path && options.sources?.has(path)
             ? { policySources: options.sources.get(path)! }
             : {}),

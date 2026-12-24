@@ -471,3 +471,5 @@ Declare `capabilities.bindings`, using `{}` for a local operation. For example, 
 ### Worker services
 
 Worker code uses the scoped context. `withInstance` keeps the callback in the Worker. The host releases the instance on return, cancellation or disconnect. Use `invokeAgent` with an approved alias and a message. The host supplies the project. Custom Agent delivery callbacks, roles and sessions are rejected. For `proposeCandidate` call `context.application({ action: 'proposeCandidate', parentCandidateRef, tree })` with a FileTreeArtifact. The host validates and commits it. Internal measurement writers may create JSON artifacts. Reads require a handle issued to the same call. Unconfirmed writes block replay.
+
+Set `concurrency.maxInFlight` only for a reentrant implementation. Respond to `context.signal` promptly. A Worker that ignores cancellation stops receiving calls while siblings drain. Replacement waits for the prior process to exit. The host checks isolation again before dispatch.

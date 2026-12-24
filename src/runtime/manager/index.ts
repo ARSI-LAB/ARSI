@@ -989,6 +989,7 @@ export class Manager {
         memory || reflection ? new Map<string, string[]>() : undefined;
       const calls = createCallExecutor({
         sources,
+        ...(protocol ? { protocolDigest: digest(protocol) } : {}),
         records,
         registry,
         revisionRefs: activation.revisionRefs,

@@ -29,6 +29,7 @@ export class Peer {
     method: string,
     data: JsonValue,
     signal: AbortSignal,
+    onHung?: () => void,
   ): Promise<JsonValue> {
     signal.throwIfAborted();
     if (this.closed) throw this.closed;
@@ -39,11 +40,21 @@ export class Peer {
     const promise = new Promise<JsonValue>((resolve, reject) =>
       this.pending.set(id, { resolve, reject }),
     );
+    let grace: ReturnType<typeof setTimeout> | undefined;
     const abort = () => {
       const p = this.pending.get(id);
-      if (p && this.pending.delete(id)) {
+      if (!p) return;
+      this.send({ v: apiVersion, id, kind: 'cancel' });
+      if (onHung)
+        grace = setTimeout(() => {
+          if (this.pending.delete(id)) {
+            onHung();
+            p.reject(signal.reason);
+          }
+        }, 125);
+      else {
+        this.pending.delete(id);
         p.reject(signal.reason);
-        this.send({ v: apiVersion, id, kind: 'cancel' });
       }
     };
 
@@ -51,8 +62,14 @@ export class Peer {
     try {
       json(data);
       this.send({ v: apiVersion, id, kind: 'call', method, data });
-      return await promise;
+      const result = await promise;
+      signal.throwIfAborted();
+      return result;
+    } catch (error) {
+      signal.throwIfAborted();
+      throw error;
     } finally {
+      clearTimeout(grace);
       this.pending.delete(id);
       signal.removeEventListener('abort', abort);
     }

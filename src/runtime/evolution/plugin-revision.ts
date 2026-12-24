@@ -8,7 +8,7 @@ import type {
 import type { PluginChange } from './plugin-tools.js';
 import type { Registry } from '../registry/index.js';
 import { digest, object, string } from '../../shared/json.js';
-import { pluginExecutor } from '../services/plugin-execution/executor.js';
+import { ResidentWorker } from '../services/plugin-execution/worker-lifecycle.js';
 import { parseArtifact } from '../services/plugin-execution/artifact.js';
 import { permits, workerServices } from '../manager/capabilities.js';
 import { validate } from '../../shared/schema.js';
@@ -72,7 +72,7 @@ export function installer(
         id,
         implementationDigest: artifact.digest,
         async create(config, host) {
-          const worker = await pluginExecutor.prepare(
+          const worker = await ResidentWorker.start(
             artifact,
             {
               binding,
@@ -81,19 +81,17 @@ export function installer(
               execution: runtime.execution,
               timeoutMs: runtime.workerTimeoutSeconds * 1000,
             },
+            grant,
             host.signal,
+            async (worker) => {
+              await ctx.facts.write('plugin-loads', id, {
+                experimentId: ctx.experimentId,
+                binding,
+                digest: worker.digest,
+                pid: worker.pid,
+              });
+            },
           );
-          try {
-            await ctx.facts.write('plugin-loads', id, {
-              experimentId: ctx.experimentId,
-              binding,
-              digest: worker.digest,
-              pid: worker.pid,
-            });
-          } catch (error) {
-            await worker.dispose();
-            throw error;
-          }
           return {
             async execute(input, context) {
               const owned = new Set<string>();

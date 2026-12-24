@@ -294,3 +294,5 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 Recipe 可用 `evolutionScope.plugins` 限制编辑、`pluginRuntime` 限制执行、`evaluationProtocol` 保留宿主评测权。三个字段独立，省略时保持原有行为。运行协作式插件时，将 `pluginRuntime.execution.trust` 设为 `cooperative`，`minimumIsolation` 设为 `[separateProcess]`。提供非负的 `maxAddedBindings` 和正整数 `workerTimeoutSeconds`。新增绑定默认无特权，只有 `added.services` 和 `added.invoke` 明确授权才开放。已有别名使用同节的 `bindings`。重试时定义锁拒绝权限变化。
 
 在 `invoke` 中列出获准的目标别名。开发时可暂时引用尚未创建的依赖，激活前每条依赖都要与声明的契约匹配。冻结绑定也会冻结它声明的依赖。替换业务 Agent 后，Reflection 仍使用原来的 Agent。
+
+新增或指定绑定的授权项中可用 `maxInFlight` 降低实现的并发上限，插件未声明时默认串行。此队列独立于实验并发。每次调用都有独立取消信号，排队期间也可取消。

@@ -471,3 +471,5 @@ Reflection 的脚手架包含 `types.ts`、`schema.ts`、`service.ts`、`index.t
 ### Worker 服务
 
 Worker 使用受限上下文。`withInstance` 的回调在 Worker 内执行，返回、取消或断开时宿主释放实例。`invokeAgent` 使用获准别名和消息，项目由宿主提供。不支持自定义 Agent 交付回调、角色和会话。获准 `proposeCandidate` 后，使用 `context.application({ action: 'proposeCandidate', parentCandidateRef, tree })` 提交 FileTreeArtifact，宿主负责校验与提交。内部测量写入方可创建 JSON 制品。读取时需要本次调用签发的句柄。结果未知的写入禁止自动重放。
+
+仅在实现支持重入时设置 `concurrency.maxInFlight`。插件应及时响应 `context.signal`。忽略取消的 Worker 会停止接单，限时等待同实例的其他请求结束。替换前会确认原进程退出，派发前会重新检查隔离条件。

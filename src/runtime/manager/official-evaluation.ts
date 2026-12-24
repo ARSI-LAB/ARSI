@@ -69,6 +69,7 @@ export function verifyOfficialResult(
   if (
     call.status !== 'succeeded' ||
     call.experimentId !== experimentId ||
+    call.protocolDigest !== digest(p) ||
     call.callId !== callId ||
     call.bindingId !== officialBinding ||
     call.pluginId !== p.evaluator.plugin ||

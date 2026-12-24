@@ -34,6 +34,7 @@ export type WorkerScope = {
   execution?: IsolationRequest;
 };
 export type PluginWorker = {
+  readonly healthy: boolean;
   pid: number;
   digest: string;
   execute(call: WorkerCall): Promise<JsonValue>;
@@ -175,6 +176,7 @@ async function spawn(
     const timed = (signal: AbortSignal) =>
       AbortSignal.any([signal, AbortSignal.timeout(scope.timeoutMs)]);
     let cleanup: Promise<void> | undefined;
+    let hung = false;
     async function close(): Promise<void> {
       try {
         if (child.connected)
@@ -183,6 +185,8 @@ async function spawn(
             { id: 'dispose' },
             AbortSignal.timeout(Math.min(1000, scope.timeoutMs)),
           );
+      } catch (error) {
+        if (!hung) throw error;
       } finally {
         peer.close(new Error('Worker disposed'));
         if (child.exitCode === null && child.signalCode === null)
@@ -205,6 +209,9 @@ async function spawn(
       const config = parseConfig(meta.configSchema, scope.config);
       await peer.request('create', { id: 'create', config }, timed(signal));
       const worker: PluginWorker = {
+        get healthy() {
+          return !hung && !cleanup && child.connected;
+        },
         pid: child.pid!,
         digest: artifact?.digest ?? bundle.inputDigest,
         dispose,
@@ -223,6 +230,9 @@ async function spawn(
               'execute',
               { id, input, session },
               signal,
+              () => {
+                hung = true;
+              },
             );
             validate(meta.contract.output_schema, output, 'plugin output');
             return output;

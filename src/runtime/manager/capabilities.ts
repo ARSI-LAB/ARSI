@@ -44,6 +44,9 @@ export async function assertTraining(
   const measurement = await ctx.facts.read('measurements', ref);
   const call = await ctx.facts.read('calls', string(measurement.callId));
   if (
+    measurement.experimentId !== ctx.experimentId ||
+    measurement.ref !== ref ||
+    (protocol && call.protocolDigest !== digest(protocol)) ||
     call.experimentId !== ctx.experimentId ||
     call.status !== 'succeeded' ||
     call.bindingId === '_official' ||

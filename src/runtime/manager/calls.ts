@@ -53,6 +53,7 @@ import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
 export interface CallExecutorOptions {
+  evidenceTime?: () => number;
   records: ExperimentRecords;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
@@ -479,7 +480,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             : {
                 agentProjectArtifactRef: projectArtifactRef,
               }),
-          startedAt: new Date().toISOString(),
+          startedAt: new Date(
+            options.evidenceTime?.() ?? Date.now(),
+          ).toISOString(),
           ...(recoveredFrom ? { recoveredFrom } : {}),
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
@@ -521,7 +524,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
                     },
                   }
                 : {}),
-              finishedAt: new Date().toISOString(),
+              finishedAt: new Date(
+                options.evidenceTime?.() ?? Date.now(),
+              ).toISOString(),
             });
             committed = true;
             uncertain.delete(callId);

@@ -17,6 +17,9 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi list policies`                   | Inspect Policy descriptions, Schemas, requirements, and compatible plugins.                                                               |
 | `arsi doctor <recipe.yaml>`            | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                  |
 | `arsi run <recipe.yaml>`               | Start or resume an experiment and persist its records.                                                                                    |
+| `arsi export-harness <id> <directory>` | Export a selected Harness candidate. |
+| `arsi apply-harness <id>` | Preview changes to an installation. |
+| `arsi rollback-harness <receipt>` | Preview restoration from a receipt. |
 | `arsi list`                            | List saved experiments.                                                                                                                   |
 | `arsi show <experiment-id>`            | Print saved experiment status, output, and error information.                                                                             |
 | `arsi cancel <experiment-id>`          | Send a cancellation request to the specified experiment.                                                                                  |
@@ -99,6 +102,30 @@ Experiment records and artifacts live in `.rsi/experiments/<experiment-id>/`. Ba
 - `arsi history <experiment-id>` lists committed events. Pass the returned `through` value to `--after` to continue.
 - `arsi attempts <experiment-id> <call-id>` lists attempts. Add `--attempt <attempt-id>` to preview inputs and outputs.
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
+
+## Replay a Harness evaluation
+
+1. For an ordinary run, omit `evaluation.solver.config.resources`. Run `arsi-evaluator run evaluator.yaml`. The [standalone program](../../../examples/harness/custom-greedy/source/evaluator.yaml) needs no skills or model.
+2. To load selected resources, supply lists under `resources` or a complete `resources.path`. The [calculator](../../../examples/harness/custom-greedy/joint/evaluator.yaml) uses a local project and one named skill. Run the same command. Each Solver validates the selected capabilities and loads its own resource formats.
+3. To optimize, point [recipe.yaml](../../../examples/harness/custom-greedy/joint/recipe.yaml) at the evaluation file. Set environment variables for the optimization worker as described in the [example](../../../examples/harness/README.md). Run the following commands from the example directory.
+
+```sh
+arsi run recipe.yaml --id review
+arsi show review
+arsi history review
+arsi export-harness review selected
+arsi-evaluator run selected/evaluator.yaml
+```
+
+Read the selected files in `.rsi/experiments/review/result/`. Harness² lists per-candidate outputs in `deliveries.json`. `show` reports changes and paths. `history` tracks candidate lineage. An export makes another independent copy. Add `--candidate <ref>` to select a different registered proposal, such as `output.lastCandidateRef` when available. Gym exports native files and a receipt only.
+
+### Replay an individual call
+
+For an experiment called `review`, open `.rsi/experiments/review/traces/<call-id>/`. Match `candidate.json` to the call and candidate in the measurement. This receipt identifies the candidate tree, the resource digest when present and the SHA-256 of the call's YAML. A YAML digest alone cannot distinguish two candidates with identical relative paths.
+
+Copy `evaluator.yaml` and only the inputs referenced by it into a new directory. In the calculator example, copy `source/`, `resources/` and `dataset.csv`. Run `arsi-evaluator run evaluator.yaml` from the copy with the appropriate runtime and build tools. A copied receipt is optional. Each replay writes its results under `runs/`. ARSI keeps `evaluator.json` for the original SDK execution and cleanup, so leave it in the trace directory. The call YAML reproduces that call’s exact task slice. For a selected measurement, check the exported task IDs. GEPA uses the selection split and WikiSkill uses validation tasks. Without a selected slice the template determines the tasks.
+
+Compare task IDs, program and resource digests, tool calls and scores. Supply credentials through the environment and prepare any external services, datasets and build tools. Inspect private inputs before sharing. To check behavior in a new native session, follow [Harness delivery](harness-delivery.md).
 
 ## Cancellation and resume
 

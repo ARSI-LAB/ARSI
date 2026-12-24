@@ -1,0 +1,20 @@
+benchmark:
+  name: gpqa
+  config:
+    localPath: ./questions.csv
+
+environment: local
+
+evaluation:
+  solver:
+    name: custom
+    config:
+      runtime:
+        path: ./project
+        entry: { executable: node, args: [main.mjs] }
+
+run:
+  unitIds: ['test:0']
+
+output:
+  directory: ./runs

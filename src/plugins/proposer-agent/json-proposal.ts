@@ -1,0 +1,85 @@
+import {
+  parseFileTree,
+  OperationRejectedError,
+  type AgentInput,
+  type Candidate,
+  type ProposerInput,
+  type ProposerOutput,
+  type RuntimeContext,
+} from '../../contracts/index.js';
+import type { FileTreeArtifact } from '../../contracts/models/file-tree.js';
+import {
+  candidateEditDelivery,
+  commitEdit,
+} from '../shared/agent-editing/commit.js';
+import type { AgentEditingConfig } from './schema.js';
+
+type Proposal = { artifact: FileTreeArtifact; description: string };
+
+// Validate inside the managed delivery budget. A recovered, sealed response
+// may skip the validator, so publication is derived from the returned text.
+export async function requestJsonProposal(
+  config: AgentEditingConfig,
+  context: RuntimeContext,
+  input: ProposerInput,
+  parent: Candidate,
+  request: AgentInput,
+  parse: (text: string) => Proposal,
+): Promise<ProposerOutput> {
+  const delivery = candidateEditDelivery(
+    context,
+    parent,
+    input.editConstraints,
+  );
+  const result = await context.invokeAgent(
+    config.agentRef ?? 'agent.default',
+    request,
+    {
+      async missingDelivery(_accepted, text, signal) {
+        let proposal: Proposal;
+        try {
+          proposal = parse(text);
+        } catch {
+          return 'Return a valid JSON proposal matching the requested schema and authorized edits.';
+        }
+        const ref = await context.artifacts.putJson(proposal.artifact);
+        try {
+          await delivery.validateFile!('candidate', ref, signal);
+        } catch (error) {
+          if (!(error instanceof OperationRejectedError)) throw error;
+          return 'Revise the proposed edits. ' + error.message;
+        }
+        return undefined;
+      },
+    },
+  );
+  const { artifact, description: rationale } = parse(result.text);
+  const artifactRef = await context.artifacts.putJson(artifact);
+  const { candidateRef, diffRef } = await commitEdit(
+    context,
+    parent,
+    artifactRef,
+    0,
+    { artifactRef },
+    input.editConstraints,
+  );
+  return diffRef === null
+    ? { status: 'no-change', candidateRef, diffRef, rationale }
+    : { status: 'created', candidateRef, diffRef, rationale };
+}
+
+export function editTree(
+  tree: ReturnType<typeof parseFileTree>,
+  path: string,
+  base64: string,
+  description: string,
+) {
+  const files = tree.files.filter((file) => file.path !== path);
+  files.push({
+    path,
+    base64,
+    mode: tree.files.find((file) => file.path === path)?.mode ?? 0o644,
+  });
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  return { artifact: parseFileTree({ kind: 'file-tree', files }), description };
+}

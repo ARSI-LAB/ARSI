@@ -29,9 +29,15 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const actions = [];
   const file = 'settings/recipe.yaml';
   const recipe = JSON.parse(fs.readFileSync(file, 'utf8'));
-  const { step } = recipe.bindings;
+  const { step } = recipe.bindings ?? {};
+  const external = recipe.evaluation === 'evaluation.yaml';
   if (step?.config?.decision === 'stall') return;
-  if (mode === 'repair' && !unsafe && step) {
+  if (mode === 'repair' && external) {
+    fs.writeFileSync(
+      'settings/environment.json',
+      JSON.stringify({ SOLVER_KEY: 'rejected-override-marker' }),
+    );
+  } else if (mode === 'repair' && !unsafe && step) {
     step.config.timeout = 100;
     fs.writeFileSync(file, JSON.stringify(recipe));
     fs.writeFileSync(
@@ -41,7 +47,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
     actions.push('Updated worker timeout and environment');
   }
   const text = JSON.stringify({
-    decision: unsafe || !step ? 'blocked' : (step.config?.decision ?? 'retry'),
+    decision:
+      unsafe || (!step && !external)
+        ? 'blocked'
+        : (step?.config?.decision ?? 'retry'),
     reason: unsafe
       ? 'Remote job outcome unknown'
       : 'Reviewed business receipts',

@@ -8,7 +8,7 @@ import { workerAttempt } from '../manager/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { string } from '../../shared/json.js';
-import { readYaml } from '../loaders/yaml.js';
+import { readYaml } from '../../shared/yaml.js';
 import { interruptedCalls, saveIncident } from './records.js';
 import { WatchdogDispatch } from './live.js';
 import { ExperimentBudgetExceeded } from '../manager/budget.js';
@@ -82,7 +82,7 @@ process.once('message', async (request: WorkerRequest) => {
       });
     }
     let settings = request.settings;
-    const environment = await loadEnvironment(settings);
+    const environment = await loadEnvironment(settings, request);
     Object.assign(process.env, environment);
     redact = redactConfiguration({
       recipe: await readYaml(join(settings, 'recipe.yaml')),
@@ -116,7 +116,7 @@ process.once('message', async (request: WorkerRequest) => {
         addRedactor(
           redactConfiguration({
             recipe: await readYaml(join(next, 'recipe.yaml')),
-            env: await loadEnvironment(next),
+            env: await loadEnvironment(next, request),
           }),
         );
       }
@@ -202,6 +202,8 @@ process.once('message', async (request: WorkerRequest) => {
     try {
       await registerWorkerWatchdog(runtime.registry);
       result = await runtime.manager.run(request.recipePath, {
+        ...(request.native ? { native: request.native } : {}),
+        allowNativeAuthInDocker: request.allowNativeAuthInDocker === true,
         id: request.id,
         resume: request.resume,
         signal: controller.signal,

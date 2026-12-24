@@ -1,3 +1,6 @@
+import { NativeInputs } from '../loaders/native-inputs.js';
+import { optionalFact } from '../../shared/optional-fact.js';
+import { dockerAuthConsent } from '../../shared/docker-auth.js';
 import { ObservationQueries } from '../services/observation.js';
 import {
   ExperimentRecords,
@@ -26,7 +29,7 @@ import type {
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 import { object, string, digest } from '../../shared/json.js';
-import { readYaml } from '../loaders/yaml.js';
+import { readYaml } from '../../shared/yaml.js';
 import { callIdentity, type CallExecutor } from './calls.js';
 import { ExperimentExecution, waitForExecution } from './execution.js';
 import {
@@ -40,6 +43,7 @@ import { Recipe } from '../loaders/recipe.js';
 import { Policy } from '../policy/index.js';
 import {
   assertDefinitionLock,
+  restoreInstallation,
   definitionArchiveId,
   lockDefinition,
   readResourceOrigins,
@@ -99,6 +103,8 @@ export interface RunSession {
 }
 
 export interface RunOptions {
+  native?: import('../loaders/native-inputs.js').NativeOptions;
+  allowNativeAuthInDocker?: boolean;
   [workerAttempt]?: WatchdogAttempt;
   id?: string;
   signal?: AbortSignal;
@@ -199,7 +205,15 @@ export class Manager {
   run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
     const session: RunSession = { controller: new AbortController() };
     const execute = (attempt: AttemptOptions) =>
-      this.execute(recipePath, attempt, session);
+      dockerAuthConsent.run(attempt.allowNativeAuthInDocker === true, () => {
+        const inputs = new NativeInputs(
+          attempt.native,
+          attempt.id ? this.artifactsFor(safeId(attempt.id)) : undefined,
+        );
+        return this.execute(recipePath, attempt, session, inputs).finally(() =>
+          inputs.dispose(),
+        );
+      });
     const job = options[workerAttempt]
       ? execute(options)
       : runWithWatchdog(this, recipePath, options, session, execute);
@@ -364,6 +378,7 @@ export class Manager {
     recipePath: string,
     options: AttemptOptions,
     session: RunSession,
+    nativeInputs: NativeInputs,
   ): Promise<JsonObject> {
     const continuing = options.resume === true;
     const attempt = options[workerAttempt];
@@ -377,6 +392,7 @@ export class Manager {
         sourcePath: recipePath,
         rootDirectory: this.rootDirectory,
         runtimeDirectory: this.directory,
+        nativeInputs,
       });
     try {
       if (continuing || attempt) {
@@ -424,6 +440,7 @@ export class Manager {
         recipePath,
         options,
         { id, continuing, recipe },
+        nativeInputs,
         controller,
         releaseLock,
       );
@@ -436,10 +453,15 @@ export class Manager {
     recipePath: string,
     options: AttemptOptions,
     identity: { id: string; continuing: boolean; recipe: Recipe },
+    nativeInputs: NativeInputs,
     controller: AbortController,
     releaseLock: () => Promise<void>,
   ): Promise<JsonObject> {
-    const { id, continuing } = identity;
+    const { id } = identity;
+    let continuing = identity.continuing;
+    const retrySignal = options.signal
+      ? AbortSignal.any([controller.signal, options.signal])
+      : controller.signal;
     const facts = this.records(id);
     let execution: RuntimeContext;
     const records = new ExperimentRecords(id, facts);
@@ -481,6 +503,28 @@ export class Manager {
         resumedRecord = readExperimentRecord(await this.get(id));
         if (resumedRecord.id !== id)
           throw new Error('Experiment identity mismatch');
+        retrySignal.throwIfAborted();
+        if (
+          resumedRecord.initializationPending === true &&
+          (resumedRecord.status === 'failed' ||
+            resumedRecord.status === 'cancelled') &&
+          !(await optionalFact(facts, 'definitions', id))
+        ) {
+          recipe = await Recipe.fromJSON(
+            options.declaration ?? (await readYaml(recipePath)),
+            this.options.registry,
+            {
+              sourcePath: recipePath,
+              rootDirectory: this.rootDirectory,
+              runtimeDirectory: this.directory,
+              nativeInputs,
+            },
+          );
+          publishLogRedactor(options, recipe);
+          continuing = false;
+        }
+      }
+      if (continuing && resumedRecord) {
         const locked = await records.definition();
         assertDefinitionLock(locked);
         if (
@@ -504,6 +548,8 @@ export class Manager {
             sourcePath: string(source.policySourcePath),
             contracts: this.options.registry,
           });
+        await restoreInstallation(locked, execution.artifacts, resources);
+        nativeInputs.previous = locked;
         const priorRetry = object(locked.retry ?? {});
         const oldPolicyInputs = (source: JsonObject) => {
           const policy = object(object(source.recipe).policy);
@@ -530,6 +576,10 @@ export class Manager {
             sourcePath: recipePath,
             rootDirectory: this.rootDirectory,
             runtimeDirectory: this.directory,
+            nativeInputs,
+            ...(locked.program
+              ? { lockedProgram: object(locked.program) }
+              : {}),
             ...lockedEvolution(locked),
           },
         );
@@ -559,7 +609,10 @@ export class Manager {
             ...(recovery ? { recovery: { ...recovery } } : {}),
           },
           locked,
+          retrySignal,
+          nativeInputs.metadata,
         );
+        retrySignal.throwIfAborted();
         if (restore && locked.policyApplicationConfig === true)
           assertRetryApplicationState(
             readPolicy(),
@@ -575,6 +628,7 @@ export class Manager {
             ...lockedEvolution(definition),
           },
         );
+        retrySignal.throwIfAborted();
         await archiveUnresolvedCleanup(facts, id, archiveId);
         await records.lockDefinition(definition, {
           ref: archiveId,
@@ -583,7 +637,8 @@ export class Manager {
         resourceOrigins = readResourceOrigins(definition);
       } else {
         await assertCleanupResolved(facts, id);
-        await records.assertNew();
+        if (!resumedRecord) await records.assertNew();
+        else retrySignal.throwIfAborted();
       }
     } catch (error) {
       await releaseLock();
@@ -792,6 +847,10 @@ export class Manager {
           this.options.registry,
           artifacts,
           resources,
+          undefined,
+          undefined,
+          signal,
+          nativeInputs.metadata,
         );
         definition = locked;
         await records.lockDefinition(locked);
@@ -818,8 +877,23 @@ export class Manager {
         bindingVersions: definition && object(definition.bindingVersions),
       });
       activeEvolution = activation;
+      // Calls and the evolution windows that consume them must agree on order.
+      // A backwards wall-clock adjustment must not hide a completed call from
+      // its own boundary. Keep this clock local to this execution.
+      let epoch = Date.now();
+      let anchor = performance.now();
+      const evidenceTime = () => {
+        const tick = performance.now();
+        const wall = Date.now();
+        const projected = epoch + Math.floor(tick - anchor);
+        if (wall <= projected) return projected;
+        epoch = wall;
+        anchor = tick;
+        return wall;
+      };
       const { calls, experimentFacts, isAgentBinding, invokeBinding } =
         environment.bind({
+          evidenceTime,
           bindings: activation.bindings,
           application: recipe.application.toJSON(),
           ...prepareEvolutionAgents(
@@ -978,6 +1052,7 @@ export class Manager {
       }
       const root = context('_root', 'root');
       const evolution = new RuntimeEvolutionCoordinator({
+        evidenceTime,
         context: root,
         diagnose,
         summaryEvidence:
@@ -1098,6 +1173,30 @@ export class Manager {
         const partial = await readPartialOutput();
         if (partial !== undefined) complete.partialOutput = partial;
       }
+      if (
+        result.status === 'succeeded' &&
+        recipe.application.pluginId === 'application.harness'
+      ) {
+        try {
+          const { saveHarnessResult } = await import('./export-harness.js');
+          const saved = await saveHarnessResult(this, id, complete);
+          if (saved)
+            complete.result = {
+              ...saved,
+              harness: recipe.application.config.harness ?? null,
+            };
+        } catch (error) {
+          // An export error must never discard an otherwise valid selection.
+          const code = (error as NodeJS.ErrnoException).code;
+          complete.result = {
+            error:
+              code === 'EEXIST'
+                ? 'Result already exists. Existing files were preserved.'
+                : 'Standalone export failed.',
+            retry: 'arsi export-harness ' + id + ' <new-directory>',
+          };
+        }
+      }
       await cleanup.markPending();
       terminalSaveAttempted = true;
       await records.saveExperiment(complete);
@@ -1156,6 +1255,7 @@ export class Manager {
       terminalSaveAttempted = true;
       await records.saveExperiment({
         ...previous,
+        ...(!definition ? { initializationPending: true } : {}),
         ...(retryRef
           ? {
               recipeId: recipe.id,

@@ -80,9 +80,20 @@ export async function syntheticPoint(
   summary: JsonObject | null,
   workload: JsonObject,
   expectedConcurrency: JsonValue | undefined,
+  identity?: { unitId: string; bundleDigest: JsonValue | undefined },
 ): Promise<{ workload: JsonObject; metrics: JsonObject } | null> {
-  if (summary?.kind !== 'aisbench-native' || summary.phase !== 'performance')
-    return null;
+  if (summary?.phase !== 'performance') return null;
+  if (identity) {
+    if (
+      summary.kind !== 'aisbench' ||
+      summary.schemaVersion !== 2 ||
+      summary.unitId !== identity.unitId ||
+      typeof identity.bundleDigest !== 'string' ||
+      !identity.bundleDigest ||
+      summary.bundleDigest !== identity.bundleDigest
+    )
+      return null;
+  } else if (summary.kind !== 'aisbench-native') return null;
   const groups = summary.groups;
   if (!Array.isArray(groups) || groups.length !== 1) return null;
   const group = object(groups[0]);

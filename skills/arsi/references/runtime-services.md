@@ -2,25 +2,25 @@
 
 Use the current `context` supplied to an Application action handler or an operation's `execute` for experiment-scoped calls. `create(config, services)` receives host services but does not establish an active experiment. Do not call recordCandidate on `runtime.context` outside Manager execution, manually forge a scope, or destructure methods that require `this`.
 
-| Call                                                                | Result / ownership                                                              |
-| ------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
-| `artifacts.putJson(value)`                                          | `Promise<string>` content ref                                                   |
-| `artifacts.readJson(ref)`                                           | `Promise<JsonValue>`                                                            |
-| `artifacts.capture(directory)`                                      | File-tree artifact ref                                                          |
-| `artifacts.materialize(ref, directory)`                             | Restores a file tree into a new/empty real directory; no merge/overwrite        |
-| `readCandidate(ref)`                                                | `{ ref, artifactRef, parentRef, experimentId }`                                 |
-| `recordCandidate(artifactRef, parentRef)`                           | Candidate **ref string**; parent is string or null, not an object argument      |
-| `workspaces.create(artifactRef?, parentCandidateRef?)`              | `{ ref, directory, parentCandidateRef }`; release in finally                    |
-| `workspaces.read(ref)` / `release(ref)`                             | Workspace lookup / cleanup                                                      |
-| `application(input)`                                                | Controlled Application lifecycle call                                           |
-| `applicationMetadata()`                                             | Current target, capabilities and initial candidate identity                     |
-| `withInstance(candidateRef, capability, async execution => result)` | Owns acquire/release around callback; use `execution.directory` for AgentBundle |
-| `recordMeasurement(measurement)`                                    | Measurement ref string; validates ownership and all referenced structures       |
-| `readMeasurement(ref)`                                              | Owned Measurement JSON                                                          |
+| Call                                                                | Result / ownership                                                                                    |
+| ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `artifacts.putJson(value)`                                          | `Promise<string>` content ref                                                                         |
+| `artifacts.readJson(ref)`                                           | `Promise<JsonValue>`                                                                                  |
+| `artifacts.capture(directory)`                                      | File-tree artifact ref                                                                                |
+| `artifacts.materialize(ref, directory)`                             | Restores a file tree into a new/empty real directory; no merge/overwrite                              |
+| `readCandidate(ref)`                                                | `{ ref, artifactRef, parentRef, experimentId }`                                                       |
+| `recordCandidate(artifactRef, parentRef)`                           | Candidate **ref string**; parent is string or null, not an object argument                            |
+| `workspaces.create(artifactRef?, parentCandidateRef?)`              | `{ ref, directory, parentCandidateRef }`; release in finally                                          |
+| `workspaces.read(ref)` / `release(ref)`                             | Workspace lookup / cleanup                                                                            |
+| `application(input)`                                                | Controlled Application lifecycle call                                                                 |
+| `applicationMetadata()`                                             | Current target, capabilities and initial candidate identity                                           |
+| `withInstance(candidateRef, capability, async execution => result)` | Owns acquire/release around callback; use `execution.directory` for DSH plugin                        |
+| `recordMeasurement(measurement)`                                    | Measurement ref string; validates ownership and all referenced structures                             |
+| `readMeasurement(ref)`                                              | Owned Measurement JSON                                                                                |
 | `readEvidence(refs, { view?, maxBytes?, format?: 'files' })`        | Authorized evidence (bounded JSON previews by default, or full redacted files with `format: 'files'`) |
-| `invoke(bindingKey, input)`                                         | Controlled validated dependency call                                            |
-| `invokeAgent(agentRef, input)`                                      | Selects the Recipe binding by `agentRef` and sends `input` to the Agent         |
-| `charge(metric, amount)`                                            | Charges actual nonnegative usage; e.g. evaluator `evaluationRuns`               |
+| `invoke(bindingKey, input)`                                         | Controlled validated dependency call                                                                  |
+| `invokeAgent(agentRef, input)`                                      | Selects the Recipe binding by `agentRef` and sends `input` to the Agent                               |
+| `charge(metric, amount)`                                            | Charges actual nonnegative usage; e.g. evaluator `evaluationRuns`                                     |
 
 Execution context also supplies `experimentId`, `callId`, `bindingId`, `idempotencyKey`, `signal` and `cleanup`. Propagate signal into external requests. The owner of an external effect must bound it and reconcile uncertain outcomes before retrying. `dispose()` releases plugin-owned resources; Runtime disposal is required even on error.
 

@@ -278,8 +278,7 @@ test('a rejected Target path skips the Application factory and still probes othe
   let creations = 0;
   f.runtime.registry.registerApplication({
     id: 'test.file-application',
-    configSchema: f.runtime.registry.get('application.agentbundle')
-      .configSchema,
+    configSchema: f.runtime.registry.get('application.harness').configSchema,
     actions: unusedApplicationActions,
     async create() {
       creations++;

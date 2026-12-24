@@ -23,7 +23,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'agent.opencode',
       'agent.pi',
       'agent.trae',
-      'application.agentbundle',
+      'application.harness',
       'application.inference',
       'application.kernel',
       'evaluator.agentbench',
@@ -44,6 +44,7 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
     ]);
     assert.deepEqual(catalog.policies.sort(), [
       'policy.gepa',
+      'policy.greedy',
       'policy.gym-rsi',
       'policy.harness2',
       'policy.memory.dreaming',

@@ -2,24 +2,145 @@
 
 [English](configuration.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-本指南介绍实验的配置方式，包括 Recipe 字段、Agent 后端与环境变量、指标选择，以及各层限制和预算的生效规则。
+## 官方发布版和源码优化
+
+可以从 [Codex Skill 示例](../../../examples/harness/codex-greedy/runtime/recipe.yaml) 开始。在 `evaluator.yaml` 中指定任务、模型、Solver、`runtime`、`capabilities` 和 `resources`。在 `recipe.yaml` 中引用它，选择算法、优化用的 Agent、迭代次数和编辑权限。选择资源格式前，先查阅 [Solver 能力表](solver-matrix_zh.md)。
+
+使用托管发行版时，省略 `evaluation.solver.config.runtime` 或填写 `version: latest`，每个实验只解析一次版本。用 `runtime.version` 固定版本。单文件程序填写 `runtime.path`，恢复实验时沿用锁定的副本。程序依赖配套文件时请提供完整工程。若版本查询失败，恢复网络后可用原实验 ID 加 `--resume` 重试。
+
+- 已安装的程序使用 `runtime: { source: local }`。发行版可默认使用最新版或指定版本。普通运行自动从当前用户的原生目录捕获可支持的资源，包括未授权修改的评测输入。只在可信环境运行，插件可能执行代码。指定版本与已识别的本地版本不一致时跳过发现。没有安装资源时从空基线或内置资源开始。
+- 用 `optimization.discovery: false` 关闭简写 Recipe 的本机发现。显式基线、Artifact 或 Evaluator 的 `resources` 优先。指定源码工程时，只使用指定的工程和资源，源码编辑还要求授权并指定 `source.include`。恢复实验沿用锁定的自动捕获快照。
+- 需要指定其他安装时，为 Doctor 和 Run 传相同的 `--home`、`--scope` 和 `--executable`。DSH 默认选择 headless 配置，其他配置可直接指定其目录。Custom 没有约定目录，可指定资源路径或显式提供安装目录。
+
+官方发行版沿用原有运行方式，不主动拉取源码。用户提供工程时指定 `runtime.path`，保留对应原生协议就继续使用原生 Solver。Evaluator 识别已支持的标准工程。显式指定的 `runtime.build` 优先。CLI 适配器支持用 `runtime.entry` 指定不同的入口，Python 和 SDK 适配器要求保留原生工程结构。全新 Agent 协议使用 `custom`。
+
+[自研程序示例](../../../examples/harness/custom-greedy/source/recipe.yaml) 使用 `name: custom` 和 `runtime.path`，不需要编写 Evaluator 插件。目录使用 `runtime.entry` 指定入口，必要时用 `runtime.build` 构建。默认从标准输入接收提示并向标准输出写答案。`invocation.args: ["--task", "{task}"]` 将题目作为一个参数传入。程序可读取 `ARSI_SKILLS_DIR` 目录内的技能。
+
+简写配置统一使用 `algorithm: greedy`。对应的 `policy.greedy` 在相同任务上比较新候选和当前最优候选，默认按 `successRate` 选优，平分保留原候选。用 `optimization.editable` 指定优化对象。
+
+| 可编辑范围        | 允许的改动                                                                                                                    |
+| ----------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `[skill]`         | 创建或修改 Skill 的 Markdown 文件。即使提供源码，工程也保持只读。                                                             |
+| `[source]`        | 仅修改所提供工程内匹配 `optimization.source.include` 的文件。                                                                 |
+| `[source, skill]` | 在同一个候选中同时优化源码与 Skill，配置见下方。                                                                              |
+| 具名资源          | 指定具体文件、字段和操作。增加 `source: true` 和源码范围即可[联合优化](../../../examples/harness/dsh-greedy/joint/recipe.yaml)。 |
+
+```yaml
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+worker: agent.codex
+optimization:
+  editable: [source, skill]
+  source:
+    include: ['src/**/*.ts']
+    protected: ['src/auth/**']
+    changes: [modify]
+```
+
+允许修改源码时，Portable 产物摘要随候选变化。构建配方和目标平台仍是固定比较条件。只优化资源时，运行产物也必须保持一致。
+
+[计算器示例](../../../examples/harness/custom-greedy/joint/recipe.yaml)同时修改 `project/` 下的源码模块和 `resources/` 下的 Skill。只授权目标模块，保护测试、依赖锁和访问控制。捕获前移除凭证和私有文件。
+
+完整 Recipe 也能用 [WikiSkill](../../../examples/harness/dsh-wikiskill/recipe.yaml) 等现有策略。使用标准 Evaluator 时可省略 `application.config.harness` 和默认的 `root: resources`。Gym 仍需指定 Harness 名称。纯源码目录使用 `root: source`，同时提供源码和独立资源目录时使用 `root: project`。`plugins/` 是原生资源目录下的子目录。通过 Target 限定可编辑路径，除非需要修改插件清单，否则应保护该文件。
+
+使用完整 Recipe 时，Target 决定项目是否允许修改源码。如果 Evaluator 已通过 `runtime.path` 指定源码目录，可以省略 `application.config.baseline`。使用 `root: project` 时，仍可通过 `application.config.resources` 单独指定资源目录。合并时，空目录不提供额外文件。对于资源或项目基线，ARSI 在捕获初始候选前合并基线资源和 Evaluator Binding 明确指定的资源。两个来源出现相同的资源 ID 时，即使文件内容不同，也会报错，请只在一处声明。加载额外资源不会扩大 Target 的编辑权限。纯源码基线中，Binding 提供的资源保持固定。Greedy 的预检和实际评测使用相同的显式 `unitIds`。
+
+[Gym](../../../examples/harness/dsh-gym-gaia/README.md) 自行管理运行时，仅接受 DSH 插件。临时传输清单不进入导出结果。
+
+[SWE-bench Pro 示例](../../../examples/harness/README.zh-CN.md#swe-bench-pro)在 Docker 中使用 Codex 发行版和 Pi 优化 Agent 运行一道 Ansible 任务。
+
+## 选择允许优化的资源
+
+按快照中的实际名称授权。[插件示例](../../../examples/harness/codex-greedy/runtime/plugin/recipe.yaml)只选择指定插件内的一个 Skill。未选路径保持只读。
+
+下面的片段适用于已捕获对应资源并显式声明 `enabled` 的 Codex。允许修改插件内指定文件、禁用该插件、启用指定 MCP 服务及调整一个参数。该授权不能改 MCP 地址，也不能重新启用插件。
+
+```yaml
+optimization:
+  editable:
+    plugins:
+      - name: arithmetic
+        include: [skills/check-product/SKILL.md]
+        operations: [modify, disable]
+    mcpServers:
+      - name: proof
+        operations: [enable]
+    nativeConfig:
+      fields:
+        /agents/max_threads: { type: integer, min: 1, max: 3 }
+```
+
+- `create`、`modify`、`delete` 分别控制文件新增、修改和删除。使用 `include` 指定插件内部的相对路径。授权整个插件目录时也涵盖 Solver 声明的隐藏清单文件。`protected` 优先。每轮同时检查相对父候选及最初基线的变化，无法通过先删除再重建绕过修改权限。
+- `enable` 和 `disable` 分别限定一个变更方向。Codex 在已捕获的 TOML 中操作唯一的插件或 MCP 注册。其他 Harness 选择命名资源并通过 `activation.json` 表示候选状态。每轮校验发生变化的 ID 及方向，单独授权开关不会放开内容。显式操作与 `nativeConfig.fields` 配合使用，不允许放开整个配置文件。
+
+`plugins: [arithmetic]` 授权整个包。`include` 指定包内已经存在的相对路径，默认情况下单文件只允许修改，目录允许修改和新建内部文件。未选中的插件清单、Hooks 和代码保持原样。禁止使用通配符、链接和上级路径，重复和重叠选择会报错。授权整个插件时，优化可能改变拥有求解程序权限的执行代码。
+
+删除整个资源时，指定 `operations: [delete]` 并省略 `include`，删除最后一个文件时一起移除对应注册项。新增资源需按名称授权 `create`。
+
+从空基线创建本地 Skill 和插件时，选择 `worker: agent.pi`，在 `optimization` 中按名称授权。
+
+```yaml
+optimization:
+  discovery: false
+  editable:
+    skills: [{ name: verification, operations: [create, modify] }]
+    plugins: [{ name: engineering, operations: [create, modify] }]
+```
+
+若只允许停用 [Qwen Code 的 verify Skill](../../../examples/harness/qwencode-greedy/runtime/recipe.yaml)，将目标改为停用该技能，将 `optimization.editable.skills` 替换为 `[{ name: verify, operations: [disable] }]`。去掉文件级 `include`，保留原文件内容。
+
+多文件预设每步默认最多修改 8 个文件、256 KiB，单技能预设默认 1 个文件、64 KiB。预算必须是正整数。源码默认仅允许修改。可用命名资源的 `changes` 或 `optimization.source.changes` 限定操作。删除需明确授权 `delete`。自动检查通过后仍要审查差异。
+
+在评测文件中用 `resources.activation` 声明初始值，或从带有 `activation.json` 的目录开始，二者只选一个。未指定时默认启用。候选状态示例为 `{"skills/verify":false,"plugins/inspection":true}`。使用规范 ID，例如 Pi 的 `extensions/review`。关闭整个插件会同时排除内部资源。`include` 只约束内容改动。评测、重放和独立导出仅包含生效文件。停用全部资源时，导出可以没有可运行资源文件。可在 `candidate.json` 查看操作。
+
+### 限定可修改的配置字段
+
+TOML、JSON 或 YAML 中已有的标量字段用斜杠分段，名称中的点保持原义。支持 `boolean`、`integer`、`number` 和 `string`。可用 `values` 限制取值集合，数值可设 `min` 和 `max`。命名的 `mcpServers` 条目也能用 `fields` 限定 JSON 文件。其余字段的解析结果必须保持一致。Solver 仍会校验最终配置。只有允许修改全部设置时才授权整份文件。
+
+在插件或子 Agent 等命名目录中，`fields` 必须配合 `include` 精确选中一个已有配置文件，只允许修改该文件。对于已有字符串列表，`type: array` 必须枚举允许的完整组合。下例允许修改审核角色指令并在两组 MCP 工具之间选择。未列出的组合和空列表均不在本例授权范围内。
+
+```yaml
+optimization:
+  editable:
+    subagents:
+      - name: reviewer
+        include: [agent.toml]
+        fields:
+          /developer_instructions: { type: string }
+    nativeConfig:
+      fields:
+        /mcp_servers/proof/enabled_tools:
+          type: array
+          values: [[verify_receipt], [verify_receipt, optional_audit]]
+```
+
+通过 `mcp/<name>.json` 修改指定 MCP 服务的描述文件，其他服务保持固定。DSH 使用 `nativeConfig.fields` 选择 `cordis.patch.yml` 中受支持的字段。
+
+### 创作来源与联网检索
+
+初始 Evaluator YAML 可以声明本地文件或明确指定的 HTTPS Git 资源。例如把 `resources.skills` 设为 `[{ git: https://github.com/your-org/your-repo.git, ref: v1.0, path: skills/product }]`。Evaluator SDK 下载该资源，ARSI 捕获文件并记录实际提交号。需要在多次启动时复现同一版本，请填写提交号。候选编辑只作用于捕获的文件，不能给 Evaluator 模板添加 Git 来源。新建 Skill 或插件时由优化器在本地编写内容。
+
+显式操作、测试源码策略和可选检索复用 `policy.greedy` 并使用只返回文本的 `agent.pi`。目标 Solver 可以不同。Worker 接收限量的可编辑文本、目标和反馈摘要，不开放 Shell、文件系统工具或子 Agent。Application 校验每份完整文件和预算，再与初始基线比对。这个流程中新写的文件标记为 `arsi-authored`，修改或删除原有文件标记为 `user-provided`，无法确认创作方式的编辑器新增文件标记为 `candidate-created`。在导出的 `candidate.json` 中查看 `resourceChanges`。预览另列实际安装变更。
+
+默认关闭联网检索。需要参考公开方案时，在 `optimization` 下添加 `research: { endpoint: "https://search.example.org/find", query: "inspection checklist design" }`，将示例地址换成可信 HTTPS 服务。只通过 `q` 发送明确指定的公开查询。服务返回 JSON 的 `results[].snippet`。拒绝跳转、附件和超过 64 KiB 的响应。最多使用五段文字，每段至多 600 个字符。不会跟随结果链接下载插件。运行前仍需检查生成的代码。Worker 限制不能替代针对 Harness、上游依赖安装、自定义构建命令和自定义实验的环境隔离。
 
 ## Recipe 字段与绑定覆盖
 
 Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getting-started_zh.md#2-编写-recipe-并选择内置-policy)：
 
-| 字段            | 必填 | 职责                                     | 填写方式                                                                                                                                                                     |
-| --------------- | ---- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion` | 是   | 指定 Recipe 的格式版本。                 | 填写 Recipe 所使用的协议版本标识，如 `rsi.recipe/v1`（当前仅支持此版本）。                                                                                                   |
-| `id`            | 是   | 为这份实验配置命名。                     | 如 `my-terminal-skills`；某次运行的实验 ID 可通过 CLI 的 `--id` 指定。                                                                                                       |
-| `description`   | 否   | 说明这份配置的用途。                     | 填写一段说明文字。                                                                                                                                                           |
-| `application`   | 是   | 指定优化对象及其管理方式。               | `plugin` 填 Application ID，如 `application.agentbundle`；`config` 填该实现需要的参数，如 `target`、`baseline`。 详见 [Application](built-in-components_zh.md#application)。 |
-| `policy`        | 是   | 选择实验流程，并提供流程参数和初始数据。 | `id` 填 Policy ID，如 `policy.wikiskill`；`config` 填Policy规定需要的参数值，如轮数、数据集等；`input` 填Policy规定需要的输入数据，如初始候选等。                            |
-| `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                              |
-| `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                    |
-| `memory` | 否 | 按边界更新经验。 | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。 |
-| `watchdog` | 否 | 实验出错时自动处理。 | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。 |
-| `reflection` | 否 | 修订指定绑定的资源或参数。 | 省略时沿用 Policy 设置。`true` 要求 Policy 已提供配置文件。可设为 `false` 关闭，或用 `{ configFile: ./reflection.yaml }` 指定完整配置文件，其中至少声明 `targets.include` 或 `targets.parameters` 之一。见 [Reflection](reflection_zh.md)。 |
+| 字段            | 必填 | 职责                                     | 填写方式                                                                                                                                                                                                                                    |
+| --------------- | ---- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion` | 是   | 指定 Recipe 的格式版本。                 | 填写 Recipe 所使用的协议版本标识，如 `rsi.recipe/v1`（当前仅支持此版本）。                                                                                                                                                                  |
+| `id`            | 是   | 为这份实验配置命名。                     | 如 `my-terminal-skills`；某次运行的实验 ID 可通过 CLI 的 `--id` 指定。                                                                                                                                                                      |
+| `description`   | 否   | 说明这份配置的用途。                     | 填写一段说明文字。                                                                                                                                                                                                                          |
+| `application`   | 是   | 指定优化对象及其管理方式。               | `plugin` 填 Application ID，如 `application.harness`；`config` 填该实现需要的参数，如 `target`、`baseline`。 详见 [Application](built-in-components_zh.md#application)。                                                                    |
+| `policy`        | 是   | 选择实验流程，并提供流程参数和初始数据。 | `id` 填 Policy ID，如 `policy.wikiskill`；`config` 填Policy规定需要的参数值，如轮数、数据集等；`input` 填Policy规定需要的输入数据，如初始候选等。                                                                                           |
+| `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                                                                                             |
+| `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
+| `memory`        | 否   | 按边界更新经验。                         | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。                                                                                                                                                                   |
+| `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
+| `reflection`    | 否   | 修订指定绑定的资源或参数。               | 省略时沿用 Policy 设置。`true` 要求 Policy 已提供配置文件。可设为 `false` 关闭，或用 `{ configFile: ./reflection.yaml }` 指定完整配置文件，其中至少声明 `targets.include` 或 `targets.parameters` 之一。见 [Reflection](reflection_zh.md)。 |
 
 - Recipe 中的 `config` 用来配置所选的 Application、Policy 或插件，具体字段和填写要求由各自的配置 Schema 定义。
   - 填写时可以沿用 Schema 默认值，插件绑定还可继承 Policy 的默认配置；
@@ -48,6 +169,8 @@ RSI 不会自动加载 `.env` 文件，需要在启动 CLI 的进程中导出变
 
 Evaluator 插件使用已安装的 Evaluator SDK 的配置类型和解析器。RSI 绑定候选实例、选定任务和本次调用的输出目录，将 SDK 解析后的配置写入文件，再扣除评测预算。凭据使用环境变量引用。SDK 在评测启动时应用默认值并校验 benchmark 专属参数，此时出错会消耗一次 `evaluationRuns` 预算。
 
+当 `application.harness` 使用 `evaluator.agentbench` 时，ARSI 会在保存恢复设置或导出回放配置前检查 Evaluator 配置。API Key 请写成 `${MODEL_API_KEY}`，也可以按 Solver 的支持情况使用原生登录。Watchdog 恢复时不能覆盖这些凭证变量。Policy、优化用的 Agent 和其他插件按各自的规则校验配置。
+
 `evaluator.agentbench` 的 `services` 配置被测 Agent 在基准任务中使用的模型服务，与优化流程中的 `agent` 绑定分别配置。下面以 TerminalBench 4.0 为例：
 
 ```yaml
@@ -56,11 +179,16 @@ bindings:
   evaluator:
     plugin: evaluator.agentbench
     config:
+      protocol: harness
       services:
         default:
           model: ${EVALUATOR_MODEL_NAME}
           base_url: ${MODEL_ENDPOINT}
           api_key: ${MODEL_API_KEY}
+      evaluation:
+        solver:
+          name: dsh
+          config: { runtime: { version: 0.2.2-rc.1 } }
       benchmark:
         name: terminalbench
         version: '4.0'
@@ -68,11 +196,11 @@ bindings:
 
 `services.default` 中的 `model`、`base_url` 和 `api_key` 分别指定模型名称、服务地址和凭据环境变量引用。
 
-AgentBench 将候选 Bundle 绑定到 `agentbundle` solver，并用 Policy 指定的任务 ID 替换采样、偏移及任务数量限制。
+AgentBench Binding 保持评测条件固定，按需把完整的候选资源目录和源码目录分别绑定到 `evaluation.solver.config.resources.path` 与 `evaluation.solver.config.runtime.path`。每次调用都会按所选任务 ID 生成[可独立复测的配置](running-experiments_zh.md#独立复测-harness-候选)，保留原始模板。
 
-如果优化器需要任务的公开提示词，可在 Evaluator 配置中设置 `run.includeTaskAnswer: true`，使 SDK 保存任务数据。RSI 将其中的公开提示词作为 `task-input` 执行证据提供给后续插件，参考答案仍保留在私有原生记录中。
+如果优化器需要任务的公开提示词，可在 Evaluator 配置中设置 `evaluation.includeTaskAnswer: true`，使 SDK 保存任务数据。RSI 将其中的公开提示词作为 `task-input` 执行证据提供给后续插件，参考答案仍保留在私有原生记录中。
 
-InferenceBench 通过 `benchmark.workload` 接收推理负载，通过 `benchmark.concurrency` 接收并发点，通过 `target.load` 接收压测机设置。ARSI 从当前 Application 实例取得模型、端点和凭据引用，填入 `target.service`。AISBench 通过 SSH 连接压测机。其他服务选项写在 `target.service` 中，凭据引用在 `application.config.credentials.apiKeyEnv` 中配置。[网格搜索 Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) 展示了并发数为 4 的 AgentX 回放配置。
+InferenceBench 通过 `evaluation.workload` 接收推理负载，通过 `evaluation.concurrency` 接收并发点，通过 `evaluation.target.load` 接收压测机设置。ARSI 从当前 Application 实例取得模型、端点和凭据引用，填入 `evaluation.target.service`。AISBench 通过 SSH 连接压测机。其他服务选项写在 `evaluation.target.service` 中，凭据引用在 `application.config.credentials.apiKeyEnv` 中配置。[网格搜索 Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) 展示了并发数为 4 的 AgentX 回放配置。
 
 OperatorBench 使用 SDK 的 `kernel` benchmark 和 RSI 的 `task.directory`。内置算子搜索会为该评测器设置 `task.requireReplay: true`。Doctor 和评测器初始化都会在首次评测前检查 `task.json` 中的回放声明并读取适配器。独立的常规评测可以省略该设置和回放适配器。选定 case 后，RSI 会在获取候选实例前生成并校验本次评测的完整 SDK 配置。kernel replay 使用 operator 模式。Recipe 必须省略整个 `services` 字段，填写空对象也会报错。`repeat`、`python`、`profiling` 等算子参数直接写在 `benchmark.config` 下。OperatorBench 在 SDK 任务清单、`evaluate` 响应和已完成评测的测量条件中显式记录算子格式（`triton-ascend` 或 `ascendc`）。RSI 用候选源码和参考实现生成清单，绑定选定的 case 和 seed，并在调用目录内保存索引和结果。执行 `profile` 时会开启采集并禁用缓存。参见[算子 Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml)。
 
@@ -135,13 +263,13 @@ settings:
 - **用户负责准备环境**：安装或更新所选 CLI，并在 Recipe 中选择对应的 Agent 后端。使用启动 RSI 的同一系统用户完成 CLI 登录或模型服务配置，再通过 CLI 确认模型可用。已有配置可直接沿用，无需在 Recipe 中重复填写 API 地址和密钥。
 - **RSI** 准备工作区、提示词和会话，运行 CLI，校验结果，并清理临时文件和进程。
 
-| 后端 | 安装与配置说明 | 登录或验证 | Recipe 的 `plugin` |
-| --- | --- | --- | --- |
-| Codex | [官方文档](https://developers.openai.com/codex/cli/) | `codex login` 登录，`codex login status` 检查；运行 `codex` 验证模型 | `agent.codex` |
-| Claude Code 2.1.248 或更高版本 | [官方文档](https://code.claude.com/docs/en/setup) | `claude auth login` 登录，`claude auth status` 检查；运行 `claude` 验证模型 | `agent.claudecode` |
-| DSH | [官方文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | 配置 headless profile 后，运行 `dsh --profile headless "Reply with OK."` 验证模型 | `agent.dsh` |
-| OpenCode V2 | [官方文档](https://opencode.ai/docs/cli/)；`npm install -g @opencode/cli` | 运行 `opencode` 配置并验证模型 | `agent.opencode` |
-| TRAE CLI | [官方文档](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh) | 沿用 CLI 的 API 配置，或用 `traecli login status` 检查账号登录状态 | `agent.trae` |
+| 后端                           | 安装与配置说明                                                                   | 登录或验证                                                                        | Recipe 的 `plugin` |
+| ------------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------ |
+| Codex                          | [官方文档](https://developers.openai.com/codex/cli/)                             | `codex login` 登录，`codex login status` 检查；运行 `codex` 验证模型              | `agent.codex`      |
+| Claude Code 2.1.248 或更高版本 | [官方文档](https://code.claude.com/docs/en/setup)                                | `claude auth login` 登录，`claude auth status` 检查；运行 `claude` 验证模型       | `agent.claudecode` |
+| DSH                            | [官方文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | 配置 headless profile 后，运行 `dsh --profile headless "Reply with OK."` 验证模型 | `agent.dsh`        |
+| OpenCode V2                    | [官方文档](https://opencode.ai/docs/cli/)；`npm install -g @opencode/cli`        | 运行 `opencode` 配置并验证模型                                                    | `agent.opencode`   |
+| TRAE CLI                       | [官方文档](https://docs.trae.cn/cli_get-started-with-trae-cli-2?lang=zh)         | 沿用 CLI 的 API 配置，或用 `traecli login status` 检查账号登录状态                | `agent.trae`       |
 
 使用自定义模型服务时，按所选 CLI 的官方说明配置，不必使用账号登录。登录状态检查不等于模型调用成功；请确认 CLI 能正常回答问题。DSH 需要验证 **headless** profile，只配置 Web 界面不够。
 
@@ -158,13 +286,13 @@ bindings:
 
 Codex 和 TRAE CLI 的原生参数分别见 `codex app-server --help` 和 `traecli app-server --help`。RSI 将 Claude Code 参数用于打印模式，将 DSH 参数放在读取标准输入的任务标记 `-` 前，并将 OpenCode 参数传给独立实例的 `run` 命令。
 
-| 后端 | 模型与推理配置写法 |
-| --- | --- |
-| Codex | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']` |
-| Claude Code | `options: ["--model", "sonnet", "--effort", "low"]` |
-| DSH | 在 headless profile 中设置模型。启用会话持久化后，`options: ["--session-id", "existing-session-id"]` 可续接同一数据目录中此前未要求文件交付的 RSI 会话。 |
-| OpenCode V2 | `options: ["--model", "provider/model#variant"]`，其中 `#variant` 后缀可省略。 |
-| TRAE CLI | `options: ["-c", 'model="your-model"']` |
+| 后端        | 模型与推理配置写法                                                                                                                                       |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Codex       | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']`                                                                           |
+| Claude Code | `options: ["--model", "sonnet", "--effort", "low"]`                                                                                                      |
+| DSH         | 在 headless profile 中设置模型。启用会话持久化后，`options: ["--session-id", "existing-session-id"]` 可续接同一数据目录中此前未要求文件交付的 RSI 会话。 |
+| OpenCode V2 | `options: ["--model", "provider/model#variant"]`，其中 `#variant` 后缀可省略。                                                                           |
+| TRAE CLI    | `options: ["-c", 'model="your-model"']`                                                                                                                  |
 
 交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
@@ -174,13 +302,13 @@ Codex 和 TRAE CLI 的原生参数分别见 `codex app-server --help` 和 `traec
 
 RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列后端专用参数也由 RSI 管理。无论参数和值分开填写，还是写成 `--flag=value`，Recipe 校验都会拒绝直接填写的保留参数。如果展开后的参数命中保留规则，调用会在 CLI 启动前报错。Claude Code 的保留短参数也不能通过 `-cv` 等组合写法传入。
 
-| 后端 | 保留的协议参数 |
-| --- | --- |
-| Codex | `--listen`、`--stdio`、`--print-startup-config`、`--startup-sign-out`，以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema`、`generate-internal-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`project_root_markers`、`sandbox_workspace_write.network_access`、`features.multi_agent`、`agents.max_depth` 和 `agents.<role>.config_file`，也保留对 `sandbox_workspace_write`、`features` 和 `agents` 整张表的赋值。`--enable` 和 `--disable` 也保留 `multi_agent`。 |
-| Claude Code | `-p` / `--print`、`--input-format`、`--output-format`、`--verbose`、`--no-session-persistence`、`--forward-subagent-text`、`--json-schema`、`-v`。 |
-| DSH | `--profile`、`--from-default-profile`、`--patch`、`--json`、`--dump-config`、`--dump-config-schema`、`--dump-default-config`。 |
-| OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。 |
-| TRAE CLI | `-v`、`-w` / `--worktree`、`--stdio`、`--listen`、`--ws-*`、`--session-source`、`--code-mode-host` 以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`sandbox_mode`、`sandbox_workspace_write`、`project_root_markers`、`agents` 及其子项。 |
+| 后端        | 保留的协议参数                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Codex       | `--listen`、`--stdio`、`--print-startup-config`、`--startup-sign-out`，以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema`、`generate-internal-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`project_root_markers`、`sandbox_workspace_write.network_access`、`features.multi_agent`、`agents.max_depth` 和 `agents.<role>.config_file`，也保留对 `sandbox_workspace_write`、`features` 和 `agents` 整张表的赋值。`--enable` 和 `--disable` 也保留 `multi_agent`。 |
+| Claude Code | `-p` / `--print`、`--input-format`、`--output-format`、`--verbose`、`--no-session-persistence`、`--forward-subagent-text`、`--json-schema`、`-v`。                                                                                                                                                                                                                                                                                                                                               |
+| DSH         | `--profile`、`--from-default-profile`、`--patch`、`--json`、`--dump-config`、`--dump-config-schema`、`--dump-default-config`。                                                                                                                                                                                                                                                                                                                                                                   |
+| OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。                                                                                                                                                                                                                                                                                                                          |
+| TRAE CLI    | `-v`、`-w` / `--worktree`、`--stdio`、`--listen`、`--ws-*`、`--session-source`、`--code-mode-host` 以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`sandbox_mode`、`sandbox_workspace_write`、`project_root_markers`、`agents` 及其子项。                                                                                                                                                                                      |
 
 ### Agent 权限
 
@@ -242,7 +370,7 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 ## Agent 交付与补交
 
-文件校验失败或缺少必需的交付内容时，Runtime 最多要求补交三次，共用本次调用的预算和截止时间。已通过校验的文件和工具调用会保留。批量 Proposer 按优先级提交合格的改动。若有副本被拒绝，且没有任何改动通过校验，则提案失败。缺少必需的工具提交也会导致交付失败。
+文件校验失败、缺少必需的交付内容，或 JSON 提案未通过格式或 Application 校验时，Runtime 最多要求补交三次，共用本次调用的预算和截止时间。已通过校验的文件和工具调用会保留。批量 Proposer 按优先级提交合格的改动。若有副本被拒绝，且没有任何改动通过校验，则提案失败。缺少必需的工具提交也会导致交付失败。
 
 Runtime 封存 Agent 交付结果后，如果清理临时工作目录遇到权限错误（`EPERM` 或 `EACCES`），会记录警告，交付结果仍可用。警告会标明调用编号及 `agent-delivery/` 下可能需要清理的目录。快照发布失败和取消仍按原规则处理。
 
@@ -258,37 +386,37 @@ Runtime 封存 Agent 交付结果后，如果清理临时工作目录遇到权�
 
 Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺省时”指对应配置最终仍未设置该项的情况；其他层的限制仍可能生效。
 
-| 位置                                  | 配置项                                             | 含义                                                                                                    | 缺省时                                                                            |
-| ------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| Recipe                                | `budget.operations`                                | Runtime 操作调用总数上限，包含嵌套调用。                                                                | 无实验级次数上限。                                                                |
-| Recipe                                | `budget.evaluationRuns`                            | 评测调用总数上限；一次调用可包含多个任务，OperatorBench 的评测和性能分析调用均计入。                    | 无实验级评测次数上限。                                                            |
-| Recipe                                | `budget.elapsedWallMs`                             | 整个实验的经过时间上限，单位毫秒；恢复时包含中断期间，不会重新计时。                                    | 无实验级运行时长上限。                                                            |
-| Recipe                                | `budget.cleanupReserveMs`                          | 释放实例、关闭插件等清理工作的时长上限，单位毫秒，单独计时。                                            | 无 Runtime 清理期限。                                                             |
-| Pi                                    | `maxTokens`                                        | 单次模型请求的最大输出 Token 数。                                                                       | 不发送输出 Token 上限，由模型服务决定。                                           |
-| Pi                                    | `contextWindow`                                    | Pi 用于上下文管理的窗口大小，单位 Token，应与模型能力匹配。                                             | 262144 Token。                                                                    |
-| Pi                                    | `timeoutMs`                                        | 单次模型请求的时长上限，单位毫秒。                                                                      | 底层 HTTP 客户端使用 600000 毫秒（10 分钟）。                                     |
-| Pi                                    | `executionTimeoutMs`                               | 完整 Agent 调用的时长上限，单位毫秒，包含请求、工具、压缩、重试等待和子 Agent。                         | 无整次调用的独立时长上限。                                                        |
+| 位置                                            | 配置项                                             | 含义                                                                                                    | 缺省时                                                                            |
+| ----------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Recipe                                          | `budget.operations`                                | Runtime 操作调用总数上限，包含嵌套调用。                                                                | 无实验级次数上限。                                                                |
+| Recipe                                          | `budget.evaluationRuns`                            | 评测调用总数上限；一次调用可包含多个任务，OperatorBench 的评测和性能分析调用均计入。                    | 无实验级评测次数上限。                                                            |
+| Recipe                                          | `budget.elapsedWallMs`                             | 整个实验的经过时间上限，单位毫秒；恢复时包含中断期间，不会重新计时。                                    | 无实验级运行时长上限。                                                            |
+| Recipe                                          | `budget.cleanupReserveMs`                          | 释放实例、关闭插件等清理工作的时长上限，单位毫秒，单独计时。                                            | 无 Runtime 清理期限。                                                             |
+| Pi                                              | `maxTokens`                                        | 单次模型请求的最大输出 Token 数。                                                                       | 不发送输出 Token 上限，由模型服务决定。                                           |
+| Pi                                              | `contextWindow`                                    | Pi 用于上下文管理的窗口大小，单位 Token，应与模型能力匹配。                                             | 262144 Token。                                                                    |
+| Pi                                              | `timeoutMs`                                        | 单次模型请求的时长上限，单位毫秒。                                                                      | 底层 HTTP 客户端使用 600000 毫秒（10 分钟）。                                     |
+| Pi                                              | `executionTimeoutMs`                               | 完整 Agent 调用的时长上限，单位毫秒，包含请求、工具、压缩、重试等待和子 Agent。                         | 无整次调用的独立时长上限。                                                        |
 | Codex / Claude Code / DSH / OpenCode / TRAE CLI | `timeoutMs`                                        | 完整 Agent 调用的时长上限，单位毫秒。                                                                   | RSI 不为该调用设置独立超时。                                                      |
-| Watchdog | `watchdog.timeoutMs` | Agent 每次排查故障最多可用多少毫秒。 | 默认 30 分钟。如果 Agent 的任务时限更长，则沿用该时限。 |
-| Operator Proposer                     | `modelRequestTimeoutMs`                            | 一个完整模型阶段的共享时长上限，单位毫秒，包含工具续调与子 Agent。                                      | 120000 毫秒（2 分钟）。                                                           |
-| AgentBench Evaluator                  | `services.<service>.maxTokens`                     | 被测 Agent 所用模型服务的每轮输出 Token 上限。                                                          | 由 Solver 或模型服务的默认设置决定。                                              |
-| AgentBench / InferenceBench Evaluator | `run.timeoutSeconds`                               | 单个基准任务一次执行的时长上限，单位秒。                                                                | 使用 SDK 基准 profile 的值；profile 未指定时为 7200 秒（2 小时）。                |
-| OperatorBench Evaluator               | `benchmark.config.timeoutSeconds`                  | 单次算子评测或性能分析的时长上限，单位秒。                                                              | 默认 300 秒。启用性能分析时为 `maxAttempts × attemptTimeoutSeconds + 300` 秒。    |
-| OperatorBench Evaluator               | `benchmark.config.profiling.attemptTimeoutSeconds` | 一次性能分析尝试的时长上限，单位秒。                                                                    | SDK 默认 300 秒（5 分钟）。                                                       |
-| Inference Application                 | `remote.timeoutMs`                                 | 一次远端脚本调用的时长上限，单位毫秒。                                                                  | 无远端调用的独立时长上限。                                                        |
-| Inference Application                 | `healthcheck.timeoutMs`                            | 等待推理服务就绪的时长上限，单位毫秒。                                                                  | 远端模式继承 `remote.timeoutMs`；该值也未设置或使用本地模式时，不设就绪等待上限。 |
-| Pareto 演化提案器                     | `maxRounds`                                        | 逻辑尝试轮数上限，包含无修改和被拒绝的尝试。                                                            | 必填，无默认值。                                                                  |
-| Pareto 演化提案器                     | `maxRollouts`                                      | 初始评分、父候选与提案比较、种群选择消耗的任务 rollout 总额度，与评测调用次数预算分别计算。             | 必填，无默认值。                                                                  |
-| Optuna Proposer                       | `python.timeoutMs`                                 | 单次 Python worker 调用的时长上限，单位毫秒。                                                           | 无单次 worker 调用的独立时长上限。                                                |
-| Optuna Proposer                       | `maxSamplingAttempts`                              | 整个搜索的采样尝试次数上限，包含不进入评测的重复参数组合；评测次数另由 `policy.config.maxTrials` 限制。 | 不额外限制采样尝试次数。                                                          |
-| Memory 或 Reflection | `budget.timeoutSeconds` | 单次 Memory 或 Reflection 调用的墙钟时间上限，单位秒。 | 无额外的时长上限。 |
-| Memory | `evidence.maxMaterialBytes` | 保存或推送单份新依据时的字节数上限。 | `262144` 字节。 |
-| Reflection | `budget.evidenceBytes` | 单次证据投影的字节上限。 | 无额外的模块级字节上限。 |
-| Target                                | `entries[].content.maxBytes`                       | Target 条目内单个文件的内容大小上限，单位字节。                                                         | Target 不设置单文件大小上限。                                                     |
-| Target                                | `constraints.maxChangedFiles`                      | 一次候选提交最多允许修改的文件数。                                                                      | Target 不限制变更文件数。                                                         |
-| Target                                | `constraints.maxChangedBytes`                      | 一次候选提交中，变更文件的内容总大小上限，单位字节。                                                    | Target 不限制变更文件的内容总大小。                                               |
-| Policy 调用步骤                       | `steps[].with.editConstraints.maxChangedFiles`     | 契约支持时，限制这次编辑最多修改多少个文件。                                                            | 不增加这次编辑的文件数上限；Target 等已有约束仍生效。                             |
-| Policy 调用步骤                       | `steps[].with.editConstraints.maxChangedBytes`     | 契约支持时，限制这次编辑的变更文件内容总大小，单位字节。                                                | 不增加这次编辑的字节数上限；Target 等已有约束仍生效。                             |
-| Policy 调用步骤                       | `steps[].with.editConstraints.maxChangedSubtrees`  | 候选编辑最多涉及多少个 Target 条目对应的文件或目录范围。                                                | 不限制这次编辑涉及的 Target 条目数量。                                            |
+| Watchdog                                        | `watchdog.timeoutMs`                               | Agent 每次排查故障最多可用多少毫秒。                                                                    | 默认 30 分钟。如果 Agent 的任务时限更长，则沿用该时限。                           |
+| Operator Proposer                               | `modelRequestTimeoutMs`                            | 一个完整模型阶段的共享时长上限，单位毫秒，包含工具续调与子 Agent。                                      | 120000 毫秒（2 分钟）。                                                           |
+| AgentBench Evaluator                            | `services.<service>.maxTokens`                     | 被测 Agent 所用模型服务的每轮输出 Token 上限。                                                          | 由 Solver 或模型服务的默认设置决定。                                              |
+| AgentBench / InferenceBench Evaluator           | `run.timeoutSeconds`                               | 单个基准任务一次执行的时长上限，单位秒。                                                                | 使用 SDK 基准 profile 的值；profile 未指定时为 7200 秒（2 小时）。                |
+| OperatorBench Evaluator                         | `benchmark.config.timeoutSeconds`                  | 单次算子评测或性能分析的时长上限，单位秒。                                                              | 默认 300 秒。启用性能分析时为 `maxAttempts × attemptTimeoutSeconds + 300` 秒。    |
+| OperatorBench Evaluator                         | `benchmark.config.profiling.attemptTimeoutSeconds` | 一次性能分析尝试的时长上限，单位秒。                                                                    | SDK 默认 300 秒（5 分钟）。                                                       |
+| Inference Application                           | `remote.timeoutMs`                                 | 一次远端脚本调用的时长上限，单位毫秒。                                                                  | 无远端调用的独立时长上限。                                                        |
+| Inference Application                           | `healthcheck.timeoutMs`                            | 等待推理服务就绪的时长上限，单位毫秒。                                                                  | 远端模式继承 `remote.timeoutMs`；该值也未设置或使用本地模式时，不设就绪等待上限。 |
+| Pareto 演化提案器                               | `maxRounds`                                        | 逻辑尝试轮数上限，包含无修改和被拒绝的尝试。                                                            | 必填，无默认值。                                                                  |
+| Pareto 演化提案器                               | `maxRollouts`                                      | 初始评分、父候选与提案比较、种群选择消耗的任务 rollout 总额度，与评测调用次数预算分别计算。             | 必填，无默认值。                                                                  |
+| Optuna Proposer                                 | `python.timeoutMs`                                 | 单次 Python worker 调用的时长上限，单位毫秒。                                                           | 无单次 worker 调用的独立时长上限。                                                |
+| Optuna Proposer                                 | `maxSamplingAttempts`                              | 整个搜索的采样尝试次数上限，包含不进入评测的重复参数组合；评测次数另由 `policy.config.maxTrials` 限制。 | 不额外限制采样尝试次数。                                                          |
+| Memory 或 Reflection                            | `budget.timeoutSeconds`                            | 单次 Memory 或 Reflection 调用的墙钟时间上限，单位秒。                                                  | 无额外的时长上限。                                                                |
+| Memory                                          | `evidence.maxMaterialBytes`                        | 保存或推送单份新依据时的字节数上限。                                                                    | `262144` 字节。                                                                   |
+| Reflection                                      | `budget.evidenceBytes`                             | 单次证据投影的字节上限。                                                                                | 无额外的模块级字节上限。                                                          |
+| Target                                          | `entries[].content.maxBytes`                       | Target 条目内单个文件的内容大小上限，单位字节。                                                         | Target 不设置单文件大小上限。                                                     |
+| Target                                          | `constraints.maxChangedFiles`                      | 一次候选提交最多允许修改的文件数。                                                                      | Target 不限制变更文件数。                                                         |
+| Target                                          | `constraints.maxChangedBytes`                      | 一次候选提交中，变更文件的内容总大小上限，单位字节。                                                    | Target 不限制变更文件的内容总大小。                                               |
+| Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedFiles`     | 契约支持时，限制这次编辑最多修改多少个文件。                                                            | 不增加这次编辑的文件数上限；Target 等已有约束仍生效。                             |
+| Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedBytes`     | 契约支持时，限制这次编辑的变更文件内容总大小，单位字节。                                                | 不增加这次编辑的字节数上限；Target 等已有约束仍生效。                             |
+| Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedSubtrees`  | 候选编辑最多涉及多少个 Target 条目对应的文件或目录范围。                                                | 不限制这次编辑涉及的 Target 条目数量。                                            |
 
 搜索行为沿用 Codex 原生配置。含专家角色的调用保留父 rollout，供完整上下文的原生委派使用；无角色调用仍使用临时线程。已确认且清理完成的起服失败可被拒绝后继续；SDK 评测失败、取消或清理不明会停止实验。

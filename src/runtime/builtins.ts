@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { Registry } from './registry/index.js';
 import { Policy } from './policy/index.js';
-import { agentbundleDefinition } from '../plugins/application-agentbundle/index.js';
+import { harnessDefinition } from '../plugins/application-harness/index.js';
 import { inferenceDefinition } from '../plugins/application-inference/index.js';
 import { piDefinition } from '../plugins/agent-pi/index.js';
 import { claudeCodeDefinition } from '../plugins/agent-claudecode/index.js';
@@ -47,7 +47,7 @@ export async function registerWorkerWatchdog(
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.context.provide('rsiSummaryEvidence', operatorSummaryEvidence);
-  registry.registerApplication(agentbundleDefinition);
+  registry.registerApplication(harnessDefinition);
   registry.registerApplication(inferenceDefinition);
   registry.registerApplication(kernelApplicationDefinition);
   const definitions: OperationDefinition[] = [
@@ -78,6 +78,7 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
   for (const path of [
     'memory/dreaming.yaml',
     'harness2/policy.yaml',
+    'greedy/policy.yaml',
     'wikiskill/policy.yaml',
     'gym-rsi/policy.yaml',
     'operator-search/policy.yaml',
@@ -91,3 +92,19 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
     registry.registerPolicy(String(policy.id), file);
   }
 }
+
+// Offline application operations do not require an experiment or a running evaluator.
+export * as nativeDelivery from '../plugins/application-harness/native/index.js';
+export {
+  bindHarnessInputs,
+  planHarnessTarget,
+} from '../plugins/application-harness/target.js';
+export { validateHarnessInputs } from '../plugins/application-harness/project.js';
+export { exportCandidate } from '../plugins/application-harness/export.js';
+export {
+  installCandidate,
+  rollbackCandidate,
+  type Destination,
+  type DeliveryOptions,
+} from '../plugins/application-harness/install.js';
+export { mergeBaseline } from '../plugins/application-harness/merge.js';

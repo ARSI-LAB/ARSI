@@ -488,7 +488,7 @@ export function register(registry) {
       'agent.opencode',
       'agent.pi',
       'agent.trae',
-      'application.agentbundle',
+      'application.harness',
       'application.inference',
       'application.kernel',
       'evaluator.agentbench',
@@ -513,6 +513,7 @@ export function register(registry) {
     [...catalog.policies].sort(),
     [
       'policy.gepa',
+      'policy.greedy',
       'policy.gym-rsi',
       'policy.harness2',
       'policy.memory.dreaming',
@@ -599,7 +600,7 @@ export function register(registry) {
        import {readFile} from 'node:fs/promises';
        const sdk = await import('arsi-evaluator');
        for (const name of ['Evaluator','parseUserConfig','parseKernelTimingEvidence','auditKernelTimingSample']) assert.equal(typeof sdk[name], 'function');
-       const helper = await readFile(new URL('plugins/benchmarks/operator/kernel/runtime/timing_evidence.py', import.meta.resolve('arsi-evaluator')), 'utf8');
+       const helper = await readFile(new URL('domains/operator/benchmarks/kernel/runtime/timing_evidence.py', import.meta.resolve('arsi-evaluator')), 'utf8');
        assert.match(helper, /def collect_flow_timing/);`,
     ],
     {
@@ -709,7 +710,7 @@ const runtime=await createRuntime({rootDirectory:${JSON.stringify(outside)},cont
 assert.deepEqual(await runtime.manager.snapshots('memory').list(),[]);
 assert.deepEqual(await runtime.manager.snapshots('reflection').list(),[]);
 for(const [id,template] of [
- ['evaluator.agentbench',{benchmark:'gsm8k',services:{default:{model:'consumer',base_url:'https://consumer.invalid'}}}],
+ ['evaluator.agentbench',{benchmark:'gsm8k',evaluation:{solver:'codex'},services:{default:{model:'consumer',base_url:'https://consumer.invalid'}}}],
  ['evaluator.inferencebench',{benchmark:'agentx'}],
 ]){
  const definition=runtime.registry.get(id);

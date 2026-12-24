@@ -126,7 +126,7 @@ const gymItemSchema: JsonObject = recordSchema({
 
 export interface GymMeasurementInput {
   candidateRef: string;
-  bundleDigest: string;
+  candidateDigest: string;
   baseUrl: string;
   config: GymConfig;
   taskIds: string[];
@@ -172,7 +172,7 @@ export async function recordGymMeasurement(
   const nativeResultRef = await context.artifacts.putJson({
     outcome,
     failure,
-    candidateDigest: input.bundleDigest,
+    candidateDigest: input.candidateDigest,
   });
   const comparisonKey =
     known && outcome !== null
@@ -429,7 +429,7 @@ export async function recordGymMeasurement(
       serviceResources: { baseUrl: input.baseUrl },
       environments: [],
     },
-    candidateFactors: ['candidateRef', 'bundleDigest'],
+    candidateFactors: ['candidateRef', 'candidateDigest'],
   };
   const provenance = {
     nativeResult: {

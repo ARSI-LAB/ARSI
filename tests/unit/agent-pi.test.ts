@@ -419,6 +419,20 @@ test('Pi uses the workspace instructions, default tools, and on-demand skill con
   }
 });
 
+test('Pi text-only workers expose no native tools and reject Memory tools before a model request', async (t) => {
+  const fixture = await modelFixture([{ content: '{"ok":true}' }], {
+    textOnly: true,
+  });
+  t.after(() => fixture.close());
+  assert.equal((await fixture.runFreeForm('Return JSON.')).text, '{"ok":true}');
+  assert.deepEqual(fixture.requests[0]!.tools ?? [], []);
+  await assert.rejects(
+    fixture.run(undefined, memoryTools('analyzer')),
+    /Text-only workers reject delegated tools/,
+  );
+  assert.equal(fixture.requests.length, 1);
+});
+
 test('Pi retains native tools during review and adds reference findings to the business system prompt once', async (t) => {
   const fixture = await modelFixture([
     { tool: { name: 'memory_search', arguments: '{"query":"batch"}' } },

@@ -1,0 +1,13 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+
+worker:
+  plugin: agent.codex
+  config:
+    timeoutMs: 240000
+
+optimization:
+  discovery: false
+  goal: Improve reliable multiple-choice arithmetic and final option verification.
+  editable: [skill]

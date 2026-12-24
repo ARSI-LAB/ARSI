@@ -1,12 +1,13 @@
 schemaVersion: rsi.recipe/v1
 id: dsh-gym-gaia-train-full
-description: Evolve a DSH AgentBundle candidate on Gym's train_full split, then
+description: Evolve a DSH plugin candidate on Gym's train_full split, then
   run Gym's holdout promotion gate against the original incumbent. Search never
   evaluates or receives holdout tasks.
 reflection: false
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
+    harness: dsh
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 policy:

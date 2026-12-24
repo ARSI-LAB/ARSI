@@ -510,6 +510,32 @@ export async function reportRunSummary(
         : '';
     rows.push({ label: 'Selected', candidateRef: selected, detail });
   }
+  const delivery = record(experiment?.result);
+  if (delivery) {
+    if (typeof delivery.error === 'string')
+      rows.push({
+        label: 'Export',
+        detail: delivery.error + ' ' + delivery.retry,
+      });
+    else {
+      rows.push({
+        label: 'Standalone result',
+        detail: String(delivery.directory),
+      });
+      if (Array.isArray(delivery.resourceChanges))
+        for (const file of delivery.resourceChanges) {
+          const change = record(file);
+          if (change)
+            rows.push({
+              label: String(change.operation),
+              detail: String(change.path ?? change.id),
+            });
+        }
+      if (Array.isArray(delivery.sourceChanges))
+        for (const file of delivery.sourceChanges)
+          rows.push({ label: 'Source', detail: String(file) });
+    }
+  }
   if (!rows.length) return;
   cliLogger.info('', { stage: 'Summary', terminalOnly: true, experimentId });
   for (const { label, detail, candidateRef } of rows) {

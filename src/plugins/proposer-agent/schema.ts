@@ -9,6 +9,8 @@ import {
 } from '../shared/agent-editing/schema.js';
 
 export type AgentEditingConfig = SharedConfig & {
+  delivery?: 'skill' | 'files' | 'authored';
+  research?: { endpoint: string; query: string };
   subagents?: AgentRole[];
 };
 
@@ -16,6 +18,16 @@ export const configSchema: JsonSchema = {
   ...agentConfigSchema,
   properties: {
     ...agentConfigSchema.properties,
+    delivery: { enum: ['skill', 'files', 'authored'] },
+    research: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        endpoint: { type: 'string', minLength: 1 },
+        query: { type: 'string', minLength: 1, maxLength: 512 },
+      },
+      required: ['endpoint', 'query'],
+    },
     subagents: {
       type: 'array',
       items: {

@@ -87,3 +87,40 @@ test('only collected, finalized verifier timeouts with confirmed cleanup are eva
   assert.equal(isFinalizedVerifierTimeout(fixture(), ['other']), false);
   assert.equal(isFinalizedVerifierTimeout({ exitCode: 1 }, ['task']), false);
 });
+
+test('current unit snapshots require a finalized verifier failure with confirmed collection', () => {
+  const legacy = fixture();
+  const record = legacy.snapshot.records[0]!;
+  const error = { ...record.errors[0]!, phase: 'execute', stage: 'verify' };
+  const row = {
+    key: { runId: 'run', unitId: 'task', attemptId: 'attempt' },
+    executionStatus: 'failed',
+    assessment: { status: 'unavailable' },
+    cleanupStatus: 'cleaned',
+    errors: [error],
+  };
+  const snapshot = {
+    run: {
+      runId: 'run',
+      status: 'error',
+      finishedAt: legacy.snapshot.run.finishedAt,
+      units: [{ id: 'task', directory: 'task', dimensions: null }],
+      protocol: { root: 'tasks' },
+    },
+    records: [row],
+    pendingUnitIds: [] as string[],
+  };
+  const check = () =>
+    isFinalizedVerifierTimeout({ ...legacy, snapshot }, ['task']);
+  assert.ok(check());
+  row.executionStatus = 'timed-out';
+  assert.ok(check());
+  error.stage = 'solve';
+  assert.ok(!check());
+  error.stage = 'verify';
+  snapshot.pendingUnitIds.push('task');
+  assert.ok(!check());
+  snapshot.pendingUnitIds.pop();
+  row.cleanupStatus = 'unconfirmed';
+  assert.ok(!check());
+});

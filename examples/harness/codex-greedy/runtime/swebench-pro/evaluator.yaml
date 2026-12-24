@@ -1,0 +1,26 @@
+services:
+  default:
+    api: openai-responses
+    model: ${MODEL_NAME}
+    api_key: ${MODEL_API_KEY}
+    base_url: ${MODEL_ENDPOINT}
+
+benchmark:
+  name: swebench-pro
+  version: '2.0'
+
+environment: docker
+
+evaluation:
+  solver:
+    name: codex
+    config:
+      runtime:
+        version: '0.167.0'
+
+run:
+  unitIds:
+    - 'instance_ansible__ansible-11c1777d56664b1acb56b387a1ad6aeadef1391d-v0f01c69f1e2528b935359cfe578530722bca2c59'
+
+output:
+  directory: ./runs

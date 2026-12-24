@@ -1,13 +1,13 @@
-# DSH AgentBundle on Gym GAIA: train_full search plus holdout promotion
+# DSH Harness on Gym GAIA: train_full search plus holdout promotion
 
-This example connects ember-rsi to Gym `eval_service` and keeps two decisions
+This example connects ARSI to Gym `eval_service` and keeps two decisions
 separate:
 
 - **Search:** RSI measures candidates on Gym's `train_full` split, using
   task-disjoint `trainTaskIds` and `validationTaskIds`. Validation rejects a
   strictly worse proposal; a tie advances the candidate to the holdout gate.
 - **Promotion:** after search freezes its final candidate, `evaluator.gym (mode: promote)` asks Gym
-  to evaluate that bundle and the original incumbent on the locked `holdout`
+  to evaluate that candidate and the original incumbent on the locked `holdout`
   split, then promotes only on strict improvement.
 
 Both roles use the same `evaluator.gym` plugin through two mode-restricted bindings:
@@ -20,21 +20,21 @@ proposer evidence, or candidate selection.
 
 This Recipe runs one search round (`maxRounds: 1`) and sets `reflection: false` because the next step is holdout promotion. For a multi-round run, increase `maxRounds` and remove `reflection: false` to let later proposals use revised resources.
 
-The checked-in baseline is the bundle promoted by the 2026-11-18 GAIA run:
+The checked-in baseline is the plugin promoted by the 2026-11-18 GAIA run:
 candidate holdout 18/26 (0.6923) vs incumbent 17/26 (0.6538) on
 `successRate`. Later runs start from that promoted prompt and use it as the
 next incumbent.
 
 ## End-to-end flow
 
-1. RSI materializes the baseline or proposed AgentBundle and acquires a ready
-   execution. It sends the materialized directory, bundle digest and bundle
-   kind to Gym; it does not install the bundle into DSH.
+1. RSI materializes the baseline or proposed native plugin tree and acquires a ready
+   execution. It sends the materialized directory, candidate digest and candidate
+   kind to Gym; it does not install the plugin into DSH.
 2. `evaluator.gym (mode: evaluate)` submits a `train_full` evaluation to Gym
    `POST /gym_evaluate` with `candidate_dir`, `candidate_digest` and
    `candidate_kind`.
 3. Gym core validates the candidate path and declared kind, then the
-   `dsh_candidate` adapter installs the bundle into a run-local DSH home and
+   `dsh_candidate` adapter installs the plugin into a run-local DSH home and
    runs the rollouts. Gym returns reward metrics plus harness/environment
    identity.
 4. WikiSkill updates its Wiki from training evidence, proposes a candidate,
@@ -47,16 +47,16 @@ next incumbent.
    `task_ids`.
    If validation rejected every proposal, the frozen candidate is still the
    original incumbent. `evaluator.gym (mode: promote)` then writes a `keep-incumbent` audit
-   artifact without calling `POST /promotion`; a bundle is never compared with
+   artifact without calling `POST /promotion`; a candidate is never compared with
    itself on holdout.
 6. `evaluator.gym (mode: promote)` polls `GET /promotion/{promotion_id}` until the holdout report
-   is terminal. Gym serializes these runs, and a bundle+benchmark report is
+   is terminal. Gym serializes these runs, and a candidate and benchmark report is
    reused rather than executed twice.
 7. `evaluator.gym (mode: promote)` repeats the same flow for the original incumbent, compares
    the two completed reports, and writes a promotion artifact. The decision is
    `promote`, `keep-incumbent` or `reject`; no shared profile is mutated.
 
-The Policy output records `searchCandidateRef`, `effectiveRef`,
+The Policy output records `candidateRef`, `searchCandidateRef`, `effectiveRef`,
 `promotionDecision`, `promotionReason` and `promotionRef`. `searchCandidateRef` is
 the best validation candidate; `effectiveRef` is the candidate selected by the
 promotion gate (the incumbent when promotion keeps it), not a runtime-activation
@@ -69,13 +69,13 @@ promotion, so these values cannot feed another search round.
 The Gym-RSI core is harness-agnostic. `evaluator.gym (mode: evaluate)` and `evaluator.gym (mode: promote)` send
 the same three candidate fields on every request:
 
-| Field              | Meaning                                                       |
-| ------------------ | ------------------------------------------------------------- |
-| `candidate_dir`    | Absolute path to a ready, materialized AgentBundle directory. |
-| `candidate_digest` | The bundle digest used as the immutable candidate identity.   |
-| `candidate_kind`   | The `bundle.yaml.kind` value, for example `dsh-agent-bundle`. |
+| Field              | Meaning                                                               |
+| ------------------ | --------------------------------------------------------------------- |
+| `candidate_dir`    | Absolute path to a temporary Gym transport directory.                 |
+| `candidate_digest` | The native file tree digest used as the immutable candidate identity. |
+| `candidate_kind`   | The `bundle.yaml.kind` value, for example `dsh-agent-bundle`.         |
 
-RSI never publishes into a harness-specific location. Gym core checks that the
+Only the Gym plugin writes the temporary transport manifest. It removes the manifest after evaluation or promotion. The candidate and its export contain native files only. Gym core checks that the
 directory is absolute, exists, is outside the Gym overlay, and contains a
 `bundle.yaml` whose `kind` matches the request. It then checks that the selected
 adapter declares the kind in `supported_bundle_kinds`. Gym validates the
@@ -83,7 +83,7 @@ adapter declares the kind in `supported_bundle_kinds`. Gym validates the
 requires `candidate_dir`, `candidate_digest` and `candidate_kind`, and rejects
 `budget.max_rollouts`. `eval_service` copies the
 candidate identity into every input row as `agent_candidate`, so a long-running
-head can install a different bundle for each evaluation. The adapter reads that
+head can install a different plugin for each evaluation. The adapter reads that
 row field in its `/run` request.
 
 The `dsh_candidate` adapter owns all DSH knowledge. It copies the candidate to
@@ -95,13 +95,11 @@ profile, and merges `GYM_DSH_BASE_PATCH` with the candidate patch. It writes
 home and starts DSH with `DSH_HOME` pointing at it. These are adapter-local
 installation/idempotency records, not host activation state.
 
-For AgentBundle kinds already registered by `agent-bundle-core`, switching the
-recipe changes `requestDefaults.adapter` / `promotionDefaults.adapter` to a Gym
-adapter that supports that kind. It does not change `evaluator.gym (mode: evaluate)`,
-`evaluator.gym (mode: promote)`, `policy.gym-rsi`, `application.agentbundle`, or the selector. A
-new harness needs a Gym-side adapter that consumes the per-request
-`agent_candidate` row. A genuinely new kind must first be registered in
-`agent-bundle-core`; the SDK currently validates a fixed kind set.
+The Gym client writes its transport envelope only in a disposable directory inside each leased workspace. It removes the file after the request and polling complete. Candidate storage contains the native DSH plugins. Gym requires the directory to be accessible to its service process.
+
+## Export a native plugin
+
+The Recipe specifies `harness: dsh` because Gym owns the runtime. The default resource root accepts plugin directories for this binding. Review `.rsi/experiments/<experiment-id>/result/resources/plugins/gaia-base` before installing it in an isolated DSH profile. The candidate receipt contains the native resource digest and file changes. Gym owns the evaluation runtime, so this export contains no Evaluator replay YAML.
 
 ## Search versus promotion
 
@@ -147,7 +145,7 @@ The locked 26-row holdout therefore produces 26 rollouts.
 
 ## Prerequisites
 
-- Node.js 24 and pnpm 11.22.0 for ember-rsi.
+- Node.js 24 and pnpm 11.22.0 for ARSI.
 - A built DSH CLI and a host `DSH_HOME` containing the `headless` profile and
   its `node_modules`.
 - Gym's GAIA data and `eval_service/profiles/rsi_v1_gaia.yaml`.
@@ -226,7 +224,7 @@ Keep this shell running. `/gym_evaluate` accepts only `train_probe` and
 
 ## 2. Run RSI train_full evolution and promotion
 
-From the ember-rsi repository root:
+From the ARSI repository root:
 
 ```bash
 pnpm arsi run examples/harness/dsh-gym-gaia/recipe.yaml

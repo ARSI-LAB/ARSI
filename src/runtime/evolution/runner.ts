@@ -27,6 +27,7 @@ import {
 import type { MemoryConfig, ReflectionConfig } from './validation.js';
 
 export interface CycleOptions {
+  evidenceTime?: () => number;
   config: MemoryConfig | ReflectionConfig;
   invocation: {
     policyScopeId: string;
@@ -144,7 +145,10 @@ export async function runEvolutionCycle(
     ? string(replay.evolutionId)
     : 'evolution-' + kind + '-' + digest({ experimentId, kind, ...invocation });
   const prior = await optionalFact(facts, 'evolution-runs', identity);
-  const startedAt = prior ? string(prior.startedAt) : new Date().toISOString();
+  const now = options.evidenceTime ?? Date.now;
+  const startedAt = prior
+    ? string(prior.startedAt)
+    : new Date(now()).toISOString();
   if (prior) {
     const record = readEvolutionRecord(prior);
     if (
@@ -190,7 +194,7 @@ export async function runEvolutionCycle(
     await save(status, { ...data, result, reason: result.reason });
     return result;
   };
-  const elapsed = Date.now() - Date.parse(startedAt);
+  const elapsed = now() - Date.parse(startedAt);
   if (!Number.isFinite(elapsed))
     throw new Error('Invalid persisted runtime evolution start time');
   const wall = config.budget.elapsedWallMs;
@@ -215,7 +219,7 @@ export async function runEvolutionCycle(
   };
   const assertScope = (): void => {
     context.signal.throwIfAborted();
-    if (wall !== undefined && Date.now() - Date.parse(startedAt) >= wall)
+    if (wall !== undefined && now() - Date.parse(startedAt) >= wall)
       throw new Error('Runtime evolution local wall budget exhausted');
     scope.signal.throwIfAborted();
   };

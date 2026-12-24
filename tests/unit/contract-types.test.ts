@@ -41,7 +41,7 @@ import * as contracts from '../../src/contracts/plugin-types/index.js';
 import { validate } from '../../src/shared/schema.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
-import { agentbundleDefinition } from '../../src/plugins/application-agentbundle/index.js';
+import { harnessDefinition } from '../../src/plugins/application-harness/index.js';
 import { inferenceDefinition } from '../../src/plugins/application-inference/index.js';
 import { agentbenchDefinition } from '../../src/plugins/evaluator-agentbench/index.js';
 import { inferencebenchDefinition } from '../../src/plugins/evaluator-inferencebench/index.js';
@@ -95,7 +95,7 @@ export type ConcreteConfigChecks = [
   >,
   Check<
     Equal<
-      Config<typeof agentbundleDefinition>['target'],
+      Config<typeof harnessDefinition>['target'],
       { schema: string | JsonObject }
     >
   >,
@@ -187,7 +187,7 @@ export type ConcreteConfigChecks = [
     Equal<
       HasOpenConfig<
         | typeof piDefinition
-        | typeof agentbundleDefinition
+        | typeof harnessDefinition
         | typeof inferenceDefinition
         | typeof agentbenchDefinition
         | typeof inferencebenchDefinition
@@ -343,7 +343,7 @@ export type ConcreteOperationChecks = [
   Check<Equal<MetricSelectorOutput['candidateValue'], number | null>>,
   Check<
     Equal<
-      ApplicationIO<typeof agentbundleDefinition>,
+      ApplicationIO<typeof harnessDefinition>,
       [ApplicationInput, ApplicationOutput]
     >
   >,

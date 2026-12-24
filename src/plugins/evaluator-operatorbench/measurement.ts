@@ -81,7 +81,7 @@ export async function recordSdkMeasurement(
           source: { artifactRef: rawRef, pointer },
         };
   };
-  const pointer = '/snapshot/records/0/verdict/details';
+  const pointer = '/snapshot/records/0/result/payload/details';
   const metrics = isProfile
     ? {}
     : {

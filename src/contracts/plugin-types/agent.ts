@@ -21,7 +21,12 @@ export interface AgentDeliveryOptions {
     accepted: AgentToolCall[],
     signal: AbortSignal,
   ): void | 'already-accepted' | Promise<void | 'already-accepted'>;
-  missingDelivery?(accepted: AgentToolCall[], text: string): string | undefined;
+  /** Request a supplement within this call's budget, or accept the response. */
+  missingDelivery?(
+    accepted: AgentToolCall[],
+    text: string,
+    signal: AbortSignal,
+  ): string | undefined | Promise<string | undefined>;
   /** Check a captured file tree. OperationRejectedError requests repair of that path. */
   validateFile?(
     path: string,

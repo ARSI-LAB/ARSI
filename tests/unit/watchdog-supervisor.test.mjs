@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -21,6 +21,62 @@ const crashOnMarker = `
     }
   }
 `;
+
+test('a startup repair cannot persist an override of a short recipe Solver credential', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'watchdog-auth-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, 'index.mjs'), crashOnMarker);
+  await writeFile(join(root, 'crash'), '');
+  const path = join(root, 'recipe.yaml');
+  await writeFile(
+    join(root, 'evaluation.yaml'),
+    'services: {default: {api_key: "${SOLVER_KEY}"}}\n',
+  );
+  await writeFile(
+    path,
+    JSON.stringify({
+      algorithm: 'greedy',
+      evaluation: 'evaluation.yaml',
+      optimization: { editable: ['review'] },
+      watchdog: { mode: 'repair', agentRef: 'agent' },
+      worker: {
+        plugin: 'agent.codex',
+        config: { executable: join(fixture, 'codex.cjs') },
+      },
+    }),
+  );
+  const runtime = await createRuntime({
+    rootDirectory: root,
+    homeDirectory: false,
+    pluginDirectories: [root],
+  });
+  t.after(() => runtime.dispose());
+  await assert.rejects(
+    runtime.manager.run(path, {
+      id: 'private',
+      signal: AbortSignal.timeout(startupTimeoutMs),
+    }),
+    /cannot override an authentication credential/,
+  );
+  assert.match(
+    await readFile(join(root, 'diagnosis.log'), 'utf8'),
+    /process-exit/,
+  );
+  for (const entry of await readdir(runtime.manager.directory, {
+    recursive: true,
+    withFileTypes: true,
+  })) {
+    if (!entry.isFile()) continue;
+    const data = await readFile(join(entry.parentPath, entry.name));
+    assert.ok(
+      !data.includes('rejected-override-marker') &&
+        !data.includes(
+          Buffer.from('rejected-override-marker').toString('base64'),
+        ),
+      entry.name,
+    );
+  }
+});
 
 async function experiment(t, scenario, extension, mode = 'basic') {
   const root = await mkdtemp(join(tmpdir(), 'arsi-supervisor-'));

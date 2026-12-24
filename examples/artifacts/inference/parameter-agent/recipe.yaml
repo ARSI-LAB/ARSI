@@ -48,8 +48,10 @@ bindings:
   evaluator:
     plugin: evaluator.inferencebench
     config:
+      protocol: infer-engine
       benchmark:
         name: aisbench
+      evaluation:
         workload:
           {
             type: synthetic-text,
@@ -60,15 +62,15 @@ bindings:
             testType: stream,
           }
         concurrency: [16]
-      target:
-        load:
-          ssh: { host: 127.0.0.1, user: ascend, port: 22 }
-          tokenizer: /models/inference-model
-          aisbench:
-            pythonExecutable: /opt/aisbench/bin/python
-            aisbenchWorkPath: /opt/aisbench
-            version: '1.0.0'
-            workRoot: /var/tmp/arsi-aisbench
+        target:
+          load:
+            ssh: { host: 127.0.0.1, user: ascend, port: 22 }
+            tokenizer: /models/inference-model
+            aisbench:
+              pythonExecutable: /opt/aisbench/bin/python
+              aisbenchWorkPath: /opt/aisbench
+              version: '1.0.0'
+              workRoot: /var/tmp/arsi-aisbench
       run: { timeoutSeconds: 1800 }
   selector:
     plugin: selector.inference

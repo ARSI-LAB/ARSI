@@ -12,9 +12,9 @@ import {
 export interface GymEvalRequest {
   candidateId: string;
   candidateDigest: string;
-  /** Absolute host path to the materialized AgentBundle. */
+  /** Host path to the temporary Gym submission directory. */
   candidateDir: string;
-  /** AgentBundle manifest kind; Gym's adapter owns runtime installation. */
+  /** Transport kind expected by the Gym adapter. */
   candidateKind: string;
   adapter: string;
   benchmark: string;

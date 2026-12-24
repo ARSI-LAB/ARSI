@@ -55,7 +55,7 @@ function safePath(path: string): string {
     parts.some((part) => !part || part === '.' || part === '..')
   )
     throw new Error(
-      `Pareto evolution proposer module path is not a safe bundle-relative path: ${path}`,
+      `Pareto evolution proposer module path is not a safe candidate-relative path: ${path}`,
     );
   return path;
 }

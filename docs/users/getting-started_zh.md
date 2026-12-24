@@ -22,26 +22,26 @@ pnpm add -g .
 pnpm arsi --help
 ```
 
-AgentBundle 和 Evaluator SDK 会在安装时构建，无需相邻的源码检出目录。克隆及各平台的设置见 [仓库安装说明](../../README.zh-CN.md)。
+Harness 和 Evaluator SDK 会在安装时构建，无需相邻的源码检出目录。克隆及各平台的设置见 [仓库安装说明](../../README.zh-CN.md)。
 
 - 真实运行前，需要准备 Docker、TerminalBench 4.0 任务和镜像，以及宿主机和评测容器都能访问的模型端点。[WikiSkill 示例](../../examples/harness/dsh-wikiskill/README.md)说明了基准环境要求。
 
 ## 1. 定义 Application
 
-> 以下示例使用内置 Application `application.agentbundle`。如果使用其他 Application，请先查阅对应实现的配置说明和配置 Schema，再确定 Recipe 中 `application.plugin` 和 `application.config` 的填写内容。
+> 以下示例使用内置 Application `application.harness`。如果使用其他 Application，请先查阅对应实现的配置说明和配置 Schema，再确定 Recipe 中 `application.plugin` 和 `application.config` 的填写内容。
 
 本例用它优化 Agent Harness，需要配置以下两项：
 
-- **Baseline** 提供实验开始时的 Agent Bundle。
+- **Baseline** 提供实验开始时的 Harness。
 - **Target** 规定 Application 可以接受哪些文件修改。
 
 ### Baseline
 
 Baseline 就是你已经能运行、想拿来改进的那一版 Agent。
 
-- 实验启动时，`application.agentbundle` 对 Baseline 目录生成快照，校验 Bundle 和 Skill，然后把快照登记为第一个候选。
+- 实验启动时，`application.harness` 对 Baseline 目录生成快照，校验 插件目录 和 Skill，然后把快照登记为第一个候选。
 
-本例直接复制仓库里的 WikiSkill Bundle。在仓库根目录执行以下命令。
+本例直接复制仓库里的 WikiSkill plugins。在仓库根目录执行以下命令。
 
 ```sh
 mkdir -p my-experiment
@@ -52,9 +52,6 @@ cp -R examples/harness/dsh-wikiskill/baseline my-experiment/
 
 ```text
 baseline/
-├── bundle.yaml
-├── agent.yaml
-├── dependencies.lock
 └── plugins/terminal-base/
     ├── package.json
     ├── index.js
@@ -64,22 +61,7 @@ baseline/
 
 该基线的提示词为空，尚无 Skill。优化流程可以在 `plugins/terminal-base/` 下创建 `skills/<name>/SKILL.md`，基线加载器会将这些 Skill 加入被评测 Agent 的系统提示词。
 
-其中 [`bundle.yaml`](../../examples/harness/dsh-wikiskill/baseline/bundle.yaml) 声明使用哪个 Harness、从哪个配置启动 Agent，以及要加载哪些本地插件。
-
-```yaml
-schemaVersion: 1
-name: dsh-wikiskill-baseline
-kind: dsh-agent-bundle
-harness:
-  name: dsh
-  version: '>=0.1.6-alpha.1 <0.2'
-plugins:
-  - path: plugins/terminal-base
-entry: agent.yaml
-lockfile: dependencies.lock
-```
-
-写自己的 Baseline 时，把原始 Agent Bundle 的清单、入口配置、依赖锁和插件文件一起放进目录。
+基线保留 DSH 原生插件。每个插件通过自己的 `package.json` 声明名称、入口和依赖。
 
 ### Target
 
@@ -117,8 +99,10 @@ constraints:
 schemaVersion: rsi.recipe/v1
 id: my-terminal-skills
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
+    root: resources
+    harness: dsh
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 policy:
@@ -140,11 +124,16 @@ bindings:
   evaluator:
     plugin: evaluator.agentbench
     config:
+      protocol: harness
       services:
         default:
           model: ${EVALUATOR_MODEL_NAME}
           base_url: ${MODEL_ENDPOINT}
           api_key: ${MODEL_API_KEY}
+      evaluation:
+        solver:
+          name: dsh
+          config: { runtime: { version: 0.2.2-rc.1 } }
       benchmark:
         name: terminalbench
         version: '4.0'
@@ -221,6 +210,10 @@ arsi show terminal-skills-01 # Inspect the saved status and results
 
 ## 下一步
 
+按 Harness、Policy 和可编辑范围选择 [Harness 示例](../../examples/harness/README.zh-CN.md)。
+
+- [查询 Solver 能力](guides/solver-matrix_zh.md)，确认程序与资源的支持范围。
+- [独立复测 Harness 候选](guides/running-experiments_zh.md#独立复测-harness-候选)，或[脱离 ARSI 使用优化成果](guides/harness-delivery_zh.md)。
 - [了解 Recipe 如何执行](concepts/architecture_zh.md)，以及 Runtime 如何协调 Application、Policy 和插件。
 - [选择内置 Policy 和组件](guides/built-in-components_zh.md)，匹配你的优化目标和评测环境。
 - [配置实验](guides/configuration_zh.md)，了解 Recipe 字段、插件绑定、Agent 与环境变量及预算。

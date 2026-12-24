@@ -80,6 +80,7 @@ export async function normalizeEvaluation(
     const record = records.find((v) => plain(v.key).taskId === id) ?? null;
     const key = record ? plain(record.key) : {};
     const attemptId = typeof key.attemptId === 'string' ? key.attemptId : null;
+    const current = plain(run.protocol).root === 'measurements';
     const solve = record ? nullableObject(record.solve) : null;
     const performance = Array.isArray(record?.steps)
       ? nullableObject(
@@ -88,7 +89,13 @@ export async function normalizeEvaluation(
             .find((step) => step.name === 'performance')?.solve,
         )
       : solve;
-    const observations = nullableObject(performance?.observations);
+    const observations =
+      current &&
+      (record?.scoreStatus !== 'valid' ||
+        record?.executionStatus !== 'completed' ||
+        record.cleanupStatus !== 'cleaned')
+        ? null
+        : nullableObject(performance?.observations);
     const pointSummary =
       aisbench ||
       (observations?.kind === 'agentx' &&
@@ -148,8 +155,17 @@ export async function normalizeEvaluation(
       const point = await syntheticPoint(
         context.artifacts,
         pointSummary,
-        plain(plain(object(native).benchmark).workload),
+        plain(
+          plain(object(native).evaluation).workload ??
+            plain(object(native).benchmark).workload,
+        ),
         plain(object(run.resultLayout).points)[id],
+        current
+          ? {
+              unitId: id,
+              bundleDigest: plain(plain(run.source).metadata).bundleDigest,
+            }
+          : undefined,
       );
       if (point) {
         pointMetrics = point.metrics;
@@ -199,6 +215,16 @@ export async function normalizeEvaluation(
             lexicon: pointSummary.lexicon,
           })
         : null;
+    }
+    if (
+      current &&
+      !Object.values(pointMetrics).some(
+        (metric) => plain(metric).status === 'available',
+      )
+    ) {
+      pointKey = null;
+      comparisonKey = null;
+      pointCoverage = record ? 'partial' : 'none';
     }
     if (pointCoverage === 'complete') completedPoints++;
     items.push({
@@ -276,6 +302,14 @@ export async function normalizeEvaluation(
     if (native === null && failure?.phase === 'startup') status = 'failed';
     else if (failure || (status === 'succeeded' && result.exitCode !== 0))
       status = 'unknown';
+  }
+  if (
+    status === 'succeeded' &&
+    plain(run.protocol).root === 'measurements' &&
+    (!taskIds.length || completedPoints !== taskIds.length)
+  ) {
+    status = 'failed';
+    comparisonKey = null;
   }
   const measurement: JsonObject = {
     schemaVersion: 'rsi.measurement/v1',

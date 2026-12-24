@@ -98,10 +98,10 @@ function reviewSchema(strict: boolean): JsonObject {
       reviewed: {
         type: 'boolean',
         description:
-          'True only if this review or reconciliation is complete. False leaves unfinished work pending.',
+          'True when complete, even without edits. False leaves work pending.',
       },
       report: field(
-        'Summarize what was verified or changed. If incomplete, explain the actual reason.',
+        'Summarize what you verified or changed and why any work remains.',
         strict,
       ),
     },

@@ -1,7 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
+import type {
+  AgentTool,
+  JsonObject,
+  RuntimeContext,
+} from '../../src/contracts/index.js';
 import { AgentSessionUnavailableError } from '../../src/contracts/runtime/errors.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import {
@@ -13,6 +17,10 @@ import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { PersistenceError } from '../../src/runtime/storage/persistence-error.js';
 import { snapshotLibrary } from '../../src/runtime/services/memory-transfer.js';
 import { object, string } from '../../src/shared/json.js';
+import {
+  compileSchema,
+  SchemaValidationError,
+} from '../../src/shared/schema.js';
 import {
   assignments,
   inspectAssignment,
@@ -122,6 +130,71 @@ test('Lead repairs a complete assignment in-session and may overlap tasks withou
     (await batch(f)).results.map((row) => row.status),
     ['processed', 'processed'],
   );
+});
+
+test('Analyzer receives local edits while Organizer also receives topic and shared conflict tools', async (t) => {
+  let analyzer: AgentTool[] = [];
+  let organizer: AgentTool[] = [];
+  const f = await memoryFixture(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
+      if (data.task) {
+        analyzer = request.tools ?? [];
+        await inspectAssignment(data, ctx);
+      } else organizer = request.tools ?? [];
+      return reviewed(ctx);
+    },
+    {},
+    1,
+  );
+  await f.run();
+  assert.equal((await batch(f)).results[0].status, 'processed');
+  const validator = (tools: AgentTool[], name: string) => {
+    const tool = tools.find((entry) => entry.name === name);
+    assert.ok(tool, name);
+    return compileSchema(tool.inputSchema, name);
+  };
+  assert.doesNotMatch(
+    JSON.stringify(analyzer),
+    /\b(?:move_observation|merge_experience|fromId|remote|memory_remove)\b/i,
+  );
+  const write = validator(analyzer, 'memory_write');
+  const organize = validator(organizer, 'memory_write');
+  const conflict = { conflictRef: 'conflict' };
+  write({ ...conflict, resolution: 'local' });
+  write({
+    id: 'topic',
+    changes: [{ op: 'remove_observation', observationId: 'a' }],
+  });
+  write({
+    ...conflict,
+    id: 'topic',
+    changes: [
+      { op: 'update_observation', observationId: 'a', addEvidence: ['ref'] },
+    ],
+  });
+  assert.throws(
+    () => validator(analyzer, 'memory_read')(conflict),
+    SchemaValidationError,
+  );
+  validator(organizer, 'memory_read')(conflict);
+  validator(organizer, 'memory_remove')({ id: 'obsolete' });
+  for (const edit of [
+    { ...conflict, resolution: 'remote' },
+    {
+      id: 'target',
+      changes: [
+        { op: 'move_observation', fromId: 'source', observationId: 'a' },
+      ],
+    },
+    { id: 'target', changes: [{ op: 'merge_experience', fromId: 'source' }] },
+  ]) {
+    assert.throws(() => write(edit), SchemaValidationError);
+    organize(edit);
+  }
 });
 
 test('an exhausted Lead never launches a partial review, even with a complete text fallback', async (t) => {

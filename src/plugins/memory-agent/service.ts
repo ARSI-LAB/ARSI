@@ -25,7 +25,7 @@ export const createMemoryAgent: OperationDefinition<
   );
   const prompts = {
     lead: [lead],
-    analyzer: [analyzer, 'Review the assigned calls.'],
+    analyzer: [analyzer],
     organizer: [
       organizer,
       'Organize the reviewed changes and resolve outstanding conflicts.',

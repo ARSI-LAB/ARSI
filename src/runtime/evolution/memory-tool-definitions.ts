@@ -11,6 +11,9 @@ const number = {
   maximum: Number.MAX_SAFE_INTEGER,
 };
 const list = { type: 'array', items: text, uniqueItems: true };
+function field(schema: JsonObject, description: string): JsonObject {
+  return { ...schema, description };
+}
 function tool(
   name: string,
   description: string,
@@ -30,80 +33,111 @@ function tool(
 }
 const search = tool(
   'memory_search',
-  'Search findings and topics using space-separated terms. Omit query to browse. Pages contain at most five topics. Only a finding match is an observed result.',
-  { query: { type: 'string', maxLength: 512 }, page: number },
+  'Find topics and findings. A title or alias match is only a lead.',
+  {
+    query: {
+      type: 'string',
+      maxLength: 512,
+      description: 'All space-separated terms must match. Omit to browse.',
+    },
+    page: field(number, 'Pages start at 1, with up to five topics.'),
+  },
 );
 const materialPath = tool(
   'material_path',
-  'Get a project-relative path to a sanitized copy of one visible ref from a material list, an injected finding or a topic you read. Inspect it with native tools in this round. Cite the ref, never the path.',
-  { ref: text },
+  'Get a sanitized file for native inspection this round. Cite only the ref.',
+  { ref: field(text, 'Visible material reference.') },
   ['ref'],
 );
-const write = tool(
-  'memory_write',
-  'Read before editing. Set id to edit or supply topic and optional keywords to create. Use changes for partial updates. Never supply new IDs or updatedAt. On conflict reread, then use conflictRef with the remaining changes or confirm resolution local. Organizer may choose remote for shared conflicts.',
-  {
-    id: text,
-    topic: text,
-    keywords: list,
-    conflictRef: text,
-    resolution: { enum: ['local', 'remote'] },
-    changes: {
-      type: 'array',
-      minItems: 1,
-      items: {
+
+function writeTool(organizer: boolean): AgentTool {
+  const change = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['op'],
+    properties: {
+      op: {
+        type: 'string',
+        enum: [
+          'update_topic',
+          'add_observation',
+          'update_observation',
+          'remove_observation',
+          ...(organizer ? ['move_observation', 'merge_experience'] : []),
+          'upsert_relation',
+          'remove_relation',
+        ],
+      },
+      set: {
         type: 'object',
+        description:
+          'Changed topic or finding fields. Null clears conditions or advice.',
         additionalProperties: false,
-        required: ['op'],
         properties: {
-          op: {
-            enum: [
-              'update_topic',
-              'add_observation',
-              'update_observation',
-              'remove_observation',
-              'move_observation',
-              'merge_experience',
-              'upsert_relation',
-              'remove_relation',
-            ],
-          },
-          set: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              topic: text,
-              keywords: list,
-              finding: text,
-              conditions: { type: ['object', 'null'] },
-              advice: { type: ['string', 'null'] },
-            },
-          },
-          observation: {
-            type: 'object',
-            additionalProperties: false,
-            required: ['finding'],
-            properties: {
-              finding: text,
-              conditions: { type: 'object' },
-              advice: text,
-              evidence: list,
-            },
-          },
-          observationId: text,
-          addEvidence: list,
-          removeEvidence: list,
-          fromId: text,
-          to: text,
-          reason: text,
+          topic: text,
+          keywords: list,
+          finding: text,
+          conditions: { type: ['object', 'null'] },
+          advice: { type: ['string', 'null'] },
         },
       },
+      observation: {
+        type: 'object',
+        description: 'New finding for add_observation.',
+        additionalProperties: false,
+        required: ['finding'],
+        properties: {
+          finding: field(text, 'Observed result and any decisive comparison.'),
+          conditions: field({ type: 'object' }, 'Scope and limits.'),
+          advice: field(text, 'Next step supported by evidence.'),
+          evidence: field(
+            list,
+            'Supporting refs, ideally both sides of a comparison.',
+          ),
+        },
+      },
+      observationId: field(text, 'Existing finding ID.'),
+      addEvidence: field(list, 'Additional refs for update_observation.'),
+      removeEvidence: field(list, 'Refs to detach.'),
+      ...(organizer
+        ? {
+            fromId: field(text, 'Source topic for a move or merge.'),
+          }
+        : {}),
+      to: field(text, 'Target topic ID. Read both endpoints.'),
+      reason: field(text, 'Link rationale for upsert_relation only.'),
     },
-  },
-);
+  };
+  return tool(
+    'memory_write',
+    'Read before editing by id. Create with topic and a finding. Reread to verify.' +
+      (organizer
+        ? ' Reuse only saved evidence.'
+        : ' Exclude readOnly items from evidence.'),
+    {
+      id: field(text, 'Existing topic ID.'),
+      topic: field(text, 'Title with distinguishing search terms.'),
+      keywords: field(list, 'Useful aliases.'),
+      conflictRef: field(
+        text,
+        organizer
+          ? 'Read the conflict and affected topics first.'
+          : 'After rereading, retry once by id or confirm with resolution.',
+      ),
+      resolution: {
+        type: 'string',
+        enum: organizer ? ['local', 'remote'] : ['local'],
+        description: organizer
+          ? 'Confirm without edits. Only shared conflicts allow remote.'
+          : 'Keep the current version without edits.',
+      },
+      changes: { type: 'array', minItems: 1, items: change },
+    },
+  );
+}
 const remove = tool(
   'memory_remove',
-  'Remove a previously read topic and its incoming and outgoing links. Keep the original evidence and call history.',
+  'Remove a previously read topic and its links. Evidence and call history remain.',
   { id: text, conflictRef: text },
   ['id'],
 );
@@ -116,21 +150,26 @@ export function memoryTools(role: MemoryRole): AgentTool[] {
     search,
     tool(
       'memory_read',
-      'Read a topic by id, or up to five different ids in order. Returns observations with stable IDs, material names, outgoing and incoming links.' +
-        (dreaming
-          ? ' Supply origin and callId to list material refs, names and sizes. Use material_path with a selected ref to inspect the file.'
-          : '') +
-        (organizer ? ' Read a conflict by conflictRef.' : ''),
+      'Read findings and links by topic id or ids. updatedAt records edits.',
       {
         id: text,
         ids: { ...list, minItems: 1, maxItems: 5 },
-        ...(dreaming ? { origin: text, callId: text } : {}),
-        ...(organizer ? { conflictRef: text } : {}),
+        ...(dreaming
+          ? {
+              origin: field(text, 'Experiment ID.'),
+              callId: field(text, 'Pair with origin to list materials.'),
+            }
+          : {}),
+        ...(organizer
+          ? {
+              conflictRef: field(text, 'Read one pending conflict.'),
+            }
+          : {}),
       },
     ),
     materialPath,
   ];
-  if (organizer || role === 'analyzer') tools.push(write);
+  if (organizer || role === 'analyzer') tools.push(writeTool(organizer));
   if (organizer) tools.push(remove);
   return structuredClone(tools);
 }

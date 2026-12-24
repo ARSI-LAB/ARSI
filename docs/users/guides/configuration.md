@@ -297,3 +297,5 @@ Codex calls with native expert roles retain their parent rollout so full-context
 ## Adaptive experiment permissions
 
 A Recipe can declare `evolutionScope.plugins` to limit edits, `pluginRuntime` to limit execution and `evaluationProtocol` to reserve host evaluation. The fields are independent. Omission preserves existing behavior. To run cooperative plugins, set `pluginRuntime.execution.trust` to `cooperative` and `minimumIsolation` to `[separateProcess]`. Supply a nonnegative `maxAddedBindings` and a positive `workerTimeoutSeconds`. Newly added bindings receive no services unless `added.services` and `added.invoke` explicitly grant them. Existing aliases use `bindings` in the same section. The definition lock rejects changed authority on retry.
+
+List approved destination aliases in `invoke`. A declared dependency may be pending during development. Activation requires every edge to resolve to its declared contract. Freezing a binding also freezes its declared dependencies. A business Agent replacement leaves Reflection's original Agent pinned.

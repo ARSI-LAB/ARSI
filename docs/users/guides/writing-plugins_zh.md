@@ -465,3 +465,5 @@ try {
 在 TypeScript `index.ts` 中默认导出满足 `OperationDefinition` 的定义，显式填写 `capabilities.services`，无需服务时填空数组。支持使用带 `.js` 扩展名的本地相对导入和 `arsi/contracts`。`*.test.ts` 默认导出接收操作实例及测试上下文的函数，证据服务返回空的模拟数据。可用样例按契约核验输入输出。构建会执行严格的 NodeNext 类型检查、打包 ESM 并在独立临时进程运行测试。更改源码、测试、配置或工具链会使预览失效。插件进程不继承宿主环境变量。
 
 Reflection 的脚手架包含 `types.ts`、`schema.ts`、`service.ts`、`index.ts` 和冒烟测试。新建契约还会生成 `contract.ts`。补充行为测试，只申请获准服务。为已有绑定从头实现插件时需要替换权限，契约必须完全一致。
+
+插件声明 `capabilities.bindings`，纯本地操作填 `{}`。例如 `{ agentRef: 'contract.agent' }` 从 `config.agentRef` 解析别名，同时要申请 `invokeAgent`。每次转调都要保留相应的别名与服务授权。环形依赖、契约冲突或新增绑定没有消费者时禁止激活。

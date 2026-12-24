@@ -83,7 +83,7 @@ export function scaffold(
     'index.ts':
       "import type {OperationDefinition} from 'arsi/contracts';\nimport {contract,configSchema} from './schema.js';\nimport {create} from './service.js';\nexport default {id:" +
       JSON.stringify(id) +
-      ',contract,configSchema,capabilities:{services:[]},create} satisfies OperationDefinition;\n',
+      ',contract,configSchema,capabilities:{services:[],bindings:{}},create} satisfies OperationDefinition;\n',
     'tests/operation.test.ts':
       "import type {Operation} from 'arsi/contracts';\nexport default async function smoke(operation:Operation){\n if(typeof operation.execute!=='function') throw new Error('Missing operation');\n}\n",
   };

@@ -1,3 +1,5 @@
+import { pathContains } from '../evolution/resources.js';
+import { dependencies } from '../evolution/plugin-bindings.js';
 import { lstat, readFile } from 'node:fs/promises';
 import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { readArtifactFiles } from '../storage/index.js';
@@ -91,11 +93,46 @@ export function resolveTrustLock({
   }
   const grants = resolvePluginGrants({
     plugins,
+    dependencies: Object.fromEntries(
+      Object.entries(bindings).map(([name, b]) => [
+        name,
+        dependencies(b.toJSON().config, registry.get(b.pluginId).capabilities),
+      ]),
+    ),
     runtime,
     scope,
     reflection,
     official,
   });
+  const paths = (name: string) => {
+    const binding = bindings[name];
+    return binding
+      ? configPathFields(
+          registry.get(binding.pluginId).configSchema,
+          binding.toJSON().config,
+        )
+          .map((f) => f.reference)
+          .filter((p) => !isResourceUrl(p))
+      : [];
+  };
+  const protectedPaths = grants.immutable.flatMap(paths);
+  if (protocol)
+    protectedPaths.push(
+      ...configPathFields(
+        registry.get(protocol.evaluator.plugin).configSchema,
+        protocol.evaluator.config,
+      ).map((p) => p.reference),
+    );
+  for (const name of Object.keys(reflection?.targets ?? {})) {
+    if (
+      paths(name).some((path) =>
+        protectedPaths.some(
+          (p) => pathContains(p, path) || pathContains(path, p),
+        ),
+      )
+    )
+      throw new Error('Reflection target shares an immutable resource ' + name);
+  }
   const state = {
     version: 1,
     grants,

@@ -1,3 +1,4 @@
+import { consumers } from './plugin-bindings.js';
 import { pluginSnapshot, type PluginInstaller } from './plugin-revision.js';
 import { PluginDraft, type PluginEnvironment } from './plugin-tools.js';
 import { strategyChanges } from './strategy-diff.js';
@@ -666,6 +667,30 @@ async function reviseResources(
         );
       }
     })();
+    if (prepared && development) {
+      development.graph(
+        pluginChanges,
+        'final',
+        consumers(object(prepared.change.record.body)),
+      );
+      const staged = Object.values(
+        object(prepared.change.record.plugins ?? {}),
+      );
+      if (
+        staged.filter((v) => object(v).action === 'add').length >
+        options.plugins!.runtime.maxAddedBindings
+      )
+        throw new Error('maxAddedBindings exceeded');
+      for (const c of pluginChanges) {
+        const schema = options.bindingSchemas?.[c.binding];
+        if (schema !== undefined)
+          validate(
+            schema,
+            { plugin: c.plugin, config: structuredClone(c.config) },
+            'revised plugin ' + c.binding,
+          );
+      }
+    }
     if (prepared?.change.finalOutput !== undefined)
       await options.checkDelivery?.(prepared.change.finalOutput);
     for (const file of workspace?.files ?? []) files.delete(file.path);

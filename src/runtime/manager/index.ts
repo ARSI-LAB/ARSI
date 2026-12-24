@@ -1,3 +1,4 @@
+import { callScope, requireService, assertTraining } from './capabilities.js';
 import { installer } from '../evolution/plugin-revision.js';
 import { graderDigest } from '../loaders/trust.js';
 import { OfficialEvaluation, officialBinding } from './official-evaluation.js';
@@ -927,6 +928,7 @@ export class Manager {
           controller.signal,
           recipe.trust?.isolation,
         );
+      const limits = recipe.security.pluginRuntime;
       const protocol = recipe.security.evaluationProtocol;
       const grader = protocol?.evaluator;
       const policy = recipe.policy;
@@ -944,6 +946,16 @@ export class Manager {
         if (module)
           bindings[name] = { plugin: module.plugin, config: module.config };
       }
+      const controlAgent =
+        limits && reflection && typeof reflection.config.agentRef === 'string'
+          ? reflection.config.agentRef
+          : undefined;
+      if (
+        controlAgent &&
+        bindings[controlAgent] &&
+        reflection?.plugins?.bindings?.[controlAgent]
+      )
+        bindings._pinnedAgent = structuredClone(bindings[controlAgent]);
       const activation = new RuntimeEvolutionActivation({
         id,
         bindings,
@@ -991,7 +1003,22 @@ export class Manager {
         retryCalls,
         retryRef,
         onReusedCall: reportReused && ((call) => reportReused([call])),
-        context,
+        context: (name, callId, parent) => {
+          const scoped = context(name, callId, parent);
+          if (!limits || name.startsWith('_')) return scoped;
+          const selected = activation.bindings[name];
+          if (!selected) return scoped;
+          const dynamic = selected.plugin.startsWith('generated.');
+          const grant =
+            limits.bindings?.[name] ??
+            (dynamic && !recipe.bindings[name] ? limits.added : undefined);
+          return callScope(
+            scoped,
+            name,
+            grant ?? (dynamic ? { services: [], invoke: [] } : undefined),
+            registry.get(selected.plugin).capabilities,
+          );
+        },
         binding: (name) =>
           name === '_application'
             ? recipe.application.toJSON()
@@ -1089,9 +1116,11 @@ export class Manager {
           return charge(metric, amount, this);
         },
         async readCandidate(this: RuntimeContext, ref) {
+          requireService(this, 'readCandidate');
           return experimentFacts.readCandidate(ref, this);
         },
         async readMeasurement(this: RuntimeContext, ref) {
+          requireService(this, 'readMeasurement');
           const value = await experimentFacts.readMeasurement(ref, this);
           if (
             protocol &&
@@ -1104,6 +1133,7 @@ export class Manager {
         async recordCandidate(this: RuntimeContext, artifactRef, parentRef) {
           const ctx = this;
           assertBusiness();
+          requireService(ctx, 'proposeCandidate');
           const ref = await experimentFacts.recordCandidate(
             artifactRef,
             parentRef,
@@ -1126,6 +1156,7 @@ export class Manager {
         async recordMeasurement(this: RuntimeContext, measurement) {
           const ctx = this;
           assertBusiness();
+          requireService(ctx, 'recordMeasurement');
           const ref = await experimentFacts.recordMeasurement(measurement, ctx);
           try {
             services.event.emit('rsi/measurement-recorded', {
@@ -1141,6 +1172,7 @@ export class Manager {
         },
         async applicationMetadata(this: RuntimeContext) {
           const ctx = this;
+          requireService(ctx, 'applicationMetadata');
           if (ctx.experimentId !== id)
             throw new Error(
               'Application metadata belongs to another experiment',
@@ -1152,11 +1184,21 @@ export class Manager {
           };
         },
         async application(this: RuntimeContext, input) {
+          if (
+            requireService(this, 'proposeCandidate') &&
+            !['commit', 'validate'].includes(String(input.action))
+          )
+            throw new Error('Denied Application action');
           return object(
             await admit(() => calls.invoke('_application', input, this)),
           );
         },
         async invoke(this: RuntimeContext, binding, input) {
+          requireService(
+            this,
+            isAgentBinding(binding) ? 'invokeAgent' : 'invoke',
+            binding,
+          );
           if (binding === '_memory' || binding === '_reflection')
             throw new Error(
               'Runtime evolution modules require a Policy trigger',
@@ -1164,10 +1206,22 @@ export class Manager {
           return admit(() => invokeBinding(binding, input, this));
         },
         invokeAgent(this: RuntimeContext, ref, input, options) {
+          requireService(this, 'invokeAgent', ref);
+          if (
+            this.bindingId === '_reflection' &&
+            ref === controlAgent &&
+            bindings._pinnedAgent
+          )
+            ref = '_pinnedAgent';
           return admit(() => invokeAgent.call(this, ref, input, options));
         },
         async readEvidence(this: RuntimeContext, refs, options) {
-          if (protocol)
+          const grant = requireService(this, 'readEvidence');
+          if (grant) {
+            if (!grant.evidence || grant.evidence !== options?.view)
+              throw new Error('Denied evidence view');
+            for (const ref of refs) await assertTraining(this, ref, protocol);
+          } else if (protocol)
             for (const ref of refs)
               if (ref.startsWith('measurement-'))
                 await this.readMeasurement(ref);
@@ -1180,6 +1234,7 @@ export class Manager {
           use,
         ) {
           const ctx = this;
+          requireService(ctx, 'withInstance');
           return admit(async () => {
             const instanceId =
               'instance-' +
@@ -1273,6 +1328,7 @@ export class Manager {
               ),
               plugins: {
                 grants: recipe.trust.grants,
+                reservedIds: this.options.registry.catalog().plugins,
                 scope: recipe.security.evolutionScope,
                 runtime: recipe.security.pluginRuntime,
                 known: (id: string) => this.options.registry.findContract(id),

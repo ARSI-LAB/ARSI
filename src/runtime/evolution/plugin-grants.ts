@@ -10,6 +10,7 @@ export type GrantInput = {
   scope?: EvolutionScope;
   reflection?: ReflectionConfig;
   official?: string;
+  dependencies?: Record<string, string[]>;
 };
 export type PluginGrants = {
   edits: PluginTargets;
@@ -22,6 +23,7 @@ export function resolvePluginGrants({
   scope,
   reflection,
   official,
+  dependencies,
 }: GrantInput): PluginGrants {
   const ceiling = scope?.plugins;
   const edits = reflection?.plugins ?? {};
@@ -37,13 +39,17 @@ export function resolvePluginGrants({
     if (!Object.hasOwn(plugins, name))
       throw new Error('Unknown plugin binding ' + name);
   }
-  for (const name of immutable) known(name);
+  for (const name of immutable) {
+    known(name);
+    for (const ref of dependencies?.[name] ?? []) immutable.add(ref);
+  }
   for (const name of Object.keys(runtime?.bindings ?? {})) known(name);
   for (const grant of [
     ...Object.values(runtime?.bindings ?? {}),
     runtime?.added,
   ])
-    for (const name of grant?.invoke ?? []) known(name);
+    for (const name of grant?.invoke ?? [])
+      if (!edits.create || name.startsWith('_')) known(name);
   for (const name of [
     ...Object.keys(ceiling?.bindings ?? {}),
     ...Object.keys(edits.bindings ?? {}),

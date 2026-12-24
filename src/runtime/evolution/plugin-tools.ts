@@ -1,3 +1,4 @@
+import { resolvePluginBindings } from './plugin-bindings.js';
 import {
   defineContract,
   type PluginContract,
@@ -19,6 +20,7 @@ export type PluginEnvironment = {
   runtime: PluginRuntime;
   scope: EvolutionScope;
   known: (id: string) => PluginContract | undefined;
+  reservedIds?: string[];
 };
 type Options = PluginEnvironment & {
   id: string;
@@ -121,6 +123,27 @@ export class PluginDraft {
     if (!changes) throw new Error('Unauthorized registration metadata');
     return changes;
   }
+  graph(changes: PluginChange[], phase: 'draft' | 'final', used?: Set<string>) {
+    const { contractFor, bindings, runtime } = this.options;
+    const parent = contractFor
+      ? Object.fromEntries(
+          Object.keys(bindings).map((k) => [k, contractFor(k)]),
+        )
+      : {};
+    return resolvePluginBindings(
+      changes.map((c) => ({
+        ...c,
+        capabilities: c.artifact.metadata.capabilities!,
+        contract: c.artifact.metadata.contract,
+        grant: (c.action === 'add'
+          ? runtime.added
+          : runtime.bindings?.[c.binding]) ?? { services: [], invoke: [] },
+      })),
+      parent,
+      phase,
+      used,
+    );
+  }
   async capture(
     tree: FileTreeArtifact,
     signal: AbortSignal,
@@ -191,6 +214,11 @@ export class PluginDraft {
     if (name === 'plugin_scaffold') {
       const plugin = identifier(input.id);
       if (
+        this.options.reservedIds?.includes(plugin) ||
+        Object.values(bindings).some((b) => b.plugin === plugin)
+      )
+        throw new Error('Reserved implementation identity ' + plugin);
+      if (
         this.sources.has(plugin) ||
         Object.keys(sourceFiles(tree, plugin)).length
       )
@@ -224,6 +252,7 @@ export class PluginDraft {
     const pending = changes.filter((c) => c.binding !== binding);
     if (
       action === 'add' &&
+      name === 'plugin_bind' &&
       pending.filter((c) => c.action === 'add').length >=
         runtime.maxAddedBindings
     )
@@ -273,7 +302,11 @@ export class PluginDraft {
       ...pending,
       { binding, plugin, action, config, artifact },
     ].sort((a, b) => a.binding.localeCompare(b.binding));
-    const result = { ...view, ...summary(next) };
+    const result = {
+      ...view,
+      ...summary(next),
+      dependencies: this.graph(next, 'draft'),
+    };
     const file = textFile(
       manifest,
       JSON.stringify({ draftId, ...summary(next) }, null, 2) + '\n',

@@ -32,7 +32,7 @@ export async function assertTraining(
 ): Promise<void> {
   if (!ref.startsWith('measurement-'))
     throw new Error('Evidence requires a measurement reference');
-  const measurement = await ctx.readMeasurement(ref);
+  const measurement = await ctx.facts.read('measurements', ref);
   const call = await ctx.facts.read('calls', string(measurement.callId));
   if (
     call.experimentId !== ctx.experimentId ||
@@ -80,4 +80,61 @@ export function workerServices(
     }
     throw new Error('Unsupported Worker capability ' + method);
   };
+}
+const authority = Symbol('operation authority');
+type Delegation = { grant: PluginGrant; path: string[] };
+type Scoped = RuntimeContext & { [authority]?: Delegation };
+export function callScope(
+  ctx: Scoped,
+  binding: string,
+  grant: PluginGrant | undefined,
+  requested?: PluginCapabilities,
+): RuntimeContext {
+  const parent = ctx[authority];
+  if (!grant && !parent) return ctx;
+  if (parent?.path.includes(binding))
+    throw new Error('Denied recursive invocation ' + binding);
+  const child = grant ?? { services: [], invoke: [] };
+  const effective: PluginGrant = {
+    services: child.services.filter(
+      (s) =>
+        (!requested || requested.services.includes(s)) &&
+        (!parent || parent.grant.services.includes(s)),
+    ),
+    invoke: child.invoke.filter(
+      (id) => !parent || parent.grant.invoke.includes(id),
+    ),
+  };
+  if (child.evidence && (!parent || parent.grant.evidence)) {
+    const levels = ['training-summary', 'training', 'execution'] as const;
+    effective.evidence = parent
+      ? levels[
+          Math.min(
+            levels.indexOf(child.evidence),
+            levels.indexOf(parent.grant.evidence!),
+          )
+        ]
+      : child.evidence;
+  }
+  return ctx.extend({
+    [authority]: { grant: effective, path: [...(parent?.path ?? []), binding] },
+  });
+}
+export function requireService(
+  ctx: Scoped,
+  service: PluginGrant['services'][number],
+  target?: string,
+): PluginGrant | undefined {
+  const scope = ctx[authority];
+  if (!scope) return;
+  const { grant, path } = scope;
+  if (
+    !grant.services.includes(service) ||
+    (target !== undefined &&
+      (!grant.invoke.includes(target) ||
+        target.startsWith('_') ||
+        path.includes(target)))
+  )
+    throw new Error('Denied ' + service + ' for ' + ctx.bindingId);
+  return grant;
 }

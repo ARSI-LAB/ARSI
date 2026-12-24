@@ -123,7 +123,7 @@ Memory runs before Reflection when both match the same boundary.
 
 **Memory and held-out data**
 
-`excludeBindings: [memory]` removes consolidation receipts from the evidence window. When Memory is enabled, Reflection also receives the library’s recommendations or search guidance and read-only tools. Use separate libraries for isolated workloads. Empty Reflection windows skip generation.
+`excludeBindings: [memory]` removes consolidation receipts from the evidence window. When Memory is enabled, Reflection receives the same guidance and read-only tools with or without recommended findings. Use separate libraries for isolated workloads. Empty Reflection windows skip generation.
 
 For operator search, training views include a round summary file when its summarizer, proposal, repairs, measurements and decision are in the authorized scope. Follow `summaryPath` in the call index. Completed profile feedback carries an `OPERATOR_PROFILE` diagnostic with measured kernel observations.
 

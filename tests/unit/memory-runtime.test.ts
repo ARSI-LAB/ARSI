@@ -309,6 +309,8 @@ test('Dreaming writes evidence, a later call receives original findings and can 
     /\.arsi-materials-/,
   );
   assert.equal(delivered.length, 2);
+  assert.deepEqual(delivered[0].findings, []);
+  assert.equal(delivered[0].guidance, delivered[1].guidance);
   assert.deepEqual(
     f.lib.read((db) =>
       db
@@ -405,9 +407,11 @@ test('Recommendations can read and deliver findings after six tool calls by defa
   assert.equal(delivery.toolCalls, 8);
 });
 
-test('Recommendation failures fall back to search and do not stop a caller or expose writes', async (t) => {
+test('Callers get optional read-only lookups without recommendation diagnostics', async (t) => {
+  const guidance = new Set<string>();
   for (const mode of [
     'off',
+    'no-matches',
     'over-budget',
     'invalid',
     'excluded',
@@ -432,6 +436,8 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
         async (request, ctx) => {
           if (ctx.bindingId === '_recommender') {
             recommended++;
+            if (mode === 'no-matches')
+              return submit(ctx, { observationIds: [] });
             if (mode === 'invalid') {
               if (recommended === 2)
                 assert.match(request.message, /Delivery supplement 1 of 1/);
@@ -459,12 +465,24 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
               assert.equal(request.memory, undefined);
               assert.equal(request.tools, undefined);
             } else {
-              assert.match(request.memory!.guidance, /memory_search/);
+              assert.ok(request.memory);
+              const text = request.memory.guidance;
+              guidance.add(text);
+              assert.match(text, /lookups are optional/i);
+              assert.deepEqual(request.memory, {
+                guidance: text,
+                findings: [],
+              });
               assert.deepEqual(
                 request.tools?.map((item) => item.name),
                 names,
               );
-              assert.deepEqual(request.memory!.findings, []);
+              if (mode === 'off') {
+                const hits = await ctx.callAgentTool('memory_search', {
+                  query: 'Test',
+                });
+                assert.ok(Array.isArray(hits) && hits.length === 1);
+              }
             }
             return { text: 'done' };
           }
@@ -507,7 +525,9 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
             )!.metadata,
           ).memory,
         );
-        assert.equal(info.status, 'failed');
+        assert.equal(info.status, mode === 'no-matches' ? 'skipped' : 'failed');
+        if (mode === 'no-matches')
+          assert.equal(info.reason, 'no valid findings');
         if (mode === 'invalid-tool' || mode === 'over-budget')
           assert.match(string(info.reason), /maxToolCalls/);
         if (mode === 'timeout') assert.match(string(info.reason), /timed out/);
@@ -521,6 +541,7 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
       );
     });
   }
+  assert.equal(guidance.size, 1);
 });
 
 test('a catalog alone or a failed copy leaves visible evidence pending for backfill', async (t) => {

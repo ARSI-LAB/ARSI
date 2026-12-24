@@ -123,7 +123,7 @@ Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。
 
 **Memory 与留出集隔离**
 
-`excludeBindings: [memory]` 从证据窗口中排除整理回执。Memory 开启时，Reflection 仍会收到经验库的推荐或检索提示以及只读工具。需要隔离时请分库。Reflection 的证据窗口为空时跳过本次生成。
+`excludeBindings: [memory]` 从证据窗口中排除整理回执。Memory 开启时，无论是否收到推荐，Reflection 都会获得相同的使用指导和只读工具。需要隔离时请分库。Reflection 的证据窗口为空时跳过本次生成。
 
 算子搜索的训练视图会提供获准访问的轮次摘要正文。摘要生成器、提案、修复、测量和决定都需在授权范围内。可通过调用索引中的 `summaryPath` 查阅。完成的性能采集通过 `OPERATOR_PROFILE` 诊断提供实测内核信息。
 

@@ -62,13 +62,17 @@ sequenceDiagram
         K-->>M: Findings, conditions and evidence references
         M-->>R: Finding IDs in relevance order
     end
-    R->>A: Original task, findings or search guidance, read-only tools
+    R->>A: Original task, guidance, any findings and read-only tools
     A->>K: Check counterexamples and evidence as needed
 ```
 
 The Recommender searches for findings that help with the current task, including overlooked prerequisites, risks and counterexamples. The caller receives the original findings without the Recommender's explanation. The prompt asks it to skip misleading or redundant findings and keep those that add useful information. It can return fewer than the limit, several findings from one topic or none.
 
-The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime preserves the submitted order. Each topic’s first entry shows the number injected and the total. Eligible Agents retain these read-only Memory tools when recommendations are disabled, time out, fail or return no matches.
+The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime preserves the submitted order. Each topic’s first entry shows the number injected and the total.
+
+Eligible Agents receive the same guidance and read-only tools with or without findings. The guidance leaves lookups optional. Check the library when more context, counterexamples or evidence could change a decision. A different approach, changed conditions or new evidence can justify retrying a past failure. Keep historical observations separate from current verification.
+
+If recommendations are disabled, skipped, time out, fail or return no matches, the findings list is empty. The reason stays in the call record.
 
 | Tool | Use |
 | --- | --- |

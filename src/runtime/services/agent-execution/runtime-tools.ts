@@ -26,6 +26,8 @@ export function assertAgentAdmission(
 /** Scoped Runtime tools return data directly and never enter the business delivery journal. */
 export const runtimeTools = Symbol('Runtime tools');
 export interface RuntimeTools {
+  /** Whether file paths belong to the caller's task or an independent Agent project. */
+  readonly project?: 'task' | 'independent';
   /** Disambiguate otherwise identical requests that depend on different tool data. */
   readonly replayKey?: string;
   restoreReceipt?(metadata: JsonObject): void;

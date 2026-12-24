@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { access, readFile } from 'node:fs/promises';
+import { access, mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
@@ -123,6 +123,8 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
           );
           assert.equal('text' in file, false);
           const path = join(scope.agentProject!, string(file.path));
+          if (launches === 2)
+            await assert.rejects(access(copies[0]!), { code: 'ENOENT' });
           copies.push(path);
           assert.equal(await readFile(path, 'utf8'), 'visible evidence');
           if (launches === 2) {
@@ -229,6 +231,101 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
     },
   );
 }
+
+for (const [backend, create, option] of [
+  ['Claude Code', createAgentClaudeCode, '--worktree=another-checkout'],
+  ['OpenCode', createAgentOpenCode, '--dir=another-directory'],
+] as const) {
+  test(
+    backend +
+      ' rejects project overrides for Memory without capture before launch',
+    async (t) => {
+      const f = await agentFixture();
+      t.after(f.close);
+      const memory = new MemoryTools({
+        role: 'recommender',
+        lib: new ExperienceLibrary(f.manager.directory, 'fixture'),
+        config: { evidenceView: 'execution', maxMaterialBytes: 1024 },
+      });
+      const agent = await create(
+        { executable: process.execPath, options: [option] },
+        f.context,
+      );
+      await assert.rejects(
+        f.execute(
+          agent,
+          { ...f.request, tools: memory.tools },
+          f.context.extend({ [runtimeTools]: memory }),
+        ),
+        /project-relative tool files require a fresh local session in the supplied directory/,
+      );
+    },
+  );
+}
+
+test('concurrent DSH Memory stages start independent sessions with the same binding', async (t) => {
+  const directories = new Set<string>();
+  let started!: () => void;
+  let release!: () => void;
+  const running = new Promise<void>((resolve) => {
+    started = resolve;
+  });
+  const released = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const f = await agentFixture(async (spec, consume, scope) => {
+    directories.add(scope.agentProject!);
+    if (spec.input === 'first') {
+      started();
+      await released;
+    }
+    assert.ok(!spec.args.some((arg) => arg.startsWith('--session-id')));
+    const sessionId = 'session-' + spec.input;
+    await consume(JSON.stringify({ type: 'session', sessionId }), () => {});
+    await consume(
+      JSON.stringify({
+        type: 'final',
+        sessionId,
+        reason: { kind: 'completed' },
+        text: 'Done',
+      }),
+      () => {},
+    );
+  });
+  t.after(f.close);
+  const run = async (callId: string) => {
+    const memory = new MemoryTools({
+      role: 'analyzer',
+      lib: new ExperienceLibrary(f.manager.directory, 'fixture'),
+      config: { evidenceView: 'execution', maxMaterialBytes: 1024 },
+    });
+    const directory = join(f.root, callId);
+    await mkdir(directory);
+    const scope = f.context.extend({
+      callId,
+      directory,
+      [runtimeTools]: memory,
+    });
+    const agent = await createAgentDsh(
+      { executable: process.execPath, options: ['--session-id', 'shared'] },
+      scope,
+    );
+    return f.execute(
+      agent,
+      { ...f.request, message: callId, tools: memory.tools },
+      scope,
+    );
+  };
+  const first = run('first');
+  try {
+    await Promise.race([running, first]);
+    assert.equal((await run('second')).text, 'Done');
+  } finally {
+    release();
+    await first;
+  }
+  assert.equal(directories.size, 2);
+});
 
 test('Claude keeps optional tools available in an ephemeral or explicitly selected session', async (t) => {
   const f = await claudeAgentFixture(async (spec, consume) => {

@@ -58,6 +58,7 @@ interface ToolOptions {
   limit?: { max: number; stop: AbortController };
 }
 export class MemoryTools implements RuntimeTools {
+  readonly project: 'task' | 'independent';
   readonly tools: AgentTool[];
   readonly observations = new Map<
     string,
@@ -76,6 +77,7 @@ export class MemoryTools implements RuntimeTools {
     return this.failedWrites.values().next().value;
   }
   constructor(private readonly options: ToolOptions) {
+    this.project = options.role === 'consumer' ? 'task' : 'independent';
     this.tools = memoryTools(options.role);
   }
   get replayKey(): string | undefined {
@@ -259,25 +261,23 @@ export class MemoryTools implements RuntimeTools {
           string(input.origin),
           callId,
         );
-        const files: JsonObject[] = [];
-        for (const { attemptId, ref, material } of materials) {
+        const entries = materials.map(({ attemptId, ref, material }) => {
           const bytes = Buffer.byteLength(material.text);
-          files.push({
+          return {
             attemptId,
             ref,
             name: material.name,
             bytes,
-            path: await publish(ref, material.text),
             readOnly:
               bytes > config.maxMaterialBytes ||
               Buffer.byteLength(canonical(material)) > config.maxMaterialBytes,
-          });
-        }
+          };
+        });
         signal.throwIfAborted();
         this.queried.add(callId);
         for (const { ref, material } of materials)
           this.materials.set(ref, material);
-        return { ...catalog, materials: files };
+        return { ...catalog, materials: entries };
       }
       if ('conflictRef' in input) {
         fields(input, ['conflictRef']);

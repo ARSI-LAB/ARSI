@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import test, { type TestContext } from 'node:test';
 import { access, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -8,6 +9,7 @@ import { runCommand } from '../../src/entries/cli/commands.js';
 import { object, string } from '../../src/shared/json.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import { editLibrary } from '../../src/runtime/services/experience-library.js';
+import { MemorySync } from '../../src/runtime/services/memory-sync.js';
 import { snapshotLibrary } from '../../src/runtime/services/memory-transfer.js';
 import {
   managerFixture,
@@ -277,6 +279,51 @@ test('backfill previews a custom shared branch and rejects invalid targets befor
     code: 'ENOENT',
   });
   assert.deepEqual(counts(), { business: 2, agents: 0, reviews: 0 });
+});
+
+test('backfill refuses a different branch before reviewing or registering pending calls', async (t) => {
+  const { manager, path, counts } = await setup(t, false, async (ctx, data) => {
+    if (data.task)
+      await ctx.callAgentTool('memory_write', { topic: 'Wrong branch' });
+  });
+  const shared = join(manager.rootDirectory, 'shared.git');
+  execFileSync('git', ['init', '--bare', '-q', shared], { windowsHide: true });
+  const lib = new ExperienceLibrary(manager.directory);
+  editLibrary(manager.directory, {
+    op: 'create',
+    topic: 'Original',
+    first: { finding: 'Keep this finding.' },
+  });
+  const sync = new MemorySync(lib, shared, 262144, 'team-a');
+  await sync.pull();
+  assert.equal(await sync.publish(), 'pushed');
+  const before = snapshotLibrary(lib);
+  const records = () =>
+    lib.read((db) => db.prepare('SELECT * FROM experiment_records').all());
+  assert.deepEqual(records(), []);
+  await writeFile(path, JSON.stringify({ shared, sharedBranch: 'team-b' }));
+  const options = { config: path };
+  const preview = await backfillMemory(manager, 'test', {
+    ...options,
+    dryRun: true,
+  });
+  assert.match(
+    JSON.stringify(preview.warnings),
+    /different shared repository or branch/,
+  );
+  assert.deepEqual(preview.pending, []);
+  await assert.rejects(
+    backfillMemory(manager, 'test', options),
+    /different shared repository or branch/,
+  );
+  assert.deepEqual(counts(), { business: 2, agents: 0, reviews: 0 });
+  assert.deepEqual(records(), []);
+  assert.deepEqual(snapshotLibrary(lib), before);
+  await sync.pull();
+  assert.equal(await sync.publish(), 'unchanged');
+  const peer = new ExperienceLibrary(manager.directory, 'peer');
+  await new MemorySync(peer, shared, 262144, 'team-a').pull();
+  assert.deepEqual(snapshotLibrary(peer), before);
 });
 
 test('backfill reads the locked definition after source removal, and --config replaces it', async (t) => {

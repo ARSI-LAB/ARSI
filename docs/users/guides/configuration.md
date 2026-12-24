@@ -168,6 +168,10 @@ For Codex and TRAE CLI, see `codex app-server --help` and `traecli app-server --
 
 File capture starts a fresh session in the prepared workspace. Omit native options that resume a session or switch workspaces, such as DSH’s `--session-id`, OpenCode’s `--session` and Claude Code’s `--worktree`.
 
+During Memory consolidation and recommendation, Claude Code, DSH and OpenCode start independent sessions. They ignore session selectors from the binding so parallel reviews can run separately. Runtime-managed follow-ups can still resume their own session.
+
+When Memory tools are available, Claude Code and OpenCode need the prepared workspace even for read-only tasks. Remove workspace overrides such as `--worktree` or `--dir`. For business tasks with Memory, also omit options that select an existing session in another project.
+
 RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
 
 | Backend | Reserved protocol options |

@@ -1,4 +1,7 @@
-import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
+import {
+  checkProjectOverride,
+  shouldRetainAgentSession,
+} from '../shared/native-agent/session.js';
 import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import type {
   AgentInput,
@@ -43,15 +46,12 @@ export const createAgentOpenCode: OperationDefinition<
         /^(?:--(?:continue|session)(?:=|$)|-[^-][^=]*[cs]|-[cs])/.test(option),
       );
       if (
-        request.capture &&
-        (continuingSession ||
-          options.some((option) =>
-            /^(?:--(?:worktree|dir|attach)(?:=|$)|-[^-][^=]*w|-w)/.test(option),
-          ))
+        continuingSession ||
+        options.some((option) =>
+          /^(?:--(?:worktree|dir|attach)(?:=|$)|-[^-][^=]*w|-w)/.test(option),
+        )
       )
-        throw new Error(
-          'OpenCode workspace editing requires a fresh local session in the supplied directory',
-        );
+        checkProjectOverride('OpenCode', request, context);
       return withAgentToolServer(request, context, (endpoint) => {
         const scope = context.extend({ agentProject: request.cwd });
         const env = launchEnvironment(request.cwd);

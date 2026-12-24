@@ -1,4 +1,7 @@
-import { deliverySupplement } from '../../../shared/agent-delivery.js';
+import {
+  agentToolProject,
+  deliverySupplement,
+} from '../../../shared/agent-delivery.js';
 import type { JsonObject, RuntimeContext } from '../../../contracts/index.js';
 import { validate } from '../../../shared/schema.js';
 
@@ -55,7 +58,7 @@ export function resolveNativeOptions(
   };
 }
 
-/** Recipe session selection applies only to the first round of a delivery. */
+/** Binding selectors apply only to a task's first round. Independent jobs can run concurrently. */
 export function nativeSessionOptions(
   options: string[],
   backend: 'claude' | 'opencode' | 'dsh',
@@ -64,19 +67,22 @@ export function nativeSessionOptions(
 ): string[] {
   if (
     !sessionId &&
+    !(
+      agentToolProject in context && context[agentToolProject] === 'independent'
+    ) &&
     !(deliverySupplement in context && context[deliverySupplement] === true)
   )
     return options;
   const selectors = {
     claude: ['--session-id', '--resume', '--from-pr', '-r'],
     opencode: ['--session', '-s'],
-    dsh: ['--session-id'],
+    dsh: ['--session-id', '--resume'],
   }[backend];
   const short = selectors.find((flag) => flag.length === 2);
   const switches: string[] = {
     claude: ['--continue', '--fork-session'],
     opencode: ['--continue', '--fork'],
-    dsh: [],
+    dsh: ['--continue'],
   }[backend];
   const result: string[] = [];
   for (let i = 0; i < options.length; i++) {

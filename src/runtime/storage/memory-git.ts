@@ -12,6 +12,8 @@ import type { ExperienceLibrary } from './experience-library.js';
 import { lockHistory } from './history-lock.js';
 
 export const defaultSharedBranch = 'arsi-memory';
+/** A configuration conflict must never fall back to local work on another target. */
+export class MemoryBindingError extends Error {}
 const base = 'refs/arsi/base';
 const oid = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
 
@@ -125,6 +127,14 @@ export class MemoryGit {
     if (readFileSync(this.bindingFile, 'utf8') !== this.binding)
       return 'Memory library is already bound to a different shared repository or branch. Choose a new library name.';
   }
+  /** Claim the target under the library's write transaction, before any local edits. */
+  bind(): void {
+    const warning = this.bindingWarning();
+    if (warning) throw new MemoryBindingError(warning);
+    if (existsSync(this.bindingFile)) return;
+    mkdirSync(this.lib.path('shared'), { recursive: true });
+    writeFileSync(this.bindingFile, this.binding, { mode: 0o600, flag: 'wx' });
+  }
   private async run(
     args: string[],
     input?: string,
@@ -190,20 +200,11 @@ export class MemoryGit {
     });
   }
   async exclusive<T>(action: () => Promise<T>): Promise<T> {
-    mkdirSync(this.lib.path('shared'), { recursive: true });
+    this.lib.write(() => this.bind());
     const release = await lockHistory(join(this.root, 'sync'));
     try {
       if (lstatSync(this.repo, { throwIfNoEntry: false })?.isSymbolicLink())
         throw new Error('Invalid Memory sharing directory.');
-      this.lib.write(() => {
-        const warning = this.bindingWarning();
-        if (warning) throw new Error(warning);
-        if (!existsSync(this.bindingFile))
-          writeFileSync(this.bindingFile, this.binding, {
-            mode: 0o600,
-            flag: 'wx',
-          });
-      });
       if (!existsSync(join(this.repo, 'HEAD')))
         await this.run(['init', '--bare', '--quiet', this.repo]);
       return await action();

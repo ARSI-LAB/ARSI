@@ -68,11 +68,11 @@ The Recommender is asked to select findings that add useful information, includi
 | --- | --- |
 | `memory_search` | Search with space-separated terms, up to five topics per page. Omit the query to browse. |
 | `memory_read` | Read one topic by `id` or 1–5 distinct topics with `ids`, including all findings and links. |
-| `material_path` | Pass an evidence `ref` from an injected finding or a topic you read. Get the name, byte size and temporary file path for the visible evidence. |
+| `material_path` | Pass a visible `ref` from an injected finding, a topic you read or a material list. Get the name, byte size and temporary file path. |
 
-During consolidation, `memory_read({origin,callId})` lists each authorized material with a `ref` and a project-relative `path`. The Agent chooses which files to inspect with its native tools. ARSI provides read-only, sanitized copies and leaves search, excerpt size and context management to the Agent. A returned path alone does not establish that the Agent inspected the file.
+During consolidation, `memory_read({origin,callId})` lists authorized materials by `ref`, name and byte size without writing any files. The Agent calls `material_path({ref})` for a selected item. ARSI then creates a sanitized, read-only copy and returns its project-relative `path`. The Agent manages searches, excerpt size and context with its native tools. Check subsequent read or search events to verify that the Agent inspected the copy.
 
-Use `ref` for evidence. Paths expire when the Agent finishes the current invocation. ARSI resolves evidence from the original record even if a native tool modifies a copy. A `readOnly` flag in the catalog means the material exceeds the storage limit and can only be inspected.
+Use `ref` for evidence. Paths expire at the end of the current Agent round, before ARSI saves a delivery checkpoint. If ARSI asks the Agent to complete a delivery in a later round, call `material_path` again. ARSI resolves evidence from the original record even if a native tool modifies a copy. A `readOnly` flag in the catalog means the material exceeds the storage limit and can only be inspected.
 
 **The Agent retains its native tools and permissions.** The copies limit what Memory supplies. Shell access outside the project depends on the Agent and its host. Run the Agent in an appropriate sandbox when the original records need isolation. See [Agent permissions](configuration.md#agent-permissions).
 
@@ -203,7 +203,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-Use `--dry-run` to check the configuration source, library, Git repository, effective branch, Agent and pending calls without writing to the library, calling a model or contacting Git. Check `warnings` for a local library bound to a different repository or branch. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
+Use `--dry-run` to check the configuration source, library, Git repository, effective branch, Agent and pending calls without writing to the library, calling a model or contacting Git. If the library is bound to a different repository or branch, the preview reports a warning and leaves `pending` empty without checking that library’s processing state. Experiment startup and actual backfill stop on this mismatch. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
 
 Backfill uses the experiment’s locked Memory settings, or built-in defaults if Memory was disabled. `--config` replaces the settings for this invocation and resolves from the current directory. Set `CALL_ID` to a business call ID from the preview. Repeat `--call` to select several. Backfill respects `evidence` and `budget` and ignores `trigger` and `targets`.
 

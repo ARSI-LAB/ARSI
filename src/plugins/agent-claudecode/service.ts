@@ -1,4 +1,7 @@
-import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
+import {
+  checkProjectOverride,
+  shouldRetainAgentSession,
+} from '../shared/native-agent/session.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
@@ -42,16 +45,13 @@ export const createAgentClaudeCode: OperationDefinition<
         request.sessionId,
       );
       if (
-        request.capture &&
         options.some((option) =>
           /^(?:--(?:worktree|continue|resume|from-pr|bg|background|remote|cloud|environment|teleport)(?:=|$)|-[crw])/.test(
             option,
           ),
         )
       )
-        throw new Error(
-          'Claude Code workspace editing requires a fresh local session in the supplied directory',
-        );
+        checkProjectOverride('Claude Code', request, context);
       const probe = context.extend({
         signal: AbortSignal.any([context.signal, AbortSignal.timeout(5000)]),
       });

@@ -1,6 +1,6 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { isAbsolute, join } from 'node:path';
+import { basename, dirname, isAbsolute, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
@@ -8,6 +8,7 @@ import {
   access,
   appendFile,
   chmod,
+  readdir,
   readFile,
   stat,
   writeFile,
@@ -118,6 +119,15 @@ test('Dreaming writes evidence, a later call receives original findings and can 
         );
         assert.ok(request.memory);
         delivered.push(request.memory);
+        ctx.event.emit('rsi/agent-observation', {
+          runId: 'main',
+          event: {
+            type: 'tool.completed',
+            toolCallId: 'inspect',
+            output: { text: 'unrelated trace\n'.repeat(20000) },
+            status: 'succeeded',
+          },
+        });
         if (request.memory.findings.length) {
           const finding = request.memory.findings[0];
           assert.equal(finding.finding, 'A measured improvement.');
@@ -178,14 +188,27 @@ test('Dreaming writes evidence, a later call receives original findings and can 
       }
       if (data.task) {
         steps.push('analyzer');
+        const before = await readdir(request.cwd);
         const { materials } = await inspectAssignment(data, ctx);
         assert.ok(Array.isArray(materials));
+        assert.deepEqual(await readdir(request.cwd), before);
+        for (const item of materials) {
+          assert.ok(!('path' in object(item)) && !('text' in object(item)));
+        }
+        const trace = object(
+          materials.find((item) => object(item).name === 'Agent trace'),
+        );
+        assert.ok(Number(trace.bytes) > 262144);
+        assert.equal(trace.readOnly, true);
         const receipt = object(
           materials.find((item) => object(item).name === 'call receipt'),
         );
-        const path = join(request.cwd, string(receipt.path));
+        const file = object(
+          await ctx.callAgentTool('material_path', { ref: receipt.ref }),
+        );
+        const path = join(request.cwd, string(file.path));
+        assert.deepEqual(await readdir(dirname(path)), [basename(path)]);
         copies.push(path);
-        assert.equal('text' in receipt, false);
         const visible = await readFile(path, 'utf8');
         assert.match(visible, /succeeded/);
         assert.equal(receipt.bytes, Buffer.byteLength(visible));
@@ -206,7 +229,7 @@ test('Dreaming writes evidence, a later call receives original findings and can 
                 {
                   op: 'add_observation',
                   observation: {
-                    finding: 'See ' + string(receipt.path),
+                    finding: 'See ' + string(file.path),
                     evidence: [receipt.ref],
                   },
                 },
@@ -924,11 +947,13 @@ test('Memory separates verified environments, private native fields, execution l
             const catalog = await inspectAssignment(data, ctx);
             assert.ok(Array.isArray(catalog.materials));
             for (const raw of catalog.materials) {
+              const file = object(
+                await ctx.callAgentTool('material_path', {
+                  ref: object(raw).ref,
+                }),
+              );
               materials.push(
-                await readFile(
-                  join(request.cwd, string(object(raw).path)),
-                  'utf8',
-                ),
+                await readFile(join(request.cwd, string(file.path)), 'utf8'),
               );
             }
           }
@@ -1276,6 +1301,55 @@ test('Newly completed Agent traces invalidate a stale write and reopen a previou
   assert.equal(reviews, 3);
   assert.equal(status(), 'processed');
 });
+test('a shared branch mismatch stops startup before business or Memory calls', async (t) => {
+  let calls = 0;
+  const f = await setup(
+    t,
+    async () => ({ call: ++calls }),
+    async () => {
+      calls++;
+      return reviewed;
+    },
+  );
+  const shared = join(f.manager.rootDirectory, 'shared.git');
+  execFileSync('git', ['init', '--bare', '-q', shared], { windowsHide: true });
+  await new MemorySync(f.lib, shared, 262144, 'team-a').pull();
+  await writeFile(
+    join(f.manager.rootDirectory, 'memory.yaml'),
+    stringify({ shared, sharedBranch: 'team-b' }),
+  );
+  await assert.rejects(f.run(), /different shared repository or branch/);
+  assert.equal(calls, 0);
+  assert.deepEqual(
+    f.lib.read((db) => db.prepare('SELECT * FROM experiment_records').all()),
+    [],
+  );
+});
+
+test('an unreachable remote still permits local review for the configured branch', async (t) => {
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) await inspectAssignment(data, ctx);
+      return reviewed;
+    },
+    {},
+    1,
+  );
+  const shared = join(f.manager.rootDirectory, 'missing.git');
+  await writeFile(
+    join(f.manager.rootDirectory, 'memory.yaml'),
+    stringify({ shared, sharedBranch: 'team-a' }),
+  );
+  assert.equal((await f.run()).status, 'succeeded');
+  const [run] = await f.manager.records('test').list('evolution-runs');
+  assert.equal(run.syncStatus, 'failed');
+  assert.ok(Array.isArray(run.processedRefs) && run.processedRefs.length === 1);
+});
+
 test(
   'A resumed Organizer receipt publishes the confirmed local side of a shared conflict',
   { timeout: 120000 },

@@ -11,6 +11,7 @@ import { errorText } from '../../shared/errors.js';
 import { digest, object, string } from '../../shared/json.js';
 import { Policy } from '../policy/policy.js';
 import { runtimeTools } from '../services/agent-execution/runtime-tools.js';
+import { MemoryBindingError } from '../storage/memory-git.js';
 import { PersistenceError } from '../storage/persistence-error.js';
 import type { MemorySync } from '../services/memory-sync.js';
 import { MemoryMaterials } from './memory-materials.js';
@@ -30,6 +31,7 @@ export function checkMemoryFailure(
 ): void {
   context.signal.throwIfAborted();
   if (
+    error instanceof MemoryBindingError ||
     error instanceof PersistenceError ||
     (error instanceof Error && error.name === 'ExperimentBudgetExceeded')
   )

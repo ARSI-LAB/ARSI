@@ -6,7 +6,10 @@ import { digest } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Manager } from '../manager/index.js';
 import { callIdentity } from '../manager/calls.js';
-import { defaultSharedBranch, MemoryGit } from '../storage/memory-git.js';
+import {
+  defaultSharedBranch,
+  MemoryBindingError,
+} from '../storage/memory-git.js';
 import { experimentBindings } from './bindings.js';
 import { memoryConstraints, remember } from './memory.js';
 import { MemoryHistory } from './memory-history.js';
@@ -64,7 +67,11 @@ export function backfillMemory(
       throw new Error('Unknown Memory Agent binding: ' + agentRef);
     const callIds = options.callIds && [...new Set(options.callIds)];
     const history = new MemoryHistory(context, config);
-    const selection = await history.select('backfill', callIds, true);
+    const warning = history.sharing?.bindingWarning();
+    if (warning && !options.dryRun) throw new MemoryBindingError(warning);
+    const selection = warning
+      ? []
+      : [...(await history.select('backfill', callIds, true)).values()];
     const preview: JsonObject = {
       origin: id,
       source: file ?? (original ? 'experiment' : 'default'),
@@ -84,7 +91,7 @@ export function backfillMemory(
                   : null,
             }
           : null,
-      pending: [...selection.values()].map(({ summary }) =>
+      pending: selection.map(({ summary }) =>
         summary.callStatus === 'running'
           ? {
               ...summary,
@@ -94,19 +101,10 @@ export function backfillMemory(
           : summary,
       ),
       dryRun: !!options.dryRun,
+      ...(warning ? { warnings: [warning] } : {}),
     };
     context.signal.throwIfAborted();
-    if (options.dryRun) {
-      if (config.shared) {
-        const warning = new MemoryGit(
-          history.lib,
-          config.shared,
-          config.sharedBranch,
-        ).bindingWarning();
-        if (warning) preview.warnings = [warning];
-      }
-      return preview;
-    }
+    if (options.dryRun) return preview;
     const stepPath =
       'backfill/' +
       digest({

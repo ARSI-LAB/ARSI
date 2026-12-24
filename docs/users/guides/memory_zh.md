@@ -69,11 +69,11 @@ sequenceDiagram
 | --- | --- |
 | `memory_search` | 空格分词检索，每页最多 5 个主题。省略查询词可浏览全库。 |
 | `memory_read` | 按 `id` 读一个主题，或传 `ids` 一次读 1–5 个不同主题，查看全部发现和关联。 |
-| `material_path` | 传入已注入发现或已读主题中的依据 `ref`，获得当前可见材料的名称、字节数和临时文件路径。 |
+| `material_path` | 传入已注入发现、已读主题或材料清单中的可见 `ref`，获得材料的名称、字节数和临时文件路径。 |
 
-整理经验时，`memory_read({origin,callId})` 会列出每份授权材料的 `ref` 和相对于当前工作目录的 `path`。Agent 自行选择要看的文件。ARSI 提供脱敏的只读副本，文件搜索、单次读取量和上下文管理由 Agent 自己负责。拿到路径只能证明材料可用，实际有没有查看要看后续工具记录。
+整理经验时，`memory_read({origin,callId})` 只列出授权材料的 `ref`、名称和字节数，不写入临时文件。Agent 选中一份材料并调用 `material_path({ref})` 后，ARSI 才会创建脱敏的只读副本，返回相对于当前工作目录的 `path`。Agent 自行使用原生工具搜索、控制单次读取量和管理上下文。要确认 Agent 是否查看了副本，请检查后续的读取或搜索记录。
 
-引用依据时使用 `ref`。当前 Agent 调用结束后，临时路径失效。即使原生工具改动了副本，ARSI 仍按原始记录保存依据。清单中的 `readOnly` 表示材料超过入库大小限制，只能查阅。
+引用依据时使用 `ref`。当前 Agent 执行轮次结束时，临时路径就会失效，ARSI 随后才会保存交付检查点。如果同一次调用还需要 Agent 补交结果，请在补交时重新调用 `material_path`。即使原生工具改动了副本，ARSI 仍按原始记录保存依据。清单中的 `readOnly` 表示材料超过入库大小限制，只能查阅。
 
 **Agent 保留原生工具和权限。** 副本只能控制 Memory 主动提供的内容。Shell 能否访问工作目录外的文件，取决于 Agent 及其宿主环境。需要隔离原始记录时，请在合适的沙盒里运行 Agent。详见 [Agent 权限](configuration_zh.md#agent-权限)。
 
@@ -204,7 +204,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-先用 `--dry-run` 核对配置来源、库、共享仓库、实际分支、Agent 和待整理调用。本机库已经绑定其他仓库或分支时，预览会在 `warnings` 中提示。预览不写库、不调模型、不访问 Git。正式补录仅处理目标库中待整理的调用，不重跑业务步骤，也不调用 Recommender。
+先用 `--dry-run` 核对配置来源、库、共享仓库、实际分支、Agent 和待整理调用。预览不写库、不调模型、不访问 Git。本机库已绑定其他仓库或分支时，预览会在 `warnings` 中提示，跳过该库的处理状态检查，`pending` 留空。此时启动实验或正式补录都会报错停止。正式补录仅处理目标库中待整理的调用，不重跑业务步骤，也不调用 Recommender。
 
 默认使用实验锁定的 Memory 配置。原实验关闭了 Memory 时采用内置默认值。`--config` 相对当前目录，整份替换本次配置。`CALL_ID` 取预览中的业务调用编号，可重复传 `--call`。补录遵守 `evidence` 和 `budget`，不受 `trigger` 或 `targets` 限制。
 

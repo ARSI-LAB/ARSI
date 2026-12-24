@@ -126,8 +126,11 @@ export async function reviewMeasurements(
         const material = object(raw);
         if (!string(material.name).startsWith('measurement measurement-'))
           continue;
+        const file = object(
+          await ctx.callAgentTool('material_path', { ref: material.ref }),
+        );
         const content = await readFile(
-          join(ctx.agentProject!, string(material.path)),
+          join(ctx.agentProject!, string(file.path)),
           'utf8',
         );
         if (/score/i.test(content)) refs.push(string(material.ref));

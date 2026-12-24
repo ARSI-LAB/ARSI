@@ -9,6 +9,7 @@ import type {
 } from '../../../contracts/index.js';
 import { activeTools } from './runtime-tools.js';
 import { ToolFiles } from './tool-files.js';
+import { agentToolProject } from '../../../shared/agent-delivery.js';
 import { object } from '../../../shared/json.js';
 
 /** Only accept tools submitted by this execution, in submission order. */
@@ -22,7 +23,8 @@ export async function executeAgentRound(
   const { signal, agentDelivery } = context;
   let accepting = true;
   let pending = Promise.resolve();
-  await using files = new ToolFiles();
+  const internal = activeTools(context);
+  const files = new ToolFiles(context);
   function callAgentTool(
     this: RuntimeContext | void,
     name: string,
@@ -36,7 +38,6 @@ export async function executeAgentRound(
       await previous;
       signal.throwIfAborted();
       const validate = tools.get(name);
-      const internal = activeTools(context);
       const unknownTool = (): never => {
         throw new Error(`Unknown Agent tool ${name}`);
       };
@@ -46,7 +47,7 @@ export async function executeAgentRound(
           raw,
           validate ?? unknownTool,
           signal,
-          (key, text) => files.publish(cwd, key, text, signal),
+          (key, text) => files.publish(cwd, key, text),
         );
       if (!validate) return unknownTool();
       const data = object(raw, 'Agent tool input');
@@ -81,16 +82,29 @@ export async function executeAgentRound(
     );
     return delivery;
   }
+  let succeeded = false;
   try {
-    return object(
+    const reply = object(
       await operation.execute(
         structuredClone(request),
-        context.extend({ callAgentTool }),
+        context.extend({
+          callAgentTool,
+          [agentToolProject]: internal?.project,
+        }),
       ),
       'Agent reply',
     );
+    succeeded = true;
+    return reply;
   } finally {
     accepting = false;
     await pending;
+    try {
+      await files[Symbol.asyncDispose]();
+    } catch (error) {
+      // Never checkpoint temporary files or mask an unconfirmed process outcome.
+      if (succeeded) throw error;
+      files.warnCleanup(error);
+    }
   }
 }

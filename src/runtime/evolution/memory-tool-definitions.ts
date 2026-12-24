@@ -35,7 +35,7 @@ const search = tool(
 );
 const materialPath = tool(
   'material_path',
-  'Get a temporary, project-relative file path for a visible evidence ref from an injected finding, a topic you read or your material list. Inspect it with native file tools. Cite the ref, never the path.',
+  'Get a project-relative path to a sanitized copy of one visible ref from a material list, an injected finding or a topic you read. Inspect it with native tools in this round. Cite the ref, never the path.',
   { ref: text },
   ['ref'],
 );
@@ -118,7 +118,7 @@ export function memoryTools(role: MemoryRole): AgentTool[] {
       'memory_read',
       'Read a topic by id, or up to five different ids in order. Returns observations with stable IDs, material names, outgoing and incoming links.' +
         (dreaming
-          ? ' Supply origin and callId to list current materials with refs and temporary paths for native file tools.'
+          ? ' Supply origin and callId to list material refs, names and sizes. Use material_path with a selected ref to inspect the file.'
           : '') +
         (organizer ? ' Read a conflict by conflictRef.' : ''),
       {

@@ -1,5 +1,7 @@
-import { lstat, mkdtemp, open, realpath } from 'node:fs/promises';
+import { getLogger } from '@logtape/logtape';
+import { lstat, mkdtemp, open, realpath, rm } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
+import type { RuntimeContext } from '../../../contracts/index.js';
 import { removePrivateTree } from '../../../shared/remove-private-tree.js';
 
 /** Publish a read-only copy of immutable text for the current tool round. */
@@ -21,14 +23,34 @@ async function checkDirectory(path: string): Promise<void> {
 /** Tool requests are serialized. Dispose before capturing a delivery checkpoint. */
 export class ToolFiles implements AsyncDisposable {
   private directory?: string;
+  private sequence = 0;
   private readonly paths = new Map<string, string>();
 
-  async publish(
-    cwd: string,
-    key: string,
-    text: string,
-    signal: AbortSignal,
-  ): Promise<string> {
+  constructor(
+    private readonly context: Pick<
+      RuntimeContext,
+      'experimentId' | 'callId' | 'signal'
+    >,
+  ) {}
+
+  warnCleanup(error: unknown): void {
+    getLogger(['arsi', 'runtime', 'cleanup']).warn(
+      'Could not remove temporary tool files for {callId} ({code})',
+      {
+        experimentId: this.context.experimentId,
+        callId: this.context.callId,
+        code:
+          error instanceof Error &&
+          'code' in error &&
+          typeof error.code === 'string'
+            ? error.code
+            : 'CLEANUP_FAILED',
+      },
+    );
+  }
+
+  async publish(cwd: string, key: string, text: string): Promise<string> {
+    const { signal } = this.context;
     signal.throwIfAborted();
     if (!this.directory) {
       await checkDirectory(cwd);
@@ -40,13 +62,21 @@ export class ToolFiles implements AsyncDisposable {
     await checkDirectory(directory);
     const existing = this.paths.get(key);
     if (existing) return existing;
-    // No part of the file name comes from an Agent, a material name or a ref.
-    const file = `${this.paths.size + 1}.txt`;
-    const handle = await open(join(directory, file), 'wx', 0o400);
+    // Never reuse a slot, even if removing a partial copy fails.
+    const file = `${++this.sequence}.txt`;
+    const destination = join(directory, file);
+    const handle = await open(destination, 'wx', 0o400);
     try {
-      await handle.writeFile(text, { signal });
-    } finally {
-      await handle.close();
+      await using output = handle;
+      await output.writeFile(text, { signal });
+    } catch (error) {
+      try {
+        await checkDirectory(directory);
+        await rm(destination, { force: true });
+      } catch (cleanup) {
+        this.warnCleanup(cleanup);
+      }
+      throw error;
     }
     const path = basename(directory) + '/' + file;
     this.paths.set(key, path);

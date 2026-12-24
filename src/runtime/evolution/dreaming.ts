@@ -1,4 +1,3 @@
-import { declaredAgentTools } from '../../shared/agent-delivery.js';
 import type {
   JsonObject,
   MemoryCallResult,
@@ -12,6 +11,7 @@ import { errorText } from '../../shared/errors.js';
 import { digest, object, string } from '../../shared/json.js';
 import { Policy } from '../policy/policy.js';
 import { runtimeTools } from '../services/agent-execution/runtime-tools.js';
+import { MemoryBindingError } from '../storage/memory-git.js';
 import { PersistenceError } from '../storage/persistence-error.js';
 import type { MemorySync } from '../services/memory-sync.js';
 import { MemoryMaterials } from './memory-materials.js';
@@ -31,6 +31,7 @@ export function checkMemoryFailure(
 ): void {
   context.signal.throwIfAborted();
   if (
+    error instanceof MemoryBindingError ||
     error instanceof PersistenceError ||
     (error instanceof Error && error.name === 'ExperimentBudgetExceeded')
   )
@@ -193,7 +194,6 @@ export class Dreaming implements MemoryRuntime {
           tools: tools.tools,
           context: context.extend({
             [runtimeTools]: tools,
-            [declaredAgentTools]: true,
             memory: undefined,
           }),
         });
@@ -201,9 +201,11 @@ export class Dreaming implements MemoryRuntime {
           throw new Error('Unconfirmed Memory write: ' + tools.failedWrite);
         if (
           role === 'analyzer' &&
-          assigned.some((id) => !tools.queried.has(id))
+          assigned.some((id) => !tools.evidenceReady.has(id))
         )
-          throw new Error('Analyzer did not inspect every assigned call.');
+          throw new Error(
+            'Analyzer must list each assigned call and obtain a material path for each nonempty list.',
+          );
         return output;
       } catch (error) {
         checkMemoryFailure(context, error);

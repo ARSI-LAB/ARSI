@@ -40,6 +40,7 @@ flowchart LR
 
 - 每批结束后，Runtime 按实验 ID 和业务 `callId` **登记调用**。失败调用也保留，重试和子 Agent 轨迹归入原调用。原始记录留在 `.rsi/experiments/<id>/`。
 - 内置 [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) 允许跨轮对照，最多并行执行 4 个 Analyzer。每个主题可以有别名、多条独立发现和带理由的有向关联。每条发现有稳定 ID，可附条件、建议和完整可见依据。
+- 内置提示词引导整理者围绕反复遇到的问题、决策或机制组织主题。标题保留有区分度的术语，关键词收录别名，适用范围写在发现的条件里。重复验证可以给已有发现补充依据。条件不同或结果相反时，可以在同一主题下分别保留发现。
 - 同一调用的所有分析任务都已完成核实，且写入冲突已解决，才记为 `processed`。确认无需改动也算完成。遗漏、失败或超时的调用保留为 `pending`，已提交的修改保留。材料有变化时重新纳入整理。
 
 ### 向下一次 Agent 调用提供经验
@@ -62,14 +63,21 @@ sequenceDiagram
     A->>K: 按需补查反例和依据
 ```
 
-Runtime 只接受本次推荐已读到的 ID，按顺序去重并注入原文。每个主题首次出现时注明注入数和总数。推荐关闭、超时、失败或无结果时，接入的 Agent 仍可用四个只读工具。
+提示词引导 Recommender 优先选择能补充决策信息的发现，包括例外情况和互补的检查方法。推荐数量可以少于上限，同一主题也可以推荐多条。Runtime 只接受本次推荐已读到的 ID，按顺序去重并注入原文。每个主题首次出现时注明注入数和总数。推荐关闭、超时、失败或无结果时，接入的 Agent 仍可用下表中的只读 Memory 工具。
 
 | 工具 | 用途 |
 | --- | --- |
 | `memory_search` | 空格分词检索，每页最多 5 个主题。省略查询词可浏览全库。 |
 | `memory_read` | 按 `id` 读一个主题，或传 `ids` 一次读 1–5 个不同主题，查看全部发现和关联。 |
-| `material_read` | 用发现中的 `ref` 读取依据，可用 `offset` 和 `limit` 按行查看，首行为 1。 |
-| `material_grep` | 用正则表达式搜索同一份可见依据，运行环境需要 `rg`。 |
+| `material_path` | 传入已注入发现、已读主题或材料清单中的可见 `ref`，获得材料的名称、字节数和临时文件路径。 |
+
+整理经验时，`memory_read({origin,callId})` 只列出授权材料的 `ref`、名称和字节数，不写入临时文件。Agent 选中一份材料并调用 `material_path({ref})` 后，ARSI 才会创建脱敏的只读副本，返回相对于当前工作目录的 `path`。Agent 自行使用原生工具搜索、控制单次读取量和管理上下文。
+
+Analyzer 必须逐个列出所分配调用的材料。每份非空清单至少要成功取得一个材料路径，否则这次整理会留待补录。要确认 Agent 是否查看了副本，请检查后续的读取或搜索记录。
+
+引用依据时使用 `ref`。当前 Agent 执行轮次结束时，临时路径就会失效，ARSI 随后才会保存交付检查点。如果同一次调用还需要 Agent 补交结果，请在补交时重新调用 `material_path`。即使原生工具改动了副本，ARSI 仍按原始记录保存依据。清单中的 `readOnly` 表示材料超过入库大小限制，只能查阅。
+
+**Agent 保留原生工具和权限。** 副本只能控制 Memory 主动提供的内容。Shell 能否访问工作目录外的文件，取决于 Agent 及其宿主环境。需要隔离原始记录时，请在合适的沙盒里运行 Agent。详见 [Agent 权限](configuration_zh.md#agent-权限)。
 
 ## 配置 Memory
 
@@ -94,7 +102,6 @@ targets: {}
 recommendation:
   limit: 12
   timeoutSeconds: 600
-  maxToolCalls: 6
 trigger: { on: loop, every: 1 }
 evidence:
   view: training
@@ -109,10 +116,10 @@ budget: {}
 
 - **接收范围**由 `targets` 控制。空对象 `{}` 表示所有调用 Agent 的业务组件都能接收经验。
 - **整理**在每轮顶层循环结束后执行，可以读取训练反馈和执行记录。`budget: {}` 表示单次整理不额外限时，实验预算仍然生效。
-- **推荐**每次最多注入 12 条发现，最多调用 6 次工具，时限为 600 秒。
+- **推荐**每次最多注入 12 条发现，时限为 600 秒，默认不限制工具调用次数。
 - **整理和推荐默认共用同一个 Agent**。Policy 只声明了一个 Agent 时直接复用，未声明或声明了多个时使用内置的 `agent.pi`。
-- **整理和推荐需要能限制工具范围的 Agent**。DSH 和 OpenCode 适配器可用于业务任务，但无法隔离 Memory 工具。请将 `implementation.config.agentRef` 设为支持工具隔离的绑定，例如使用 `agent.pi` 的绑定。单独设置 `recommendation.agentRef` 时也有相同要求。
-- **共享**默认关闭。省略 `shared` 时，Memory 只读写本机库。
+- **选择 Agent 时**，请确认它能调用 Memory 工具并读取本地文件。DSH 和 OpenCode 也可以用于整理和推荐。
+- **共享**默认关闭。同时省略 `shared` 和 `sharedBranch` 时，Memory 只读写本机库。
 
 ### 自定义配置
 
@@ -137,7 +144,7 @@ budget: { timeoutSeconds: 300 }
 
 | 配置项                                                                             | 用法                                                                                                                          |
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `library`、`shared`                                                              | 库名只能填单个目录名。要跨机器复用经验，见[开启共享](#开启共享)。                                                                                         |
+| `library`、`shared`、`sharedBranch`                                              | 库名只能填单个目录名。仓库和分支的设置见[开启共享](#开启共享)。                                                                                         |
 | `targets.include`、`targets.exclude`                                             | 用业务绑定名，先包含再排除。`include: []` 不接入任何业务绑定。已启用的 Reflection 单独接入。                                                                 |
 | `trigger`                                                                       | 设置[整理时机与频率](#整理时机与频率)。默认每轮顶层循环结束后整理一次。                                                                |
 | `evidence.view`                                                                 | `training` 允许训练反馈和执行材料。`training-summary` 只提供训练反馈汇总。`execution` 只提供纯执行材料。                                                   |
@@ -185,7 +192,7 @@ recommendation:
 | `agentRef` | 省略时复用整理用的 Agent。绑定不存在或类型不符时，启动会报错。 |
 | `limit` | 最多注入多少条发现，默认 12 条。 |
 | `timeoutSeconds` | 单次推荐时限，默认 600 秒，最多占原任务剩余时间的一半。 |
-| `maxToolCalls` | 最多调用几次工具，默认 6 次。批量读取计一次，翻页和失败请求也计数。 |
+| `maxToolCalls` | 单次推荐调用 Memory 工具的次数上限。省略时不限制次数，推荐时限仍然生效。一次批量读取计一次，并行请求分别计数，翻页和失败请求也计数。原生工具由 Agent 单独管理。 |
 
 次数、大小和时限都填正整数，单次超时最多 `2147483` 秒。旧配置中的 `recommendation.config` 已移除。要换模型，请先配置对应的 Agent 绑定，再用 `agentRef` 引用。
 
@@ -199,7 +206,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-先用 `--dry-run` 核对配置来源、库、共享仓库、Agent 和待整理调用。预览不写库、不调模型、不访问 Git。正式补录仅处理目标库中待整理的调用，不重跑业务步骤，也不调用 Recommender。
+先用 `--dry-run` 核对配置来源、库、共享仓库、实际分支、Agent 和待整理调用。预览不写库、不调模型、不访问 Git。本机库已绑定其他仓库或分支时，预览会在 `warnings` 中提示，跳过该库的处理状态检查，`pending` 留空。此时启动实验或正式补录都会报错停止。正式补录仅处理目标库中待整理的调用，不重跑业务步骤，也不调用 Recommender。
 
 默认使用实验锁定的 Memory 配置。原实验关闭了 Memory 时采用内置默认值。`--config` 相对当前目录，整份替换本次配置。`CALL_ID` 取预览中的业务调用编号，可重复传 `--call`。补录遵守 `evidence` 和 `budget`，不受 `trigger` 或 `targets` 限制。
 
@@ -207,26 +214,29 @@ arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 
 ## 开启共享
 
-要在多台机器间复用经验，让各自的 `memory.yaml` 指向同一个 Git 仓库。`library` 选择本机库，`shared` 指定远端仓库。将示例中的地址换成已有仓库的地址。
+要在多台机器间复用经验，让各自的 `memory.yaml` 指向同一个 Git 仓库的同一分支。`library` 选择本机库，`shared` 指定已有仓库的地址。只填 `shared` 时默认使用 `arsi-memory` 分支。要指定其他分支，在 `sharedBranch` 中填分支短名，省略 `refs/heads/` 前缀。设置 `sharedBranch` 时必须同时填写 `shared`。
 
 **首次推送会上传所选库已有的全部主题、关联和仍被引用的完整依据。** 如果历史经验应留在本机，先选一个全新的库名。
 
 ```yaml
 library: team
 shared: git@github.com:my-team/my-project.git
+sharedBranch: memory/team
 ```
 
 ```mermaid
 flowchart LR
-    G["Git · arsi-memory"] -->|"启动及整理前拉取"| M["三方合并"]
+    G["Git · memory/team"] -->|"启动及整理前拉取"| M["三方合并"]
     M -->|"无冲突"| K[("本机库")]
     M -->|"冲突"| O["Organizer 核对依据"]
     O -->|"确认取舍"| K
     K -->|"无冲突时推送变更"| G
 ```
 
-- 使用本机 Git 的非交互式 SSH 或 HTTPS 凭证。HTTPS 也可设置环境变量 `ARSI_MEMORY_GIT_TOKEN`。首次推送需要创建 `arsi-memory` 分支的权限。不要把令牌写进 URL 或 YAML。
-- 同一仓库对应一张共享图谱，本机库名可以不同。以上次同步为基准，不同发现独立合并。同一发现被改成不同内容时，由 Organizer 核对取舍。未解决的冲突会暂停推送，Git 失败时保留本机改动。即使没有待整理调用，补录也能同步手动编辑。
+- 使用本机 Git 的非交互式 SSH 或 HTTPS 凭证。HTTPS 也可设置环境变量 `ARSI_MEMORY_GIT_TOKEN`。指定分支不存在时，首次推送会创建该分支。不要把令牌写进 URL 或 YAML。
+- 每个分支各自保存一张经验图谱。一个本机库只绑定一个仓库和分支。要更换仓库或分支，请改用新的 `library`。需要把已有经验复制到新库时，见[离线传递](#离线传递)。
+- 如果无法核实本机绑定，ARSI 会中止启动。确认绑定后，即使网络中断，也能继续在本机整理。
+- 以上次同步为基准，不同发现独立合并。同一发现被改成不同内容时，由 Organizer 核对取舍。未解决的冲突会暂停推送，Git 失败时保留本机改动。即使没有待整理调用，补录也能同步手动编辑。
 - 分支只保存 `experiences/` 和被引用的 `evidence/`，不上传 SQLite、整理状态或整个实验目录。远端已有的超限依据会保留并告警，超限的新依据会暂停推送。
 
 ### 离线传递
@@ -254,5 +264,5 @@ arsi memory import ./team.json --library review
 
 - `evidence.view` 限制材料回查，经验正文仍在同库共享。训练和留出评测需要隔离时，请分库并使用不同仓库或关闭共享。公开只读 Dashboard 隐藏依据引用和编辑入口，经验正文仍可见。
 - 优先比较实测模型、版本、硬件和负载。`updatedAt` 是编辑时间。
-- 库位于 `.rsi/memory/<library>/`。省略 `shared` 只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
+- 库位于 `.rsi/memory/<library>/`。同时省略 `shared` 和 `sharedBranch` 只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
 - 迁移旧配置时，从 `memory.yaml` 移除 `goal`、`directory` 和 `implementation.config.prompt`。整理时会结合实验描述、Policy 输入和可见的业务记录判断任务目标。

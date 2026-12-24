@@ -22,7 +22,11 @@ import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
 import { selectParameters } from './parameters.js';
 import { libraryName } from '../../shared/experience.js';
-import { checkShared } from '../storage/memory-git.js';
+import {
+  checkShared,
+  checkSharedBranch,
+  defaultSharedBranch,
+} from '../storage/memory-git.js';
 import {
   pointerValue,
   selectedResourceFields,
@@ -333,7 +337,9 @@ export async function validateRuntimeEvolution(
                 ? config.agentRef
                 : agentRef(rec.agentRef, 'memory.recommendation.agentRef'),
             limit: rec.limit ?? 12,
-            maxToolCalls: rec.maxToolCalls ?? 6,
+            ...(rec.maxToolCalls === undefined
+              ? {}
+              : { maxToolCalls: rec.maxToolCalls }),
             timeoutSeconds: rec.timeoutSeconds ?? 600,
           };
     let internal: Policy | undefined;
@@ -359,6 +365,10 @@ export async function validateRuntimeEvolution(
       consumers,
       library: libraryName(memory.library),
       ...(memory.shared ? { shared: checkShared(memory.shared) } : {}),
+      // Keep the same digest for existing and explicitly defaulted configurations.
+      ...(memory.sharedBranch && memory.sharedBranch !== defaultSharedBranch
+        ? { sharedBranch: checkSharedBranch(memory.sharedBranch) }
+        : {}),
       maxMaterialBytes: memory.evidence?.maxMaterialBytes ?? 262144,
       ...(internal ? { policy: internal.toJSON() } : {}),
       ...(agentBinding ? { agentBinding } : {}),

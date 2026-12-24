@@ -11,9 +11,33 @@ import { canonical, digest } from '../../shared/json.js';
 import type { ExperienceLibrary } from './experience-library.js';
 import { lockHistory } from './history-lock.js';
 
-const branch = 'refs/heads/arsi-memory';
+export const defaultSharedBranch = 'arsi-memory';
+/** A configuration conflict must never fall back to local work on another target. */
+export class MemoryBindingError extends Error {}
 const base = 'refs/arsi/base';
 const oid = /^[a-f0-9]{40}(?:[a-f0-9]{24})?$/;
+
+/** Validate a short, literal branch name without launching Git during a dry run. */
+export function checkSharedBranch(value: string): string {
+  if (
+    value === 'HEAD' ||
+    value === '@' ||
+    value.startsWith('refs/') ||
+    value.startsWith('-') ||
+    value.endsWith('.') ||
+    value.includes('..') ||
+    value.includes('@{') ||
+    /[\x00-\x20\x7f~^:?*\[\\]/.test(value) ||
+    value
+      .split('/')
+      .some((part) => !part || part.startsWith('.') || part.endsWith('.lock'))
+  )
+    throw new Error(
+      'memory.sharedBranch must be a short Git branch name such as memory/team, without refs/heads/.',
+    );
+  return value;
+}
+
 export function checkShared(value: string): string {
   if (
     !value ||
@@ -75,15 +99,41 @@ function environment(remote: string): NodeJS.ProcessEnv {
 export class MemoryGit {
   private readonly root: string;
   private readonly repo: string;
+  private readonly branch: string;
+  private readonly bindingFile: string;
+  private readonly binding: string;
   private readonly knownBlobs = new Map<string, string>();
   constructor(
     readonly lib: ExperienceLibrary,
     private readonly remote: string,
+    branch = defaultSharedBranch,
     private readonly signal?: AbortSignal,
   ) {
     checkShared(remote);
+    this.branch = 'refs/heads/' + checkSharedBranch(branch);
+    // Existing bindings without a branch always track the default branch.
+    this.binding = canonical(
+      branch === defaultSharedBranch ? { remote } : { remote, branch },
+    );
     this.root = lib.path('shared');
+    this.bindingFile = join(this.root, 'binding.json');
     this.repo = join(this.root, 'repository.git');
+  }
+  /** A preview can check the local binding. Sync checks it again under the lock. */
+  bindingWarning(): string | undefined {
+    const info = lstatSync(this.bindingFile, { throwIfNoEntry: false });
+    if (!info) return;
+    if (!info.isFile()) throw new Error('Invalid Memory sharing directory.');
+    if (readFileSync(this.bindingFile, 'utf8') !== this.binding)
+      return 'Memory library is already bound to a different shared repository or branch. Choose a new library name.';
+  }
+  /** Claim the target under the library's write transaction, before any local edits. */
+  bind(): void {
+    const warning = this.bindingWarning();
+    if (warning) throw new MemoryBindingError(warning);
+    if (existsSync(this.bindingFile)) return;
+    mkdirSync(this.lib.path('shared'), { recursive: true });
+    writeFileSync(this.bindingFile, this.binding, { mode: 0o600, flag: 'wx' });
   }
   private async run(
     args: string[],
@@ -150,27 +200,22 @@ export class MemoryGit {
     });
   }
   async exclusive<T>(action: () => Promise<T>): Promise<T> {
-    mkdirSync(this.lib.path('shared'), { recursive: true });
+    // Offline work is safe only after verifying or claiming the local target.
+    try {
+      this.lib.write(() => this.bind());
+    } catch (error) {
+      if (error instanceof MemoryBindingError) throw error;
+      throw new MemoryBindingError(
+        'Could not verify the local Memory sharing binding.',
+        {
+          cause: error,
+        },
+      );
+    }
     const release = await lockHistory(join(this.root, 'sync'));
     try {
-      const binding = join(this.root, 'binding.json');
-      for (const path of [binding, this.repo])
-        if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink())
-          throw new Error('Invalid Memory sharing directory.');
-      this.lib.write(() => {
-        if (existsSync(binding)) {
-          if (
-            readFileSync(binding, 'utf8') !== canonical({ remote: this.remote })
-          )
-            throw new Error(
-              'Memory library is already bound to a different shared repository.',
-            );
-        } else
-          writeFileSync(binding, canonical({ remote: this.remote }), {
-            mode: 0o600,
-            flag: 'wx',
-          });
-      });
+      if (lstatSync(this.repo, { throwIfNoEntry: false })?.isSymbolicLink())
+        throw new Error('Invalid Memory sharing directory.');
       if (!existsSync(join(this.repo, 'HEAD')))
         await this.run(['init', '--bare', '--quiet', this.repo]);
       return await action();
@@ -179,10 +224,18 @@ export class MemoryGit {
     }
   }
   async fetch(): Promise<string | null> {
-    const listed = (
-      await this.run(['ls-remote', '--heads', '--', this.remote, branch])
-    ).trim();
-    if (!listed) return null;
+    const listed = await this.run([
+      'ls-remote',
+      '--heads',
+      '--',
+      this.remote,
+      this.branch,
+    ]);
+    // ls-remote also matches ref suffixes. Only fetch the exact target.
+    if (
+      !listed.split(/\r?\n/).some((line) => line.endsWith('\t' + this.branch))
+    )
+      return null;
     await this.run([
       'fetch',
       '--quiet',
@@ -190,7 +243,7 @@ export class MemoryGit {
       '--no-recurse-submodules',
       '--',
       this.remote,
-      branch,
+      this.branch,
     ]);
     const rev = (
       await this.run(['rev-parse', '--verify', 'FETCH_HEAD'])
@@ -317,7 +370,7 @@ export class MemoryGit {
       '--no-follow-tags',
       '--',
       this.remote,
-      rev + ':' + branch,
+      rev + ':' + this.branch,
     ]);
   }
 }

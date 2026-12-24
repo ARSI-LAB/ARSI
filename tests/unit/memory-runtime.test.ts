@@ -1,12 +1,20 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import { join } from 'node:path';
-import { execFileSync, spawnSync } from 'node:child_process';
-import { Recipe } from '../../src/runtime/loaders/recipe.js';
-import { MemoryTools } from '../../src/runtime/evolution/memory-tools.js';
+import { basename, dirname, isAbsolute, join } from 'node:path';
+import { execFileSync } from 'node:child_process';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
+import { MemoryGit } from '../../src/runtime/storage/memory-git.js';
+import { ToolFiles } from '../../src/runtime/services/agent-execution/tool-files.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
-import { appendFile, writeFile } from 'node:fs/promises';
+import {
+  access,
+  appendFile,
+  chmod,
+  readdir,
+  readFile,
+  stat,
+  writeFile,
+} from 'node:fs/promises';
 import { stringify } from 'yaml';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { object, string } from '../../src/shared/json.js';
@@ -29,6 +37,7 @@ import {
   reviewed,
   messageData,
   inspectAssignment,
+  listAssignment,
   type AgentHandler,
 } from '../helpers/memory-agent.js';
 
@@ -70,12 +79,7 @@ async function setup(
   const lib = new ExperienceLibrary(fixture.manager.directory, 'default');
   return { ...fixture, lib };
 }
-const names = [
-  'memory_search',
-  'memory_read',
-  'material_read',
-  'material_grep',
-];
+const names = ['memory_search', 'memory_read', 'material_path'];
 const message = 'Optimize the batch.';
 async function runWorker(ctx: RuntimeContext): Promise<JsonObject> {
   const cwd = await prepareAgentProject(ctx, 'Work on this task', {}, [], []);
@@ -99,57 +103,9 @@ async function runWorker(ctx: RuntimeContext): Promise<JsonObject> {
   };
 }
 
-function hasRipgrep(): boolean {
-  const rg = spawnSync('rg', ['--version'], {
-    windowsHide: true,
-    timeout: 5000,
-  });
-  if (rg.error && 'code' in rg.error && rg.error.code === 'ENOENT')
-    return false;
-  assert.ifError(rg.error);
-  assert.equal(rg.status, 0);
-  return true;
-}
-
-test('material_grep keeps capped matches when ripgrep closes stdin early', async (t) => {
-  if (!hasRipgrep()) return t.skip('Requires ripgrep');
-  const { manager, lib } = await setup(t, runWorker, async () =>
-    assert.fail('Search must not invoke an Agent'),
-  );
-  const { memory } = await Recipe.load(
-    join(manager.rootDirectory, 'recipe.yaml'),
-    manager.options.registry,
-  );
-  assert.ok(memory);
-  const tools = new MemoryTools({ role: 'consumer', config: memory, lib });
-  const ref = lib.saveMaterial({
-    name: 'long log',
-    view: 'training',
-    // Force the writer to outlive rg --max-count on Windows.
-    text: 'match first\n'.repeat(100) + 'match later\n'.repeat(150000),
-  });
-  tools.grant({ evidence: [ref] });
-  const search = (pattern: string) =>
-    tools.execute('material_grep', { ref, pattern }, () => {}, t.signal);
-  const expected = Array.from({ length: 100 }, (_, i) => ({
-    line: i + 1,
-    text: 'match first',
-  }));
-  assert.deepEqual(await search('match'), {
-    matches: expected,
-    truncated: true,
-  });
-  assert.deepEqual(await search('first'), {
-    matches: expected,
-    truncated: false,
-  });
-  assert.deepEqual(await search('absent'), { matches: [], truncated: false });
-  await assert.rejects(search('['), /Unable to search material/);
-});
-
 test('Dreaming writes evidence, a later call receives original findings and can query without recording a business delivery', async (t) => {
-  const missingRg = !hasRipgrep();
-  if (missingRg) t.diagnostic('Testing material_grep without ripgrep on PATH.');
+  const copies: string[] = [];
+  let original = '';
   const steps: string[] = [];
   const delivered: JsonObject[] = [];
   let ref = '';
@@ -166,33 +122,34 @@ test('Dreaming writes evidence, a later call receives original findings and can 
         );
         assert.ok(request.memory);
         delivered.push(request.memory);
+        ctx.event.emit('rsi/agent-observation', {
+          runId: 'main',
+          event: {
+            type: 'tool.completed',
+            toolCallId: 'inspect',
+            output: { text: 'unrelated trace\n'.repeat(20000) },
+            status: 'succeeded',
+          },
+        });
         if (request.memory.findings.length) {
           const finding = request.memory.findings[0];
           assert.equal(finding.finding, 'A measured improvement.');
           assert.equal(finding.total, 2);
           assert.equal(finding.injected, 1);
-          const lines = object(
-            await ctx.callAgentTool('material_read', {
-              ref,
-              offset: 1,
-              limit: 2,
-            }),
+          await assert.rejects(
+            ctx.callAgentTool('material_path', { ref: '../private' }),
+            /Material is restricted/,
           );
-          assert.equal(string(lines.text).split('\n').length, 2);
-          const search = ctx.callAgentTool('material_grep', {
-            ref,
-            pattern: 'succeeded',
-          });
-          if (missingRg) {
-            await assert.rejects(
-              search,
-              /material_grep requires ripgrep \(rg\)/,
-            );
-          } else {
-            const { matches } = object(await search);
-            assert.ok(Array.isArray(matches) && matches.length > 0);
-            assert.match(string(object(matches[0]).text), /succeeded/);
-          }
+          const source = object(
+            await ctx.callAgentTool('material_path', { ref }),
+          );
+          assert.equal('text' in source, false);
+          assert.equal(source.ref, ref);
+          assert.equal(isAbsolute(string(source.path)), false);
+          const path = join(request.cwd, string(source.path));
+          copies.push(path);
+          assert.equal(await readFile(path, 'utf8'), original);
+          assert.equal(source.bytes, Buffer.byteLength(original));
         }
         await ctx.callAgentTool('submit', {});
         return { text: 'done' };
@@ -201,6 +158,7 @@ test('Dreaming writes evidence, a later call receives original findings and can 
       if (ctx.bindingId === '_recommender') {
         steps.push('recommend');
         assert.equal(config.model, 'light');
+        assert.equal(data.maxToolCalls, 2);
         const hits = await ctx.callAgentTool('memory_search', {
           query: 'measured',
         });
@@ -233,19 +191,55 @@ test('Dreaming writes evidence, a later call receives original findings and can 
       }
       if (data.task) {
         steps.push('analyzer');
-        const { materials } = await inspectAssignment(data, ctx);
+        const before = await readdir(request.cwd);
+        const { materials } = await listAssignment(data, ctx);
         assert.ok(Array.isArray(materials));
+        assert.deepEqual(await readdir(request.cwd), before);
+        for (const item of materials) {
+          assert.ok(!('path' in object(item)) && !('text' in object(item)));
+        }
+        const trace = object(
+          materials.find((item) => object(item).name === 'Agent trace'),
+        );
+        assert.ok(Number(trace.bytes) > 262144);
+        assert.equal(trace.readOnly, true);
         const receipt = object(
           materials.find((item) => object(item).name === 'call receipt'),
         );
-        const visible = await ctx.callAgentTool('material_read', {
-          ref: receipt.ref,
-        });
+        const file = object(
+          await ctx.callAgentTool('material_path', { ref: receipt.ref }),
+        );
+        const path = join(request.cwd, string(file.path));
+        assert.deepEqual(await readdir(dirname(path)), [basename(path)]);
+        copies.push(path);
+        const visible = await readFile(path, 'utf8');
+        assert.match(visible, /succeeded/);
+        assert.equal(receipt.bytes, Buffer.byteLength(visible));
+        assert.equal((await stat(path)).mode & 0o222, 0);
         assert.doesNotMatch(
-          JSON.stringify(visible),
+          visible,
           /do-not-distribute|secret material|not public/,
         );
-        if (!ref)
+        if (!ref) {
+          original = visible;
+          // Even a host tool that can edit the copy cannot change the evidence by ref.
+          await chmod(path, 0o600);
+          await writeFile(path, 'modified copy');
+          await assert.rejects(
+            ctx.callAgentTool('memory_write', {
+              topic: 'Batch',
+              changes: [
+                {
+                  op: 'add_observation',
+                  observation: {
+                    finding: 'See ' + string(file.path),
+                    evidence: [receipt.ref],
+                  },
+                },
+              ],
+            }),
+            /evidence ref instead of a temporary material path/,
+          );
           await ctx.callAgentTool('memory_write', {
             topic: 'Batch',
             changes: [
@@ -262,6 +256,7 @@ test('Dreaming writes evidence, a later call receives original findings and can 
               },
             ],
           });
+        }
         return reviewed;
       }
       steps.push('organizer');
@@ -299,6 +294,14 @@ test('Dreaming writes evidence, a later call receives original findings and can 
     ['updated', 'no-change'],
   );
   assert.equal(snapshotLibrary(f.lib).materials[ref].view, 'training');
+  assert.equal(snapshotLibrary(f.lib).materials[ref].text, original);
+  assert.equal(new Set(copies).size, 3);
+  for (const path of copies)
+    await assert.rejects(access(path), { code: 'ENOENT' });
+  assert.doesNotMatch(
+    JSON.stringify(snapshotLibrary(f.lib)),
+    /\.arsi-materials-/,
+  );
   assert.equal(delivered.length, 2);
   assert.deepEqual(
     f.lib.read((db) =>
@@ -329,8 +332,8 @@ test('Dreaming writes evidence, a later call receives original findings and can 
   assert.deepEqual(
     actual.memoryQueries?.map(({ name, status }) => [name, status]),
     [
-      ['material_read', 'succeeded'],
-      ['material_grep', missingRg ? 'failed' : 'succeeded'],
+      ['material_path', 'failed'],
+      ['material_path', 'succeeded'],
     ],
   );
   const recommender = calls.find((row) => row.bindingId === '_recommender')!;
@@ -346,6 +349,54 @@ test('Dreaming writes evidence, a later call receives original findings and can 
       ? object(object(row.metadata).memory)
       : undefined;
   }
+});
+
+test('Recommendations can read and deliver findings after six tool calls by default', async (t) => {
+  const f = await setup(
+    t,
+    runWorker,
+    async (request, ctx) => {
+      if (request.message === message) {
+        assert.equal(request.memory?.findings[0]?.finding, 'Check the batch.');
+        await ctx.callAgentTool('submit', {});
+        return { text: 'done' };
+      }
+      const data = messageData(request.message);
+      if (ctx.bindingId === '_recommender') {
+        assert.equal('maxToolCalls' in data, false);
+        for (let i = 0; i < 6; i++) {
+          await ctx.callAgentTool('memory_search', { query: 'miss' + i });
+        }
+        const hits = await ctx.callAgentTool('memory_search', {
+          query: 'batch',
+        });
+        assert.ok(Array.isArray(hits));
+        const topics = await ctx.callAgentTool('memory_read', {
+          ids: [object(hits[0]).id],
+        });
+        assert.ok(Array.isArray(topics));
+        const observations = object(topics[0]).observations;
+        assert.ok(Array.isArray(observations));
+        return { text: JSON.stringify([object(observations[0]).id]) };
+      }
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) await inspectAssignment(data, ctx);
+      return reviewed;
+    },
+    {},
+    1,
+  );
+  editLibrary(f.manager.directory, {
+    op: 'create',
+    topic: 'Batch',
+    first: { finding: 'Check the batch.' },
+  });
+  assert.equal((await f.run()).status, 'succeeded');
+  const calls = await f.manager.records('test').list('calls');
+  const caller = calls.find((row) => row.bindingId === 'backend')!;
+  const delivery = object(object(caller.metadata).memory);
+  assert.equal(delivery.status, 'delivered');
+  assert.equal(delivery.toolCalls, 8);
 });
 
 test('Recommendation failures fall back to search and do not stop a caller or expose writes', async (t) => {
@@ -414,7 +465,11 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
         },
         {
           recommendation:
-            mode === 'off' ? false : { maxToolCalls: 1, timeoutSeconds: 1 },
+            mode === 'off'
+              ? false
+              : mode === 'timeout'
+                ? { timeoutSeconds: 1 }
+                : { maxToolCalls: 1, timeoutSeconds: 1 },
           targets: mode === 'excluded' ? { include: [] } : {},
           trigger: { every: 5 },
         },
@@ -453,6 +508,51 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
       );
     });
   }
+});
+
+test('a catalog alone or a failed copy leaves visible evidence pending for backfill', async (t) => {
+  let review = 0;
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) {
+        review++;
+        if (review === 1) await listAssignment(data, ctx);
+        else if (review === 2)
+          await assert.rejects(
+            inspectAssignment(data, ctx),
+            /copy unavailable/,
+          );
+        else await inspectAssignment(data, ctx);
+      }
+      return reviewed;
+    },
+    {},
+    1,
+  );
+  const status = () =>
+    f.lib.read(
+      (db) => db.prepare('SELECT status FROM experiment_records').get()?.status,
+    );
+  await f.run();
+  assert.equal(status(), 'pending');
+  const publish = t.mock.method(
+    ToolFiles.prototype,
+    'publish',
+    async () => {
+      throw new Error('copy unavailable');
+    },
+    { times: 1 },
+  );
+  await backfillMemory(f.manager, 'test');
+  assert.equal(publish.mock.callCount(), 1);
+  assert.equal(status(), 'pending');
+  await backfillMemory(f.manager, 'test');
+  assert.equal(status(), 'processed');
+  assert.equal(review, 3);
 });
 
 test('Failed and omitted calls stay pending, skip ordinary triggers and are retried once at completion', async (t) => {
@@ -892,15 +992,17 @@ test('Memory separates verified environments, private native fields, execution l
             return { text: JSON.stringify(assignments(data)) };
           }
           if (data.task) {
-            const catalog = await inspectAssignment(data, ctx);
+            const catalog = await listAssignment(data, ctx);
             assert.ok(Array.isArray(catalog.materials));
             for (const raw of catalog.materials) {
-              const result = object(
-                await ctx.callAgentTool('material_read', {
+              const file = object(
+                await ctx.callAgentTool('material_path', {
                   ref: object(raw).ref,
                 }),
               );
-              materials.push(string(result.text));
+              materials.push(
+                await readFile(join(request.cwd, string(file.path)), 'utf8'),
+              );
             }
           }
           return reviewed;
@@ -1247,6 +1349,80 @@ test('Newly completed Agent traces invalidate a stale write and reopen a previou
   assert.equal(reviews, 3);
   assert.equal(status(), 'processed');
 });
+test('a shared branch mismatch stops startup before business or Memory calls', async (t) => {
+  let calls = 0;
+  const f = await setup(
+    t,
+    async () => ({ call: ++calls }),
+    async () => {
+      calls++;
+      return reviewed;
+    },
+  );
+  const shared = join(f.manager.rootDirectory, 'shared.git');
+  execFileSync('git', ['init', '--bare', '-q', shared], { windowsHide: true });
+  await new MemorySync(f.lib, shared, 262144, 'team-a').pull();
+  await writeFile(
+    join(f.manager.rootDirectory, 'memory.yaml'),
+    stringify({ shared, sharedBranch: 'team-b' }),
+  );
+  await assert.rejects(f.run(), /different shared repository or branch/);
+  assert.equal(calls, 0);
+  assert.deepEqual(
+    f.lib.read((db) => db.prepare('SELECT * FROM experiment_records').all()),
+    [],
+  );
+});
+
+test('an unreadable binding stops startup even if the local graph is readable', async (t) => {
+  let calls = 0;
+  const f = await setup(
+    t,
+    async () => ({ call: ++calls }),
+    async () => reviewed,
+  );
+  const shared = join(f.manager.rootDirectory, 'shared.git');
+  editLibrary(f.manager.directory, {
+    op: 'create',
+    topic: 'Local only',
+    first: { finding: 'Keep this local.' },
+  });
+  await writeFile(
+    join(f.manager.rootDirectory, 'memory.yaml'),
+    stringify({ shared }),
+  );
+  t.mock.method(MemoryGit.prototype, 'bindingWarning', () => {
+    throw Object.assign(new Error('Cannot read binding'), { code: 'EACCES' });
+  });
+  await assert.rejects(f.run(), /verify.*Memory.*binding/i);
+  assert.equal(calls, 0);
+  assert.equal(snapshotLibrary(f.lib).experiences.length, 1);
+});
+
+test('an unreachable remote still permits local review for the configured branch', async (t) => {
+  const f = await setup(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.task) await inspectAssignment(data, ctx);
+      return reviewed;
+    },
+    {},
+    1,
+  );
+  const shared = join(f.manager.rootDirectory, 'missing.git');
+  await writeFile(
+    join(f.manager.rootDirectory, 'memory.yaml'),
+    stringify({ shared, sharedBranch: 'team-a' }),
+  );
+  assert.equal((await f.run()).status, 'succeeded');
+  const [run] = await f.manager.records('test').list('evolution-runs');
+  assert.equal(run.syncStatus, 'failed');
+  assert.ok(Array.isArray(run.processedRefs) && run.processedRefs.length === 1);
+});
+
 test(
   'A resumed Organizer receipt publishes the confirmed local side of a shared conflict',
   { timeout: 120000 },
@@ -1374,9 +1550,11 @@ test(
     execFileSync('git', ['init', '--bare', '-q', remote], {
       windowsHide: true,
     });
+    const sharedBranch = 'memory/team';
+    const file = join(f.manager.rootDirectory, 'memory.yaml');
     await writeFile(
-      join(f.manager.rootDirectory, 'memory.yaml'),
-      stringify({ shared: remote, recommendation: false }),
+      file,
+      stringify({ shared: remote, sharedBranch, recommendation: false }),
     );
     const { id } = editLibrary(f.manager.directory, {
       op: 'create',
@@ -1386,8 +1564,24 @@ test(
     await f.run();
     assert.deepEqual(stages, ['lead', 'analyzer', 'organizer']);
     stages.length = 0;
+    await writeFile(
+      file,
+      stringify({ shared: remote, sharedBranch: 'memory/other' }),
+    );
+    const preview = await backfillMemory(f.manager, 'test', { dryRun: true });
+    assert.equal(preview.sharedBranch, sharedBranch);
+    assert.equal(preview.warnings, undefined);
+    const changed = await backfillMemory(f.manager, 'test', {
+      config: file,
+      dryRun: true,
+    });
+    assert.equal(changed.sharedBranch, 'memory/other');
+    assert.match(
+      JSON.stringify(changed.warnings),
+      /different shared repository or branch/,
+    );
     const peer = new ExperienceLibrary(f.manager.directory, 'peer');
-    const sync = new MemorySync(peer, remote, 262144);
+    const sync = new MemorySync(peer, remote, 262144, sharedBranch);
     await sync.pull();
     const finding = (lib: ExperienceLibrary) =>
       snapshotLibrary(lib).experiences[0].observations[0];
@@ -1411,6 +1605,7 @@ test(
     edit(f.lib, 'default', 'dashboard edit');
     const publish = await backfillMemory(f.manager, 'test');
     assert.equal(publish.syncStatus, 'pushed');
+    assert.equal(publish.sharedBranch, sharedBranch);
     assert.equal(
       (await backfillMemory(f.manager, 'test')).syncStatus,
       'unchanged',

@@ -24,8 +24,6 @@ async function deliver(
     const emit = (message: JsonObject) =>
       consume(JSON.stringify(message), (reply) => sent.push(object(reply)));
     await emit({ id: 1, result: {} });
-    if (process.platform === 'win32')
-      await emit({ id: 4, result: { config: { windows: {} }, origins: {} } });
     await emit({ id: 2, result: { thread: { id: 't' } } });
     for (const input of rounds[launch++]!) {
       await emit({

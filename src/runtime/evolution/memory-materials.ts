@@ -5,7 +5,7 @@ import type {
   RuntimeContext,
   RuntimeEvolutionEvidenceView,
 } from '../../contracts/index.js';
-import { canonical, digest, object, string } from '../../shared/json.js';
+import { digest, object, string } from '../../shared/json.js';
 import { secretValues } from '../../shared/secrets.js';
 import { readAgentTrace } from '../storage/agent-records.js';
 import { bodyKeys, candidateLinks } from '../storage/history.js';
@@ -273,22 +273,32 @@ function links(source: MemorySource): Set<string> {
   return refs;
 }
 
-/** The catalog is scoped to one Dreaming batch. No model-supplied string is a filesystem path or an artifact capability. */
+interface CatalogEntry {
+  attemptId: string | null;
+  ref: string;
+  material: MemoryMaterial;
+}
+
+/** A batch owns the selection. Each caller owns the materials it requested. */
 export class MemoryMaterials {
-  readonly temporary = new Map<
-    string,
-    { callId: string; material: MemoryMaterial }
-  >();
   constructor(
     private readonly context: RuntimeContext,
     private readonly config: MemoryConfig,
     private readonly selected: MemorySelection,
   ) {}
-  async list(origin: string, callId: string): Promise<JsonObject> {
+  async list(
+    origin: string,
+    callId: string,
+  ): Promise<{
+    origin: string;
+    callId: string;
+    related: string[];
+    materials: CatalogEntry[];
+  }> {
     const source = this.selected.get(callId);
     if (origin !== this.context.experimentId || !source)
       throw new Error('Call is outside this Memory batch.');
-    const materials: JsonObject[] = [];
+    const materials: CatalogEntry[] = [];
     const catalog =
       (attemptId: string | null): Add =>
       (name, view, value) => {
@@ -296,7 +306,7 @@ export class MemoryMaterials {
         const text =
           typeof clean === 'string' ? clean : JSON.stringify(clean, null, 2);
         const material: MemoryMaterial = {
-          name,
+          name: string(memoryProjection(name, 'training')),
           view:
             view === 'execution' && containsFeedback(text) ? 'training' : view,
           text,
@@ -304,15 +314,7 @@ export class MemoryMaterials {
         if (!materialVisible(this.config.evidenceView, material)) return;
         const ref =
           'temporary-' + digest({ origin, callId, attemptId, material });
-        this.temporary.set(ref, { callId, material });
-        const bytes = Buffer.byteLength(canonical(material));
-        materials.push({
-          attemptId,
-          name,
-          ref,
-          bytes,
-          readOnly: bytes > this.config.maxMaterialBytes,
-        });
+        materials.push({ attemptId, ref, material });
       };
     for (const attempt of source.attempts) {
       this.context.signal.throwIfAborted();

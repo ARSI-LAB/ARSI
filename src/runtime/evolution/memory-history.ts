@@ -13,6 +13,7 @@ import { measurementReference } from '../manager/facts.js';
 import { safeId } from '../storage/index.js';
 import { PersistenceError } from '../storage/persistence-error.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
+import { MemoryGit } from '../storage/memory-git.js';
 import {
   attemptKey,
   candidateLinks,
@@ -150,6 +151,7 @@ function summary(
 /** Nested work belongs to its root business call. Backfill also inventories interrupted receipts. */
 export class MemoryHistory {
   readonly lib: ExperienceLibrary;
+  readonly sharing?: MemoryGit;
   private readonly origin: string;
   private readonly store: ScopedStore;
   constructor(
@@ -157,6 +159,12 @@ export class MemoryHistory {
     readonly config: MemoryConfig,
   ) {
     this.lib = new ExperienceLibrary(context.dataDirectory, config.library);
+    if (config.shared)
+      this.sharing = new MemoryGit(
+        this.lib,
+        config.shared,
+        config.sharedBranch,
+      );
     this.origin = context.experimentId;
     this.store = context.facts;
   }
@@ -445,7 +453,10 @@ export class MemoryHistory {
     };
     if (dryRun) return this.lib.read(select) ?? select();
     if (trigger === 'backfill') this.context.signal.throwIfAborted();
-    return this.lib.write(select);
+    return this.lib.write((db) => {
+      this.sharing?.bind();
+      return select(db);
+    });
   }
   private sourceErrors(
     index: HistoryIndex,

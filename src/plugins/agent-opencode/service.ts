@@ -1,5 +1,7 @@
-import { usesDeclaredTools } from '../../shared/agent-delivery.js';
-import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
+import {
+  checkProjectOverride,
+  shouldRetainAgentSession,
+} from '../shared/native-agent/session.js';
 import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import type {
   AgentInput,
@@ -8,10 +10,7 @@ import type {
   Operation,
 } from '../../contracts/index.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
-import {
-  resolveNativeOptions,
-  nativeSessionOptions,
-} from '../shared/native-agent/options.js';
+import { resolveNativeSessionOptions } from '../shared/native-agent/options.js';
 import { checkOpenCodeAgent } from './doctor.js';
 import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
 import { argvOptionsSchema, type AgentOpenCodeConfig } from './schema.js';
@@ -25,21 +24,14 @@ export const createAgentOpenCode: OperationDefinition<
   ctx.event?.on('rsi/doctor', checkOpenCodeAgent);
   const operation: Operation<AgentInput, AgentOutput> = {
     async execute(request, context) {
-      if (usesDeclaredTools(context))
-        throw new Error(
-          'OpenCode cannot restrict native tools to the declared task tools. Choose a different Agent binding for Memory.',
-        );
       if (request.role !== undefined)
         throw new Error(
           'OpenCode role dispatch is not supported by this adapter; use native delegation',
         );
-      const { args, diagnosticValues } = resolveNativeOptions(
+      const { args: options, diagnosticValues } = resolveNativeSessionOptions(
         config.options,
         argvOptionsSchema,
         'agent.opencode config.options',
-      );
-      const options = nativeSessionOptions(
-        args,
         'opencode',
         context,
         request.sessionId,
@@ -48,21 +40,18 @@ export const createAgentOpenCode: OperationDefinition<
         /^(?:--(?:continue|session)(?:=|$)|-[^-][^=]*[cs]|-[cs])/.test(option),
       );
       if (
-        request.capture &&
-        (continuingSession ||
-          options.some((option) =>
-            /^(?:--(?:worktree|dir|attach)(?:=|$)|-[^-][^=]*w|-w)/.test(option),
-          ))
+        continuingSession ||
+        options.some((option) =>
+          /^(?:--(?:worktree|dir|attach)(?:=|$)|-[^-][^=]*w|-w)/.test(option),
+        )
       )
-        throw new Error(
-          'OpenCode workspace editing requires a fresh local session in the supplied directory',
-        );
+        checkProjectOverride('OpenCode', request, context);
       return withAgentToolServer(request, context, (endpoint) => {
         const scope = context.extend({ agentProject: request.cwd });
         const env = launchEnvironment(request.cwd);
         return runSession({
           config: { ...config, options },
-          env: endpoint ? addToolConfig(env, endpoint, request.tools!) : env,
+          env: endpoint ? addToolConfig(env, endpoint) : env,
           request,
           retainSession: shouldRetainAgentSession(request, context),
           signal: scope.signal,

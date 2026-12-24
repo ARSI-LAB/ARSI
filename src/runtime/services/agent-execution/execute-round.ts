@@ -7,8 +7,9 @@ import type {
   Operation,
   RuntimeContext,
 } from '../../../contracts/index.js';
-import { usesDeclaredTools } from '../../../shared/agent-delivery.js';
 import { activeTools } from './runtime-tools.js';
+import { ToolFiles } from './tool-files.js';
+import { agentToolProject } from '../../../shared/agent-delivery.js';
 import { object } from '../../../shared/json.js';
 
 /** Only accept tools submitted by this execution, in submission order. */
@@ -22,24 +23,32 @@ export async function executeAgentRound(
   const { signal, agentDelivery } = context;
   let accepting = true;
   let pending = Promise.resolve();
-  const callAgentTool = (
+  const internal = activeTools(context);
+  const files = new ToolFiles(context);
+  function callAgentTool(
+    this: RuntimeContext | void,
     name: string,
     input: JsonObject,
-  ): Promise<JsonValue> => {
+  ): Promise<JsonValue> {
     if (!accepting) return Promise.reject(new Error('Agent round has settled'));
+    const cwd = this?.agentProject ?? request.cwd;
     const previous = pending;
     const delivery = (async () => {
       const raw = structuredClone(input);
       await previous;
       signal.throwIfAborted();
       const validate = tools.get(name);
-      const internal = activeTools(context);
       const unknownTool = (): never => {
         throw new Error(`Unknown Agent tool ${name}`);
       };
-      if (internal && (internal.handles(name) || usesDeclaredTools(context))) {
-        return internal.execute(name, raw, validate ?? unknownTool, signal);
-      }
+      if (internal?.handles(name))
+        return internal.execute(
+          name,
+          raw,
+          validate ?? unknownTool,
+          signal,
+          (key, text) => files.publish(cwd, key, text),
+        );
       if (!validate) return unknownTool();
       const data = object(raw, 'Agent tool input');
       validate(data);
@@ -72,17 +81,30 @@ export async function executeAgentRound(
       () => undefined,
     );
     return delivery;
-  };
+  }
+  let succeeded = false;
   try {
-    return object(
+    const reply = object(
       await operation.execute(
         structuredClone(request),
-        context.extend({ callAgentTool }),
+        context.extend({
+          callAgentTool,
+          [agentToolProject]: internal?.project,
+        }),
       ),
       'Agent reply',
     );
+    succeeded = true;
+    return reply;
   } finally {
     accepting = false;
     await pending;
+    try {
+      await files[Symbol.asyncDispose]();
+    } catch (error) {
+      // Never checkpoint temporary files or mask an unconfirmed process outcome.
+      if (succeeded) throw error;
+      files.warnCleanup(error);
+    }
   }
 }

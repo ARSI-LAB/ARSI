@@ -51,7 +51,7 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
 
 ### 配置子 Agent
 
-在同一个 `proposer.agent` 绑定中配置 `subagents`。角色指令和 Skill 会随 Recipe 锁定。父子 Agent 共享工作目录，各自使用独立会话。Pi 通过 RSI 的 `subagent` 工具委派。Codex 和 TRAE CLI 分别加载 `.codex/agents/` 和 `.trae/agents/` 下生成的角色 TOML 文件，使用原生委派。TRAE 角色的委派深度设为一层。Pi 的 workspace `bash` 在 macOS 上使用 `sandbox-exec`，在 Linux 上需要安装 `bubblewrap`。
+在同一个 `proposer.agent` 绑定中配置 `subagents`。角色指令和 Skill 会随 Recipe 锁定。父子 Agent 共享工作目录，各自使用独立会话。Pi 通过 RSI 的 `subagent` 工具委派。Codex 和 TRAE CLI 分别加载 `.codex/agents/` 和 `.trae/agents/` 下生成的角色 TOML 文件，使用原生委派。TRAE 角色的委派深度设为一层。使用能访问本地文件的工具前，请查看 [Agent 权限](configuration_zh.md#agent-权限)。
 
 ```yaml
 subagents:

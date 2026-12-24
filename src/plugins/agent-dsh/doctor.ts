@@ -11,7 +11,7 @@ export function checkDshAgent(context: DoctorContext): DoctorRule[] {
       context,
       'dsh',
       ['--profile', 'headless', '--help'],
-      ['--json', '--permission-mode', '--approval-policy'],
+      ['--json'],
       signal,
     );
   const isProfileValid = (signal: AbortSignal): Promise<boolean> =>

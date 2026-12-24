@@ -13,6 +13,7 @@ import {
   type RuntimeEvolutionTrigger,
 } from '../../contracts/runtime-evolution.js';
 import { validate } from '../../shared/schema.js';
+import { checkSharedBranch } from '../storage/memory-git.js';
 
 export type RuntimeEvolutionObserve = {
   bindings?: string[];
@@ -39,6 +40,7 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
   consumers: string[];
   library: string;
   shared?: string;
+  sharedBranch?: string;
   maxMaterialBytes: number;
   recommendation:
     | false
@@ -46,7 +48,7 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
         agentRef: string;
         limit: number;
         timeoutSeconds: number;
-        maxToolCalls: number;
+        maxToolCalls?: number;
       };
   policy?: JsonObject;
 };
@@ -101,6 +103,9 @@ export function parseLockedConfig(
     {
       type: 'object',
       additionalProperties: false,
+      ...(kind === 'memory'
+        ? { dependencies: { sharedBranch: ['shared'] } }
+        : {}),
       required: [
         'digest',
         'plugin',
@@ -156,6 +161,7 @@ export function parseLockedConfig(
               consumers: runtimeEvolutionNames,
               library: text,
               shared: text,
+              sharedBranch: text,
               maxMaterialBytes: number,
               policy: { type: 'object' },
               recommendation: {
@@ -164,12 +170,7 @@ export function parseLockedConfig(
                   {
                     type: 'object',
                     additionalProperties: false,
-                    required: [
-                      'agentRef',
-                      'limit',
-                      'timeoutSeconds',
-                      'maxToolCalls',
-                    ],
+                    required: ['agentRef', 'limit', 'timeoutSeconds'],
                     properties: {
                       agentRef: text,
                       limit: number,
@@ -202,5 +203,11 @@ export function parseLockedConfig(
     raw,
     'locked ' + kind,
   );
-  return raw as MemoryConfig | ReflectionConfig;
+  if (kind === 'memory') {
+    const memory = raw as MemoryConfig;
+    if (memory.sharedBranch !== undefined)
+      checkSharedBranch(memory.sharedBranch);
+    return memory;
+  }
+  return raw as ReflectionConfig;
 }

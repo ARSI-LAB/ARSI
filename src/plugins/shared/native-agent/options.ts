@@ -1,4 +1,7 @@
-import { deliverySupplement } from '../../../shared/agent-delivery.js';
+import {
+  agentToolProject,
+  deliverySupplement,
+} from '../../../shared/agent-delivery.js';
 import type { JsonObject, RuntimeContext } from '../../../contracts/index.js';
 import { validate } from '../../../shared/schema.js';
 
@@ -55,28 +58,47 @@ export function resolveNativeOptions(
   };
 }
 
-/** Recipe session selection applies only to the first round of a delivery. */
-export function nativeSessionOptions(
-  options: string[],
+/** Binding selectors apply only to a task's first round. Independent jobs can run concurrently. */
+export function resolveNativeSessionOptions(
+  options: readonly string[] | undefined,
+  schema: JsonObject,
+  field: string,
   backend: 'claude' | 'opencode' | 'dsh',
   context: RuntimeContext,
   sessionId?: string,
-): string[] {
+): { args: string[]; diagnosticValues: string[] } {
   if (
     !sessionId &&
+    !(
+      agentToolProject in context && context[agentToolProject] === 'independent'
+    ) &&
     !(deliverySupplement in context && context[deliverySupplement] === true)
   )
-    return options;
+    return resolveNativeOptions(options, schema, field);
+  // Discard unused session variables before expansion. An expanded value can
+  // itself contain a selector, so also filter the arguments sent to the CLI.
+  const { args, diagnosticValues } = resolveNativeOptions(
+    withoutSessionSelectors(options ?? [], backend),
+    schema,
+    field,
+  );
+  return { args: withoutSessionSelectors(args, backend), diagnosticValues };
+}
+
+function withoutSessionSelectors(
+  options: readonly string[],
+  backend: 'claude' | 'opencode' | 'dsh',
+): string[] {
   const selectors = {
     claude: ['--session-id', '--resume', '--from-pr', '-r'],
     opencode: ['--session', '-s'],
-    dsh: ['--session-id'],
+    dsh: ['--session-id', '--resume'],
   }[backend];
   const short = selectors.find((flag) => flag.length === 2);
   const switches: string[] = {
     claude: ['--continue', '--fork-session'],
     opencode: ['--continue', '--fork'],
-    dsh: [],
+    dsh: ['--continue'],
   }[backend];
   const result: string[] = [];
   for (let i = 0; i < options.length; i++) {

@@ -1,4 +1,3 @@
-import { usesDeclaredTools } from '../../shared/agent-delivery.js';
 import { nativeTask } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import {
@@ -8,10 +7,7 @@ import {
 import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { observeNative } from '../shared/native-agent/observe.js';
-import {
-  resolveNativeOptions,
-  nativeSessionOptions,
-} from '../shared/native-agent/options.js';
+import { resolveNativeSessionOptions } from '../shared/native-agent/options.js';
 import {
   AgentOutputError,
   AgentSessionUnavailableError,
@@ -40,19 +36,12 @@ export const createAgentDsh: OperationDefinition<
   ctx.event?.on('rsi/doctor', checkDshAgent);
   const operation: Operation<AgentInput, AgentOutput> = {
     async execute(request, context) {
-      if (usesDeclaredTools(context))
-        throw new Error(
-          'DSH cannot restrict native tools to the declared task tools. Choose a different Agent binding for Memory.',
-        );
       if (request.role !== undefined)
         throw new Error('For DSH role delegation, use native subagents');
-      const { args, diagnosticValues } = resolveNativeOptions(
+      const { args: options, diagnosticValues } = resolveNativeSessionOptions(
         config.options,
         configSchema.properties.options,
         'agent.dsh config.options',
-      );
-      const options = nativeSessionOptions(
-        args,
         'dsh',
         context,
         request.sessionId,
@@ -97,12 +86,6 @@ export const createAgentDsh: OperationDefinition<
                   },
                 ]
               : []),
-            ...['credentials', 'authorization', 'deepseek-account'].map(
-              (id) => ({
-                id,
-                disabled: false,
-              }),
-            ),
             {
               id: 'agent-instructions',
               disabled: false,
@@ -218,8 +201,10 @@ export const createAgentDsh: OperationDefinition<
         options,
         context,
         (directory, remember) =>
-          withAgentToolServer(request, context, (endpoint) =>
-            run(directory, remember, endpoint),
+          withAgentToolServer(
+            request,
+            context.extend({ agentProject: directory }),
+            (endpoint) => run(directory, remember, endpoint),
           ),
       );
     },

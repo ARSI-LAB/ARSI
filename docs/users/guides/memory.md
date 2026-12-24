@@ -39,6 +39,7 @@ flowchart LR
 
 - After each batch, the Runtime registers each business call by experiment ID and `callId`, including failures. Retries and child Agent traces stay with their parent call. The original records remain in `.rsi/experiments/<id>/`.
 - The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
+- The built-in prompts ask reviewers to organize topics around recurring problems, decisions or mechanisms. Look for distinguishing terms in titles, aliases in keywords and the scope of a finding in its conditions. Repeated evidence can strengthen an existing finding. Different conditions or contrary results can warrant separate findings under the same topic.
 - A call becomes `processed` once all responsible tasks finish their review and resolve write conflicts. A confirmed no-change counts. Missed, failed or timed-out work stays `pending`. Committed edits survive. Changed source material reopens a call.
 
 ### Deliver findings to a later Agent
@@ -61,14 +62,21 @@ sequenceDiagram
     A->>K: Check counterexamples and evidence as needed
 ```
 
-The Runtime keeps only IDs read during this recommendation, removes duplicates in order and injects the original text. Each topic’s first entry shows the number injected and the total. Eligible Agents retain four read-only tools when recommendations are disabled, time out, fail or return no matches.
+The Recommender is asked to select findings that add useful information, including exceptions and complementary checks. It can return fewer than the limit or several findings from the same topic. The Runtime keeps only IDs read during this recommendation, removes duplicates in order and injects the original text. Each topic’s first entry shows the number injected and the total. Eligible Agents retain these read-only Memory tools when recommendations are disabled, time out, fail or return no matches.
 
 | Tool | Use |
 | --- | --- |
 | `memory_search` | Search with space-separated terms, up to five topics per page. Omit the query to browse. |
 | `memory_read` | Read one topic by `id` or 1–5 distinct topics with `ids`, including all findings and links. |
-| `material_read` | Read evidence by `ref` from a finding. Use `offset` and `limit` for a range of lines starting at line 1. |
-| `material_grep` | Search the same visible evidence with a regular expression. Requires `rg` on the execution host. |
+| `material_path` | Pass a visible `ref` from an injected finding, a topic you read or a material list. Get the name, byte size and temporary file path. |
+
+During consolidation, `memory_read({origin,callId})` lists authorized materials by `ref`, name and byte size without writing any files. The Agent calls `material_path({ref})` for a selected item. ARSI then creates a sanitized, read-only copy and returns its project-relative `path`. The Agent manages searches, excerpt size and context with its native tools.
+
+The Analyzer must list materials for each assigned call and obtain at least one path for each nonempty list. If no path can be obtained, the review remains pending for backfill. Check subsequent read or search events to verify that the Agent inspected the copy.
+
+Use `ref` for evidence. Paths expire at the end of the current Agent round, before ARSI saves a delivery checkpoint. If ARSI asks the Agent to complete a delivery in a later round, call `material_path` again. ARSI resolves evidence from the original record even if a native tool modifies a copy. A `readOnly` flag in the catalog means the material exceeds the storage limit and can only be inspected.
+
+**The Agent retains its native tools and permissions.** The copies limit what Memory supplies. Shell access outside the project depends on the Agent and its host. Run the Agent in an appropriate sandbox when the original records need isolation. See [Agent permissions](configuration.md#agent-permissions).
 
 ## Configure Memory
 
@@ -93,7 +101,6 @@ targets: {}
 recommendation:
   limit: 12
   timeoutSeconds: 600
-  maxToolCalls: 6
 trigger: { on: loop, every: 1 }
 evidence:
   view: training
@@ -108,10 +115,10 @@ budget: {}
 
 - **Recipients** depend on `targets`. An empty object `{}` allows all business components that call an Agent to receive findings.
 - **Consolidation** reviews training feedback and execution records after each top-level iteration. With `budget: {}`, the experiment budget applies without an extra time limit per consolidation.
-- **Recommendations** can each supply up to 12 findings, make up to 6 tool calls and take up to 600 seconds.
+- **Recommendations** can each supply up to 12 findings and take up to 600 seconds. Tool calls have no default count limit.
 - **Consolidation and recommendations share an Agent by default.** If the Policy declares exactly one Agent, Memory reuses it. With zero or multiple Agents, Memory uses the built-in `agent.pi`.
-- **Choose an Agent that can restrict tools.** DSH and OpenCode can run business tasks but cannot isolate Memory tools. Set `implementation.config.agentRef` to a binding that supports tool isolation, such as one backed by `agent.pi`. The same restriction applies to `recommendation.agentRef`.
-- **Sharing** is off by default. Omitting `shared` keeps the library local.
+- **Choose an Agent** that can use the supplied Memory tools and read local files. DSH and OpenCode can also perform consolidation and recommendation.
+- **Sharing** is off by default. Omit both `shared` and `sharedBranch` to keep the library local.
 
 ### Customize the configuration
 
@@ -136,7 +143,7 @@ budget: { timeoutSeconds: 300 }
 
 | Setting | Usage |
 | --- | --- |
-| `library`, `shared` | Use a single directory name for the library. To reuse findings across machines, see [Enable sharing](#enable-sharing). |
+| `library`, `shared`, `sharedBranch` | Use a single directory name for the library. For a Git repository and optional branch, see [Enable sharing](#enable-sharing). |
 | `targets.include`, `targets.exclude` | Specify business binding names. Include first, then exclude. `include: []` selects no business bindings. Enabled Reflection participates separately. |
 | `trigger` | Set the [consolidation timing and frequency](#consolidation-timing-and-frequency). The default is once per top-level iteration. |
 | `evidence.view` | `training` includes training feedback and execution material. `training-summary` allows only training feedback summaries. `execution` allows pure execution material only. |
@@ -184,7 +191,7 @@ recommendation:
 | `agentRef` | Defaults to the consolidation Agent. Unknown bindings and bindings of the wrong type fail at startup. |
 | `limit` | Maximum findings to deliver, default 12. |
 | `timeoutSeconds` | Time limit per recommendation, default 600 seconds and capped at half the remaining task time. |
-| `maxToolCalls` | Maximum tool calls, default 6. A batch read counts once. Page requests and failed attempts also count. |
+| `maxToolCalls` | Optional cap on Memory tool calls per recommendation. Omit it for no call count limit. Time limits still apply. A batch read counts once. Parallel requests count separately. Pagination and failed requests also count. The Agent manages its own native tools separately. |
 
 Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds. The old `recommendation.config` field has been removed. To change the model, configure an Agent binding and reference it with `agentRef`.
 
@@ -198,7 +205,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-Use `--dry-run` to check the configuration source, library, Git repository, Agent and pending calls without writing to the library, calling a model or contacting Git. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
+Use `--dry-run` to check the configuration source, library, Git repository, effective branch, Agent and pending calls without writing to the library, calling a model or contacting Git. If the library is bound to a different repository or branch, the preview reports a warning and leaves `pending` empty without checking that library’s processing state. Experiment startup and actual backfill stop on this mismatch. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
 
 Backfill uses the experiment’s locked Memory settings, or built-in defaults if Memory was disabled. `--config` replaces the settings for this invocation and resolves from the current directory. Set `CALL_ID` to a business call ID from the preview. Repeat `--call` to select several. Backfill respects `evidence` and `budget` and ignores `trigger` and `targets`.
 
@@ -206,26 +213,29 @@ Press Ctrl+C to cancel backfill. The CLI exits with code `130`. Unfinished calls
 
 ## Enable sharing
 
-To reuse findings across machines, point each machine’s `memory.yaml` at the same Git repository. Set `library` to the local library name and `shared` to the URL of an existing repository.
+To reuse findings across machines, point each machine’s `memory.yaml` at the same Git repository and branch. Set `library` to the local library name and `shared` to the URL of an existing repository. With `shared` set, `sharedBranch` defaults to `arsi-memory`. To choose another branch, enter its short name without `refs/heads/`. Setting `sharedBranch` requires `shared`.
 
 **The first push uploads all existing topics, links and complete referenced evidence from the selected library.** Choose a fresh library name to keep earlier experience local.
 
 ```yaml
 library: team
 shared: git@github.com:my-team/my-project.git
+sharedBranch: memory/team
 ```
 
 ```mermaid
 flowchart LR
-    G["Git · arsi-memory"] -->|"Pull at startup and before review"| M["Three-way merge"]
+    G["Git · memory/team"] -->|"Pull at startup and before review"| M["Three-way merge"]
     M -->|"Clean"| K[("Local library")]
     M -->|"Conflict"| O["Organizer checks evidence"]
     O -->|"Resolved"| K
     K -->|"Push changes once conflicts are resolved"| G
 ```
 
-- Use noninteractive Git credentials over SSH or HTTPS. HTTPS also accepts `ARSI_MEMORY_GIT_TOKEN` from the environment. The first push needs permission to create `arsi-memory`. Keep tokens out of URLs and YAML.
-- One repository represents one shared graph, even with different local library names. The last sync is the merge base. Edits to different findings merge independently. The Organizer reviews incompatible edits to the same finding. Unresolved conflicts pause pushes. Git failures preserve local work. Backfill can sync manual edits even with no pending calls.
+- Use noninteractive Git credentials over SSH or HTTPS. HTTPS also accepts `ARSI_MEMORY_GIT_TOKEN` from the environment. The first push creates the selected branch if it is missing. Keep tokens out of URLs and YAML.
+- Each branch holds its own graph. A local library binds to one repository and branch. To switch either one, choose a new `library`. To copy existing findings into that library, use [offline transfer](#transfer-offline).
+- If ARSI cannot verify the local binding, startup stops. Once the binding is verified, consolidation can continue locally during a network outage.
+- The last sync is the merge base. Edits to different findings merge independently. The Organizer reviews incompatible edits to the same finding. Unresolved conflicts pause pushes. Git failures preserve local work. Backfill can sync manual edits even with no pending calls.
 - Only `experiences/` and referenced `evidence/` travel on this branch. SQLite, processing state and experiment directories stay local. Oversized remote material is retained with a warning. Oversized new material pauses the push.
 
 ### Transfer offline
@@ -253,5 +263,5 @@ In the sample library below, choose `team` and search for `Concurrency 116`. The
 
 - `evidence.view` restricts supporting material. Finding text remains visible across the library. Separate training and held-out workloads with distinct libraries and repositories or disable sharing. A public read-only Dashboard hides evidence references and editing controls while exposing finding text.
 - Compare measured models, versions, hardware and workloads. `updatedAt` records editing time.
-- Libraries live under `.rsi/memory/<library>/`. Omitting `shared` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
+- Libraries live under `.rsi/memory/<library>/`. Omitting `shared` and `sharedBranch` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
 - When migrating, remove `goal`, `directory` and `implementation.config.prompt` from `memory.yaml`. Memory uses the experiment description, Policy inputs and visible business records to identify the objective.

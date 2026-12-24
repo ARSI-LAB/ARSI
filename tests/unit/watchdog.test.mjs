@@ -103,7 +103,7 @@ test('A short business Agent deadline leaves time for Watchdog diagnosis', async
   assert.equal((await onlyIncident(manager)).outcome, 'succeeded');
 });
 
-test('Repair requests a writable project and overrides only the diagnostic deadline', async (t) => {
+test('Repair preserves native permissions and overrides only the diagnostic deadline', async (t) => {
   const { manager, run, root, recipe, path } = await watchdogFixture(t, {
     step: step('retry', 'retry'),
     watchdog: { mode: 'repair', timeoutMs: 60_000 },
@@ -114,7 +114,7 @@ test('Repair requests a writable project and overrides only the diagnostic deadl
   assert.equal(result.status, 'succeeded');
   assert.equal(
     await readFile(join(root, 'codex-sandbox.json'), 'utf8'),
-    'true',
+    'false',
   );
   assert.equal(result.recipe.bindings.agent.config.timeoutMs, 1);
   assert.equal(result.recipe.bindings.step.config.timeout, 100);

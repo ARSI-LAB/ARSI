@@ -7,8 +7,8 @@ const patch = JSON.parse(
 );
 if (
   !args.includes('--json') ||
-  args[args.indexOf('--approval-policy') + 1] !== 'never' ||
-  args[args.indexOf('--permission-mode') + 1] !== 'read-only' ||
+  args.includes('--approval-policy') ||
+  args.includes('--permission-mode') ||
   !patch.some((row) => row.id === 'agent-instructions')
 )
   process.exit(2);
@@ -18,7 +18,7 @@ assert(
   !patch.some((row) => ['agent-default-model', 'llm-pi-ai'].includes(row.id)),
 );
 for (const id of ['credentials', 'authorization', 'deepseek-account'])
-  assert(patch.some((row) => row.id === id && row.disabled === false));
+  assert(!patch.some((row) => row.id === id));
 let input = '';
 process.stdin.on('data', (chunk) => {
   input += chunk;

@@ -296,6 +296,10 @@ Codex 和 TRAE CLI 的原生参数分别见 `codex app-server --help` 和 `traec
 
 交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
+整理和推荐经验时，Claude Code、DSH 和 OpenCode 分别启动独立会话。它们在解析参数值之前就会忽略绑定中指定的会话，因此无需设置只用于旧会话 ID 的环境变量。同一次调用需要补交结果时，Runtime 仍可续接该调用自己的会话。
+
+启用 Memory 工具后，即使任务只读，Claude Code 和 OpenCode 也需要使用准备好的工作区。请移除 `--worktree`、`--dir` 等切换工作区的参数。接入 Memory 的业务任务还应省略 `--resume`、`--session` 等续接会话的参数，即使旧会话属于同一项目。
+
 RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列后端专用参数也由 RSI 管理。无论参数和值分开填写，还是写成 `--flag=value`，Recipe 校验都会拒绝直接填写的保留参数。如果展开后的参数命中保留规则，调用会在 CLI 启动前报错。Claude Code 的保留短参数也不能通过 `-cv` 等组合写法传入。
 
 | 后端        | 保留的协议参数                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -306,17 +310,15 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 | OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。                                                                                                                                                                                                                                                                                                                          |
 | TRAE CLI    | `-v`、`-w` / `--worktree`、`--stdio`、`--listen`、`--ws-*`、`--session-source`、`--code-mode-host` 以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`sandbox_mode`、`sandbox_workspace_write`、`project_root_markers`、`agents` 及其子项。                                                                                                                                                                                      |
 
-ARSI 以非交互方式运行 `traecli app-server --stdio`。文件交付和 Watchdog 修复请求 `workspace-write`，其他任务请求 `read-only`。
+### Agent 权限
 
-Claude Code 使用原生 Hooks 和 MCP 配置。RSI 通过需要认证的本机 MCP 服务提供任务声明的业务工具。
+业务任务、Memory 整理和推荐、文件交付及 Watchdog 修复都沿用原生客户端配置的沙盒、网络权限和审批策略。ARSI 以非交互方式运行，不能代替用户批准客户端发出的权限申请。操作被拒绝时，任务可能失败。运行前请确认所选 Agent 在自身权限范围内能读取提供的文件并完成所需操作。
 
-所有原生 Agent 后端使用同一份业务工具 JSON Schema。Codex 直接将该 Schema 注册为动态工具；RSI 仍按插件的原始契约校验每次提交。
+Codex 和 TRAE CLI 通过各自的 app-server 接收任务工具。Claude Code、DSH 和 OpenCode 通过需要认证的本机 MCP 服务接收工具。ARSI 注册工具时不追加放行规则，每次调用仍按任务声明的 Schema 校验。
 
-RSI 使用 `approval_policy = "never"` 启动 Codex。沙箱拒绝命令时，Codex 会将失败结果返回给 Agent，无需交互式审批。
+DSH 沿用 `headless` 配置中的凭据设置。模型服务需要使用已保存的登录信息时，请在该配置中启用相应的认证插件。ARSI 不会自动开启已停用的凭据存储。
 
-在 Windows 上，如果 Codex 的生效配置显式将 `windows.sandbox` 设置为 `"elevated"` 或 `"unelevated"`，RSI 会使用 `workspace-write` 模式并开启网络。未显式配置原生沙箱的 Windows，以及 Linux，使用 `danger-full-access`。命令可以访问运行 RSI 的账户可用的文件和资源。其他平台使用只读工作区权限。
-
-Codex 在 Watchdog 的 `repair` 模式下默认使用 `workspace-write`。如果你为 Codex 指定了沙箱权限，则沿用你的设置。
+内置 `agent.pi` 在 ARSI 进程内运行 SDK，本地文件和 Shell 工具继承宿主进程权限。需要限制访问范围时，请在隔离环境中运行该进程。
 
 在 Windows 上，RSI 会从独立 Codex 子进程的环境中移除桌面应用专用变量 `CODEX_WINDOWS_REGISTERED_CORE`，让工作区命令通过独立 CLI 的沙箱执行。
 

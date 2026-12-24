@@ -1,5 +1,7 @@
-import { usesDeclaredTools } from '../../shared/agent-delivery.js';
-import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
+import {
+  checkProjectOverride,
+  shouldRetainAgentSession,
+} from '../shared/native-agent/session.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
@@ -11,10 +13,7 @@ import type {
   Operation,
 } from '../../contracts/index.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
-import {
-  resolveNativeOptions,
-  nativeSessionOptions,
-} from '../shared/native-agent/options.js';
+import { resolveNativeSessionOptions } from '../shared/native-agent/options.js';
 import { checkClaudeCodeAgent } from './doctor.js';
 
 import { configSchema, type AgentClaudeCodeConfig } from './schema.js';
@@ -31,28 +30,22 @@ export const createAgentClaudeCode: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For Claude Code role delegation, use native Agent');
-      const { args, diagnosticValues } = resolveNativeOptions(
+      const { args: options, diagnosticValues } = resolveNativeSessionOptions(
         config.options,
         configSchema.properties.options,
         'agent.claudecode config.options',
-      );
-      const options = nativeSessionOptions(
-        args,
         'claude',
         context,
         request.sessionId,
       );
       if (
-        (request.capture || usesDeclaredTools(context)) &&
         options.some((option) =>
           /^(?:--(?:worktree|continue|resume|from-pr|bg|background|remote|cloud|environment|teleport)(?:=|$)|-[crw])/.test(
             option,
           ),
         )
       )
-        throw new Error(
-          'Claude Code workspace editing requires a fresh local session in the supplied directory',
-        );
+        checkProjectOverride('Claude Code', request, context);
       const probe = context.extend({
         signal: AbortSignal.any([context.signal, AbortSignal.timeout(5000)]),
       });
@@ -78,15 +71,7 @@ export const createAgentClaudeCode: OperationDefinition<
               }),
               { mode: 0o600 },
             );
-            taskOptions = [
-              ...(usesDeclaredTools(context)
-                ? ['--strict-mcp-config', '--tools', '']
-                : []),
-              '--mcp-config',
-              path,
-              '--allowedTools',
-              ...request.tools!.map((tool) => 'mcp__arsi__' + tool.name),
-            ];
+            taskOptions = ['--mcp-config', path];
           }
           return await runSession({
             config: { ...config, options: [...options, ...taskOptions] },

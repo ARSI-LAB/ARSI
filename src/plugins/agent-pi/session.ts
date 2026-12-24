@@ -1,4 +1,3 @@
-import { usesDeclaredTools } from '../../shared/agent-delivery.js';
 import { memoryInstructions } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { observeNative } from '../shared/native-agent/observe.js';
@@ -198,9 +197,8 @@ export async function createPiSession(
         await resourceLoader.reload();
         if (config.textOnly && (request.role || request.tools?.length))
           throw new Error('Text-only workers reject delegated tools');
-        const restricted = config.textOnly || usesDeclaredTools(context);
-        const tools = restricted ? [] : projectTools(cwd);
-        if (!restricted && request.role === undefined) {
+        const tools = config.textOnly ? [] : projectTools(cwd);
+        if (!config.textOnly && request.role === undefined) {
           const tool = await createProjectSubagentTool(
             cwd,
             (role, goal, toolSignal) =>
@@ -269,11 +267,7 @@ export async function createPiSession(
           model,
           modelRuntime: runtime,
           thinkingLevel,
-          ...(config.textOnly
-            ? { noTools: 'all' as const }
-            : restricted
-              ? { tools: tools.map((tool) => tool.name) }
-              : {}),
+          ...(config.textOnly ? { noTools: 'all' as const } : {}),
           customTools: tools,
           resourceLoader,
           sessionManager,

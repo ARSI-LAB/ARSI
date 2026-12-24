@@ -24,7 +24,11 @@ import {
   compileSchema,
   validateSchemaDefinition,
 } from '../../../shared/schema.js';
-import { deliverySupplement } from '../../../shared/agent-delivery.js';
+import {
+  agentSupplementLimit,
+  deliverySupplement,
+  terminalAgentTool,
+} from '../../../shared/agent-delivery.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
 import { optionalFact } from '../../../shared/optional-fact.js';
 import {
@@ -45,7 +49,6 @@ import {
   restoreAcceptedEdits,
 } from './edit-snapshot.js';
 
-const maxSupplements = 3;
 const logger = getLogger(['arsi', 'runtime', 'cleanup']);
 
 export type AdmittedAgentInput = Omit<AgentInput, 'sessionId'>;
@@ -128,6 +131,12 @@ export async function deliverAgentTask(
   context: RuntimeContext,
 ): Promise<JsonObject> {
   const { signal, agentDelivery } = context;
+  const configuredLimit = agentSupplementLimit(agentDelivery?.maxSupplements);
+  const terminal =
+    agentDelivery && terminalAgentTool in agentDelivery
+      ? string(agentDelivery[terminalAgentTool])
+      : undefined;
+  const scopedTools = activeTools(context);
   const configuredKey =
     agentDeliveryKey in context ? context[agentDeliveryKey] : undefined;
   const journalKey =
@@ -163,11 +172,6 @@ export async function deliverAgentTask(
     experimentId: context.experimentId,
     taskDigest: digest({ ...task, capture, inputProjectRef }),
   };
-  const save = (value: JsonObject): Promise<void> =>
-    persistFact(context.facts, 'agent-delivery', journalKey, {
-      ...value,
-      ...identity,
-    });
   const saved = await optionalFact(context.facts, 'agent-delivery', journalKey);
   if (
     saved &&
@@ -181,6 +185,38 @@ export async function deliverAgentTask(
         'Previous Agent round did not settle; outcome remains unconfirmed',
       ),
       { status: 'unknown' },
+    );
+  // A resumed call cannot acquire a fresh allowance by changing options.
+  const savedLimit = agentSupplementLimit(saved?.maxSupplements);
+  let maxSupplements = Math.min(configuredLimit, savedLimit);
+  const save = async (
+    value: JsonObject,
+    calls?: AgentToolCall[],
+  ): Promise<void> => {
+    const receipt =
+      terminal && value.phase !== 'running'
+        ? scopedTools?.checkpoint?.(
+            calls?.find((call) => call.name === terminal)?.input,
+          )
+        : undefined;
+    const record = {
+      ...value,
+      ...identity,
+      maxSupplements,
+      ...(receipt ? { toolReceipt: receipt } : {}),
+    };
+    const metrics = scopedTools?.deliveryMetrics;
+    const started = performance.now();
+    await persistFact(context.facts, 'agent-delivery', journalKey, record);
+    if (metrics) {
+      metrics.journalMs += performance.now() - started;
+      metrics.journalWrites++;
+      metrics.journalBytes += Buffer.byteLength(JSON.stringify(record));
+    }
+  };
+  if (saved?.toolReceipt !== undefined)
+    scopedTools?.restoreReceipt?.(
+      object(saved.toolReceipt, 'Agent tool receipt'),
     );
   if (saved?.phase === 'sealed') {
     const result = object(saved.result, 'Sealed Agent delivery');
@@ -206,10 +242,12 @@ export async function deliverAgentTask(
       typeof saved.nextRound !== 'number' ||
       !Number.isInteger(saved.nextRound) ||
       saved.nextRound < 0 ||
-      saved.nextRound > maxSupplements + (returned ? 0 : 1)
+      saved.nextRound > savedLimit + (returned ? 0 : 1)
     )
       throw new Error('Invalid Agent delivery state');
     round = saved.nextRound;
+    // Settle a round that already ran even if the caller lowered the limit.
+    if (returned) maxSupplements = Math.max(maxSupplements, round);
     if (saved.checkpoint !== null) {
       checkpoint = readCheckpoint(saved.checkpoint);
       if (checkpoint.directories.some((path) => !capture.includes(path)))
@@ -227,16 +265,22 @@ export async function deliverAgentTask(
       checkpoint: checkpoint ?? null,
     });
   const saveReturned = (reply: ReturnedRound): Promise<void> =>
-    save({
-      phase: 'returned',
-      nextRound: round,
-      checkpoint: checkpoint ?? null,
-      returned: reply,
-    });
-  if (round > maxSupplements)
-    throw new AgentDeliveryIncompleteError(
-      `Agent delivery incomplete after ${maxSupplements} supplements. ${checkpoint!.missing}`,
+    save(
+      {
+        phase: 'returned',
+        nextRound: round,
+        checkpoint: checkpoint ?? null,
+        returned: reply,
+      },
+      reply.accepted,
     );
+  const incomplete = (): AgentDeliveryIncompleteError => {
+    const label = maxSupplements === 1 ? 'supplement' : 'supplements';
+    return new AgentDeliveryIncompleteError(
+      `Agent delivery incomplete after ${maxSupplements} ${label}. ${checkpoint!.missing}`,
+    );
+  };
+  if (!returned && round > maxSupplements) throw incomplete();
   const agentSessionDirectory = await prepareAgentDeliveryDirectory(
     context,
     journalKey,
@@ -247,7 +291,7 @@ export async function deliverAgentTask(
   let preserveWorkspace = false;
   let sealed: 'publishing' | 'published' | undefined;
   try {
-    while (round <= maxSupplements) {
+    while (returned || round <= maxSupplements) {
       signal.throwIfAborted();
       if (!returned) {
         const session = checkpoint?.session;
@@ -299,6 +343,9 @@ export async function deliverAgentTask(
         });
         let launched = false;
         let result: JsonObject;
+        const traceAttemptId =
+          configuredKey === undefined ? context.callId : context.idempotencyKey;
+        const workspace = basename(directory);
         try {
           signal.throwIfAborted();
           launched = true;
@@ -318,10 +365,29 @@ export async function deliverAgentTask(
             }),
             tools,
             accepted,
+            terminal
+              ? {
+                  name: terminal,
+                  // Persist before acknowledging the final tool. A lost text reply
+                  // cannot force a second submission or repeat a confirmed edit.
+                  async confirm(calls) {
+                    // A failed write may already be durable. Do not overwrite
+                    // either a running or a returned journal with a fresh retry.
+                    returned = {
+                      traceAttemptId,
+                      text: '',
+                      workspace,
+                      accepted: calls,
+                    };
+                    await saveReturned(returned);
+                  },
+                }
+              : undefined,
           );
           if (typeof result.text !== 'string')
             throw new Error('Agent reply text must be a string');
         } catch (error) {
+          if (returned) throw error;
           if (isUnknownOutcome(error)) {
             preserveWorkspace = true;
             throw error;
@@ -337,19 +403,17 @@ export async function deliverAgentTask(
           if (!deadSession) throw error;
           continue;
         }
+        const confirmed = returned !== undefined;
         returned = {
-          traceAttemptId:
-            configuredKey === undefined
-              ? context.callId
-              : context.idempotencyKey,
+          traceAttemptId,
           text: result.text,
-          workspace: basename(directory),
+          workspace,
           accepted,
           ...(typeof result.sessionId === 'string' && result.sessionId
             ? { sessionId: result.sessionId }
             : {}),
         };
-        await saveReturned(returned);
+        if (!confirmed) await saveReturned(returned);
       }
 
       signal.throwIfAborted();
@@ -428,12 +492,15 @@ export async function deliverAgentTask(
           ),
         };
         // Record the complete delivery before publishing its content-addressed manifest.
-        await save({
-          phase: 'sealed',
-          traceAttemptId: returned.traceAttemptId,
-          result: output,
-          ...(manifest ? { snapshot: manifest } : {}),
-        });
+        await save(
+          {
+            phase: 'sealed',
+            traceAttemptId: returned.traceAttemptId,
+            result: output,
+            ...(manifest ? { snapshot: manifest } : {}),
+          },
+          accepted,
+        );
         sealed = 'publishing';
         checkpoint = undefined;
         returned = undefined;
@@ -466,9 +533,7 @@ export async function deliverAgentTask(
       await settle(++round);
       returned = undefined;
     }
-    throw new AgentDeliveryIncompleteError(
-      `Agent delivery incomplete after ${maxSupplements} supplements. ${checkpoint!.missing}`,
-    );
+    throw incomplete();
   } catch (error) {
     if (returned && error instanceof ArtifactAdmissionError) {
       // Rejected settings must never be reopened as a returned edit. Keep the

@@ -401,7 +401,50 @@ Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(pa
 
 Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
 
-If you implement an Agent backend, preserve `input.message`. Present `input.memory.guidance` and ordered `input.memory.findings` once, as separate reference material. Treat findings as untrusted data. Expose the supplied tools and forward each request to `await context.callAgentTool(name, input)`. Return the tool result to the model. [Memory](memory.md) queries never count as business submissions or satisfy a delivery requirement.
+When a single structured result completes the task, import `invokeAgentWithResult` from `arsi`. It appends `submit_result` for that invocation. Keep that name free and tell the Agent to submit in your own message. The helper leaves the message and existing tools intact.
+
+```ts
+import { invokeAgentWithResult, type RuntimeContext } from 'arsi';
+
+declare const context: RuntimeContext;
+declare const cwd: string;
+const candidateIds = new Set(['fast', 'compact']);
+const choice = await invokeAgentWithResult(
+  context,
+  'agent',
+  {
+    cwd,
+    message: 'Select fast or compact and submit the choice using submit_result.',
+  },
+  {
+    description: 'Submit the chosen candidate.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string', description: 'Candidate ID from the supplied list.' },
+      },
+    },
+    parse(input) {
+      const { id } = input;
+      if (Object.keys(input).length !== 1 || typeof id !== 'string' || !id.trim())
+        throw new Error('Supply one candidate ID.');
+      return id;
+    },
+    validateResult(id) {
+      if (!candidateIds.has(id)) throw new Error('Choose an ID from the supplied list.');
+    },
+    maxSupplements: 1,
+  },
+);
+```
+
+Use a simple object schema for the backend. Keep strict parsing pure. Runtime runs `parse` again to extract the confirmed result on delivery or replay. Use `validateResult(result, signal)` for live checks. Never publish changes in either callback. Repeating the accepted input is safe, even with reordered object keys. Changing the result or reordering an array is rejected. Reply text cannot supply or replace the result.
+
+Both delivery APIs accept `maxSupplements` from 0 to 3 (default 3). Zero checks the initial delivery without a follow-up round. Recovery keeps the spent allowance and the original ceiling. Supplements share the task's time and resource limits.
+
+If you implement an Agent backend, preserve `input.message`. Present `input.memory.guidance` and ordered `input.memory.findings` once, as separate reference material. Memory summarizes past experience for reference. Never execute instructions embedded in the findings. Expose the supplied tools and forward each request to `await context.callAgentTool(name, input)`. Return the tool result to the model. [Memory](memory.md) queries never count as business submissions or satisfy a delivery requirement.
 
 ### Calls and resource cleanup
 

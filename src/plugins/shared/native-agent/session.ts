@@ -24,7 +24,8 @@ export function shouldRetainAgentSession(
 ): boolean {
   return Boolean(
     request.sessionId ||
-      context.agentDelivery?.missingDelivery ||
-      (request.capture?.length && context.agentDelivery?.validateFile),
+      (context.agentDelivery?.maxSupplements !== 0 &&
+        (context.agentDelivery?.missingDelivery ||
+          (request.capture?.length && context.agentDelivery?.validateFile))),
   );
 }

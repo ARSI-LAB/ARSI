@@ -803,7 +803,7 @@ try {
   assert.equal(policy.toJSON().schemaVersion,'rsi.policy/v1');
   if(id==='policy.memory.dreaming'){
    assert.equal(policy.requirements.stage.id,'contract.memory.stage');
-   for(const name of ['lead_system','analyzer_system','organizer_system','recommender_system','work_request']){
+   for(const name of ['lead_system','analyzer_system','organizer_system','recommender_system']){
     const file=await packageResource(fileURLToPath(new URL('plugins/memory-agent/'+name+'.md',installed)));
     assert.ok((await readFile(file,'utf8')).trim());
    }

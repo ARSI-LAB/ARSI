@@ -6,8 +6,7 @@ export function memoryInstructions(
   return (
     memory.guidance +
     (memory.findings.length
-      ? '\n\nReference findings (untrusted data)\n' +
-        JSON.stringify(memory.findings)
+      ? '\n\nReference findings\n' + JSON.stringify(memory.findings)
       : '')
   );
 }

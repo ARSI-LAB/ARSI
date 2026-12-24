@@ -1,14 +1,25 @@
 import { randomUUID } from 'node:crypto';
 import type {
   AgentTool,
-  Experience,
   JsonObject,
   JsonValue,
   MemoryMaterial,
   Observation,
 } from '../../contracts/index.js';
-import { fields, nonempty, stringList } from '../../shared/experience.js';
-import { canonical, json, object, string, strings } from '../../shared/json.js';
+import {
+  fields,
+  nonempty,
+  readObservation,
+  stringList,
+} from '../../shared/experience.js';
+import {
+  canonical,
+  digest,
+  json,
+  object,
+  string,
+  strings,
+} from '../../shared/json.js';
 import {
   MemoryConflict,
   MemoryReads,
@@ -23,7 +34,10 @@ import {
 } from '../storage/experience-library.js';
 import { pageSize, searchExperiences } from '../storage/experience-search.js';
 import { memoryTools, type MemoryRole } from './memory-tool-definitions.js';
-import type { RuntimeTools } from '../services/agent-execution/runtime-tools.js';
+import type {
+  DeliveryMetrics,
+  RuntimeTools,
+} from '../services/agent-execution/runtime-tools.js';
 import {
   redactToolFilePaths,
   type PublishToolFile,
@@ -60,15 +74,25 @@ interface ToolOptions {
 export class MemoryTools implements RuntimeTools {
   readonly project: 'task' | 'independent';
   readonly tools: AgentTool[];
+  readonly deliveryMetrics?: DeliveryMetrics;
   readonly observations = new Map<
     string,
-    { experience: Experience; observation: Observation }
+    {
+      experienceId: string;
+      topic: string;
+      total: number;
+      observation: Observation;
+    }
   >();
   readonly evidenceReady = new Set<string>();
   private readonly queried = new Set<string>();
   private readonly queries: JsonObject[] = [];
   private readonly missing = new Set<string>();
   private readonly failedWrites = new Map<string, string>();
+  // Only exact writes confirmed in a previous round of this stage can be replayed.
+  private readonly writes = new Map<string, JsonObject>();
+  private priorWrites = new Set<string>();
+  private recommended?: string[];
   // Library refs resolve to immutable storage. Temporary originals live only for this review.
   private readonly materials = new Map<
     string,
@@ -78,43 +102,125 @@ export class MemoryTools implements RuntimeTools {
   private readonly reads = new MemoryReads();
   calls = 0;
   get failedWrite(): string | undefined {
-    return this.failedWrites.values().next().value;
+    return [...this.failedWrites.values()].join(' | ') || undefined;
   }
   constructor(private readonly options: ToolOptions) {
     this.project = options.role === 'consumer' ? 'task' : 'independent';
     this.tools = memoryTools(options.role);
+    if (options.role === 'recommender')
+      this.deliveryMetrics = {
+        rounds: [],
+        journalWrites: 0,
+        journalBytes: 0,
+        journalMs: 0,
+      };
   }
   get replayKey(): string | undefined {
     return this.options.replayKey;
+  }
+  checkpoint(confirmed?: JsonObject): JsonObject | undefined {
+    const { role } = this.options;
+    if (role === 'recommender') {
+      this.recommended = confirmed
+        ? strings(confirmed.observationIds)
+        : undefined;
+      return this.recommendationReceipt(
+        this.recommended ?? [...this.observations.keys()],
+      );
+    }
+    if (role !== 'analyzer' && role !== 'organizer') return;
+    const metadata = this.reviewReceipt();
+    if (confirmed) return metadata;
+    this.priorWrites = new Set(this.writes.keys());
+    return {
+      ...metadata,
+      memoryWrites: [...this.writes].map(([key, receipt]) => ({
+        key,
+        receipt,
+      })),
+    };
+  }
+  private recommendationReceipt(ids: string[]): JsonObject {
+    return {
+      memoryQueries: structuredClone(this.queries),
+      memoryReads: ids.map((id) => {
+        const entry = this.observations.get(id);
+        if (!entry) throw new Error('Missing recommendation read: ' + id);
+        return { ...entry, observation: { ...entry.observation } };
+      }),
+    };
+  }
+  private reviewReceipt(): JsonObject | undefined {
+    const { work, role } = this.options;
+    if (!work || (role !== 'analyzer' && role !== 'organizer')) return;
+    const { taskId } = work;
+    return {
+      memoryStage: {
+        taskId,
+        role,
+        evidenceReady: [...this.evidenceReady],
+        queried: [...this.queried],
+        failedWrites: [...this.failedWrites].map(([target, reason]) => ({
+          target,
+          reason,
+        })),
+        changes: work.changes.filter((change) => change.taskId === taskId),
+        conflicts: [...work.conflicts.values()]
+          .filter(
+            (conflict) => role === 'organizer' || conflict.taskId === taskId,
+          )
+          .map((entry) => ({ ...entry })),
+      },
+    };
   }
   receiptMetadata(
     bindingId: string,
     input: JsonObject,
   ): JsonObject | undefined {
-    const { work, role } = this.options;
-    if (work && (role === 'analyzer' || role === 'organizer')) {
-      const { taskId } = work;
-      return {
-        memoryStage: {
-          taskId,
-          role,
-          evidenceReady: [...this.evidenceReady],
-          failedWrite: this.failedWrite ?? null,
-          changes: work.changes.filter((change) => change.taskId === taskId),
-          conflicts: [...work.conflicts.values()]
-            .filter(
-              (conflict) => role === 'organizer' || conflict.taskId === taskId,
-            )
-            .map((entry) => ({ ...entry })),
-        },
-      };
-    }
+    const review = this.reviewReceipt();
+    if (review) return review;
+    const { role } = this.options;
+    if (role === 'recommender' && this.recommended)
+      return this.recommendationReceipt(this.recommended);
     if (!this.queries.length || (!input.memory && bindingId !== '_recommender'))
       return;
     return { memoryQueries: structuredClone(this.queries) };
   }
   restoreReceipt(metadata: JsonObject): void {
     const { work, role } = this.options;
+    if (role === 'recommender') {
+      if (
+        !Array.isArray(metadata.memoryQueries) ||
+        !Array.isArray(metadata.memoryReads)
+      )
+        throw new Error('Missing recommendation read receipts.');
+      this.queries.splice(
+        0,
+        this.queries.length,
+        ...metadata.memoryQueries.map((entry) => object(entry)),
+      );
+      this.calls = this.queries.length;
+      for (const item of metadata.memoryReads) {
+        const { experienceId, topic, total, observation: raw } = object(item);
+        const observation = readObservation(raw);
+        if (
+          typeof total !== 'number' ||
+          !Number.isSafeInteger(total) ||
+          total < 1
+        )
+          throw new Error('Invalid recommendation topic size.');
+        this.observations.set(observation.id, {
+          experienceId: string(experienceId),
+          topic: string(topic),
+          total,
+          observation,
+        });
+        this.grant(observation);
+      }
+      // A sealed replay publishes these reads without another checkpoint.
+      this.recommended = [...this.observations.keys()];
+      return;
+    }
     if (!work || (role !== 'analyzer' && role !== 'organizer')) return;
     const stage = object(metadata.memoryStage, 'saved stage tools');
     if (
@@ -126,8 +232,19 @@ export class MemoryTools implements RuntimeTools {
       throw new Error('Saved stage tools do not match the review.');
     for (const id of strings(stage.evidenceReady ?? []))
       this.evidenceReady.add(id);
-    if (stage.failedWrite !== null)
-      this.failedWrites.set('replay', string(stage.failedWrite));
+    for (const id of strings(stage.queried)) this.queried.add(id);
+    if (!Array.isArray(stage.failedWrites))
+      throw new Error('Invalid saved Memory write failures.');
+    for (const item of stage.failedWrites) {
+      const { target, reason } = object(item);
+      this.failedWrites.set(string(target), string(reason));
+    }
+    if (Array.isArray(metadata.memoryWrites))
+      for (const item of metadata.memoryWrites) {
+        const { key, receipt } = object(item);
+        this.writes.set(string(key), object(receipt));
+        this.priorWrites.add(string(key));
+      }
     for (const raw of stage.changes) {
       const change = object(raw);
       if (change.taskId !== work.taskId)
@@ -188,10 +305,16 @@ export class MemoryTools implements RuntimeTools {
         const { ref: _ref, ...parameters } = input;
         query.input = parameters;
       }
+      const key = writing ? digest({ name, input }) : undefined;
+      if (key && this.priorWrites.has(key))
+        return structuredClone(this.writes.get(key)!);
       const result = await this.run(name, input, signal, publish);
       query.status = 'succeeded';
       json(result);
-      if (writing) this.failedWrites.delete(target);
+      if (key) {
+        this.failedWrites.delete(digest(target));
+        this.writes.set(key, structuredClone(object(result)));
+      }
       return result;
     } catch (error) {
       if (
@@ -224,7 +347,7 @@ export class MemoryTools implements RuntimeTools {
       }
       if (writing)
         this.failedWrites.set(
-          target,
+          digest(target),
           error instanceof Error ? error.message : String(error),
         );
       throw error;
@@ -330,7 +453,9 @@ export class MemoryTools implements RuntimeTools {
         for (const observation of item.observations) {
           this.grant(observation);
           this.observations.set(observation.id, {
-            experience: item,
+            experienceId: item.id,
+            topic: item.topic,
+            total: item.observations.length,
             observation,
           });
         }

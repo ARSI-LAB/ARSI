@@ -19,9 +19,15 @@ export async function executeAgentRound(
   context: RuntimeContext,
   tools: ReadonlyMap<string, (input: unknown) => void>,
   accepted: AgentToolCall[],
+  terminal?: {
+    name: string;
+    confirm(calls: AgentToolCall[]): Promise<void>;
+  },
 ): Promise<JsonObject> {
   const { signal, agentDelivery } = context;
   let accepting = true;
+  let confirmed = false;
+  let confirmationError: unknown;
   let pending = Promise.resolve();
   const internal = activeTools(context);
   const files = new ToolFiles(context);
@@ -37,11 +43,17 @@ export async function executeAgentRound(
       const raw = structuredClone(input);
       await previous;
       signal.throwIfAborted();
+      if (confirmationError) throw confirmationError;
       const validate = tools.get(name);
       const unknownTool = (): never => {
         throw new Error(`Unknown Agent tool ${name}`);
       };
-      if (internal?.handles(name))
+      if (internal?.handles(name)) {
+        // The final tool has already frozen the scoped read and write receipts.
+        if (confirmed)
+          throw new Error(
+            'The final result was accepted. Finish without further work.',
+          );
         return internal.execute(
           name,
           raw,
@@ -49,6 +61,7 @@ export async function executeAgentRound(
           signal,
           (key, text) => files.publish(cwd, key, text),
         );
+      }
       if (!validate) return unknownTool();
       const data = object(raw, 'Agent tool input');
       validate(data);
@@ -69,8 +82,21 @@ export async function executeAgentRound(
           }),
         ]);
         signal.throwIfAborted();
-        if (outcome !== 'already-accepted')
-          accepted.push({ name, input: data });
+        if (outcome !== 'already-accepted') {
+          const call = { name, input: data };
+          // Other declared business tools still enter the ordered journal,
+          // including requests queued concurrently with the final result.
+          if (terminal && (confirmed || name === terminal.name)) {
+            try {
+              await terminal.confirm([...accepted, call]);
+              confirmed = true;
+            } catch (error) {
+              confirmationError = error;
+              throw error;
+            }
+          }
+          accepted.push(call);
+        }
         return { accepted: true };
       } finally {
         subscription?.[Symbol.dispose]();
@@ -106,5 +132,6 @@ export async function executeAgentRound(
       if (succeeded) throw error;
       files.warnCleanup(error);
     }
+    if (confirmationError) throw confirmationError;
   }
 }

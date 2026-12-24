@@ -16,6 +16,7 @@ import {
   inspectAssignment,
   messageData,
   reviewed,
+  submit,
 } from '../helpers/memory-agent.js';
 import { object } from '../../src/shared/json.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
@@ -38,12 +39,12 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
         const input = object(raw);
         if (!input.memory) {
           const data = messageData(String(input.message));
-          if (data.calls) return { text: JSON.stringify(assignments(data)) };
+          if (data.calls) return submit(ctx, { tasks: assignments(data) });
           if (data.task) {
             attempts.memory++;
             await inspectAssignment(data, ctx);
           }
-          return reviewed;
+          return reviewed(ctx);
         }
         assert.ok(
           Array.isArray(input.tools) &&

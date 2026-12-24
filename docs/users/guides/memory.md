@@ -32,14 +32,18 @@ In the Dashboard, open **Workspace → Memory** to browse findings. In the exper
 flowchart LR
     P["Pending calls"] --> L["Lead assigns tasks"]
     L --> A["Analyzers verify evidence"]
-    A --> O["Organizer resolves conflicts"]
+    A --> O["Organizer reviews topics and resolves conflicts"]
     A --> K[("Project library")]
     O --> K
 ```
 
 - After each batch, the Runtime registers each business call by experiment ID and `callId`, including failures. Retries and child Agent traces stay with their parent call. The original records remain in `.rsi/experiments/<id>/`.
 - The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
-- The built-in prompts ask reviewers to organize topics around recurring problems, decisions or mechanisms. Look for distinguishing terms in titles, aliases in keywords and the scope of a finding in its conditions. Repeated evidence can strengthen an existing finding. Different conditions or contrary results can warrant separate findings under the same topic.
+- The Lead prioritizes questions that could change what a future Agent tries, checks or avoids. Even a failure seen once at a specific input size can merit investigation. Analyzers verify the evidence and decide whether to add or revise a finding.
+- The Lead must assign every call in the batch at least once. A reference in `compare` alone does not count. Separate tasks can review the same call. If the plan still falls short after all supplements, the batch stays `pending` and no Analyzer starts.
+- All four roles submit through `submit_result`. The Lead, each Analyzer and the Organizer can each receive up to three supplements. Library edits still go through the existing write tools. Analyzers and the Organizer can report incomplete work with `reviewed: false` and a reason. Local conflicts affect the calls assigned to the tasks involved. Shared conflicts pause publication.
+- Analyzers check the Lead's assumptions against actual actions and measurements. A missed acceptance threshold alone cannot establish that an approach had no effect. New evidence can strengthen an existing finding or warrant a separate finding under different conditions. Analyzers can retry their own conflicting edit once.
+- The Organizer reviews changes across tasks. It can merge topics that answer the same question while keeping findings with different conditions or results separate. It can split or link topics when that helps future readers and leave useful entries unchanged. Only the Organizer can move findings, merge or delete topics and resolve shared conflicts.
 - A call becomes `processed` once all responsible tasks finish their review and resolve write conflicts. A confirmed no-change counts. Missed, failed or timed-out work stays `pending`. Committed edits survive. Changed source material reopens a call.
 
 ### Deliver findings to a later Agent
@@ -58,11 +62,17 @@ sequenceDiagram
         K-->>M: Findings, conditions and evidence references
         M-->>R: Finding IDs in relevance order
     end
-    R->>A: Original task, findings or search guidance, read-only tools
+    R->>A: Original task, guidance, any findings and read-only tools
     A->>K: Check counterexamples and evidence as needed
 ```
 
-The Recommender is asked to select findings that add useful information, including exceptions and complementary checks. It can return fewer than the limit or several findings from the same topic. The Runtime keeps only IDs read during this recommendation, removes duplicates in order and injects the original text. Each topic’s first entry shows the number injected and the total. Eligible Agents retain these read-only Memory tools when recommendations are disabled, time out, fail or return no matches.
+The Recommender searches for findings that help with the current task, including overlooked prerequisites, risks and counterexamples. The caller receives the original findings without the Recommender's explanation. The prompt asks it to skip misleading or redundant findings and keep those that add useful information. It can return fewer than the limit, several findings from one topic or none.
+
+The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime preserves the submitted order. Each topic’s first entry shows the number injected and the total.
+
+Eligible Agents receive the same guidance and read-only tools with or without findings. Memory summarizes past experience for reference. Agents can use relevant findings directly when conditions match and treat partial matches as leads. Lookups and verification are optional. A different approach, changed conditions or new evidence can justify retrying a past failure. Keep past observations separate from current results.
+
+If recommendations are disabled, skipped, time out, fail or return no matches, the findings list is empty. The reason stays in the call record.
 
 | Tool | Use |
 | --- | --- |
@@ -192,6 +202,8 @@ recommendation:
 | `limit` | Maximum findings to deliver, default 12. |
 | `timeoutSeconds` | Time limit per recommendation, default 600 seconds and capped at half the remaining task time. |
 | `maxToolCalls` | Optional cap on Memory tool calls per recommendation. Omit it for no call count limit. Time limits still apply. A batch read counts once. Parallel requests count separately. Pagination and failed requests also count. The Agent manages its own native tools separately. |
+
+The Recommender has at most one supplement within the same deadline. `submit_result` consumes no `maxToolCalls` allowance. The caller's `metadata.memory.delivery` records launches, session reuse, and the number, serialized bytes and duration of Runtime journal writes. Match `callId` and `round` to `usage.reported` in the recommendation trace. Follow the backend's cumulative or incremental token accounting. Usage is unknown when the backend omits it.
 
 Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds. The old `recommendation.config` field has been removed. To change the model, configure an Agent binding and reference it with `agentRef`.
 

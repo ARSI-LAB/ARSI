@@ -14,6 +14,8 @@ export type AgentToolCall = {
 
 /** Business checks run inside one Agent call. They may reject input but must not publish effects. */
 export interface AgentDeliveryOptions {
+  /** Maximum delivery supplements after the initial round. Defaults to 3, in the range 0–3. */
+  maxSupplements?: number;
   /** Return 'already-accepted' to acknowledge a repeat without recording another delivery. */
   validateTool?(
     name: string,

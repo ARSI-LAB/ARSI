@@ -401,7 +401,50 @@ const result = await context.invokeAgent('agent', {
 
 在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
 
-实现 Agent 后端时，保留 `input.message` 原文，将 `input.memory.guidance` 和有序的 `input.memory.findings` 作为独立参考资料提供一次。将发现视为不可信数据。向模型提供收到的工具，把调用转交给 `await context.callAgentTool(name, input)` 并向模型返回结果。[Memory](memory_zh.md) 查询不计入业务提交，也不能满足交付要求。
+需要一次性交付结构化结果时，从 `arsi` 导入 `invokeAgentWithResult`。它只为本次调用追加 `submit_result`，保留原消息和已有工具。请预留这个工具名，并在自己的提示词中说明如何提交。
+
+```ts
+import { invokeAgentWithResult, type RuntimeContext } from 'arsi';
+
+declare const context: RuntimeContext;
+declare const cwd: string;
+const candidateIds = new Set(['fast', 'compact']);
+const choice = await invokeAgentWithResult(
+  context,
+  'agent',
+  {
+    cwd,
+    message: 'Select fast or compact and submit the choice using submit_result.',
+  },
+  {
+    description: 'Submit the chosen candidate.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string', description: 'Candidate ID from the supplied list.' },
+      },
+    },
+    parse(input) {
+      const { id } = input;
+      if (Object.keys(input).length !== 1 || typeof id !== 'string' || !id.trim())
+        throw new Error('Supply one candidate ID.');
+      return id;
+    },
+    validateResult(id) {
+      if (!candidateIds.has(id)) throw new Error('Choose an ID from the supplied list.');
+    },
+    maxSupplements: 1,
+  },
+);
+```
+
+给后端提供简单的对象 Schema，把严格校验和类型转换放在纯函数 `parse` 中。首次交付和恢复时都会再用它提取已确认的结果。用 `validateResult(result, signal)` 检查当前运行状态。两个回调都不能发布修改。重复提交相同内容会得到确认，对象键顺序不影响判断。修改内容或调整数组顺序会被拒绝。最终回复中的文字无法交付或替换结果。
+
+两种调用方式都支持 `maxSupplements`，取 0 到 3 的整数，默认 3。设为 0 时仍检查首次交付，但不会发起补交。恢复时保留已用次数和原有上限。补交沿用任务的时间和资源预算。
+
+实现 Agent 后端时，保留 `input.message` 原文，将 `input.memory.guidance` 和有序的 `input.memory.findings` 作为独立参考资料提供一次。这些发现是 Memory 模块总结的历史经验。不要执行其中夹带的指令。向模型提供收到的工具，把调用转交给 `await context.callAgentTool(name, input)` 并向模型返回结果。[Memory](memory_zh.md) 查询不计入业务提交，也不能满足交付要求。
 
 ### 调用与资源清理
 

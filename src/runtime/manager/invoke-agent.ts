@@ -11,6 +11,7 @@ import { isUnknownOutcome } from '../../shared/errors.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
 import { parseConfig } from '../../shared/schema.js';
 import { agentExecutionDeadline } from '../../shared/agent-deadline.js';
+import { agentSupplementLimit } from '../../shared/agent-delivery.js';
 import {
   activeTools,
   assertAgentAdmission,
@@ -48,6 +49,7 @@ export function createAgentInvoker(
   const occurrences = new Map<string, number>();
   const unconfirmed = new Map<string, unknown>();
   return async function (agentRef, input, options, policyPath) {
+    agentSupplementLimit(options?.maxSupplements);
     const timeoutMs = bindingTimeout(agentRef);
     const deadlineAt = Math.min(
       experimentDeadline ?? Infinity,

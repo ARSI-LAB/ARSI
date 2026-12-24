@@ -24,6 +24,10 @@ export {
 } from './runtime/policy/index.js';
 export { defineContract } from './contracts/contract.js';
 export { RuntimeContext } from './contracts/runtime/context.js';
+export {
+  invokeAgentWithResult,
+  type AgentResultSpec,
+} from './shared/agent-result.js';
 export * from './contracts/plugin-types/index.js';
 export type * from './contracts/index.js';
 export {

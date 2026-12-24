@@ -1,4 +1,5 @@
 import { activeTools } from './runtime-tools.js';
+import { getLogger } from '@logtape/logtape';
 import {
   parseEditSnapshotItems,
   type EditSnapshotItem,
@@ -35,12 +36,14 @@ import {
   captureEditItems,
   prepareAgentDeliveryDirectory,
   prepareEditAttempt,
+  removeSealedSession,
   reopenEditDirectory,
   verifyEditSnapshot,
   restoreAcceptedEdits,
 } from './edit-snapshot.js';
 
 const maxSupplements = 3;
+const logger = getLogger(['arsi', 'runtime', 'cleanup']);
 
 export type AdmittedAgentInput = Omit<AgentInput, 'sessionId'>;
 
@@ -239,6 +242,7 @@ export async function deliverAgentTask(
     ? join(agentSessionDirectory, returned.workspace)
     : undefined;
   let preserveWorkspace = false;
+  let sealed: 'publishing' | 'published' | undefined;
   try {
     while (round <= maxSupplements) {
       signal.throwIfAborted();
@@ -426,12 +430,14 @@ export async function deliverAgentTask(
           result: output,
           ...(manifest ? { snapshot: manifest } : {}),
         });
+        sealed = 'publishing';
         checkpoint = undefined;
         returned = undefined;
         const snapshotRef = manifest
           ? await context.artifacts.putJson(manifest)
           : undefined;
         signal.throwIfAborted();
+        sealed = 'published';
         return snapshotRef ? { ...output, snapshotRef } : output;
       }
       checkpoint = {
@@ -460,7 +466,30 @@ export async function deliverAgentTask(
       `Agent delivery incomplete after ${maxSupplements} supplements. ${checkpoint!.missing}`,
     );
   } finally {
-    if (!preserveWorkspace && !returned) {
+    if (sealed) {
+      const code = await removeSealedSession(agentSessionDirectory).catch(
+        (error: unknown) => {
+          // Keep a publication or cancellation failure as the primary error.
+          if (sealed === 'published' && !signal.aborted) throw error;
+          return error instanceof Error &&
+            'code' in error &&
+            typeof error.code === 'string'
+            ? error.code
+            : 'CLEANUP_FAILED';
+        },
+      );
+      if (code)
+        logger.warn(
+          'Could not remove agent-delivery/{owner} after sealing {callId} ({code})',
+          {
+            experimentId: context.experimentId,
+            callId: context.callId,
+            owner: basename(agentSessionDirectory),
+            code,
+          },
+        );
+      if (sealed === 'published') signal.throwIfAborted();
+    } else if (!preserveWorkspace && !returned) {
       if (directory) await removePrivateTree(directory);
       if (!checkpoint?.session || round > maxSupplements)
         await removePrivateTree(agentSessionDirectory);

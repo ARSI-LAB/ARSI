@@ -9,7 +9,9 @@ import {
   type Binding,
   type FileTreeFile,
 } from '../../contracts/index.js';
-import { digest, object, string } from '../../shared/json.js';
+import type { PluginSourceSnapshot } from '../loaders/plugin-sources.js';
+import { parseArtifact } from '../services/plugin-execution/artifact.js';
+import { digest, object, string, strings } from '../../shared/json.js';
 import { parseConfig } from '../../shared/schema.js';
 import type { PluginGrants } from './plugin-grants.js';
 import type { PluginArtifact } from '../services/plugin-execution/build.js';
@@ -21,9 +23,12 @@ export type PluginEnvironment = {
   scope: EvolutionScope;
   known: (id: string) => PluginContract | undefined;
   reservedIds?: string[];
+  source?: (id: string) => Promise<PluginSourceSnapshot>;
 };
 type Options = PluginEnvironment & {
   id: string;
+  parentPlugins?: JsonObject;
+  readSource?: (ref: string) => Promise<unknown>;
   bindings: Readonly<Record<string, Binding>>;
   contractFor?: (binding: string) => PluginContract;
 };
@@ -85,6 +90,10 @@ function summary(changes: PluginChange[]): JsonObject {
 }
 export class PluginDraft {
   readonly tools = developmentTools;
+  private readonly copies = new Map<
+    string,
+    { binding: string; snapshot: PluginSourceSnapshot }
+  >();
   private readonly sources = new Map<string, PluginContract>();
   private readonly artifacts = new Map<string, PluginArtifact>();
   private readonly manifests = new Map<string, PluginChange[]>();
@@ -92,6 +101,7 @@ export class PluginDraft {
   private authorize(
     binding: string | undefined,
     contract: PluginContract,
+    modify = false,
   ): 'add' | 'replace' | 'modify' {
     const { scope, grants, bindings, known, contractFor } = this.options;
     if (binding && grants.immutable.includes(binding))
@@ -100,12 +110,16 @@ export class PluginDraft {
     if (existing && digest(existing) !== digest(contract))
       throw new Error('Conflicting contract ' + contract.id);
     if (binding && Object.hasOwn(bindings, binding)) {
-      if (!grants.edits.bindings?.[binding]?.includes('replace'))
-        throw new Error('Replacement denied ' + binding);
+      const mode = modify ? 'modify' : 'replace';
+      if (!grants.edits.bindings?.[binding]?.includes(mode))
+        throw new Error(
+          (modify ? 'Modification denied ' : 'Replacement denied ') + binding,
+        );
       if (digest(contractFor?.(binding)) !== digest(contract))
         throw new Error('Incompatible replacement contract ' + binding);
-      return 'replace';
+      return mode;
     }
+    if (modify) throw new Error('Modification requires an existing binding');
     const create = scope.plugins.create;
     if (
       !grants.edits.create ||
@@ -115,6 +129,43 @@ export class PluginDraft {
     )
       throw new Error('Creation denied ' + contract.id);
     return 'add';
+  }
+  private parent(binding: string): JsonObject | undefined {
+    const parent = this.options.parentPlugins?.[binding];
+    return parent ? object(parent) : undefined;
+  }
+  private async copy(
+    binding: string,
+    plugin: string,
+    helpers: string[],
+  ): Promise<PluginSourceSnapshot> {
+    const { privateSource } = await import('../loaders/plugin-sources.js');
+    const parent = this.parent(binding);
+    if ((parent?.plugin ?? this.options.bindings[binding]?.plugin) !== plugin)
+      throw new Error('Modification identity mismatch');
+    if (parent) {
+      const artifact = parseArtifact(
+        await this.options.readSource?.(string(parent.ref)),
+      );
+      if (artifact.digest !== parent.digest || artifact.metadata.id !== plugin)
+        throw new Error('Invalid parent source identity');
+      return privateSource(
+        {
+          files: artifact.files,
+          entry: string(artifact.lock.entry),
+          pluginId: plugin,
+          sourceDigest: artifact.sourceDigest,
+          implementationDigest: artifact.digest,
+          resources: strings(object(artifact.lock.dependencies).resources),
+          readonly: Object.keys(artifact.files).filter((p) =>
+            /^src\/(?:contracts|shared|plugins\/shared)\//.test(p),
+          ),
+        },
+        helpers,
+      );
+    }
+    if (!this.options.source) throw new Error('Missing source resolver');
+    return privateSource(await this.options.source(plugin), helpers);
   }
   private current(tree: FileTreeArtifact): PluginChange[] {
     const registration = tree.files.find((f) => f.path === manifest);
@@ -163,12 +214,23 @@ export class PluginDraft {
     }
     for (const change of changes) {
       const { binding, plugin, artifact, config } = change;
-      if (this.authorize(binding, artifact.metadata.contract) !== change.action)
+      if (
+        this.authorize(
+          binding,
+          artifact.metadata.contract,
+          this.copies.has(plugin),
+        ) !== change.action
+      )
         throw new Error('Plugin authorization changed');
       verifyPluginArtifact(artifact);
       if (
-        pluginInputDigest({ files: sourceFiles(tree, plugin), config }) !==
-        artifact.inputDigest
+        pluginInputDigest({
+          files: sourceFiles(tree, plugin),
+          config,
+          entry: string(artifact.lock.entry),
+          npm: this.options.runtime.npm,
+          resources: strings(object(artifact.lock.dependencies).resources),
+        }) !== artifact.inputDigest
       )
         throw new Error('Stale plugin preview. Rebind ' + binding);
     }
@@ -199,7 +261,7 @@ export class PluginDraft {
             )
             .map((k) => ({
               binding: k,
-              plugin: bindings[k]!.plugin,
+              plugin: this.parent(k)?.plugin ?? bindings[k]!.plugin,
               contract: object(contractFor?.(k) ?? {}),
             })),
         },
@@ -214,8 +276,12 @@ export class PluginDraft {
     if (name === 'plugin_scaffold') {
       const plugin = identifier(input.id);
       if (
-        this.options.reservedIds?.includes(plugin) ||
-        Object.values(bindings).some((b) => b.plugin === plugin)
+        input.source !== true &&
+        (this.options.reservedIds?.includes(plugin) ||
+          Object.values(bindings).some((b) => b.plugin === plugin) ||
+          Object.keys(this.options.parentPlugins ?? {}).some(
+            (k) => this.parent(k)?.plugin === plugin,
+          ))
       )
         throw new Error('Reserved implementation identity ' + plugin);
       if (
@@ -228,7 +294,29 @@ export class PluginDraft {
           ? this.options.known(input.contract)
           : defineContract(input.contract);
       if (!contract) throw new Error('Unknown contract');
-      this.authorize(binding, contract);
+      this.authorize(binding, contract, input.source === true);
+      if (input.source === true && binding) {
+        const copy = await this.copy(
+          binding,
+          plugin,
+          strings(input.privateHelpers ?? []),
+        );
+        this.copies.set(plugin, { snapshot: copy, binding });
+        this.sources.set(plugin, contract);
+        return {
+          result: {
+            ...view,
+            workspace: 'plugins/' + plugin,
+            entry: copy.entry,
+            readonly: copy.readonly,
+            resources: copy.resources,
+            sourceDigest: copy.sourceDigest,
+          },
+          edits: Object.entries(copy.files).map(([p, body]) =>
+            textFile('plugins/' + plugin + '/' + p, body),
+          ),
+        };
+      }
       this.sources.set(plugin, contract);
       return {
         result: { ...view, workspace: 'plugins/' + plugin },
@@ -248,7 +336,10 @@ export class PluginDraft {
     const target = this.sources.get(plugin);
     if (!target) throw new Error('Unknown plugin workspace ' + plugin);
     const config = object(input.config ?? {});
-    const action = this.authorize(binding, target);
+    const copy = this.copies.get(plugin);
+    if (copy && copy.binding !== binding)
+      throw new Error('Modification binding mismatch');
+    const action = this.authorize(binding, target, !!copy);
     const pending = changes.filter((c) => c.binding !== binding);
     if (
       action === 'add' &&
@@ -261,13 +352,26 @@ export class PluginDraft {
     const { buildPlugin, pluginInputDigest } = await import(
       '../services/plugin-execution/build.js'
     );
-    const key = pluginInputDigest({ files, config });
+    if (copy)
+      for (const path of copy.snapshot.readonly)
+        if (files[path] !== copy.snapshot.files[path])
+          throw new Error('Read-only dependency ' + path);
+    const resources = strings(
+      input.resources ?? copy?.snapshot.resources ?? [],
+    );
+    const build = {
+      files,
+      config,
+      npm: runtime.npm,
+      resources,
+      entry: copy?.snapshot.entry,
+    };
+    const key = pluginInputDigest(build);
     let artifact = this.artifacts.get(key);
     if (!artifact) {
       artifact = await buildPlugin(
         {
-          files,
-          config,
+          ...build,
           execution: runtime.execution,
           timeoutMs: runtime.workerTimeoutSeconds * 1000,
         },

@@ -301,3 +301,9 @@ A Recipe can declare `evolutionScope.plugins` to limit edits, `pluginRuntime` to
 List approved destination aliases in `invoke`. A declared dependency may be pending during development. Activation requires every edge to resolve to its declared contract. Freezing a binding also freezes its declared dependencies. A business Agent replacement leaves Reflection's original Agent pinned.
 
 `maxInFlight` on an added or named grant can reduce the implementation's concurrency limit. Missing implementation limits mean serial execution. This queue is independent of experiment-level concurrency. Each invocation has its own cancellation signal, including while waiting.
+
+### Source and dependency selection
+
+Set `pluginRuntime.sourceDirectories` relative to the Recipe to supply additional `<plugin-id>.json` snapshots. Each contains `pluginId`, `implementationDigest`, `entry`, a relative UTF-8 `files` map, `resources`, `readonly` paths and the canonical `sourceDigest` of the file map. Supply exactly one matching identity across bundled and external sources. A missing snapshot blocks modification. Replacement requires its own permission.
+
+Use `pluginRuntime.npm` to approve installed exact versions, for example `{"yaml":"2.9.1"}`. The compiler projects only approved packages into the temporary resolver and records the distribution lock digest. It runs no installer or package scripts. Upgrade the trusted installation separately if a dependency is unavailable.

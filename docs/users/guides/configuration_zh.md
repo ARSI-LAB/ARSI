@@ -296,3 +296,9 @@ Recipe 可用 `evolutionScope.plugins` 限制编辑、`pluginRuntime` 限制执�
 在 `invoke` 中列出获准的目标别名。开发时可暂时引用尚未创建的依赖，激活前每条依赖都要与声明的契约匹配。冻结绑定也会冻结它声明的依赖。替换业务 Agent 后，Reflection 仍使用原来的 Agent。
 
 新增或指定绑定的授权项中可用 `maxInFlight` 降低实现的并发上限，插件未声明时默认串行。此队列独立于实验并发。每次调用都有独立取消信号，排队期间也可取消。
+
+### 选择源码与依赖
+
+用相对 Recipe 的 `pluginRuntime.sourceDirectories` 额外提供 `<plugin-id>.json` 快照。每份快照包含 `pluginId`、`implementationDigest`、`entry`、相对路径到 UTF-8 文本的 `files` 映射、`resources`、`readonly` 路径和文件映射的规范摘要 `sourceDigest`。内置和外部快照中应恰有一份匹配。缺少快照时拒绝修改，替换需独立授权。
+
+用 `pluginRuntime.npm` 批准已安装的精确版本，例如 `{"yaml":"2.9.1"}`。编译器仅向临时目录映射获准的包，记录发行包锁文件摘要，不运行安装器或包脚本。依赖缺失时请单独更新受信安装环境。

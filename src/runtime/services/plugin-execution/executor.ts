@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { fork } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -9,7 +9,7 @@ import type {
   JsonValue,
   IsolationRequest,
 } from '../../../contracts/index.js';
-import { object, string, digest } from '../../../shared/json.js';
+import { object, string, strings, digest } from '../../../shared/json.js';
 import { validate, parseConfig } from '../../../shared/schema.js';
 import {
   processIsolation,
@@ -85,7 +85,28 @@ async function spawn(
   try {
     const alias = join(dir, 'node_modules', 'arsi');
     await mkdir(alias, { recursive: true });
-    await mkdir(join(dir, 'dist'));
+    const dependencies = object(bundle.lock.dependencies);
+    if (Object.keys(object(dependencies.npm)).length) {
+      const { prepareDependencies } = await import('./dependencies.js');
+      await prepareDependencies(dir, dependencies);
+    }
+    for (const path of strings(dependencies.resources)) {
+      if (
+        !Object.hasOwn(bundle.files, path) ||
+        path
+          .split('/')
+          .some(
+            (part) =>
+              !/^[-.\w]+$/.test(part) ||
+              ['..', '.', 'node_modules'].includes(part),
+          )
+      )
+        throw new Error('Unsafe resource path');
+      const target = join(dir, 'dist', path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, bundle.files[path], { flag: 'wx' });
+    }
+    await mkdir(join(dir, 'dist'), { recursive: true });
     await Promise.all([
       writeFile(
         join(dir, 'dist/plugin.mjs'),

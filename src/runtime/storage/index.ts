@@ -32,11 +32,7 @@ import {
 } from './file-tree-index.js';
 import { renameFileWithRetry } from './rename-file.js';
 
-export const excludedArtifactEntries: readonly string[] = [
-  'node_modules',
-  '.git',
-  '__pycache__',
-];
+import { excludedArtifactEntries } from '../../shared/artifact-entries.js';
 
 export function safeId(id: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))

@@ -748,6 +748,22 @@ try {
  contract:defineContract({id:'probe',input_schema:true,output_schema:{type:'number'}}),
  async create(){return {async execute(){return process.pid>0?1:0},async dispose(){}}}} satisfies OperationDefinition;\`},samples:[{input:null,output:1}]},AbortSignal.timeout(20000));
  assert.equal(generated.metadata.id,'consumer.probe');
+ const {resolvePluginSource,privateSource}=await import(new URL('runtime/loaders/plugin-sources.js',installed));
+ const originalProposer=runtime.registry.get('proposer.agent');
+ const originalIdentity=runtime.registry.identity(originalProposer.id);
+ const snapshot=await resolvePluginSource(originalProposer.id,originalIdentity);
+ const copied=privateSource(snapshot,['src/shared/excerpt.ts']);
+ copied.files['internal/src/shared/excerpt.ts']="export function excerpt(){return 'private consumer'}";
+ copied.files['src/plugins/proposer-agent/service.ts']="import {excerpt} from '../../../internal/src/shared/excerpt.js';export const createProposerAgent=async()=>({dispose:async()=>{},execute:async()=>({status:'no-change' as const,candidateRef:'parent',diffRef:null,rationale:excerpt()})})";
+ const samples=[{input:{parent:'parent',goal:'test',evidenceRefs:[]},output:{status:'no-change',candidateRef:'parent',diffRef:null,rationale:'private consumer'}}];
+ const modified=await buildPlugin({files:copied.files,npm:{yaml:'2.9.1',ajv:'8.20.0'},config:{prompt:'prompt.md'},samples},AbortSignal.timeout(30000));
+ assert.deepEqual(modified.metadata.contract,originalProposer.contract);
+ assert.equal(modified.metadata.id,originalProposer.id);
+ const replacement=await buildPlugin({files:{'index.ts':"import {proposerContract} from 'arsi/contracts';export default {id:'new.proposer',contract:proposerContract,configSchema:true,capabilities:{services:[]},async create(){return {async dispose(){},async execute(){return {status:'no-change',candidateRef:'parent',diffRef:null,rationale:'new'}}}}}"},samples:[{input:samples[0].input,output:{...samples[0].output,rationale:'new'}}]},AbortSignal.timeout(30000));
+ assert.notEqual(modified.metadata.id,replacement.metadata.id);
+ assert.deepEqual(modified.metadata.contract,replacement.metadata.contract);
+ assert.equal((await resolvePluginSource(originalProposer.id,originalIdentity)).sourceDigest,snapshot.sourceDigest);
+ assert.equal(runtime.registry.identity(originalProposer.id),originalIdentity);
  assert.equal(operatorProposerContract.id,'contract.proposer-operator');
  const firstProposal={action:'propose',phase:'static',entryCandidateRef:'entry',baselineMeasurementRef:'baseline',attempt:1,goal:'Improve',analysisRef:null,historyRef:null};
  const repairProposal={action:'repair',phase:'static',failedCandidateRef:'failed',measurementRef:'measurement',analysisRef:'analysis',historyRef:null,attempt:1,repairIndex:1,goal:'Repair'};

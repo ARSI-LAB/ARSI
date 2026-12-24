@@ -49,30 +49,9 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.registerApplication(agentbundleDefinition);
   registry.registerApplication(inferenceDefinition);
   registry.registerApplication(kernelApplicationDefinition);
-  const definitions: OperationDefinition[] = [
-    piDefinition,
-    codexDefinition,
-    traeDefinition,
-    claudeCodeDefinition,
-    dshDefinition,
-    openCodeDefinition,
-    proposerDefinition,
-    operatorProposerDefinition,
-    operatorSummarizerDefinition,
-    gridProposerDefinition,
-    optunaProposerDefinition,
-    paretoEvolutionProposerDefinition,
-    memoryDefinition,
-    reflectionDefinition,
-    agentbenchDefinition,
-    gymDefinition,
-    inferencebenchDefinition,
-    inferenceSelectorDefinition,
-    metricSelectorDefinition,
-    artifactSelectorDefinition,
-    operatorbenchDefinition,
-  ];
-  for (const definition of definitions) registry.registerOperation(definition);
+  for (const [, definition] of builtinSourceDefinitions())
+    registry.registerOperation(definition);
+  registry.registerOperation(reflectionDefinition);
   for (const path of [
     'harness2/policy.yaml',
     'wikiskill/policy.yaml',
@@ -87,4 +66,29 @@ export async function registerBuiltins(registry: Registry): Promise<void> {
     const policy = await Policy.load(file, registry);
     registry.registerPolicy(String(policy.id), file);
   }
+}
+
+export function builtinSourceDefinitions(): [string, OperationDefinition][] {
+  return [
+    ['agent-pi', piDefinition],
+    ['agent-claudecode', claudeCodeDefinition],
+    ['agent-opencode', openCodeDefinition],
+    ['agent-dsh', dshDefinition],
+    ['agent-codex', codexDefinition],
+    ['agent-trae', traeDefinition],
+    ['proposer-agent', proposerDefinition],
+    ['proposer-operator', operatorProposerDefinition],
+    ['summarizer-operator', operatorSummarizerDefinition],
+    ['proposer-grid', gridProposerDefinition],
+    ['proposer-optuna', optunaProposerDefinition],
+    ['proposer-pareto-evolution', paretoEvolutionProposerDefinition],
+    ['memory-agent', memoryDefinition],
+    ['evaluator-agentbench', agentbenchDefinition],
+    ['evaluator-gym', gymDefinition],
+    ['evaluator-inferencebench', inferencebenchDefinition],
+    ['selector-inference', inferenceSelectorDefinition],
+    ['selector-metrics', metricSelectorDefinition],
+    ['selector-artifacts', artifactSelectorDefinition],
+    ['evaluator-operatorbench', operatorbenchDefinition],
+  ];
 }

@@ -5,7 +5,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { checkArchitecture } from '../../scripts/check-architecture.mjs';
 
-test('architecture checks module boundaries, public layout, and the exact shrinking exception set', (t) => {
+test('architecture checks module boundaries, public layout, and both former Runtime dependencies', (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'arsi-architecture-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   function write(file, text = 'export {};\n') {
@@ -50,14 +50,14 @@ test('architecture checks module boundaries, public layout, and the exact shrink
   write('src/runtime/services/facts/evidence-packets.ts');
   write(
     'src/plugins/proposer-agent/execution-context.ts',
-    "import '../../runtime/services/facts/evidence-packets.js';",
+    "import '../../shared/standard.js';",
   );
   write('src/plugins/shared/agent-editing/index.ts');
   write(
     'src/plugins/shared/agent-editing/project.ts',
     [
       "import '../../../shared/agent-project.js';",
-      "import '../../../runtime/storage/index.js';",
+      "import '../../../shared/standard.js';",
     ].join('\n'),
   );
   write(
@@ -122,11 +122,21 @@ test('architecture checks module boundaries, public layout, and the exact shrink
   );
   write(
     'src/plugins/shared/agent-editing/project.ts',
-    "import '../../../shared/agent-project.js';",
+    "import '../../../runtime/storage/index.js';",
   );
   mkdirSync(path.join(root, 'src/plugins/incomplete'));
   const errors = checkArchitecture(root);
   const expected = [
+    [
+      'src/plugins/proposer-agent/execution-context.ts',
+      1,
+      'src/runtime/services/facts/evidence-packets.ts',
+    ],
+    [
+      'src/plugins/shared/agent-editing/project.ts',
+      1,
+      'src/runtime/storage/index.ts',
+    ],
     ['src/contracts/model.ts', 1, 'src/runtime/storage/index.ts'],
     ['src/contracts/model.ts', 2, 'src/plugins/proposer-agent/index.ts'],
     ['src/contracts/model.ts', 3, 'src/entries/cli.ts'],
@@ -163,12 +173,5 @@ test('architecture checks module boundaries, public layout, and the exact shrink
       ),
     );
   }
-  assert.ok(
-    errors.some(
-      (message) =>
-        message.startsWith('src/plugins/shared/agent-editing/project.ts:1:') &&
-        message.includes('Delete this stale edge'),
-    ),
-  );
-  assert.equal(errors.length, expected.length + 4);
+  assert.equal(errors.length, expected.length + 3);
 });

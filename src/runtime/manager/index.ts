@@ -18,7 +18,7 @@ import type { HostContext, RuntimeOptions } from '../context.js';
 import { agentProcessLauncher } from '../services/agent-execution/process.js';
 import { redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
-import { join, resolve } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getConfig, getLogger, withContext } from '@logtape/logtape';
 import type {
@@ -1331,6 +1331,18 @@ export class Manager {
               plugins: {
                 grants: recipe.trust.grants,
                 reservedIds: this.options.registry.catalog().plugins,
+                source: async (id: string) => {
+                  const { resolvePluginSource } = await import(
+                    '../loaders/plugin-sources.js'
+                  );
+                  return resolvePluginSource(
+                    id,
+                    this.options.registry.identity(id),
+                    (
+                      recipe.security.pluginRuntime?.sourceDirectories ?? []
+                    ).map((dir) => resolve(dirname(recipe.sourcePath), dir)),
+                  );
+                },
                 scope: recipe.security.evolutionScope,
                 runtime: recipe.security.pluginRuntime,
                 known: (id: string) => this.options.registry.findContract(id),

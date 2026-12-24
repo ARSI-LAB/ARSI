@@ -596,6 +596,8 @@ async function reviseResources(
     workspace && options.plugins
       ? new PluginDraft({
           ...options.plugins,
+          parentPlugins: object(object(parent?.transition ?? {}).plugins ?? {}),
+          readSource: async (ref: string) => artifacts.readJson(ref),
           id: workspace.id,
           bindings: {
             ...options.bindings,

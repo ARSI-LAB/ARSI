@@ -9,7 +9,7 @@ import {
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
 import { inspectPath, stat, validateSnapshotEntry } from './snapshot-paths.js';
-import { excludedArtifactEntries } from '../storage/index.js';
+import { excludedArtifactEntries } from '../../shared/artifact-entries.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { runEvolutionCycle, type CycleOptions } from './runner.js';
 import type { MemoryConfig } from './validation.js';

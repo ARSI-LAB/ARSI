@@ -1,7 +1,8 @@
+import { collectDependencies, prepareDependencies } from './dependencies.js';
 import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
-import { join, relative, dirname, resolve, basename } from 'node:path';
+import { join, relative, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ts from 'typescript';
 import * as esbuild from 'esbuild';
@@ -18,6 +19,8 @@ export { verifyPluginArtifact, type PluginArtifact } from './artifact.js';
 export type BuildInput = {
   files: Record<string, string>;
   entry?: string;
+  npm?: Record<string, string>;
+  resources?: string[];
   config?: JsonObject;
   timeoutMs?: number;
   execution?: IsolationRequest;
@@ -49,6 +52,7 @@ export function pluginInputDigest(input: BuildInput): string {
     entry: input.entry ?? 'index.ts',
     samples: input.samples ?? [],
     lock,
+    dependencies: collectDependencies(input),
   });
 }
 function checkSources(files: Record<string, string>): void {
@@ -64,30 +68,6 @@ function checkSources(files: Record<string, string>): void {
         )
     )
       throw new Error('Invalid plugin path ' + path);
-    if (!path.endsWith('.ts')) continue;
-    const info = ts.preProcessFile(body, true, true);
-    if (
-      info.referencedFiles.length ||
-      info.typeReferenceDirectives.length ||
-      info.libReferenceDirectives?.length ||
-      info.ambientExternalModules?.length
-    )
-      throw new Error('Unsupported external declarations in ' + path);
-    for (const { fileName } of info.importedFiles) {
-      if (fileName === 'arsi/contracts') continue;
-      const target = relative(resolve('.'), resolve(dirname(path), fileName))
-        .replaceAll('\\', '/')
-        .replace(/\.js$/, '.ts');
-      if (
-        !/^\.\.?\//.test(fileName) ||
-        ![target, target + '.ts', target + '/index.ts'].some((name) =>
-          Object.hasOwn(files, name),
-        )
-      )
-        throw new Error(
-          'Unresolved or forbidden import ' + fileName + ' in ' + path,
-        );
-    }
   }
 }
 function typecheck(root: string, names: string[]): void {
@@ -96,6 +76,7 @@ function typecheck(root: string, names: string[]): void {
     {
       noEmit: true,
       strict: true,
+      resolveJsonModule: true,
       skipLibCheck: true,
       target: ts.ScriptTarget.ES2022,
       module: ts.ModuleKind.NodeNext,
@@ -149,10 +130,10 @@ export async function buildPlugin(
     throw new Error('Missing TypeScript entry');
   const root = await mkdtemp(join(tmpdir(), 'arsi-build-'));
   try {
-    const names = Object.keys(files)
-      .filter((p) => p.endsWith('.ts'))
-      .sort();
-    for (const name of names) {
+    const dependencies = collectDependencies(input);
+    const names = dependencies.modules;
+    await prepareDependencies(root, dependencies);
+    for (const name of [...names, ...dependencies.resources]) {
       const dest = join(root, name);
       await mkdir(dirname(dest), { recursive: true });
       await writeFile(dest, files[name], { flag: 'wx' });
@@ -182,7 +163,7 @@ export async function buildPlugin(
       outfile: 'dist/plugin.mjs',
       sourcemap: 'external',
       write: false,
-      external: ['arsi/contracts'],
+      external: ['arsi/contracts', ...Object.keys(dependencies.npm)],
       logLevel: 'silent',
     });
     const output = (name: string) =>
@@ -191,7 +172,7 @@ export async function buildPlugin(
       files,
       code: output('plugin.mjs'),
       map: output('plugin.mjs.map'),
-      lock,
+      lock: { ...lock, dependencies, entry },
       inputDigest: pluginInputDigest(input),
       sourceDigest: digest(files),
       isolation,

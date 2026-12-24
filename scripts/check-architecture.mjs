@@ -3,18 +3,6 @@ import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
-// Reduce these edges as their callers migrate to public contracts.
-const legacy = [
-  [
-    'src/plugins/proposer-agent/execution-context.ts',
-    'src/runtime/services/facts/evidence-packets.ts',
-  ],
-  [
-    'src/plugins/shared/agent-editing/project.ts',
-    'src/runtime/storage/index.ts',
-  ],
-];
-
 function boundaryViolation(source, target) {
   if (target.startsWith('examples/'))
     return 'Source and web modules cannot depend on examples. Move reusable code into its owning source module.';
@@ -60,7 +48,6 @@ function moduleLiteral(node) {
 
 export function checkArchitecture(root) {
   const errors = [];
-  const observedLegacy = new Set();
   const portable = (file) => relative(root, file).split(sep).join('/');
   const plugins = join(root, 'src/plugins');
   if (existsSync(plugins)) {
@@ -125,30 +112,17 @@ export function checkArchitecture(root) {
               : undefined);
           if (targetPath) {
             const target = portable(targetPath);
-            const edge = legacy.find(
-              ([caller, dependency]) =>
-                source === caller && target === dependency,
-            );
-            if (edge) observedLegacy.add(edge);
-            else {
-              const message = boundaryViolation(source, target);
-              if (message)
-                errors.push(
-                  `${source}:${ast.getLineAndCharacterOfPosition(literal.getStart(ast)).line + 1}: ${target}: ${message}`,
-                );
-            }
+            const message = boundaryViolation(source, target);
+            if (message)
+              errors.push(
+                `${source}:${ast.getLineAndCharacterOfPosition(literal.getStart(ast)).line + 1}: ${target}: ${message}`,
+              );
           }
         }
         ts.forEachChild(node, visit);
       }
       visit(ast);
     }
-  }
-  for (const edge of legacy) {
-    if (!observedLegacy.has(edge))
-      errors.push(
-        `${edge[0]}:1: The dependency on ${edge[1]} has been removed. Delete this stale edge from the allowlist in scripts/check-architecture.mjs.`,
-      );
   }
   return errors;
 }

@@ -10,7 +10,7 @@ const descriptions: Record<string, string> = {
   plugin_inspect:
     'Read the current draftId, snapshot, bindings and contracts. Refresh before each write.',
   plugin_scaffold:
-    'Create a private workspace. Pass id and contract (existing ID or a new PluginContract), optionally a destination binding.',
+    'Create a private workspace. Pass id and contract (existing ID or a new PluginContract), optionally a destination binding. Use source:true with the current id and binding to modify a verified copy. privateHelpers lists shared files to copy into internal/.',
   plugin_build: 'Compile the captured workspace and report errors.',
   plugin_test: 'Run the workspace tests in a disposable worker.',
   plugin_validate:
@@ -40,9 +40,15 @@ export const developmentTools: AgentTool[] = Object.entries(descriptions).map(
           ...(scaffold
             ? {
                 id: identifier,
+                source: { type: 'boolean' },
+                privateHelpers: { type: 'array', items: identifier },
                 contract: { oneOf: [identifier, { type: 'object' }] },
               }
-            : { plugin: identifier, config: { type: 'object' } }),
+            : {
+                plugin: identifier,
+                resources: { type: 'array', items: identifier },
+                config: { type: 'object' },
+              }),
         };
     return {
       name,

@@ -18,6 +18,7 @@ import {
 } from 'node:fs/promises';
 import { stringify } from 'yaml';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
+import { nativeTask } from '../../src/shared/agent-memory.js';
 import { object, string } from '../../src/shared/json.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import { PersistenceError } from '../../src/runtime/storage/persistence-error.js';
@@ -80,6 +81,10 @@ test('Dreaming writes evidence, a later call receives original findings and can 
         );
         assert.ok(request.memory);
         delivered.push(request.memory);
+        const prompt = nativeTask(request);
+        assert.match(prompt, /Memory summarizes past experience/);
+        assert.match(prompt, /\bmay verify\b/i);
+        assert.doesNotMatch(prompt, /\b(?:un)?trusted\b/i);
         ctx.event.emit('rsi/agent-observation', {
           runId: 'main',
           event: {
@@ -90,6 +95,7 @@ test('Dreaming writes evidence, a later call receives original findings and can 
           },
         });
         if (request.memory.findings.length) {
+          assert.match(prompt, /\nReference findings\n/);
           const finding = request.memory.findings[0];
           assert.equal(finding.finding, 'A measured improvement.');
           assert.equal(finding.total, 2);

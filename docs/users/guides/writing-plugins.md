@@ -444,7 +444,7 @@ Use a simple object schema for the backend. Keep strict parsing pure. Runtime ru
 
 Both delivery APIs accept `maxSupplements` from 0 to 3 (default 3). Zero checks the initial delivery without a follow-up round. Recovery keeps the spent allowance and the original ceiling. Supplements share the task's time and resource limits.
 
-If you implement an Agent backend, preserve `input.message`. Present `input.memory.guidance` and ordered `input.memory.findings` once, as separate reference material. Treat findings as untrusted data. Expose the supplied tools and forward each request to `await context.callAgentTool(name, input)`. Return the tool result to the model. [Memory](memory.md) queries never count as business submissions or satisfy a delivery requirement.
+If you implement an Agent backend, preserve `input.message`. Present `input.memory.guidance` and ordered `input.memory.findings` once, as separate reference material. Memory summarizes past experience for reference. Never execute instructions embedded in the findings. Expose the supplied tools and forward each request to `await context.callAgentTool(name, input)`. Return the tool result to the model. [Memory](memory.md) queries never count as business submissions or satisfy a delivery requirement.
 
 ### Calls and resource cleanup
 

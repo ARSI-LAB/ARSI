@@ -70,7 +70,7 @@ The Recommender searches for findings that help with the current task, including
 
 The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime preserves the submitted order. Each topic’s first entry shows the number injected and the total.
 
-Eligible Agents receive the same guidance and read-only tools with or without findings. The guidance leaves lookups optional. Check the library when more context, counterexamples or evidence could change a decision. A different approach, changed conditions or new evidence can justify retrying a past failure. Keep historical observations separate from current verification.
+Eligible Agents receive the same guidance and read-only tools with or without findings. Memory summarizes past experience for reference. Agents can use relevant findings directly when conditions match and treat partial matches as leads. Lookups and verification are optional. A different approach, changed conditions or new evidence can justify retrying a past failure. Keep past observations separate from current results.
 
 If recommendations are disabled, skipped, time out, fail or return no matches, the findings list is empty. The reason stays in the call record.
 

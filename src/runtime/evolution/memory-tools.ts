@@ -1,4 +1,3 @@
-import { execFile } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import type {
   AgentTool,
@@ -25,67 +24,15 @@ import {
 import { pageSize, searchExperiences } from '../storage/experience-search.js';
 import { memoryTools, type MemoryRole } from './memory-tool-definitions.js';
 import type { RuntimeTools } from '../services/agent-execution/runtime-tools.js';
+import {
+  redactToolFilePaths,
+  type PublishToolFile,
+} from '../services/agent-execution/tool-files.js';
 import type { MemorySync } from '../services/memory-sync.js';
 import type { MemoryMaterials } from './memory-materials.js';
+import { materialText } from './memory-visibility.js';
 import type { MemoryConfig } from './schema.js';
 
-async function grep(
-  text: string,
-  pattern: string,
-  signal: AbortSignal,
-): Promise<JsonObject> {
-  const cap = 100;
-  const output = await new Promise<string>((resolve, reject) => {
-    const child = execFile(
-      'rg',
-      [
-        '--no-config',
-        '--text',
-        '--line-number',
-        '--no-heading',
-        '--color=never',
-        '--max-count',
-        String(cap + 1),
-        '--',
-        pattern,
-        '-',
-      ],
-      {
-        encoding: 'utf8',
-        timeout: 10000,
-        maxBuffer: 8 * 1024 * 1024,
-        windowsHide: true,
-        signal,
-      },
-      (error, out) => {
-        if (!error || error.code === 1) return resolve(out);
-        reject(
-          signal.aborted
-            ? signal.reason
-            : new Error(
-                error.code === 'ENOENT'
-                  ? 'material_grep requires ripgrep (rg).'
-                  : 'Unable to search material. Check the pattern or narrow the match.',
-              ),
-        );
-      },
-    );
-    child.stdin?.on('error', (err: NodeJS.ErrnoException) => {
-      // At --max-count rg stops reading. Windows reports EOF for the pending
-      // write, Unix reports EPIPE. The exit status still decides search errors.
-      if (err.code !== 'EPIPE' && err.code !== 'EOF') reject(err);
-    });
-    child.stdin?.end(text);
-  });
-  const lines = output.split(/\r?\n/).filter(Boolean);
-  return {
-    matches: lines.slice(0, cap).map((line) => {
-      const n = line.indexOf(':');
-      return { line: Number(line.slice(0, n)), text: line.slice(n + 1) };
-    }),
-    truncated: lines.length > cap,
-  };
-}
 export interface LocalConflict {
   ref: string;
   message: string;
@@ -106,7 +53,7 @@ interface ToolOptions {
   role: MemoryRole;
   replayKey?: string;
   lib: ExperienceLibrary;
-  config: MemoryConfig;
+  config: Pick<MemoryConfig, 'evidenceView' | 'maxMaterialBytes'>;
   work?: MemoryWork;
   limit?: { max: number; stop: AbortController };
 }
@@ -120,7 +67,8 @@ export class MemoryTools implements RuntimeTools {
   private readonly queries: JsonObject[] = [];
   private readonly missing = new Set<string>();
   private readonly failedWrites = new Map<string, string>();
-  private readonly materials = new Set<string>();
+  // Library refs resolve to immutable storage. Temporary originals live only for this review.
+  private readonly materials = new Map<string, MemoryMaterial | null>();
   private readonly readConflicts = new Set<string>();
   private readonly reads = new MemoryReads();
   calls = 0;
@@ -202,13 +150,14 @@ export class MemoryTools implements RuntimeTools {
     return this.tools.some((tool) => tool.name === name);
   }
   grant(observation: Pick<Observation, 'evidence'>): void {
-    for (const ref of observation.evidence ?? []) this.materials.add(ref);
+    for (const ref of observation.evidence ?? []) this.materials.set(ref, null);
   }
   async execute(
     name: string,
     input: JsonObject,
     validate: (raw: unknown) => void,
     signal: AbortSignal,
+    publish: PublishToolFile,
   ): Promise<JsonValue> {
     const { limit, role } = this.options;
     const query: JsonObject = { name, status: 'failed' };
@@ -232,7 +181,7 @@ export class MemoryTools implements RuntimeTools {
         const { ref: _ref, ...parameters } = input;
         query.input = parameters;
       }
-      const result = await this.run(name, input, signal);
+      const result = await this.run(name, input, signal, publish);
       query.status = 'succeeded';
       json(result);
       if (writing) this.failedWrites.delete(target);
@@ -285,6 +234,7 @@ export class MemoryTools implements RuntimeTools {
     name: string,
     input: JsonObject,
     signal: AbortSignal,
+    publish: PublishToolFile,
   ): Promise<unknown> {
     const { lib, config, work, role } = this.options;
     if (name === 'memory_search') {
@@ -305,11 +255,29 @@ export class MemoryTools implements RuntimeTools {
         fields(input, ['origin', 'callId']);
         if (!work) throw new Error('Experiment browsing is restricted.');
         const callId = string(input.callId);
-        const catalog = await work.materials.list(string(input.origin), callId);
+        const { materials, ...catalog } = await work.materials.list(
+          string(input.origin),
+          callId,
+        );
+        const files: JsonObject[] = [];
+        for (const { attemptId, ref, material } of materials) {
+          const bytes = Buffer.byteLength(material.text);
+          files.push({
+            attemptId,
+            ref,
+            name: material.name,
+            bytes,
+            path: await publish(ref, material.text),
+            readOnly:
+              bytes > config.maxMaterialBytes ||
+              Buffer.byteLength(canonical(material)) > config.maxMaterialBytes,
+          });
+        }
+        signal.throwIfAborted();
         this.queried.add(callId);
-        for (const entry of catalog.materials as JsonObject[])
-          this.materials.add(string(entry.ref));
-        return catalog;
+        for (const { ref, material } of materials)
+          this.materials.set(ref, material);
+        return { ...catalog, materials: files };
       }
       if ('conflictRef' in input) {
         fields(input, ['conflictRef']);
@@ -349,6 +317,8 @@ export class MemoryTools implements RuntimeTools {
           return { id, notFound: true };
         }
         this.missing.delete(id);
+        for (const [ref, label] of Object.entries(item.materialNames))
+          item.materialNames[ref] = materialText(label);
         this.reads.remember(item);
         for (const observation of item.observations) {
           this.grant(observation);
@@ -361,21 +331,18 @@ export class MemoryTools implements RuntimeTools {
       });
       return batch ? entries : entries[0];
     }
-    if (name === 'material_read' || name === 'material_grep') {
-      const material = this.material(string(input.ref));
-      if (name === 'material_grep')
-        return grep(material.text, string(input.pattern), signal);
-      const lines = material.text.split('\n');
-      const start = Number(input.offset ?? 1);
-      const selected = lines.slice(
-        start - 1,
-        start - 1 + Number(input.limit ?? lines.length),
-      );
+    if (name === 'material_path') {
+      const ref = string(input.ref);
+      const material = this.material(ref);
+      const text =
+        this.materials.get(ref) === null
+          ? materialText(material.text)
+          : material.text;
       return {
-        name: material.name,
-        offset: start,
-        totalLines: lines.length,
-        text: selected.join('\n'),
+        ref,
+        name: materialText(material.name),
+        bytes: Buffer.byteLength(text),
+        path: await publish(ref, text),
       };
     }
     if (!work) throw new Error('Memory is read-only.');
@@ -431,9 +398,14 @@ export class MemoryTools implements RuntimeTools {
       receipt = { id, changed: true, observationIds: [] };
     } else {
       const write = parseMemoryWrite(raw, role === 'organizer');
+      const content = JSON.stringify(write);
+      if (redactToolFilePaths(content) !== content)
+        throw new Error(
+          'Cite the evidence ref instead of a temporary material path.',
+        );
       const attach = (ref: string): string => {
         const material = this.material(ref);
-        if (!work.materials.temporary.has(ref)) return ref;
+        if (this.materials.get(ref) === null) return ref;
         if (role !== 'analyzer')
           throw new Error('Only Analyzer can save new experiment materials.');
         if (Buffer.byteLength(canonical(material)) > config.maxMaterialBytes)
@@ -460,9 +432,8 @@ export class MemoryTools implements RuntimeTools {
       throw new Error(
         'Material is restricted. Read the finding or assigned call first.',
       );
-    const { config, lib, work } = this.options;
-    const value =
-      work?.materials.temporary.get(ref)?.material ?? lib.material(ref);
+    const { config, lib } = this.options;
+    const value = this.materials.get(ref) ?? lib.material(ref);
     if (!materialVisible(config.evidenceView, value))
       throw new Error('Material is restricted by evidence.view.');
     return value;

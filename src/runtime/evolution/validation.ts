@@ -333,7 +333,9 @@ export async function validateRuntimeEvolution(
                 ? config.agentRef
                 : agentRef(rec.agentRef, 'memory.recommendation.agentRef'),
             limit: rec.limit ?? 12,
-            maxToolCalls: rec.maxToolCalls ?? 6,
+            ...(rec.maxToolCalls === undefined
+              ? {}
+              : { maxToolCalls: rec.maxToolCalls }),
             timeoutSeconds: rec.timeoutSeconds ?? 600,
           };
     let internal: Policy | undefined;

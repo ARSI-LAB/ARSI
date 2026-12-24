@@ -10,7 +10,6 @@ import type { WatchdogConfig } from '../../contracts/recipe.js';
 import { parseEditSnapshotItems } from '../../contracts/models/agent-edit-snapshot.js';
 import { object, string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
-import { writableAgentProject } from '../../shared/agent-delivery.js';
 import {
   agentExecutionDeadline,
   agentExecutionTimeoutMs,
@@ -190,7 +189,6 @@ export async function diagnose(
           const scope = context.extend({
             signal: deadline.signal,
             [timedAgentCall]: context.callId,
-            [writableAgentProject]: config.mode === 'repair',
           });
           try {
             const result = await op.execute(input, scope);

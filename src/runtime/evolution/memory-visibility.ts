@@ -11,6 +11,7 @@ import {
   secretValues,
 } from '../../shared/secrets.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { redactToolFilePaths } from '../services/agent-execution/tool-files.js';
 import { containsFeedback } from '../storage/experience-library.js';
 import { asObject } from './evidence-window.js';
 import { observesMemoryCall } from './memory-history.js';
@@ -21,7 +22,7 @@ const privateField =
 const hiddenReasoning =
   /<think(?:ing)?(?:\s[^>]*)?>[\s\S]*?(?:<\/think(?:ing)?>|$)/gi;
 function cleanText(text: string, secrets: string[]): string {
-  return redactText(text, secrets)
+  return redactToolFilePaths(redactText(text, secrets))
     .replace(hiddenReasoning, '[omitted]')
     .replace(/(?:https?|ssh):\/\/[^/\s@]+@/gi, '[redacted]@')
     .replace(
@@ -47,31 +48,42 @@ function isPrivate(value: JsonObject): boolean {
     value.type === 'reasoning'
   );
 }
-function scrub(value: JsonValue, secrets: string[]): JsonValue {
-  if (typeof value === 'string') {
-    if (/^\s*[\[{]/.test(value)) {
-      try {
-        const parsed: JsonValue = JSON.parse(value);
-        return JSON.stringify(scrub(parsed, payloadSecrets(parsed, secrets)));
-      } catch (error) {
-        if (!(error instanceof SyntaxError)) throw error;
-      }
+function scrubText(value: string, secrets: string[], indent?: number): string {
+  if (/^\s*[\[{]/.test(value)) {
+    try {
+      const parsed: JsonValue = JSON.parse(value);
+      return JSON.stringify(
+        scrub(parsed, payloadSecrets(parsed, secrets)),
+        null,
+        indent,
+      );
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
     }
-    if (value.includes('\n') && /^[ \t]*[\[{]/m.test(value)) {
-      // Parse intact JSONL records before cleaning individual strings. Redacting
-      // the serialized line first can corrupt escaping and hide private fields.
-      return value
-        .replace(hiddenReasoning, '[omitted]')
-        .split('\n')
-        .map((line) =>
-          /^\s*[\[{]/.test(line)
-            ? scrub(line, secrets)
-            : cleanText(line, secrets),
-        )
-        .join('\n');
-    }
-    return cleanText(value, secrets);
   }
+  if (value.includes('\n') && /^[ \t]*[\[{]/m.test(value)) {
+    // Parse intact JSONL records before cleaning individual strings. Redacting
+    // the serialized line first can corrupt escaping and hide private fields.
+    return value
+      .replace(hiddenReasoning, '[omitted]')
+      .split('\n')
+      .map((line) =>
+        /^\s*[\[{]/.test(line)
+          ? scrubText(line, secrets)
+          : cleanText(line, secrets),
+      )
+      .join('\n');
+  }
+  return cleanText(value, secrets);
+}
+
+/** Recheck imported evidence against current secrets without rewriting the library. */
+export function materialText(value: string): string {
+  return scrubText(value, secretValues(), value.includes('\n') ? 2 : undefined);
+}
+
+function scrub(value: JsonValue, secrets: string[]): JsonValue {
+  if (typeof value === 'string') return scrubText(value, secrets);
   if (Array.isArray(value)) return value.map((v) => scrub(v, secrets));
   if (!value || typeof value !== 'object') return value;
   if (isPrivate(value)) return '[private content omitted]';

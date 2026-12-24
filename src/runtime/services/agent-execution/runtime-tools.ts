@@ -5,6 +5,7 @@ import type {
   RuntimeContext,
 } from '../../../contracts/index.js';
 import { digest } from '../../../shared/json.js';
+import type { PublishToolFile } from './tool-files.js';
 
 /** Only the Runtime may attach extra tools or reference data after admission. */
 export function assertAgentAdmission(
@@ -38,6 +39,7 @@ export interface RuntimeTools {
     input: JsonObject,
     validate: (raw: unknown) => void,
     signal: AbortSignal,
+    publish: PublishToolFile,
   ): Promise<JsonValue>;
 }
 export function activeTools(

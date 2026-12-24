@@ -397,7 +397,7 @@ test('doctor checks declared paths and continues with component diagnostics', as
   }
 });
 
-test('doctor checks tool isolation only for the resolved Memory Agents', async (t) => {
+test('doctor accepts native tools for both Memory roles, including separate Agent bindings', async (t) => {
   const f = await fixture();
   t.after(f.dispose);
   f.doctors({
@@ -424,18 +424,7 @@ test('doctor checks tool isolation only for the resolved Memory Agents', async (
   recipe.memory = { configFile: './memory.yaml' };
   for (const plugin of ['agent.dsh', 'agent.opencode']) {
     bindings.agent = { plugin };
-    const checks = await failures();
-    assert.deepEqual(
-      checks.map((check) => check.id),
-      [
-        'memory.implementation.config.agentRef',
-        'memory.recommendation.agentRef',
-      ],
-    );
-    for (const check of checks) {
-      assert.equal(check.pluginId, plugin);
-      assert.ok(check.reason?.includes(check.id));
-    }
+    assert.deepEqual(await failures(), []);
   }
   object(policy.require).reviewer = { contract: 'contract.agent' };
   await writeFile(policyPath, JSON.stringify(policy));
@@ -445,10 +434,7 @@ test('doctor checks tool isolation only for the resolved Memory Agents', async (
     memoryPath,
     JSON.stringify({ implementation, recommendation: { agentRef: 'agent' } }),
   );
-  assert.deepEqual(
-    (await failures()).map((check) => check.id),
-    ['memory.recommendation.agentRef'],
-  );
+  assert.deepEqual(await failures(), []);
   await writeFile(memoryPath, JSON.stringify({ implementation }));
   for (const plugin of ['agent.dsh', 'agent.opencode']) {
     bindings.agent = { plugin };

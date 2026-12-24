@@ -5,8 +5,9 @@ import { createServer, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { declaredAgentTools } from '../../src/shared/agent-delivery.js';
 import { memoryTools } from '../../src/runtime/evolution/memory-tool-definitions.js';
+import { MemoryTools } from '../../src/runtime/evolution/memory-tools.js';
+import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import {
   runtimeTools,
   type RuntimeTools,
@@ -166,7 +167,7 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
       directory: join(directory, id),
       callId: id,
       agentDelivery,
-      ...(review ? { [runtimeTools]: review, [declaredAgentTools]: true } : {}),
+      ...(review ? { [runtimeTools]: review } : {}),
     });
     const ref = await scope.artifacts.capture(project);
     const input = join(
@@ -418,7 +419,7 @@ test('Pi uses the workspace instructions, default tools, and on-demand skill con
   }
 });
 
-test('Pi scopes review tools and adds reference findings to the business system prompt once', async (t) => {
+test('Pi retains native tools during review and adds reference findings to the business system prompt once', async (t) => {
   const fixture = await modelFixture([
     { tool: { name: 'memory_search', arguments: '{"query":"batch"}' } },
     { content: '[]' },
@@ -441,10 +442,13 @@ test('Pi scopes review tools and adds reference findings to the business system 
       .map((t) => object(t.function).name)
       .sort();
   assert.deepEqual(names(0), [
-    'material_grep',
-    'material_read',
+    'bash',
+    'edit',
+    'material_path',
     'memory_read',
     'memory_search',
+    'read',
+    'write',
   ]);
   assert.match(JSON.stringify(fixture.requests[1]), /concurrency limits/);
   await fixture.runWithMemory({
@@ -467,16 +471,67 @@ test('Pi scopes review tools and adds reference findings to the business system 
   );
   assert.equal(instructions.match(/Review these conditions/g)?.length, 1);
   assert.equal(instructions.match(/try a lower value/g)?.length, 1);
-  assert.deepEqual(names(2), [
-    'bash',
-    'edit',
-    'material_grep',
-    'material_read',
-    'memory_read',
-    'memory_search',
-    'read',
-    'write',
+  assert.deepEqual(names(2), names(0));
+});
+
+test('Pi can page past an oversized line and a limited read in a complete Memory file', async (t) => {
+  const lookup = { name: 'material_path', arguments: '' };
+  const first = { name: 'read', arguments: '' };
+  const page = { name: 'read', arguments: '' };
+  const last = { name: 'read', arguments: '' };
+  const f = await modelFixture([
+    { tool: lookup },
+    { tool: first },
+    { tool: page },
+    { tool: last },
+    { content: '[]' },
   ]);
+  t.after(() => f.close());
+  const lib = new ExperienceLibrary(f.directory, 'fixture');
+  const text =
+    'oversized-'.repeat(140000) +
+    '\n' +
+    'match first\n'.repeat(100) +
+    'match later\n'.repeat(150000) +
+    'Final evidence marker';
+  const ref = lib.saveMaterial({ name: 'trace', view: 'training', text });
+  const review = new MemoryTools({
+    role: 'recommender',
+    lib,
+    config: { evidenceView: 'training', maxMaterialBytes: 32768 },
+  });
+  review.grant({ evidence: [ref] });
+  lookup.arguments = JSON.stringify({ ref });
+  const result = await f.runReview({
+    handles: (name) => review.handles(name),
+    async execute(...args) {
+      const descriptor = object(await review.execute(...args));
+      first.arguments = JSON.stringify({ path: descriptor.path });
+      page.arguments = JSON.stringify({
+        path: descriptor.path,
+        offset: 2,
+        limit: 100,
+      });
+      last.arguments = JSON.stringify({
+        path: descriptor.path,
+        offset: 150101,
+      });
+      return descriptor;
+    },
+  });
+  assert.deepEqual(result, { text: '[]' });
+  assert.equal(f.requests.length, 5);
+  const inputs = f.requests.map((request) => JSON.stringify(request));
+  assert.match(inputs[1], /\.arsi-materials-/);
+  assert.match(inputs[2], /exceeds/);
+  assert.equal(inputs[3]!.match(/match first/g)?.length, 100);
+  assert.doesNotMatch(inputs[3], /match later|Final evidence marker/);
+  assert.match(inputs[4], /match later/);
+  assert.match(inputs[4], /Final evidence marker/);
+  for (const input of inputs) {
+    assert.doesNotMatch(input, /oversized-/);
+    assert.ok(Buffer.byteLength(input) < 64 * 1024);
+  }
 });
 
 test('Pi direct bash uses the project cwd and host account permissions when available', async (t) => {

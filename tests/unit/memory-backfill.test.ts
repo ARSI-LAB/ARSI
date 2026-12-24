@@ -471,9 +471,9 @@ test('An SDK receipt store exposes owned measurements independently of list orde
   );
   assert.ok(Array.isArray(catalog.materials));
   assert.deepEqual(
-    catalog.materials.map((item) => [
-      object(item).name,
-      object(item).attemptId,
+    catalog.materials.map(({ material, attemptId }) => [
+      material.name,
+      attemptId,
     ]),
     [
       ['measurement ' + interrupted.ref, 'evaluate'],

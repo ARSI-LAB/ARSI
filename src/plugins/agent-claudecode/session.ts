@@ -33,7 +33,7 @@ export async function runSession(options: {
   let result: AgentOutput | undefined;
   let completed = false;
   let sessionStarted = false;
-  // Keep native model/auth settings; constrain task tools independently.
+  // Keep the native client's tool permissions and model settings.
   const args = [
     '-p',
     '--input-format',

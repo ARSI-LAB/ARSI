@@ -6,13 +6,11 @@ const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.method === 'initialize') send({ id: msg.id, result: {} });
-  if (msg.method === 'config/read')
-    send({
-      id: msg.id,
-      result: { config: { windows: { sandbox: 'elevated' } }, origins: {} },
-    });
-  if (msg.method === 'thread/start')
+  if (msg.method === 'thread/start') {
+    if ('sandbox' in msg.params || 'approvalPolicy' in msg.params)
+      throw new Error('Unexpected Watchdog permission override');
     send({ id: msg.id, result: { thread: { id: 'stub' } } });
+  }
   if (msg.method !== 'turn/start') return;
   const { workspace, mode, incident } = JSON.parse(
     fs.readFileSync('incident.json', 'utf8'),
@@ -23,7 +21,9 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   );
   fs.writeFileSync(
     path.join(workspace, 'codex-sandbox.json'),
-    JSON.stringify(process.argv.includes('sandbox_mode="workspace-write"')),
+    JSON.stringify(
+      process.argv.some((arg) => /^(sandbox|approval_policy)/.test(arg)),
+    ),
   );
   const unsafe = fs.existsSync(path.join(workspace, 'remote-job'));
   const actions = [];

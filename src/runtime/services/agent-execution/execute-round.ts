@@ -7,8 +7,8 @@ import type {
   Operation,
   RuntimeContext,
 } from '../../../contracts/index.js';
-import { usesDeclaredTools } from '../../../shared/agent-delivery.js';
 import { activeTools } from './runtime-tools.js';
+import { ToolFiles } from './tool-files.js';
 import { object } from '../../../shared/json.js';
 
 /** Only accept tools submitted by this execution, in submission order. */
@@ -22,11 +22,14 @@ export async function executeAgentRound(
   const { signal, agentDelivery } = context;
   let accepting = true;
   let pending = Promise.resolve();
-  const callAgentTool = (
+  await using files = new ToolFiles();
+  function callAgentTool(
+    this: RuntimeContext | void,
     name: string,
     input: JsonObject,
-  ): Promise<JsonValue> => {
+  ): Promise<JsonValue> {
     if (!accepting) return Promise.reject(new Error('Agent round has settled'));
+    const cwd = this?.agentProject ?? request.cwd;
     const previous = pending;
     const delivery = (async () => {
       const raw = structuredClone(input);
@@ -37,9 +40,14 @@ export async function executeAgentRound(
       const unknownTool = (): never => {
         throw new Error(`Unknown Agent tool ${name}`);
       };
-      if (internal && (internal.handles(name) || usesDeclaredTools(context))) {
-        return internal.execute(name, raw, validate ?? unknownTool, signal);
-      }
+      if (internal?.handles(name))
+        return internal.execute(
+          name,
+          raw,
+          validate ?? unknownTool,
+          signal,
+          (key, text) => files.publish(cwd, key, text, signal),
+        );
       if (!validate) return unknownTool();
       const data = object(raw, 'Agent tool input');
       validate(data);
@@ -72,7 +80,7 @@ export async function executeAgentRound(
       () => undefined,
     );
     return delivery;
-  };
+  }
   try {
     return object(
       await operation.execute(

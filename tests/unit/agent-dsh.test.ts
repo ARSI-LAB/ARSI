@@ -9,7 +9,6 @@ import {
 } from 'node:fs/promises';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
-import { declaredAgentTools } from '../../src/shared/agent-delivery.js';
 import { createAgentDsh } from '../../src/plugins/agent-dsh/service.js';
 import {
   agentFixture,
@@ -19,17 +18,6 @@ import {
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { Manager } from '../../src/runtime/manager/index.js';
-
-test('DSH rejects restricted review sessions before launching a native process', async (t) => {
-  const f = await agentFixture();
-  t.after(() => f.close());
-  const scope = f.context.extend({ [declaredAgentTools]: true });
-  const agent = await createAgentDsh({}, scope);
-  await assert.rejects(
-    f.execute(agent, f.request, scope),
-    /DSH cannot restrict native tools/,
-  );
-});
 
 test('DSH reopens a saved session from its original cwd with only the new call’s files', async (t) => {
   let original = '';

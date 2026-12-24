@@ -186,33 +186,6 @@ export async function doctorRecipe(
       reason: 'Not enabled for this Recipe.',
     });
   if (recipe.memory) {
-    const checkTools = (id: string, ref: unknown): void => {
-      if (typeof ref !== 'string') return;
-      const binding = recipe.bindings[ref];
-      const schema = binding?.definition.configSchema;
-      if (
-        binding &&
-        typeof schema === 'object' &&
-        schema['x-rsi-agent-requires-native-tools'] === true
-      )
-        report.checks.push({
-          id,
-          status: 'failed',
-          binding: ref,
-          pluginId: binding.pluginId,
-          reason: `${ref} (${binding.pluginId}) cannot restrict native tools. Set ${id} to an Agent binding that supports task tools only.`,
-        });
-    };
-    if (recipe.memory.plugin === 'memory.experience')
-      checkTools(
-        'memory.implementation.config.agentRef',
-        recipe.memory.config.agentRef,
-      );
-    if (recipe.memory.recommendation)
-      checkTools(
-        'memory.recommendation.agentRef',
-        recipe.memory.recommendation.agentRef,
-      );
     const id = 'memory.library';
     try {
       const library = new ExperienceLibrary(

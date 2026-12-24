@@ -18,8 +18,9 @@ import { checkClaudeCodeAgent } from '../../src/plugins/agent-claudecode/doctor.
 import { checkCodexAgent } from '../../src/plugins/agent-codex/doctor.js';
 import { isNativeAgentCompatible } from '../../src/plugins/shared/doctor/native-agent.js';
 
+// Neither integration needs command-line switches that control tool permissions.
 const flags =
-  '--json --permission-mode --approval-policy --print --input-format --output-format --json-schema --tools --permission-prompts --strict-mcp-config --verbose --no-session-persistence --disallowedTools --mcp-config --settings';
+  '--json --print --input-format --output-format --verbose --no-session-persistence --mcp-config';
 
 for (const pluginId of ['agent.dsh', 'agent.claudecode']) {
   test(`${pluginId} doctor checks the CLI without claiming model access`, async (t) => {

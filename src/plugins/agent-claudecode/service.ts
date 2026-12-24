@@ -1,4 +1,3 @@
-import { usesDeclaredTools } from '../../shared/agent-delivery.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -43,7 +42,7 @@ export const createAgentClaudeCode: OperationDefinition<
         request.sessionId,
       );
       if (
-        (request.capture || usesDeclaredTools(context)) &&
+        request.capture &&
         options.some((option) =>
           /^(?:--(?:worktree|continue|resume|from-pr|bg|background|remote|cloud|environment|teleport)(?:=|$)|-[crw])/.test(
             option,
@@ -78,15 +77,7 @@ export const createAgentClaudeCode: OperationDefinition<
               }),
               { mode: 0o600 },
             );
-            taskOptions = [
-              ...(usesDeclaredTools(context)
-                ? ['--strict-mcp-config', '--tools', '']
-                : []),
-              '--mcp-config',
-              path,
-              '--allowedTools',
-              ...request.tools!.map((tool) => 'mcp__arsi__' + tool.name),
-            ];
+            taskOptions = ['--mcp-config', path];
           }
           return await runSession({
             config: { ...config, options: [...options, ...taskOptions] },

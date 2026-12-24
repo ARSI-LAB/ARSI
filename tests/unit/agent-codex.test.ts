@@ -16,7 +16,6 @@ test('Codex records commentary and tool calls and returns the main thread’s fi
     const send = (message: JsonValue) => sent.push(message);
     for (const message of [
       { id: 1, result: {} },
-      { id: 4, result: { config: { windows: {} }, origins: {} } },
       { id: 2, result: { thread: { id: 'thread1' }, model: 'test' } },
       {
         method: 'item/completed',
@@ -149,7 +148,7 @@ test('Codex records commentary and tool calls and returns the main thread’s fi
     f.context,
   );
   assert.deepEqual(await f.execute(agent), { text: '{"answer":"ok"}' });
-  assert.equal(sent.length, process.platform === 'win32' ? 4 : 3);
+  assert.equal(sent.length, 3);
   const records = await readAgentRecords(f.context.directory, 0, 100, true);
   const submitted = object(object(sent.at(-1)).params);
   assert.deepEqual(submitted.input, [
@@ -254,7 +253,6 @@ test('Codex preserves whitespace and empty replies from the main turn', async (t
     const send = (message: JsonValue) => sent.push(message);
     for (const reply of [
       { id: 1, result: {} },
-      { id: 4, result: { config: { windows: {} }, origins: {} } },
       { id: 2, result: { thread: { id: 'main' } } },
       {
         method: 'item/completed',
@@ -322,7 +320,10 @@ for (const model of [undefined, 'explicit model']) {
       const send = (message: JsonValue) => {
         sent.push(JSON.parse(JSON.stringify(message)));
       };
-      assert(spec.args.includes('approval_policy="never"'));
+      assert.doesNotMatch(
+        spec.args.join(' '),
+        /approval_policy|sandbox|network_access/,
+      );
       assert.deepEqual(
         spec.args.slice(-(model ? 4 : 1)),
         model
@@ -335,13 +336,6 @@ for (const model of [undefined, 'explicit model']) {
           : ['app-server'],
       );
       await consume(JSON.stringify({ id: 1, result: {} }), send);
-      await consume(
-        JSON.stringify({
-          id: 4,
-          result: { config: { windows: {} }, origins: {} },
-        }),
-        send,
-      );
       await consume(
         JSON.stringify({ id: 2, result: { thread: { id: 't' } } }),
         send,
@@ -390,9 +384,6 @@ for (const model of [undefined, 'explicit model']) {
         params: {
           cwd: directory,
           ephemeral: true,
-          ...(process.platform === 'win32'
-            ? { sandbox: 'danger-full-access' }
-            : {}),
         },
       },
     );
@@ -454,8 +445,20 @@ for (const sandbox of ['elevated', 'unelevated'] as const) {
     async (t) => {
       const sent: Array<JsonObject> = [];
       const f = await agentFixture(async (spec, consume) => {
-        assert(
-          spec.args.includes('sandbox_workspace_write.network_access=true'),
+        assert.deepEqual(spec.args.slice(-5), [
+          'app-server',
+          '-c',
+          `windows.sandbox="${sandbox}"`,
+          '-c',
+          'sandbox_mode="read-only"',
+        ]);
+        assert.equal(
+          spec.args.filter((arg) => arg.includes('sandbox')).length,
+          2,
+        );
+        assert.doesNotMatch(
+          spec.args.join(' '),
+          /network_access|approval_policy/,
         );
         assert.equal(
           Object.keys(spec.env ?? {}).some(
@@ -467,13 +470,6 @@ for (const sandbox of ['elevated', 'unelevated'] as const) {
           sent.push(JSON.parse(JSON.stringify(message)));
         for (const message of [
           { id: 1, result: {} },
-          {
-            id: 4,
-            result: {
-              config: { windows: { sandbox } },
-              origins: { 'windows.sandbox': {} },
-            },
-          },
           { id: 2, result: { thread: { id: 't' } } },
           {
             method: 'item/completed',
@@ -498,17 +494,27 @@ for (const sandbox of ['elevated', 'unelevated'] as const) {
         else process.env.CODEX_WINDOWS_REGISTERED_CORE = previous;
       });
       const agent = await createAgentCodex(
-        { executable: process.execPath },
+        {
+          executable: process.execPath,
+          options: [
+            '-c',
+            `windows.sandbox="${sandbox}"`,
+            '-c',
+            'sandbox_mode="read-only"',
+          ],
+        },
         f.context,
       );
       assert.deepEqual(await f.execute(agent), { text: '{"answer":"ok"}' });
       assert.equal(
-        (
-          sent.find((message) => message.method === 'thread/start')!
-            .params as JsonObject
-        ).sandbox,
-        'workspace-write',
+        sent.some((message) => message.method === 'config/read'),
+        false,
       );
+      const start = object(
+        sent.find((message) => message.method === 'thread/start')!.params,
+      );
+      assert.equal('sandbox' in start, false);
+      assert.equal('approvalPolicy' in start, false);
       assert.equal(process.env.CODEX_WINDOWS_REGISTERED_CORE, '1');
     },
   );

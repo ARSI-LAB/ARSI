@@ -1,4 +1,3 @@
-import { usesDeclaredTools } from '../../shared/agent-delivery.js';
 import { memoryInstructions } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { observeNative } from '../shared/native-agent/observe.js';
@@ -190,9 +189,8 @@ export async function createPiSession(
             : [],
         });
         await resourceLoader.reload();
-        const restricted = usesDeclaredTools(context);
-        const tools = restricted ? [] : projectTools(cwd);
-        if (!restricted && request.role === undefined) {
+        const tools = projectTools(cwd);
+        if (request.role === undefined) {
           const tool = await createProjectSubagentTool(
             cwd,
             (role, goal, toolSignal) =>
@@ -261,7 +259,6 @@ export async function createPiSession(
           model,
           modelRuntime: runtime,
           thinkingLevel,
-          ...(restricted ? { tools: tools.map((tool) => tool.name) } : {}),
           customTools: tools,
           resourceLoader,
           sessionManager,

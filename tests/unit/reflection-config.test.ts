@@ -584,7 +584,7 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
     join(f.recipeDir, 'memory.yaml'),
     JSON.stringify({
       library: 'team',
-      recommendation: { limit: 7 },
+      recommendation: { limit: 7, maxToolCalls: 9 },
     }),
   );
   await writeFile(
@@ -617,7 +617,7 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
     agentRef: '_evolutionAgent',
     limit: 7,
     timeoutSeconds: 600,
-    maxToolCalls: 6,
+    maxToolCalls: 9,
   });
   assert.equal(
     object(locked.plugins)['agent.pi'],
@@ -664,7 +664,6 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
     agentRef: '_evolutionAgent',
     limit: 12,
     timeoutSeconds: 600,
-    maxToolCalls: 6,
   });
 });
 

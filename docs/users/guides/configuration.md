@@ -178,17 +178,15 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 | OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles. |
 | TRAE CLI | `-v`, `-w` / `--worktree`, `--stdio`, `--listen`, `--ws-*`, `--session-source`, `--code-mode-host` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema` and `help` subcommands. Reserved config keys include `approval_policy`, `sandbox_mode`, `sandbox_workspace_write`, `project_root_markers`, `agents` and their nested keys. |
 
-ARSI runs `traecli app-server --stdio` non-interactively. It requests `workspace-write` for file delivery and Watchdog repairs, and `read-only` otherwise.
+### Agent permissions
 
-Claude Code uses its native Hooks and MCP settings. RSI exposes the task’s declared business tools through an authenticated local MCP server.
+Native clients retain their configured sandbox, network access and approval policies during normal work, Memory review, file delivery and Watchdog repair. ARSI runs non-interactively and cannot grant a permission requested by the client. A denied action can fail the task. Verify that the chosen Agent can read the supplied files and perform the required operations under its own policy.
 
-All native Agent backends receive the same JSON Schema for business tools. Codex registers that schema directly as dynamic tools; RSI validates every submitted call against the plugin’s original contract.
+Codex and TRAE CLI receive task tools through their app servers. Claude Code, DSH and OpenCode receive an authenticated local MCP endpoint. ARSI registers these tools without adding permission grants and validates each request against the task schema.
 
-RSI launches Codex with `approval_policy = "never"`. Sandbox failures are returned to the agent without an approval prompt.
+DSH uses the credential settings of its `headless` profile. If a provider needs a stored login, enable the corresponding authentication plugins in that profile. ARSI leaves disabled credential stores disabled.
 
-On Windows, if the effective Codex configuration explicitly sets `windows.sandbox` to `"elevated"` or `"unelevated"`, RSI starts the session in `workspace-write` mode with network access. Windows without an explicit sandbox and Linux use `danger-full-access`, so commands can access files and resources available to the account running RSI. Other platforms use a read-only project profile.
-
-Codex uses `workspace-write` for Watchdog repairs unless you specify a sandbox mode in the Codex binding.
+The built-in `agent.pi` runs the SDK in the ARSI process. Its local file and shell tools inherit the host process's permissions. To restrict access, run the process in a suitably isolated environment.
 
 On Windows, RSI removes the Desktop-only `CODEX_WINDOWS_REGISTERED_CORE` variable from its standalone Codex child process so workspace commands can use the standalone sandbox.
 

@@ -46,7 +46,7 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
         agentRef: string;
         limit: number;
         timeoutSeconds: number;
-        maxToolCalls: number;
+        maxToolCalls?: number;
       };
   policy?: JsonObject;
 };
@@ -164,12 +164,7 @@ export function parseLockedConfig(
                   {
                     type: 'object',
                     additionalProperties: false,
-                    required: [
-                      'agentRef',
-                      'limit',
-                      'timeoutSeconds',
-                      'maxToolCalls',
-                    ],
+                    required: ['agentRef', 'limit', 'timeoutSeconds'],
                     properties: {
                       agentRef: text,
                       limit: number,

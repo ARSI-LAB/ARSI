@@ -1,4 +1,3 @@
-import { declaredAgentTools } from '../../shared/agent-delivery.js';
 import type {
   JsonObject,
   MemoryCallResult,
@@ -193,7 +192,6 @@ export class Dreaming implements MemoryRuntime {
           tools: tools.tools,
           context: context.extend({
             [runtimeTools]: tools,
-            [declaredAgentTools]: true,
             memory: undefined,
           }),
         });

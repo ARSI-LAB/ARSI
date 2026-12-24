@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile } from 'node:fs/promises';
+import { access, readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
 import { createAgentClaudeCode } from '../../src/plugins/agent-claudecode/service.js';
 import { createAgentOpenCode } from '../../src/plugins/agent-opencode/service.js';
 import { createAgentDsh } from '../../src/plugins/agent-dsh/service.js';
 import { object, string } from '../../src/shared/json.js';
+import { runtimeTools } from '../../src/runtime/services/agent-execution/runtime-tools.js';
+import { MemoryTools } from '../../src/runtime/evolution/memory-tools.js';
+import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import {
   agentFixture,
   claudeAgentFixture,
@@ -28,19 +32,24 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
     backend +
       ' supplies MCP configuration and session arguments to a fixture client',
     async (t) => {
+      const permissions = [{ action: 'bash', resource: '*', effect: 'deny' }];
       mockAgentEnvironment(t, {
         OPENCODE_CONFIG: undefined,
-        OPENCODE_CONFIG_CONTENT: undefined,
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({ permissions }),
       });
       let endpoint = '';
       let launches = 0;
+      const copies: string[] = [];
       const fixture = backend === 'claude' ? claudeAgentFixture : agentFixture;
-      const f = await fixture(async (spec, consume) => {
+      const f = await fixture(async (spec, consume, scope) => {
         launches++;
         let connection;
         if (backend === 'claude') {
           assert.equal(spec.args.includes('--resume'), launches > 1);
-          assert(spec.args.includes('mcp__arsi__submit_choice'));
+          assert(spec.args.includes('--mcp-config'));
+          assert(!spec.args.includes('--allowedTools'));
+          assert(!spec.args.includes('--tools'));
+          assert(!spec.args.includes('--strict-mcp-config'));
           const config = JSON.parse(
             await readFile(
               spec.args[spec.args.indexOf('--mcp-config') + 1]!,
@@ -52,18 +61,30 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
           assert.equal(spec.args.includes('--session'), launches > 1);
           const config = JSON.parse(spec.env!.OPENCODE_CONFIG_CONTENT!);
           assert.equal(spec.args.includes('--fork'), launches > 1);
-          assert.deepEqual(config.permissions, [
-            { action: 'arsi_submit_choice', resource: '*', effect: 'allow' },
-          ]);
+          assert.deepEqual(config.permissions, permissions);
           connection = config.mcp.servers.arsi;
         } else {
           assert.equal(spec.args.includes('--session-id'), launches > 1);
+          assert(!spec.args.includes('--permission-mode'));
+          assert(!spec.args.includes('--approval-policy'));
           const config = JSON.parse(
             await readFile(
               spec.args[spec.args.indexOf('--patch') + 1]!,
               'utf8',
             ),
           );
+          for (const { id } of config) {
+            assert(
+              ![
+                'credentials',
+                'authorization',
+                'deepseek-account',
+                'permission',
+                'approval',
+                'sandbox',
+              ].includes(id),
+            );
+          }
           connection = config
             .flatMap((patch: { insert?: unknown[] }) => patch.insert ?? [])
             .find(
@@ -91,7 +112,19 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
             }),
           );
           const listed = await client.listTools();
-          assert.deepEqual(listed.tools, [tool]);
+          assert.deepEqual(listed.tools, [tool, ...memory.tools]);
+          const opened = await client.callTool({
+            name: 'material_path',
+            arguments: { ref },
+          });
+          assert.ok(!opened.isError && Array.isArray(opened.content));
+          const file = object(
+            JSON.parse(string(object(opened.content[0]).text)),
+          );
+          assert.equal('text' in file, false);
+          const path = join(scope.agentProject!, string(file.path));
+          copies.push(path);
+          assert.equal(await readFile(path, 'utf8'), 'visible evidence');
           if (launches === 2) {
             const invalid = await client.callTool({
               name: tool.name,
@@ -145,6 +178,18 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
           await consume(JSON.stringify(event), () => {});
       });
       t.after(f.close);
+      const lib = new ExperienceLibrary(f.manager.directory, 'fixture');
+      const ref = lib.saveMaterial({
+        name: 'sample',
+        view: 'execution',
+        text: 'visible evidence',
+      });
+      const memory = new MemoryTools({
+        role: 'consumer',
+        lib,
+        config: { evidenceView: 'execution', maxMaterialBytes: 1024 },
+      });
+      memory.grant({ evidence: [ref] });
       const create = {
         claude: createAgentClaudeCode,
         opencode: createAgentOpenCode,
@@ -157,9 +202,10 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
         {
           cwd: f.directory,
           message: 'Correct the choice.',
-          tools: [tool],
+          tools: [tool, ...memory.tools],
         },
         f.context.extend({
+          [runtimeTools]: memory,
           agentDelivery: {
             missingDelivery: (accepted) =>
               accepted.length ? undefined : 'Submit a choice.',
@@ -172,6 +218,9 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
         }),
       );
       assert.deepEqual(calls, ['invalid', 'A']);
+      assert.equal(new Set(copies).size, 2);
+      for (const path of copies)
+        await assert.rejects(access(path), { code: 'ENOENT' });
       assert.deepEqual(result, {
         text: 'Done',
         toolCalls: [{ name: tool.name, input: { choice: 'A' } }],
@@ -183,7 +232,8 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
 
 test('Claude keeps optional tools available in an ephemeral or explicitly selected session', async (t) => {
   const f = await claudeAgentFixture(async (spec, consume) => {
-    assert(spec.args.includes('mcp__arsi__submit_choice'));
+    assert(spec.args.includes('--mcp-config'));
+    assert(!spec.args.includes('--allowedTools'));
     assert.equal(
       spec.args.includes('--no-session-persistence'),
       !spec.args.includes('--resume'),

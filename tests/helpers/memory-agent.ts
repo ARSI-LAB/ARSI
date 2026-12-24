@@ -1,4 +1,6 @@
 import { fileURLToPath } from 'node:url';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import {
   memoryStageContract,
   agentContract,
@@ -124,11 +126,11 @@ export async function reviewMeasurements(
         const material = object(raw);
         if (!string(material.name).startsWith('measurement measurement-'))
           continue;
-        const content = object(
-          await ctx.callAgentTool('material_read', { ref: material.ref }),
+        const content = await readFile(
+          join(ctx.agentProject!, string(material.path)),
+          'utf8',
         );
-        if (/score/i.test(string(content.text)))
-          refs.push(string(material.ref));
+        if (/score/i.test(content)) refs.push(string(material.ref));
       }
     }
     const topics = await ctx.callAgentTool('memory_search', {});

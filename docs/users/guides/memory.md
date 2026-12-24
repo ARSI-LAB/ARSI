@@ -39,6 +39,7 @@ flowchart LR
 
 - After each batch, the Runtime registers each business call by experiment ID and `callId`, including failures. Retries and child Agent traces stay with their parent call. The original records remain in `.rsi/experiments/<id>/`.
 - The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
+- The built-in prompts ask reviewers to organize topics around recurring problems, decisions or mechanisms. Look for distinguishing terms in titles, aliases in keywords and the scope of a finding in its conditions. Repeated evidence can strengthen an existing finding. Different conditions or contrary results can warrant separate findings under the same topic.
 - A call becomes `processed` once all responsible tasks finish their review and resolve write conflicts. A confirmed no-change counts. Missed, failed or timed-out work stays `pending`. Committed edits survive. Changed source material reopens a call.
 
 ### Deliver findings to a later Agent
@@ -61,14 +62,19 @@ sequenceDiagram
     A->>K: Check counterexamples and evidence as needed
 ```
 
-The Runtime keeps only IDs read during this recommendation, removes duplicates in order and injects the original text. Each topic’s first entry shows the number injected and the total. Eligible Agents retain four read-only tools when recommendations are disabled, time out, fail or return no matches.
+The Recommender is asked to select findings that add useful information, including exceptions and complementary checks. It can return fewer than the limit or several findings from the same topic. The Runtime keeps only IDs read during this recommendation, removes duplicates in order and injects the original text. Each topic’s first entry shows the number injected and the total. Eligible Agents retain these read-only Memory tools when recommendations are disabled, time out, fail or return no matches.
 
 | Tool | Use |
 | --- | --- |
 | `memory_search` | Search with space-separated terms, up to five topics per page. Omit the query to browse. |
 | `memory_read` | Read one topic by `id` or 1–5 distinct topics with `ids`, including all findings and links. |
-| `material_read` | Read evidence by `ref` from a finding. Use `offset` and `limit` for a range of lines starting at line 1. |
-| `material_grep` | Search the same visible evidence with a regular expression. Requires `rg` on the execution host. |
+| `material_path` | Pass an evidence `ref` from an injected finding or a topic you read. Get the name, byte size and temporary file path for the visible evidence. |
+
+During consolidation, `memory_read({origin,callId})` lists each authorized material with a `ref` and a project-relative `path`. The Agent chooses which files to inspect with its native tools. ARSI provides read-only, sanitized copies and leaves search, excerpt size and context management to the Agent. A returned path alone does not establish that the Agent inspected the file.
+
+Use `ref` for evidence. Paths expire when the Agent finishes the current invocation. ARSI resolves evidence from the original record even if a native tool modifies a copy. A `readOnly` flag in the catalog means the material exceeds the storage limit and can only be inspected.
+
+**The Agent retains its native tools and permissions.** The copies limit what Memory supplies. Shell access outside the project depends on the Agent and its host. Run the Agent in an appropriate sandbox when the original records need isolation. See [Agent permissions](configuration.md#agent-permissions).
 
 ## Configure Memory
 
@@ -93,7 +99,6 @@ targets: {}
 recommendation:
   limit: 12
   timeoutSeconds: 600
-  maxToolCalls: 6
 trigger: { on: loop, every: 1 }
 evidence:
   view: training
@@ -108,9 +113,9 @@ budget: {}
 
 - **Recipients** depend on `targets`. An empty object `{}` allows all business components that call an Agent to receive findings.
 - **Consolidation** reviews training feedback and execution records after each top-level iteration. With `budget: {}`, the experiment budget applies without an extra time limit per consolidation.
-- **Recommendations** can each supply up to 12 findings, make up to 6 tool calls and take up to 600 seconds.
+- **Recommendations** can each supply up to 12 findings and take up to 600 seconds. Tool calls have no default count limit.
 - **Consolidation and recommendations share an Agent by default.** If the Policy declares exactly one Agent, Memory reuses it. With zero or multiple Agents, Memory uses the built-in `agent.pi`.
-- **Choose an Agent that can restrict tools.** DSH and OpenCode can run business tasks but cannot isolate Memory tools. Set `implementation.config.agentRef` to a binding that supports tool isolation, such as one backed by `agent.pi`. The same restriction applies to `recommendation.agentRef`.
+- **Choose an Agent** that can use the supplied Memory tools and read local files. DSH and OpenCode can also perform consolidation and recommendation.
 - **Sharing** is off by default. Omitting `shared` keeps the library local.
 
 ### Customize the configuration
@@ -184,7 +189,7 @@ recommendation:
 | `agentRef` | Defaults to the consolidation Agent. Unknown bindings and bindings of the wrong type fail at startup. |
 | `limit` | Maximum findings to deliver, default 12. |
 | `timeoutSeconds` | Time limit per recommendation, default 600 seconds and capped at half the remaining task time. |
-| `maxToolCalls` | Maximum tool calls, default 6. A batch read counts once. Page requests and failed attempts also count. |
+| `maxToolCalls` | Optional cap on Memory tool calls per recommendation. Omit it for no call count limit. Time limits still apply. A batch read counts once. Parallel requests count separately. Pagination and failed requests also count. The Agent manages its own native tools separately. |
 
 Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds. The old `recommendation.config` field has been removed. To change the model, configure an Agent binding and reference it with `agentRef`.
 

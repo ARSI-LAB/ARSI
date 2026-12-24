@@ -33,17 +33,11 @@ const search = tool(
   'Search findings and topics using space-separated terms. Omit query to browse. Pages contain at most five topics. Only a finding match is an observed result.',
   { query: { type: 'string', maxLength: 512 }, page: number },
 );
-const read = tool(
-  'material_read',
-  'Read visible evidence by ref from an injected finding, a read topic or your material list. Line numbers start at one.',
-  { ref: text, offset: number, limit: number },
+const materialPath = tool(
+  'material_path',
+  'Get a temporary, project-relative file path for a visible evidence ref from an injected finding, a topic you read or your material list. Inspect it with native file tools. Cite the ref, never the path.',
+  { ref: text },
   ['ref'],
-);
-const grep = tool(
-  'material_grep',
-  'Search the same visible material by regular expression and return matching lines with their line numbers.',
-  { ref: text, pattern: text },
-  ['ref', 'pattern'],
 );
 const write = tool(
   'memory_write',
@@ -123,7 +117,9 @@ export function memoryTools(role: MemoryRole): AgentTool[] {
     tool(
       'memory_read',
       'Read a topic by id, or up to five different ids in order. Returns observations with stable IDs, material names, outgoing and incoming links.' +
-        (dreaming ? ' For current material use origin and callId.' : '') +
+        (dreaming
+          ? ' Supply origin and callId to list current materials with refs and temporary paths for native file tools.'
+          : '') +
         (organizer ? ' Read a conflict by conflictRef.' : ''),
       {
         id: text,
@@ -132,8 +128,7 @@ export function memoryTools(role: MemoryRole): AgentTool[] {
         ...(organizer ? { conflictRef: text } : {}),
       },
     ),
-    read,
-    grep,
+    materialPath,
   ];
   if (organizer || role === 'analyzer') tools.push(write);
   if (organizer) tools.push(remove);

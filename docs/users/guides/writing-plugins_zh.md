@@ -467,3 +467,7 @@ try {
 Reflection 的脚手架包含 `types.ts`、`schema.ts`、`service.ts`、`index.ts` 和冒烟测试。新建契约还会生成 `contract.ts`。补充行为测试，只申请获准服务。为已有绑定从头实现插件时需要替换权限，契约必须完全一致。
 
 插件声明 `capabilities.bindings`，纯本地操作填 `{}`。例如 `{ agentRef: 'contract.agent' }` 从 `config.agentRef` 解析别名，同时要申请 `invokeAgent`。每次转调都要保留相应的别名与服务授权。环形依赖、契约冲突或新增绑定没有消费者时禁止激活。
+
+### Worker 服务
+
+Worker 使用受限上下文。`withInstance` 的回调在 Worker 内执行，返回、取消或断开时宿主释放实例。`invokeAgent` 使用获准别名和消息，项目由宿主提供。不支持自定义 Agent 交付回调、角色和会话。获准 `proposeCandidate` 后，使用 `context.application({ action: 'proposeCandidate', parentCandidateRef, tree })` 提交 FileTreeArtifact，宿主负责校验与提交。内部测量写入方可创建 JSON 制品。读取时需要本次调用签发的句柄。结果未知的写入禁止自动重放。

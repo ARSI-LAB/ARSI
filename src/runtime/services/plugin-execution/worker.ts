@@ -7,7 +7,7 @@ import type {
 } from '../../../contracts/index.js';
 import { object, string, json } from '../../../shared/json.js';
 import { Peer } from './ipc.js';
-import { workerContext } from './proxy.js';
+import { callbacks, workerContext } from './proxy.js';
 
 let definition: OperationDefinition;
 let operation: Operation | undefined;
@@ -39,12 +39,17 @@ const peer: Peer = new Peer(
       json(result);
       return result;
     }
+    if (method === 'use') {
+      await callbacks.deliver(request);
+      return null;
+    }
     const context = workerContext(
       peer,
       binding,
       experimentId,
       string(request.id),
       signal,
+      method === 'execute' ? string(request.session) : 'startup',
     );
     switch (method) {
       case 'create':

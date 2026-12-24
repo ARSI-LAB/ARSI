@@ -140,3 +140,5 @@ arsi memory apply <versionID> --to ./exported-wiki
 With a configured `directory`, preview and apply default to that recorded path. Supply `--to` for an experiment that started without one. Inspect additions, replacements and removals before applying a complete snapshot. The Dashboard offers the same preview and confirmation under **Reflection & Memory → Memory**. Apply requires a dedicated user-owned directory and no active or unresolved experiment in the store. To reuse retained experience, point a future Memory configuration at that directory.
 
 See [Reflection](reflection.md) for revision of individual plugins' resources.
+
+Use the separate `memory` target when authorizing plugin evolution. A Worker may read its assigned Memory tree and submit new scoped artifact handles. Version publication and evidence filtering remain under Runtime control.

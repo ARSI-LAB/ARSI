@@ -1,11 +1,20 @@
+import { oncePerEffect } from '../services/plugin-execution/rpc.js';
+import { parseFileTree } from '../../contracts/models/file-tree.js';
+import {
+  projectMarker,
+  publishAgentProject,
+} from '../../shared/agent-project.js';
+import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 import type {
+  JsonObject,
   JsonValue,
   PluginGrant,
   RuntimeContext,
   PluginCapabilities,
   EvaluationProtocol,
 } from '../../contracts/index.js';
-import { object, string, strings } from '../../shared/json.js';
+import { digest, object, string, strings } from '../../shared/json.js';
 
 export function permits(
   grant: PluginGrant,
@@ -48,14 +57,41 @@ export async function assertTraining(
   }
 }
 export function workerServices(
-  ctx: RuntimeContext,
+  host: RuntimeContext,
   input: JsonValue,
   grant: PluginGrant,
   requested: PluginCapabilities,
   protocol?: EvaluationProtocol,
+  config: JsonObject = {},
+  owned = new Set<string>(),
+  contract?: string,
 ) {
-  return async (method: string, args: JsonValue[]): Promise<JsonValue> => {
+  return async (
+    method: string,
+    args: JsonValue[],
+    callback?: (token: string, execution: JsonObject) => Promise<JsonValue>,
+    signal?: AbortSignal,
+  ): Promise<JsonValue> => {
+    const ctx = signal ? host.extend({ signal }) : host;
     ctx.signal.throwIfAborted();
+    if (method === 'agentTool' && contract === 'contract.agent')
+      return ctx.callAgentTool(string(args[0]), object(args[1]));
+    if (method === 'putArtifact') {
+      if (ctx.bindingId !== '_memory')
+        permits(grant, requested, 'recordMeasurement');
+      const ref = await ctx.artifacts.putJson(args[0]);
+      owned.add(ref);
+      return ref;
+    }
+    if (method === 'readArtifact') {
+      const ref = string(args[0]);
+      if (
+        !owned.has(ref) &&
+        !(ctx.bindingId === '_memory' && ref === object(input).resourceRef)
+      )
+        throw new Error('Denied artifact handle');
+      return ctx.artifacts.readJson(ref, 1048576);
+    }
     permits(grant, requested, method);
     if (method === 'readEvidence') {
       const refs = strings(args[0]);
@@ -65,6 +101,22 @@ export function workerServices(
         !refs.every((ref) => containsRef(input, ref))
       )
         throw new Error('Denied evidence outside call inputs');
+      if (ctx.bindingId === '_memory') {
+        const files: JsonObject[] = [];
+        for (const ref of refs) {
+          const snapshot = await ctx.facts.read('evidence-views', ref);
+          if (
+            ref !== 'evidence-' + digest(snapshot) ||
+            snapshot.moduleKind !== 'memory' ||
+            snapshot.experimentId !== ctx.experimentId ||
+            snapshot.evidenceView !== grant.evidence ||
+            snapshot.boundaryId !== ctx.scope?.id
+          )
+            throw new Error('Denied Memory projection');
+          files.push(object(snapshot.files));
+        }
+        return files;
+      }
       for (const ref of refs) await assertTraining(ctx, ref, protocol);
       const options = object(args[1] ?? {});
       if (options.format !== undefined)
@@ -78,6 +130,108 @@ export function workerServices(
           : {}),
       });
     }
+    if (method === 'applicationMetadata') return ctx.applicationMetadata();
+    if (method === 'invoke' || method === 'invokeAgent') {
+      const alias = string(args[0]);
+      const authorized = Object.entries(requested.bindings ?? {}).some(
+        ([key, contract]) =>
+          config[key] === alias &&
+          (contract === 'contract.agent') === (method === 'invokeAgent'),
+      );
+      if (!authorized || !grant.invoke.includes(alias))
+        throw new Error('Denied undeclared invocation');
+      if (method === 'invoke') return ctx.invoke(alias, args[1]!);
+      const input = object(args[1]);
+      if (input.tools || input.role || input.sessionId || input.capture)
+        throw new Error('Denied additional Agent privileges');
+      await mkdir(ctx.directory, { recursive: true });
+      const staging = await mkdtemp(join(ctx.directory, 'agent-task-'));
+      try {
+        await writeFile(join(staging, projectMarker), '');
+        const cwd = await publishAgentProject(
+          staging,
+          ctx.directory,
+          ctx.artifacts,
+        );
+        const answer = await ctx.invokeAgent(alias, {
+          message: string(input.message),
+          cwd,
+        });
+        return { text: answer.text };
+      } finally {
+        await rm(staging, { recursive: true, force: true });
+      }
+    }
+    if (method === 'proposeCandidate') {
+      const request = object(args[0]);
+      const parent = string(request.parentCandidateRef);
+      if (request.action !== 'proposeCandidate' || !containsRef(input, parent))
+        throw new Error('Denied proposal parent');
+      const tree = parseFileTree(request.tree);
+      const result = await oncePerEffect(ctx, method, args, async () => {
+        const artifactRef = await ctx.artifacts.putJson(tree);
+        const constraints = object(input).editConstraints;
+        const base = {
+          parentCandidateRef: parent,
+          ...(constraints ? { editConstraints: constraints } : {}),
+        };
+        await ctx.application({ ...base, action: 'validate', artifactRef });
+        const edit = await ctx.workspaces.create(artifactRef, parent);
+        try {
+          return await ctx.application({
+            ...base,
+            action: 'commit',
+            editRef: edit.ref,
+          });
+        } finally {
+          await ctx.workspaces.release(edit.ref);
+        }
+      });
+      owned.add(string(object(result).candidateRef));
+      return result;
+    }
+    if (method === 'recordMeasurement') {
+      const data = object(args[0]);
+      if (
+        !containsRef(input, string(data.candidateRef)) ||
+        data.candidateRef !== object(input).candidateRef
+      )
+        throw new Error('Denied measurement subject');
+      if (
+        protocol &&
+        !strings(object(input).taskIds).every((id) =>
+          protocol.splits.train.includes(id),
+        )
+      )
+        throw new Error('Denied protected assignment');
+      return oncePerEffect(ctx, method, args, () =>
+        ctx.recordMeasurement({
+          ...data,
+          experimentId: ctx.experimentId,
+          callId: ctx.callId,
+          evaluator: {
+            pluginId: ctx.bindingId,
+            implementationDigest: 'internal',
+          },
+        }),
+      );
+    }
+    const ref = string(args[0]);
+    if (!containsRef(input, ref))
+      throw new Error('Denied reference outside invocation');
+    if (method === 'readCandidate') {
+      const candidate = await ctx.readCandidate(ref);
+      owned.add(candidate.artifactRef);
+      return { ...candidate };
+    }
+    if (method === 'readMeasurement') {
+      await assertTraining(ctx, ref, protocol);
+      return ctx.readMeasurement(ref);
+    }
+    if (method === 'withInstance' && callback)
+      return ctx.withInstance(ref, string(args[1]), (execution) =>
+        callback(string(args[2]), execution),
+      );
     throw new Error('Unsupported Worker capability ' + method);
   };
 }

@@ -1,7 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { json, object, string } from '../../../shared/json.js';
 import type { JsonValue } from '../../../contracts/json.js';
-export const apiVersion = 'arsi.worker/v1';
+export const apiVersion = 'arsi.worker/v2';
+function bounded(value: unknown): void {
+  if (Buffer.byteLength(JSON.stringify(value)) > 8 * 1024 * 1024)
+    throw new Error('Worker RPC message size exceeded');
+}
 type Handler = (
   method: string,
   data: JsonValue,
@@ -28,6 +32,9 @@ export class Peer {
   ): Promise<JsonValue> {
     signal.throwIfAborted();
     if (this.closed) throw this.closed;
+    if (this.pending.size >= 128)
+      throw new Error('Too many pending worker requests');
+    bounded(data);
     const id = randomUUID();
     const promise = new Promise<JsonValue>((resolve, reject) =>
       this.pending.set(id, { resolve, reject }),
@@ -52,6 +59,7 @@ export class Peer {
   }
   async receive(raw: unknown): Promise<void> {
     if (this.closed) return;
+    bounded(raw);
     const { v, id: rawId, kind, data, method } = object(raw, 'worker message');
     const id = string(rawId);
     if (v !== apiVersion) throw new Error('Worker API mismatch');
@@ -68,13 +76,14 @@ export class Peer {
       else p.resolve(data);
       return;
     }
-    if (kind !== 'call' || this.incoming.has(id))
+    if (kind !== 'call' || this.incoming.size >= 128 || this.incoming.has(id))
       throw new Error('Invalid worker message');
     const controller = new AbortController();
     this.incoming.set(id, controller);
     try {
       const result = await this.handle(string(method), data, controller.signal);
       json(result);
+      bounded(result);
       if (!this.closed) this.send({ v, id, kind: 'ok', data: result });
     } catch (error) {
       if (!this.closed)

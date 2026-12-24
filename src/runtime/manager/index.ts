@@ -1005,12 +1005,13 @@ export class Manager {
         onReusedCall: reportReused && ((call) => reportReused([call])),
         context: (name, callId, parent) => {
           const scoped = context(name, callId, parent);
-          if (!limits || name.startsWith('_')) return scoped;
+          if (!limits || (name.startsWith('_') && name !== '_memory'))
+            return scoped;
           const selected = activation.bindings[name];
           if (!selected) return scoped;
           const dynamic = selected.plugin.startsWith('generated.');
           const grant =
-            limits.bindings?.[name] ??
+            limits.bindings?.[name === '_memory' ? 'memory' : name] ??
             (dynamic && !recipe.bindings[name] ? limits.added : undefined);
           return callScope(
             scoped,
@@ -1336,7 +1337,13 @@ export class Manager {
             }
           : {}),
         checkDelivery,
-        dataset: recipe.policyConfig.dataset,
+        dataset: protocol
+          ? {
+              trainTaskIds: protocol.splits.train,
+              validationTaskIds: protocol.splits.validation,
+              testTaskIds: protocol.splits.test,
+            }
+          : recipe.policyConfig.dataset,
         policy,
         context: root,
         summaryEvidence:

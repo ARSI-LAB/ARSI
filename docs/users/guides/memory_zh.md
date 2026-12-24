@@ -140,3 +140,5 @@ arsi memory apply <versionID> --to ./exported-wiki
 若已配置 `directory`，预览和应用默认使用记录的目录。零配置实验可用 `--to` 指定目的地。应用整份快照前应核对将新增、替换和移除的文件。工作台 **Reflection & Memory → Memory** 提供相同的预览和确认流程。写回需要专用的用户目录，且当前存储内所有实验均已结束、状态可确认。后续实验可通过配置该目录复用经验。
 
 有关插件自有资源的修订，见 [Reflection](reflection_zh.md)。
+
+授权插件演化时使用独立的 `memory` 目标。Worker 可读取分配到的 Memory 文件树，提交本次调用产生的新制品句柄。版本发布和证据过滤由 Runtime 控制。

@@ -236,6 +236,7 @@ export class Policy {
     const declaration = this.toJSON();
     const require = object(declaration.require ?? {});
     for (const [binding, entry] of Object.entries(plugins)) {
+      if (binding === 'memory') continue;
       const contract = defineContract(object(entry).contract);
       const expected =
         this.requirements[binding] ??

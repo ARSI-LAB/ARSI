@@ -62,7 +62,10 @@ export function installer(
       for (const method of requested.services)
         permits(grant, requested, method);
       const id = 'generated.' + digest({ binding, entry });
-      result[binding] = { plugin: id, config };
+      result[binding === 'memory' ? '_memory' : binding] = {
+        plugin: id,
+        config,
+      };
       if (registered.has(id)) continue;
       registry.registerOperation({
         ...metadata,
@@ -93,7 +96,8 @@ export function installer(
           }
           return {
             async execute(input, context) {
-              return worker.execute({
+              const owned = new Set<string>();
+              const result = await worker.execute({
                 id: context.callId,
                 signal: context.signal,
                 input,
@@ -103,8 +107,19 @@ export function installer(
                   grant,
                   requested,
                   protocol,
+                  config,
+                  owned,
+                  metadata.contract.id,
                 ),
               });
+              await validateResult(
+                metadata.contract.id,
+                input,
+                result,
+                context,
+                owned,
+              );
+              return result;
             },
             dispose: worker.dispose,
           };
@@ -114,4 +129,62 @@ export function installer(
     }
     return result;
   };
+}
+
+async function validateResult(
+  contract: string,
+  input: import('../../contracts/json.js').JsonValue,
+  output: import('../../contracts/json.js').JsonValue,
+  ctx: RuntimeContext,
+  owned: Set<string>,
+): Promise<void> {
+  if (contract === 'contract.memory') {
+    const result = object(output);
+    if (
+      result.status === 'updated' &&
+      (!owned.has(string(result.resourceRef)) ||
+        !owned.has(string(result.changeRef)))
+    )
+      throw new Error('Denied foreign Memory artifacts');
+  }
+  if (contract === 'contract.proposer') {
+    const result = object(output);
+    const parent = string(object(input).parent);
+    if (result.status === 'no-change' && result.candidateRef !== parent)
+      throw new Error('Invalid unmodified parent');
+    const created =
+      result.status === 'batch' && Array.isArray(result.candidates)
+        ? result.candidates
+        : result.status === 'created'
+          ? [result]
+          : [];
+    for (const candidate of created)
+      if (!owned.has(string(object(candidate).candidateRef)))
+        throw new Error('Denied candidate outside this proposal');
+  }
+  if (contract === 'contract.agentbench') {
+    const measurement = await ctx.facts.read(
+      'measurements',
+      string(object(output).measurementRef),
+    );
+    if (
+      measurement.callId !== ctx.callId ||
+      measurement.experimentId !== ctx.experimentId ||
+      measurement.candidateRef !== object(input).candidateRef
+    )
+      throw new Error('Denied borrowed measurement');
+  }
+  if (contract === 'contract.selector-metrics') {
+    const source = object(input),
+      result = object(output);
+    const ref = result.accepted
+      ? source.candidateMeasurementRef
+      : source.incumbentMeasurementRef;
+    const selected = await ctx.facts.read('measurements', string(ref));
+    if (
+      result.selectedCandidateRef !== selected.candidateRef ||
+      result.measurementRef !== ref
+    )
+      throw new Error('Denied unrelated selection');
+  }
 }

@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { fork } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -125,7 +126,10 @@ async function spawn(
         ],
       },
     );
-    const calls = new Map<string, WorkerCall>();
+    const calls = new Map<
+      string,
+      WorkerCall & { session: string; pending: Set<Promise<JsonValue>> }
+    >();
     const peer: Peer = new Peer(
       (message) => {
         if (child.connected)
@@ -134,13 +138,25 @@ async function spawn(
           });
       },
       async (method, data) => {
-        const { callId, args } = object(data);
+        const { callId, args, session } = object(data);
         const call = calls.get(string(callId));
         if (!Array.isArray(args)) throw new Error('Invalid service parameters');
         if (!artifact && method === 'readEvidence') return [];
-        if (!call?.service || call.signal.aborted)
+        if (!call?.service || call.session !== session || call.signal.aborted)
           throw new Error('Denied worker service ' + method);
-        return call.service(method, args);
+        const work = call.service(
+          method,
+          args,
+          (token, execution) =>
+            peer.request('use', { session, token, execution }, call.signal),
+          call.signal,
+        );
+        call.pending.add(work);
+        try {
+          return await work;
+        } finally {
+          call.pending.delete(work);
+        }
       },
     );
     const closed = new Promise<void>((resolve) =>
@@ -197,14 +213,23 @@ async function spawn(
           validate(meta.contract.input_schema, input, 'plugin input');
           if (!id || calls.has(id))
             throw new Error('Invalid or duplicate worker call id');
-          const signal = timed(call.signal);
-          calls.set(id, { ...call, signal });
+          const end = new AbortController();
+          const signal = AbortSignal.any([timed(call.signal), end.signal]);
+          const session = randomUUID(),
+            pending = new Set<Promise<JsonValue>>();
+          calls.set(id, { ...call, session, signal, pending });
           try {
-            const output = await peer.request('execute', { id, input }, signal);
+            const output = await peer.request(
+              'execute',
+              { id, input, session },
+              signal,
+            );
             validate(meta.contract.output_schema, output, 'plugin output');
             return output;
           } finally {
             calls.delete(id);
+            end.abort();
+            await Promise.allSettled(pending);
           }
         },
       };

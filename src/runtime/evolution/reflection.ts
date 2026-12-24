@@ -597,9 +597,16 @@ async function reviseResources(
       ? new PluginDraft({
           ...options.plugins,
           id: workspace.id,
-          bindings: options.bindings,
+          bindings: {
+            ...options.bindings,
+            ...(options.bindings._memory
+              ? { memory: options.bindings._memory }
+              : {}),
+          },
           contractFor: (name) =>
-            options.getDefinition(options.bindings[name]!.plugin).contract,
+            options.getDefinition(
+              options.bindings[name === 'memory' ? '_memory' : name]!.plugin,
+            ).contract,
         })
       : undefined;
   const editableRef = workspace

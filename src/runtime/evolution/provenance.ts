@@ -12,6 +12,7 @@ function split(
   dataset: JsonObject,
   record: JsonObject,
 ): 'train' | 'restricted' | undefined {
+  if (record.bindingId === '_official') return 'restricted';
   const input = fields(record.input);
   const ids = Array.isArray(input.taskIds)
     ? input.taskIds

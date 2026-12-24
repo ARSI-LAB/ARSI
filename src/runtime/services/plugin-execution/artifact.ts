@@ -27,7 +27,12 @@ export type WorkerCall = {
   id: string;
   input: JsonValue;
   signal: AbortSignal;
-  service?: (method: string, args: JsonValue[]) => Promise<JsonValue>;
+  service?: (
+    method: string,
+    args: JsonValue[],
+    callback?: (token: string, execution: JsonObject) => Promise<JsonValue>,
+    signal?: AbortSignal,
+  ) => Promise<JsonValue>;
 };
 
 export function parseArtifact(value: unknown): PluginArtifact {

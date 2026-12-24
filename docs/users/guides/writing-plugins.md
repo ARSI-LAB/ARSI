@@ -467,3 +467,7 @@ Use a TypeScript `index.ts` with a default export that satisfies `OperationDefin
 The Reflection scaffold supplies `types.ts`, `schema.ts`, `service.ts`, `index.ts` and a smoke test. A new contract also receives `contract.ts`. Add behavioral tests and request only authorized services. A fresh implementation for an existing binding needs replacement permission and an identical contract.
 
 Declare `capabilities.bindings`, using `{}` for a local operation. For example, `{ agentRef: 'contract.agent' }` resolves the alias from `config.agentRef`. Request `invokeAgent` as well. The approved alias and service must survive every delegation. Cycles, conflicting contracts and unused new bindings block activation.
+
+### Worker services
+
+Worker code uses the scoped context. `withInstance` keeps the callback in the Worker. The host releases the instance on return, cancellation or disconnect. Use `invokeAgent` with an approved alias and a message. The host supplies the project. Custom Agent delivery callbacks, roles and sessions are rejected. For `proposeCandidate` call `context.application({ action: 'proposeCandidate', parentCandidateRef, tree })` with a FileTreeArtifact. The host validates and commits it. Internal measurement writers may create JSON artifacts. Reads require a handle issued to the same call. Unconfirmed writes block replay.

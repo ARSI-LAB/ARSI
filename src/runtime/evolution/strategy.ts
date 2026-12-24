@@ -228,6 +228,9 @@ export class StrategyEvolution {
       parent: parent.ref!,
       boundary: this.progress.boundary,
       permissions: this.permissions,
+      ...(this.rules.reflection.plugins
+        ? { plugins: this.rules.reflection.plugins }
+        : {}),
       evidenceRef,
     };
     const id = digest(base);

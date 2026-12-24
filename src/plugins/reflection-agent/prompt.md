@@ -67,3 +67,11 @@ evidence, intended continuation and uncertainties in your final reply.
 Use `policy_inspect`, `policy_validate` and `policy_diff` with empty arguments
 when available. Preview the current draft before submission. Resolve missing
 inputs or incompatible scopes and validate again after each correction.
+
+When plugin tools are available, call `plugin_inspect` to obtain the draftId
+and snapshot before each write. Use `plugin_scaffold` to create a workspace.
+Edit implementation and tests with file tools. Run `plugin_build`,
+`plugin_test` and `plugin_validate` with the intended config. Fix errors and
+use `plugin_bind` for each destination. Let the host maintain changes.json.
+Review `plugin_diff`, wire consumers in the authorized flow, and validate the
+whole draft. Never put credentials, evaluation rules or grants in a draft.

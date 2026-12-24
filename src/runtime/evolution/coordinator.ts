@@ -32,6 +32,7 @@ type CoordinatorOptions = Pick<
   | 'dataset'
 > & {
   policy: Policy;
+  plugins?: ReflectionOptions['plugins'];
   checkDelivery?: ReflectionOptions['checkDelivery'];
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
@@ -56,6 +57,7 @@ export class RuntimeEvolutionCoordinator {
     if (
       this.reflection &&
       (this.reflection.strategy ||
+        this.reflection.plugins ||
         (this.reflection.plugin === 'reflection.agent' &&
           Object.keys(this.reflection.targets).length))
     )
@@ -181,6 +183,7 @@ export class RuntimeEvolutionCoordinator {
             this.strategy?.trigger('reflection') ?? this.reflection.trigger,
         },
         strategy: this.strategy,
+        plugins: this.options.plugins,
         activeRevision: activation.reflectionRevisionRef,
         checkDelivery: this.options.checkDelivery,
         initialStrategy: () =>

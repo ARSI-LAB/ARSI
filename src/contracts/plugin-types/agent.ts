@@ -1,4 +1,4 @@
-import type { FileTreeArtifact } from '../models/file-tree.js';
+import type { FileTreeArtifact, FileTreeFile } from '../models/file-tree.js';
 import type { JsonObject } from '../json.js';
 import { defineContract } from '../contract.js';
 
@@ -21,6 +21,16 @@ export interface AgentDeliveryOptions {
     tree: FileTreeArtifact,
     signal: AbortSignal,
   ): Promise<JsonObject>;
+  /** Host-generated edits are scoped to the current captured candidate and serialized by the Agent. */
+  development?: {
+    tools: AgentTool[];
+    run(
+      name: string,
+      input: JsonObject,
+      tree: FileTreeArtifact,
+      signal: AbortSignal,
+    ): Promise<{ result: JsonObject; edits?: FileTreeFile[] }>;
+  };
   /** Return 'already-accepted' to acknowledge a repeat without recording another delivery. */
   validateTool?(
     name: string,

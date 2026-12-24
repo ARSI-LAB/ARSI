@@ -5,6 +5,7 @@ import {
   mkdtemp,
   open,
   realpath,
+  rename,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -13,6 +14,7 @@ import {
   parseFileTree,
   type RuntimeContext,
   type FileTreeArtifact,
+  type FileTreeFile,
 } from '../../../contracts/index.js';
 import {
   parseEditSnapshotItems,
@@ -137,6 +139,48 @@ export async function inspectCandidate(
     kind: 'file-tree',
     files: await readArtifactFiles(candidate),
   });
+}
+
+/** Publish a single new workspace or registration file by rename after checking the live draft. */
+export async function applyDraftEdits(
+  directory: string,
+  prior: FileTreeArtifact,
+  edits: FileTreeFile[],
+  signal: AbortSignal,
+): Promise<void> {
+  signal.throwIfAborted();
+  const { files } = parseFileTree({ kind: 'file-tree', files: edits });
+  const [prefix, workspace] = files[0]!.path.split('/');
+  if (
+    prefix !== 'plugins' ||
+    !workspace ||
+    files.some(
+      (f) => f.path.split('/').slice(0, 2).join('/') !== 'plugins/' + workspace,
+    )
+  )
+    throw new Error('Invalid draft patch');
+  const root = await verifiedRoot(directory);
+  const staging = await mkdtemp(join(root, '.draft-'));
+  try {
+    for (const file of files) {
+      const target = join(staging, file.path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, Buffer.from(file.base64, 'base64'), {
+        flag: 'wx',
+        mode: file.mode,
+      });
+    }
+    const plugins = join(root, 'candidate', 'plugins');
+    await verifiedRoot(join(root, 'candidate'));
+    await mkdir(plugins, { recursive: true });
+    await verifiedRoot(plugins);
+    if (digest(await inspectCandidate(root)) !== digest(prior))
+      throw new Error('Stale draft. Refresh plugin_inspect');
+    signal.throwIfAborted();
+    await rename(join(staging, 'plugins', workspace), join(plugins, workspace));
+  } finally {
+    await removePrivateTree(staging);
+  }
 }
 
 export async function captureAgentDirectory(

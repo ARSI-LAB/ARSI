@@ -265,3 +265,7 @@ policy:
 ## 插件编辑范围
 
 在 Recipe 选定的文件中设置 `targets.plugins.create` 和 `targets.plugins.bindings`。每种操作（`modify` 或 `replace`）均须得到 `evolutionScope.plugins.bindings` 授权。创建还要求 `targets.policy` 和 `evolutionScope.plugins.create`。使用 `evolutionScope.plugins.immutable.bindings` 或 `implementations` 冻结别名或某个实现的全部绑定。Reflection 不能自行增加权限。
+
+### 在草稿中开发插件
+
+显式启用插件目标后，用 `plugin_inspect` 获取 `draftId` 和 `snapshot`，编辑后刷新。将它们与实现 ID 和契约传给 `plugin_scaffold`，再编辑私有文件。对相同插件和配置调用 `plugin_build`、`plugin_test`、`plugin_validate`，每项均要求构建通过测试。用 `plugin_bind` 提交绑定名、插件和配置，通过 `plugin_diff` 检查差异。宿主管理 `plugins/changes.json`，绑定草稿不会改变活动实例。改动源码后需重新绑定。

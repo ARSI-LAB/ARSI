@@ -265,3 +265,7 @@ To restore the baseline, preview and apply the **Initial version**. Its preview 
 ## Plugin edit scope
 
 Use `targets.plugins.create` and `targets.plugins.bindings` in the Recipe-selected file. Each mode (`modify` or `replace`) must be allowed by `evolutionScope.plugins.bindings`. Creation also requires `targets.policy` and `evolutionScope.plugins.create`. Freeze aliases or all copies of an implementation under `evolutionScope.plugins.immutable.bindings` or `implementations`. Reflection cannot grant itself additional rights.
+
+### Develop a plugin in a draft
+
+With an explicit plugin target, use `plugin_inspect` for the current `draftId` and `snapshot`. Refresh both after editing. Supply them to `plugin_scaffold` with an implementation ID and a contract, then edit the private files. Run `plugin_build`, `plugin_test` and `plugin_validate` with the same plugin and config. Each requires a tested build. Use `plugin_bind` with a binding name, plugin and config, then review `plugin_diff`. The host owns `plugins/changes.json`. Binding alone changes no active operation. Rebind after source edits.

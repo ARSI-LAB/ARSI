@@ -463,3 +463,5 @@ Declare required `capabilities.services` and config references such as `capabili
 ### Build a worker operation
 
 Use a TypeScript `index.ts` with a default export that satisfies `OperationDefinition`. Include `capabilities.services` even when empty. Use local relative imports with `.js` extensions and `arsi/contracts`. A `*.test.ts` module exports a default function taking the operation and the test context. The process provides empty mock evidence. Use samples to check concrete input and output against the contract. Builds use strict NodeNext type checking, ESM bundling and a separate disposable test process. A change in source, tests, config or toolchain invalidates the preview. The running process receives no parent environment variables.
+
+The Reflection scaffold supplies `types.ts`, `schema.ts`, `service.ts`, `index.ts` and a smoke test. A new contract also receives `contract.ts`. Add behavioral tests and request only authorized services. A fresh implementation for an existing binding needs replacement permission and an identical contract.

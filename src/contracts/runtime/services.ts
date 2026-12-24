@@ -86,6 +86,7 @@ declare module './context.js' {
         tree: FileTreeArtifact,
         signal: AbortSignal,
       ): Promise<JsonObject>;
+      development?: AgentDeliveryOptions['development'];
       /** Literal directories selected by Reflection for these exact edit constraints. */
       directoryRootsFor?(constraints: JsonObject): readonly string[];
     };

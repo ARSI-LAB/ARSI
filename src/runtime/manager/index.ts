@@ -1197,6 +1197,19 @@ export class Manager {
             verifyFinalMeasurement(requirement, output, root)
         : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
+        ...(recipe.trust &&
+        recipe.security.pluginRuntime &&
+        recipe.security.evolutionScope &&
+        reflection?.plugins
+          ? {
+              plugins: {
+                grants: recipe.trust.grants,
+                scope: recipe.security.evolutionScope,
+                runtime: recipe.security.pluginRuntime,
+                known: (id: string) => this.options.registry.findContract(id),
+              },
+            }
+          : {}),
         checkDelivery,
         dataset: recipe.policyConfig.dataset,
         policy,

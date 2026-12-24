@@ -1,0 +1,148 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { PluginDraft } from '../../src/runtime/evolution/plugin-tools.js';
+import type {
+  FileTreeArtifact,
+  JsonObject,
+} from '../../src/contracts/index.js';
+import { digest, object } from '../../src/shared/json.js';
+const signal = new AbortController().signal;
+const contract = {
+  id: 'contract.failure-analysis',
+  input_schema: true,
+  output_schema: true,
+};
+function draftFixture() {
+  const draft = new PluginDraft({
+    id: 'd',
+    grants: {
+      edits: { create: true },
+      immutable: ['recovery'],
+      canExecute: true,
+    },
+    scope: { plugins: { create: { allowNewContracts: true } } },
+    runtime: {
+      execution: { trust: 'cooperative', minimumIsolation: [] },
+      maxAddedBindings: 1,
+      workerTimeoutSeconds: 10,
+    },
+    bindings: {},
+    known: () => undefined,
+  });
+  const tree: FileTreeArtifact = { kind: 'file-tree', files: [] };
+  async function run(name: string, data: JsonObject = {}) {
+    const { result, edits } = await draft.run(
+      name,
+      { draftId: 'd', snapshot: digest(tree), ...data },
+      tree,
+      signal,
+    );
+    for (const file of edits ?? [])
+      tree.files = [...tree.files.filter((p) => p.path !== file.path), file];
+    return result;
+  }
+  return { run, tree, draft };
+}
+test('keeps development independent of binding and live state', async () => {
+  const { run, tree, draft } = draftFixture();
+  const input = { binding: 'analyzer', plugin: 'failure.analyzer', config: {} };
+  const scaffold = await run('plugin_scaffold', { id: input.plugin, contract });
+  assert.deepEqual(scaffold.bindingNames, []);
+  assert.equal(
+    (await run('plugin_validate', { plugin: input.plugin })).valid,
+    true,
+  );
+  const bound = await run('plugin_bind', input);
+  assert.equal(object(object(bound.require).analyzer).contract, contract.id);
+  assert.deepEqual((await run('plugin_bind', input)).changes, bound.changes);
+  await assert.rejects(
+    run('plugin_bind', { ...input, snapshot: 'old' }),
+    /stale/i,
+  );
+  assert.equal((await draft.capture(tree, signal)).length, 1);
+  tree.files.find((f) => f.path.endsWith('service.ts'))!.base64 =
+    Buffer.from('invalid').toString('base64');
+  await assert.rejects(draft.capture(tree, signal), /stale/i);
+});
+test('E02 rejects direct registration edits and self-authorization at final capture', async () => {
+  const { run, tree, draft } = draftFixture();
+  await assert.rejects(
+    run('plugin_scaffold', { id: 'bad', contract, binding: 'recovery' }),
+    /immutable/i,
+  );
+  for (const path of [
+    'plugins/changes.json',
+    'plugins/evolutionScope.json',
+    'plugins/recovery/index.ts',
+  ]) {
+    const tampered: FileTreeArtifact = {
+      ...tree,
+      files: [{ path, mode: 420, base64: 'e30=' }],
+    };
+    await assert.rejects(
+      draft.capture(tampered, signal),
+      /unauthorized|metadata/i,
+    );
+  }
+  assert.deepEqual(await draft.capture(tree, signal), []);
+});
+import { RuntimeContext } from '../../src/contracts/index.js';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { compileSchema } from '../../src/shared/schema.js';
+import { executeAgentRound } from '../../src/runtime/services/agent-execution/execute-round.js';
+import {
+  inspectCandidate,
+  applyDraftEdits,
+} from '../../src/runtime/services/agent-execution/edit-snapshot.js';
+test('Agent tools patch only the captured candidate and leave concurrent edits intact', async (t) => {
+  const { draft } = draftFixture();
+  const cwd = await mkdtemp(join(tmpdir(), 'tool-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await mkdir(join(cwd, 'candidate'));
+  const ctx = new RuntimeContext().extend({
+    signal,
+    agentDelivery: { development: draft },
+  });
+  const tools = new Map(
+    draft.tools.map((x) => [x.name, compileSchema(x.inputSchema, x.name)]),
+  );
+  await executeAgentRound(
+    {
+      async execute(_, c) {
+        const { draftId, snapshot } = object(
+          await c.callAgentTool('plugin_inspect', {}),
+        );
+        await c.callAgentTool('plugin_scaffold', {
+          draftId,
+          snapshot,
+          id: 'example',
+          contract,
+        });
+        const current = await inspectCandidate(cwd);
+        assert.ok(
+          current.files.some((f) => f.path === 'plugins/example/index.ts'),
+        );
+        await writeFile(join(cwd, 'candidate', 'change'), 'human');
+        await assert.rejects(
+          applyDraftEdits(
+            cwd,
+            current,
+            [{ path: 'plugins/changes.json', mode: 420, base64: 'e30=' }],
+            signal,
+          ),
+          /stale/i,
+        );
+        assert.ok(
+          (await inspectCandidate(cwd)).files.some((f) => f.path === 'change'),
+        );
+        return { text: 'ok' };
+      },
+    },
+    { message: 'create', cwd, capture: ['candidate'] },
+    ctx,
+    tools,
+    [],
+  );
+});

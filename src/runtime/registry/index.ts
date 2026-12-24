@@ -49,6 +49,9 @@ export class Registry {
     this.contracts.set(contract.id, contract);
     return contract;
   }
+  findContract(id: string): PluginContract | undefined {
+    return this.contracts.get(id);
+  }
   contract(id: string): PluginContract {
     const contract = this.contracts.get(id);
     if (!contract) throw new Error(`Unknown contract ${id}`);

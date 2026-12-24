@@ -1,3 +1,4 @@
+import { PluginDraft, type PluginEnvironment } from './plugin-tools.js';
 import { strategyChanges } from './strategy-diff.js';
 import type { PreparedStrategy } from './strategy.js';
 import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
@@ -50,6 +51,7 @@ export interface ReflectionOptions extends CycleOptions {
   checkDelivery?(output: JsonValue): Promise<void>;
   config: ReflectionConfig;
   strategy?: StrategyEvolution;
+  plugins?: PluginEnvironment;
   initialStrategy?(): JsonObject;
   bindingSchemas?: Readonly<Record<string, JsonSchema>>;
   reflectionRevisionRef: string | null;
@@ -583,6 +585,16 @@ async function reviseResources(
     }
   }
   const workspace = options.strategy?.workspace(parent, history, collected.ref);
+  const development =
+    workspace && options.plugins
+      ? new PluginDraft({
+          ...options.plugins,
+          id: workspace.id,
+          bindings: options.bindings,
+          contractFor: (name) =>
+            options.getDefinition(options.bindings[name]!.plugin).contract,
+        })
+      : undefined;
   const editableRef = workspace
     ? await artifacts.putJson({
         kind: 'file-tree',
@@ -604,6 +616,7 @@ async function reviseResources(
         ),
         ...parameters.keys(),
         ...(workspace?.allowed ?? []),
+        ...(development ? ['plugins/**/*'] : []),
       ],
     },
   };
@@ -628,6 +641,15 @@ async function reviseResources(
   assertScope();
   async function readChanges(artifactRef: string, tree?: FileTreeArtifact) {
     const files = parseFiles(tree ?? (await artifacts.readJson(artifactRef)));
+    const pluginChanges = development
+      ? await development.capture(
+          { kind: 'file-tree', files: [...files.values()] },
+          options.context.signal,
+        )
+      : [];
+    if (development)
+      for (const path of files.keys())
+        if (path.startsWith('plugins/')) files.delete(path);
     const prepared = (() => {
       try {
         return workspace?.check(files);
@@ -677,7 +699,7 @@ async function reviseResources(
           'Revised binding ' + name,
         );
     }
-    return { configs, after, prepared };
+    return { configs, after, prepared, pluginChanges };
   }
   function configChanges(configs: Map<string, JsonObject>): JsonObject[] {
     const edits: JsonObject[] = [];
@@ -724,6 +746,7 @@ async function reviseResources(
       await readChanges(artifactRef);
     },
     {
+      ...(development ? { development } : {}),
       ...(workspace
         ? {
             async preview(
@@ -744,13 +767,29 @@ async function reviseResources(
               if (name !== 'policy_validate' && name !== 'policy_diff')
                 throw new Error('Unknown Policy query');
               try {
-                const { prepared, configs } = await readChanges(before, tree);
+                const { prepared, configs, pluginChanges } = await readChanges(
+                  before,
+                  tree,
+                );
                 if (!prepared) throw new Error('Missing strategy preview');
-                if (name === 'policy_validate') return { valid: true };
+                const pending = pluginChanges.map(
+                  ({ binding, plugin, artifact }) => ({
+                    binding,
+                    plugin,
+                    contract: artifact.metadata.contract.id,
+                    digest: artifact.digest,
+                  }),
+                );
+                if (name === 'policy_validate')
+                  return {
+                    valid: true,
+                    ...(pending.length ? { pending } : {}),
+                  };
                 const prior = new Map(oldFiles);
                 for (const item of workspace.files) prior.set(item.path, item);
                 return {
                   valid: true,
+                  ...(pending.length ? { pending } : {}),
                   changedFiles: [...changedFilePaths(prior, parseFiles(tree))],
                   changedBindings: [...configs.keys()],
                   strategyChanges: strategyChanges(
@@ -802,7 +841,10 @@ async function reviseResources(
     configs,
     after,
     prepared: strategy,
+    pluginChanges,
   } = await readChanges(string(proposal.resourceRef));
+  if (pluginChanges.length)
+    throw new Error('Plugin activation requires a prepared revision');
   if (!configs.size && !strategy?.changed)
     return finish('no-change', { parents, reason });
   const revision = strategy

@@ -1,0 +1,30 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+watchdog: false
+
+worker:
+  plugin: agent.pi
+  config:
+    timeoutMs: 180000
+    executionTimeoutMs: 300000
+
+optimization:
+  goal: |
+    Require an independent inverse-operation check in the verify skill.
+    Disable the redundant arithmetic@local plugin and set agents.max_threads
+    to 3 for parallel reviewers. Preserve all other metadata and code.
+  constraints:
+    maxChangedFiles: 2
+    maxChangedBytes: 16384
+  editable:
+    skills:
+      - name: verify
+        operations: [modify]
+        include: [SKILL.md]
+    nativeConfig:
+      fields:
+        /agents/max_threads: { type: integer, min: 1, max: 3 }
+    plugins:
+      - name: arithmetic
+        operations: [disable]

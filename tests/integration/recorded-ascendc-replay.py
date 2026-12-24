@@ -12,7 +12,7 @@ import torch
 
 root = Path(__file__).resolve().parents[2]
 # The installed SDK places this module next to its evaluator worker.
-runtime = root / "node_modules/arsi-evaluator/dist/plugins/benchmarks/operator/kernel/runtime"
+runtime = root / "node_modules/arsi-evaluator/dist/domains/operator/benchmarks/kernel/runtime"
 sys.path.insert(0, str(runtime))
 prepare_calls = runpy.run_path(
     str(root / "examples/artifacts/kernel/bias-gelu-ascendc/replay.py")

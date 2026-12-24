@@ -402,6 +402,8 @@ test('training Proposer receives complete runs, authorized feedback and metric e
         config: {
           benchmark: {
             name: 'aisbench',
+          },
+          evaluation: {
             concurrency: [330],
             workload: { inputTokens: 4096, token: 'PRIVATE' },
             solver: { password: 'PRIVATE' },

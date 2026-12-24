@@ -66,7 +66,7 @@ test('CLI leaves the extension home untouched and shows help even if its path is
     );
   try {
     const { stdout } = await launch('catalog');
-    assert.match(stdout, /"application\.agentbundle"/);
+    assert.match(stdout, /"application\.harness"/);
     await assert.rejects(stat(home), { code: 'ENOENT' });
 
     await writeFile(home, 'preserve me');

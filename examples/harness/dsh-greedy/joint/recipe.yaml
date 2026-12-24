@@ -1,0 +1,26 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+watchdog: false
+
+worker:
+  plugin: agent.pi
+  config:
+    timeoutMs: 180000
+    executionTimeoutMs: 300000
+
+optimization:
+  goal: |
+    Improve both the read tool and the log-review plugin for paged log inspection.
+    In formatReadOutput preserve the existing output and add a separate <next_offset>N</next_offset>
+    after read_range when a nonempty result has more lines. N is the last returned line number plus one.
+    In review.md explain how to use next_offset, verify adjacent events belong to the same service
+    and stop at the end of the file. Do not include task-specific values or answers.
+  editable:
+    source: true
+    plugins:
+      - name: log-review
+        operations: [modify]
+        include: [review.md]
+  source:
+    include: [packages/fs/tool-fs/src/read-render.ts]

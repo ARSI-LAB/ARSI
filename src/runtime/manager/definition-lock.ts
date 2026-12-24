@@ -1,3 +1,13 @@
+import { randomUUID } from 'node:crypto';
+import {
+  harnessCredentials,
+  harnessEvaluator,
+} from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
+import { validateHarnessInputs } from '../builtins.js';
+import {
+  harnessBinding,
+  lockHarnessRuntime,
+} from '../../plugins/shared/evaluator-adapter/harness-runtime.js';
 import { lstat, readFile, mkdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type {
@@ -62,16 +72,39 @@ export async function lockDefinition(
   directory: string,
   retry?: JsonObject,
   previous?: JsonObject,
+  signal?: AbortSignal,
+  installation?: JsonObject,
 ): Promise<JsonObject> {
   const declaration = recipe.toJSON();
+  const evaluator = harnessEvaluator(declaration);
+  const credentialVariables = evaluator
+    ? [...harnessCredentials(evaluator.config)].sort()
+    : [];
   const resources: JsonObject[] = [];
   const plugins: JsonObject = {};
   const bindingVersions: JsonObject = {};
   const resourceOrigins: JsonObject = {};
   const previousResources = previous && resourceSnapshots(previous);
+  // Publish paths only through the definition lock. A dead writer can leave
+  // an incomplete copy, which no later initialization may reuse or overwrite.
   const attemptDirectory = retry
     ? inside(directory, join(directory, string(retry.ref)))
-    : directory;
+    : join(directory, 'initial-' + randomUUID());
+  const application = object(declaration.application);
+  if (application.plugin === 'application.harness')
+    await validateHarnessInputs(
+      object(application.config),
+      harnessBinding(declaration)?.name,
+      signal,
+    );
+  const program = await lockHarnessRuntime(
+    declaration,
+    attemptDirectory,
+    previous,
+    signal,
+    dirname(recipe.sourcePath),
+    recipe.programSelector,
+  );
   const capture = async (
     id: string,
     config: JsonObject,
@@ -138,7 +171,6 @@ export async function lockDefinition(
     '_policy',
     recipe.policy.configSchema,
   );
-  const application = object(declaration.application);
   await capture(
     string(application.plugin),
     object(application.config),
@@ -214,6 +246,7 @@ export async function lockDefinition(
   }
   const locked: JsonObject = {
     schemaVersion: definitionLockVersion,
+    ...(credentialVariables.length ? { credentialVariables } : {}),
     policyApplicationConfig: true,
     recipe: declaration,
     policy: recipe.policy.toJSON(),
@@ -222,11 +255,33 @@ export async function lockDefinition(
     plugins,
     bindingVersions,
     resources,
+    ...(program ? { program } : {}),
+    ...(installation ? { installation } : {}),
     resourceOrigins,
     ...evolution,
     ...(retry === undefined ? {} : { retry }),
   };
   return { ...locked, digest: digest(locked) };
+}
+
+// Auto-discovery is a one-time import. Only the locked copy can supply a retry.
+export async function restoreInstallation(
+  locked: JsonObject,
+  artifacts: ArtifactStore,
+  directory: string,
+) {
+  if (!locked.installation || !object(locked.installation).resources) return;
+  const app = object(object(object(locked.recipe).application).config);
+  const path = object(app.baseline ?? {}).directory;
+  if (!path) return;
+  const snapshot = resourceSnapshots(locked).get(basename(string(path)));
+  if (!snapshot || snapshot.directory !== path)
+    throw new Error('Missing locked installation snapshot');
+  await restoreResource(
+    artifacts,
+    inside(directory, snapshot.directory),
+    snapshot.artifactRef,
+  );
 }
 
 async function restoreResource(

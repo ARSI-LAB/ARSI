@@ -52,9 +52,8 @@
     "@fastify/static": "10.1.7",
     "@logtape/logtape": "2.4.2",
     "@modelcontextprotocol/sdk": "1.32.1",
-    "agent-bundle-core": "git+https://github.com/ARSI-LAB/agentbundle.git#0.0.2&path:/packages/core",
     "ajv": "8.20.0",
-    "arsi-evaluator": "git+https://github.com/ARSI-LAB/ARSI-Evaluator.git#0.0.8",
+    "arsi-evaluator": "git+https://github.com/ARSI-LAB/ARSI-Evaluator.git#0.0.9",
     "boxen": "9.0.0",
     "commander": "15.0.0",
     "exceljs": "4.4.0",
@@ -66,6 +65,7 @@
     "pdfjs-dist": "5.4.449",
     "picocolors": "1.1.1",
     "proper-lockfile": "4.1.2",
+    "smol-toml": "1.9.1",
     "string-width": "8.3.0",
     "yaml": "^2.9.1"
   },
@@ -89,7 +89,6 @@
     "vite": "^8.3.4"
   },
   "bundleDependencies": [
-    "arsi-evaluator",
-    "agent-bundle-core"
+    "arsi-evaluator"
   ]
 }

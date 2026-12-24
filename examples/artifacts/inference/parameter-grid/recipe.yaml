@@ -72,15 +72,17 @@ bindings:
   evaluator:
     plugin: evaluator.inferencebench
     config:
+      protocol: infer-engine
       benchmark:
         name: agentx
+        config: { variant: 256k, seed: 42 }
+      evaluation:
         workload: { type: replay, traces: 8, durationSeconds: 7200 }
         concurrency: [4]
-        config: { variant: 256k, seed: 42 }
-      target:
-        load:
-          tokenizer: ${AGENTX_TOKENIZER}
-          agentx: { trustRemoteCode: false, requestTimeoutSeconds: 3600 }
+        target:
+          load:
+            tokenizer: ${AGENTX_TOKENIZER}
+            agentx: { trustRemoteCode: false, requestTimeoutSeconds: 3600 }
       # Environment/local scheduler/concurrency=1 come from AgentX defaults.
       metrics: [agentx-performance, duration, usage]
       run:

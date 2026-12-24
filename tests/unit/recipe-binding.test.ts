@@ -8,7 +8,7 @@ import { stringify } from 'yaml';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { reflectionContract } from '../../src/contracts/plugin-types/reflection.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
-import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { readYaml } from '../../src/shared/yaml.js';
 import { object } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
 import {
@@ -20,7 +20,7 @@ import { defineContract } from '../../src/contracts/contract.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { Binding } from '../../src/runtime/loaders/binding.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
-import { agentbundleDefinition } from '../../src/plugins/application-agentbundle/index.js';
+import { harnessDefinition } from '../../src/plugins/application-harness/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import { operatorProposerDefinition } from '../../src/plugins/proposer-operator/index.js';
@@ -552,7 +552,7 @@ test('GEPA example loads through built-in registration with recipe-relative reso
     join(directory, 'baseline'),
   );
   await readYaml(join(directory, 'target.yaml'));
-  await readYaml(join(directory, 'baseline/bundle.yaml'));
+  await readYaml(join(directory, 'baseline/plugins/office-base/package.json'));
 });
 
 test('Harness虏 uses the generic Reflection goal and limits evolution to its intended consumers and Proposer resources', async (t) => {
@@ -653,7 +653,7 @@ test('bundled Recipes preserve time budgets and optional token limits', async (t
 test('Gym GAIA Recipe separates train_full search from holdout promotion', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
-  registry.registerApplication(agentbundleDefinition);
+  registry.registerApplication(harnessDefinition);
   registry.registerOperation(piDefinition);
   registry.registerOperation(proposerDefinition);
   registerMemory(registry);

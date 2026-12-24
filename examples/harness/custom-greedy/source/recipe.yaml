@@ -1,0 +1,12 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+
+worker: agent.codex
+
+optimization:
+  goal: Repair the multiply function in source/arithmetic.mjs so that it works for any pair of numbers. Modify only this file. Do not hardcode results.
+  editable: [source]
+  source:
+    include: ['arithmetic.mjs']
+    protected: ['main.mjs']

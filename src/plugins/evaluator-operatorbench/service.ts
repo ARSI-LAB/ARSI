@@ -184,7 +184,10 @@ export async function createOperatorbench(
               snapshot.records.length === 1
             ) {
               const key = object(object(snapshot.records[0]).key);
-              if (key.taskId === selected.id && key.runId === native.runId)
+              if (
+                (key.unitId ?? key.taskId) === selected.id &&
+                key.runId === native.runId
+              )
                 ({ entries } = await archiveItemExecution(
                   context,
                   native,
@@ -330,7 +333,7 @@ export function prepareEvaluationConfig(
   const { sampling: _sampling, offset: _offset, ...run } = plain(config.run);
   return parseEvaluatorConfig({
     ...config,
-    mode: 'operator',
+    protocol: 'operator',
     benchmark: {
       ...benchmark,
       config: { ...kernel, manifest, operation, seeds: [selected.seed] },
@@ -342,7 +345,7 @@ export function prepareEvaluationConfig(
         runIndexDirectory: join(directory, 'sdk-index'),
       },
     },
-    run: { ...run, taskIds: [selected.id], maxTasks: null },
+    run: { ...run, unitIds: [selected.id], maxUnits: null },
     output: { ...output, directory: join(directory, 'sdk-output') },
   });
 }

@@ -1,7 +1,7 @@
 # DSH GEPA
 
 This example optimizes the Office discipline prompt with GEPA v2. The
-[Recipe](recipe.yaml) uses the [baseline Office Bundle](baseline/) and its narrow
+[Recipe](recipe.yaml) uses the [baseline Office plugin](baseline/) and its narrow
 [Target](target.yaml). The algorithm source is
 [`src/plugins/proposer-pareto-evolution/`](../../../src/plugins/proposer-pareto-evolution/) and its orchestration Policy is
 [`src/policies/gepa/policy.yaml`](../../../src/policies/gepa/policy.yaml).
@@ -16,7 +16,7 @@ repository root.
 Configure `MODEL_ENDPOINT`, `MODEL_API_KEY`, `GEPA_WORKBUDDY_SOURCE` and
 `GEPA_WORKBUDDY_CACHE` in the execution environment. The model name is a proxy
 alias; inspect its upstream route before running a real evaluation. The example
-contains the Office Bundle and its narrow Target; the WorkBuddy dataset remains
+contains the Office plugin and its narrow Target; the WorkBuddy dataset remains
 an external local source. Point `GEPA_WORKBUDDY_SOURCE` at the complete
 `wb-bench-office-v1.0` dataset. The SDK's Office defaults check that the source
 contains all 50 tasks before filtering by the requested task IDs.
@@ -198,4 +198,14 @@ The Recipe and Policy leave output-token limits unset. The
 Recipe-wide budget limits only elapsed wall time. Evidence uses the existing
 Runtime summary limits. The Office target edits
 only `plugins/office-base/prompts/office-discipline.md`; model weights and all
-other Bundle files are unchanged.
+other plugin files are unchanged.
+
+## Export a native plugin
+
+The Recipe evaluates DSH 0.2.2-rc.1 with a native `plugins/office-base` directory under the default resource root. Find the selected result under `.rsi/experiments/<experiment-id>/result/`. Use a registered candidate reference to export a particular proposal.
+
+```sh
+arsi export-harness <experiment-id> ./selected --candidate <candidate-ref>
+```
+
+Review `selected/resources/plugins/office-base` before installing it in an isolated DSH profile. Keep the existing DSH installation. For an independent evaluation keep the exported `evaluator.yaml` beside `resources/` and supply the same service and benchmark settings.

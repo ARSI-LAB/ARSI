@@ -27,7 +27,10 @@ import {
 import { deliverySupplement } from '../../../shared/agent-delivery.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
 import { optionalFact } from '../../../shared/optional-fact.js';
-import { removePrivateTree } from '../../storage/index.js';
+import {
+  ArtifactAdmissionError,
+  removePrivateTree,
+} from '../../storage/index.js';
 import { persistFact } from '../../storage/persistence-error.js';
 import { executeAgentRound } from './execute-round.js';
 import { agentDeliveryKey, sealedAgentReplay } from './delivery-key.js';
@@ -352,9 +355,10 @@ export async function deliverAgentTask(
       signal.throwIfAborted();
       const { text, accepted } = returned;
       const workspace = join(agentSessionDirectory, returned.workspace);
-      let missing = agentDelivery?.missingDelivery?.(
+      let missing = await agentDelivery?.missingDelivery?.(
         structuredClone(accepted),
         text,
+        signal,
       );
       let items: EditSnapshotItem[] | undefined;
       if (
@@ -465,6 +469,15 @@ export async function deliverAgentTask(
     throw new AgentDeliveryIncompleteError(
       `Agent delivery incomplete after ${maxSupplements} supplements. ${checkpoint!.missing}`,
     );
+  } catch (error) {
+    if (returned && error instanceof ArtifactAdmissionError) {
+      // Rejected settings must never be reopened as a returned edit. Keep the
+      // last admitted checkpoint and let normal cleanup remove this task copy.
+      returned = undefined;
+      if (checkpoint) delete checkpoint.session;
+      await settle(round);
+    }
+    throw error;
   } finally {
     if (sealed) {
       const code = await removeSealedSession(agentSessionDirectory).catch(

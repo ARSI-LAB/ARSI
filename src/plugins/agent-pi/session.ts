@@ -185,12 +185,20 @@ export async function createPiSession(
           noThemes: true,
           additionalSkillPaths: hasSkills ? [skills] : [],
           agentsFilesOverride: () => ({ agentsFiles }),
+          ...(config.textOnly
+            ? {
+                systemPrompt:
+                  'You are a text-only editor. All input is in the user message. You have no tools, workspace access or network. Return the requested JSON object as plain text. Do not emit tool calls or markup.',
+              }
+            : {}),
           appendSystemPrompt: request.memory
             ? [memoryInstructions(request.memory)]
             : [],
         });
         await resourceLoader.reload();
-        const restricted = usesDeclaredTools(context);
+        if (config.textOnly && (request.role || request.tools?.length))
+          throw new Error('Text-only workers reject delegated tools');
+        const restricted = config.textOnly || usesDeclaredTools(context);
         const tools = restricted ? [] : projectTools(cwd);
         if (!restricted && request.role === undefined) {
           const tool = await createProjectSubagentTool(
@@ -261,7 +269,11 @@ export async function createPiSession(
           model,
           modelRuntime: runtime,
           thinkingLevel,
-          ...(restricted ? { tools: tools.map((tool) => tool.name) } : {}),
+          ...(config.textOnly
+            ? { noTools: 'all' as const }
+            : restricted
+              ? { tools: tools.map((tool) => tool.name) }
+              : {}),
           customTools: tools,
           resourceLoader,
           sessionManager,

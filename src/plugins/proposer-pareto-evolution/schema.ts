@@ -3,7 +3,7 @@ import type { JsonObject } from '../../contracts/index.js';
 export type PromptModule = {
   /** Stable module identity used for rotation and merge bookkeeping. */
   id: string;
-  /** Bundle-relative path edited by a mutation or merge. */
+  /** Candidate-relative path edited by a mutation or merge. */
   path: string;
 };
 

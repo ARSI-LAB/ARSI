@@ -1,6 +1,7 @@
 import type { JsonSchema } from '../../contracts/index.js';
 
 export type AgentPiConfig = {
+  textOnly?: boolean;
   model?: string;
   base_url?: string;
   api_key?: string;
@@ -29,6 +30,7 @@ export const configSchema: JsonSchema = {
   'x-rsi-agent-timeout': 'executionTimeoutMs',
   type: 'object',
   properties: {
+    textOnly: { type: 'boolean' },
     model: { type: 'string', minLength: 1, default: configDefaults.model },
     base_url: {
       type: 'string',

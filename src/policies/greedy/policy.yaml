@@ -1,0 +1,109 @@
+schemaVersion: rsi.policy/v1
+id: policy.greedy
+description: Keep a proposal only when it improves the incumbent on the same tasks.
+input_schema:
+  $ref: ../../contracts/policies/candidate-input.yaml
+input:
+  candidateRef: ${{ application.initialCandidate }}
+config_schema:
+  type: object
+  additionalProperties: false
+  properties:
+    goal: { type: string, minLength: 1 }
+    maxRounds: { type: integer, minimum: 1 }
+    unitIds:
+      type: array
+      uniqueItems: true
+      items: { type: string, minLength: 1 }
+  required: [goal, maxRounds, unitIds]
+state_schema:
+  type: object
+  properties:
+    incumbent: { type: string, minLength: 1 }
+    measurement: { type: [string, 'null'] }
+    lastCandidate: { type: [string, 'null'] }
+  required: [incumbent, measurement, lastCandidate]
+  additionalProperties: false
+state:
+  incumbent: ${{ input.candidateRef }}
+  measurement: null
+  lastCandidate: null
+output_schema:
+  type: object
+  properties:
+    candidateRef: { type: string, minLength: 1 }
+    measurementRef: { type: string, minLength: 1 }
+    lastCandidateRef: { type: [string, 'null'] }
+  required: [candidateRef, measurementRef, lastCandidateRef]
+  additionalProperties: false
+require:
+  agent: { contract: contract.agent }
+  proposer: { contract: contract.proposer }
+  evaluator: { contract: contract.agentbench }
+  selector: { contract: contract.selector-metrics }
+defaults:
+  bindings:
+    agent: { plugin: agent.codex }
+    proposer:
+      plugin: proposer.agent
+      config:
+        agentRef: agent
+        delivery: files
+        prompt: ./files.md
+        evidenceView: training-summary
+    selector:
+      plugin: selector.metric
+      config: { metric: successRate, direction: maximize }
+steps:
+  - id: baseline
+    type: invoke
+    use: evaluator
+    with:
+      candidateRef: ${{ state.incumbent }}
+      taskIds: ${{ config.unitIds }}
+  - id: remember
+    type: state
+    state:
+      measurement: ${{ steps.baseline.output.measurementRef }}
+  - id: search
+    type: loop
+    maxIterations: ${{ config.maxRounds }}
+    steps:
+      - id: propose
+        type: invoke
+        use: proposer
+        with:
+          parent: ${{ state.incumbent }}
+          goal: ${{ config.goal }}
+          evidenceRefs:
+            - ${{ state.measurement }}
+      - id: unchanged
+        type: if
+        if: ${{ steps.propose.output.status == 'no-change' }}
+        then:
+          steps:
+            - id: skip
+              type: control
+              control: continue
+      - id: measure
+        type: invoke
+        use: evaluator
+        with:
+          candidateRef: ${{ steps.propose.output.candidateRef }}
+          taskIds: ${{ config.unitIds }}
+      - id: select
+        type: invoke
+        use: selector
+        with:
+          incumbentMeasurementRef: ${{ state.measurement }}
+          candidateMeasurementRef: ${{ steps.measure.output.measurementRef }}
+      - id: record
+        type: state
+        state:
+          lastCandidate: ${{ steps.propose.output.candidateRef }}
+          incumbent: ${{ steps.select.output.selectedCandidateRef }}
+          measurement: ${{ steps.select.output.measurementRef }}
+output:
+  candidateRef: ${{ state.incumbent }}
+  measurementRef: ${{ state.measurement }}
+  lastCandidateRef: ${{ state.lastCandidate }}

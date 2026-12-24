@@ -1,0 +1,15 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+watchdog: false
+
+worker:
+  plugin: agent.pi
+  config:
+    timeoutMs: 180000
+    executionTimeoutMs: 300000
+
+optimization:
+  discovery: false
+  goal: Improve reliable software bug fixes, minimal patches and verification in repository tasks without changing tests or build configuration.
+  editable: [skill]

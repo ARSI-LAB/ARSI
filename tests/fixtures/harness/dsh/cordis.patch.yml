@@ -1,0 +1,10 @@
+- id: subagent
+  config:
+    maxDepth: 0
+- insert:
+    - id: audit-client
+      name: '@deepseek-ai/dsh-mcp-client'
+      config:
+        serverName: audit
+        transport: streamable-http
+        url: http://127.0.0.1:37430/v1

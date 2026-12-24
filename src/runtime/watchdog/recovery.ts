@@ -1,3 +1,10 @@
+import { shorthandWorker } from '../../policies/greedy/preset.js';
+import {
+  credentialReferences,
+  lockedCredentials,
+  recipeCredentials,
+} from '../loaders/recipe-credentials.js';
+import { shorthandIdentity } from '../loaders/greedy-recipe.js';
 import { mkdir, readFile, mkdtemp } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -26,10 +33,12 @@ import {
 } from '../loaders/agent-binding.js';
 import { Binding } from '../loaders/binding.js';
 import { Policy } from '../policy/index.js';
-import { parseYaml, readYaml } from '../loaders/yaml.js';
+import { parseYaml, readYaml } from '../../shared/yaml.js';
+import { checkHarnessOverrides } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
 import { FileArtifacts, FileWorkspaces, safeId } from '../storage/index.js';
 
 interface RecoveryRequest {
+  credentialVariables?: string[];
   id: string;
   recipePath: string;
   config: WatchdogConfig;
@@ -73,11 +82,20 @@ function changedFields(
 
 export async function loadEnvironment(
   directory: string,
+  context?: Pick<RecoveryRequest, 'recipePath' | 'credentialVariables'>,
 ): Promise<Record<string, string>> {
   const raw = object(
     JSON.parse(await readFile(join(directory, 'environment.json'), 'utf8')),
     'Watchdog environment',
   );
+  if (context?.credentialVariables && Object.keys(raw).length) {
+    const recipe = await readYaml(join(directory, 'recipe.yaml'));
+    const current = await recipeCredentials(recipe, context.recipePath, true);
+    checkHarnessOverrides(raw, [
+      ...context.credentialVariables,
+      ...(current ?? []),
+    ]);
+  }
   return Object.fromEntries(
     Object.entries(raw).map(([k, v]) => {
       if (!k || /[=\0]/.test(k) || typeof v !== 'string' || v.includes('\0'))
@@ -108,17 +126,28 @@ export async function diagnose(
   const { registry } = manager.options;
   const locked = await optionalFact(manager.facts, 'definitions', id);
   if (locked) assertDefinitionLock(locked);
+  const names = request.credentialVariables && [
+    ...request.credentialVariables,
+    ...((await recipeCredentials(recipe, recipePath)) ?? []),
+    ...((locked && lockedCredentials(locked)) ?? []),
+  ];
+  const short = shorthandIdentity(recipe);
   const policy = locked
     ? new Policy(locked.policy, {
         sourcePath: string(locked.policySourcePath),
         contracts: registry,
       })
     : await Policy.load(
-        registry.policy(string(object(recipe.policy).id)),
+        registry.policy(short?.policy ?? string(object(recipe.policy).id)),
         registry,
       );
   const ref = selectAgentRef(policy, config.agentRef, 'watchdog.agentRef');
-  const declaration = locked ? object(locked.recipe) : recipe;
+  // Do not resolve downloads or inspect the failed Solver again during startup diagnosis.
+  const declaration = locked
+    ? object(locked.recipe)
+    : short
+      ? { bindings: { agent: shorthandWorker(recipe) } }
+      : recipe;
   const recipeDirectory = dirname(recipePath);
   const binding =
     ref === undefined
@@ -133,7 +162,35 @@ export async function diagnose(
 
   // Diagnostic snapshots can contain private environment overrides. Keep them out of
   // the experiment's browsable candidate and artifact store.
-  const artifacts = new FileArtifacts(join(directory, 'artifacts'));
+  const artifacts = new FileArtifacts(
+    join(directory, 'artifacts'),
+    names &&
+      ((files) => {
+        // Both the repair workspace and its selected settings are snapshotted.
+        for (const prefix of ['settings/', '']) {
+          const file = files.find(
+            (item) => item.path === prefix + 'recipe.yaml',
+          );
+          const env = files.find(
+            (item) => item.path === prefix + 'environment.json',
+          );
+          if (!file && !env) continue;
+          const repaired = file
+            ? parseYaml(
+                Buffer.from(file.base64, 'base64').toString('utf8'),
+                recipePath,
+              )
+            : recipe;
+          const overrides = env
+            ? JSON.parse(Buffer.from(env.base64, 'base64').toString('utf8'))
+            : {};
+          checkHarnessOverrides(overrides, [
+            ...names,
+            ...(credentialReferences(repaired) ?? []),
+          ]);
+        }
+      }),
+  );
   const context = manager.context.extend({
     facts: manager.records(id),
     artifacts,
@@ -150,7 +207,7 @@ export async function diagnose(
       })(spec, onLine);
     },
   });
-  const environment = await loadEnvironment(settings);
+  const environment = await loadEnvironment(settings, request);
   const files = {
     'settings/recipe.yaml': source,
     'settings/environment.json': JSON.stringify(environment, null, 2),
@@ -214,15 +271,20 @@ export async function diagnose(
         throw new Error('Watchdog did not deliver experiment settings');
       const target = await mkdtemp(join(directory, 'settings-'));
       await artifacts.materialize(item.artifactRef, target);
+      const repaired = await readYaml(join(target, 'recipe.yaml'));
+      if (
+        short &&
+        (!shorthandIdentity(repaired) ||
+          !isDeepStrictEqual(repaired.evaluation, recipe.evaluation))
+      )
+        throw new Error(
+          'Watchdog cannot replace the user-selected evaluation template',
+        );
       const changes = [
-        ...changedFields(
-          recipe,
-          await readYaml(join(target, 'recipe.yaml')),
-          'recipe',
-        ),
+        ...changedFields(recipe, repaired, 'recipe'),
         ...changedFields(
           environment,
-          await loadEnvironment(target),
+          await loadEnvironment(target, request),
           'environment',
         ),
       ];

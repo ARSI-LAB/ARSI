@@ -1,3 +1,4 @@
+import { projectSnapshot } from '../shared/evaluator-adapter/snapshot.js';
 import { parseKernelAssessment, type KernelAssessment } from 'arsi-evaluator';
 import type { JsonObject } from '../../contracts/index.js';
 import { compareFilePaths } from '../../shared/paths.js';
@@ -37,7 +38,7 @@ export function adaptSdkResult(
   const native = object(value, 'SDK result');
   if (native.kind !== 'local')
     throw new Error('Operator SDK requires local result');
-  const snapshot = object(native.snapshot);
+  const snapshot = projectSnapshot(object(native.snapshot), true);
   validateSnapshot(snapshot);
   const run = object(snapshot.run);
   if (
@@ -93,12 +94,22 @@ export function adaptSdkResult(
     attemptId: string(key.attemptId),
     diagnostics,
   };
+  // The SDK marks an unavailable diagnostic as an unsuccessful run. It
+  // remains a diagnostic with no score, subject to all provenance checks.
+  const unavailableProfile =
+    prepared.operation === 'profile' &&
+    details?.protocol === 'kernel-profile/v1' &&
+    details.status === 'unavailable' &&
+    record.scoreStatus === 'unavailable' &&
+    run.status === 'error' &&
+    native.exitCode === 1 &&
+    native.sdkFailure === undefined;
   if (
     cancelled ||
     cleanup === 'unknown' ||
     record.executionStatus !== 'completed' ||
-    run.status !== 'completed' ||
-    native.exitCode !== 0 ||
+    (!unavailableProfile &&
+      (run.status !== 'completed' || native.exitCode !== 0)) ||
     diagnostics.length
   )
     return base;
@@ -119,8 +130,7 @@ export function adaptSdkResult(
         : prepared.operation === 'full-call'
           ? 'kernel-full-call/v1'
           : 'kernel-v1') ||
-    details.candidateSha256 !== prepared.candidateSha256 ||
-    object(record.solve).finalText !== prepared.candidateSha256
+    details.candidateSha256 !== prepared.candidateSha256
   )
     throw new Error('SDK kernel source identity mismatch');
   const inventory = prepared.sourceInventory;
@@ -265,7 +275,8 @@ export function adaptSdkResult(
                 summary.length > 3600
                   ? summary.slice(0, 3500) + ' [truncated; see source artifact]'
                   : summary,
-              sourcePointer: '/snapshot/records/0/verdict/details/profiling',
+              sourcePointer:
+                '/snapshot/records/0/result/payload/details/profiling',
               truncated: summary.length > 3600,
             },
           ],

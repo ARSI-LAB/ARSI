@@ -5,7 +5,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
@@ -320,14 +320,20 @@ function harness(): {
       capability: string,
       use: (execution: JsonObject) => Promise<T>,
     ): Promise<T> => {
-      assert.equal(capability, 'agentbundle');
+      assert.equal(capability, 'harness');
       instances.push({ ref });
-      const directory = await mkdtemp(join(tmpdir(), 'release-bundle-'));
-      return use({
-        directory,
-        bundleDigest: digestFor(ref),
-        bundleKind: 'dsh-agent-bundle',
-      });
+      const directory = await mkdtemp(join(tmpdir(), 'release-resources-'));
+      try {
+        await mkdir(join(directory, 'plugins', 'fixture'), { recursive: true });
+        return await use({
+          directory,
+          root: 'resources',
+          harness: 'dsh',
+          artifactDigest: digestFor(ref).replace('sha256:', 'artifact:'),
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
     },
   });
   return { context, artifacts, charges, instances };

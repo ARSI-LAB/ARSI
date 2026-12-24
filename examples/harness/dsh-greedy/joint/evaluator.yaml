@@ -1,0 +1,25 @@
+services:
+  default:
+    api: openai-completions
+    model: ${MODEL_NAME}
+    api_key: ${MODEL_API_KEY}
+    base_url: ${MODEL_ENDPOINT}
+
+benchmark:
+  name: gpqa
+  config:
+    localPath: ./questions.csv
+
+environment: local
+
+evaluation:
+  solver:
+    name: dsh
+    config:
+      runtime:
+        path: ./deepseek-harness
+      resources:
+        plugins: [./plugins/log-review]
+
+run:
+  unitIds: ['test:0']

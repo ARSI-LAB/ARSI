@@ -1,3 +1,8 @@
+import {
+  harnessCredentials,
+  isHarnessEvaluation,
+} from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
+import type { NativeInputs } from './native-inputs.js';
 import { dirname, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
 import {
@@ -20,9 +25,13 @@ import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js'
 import { selectAgentRef } from './agent-binding.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
-import { readYaml } from './yaml.js';
+import { prepareHarnessRecipe } from './harness-recipe.js';
+import { shorthandIdentity } from './greedy-recipe.js';
+import { readYaml } from '../../shared/yaml.js';
 
 export interface RecipeLoadOptions {
+  lockedProgram?: JsonObject;
+  nativeInputs?: NativeInputs;
   sourcePath?: string;
   lockedEvolution?: boolean;
   rootDirectory?: string;
@@ -71,6 +80,7 @@ export class Recipe {
   readonly id: string;
   readonly description: string | undefined;
   readonly sourcePath: string;
+  readonly programSelector: string | undefined;
   readonly application: Binding;
   readonly policy: Policy;
   readonly policyConfig: JsonObject;
@@ -86,6 +96,7 @@ export class Recipe {
 
   private constructor(options: {
     evolutionDeclarations: JsonObject;
+    programSelector: string | undefined;
     id: string;
     description?: string;
     sourcePath: string;
@@ -101,6 +112,7 @@ export class Recipe {
     disabledEvolution: RuntimeEvolutionKind[];
   }) {
     this.evolutionDeclarations = freezeSnapshot(options.evolutionDeclarations);
+    this.programSelector = options.programSelector;
     this.id = options.id;
     this.description = options.description;
     this.sourcePath = options.sourcePath;
@@ -137,9 +149,22 @@ export class Recipe {
     registry: Registry,
     options: RecipeLoadOptions = {},
   ): Promise<Recipe> {
-    const data = object(structuredClone(value), 'recipe');
-    validate(recipeDeclarationSchema, data, 'recipe');
     const sourcePath = resolve(options.sourcePath ?? 'recipe.yaml');
+    const raw = object(structuredClone(value), 'recipe');
+    const selection: { previous?: JsonObject; selector?: string } =
+      options.lockedProgram ? { previous: options.lockedProgram } : {};
+    const short = shorthandIdentity(raw);
+    if (!short) validate(recipeDeclarationSchema, raw, 'recipe');
+    const data =
+      options.policy && !short
+        ? raw
+        : await prepareHarnessRecipe(
+            raw,
+            sourcePath,
+            selection,
+            options.nativeInputs,
+          );
+    if (short) validate(recipeDeclarationSchema, data, 'recipe');
     const directory = dirname(sourcePath);
     const selectedPolicy = object(data.policy, 'recipe.policy');
     const policyId = string(selectedPolicy.id, 'recipe.policy.id');
@@ -201,6 +226,13 @@ export class Recipe {
         applicationData,
       );
     }
+    // Policy defaults and Recipe overrides have now been merged.
+    const evaluator = bindings.evaluator;
+    if (
+      evaluator &&
+      isHarnessEvaluation(application.pluginId, evaluator.pluginId)
+    )
+      harnessCredentials(evaluator.config);
     const watchdog = data.watchdog as WatchdogConfig | false;
     if (watchdog && watchdog.agentRef !== undefined)
       selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
@@ -247,6 +279,7 @@ export class Recipe {
     if (data.reflection !== undefined)
       evolutionDeclarations.reflection = data.reflection;
     return new Recipe({
+      programSelector: selection.selector,
       evolutionDeclarations,
       id: string(data.id, 'recipe.id'),
       ...(data.description === undefined

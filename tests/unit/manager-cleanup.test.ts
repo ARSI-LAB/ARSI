@@ -46,7 +46,9 @@ test('Manager refuses cleanup reconciliation while disposal has not settled', as
   });
   let disposals = 0;
   const fixture = await managerFixture(async () => ({}), {
-    budget: { cleanupReserveMs: 20 },
+    // The gate forces the pending state. After release, the same budget must
+    // also cover real storage writes and lock removal on a busy CI runner.
+    budget: { cleanupReserveMs: 500 },
     async disposeDriver() {
       disposals++;
       await gate;
@@ -65,6 +67,7 @@ test('Manager refuses cleanup reconciliation while disposal has not settled', as
         ),
     );
     await assert.rejects(fixture.manager.reconcileCleanup('test'), /pending/);
+    assert.equal(disposals, 1);
     release();
     await fixture.manager.dispose();
     assert.equal(disposals, 1);

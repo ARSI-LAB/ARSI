@@ -17,6 +17,9 @@
 | `arsi list policies`                   | 查看 Policy 描述、Schema、依赖和兼容插件。                                                    |
 | `arsi doctor <recipe.yaml>`            | 检查生效配置、本地资源和运行前提，不运行实验。                                                |
 | `arsi run <recipe.yaml>`               | 启动或续跑实验并保存记录。                                                                    |
+| `arsi export-harness <id> <directory>` | 导出指定的 Harness 候选。 |
+| `arsi apply-harness <id>` | 预览写回安装目录的改动。 |
+| `arsi rollback-harness <receipt>` | 按回执预览回滚。 |
 | `arsi list`                            | 列出已保存的实验。                                                                            |
 | `arsi show <experiment-id>`            | 输出已保存的实验状态、结果和错误信息。                                                        |
 | `arsi cancel <experiment-id>`          | 向指定实验发送取消请求。                                                                      |
@@ -99,6 +102,30 @@ arsi show terminal-skills-01
 - 用 `arsi history <experiment-id>` 查看已提交的事件。将返回的 `through` 值传给 `--after` 可继续读取。
 - 用 `arsi attempts <experiment-id> <call-id>` 查看历次尝试，追加 `--attempt <attempt-id>` 预览输入和输出。
 - 重试时需保留存储，并提供有效的 Recipe 及其引用的资源。
+
+## 独立复测 Harness 候选
+
+1. 普通评测时省略 `evaluation.solver.config.resources`，运行 `arsi-evaluator run evaluator.yaml`。[自研程序示例](../../../examples/harness/custom-greedy/source/evaluator.yaml)无需技能或模型。
+2. 按需加载资源时，在 `resources` 中列出要加载的内容，也可用 `resources.path` 指向完整资源目录。[计算器示例](../../../examples/harness/custom-greedy/joint/evaluator.yaml)使用本地源码工程和一个明确指定的技能。运行同一条命令，每个 Solver 自行校验所选能力并加载原生资源。
+3. 开展优化时，用 [recipe.yaml](../../../examples/harness/custom-greedy/joint/recipe.yaml) 引用评测配置。按[示例说明](../../../examples/harness/README.zh-CN.md)准备优化 Worker 的环境变量，在示例目录中依次运行以下命令。
+
+```sh
+arsi run recipe.yaml --id review
+arsi show review
+arsi history review
+arsi export-harness review selected
+arsi-evaluator run selected/evaluator.yaml
+```
+
+在 `.rsi/experiments/review/result/` 查看选中成果。Harness² 用 `deliveries.json` 列出各个入选候选的交付目录。`show` 显示路径和改动，`history` 追溯候选来源。导出会生成另一份独立副本。可加 `--candidate <ref>` 选择其他已登记的候选，例如策略返回的 `output.lastCandidateRef`。Gym 只导出原生文件和回执。
+
+### 单独复测某次调用
+
+以实验 `review` 为例，打开 `.rsi/experiments/review/traces/<call-id>/`，核对 `candidate.json` 与测量记录中的调用和候选。回执记录了候选文件树、有资源时的资源摘要，以及本次 YAML 的 SHA-256。两个候选可能使用相同的相对路径，仅看 YAML 摘要无法区分文件内容。
+
+将 `evaluator.yaml` 和它引用的输入复制到新目录。计算器示例需要复制 `source/`、`resources/` 和 `dataset.csv`。准备好运行时和构建工具，在新目录运行 `arsi-evaluator run evaluator.yaml`。复测无需回执，结果写入 `runs/`。原调用中的 `evaluator.json` 用于 SDK 执行和资源清理，请留在原位置。调用目录的 YAML 保留本次实际任务切片。导出候选时请核对实际任务 ID。GEPA 使用选优集，WikiSkill 使用验证集。未选定切片时沿用模板中的任务范围。
+
+对照任务 ID、程序和资源摘要、工具调用及得分。通过环境变量提供凭证，准备外部服务、数据集和构建工具。分享前检查私有输入。按 [Harness 成果交付](harness-delivery_zh.md)在新的原生会话中检查实际行为。
 
 ## 取消与恢复
 

@@ -22,26 +22,26 @@ pnpm add -g .
 pnpm arsi --help
 ```
 
-AgentBundle and the Evaluator SDK build during installation; sibling checkouts are not required. See the [repository setup instructions](../../README.md) for cloning and platform-specific setup.
+Harness and the Evaluator SDK build during installation; sibling checkouts are not required. See the [repository setup instructions](../../README.md) for cloning and platform-specific setup.
 
 - Before a real run, prepare Docker, TerminalBench 4.0 tasks and images, and a model endpoint reachable from both the host and the evaluation containers. The [WikiSkill example](../../examples/harness/dsh-wikiskill/README.md) describes the benchmark setup.
 
 ## 1. Define the Application
 
-> The following example uses the built-in Application `application.agentbundle`. If you use another Application, first consult its configuration documentation and configuration Schema to determine what to put in the Recipe's `application.plugin` and `application.config` fields.
+> The following example uses the built-in Application `application.harness`. If you use another Application, first consult its configuration documentation and configuration Schema to determine what to put in the Recipe's `application.plugin` and `application.config` fields.
 
 This example uses it to optimize an Agent Harness. Configure two inputs.
 
-- **Baseline** supplies the Agent Bundle at the start of the experiment.
+- **Baseline** supplies the Harness at the start of the experiment.
 - **Target** defines which file changes the Application can accept.
 
 ### Baseline
 
 The Baseline is the working version of the Agent you want to improve.
 
-- When the experiment starts, `application.agentbundle` takes a snapshot of the Baseline directory, validates the Bundle and its skills, and registers the snapshot as the first candidate.
+- When the experiment starts, `application.harness` takes a snapshot of the Baseline directory, validates the DSH plugins and their skills, and registers the snapshot as the first candidate.
 
-Run these commands from the repository root to copy the WikiSkill Bundle into your experiment directory.
+Run these commands from the repository root to copy the WikiSkill plugins into your experiment directory.
 
 ```sh
 mkdir -p my-experiment
@@ -52,9 +52,6 @@ The copied `my-experiment/baseline/` directory contains these files.
 
 ```text
 baseline/
-├── bundle.yaml
-├── agent.yaml
-├── dependencies.lock
 └── plugins/terminal-base/
     ├── package.json
     ├── index.js
@@ -64,22 +61,7 @@ baseline/
 
 This baseline starts with an empty prompt and no skills. The optimization flow can create `skills/<name>/SKILL.md` under `plugins/terminal-base/`, and the baseline loader adds those skills to the evaluated Agent's system prompt.
 
-The [`bundle.yaml` manifest](../../examples/harness/dsh-wikiskill/baseline/bundle.yaml) declares the Harness, the Agent's entry configuration, and the local plugins to load.
-
-```yaml
-schemaVersion: 1
-name: dsh-wikiskill-baseline
-kind: dsh-agent-bundle
-harness:
-  name: dsh
-  version: '>=0.1.6-alpha.1 <0.2'
-plugins:
-  - path: plugins/terminal-base
-entry: agent.yaml
-lockfile: dependencies.lock
-```
-
-To prepare your own Baseline, put the original Agent Bundle's manifest, entry configuration, lockfile, and plugins in one directory.
+Keep the native DSH plugins in the baseline. Each plugin declares its name, entry point and dependencies in its own `package.json`.
 
 ### Target
 
@@ -117,8 +99,10 @@ This section defines the experiment configuration. Save the following content as
 schemaVersion: rsi.recipe/v1
 id: my-terminal-skills
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
+    root: resources
+    harness: dsh
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 policy:
@@ -140,11 +124,16 @@ bindings:
   evaluator:
     plugin: evaluator.agentbench
     config:
+      protocol: harness
       services:
         default:
           model: ${EVALUATOR_MODEL_NAME}
           base_url: ${MODEL_ENDPOINT}
           api_key: ${MODEL_API_KEY}
+      evaluation:
+        solver:
+          name: dsh
+          config: { runtime: { version: 0.2.2-rc.1 } }
       benchmark:
         name: terminalbench
         version: '4.0'
@@ -221,6 +210,10 @@ Inspect the saved experiment status, Measurement status and coverage, and scores
 
 ## Next steps
 
+Browse [Harness examples](../../examples/harness/README.md) by Harness, Policy and editable scope.
+
+- [Check Solver support](guides/solver-matrix.md) for your program and resources.
+- [Replay a Harness evaluation](guides/running-experiments.md#replay-a-harness-evaluation) or [use the selected candidate outside ARSI](guides/harness-delivery.md).
 - [Understand how a Recipe runs](concepts/architecture.md) and how the Runtime coordinates the Application, Policy, and plugins.
 - [Choose a built-in Policy and its components](guides/built-in-components.md) for your optimization target and evaluation setup.
 - [Configure experiments](guides/configuration.md), including Recipe fields, plugin bindings, Agents, environment variables, and budgets.

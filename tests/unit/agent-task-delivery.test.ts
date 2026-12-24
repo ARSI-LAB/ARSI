@@ -1,3 +1,5 @@
+import { parseProposal } from '../../src/plugins/proposer-agent/skill.js';
+import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
@@ -1095,4 +1097,174 @@ test('cancellation releases pending business tool validation and ignores its lat
     release();
   }
   assert.equal(accepted, false);
+});
+
+for (const delivery of ['skill', 'files'] as const) {
+  for (const scenario of [
+    'execution',
+    'training-summary',
+    'exhausted',
+  ] as const) {
+    const exhausted = scenario === 'exhausted';
+    const evidenceView = exhausted ? 'execution' : scenario;
+    test(
+      delivery +
+        (exhausted
+          ? ' stops after three invalid JSON supplements'
+          : ' validates JSON before publishing and respects ' + evidenceView),
+      async (t) => {
+        const { context } = await agentFixture(t);
+        const parent = await context.artifacts.putJson({
+          kind: 'file-tree',
+          files: [{ path: 'source/main.py', base64: 'cGFzcw==', mode: 420 }],
+        });
+        const target = {
+          schemaVersion: 'rsi.target/v1',
+          id: 'single',
+          entries: [
+            {
+              kind: 'directory',
+              path: 'source',
+              description: 'source',
+              include: ['main.py'],
+              changes: ['modify'],
+            },
+          ],
+        };
+        let calls = 0,
+          validations = 0,
+          commits = 0;
+        const services = context.extend({
+          readCandidate: async (ref) => ({
+            ref,
+            artifactRef: parent,
+            parentRef: null,
+            experimentId: context.experimentId,
+          }),
+          applicationMetadata: async () => ({ target }),
+          readEvidence: async (refs, opts): Promise<JsonObject> => {
+            assert.deepEqual(refs, ['measurement']);
+            assert.equal(opts?.view, evidenceView);
+            return evidenceView === 'execution'
+              ? { preview: 'public trace' }
+              : { feedback: 'check inputs', score: 0.625 };
+          },
+          readMeasurement: async () => {
+            throw new Error('unexpected direct metric lookup');
+          },
+          async invokeAgent(_ref, request, deliveryOptions) {
+            assert.ok(deliveryOptions);
+            assert.equal(
+              request.message.includes('0.625'),
+              evidenceView === 'training-summary',
+            );
+            assert.ok(
+              request.message.includes(
+                evidenceView === 'execution' ? 'public trace' : 'check inputs',
+              ),
+            );
+            const result = await deliverAgentTask(
+              {
+                async execute(raw) {
+                  calls++;
+                  if (calls > 1)
+                    assert.match(
+                      string(object(raw).message),
+                      /Delivery supplement/,
+                    );
+                  return {
+                    text:
+                      exhausted || calls === 1
+                        ? 'broken'
+                        : JSON.stringify(
+                            delivery === 'skill'
+                              ? {
+                                  name: 'check',
+                                  description: 'test',
+                                  body: 'check ' + calls,
+                                }
+                              : {
+                                  content: 'print(' + calls + ')',
+                                  description: 'edit',
+                                },
+                          ),
+                  };
+                },
+              },
+              request,
+              context.extend({ agentDelivery: deliveryOptions }),
+            );
+            return { text: string(result.text) };
+          },
+          workspaces: {
+            async create() {
+              return {
+                ref: 'ws',
+                directory: context.directory,
+                parentCandidateRef: 'base',
+              };
+            },
+            async release() {},
+            async read() {
+              throw new Error('unexpected workspace read');
+            },
+          },
+          async application(input): Promise<JsonObject> {
+            if (input.action === 'validate') {
+              if (++validations === 1)
+                throw new OperationRejectedError('Outside scope');
+              return { action: 'validate' };
+            }
+            assert.equal(input.action, 'commit');
+            commits++;
+            return {
+              action: 'commit',
+              status: 'created',
+              candidateRef: 'winner',
+              diffRef: 'diff',
+            };
+          },
+        });
+        const proposer = await createProposerAgent(
+          { delivery, evidenceView, prompt: 'src/policies/greedy/skill.md' },
+          services,
+        );
+        const run = async () =>
+          proposer.execute(
+            { parent: 'base', goal: 'improve', evidenceRefs: ['measurement'] },
+            services,
+          );
+        if (exhausted) {
+          await assert.rejects(run(), /incomplete after 3 supplements/);
+          assert.deepEqual([calls, validations, commits], [4, 0, 0]);
+          return;
+        }
+        const result = await run();
+        assert.equal(result.status, 'created');
+        assert.deepEqual([calls, validations, commits], [3, 2, 1]);
+      },
+    );
+  }
+}
+
+test('proposal delivery confines filenames and validates Markdown size', () => {
+  const value = {
+    name: 'check-count',
+    description: 'Check: count',
+    body: 'Count again.',
+  };
+  assert.equal(
+    parseProposal(JSON.stringify(value)).path,
+    'skills/check-count/SKILL.md',
+  );
+  for (const override of [
+    { name: '../auth' },
+    { body: '  ' },
+    { path: 'ignored' },
+    { body: '12345'.repeat(15000) },
+  ]) {
+    assert.throws(() =>
+      parseProposal(JSON.stringify({ ...value, ...override })),
+    );
+  }
 });

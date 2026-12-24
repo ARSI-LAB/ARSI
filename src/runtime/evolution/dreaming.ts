@@ -45,7 +45,7 @@ export class Dreaming implements MemoryRuntime {
   readonly changes: JsonObject[] = [];
   syncStatus?: Awaited<ReturnType<MemorySync['publish']>> | 'failed';
   private readonly conflicts = new Map<string, LocalConflict>();
-  private readonly tasks = new Map<string, Assignment>();
+  private tasks = new Map<string, Assignment>();
   private readonly materials: MemoryMaterials;
   private organizerRuns = 0;
   constructor(
@@ -60,36 +60,92 @@ export class Dreaming implements MemoryRuntime {
       selected,
     );
   }
-  private assign(tasks: unknown): void {
+  private assignments(tasks: unknown): Map<string, Assignment> {
     if (this.tasks.size || !Array.isArray(tasks))
       throw new Error('Lead must assign calls exactly once.');
-    const ids = (value: unknown): string[] => {
-      if (!Array.isArray(value)) throw new Error('Expected assigned calls.');
-      return value.map((raw) => {
-        const ref = object(raw),
-          id = string(ref.callId);
-        if (
-          ref.origin !== this.history.context.experimentId ||
-          !this.selected.has(id)
-        )
-          throw new Error('Lead assigned a call outside this batch.');
-        return id;
-      });
-    };
+    const plan = new Map<string, Assignment>();
+    const uncovered = new Set(this.selected.keys());
     for (const raw of tasks) {
-      const task = object(raw),
-        id = string(task.id);
-      if (this.tasks.has(id)) throw new Error('Duplicate Analyzer task.');
-      const calls = ids(task.calls);
-      if (!calls.length)
-        throw new Error('Assign at least one call to an Analyzer.');
-      if (task.compare) ids(task.compare);
-      this.tasks.set(id, { task, calls });
+      const task = object(raw);
+      const id = string(task.id);
+      if (plan.has(id)) throw new Error('Duplicate Analyzer task: ' + id);
+      const seen = new Set<string>();
+      const refs = (values: unknown, field: string): string[] => {
+        if (!Array.isArray(values))
+          throw new Error('Expected ' + id + '.' + field);
+        return values.map((value) => {
+          const ref = object(value);
+          const callId = string(ref.callId);
+          if (
+            ref.origin !== this.history.context.experimentId ||
+            !this.selected.has(callId)
+          )
+            throw new Error(
+              id +
+                '.' +
+                field +
+                ': copy an origin and callId pair from this batch. Unknown pair: ' +
+                String(ref.origin) +
+                '/' +
+                callId,
+            );
+          if (seen.has(callId))
+            throw new Error(
+              id +
+                ': include ' +
+                callId +
+                ' only once across calls and compare.',
+            );
+          seen.add(callId);
+          return callId;
+        });
+      };
+      const calls = refs(task.calls, 'calls');
+      if (!calls.length) throw new Error('Assign at least one call to ' + id);
+      if (task.compare !== undefined) refs(task.compare, 'compare');
+      for (const callId of calls) uncovered.delete(callId);
+      plan.set(id, { task, calls });
+    }
+    if (uncovered.size)
+      throw new Error(
+        'Assign these IDs in calls, not just compare: ' +
+          [...uncovered].join(', '),
+      );
+    return plan;
+  }
+  private checkReview(
+    tools: MemoryTools,
+    role: MemoryStage['role'],
+    assigned: string[],
+    result: JsonObject,
+  ): void {
+    if (result.reviewed !== true) return;
+    if (tools.failedWrite)
+      throw new Error('Unconfirmed Memory write: ' + tools.failedWrite);
+    if (role === 'analyzer') {
+      const missing = assigned.filter((id) => !tools.evidenceReady.has(id));
+      if (missing.length)
+        throw new Error(
+          'List materials for each call and obtain a material path for each nonempty list. Missing review: ' +
+            missing.join(', '),
+        );
+    }
+    if (role === 'organizer') {
+      const pending = [
+        ...(assigned.length ? this.conflicts.keys() : []),
+        ...(this.sync?.conflicts.keys() ?? []),
+      ];
+      if (pending.length)
+        throw new Error(
+          'Read and resolve these conflicts or explain the incomplete review with reviewed=false: ' +
+            pending.join(', '),
+        );
     }
   }
   private async settle(
     context: RuntimeContext,
     reason?: string,
+    localReason?: string,
   ): Promise<void> {
     const decisions: MemoryCallResult[] = [];
     for (const [id, source] of this.selected) {
@@ -103,13 +159,14 @@ export class Dreaming implements MemoryRuntime {
           (conflict) => conflict.taskId === key,
         ),
       );
-      let message = reason;
+      const unfinished = owners.flatMap(([, task]) =>
+        task.report?.reviewed === false ? [string(task.report.report)] : [],
+      );
+      let message = unfinished.join(' ') || reason;
       if (!owners.length) message ??= 'Lead did not assign this call.';
       if (incomplete) message ??= 'Not all assigned reviews completed.';
-      if (conflicting) message ??= 'Unresolved local write conflict.';
-      for (const [, task] of owners)
-        if (task.report?.reviewed === false)
-          message ??= string(task.report.report);
+      if (conflicting)
+        message ??= localReason ?? 'Unresolved local write conflict.';
       decisions.push({
         origin: context.experimentId,
         callId: id,
@@ -190,6 +247,10 @@ export class Dreaming implements MemoryRuntime {
         const output = await invoke({
           role,
           request,
+          validateResult: (result) => {
+            if (role === 'lead') this.assignments(result.tasks);
+            else this.checkReview(tools, role, assigned, result);
+          },
           cwd,
           tools: tools.tools,
           context: context.extend({
@@ -197,15 +258,8 @@ export class Dreaming implements MemoryRuntime {
             memory: undefined,
           }),
         });
-        if (tools.failedWrite)
-          throw new Error('Unconfirmed Memory write: ' + tools.failedWrite);
-        if (
-          role === 'analyzer' &&
-          assigned.some((id) => !tools.evidenceReady.has(id))
-        )
-          throw new Error(
-            'Analyzer must list each assigned call and obtain a material path for each nonempty list.',
-          );
+        // Reconcile restored receipts and custom stage implementations too.
+        if (role !== 'lead') this.checkReview(tools, role, assigned, output);
         return output;
       } catch (error) {
         checkMemoryFailure(context, error);
@@ -213,6 +267,11 @@ export class Dreaming implements MemoryRuntime {
         const report = errorText(error);
         this.warnings.push(role + ': ' + report);
         return { reviewed: false, report };
+      } finally {
+        if (tools.failedWrite)
+          this.warnings.push(
+            role + ': Unconfirmed Memory write: ' + tools.failedWrite,
+          );
       }
     };
     const organize = async (
@@ -242,6 +301,7 @@ export class Dreaming implements MemoryRuntime {
       return report;
     };
     let reason: string | undefined;
+    let localReason: string | undefined;
     try {
       if (calls.length) {
         await policy.execute({
@@ -255,7 +315,7 @@ export class Dreaming implements MemoryRuntime {
             switch (input.role) {
               case 'lead': {
                 const output = await stage('lead', 'lead', { calls });
-                this.assign(output.tasks);
+                this.tasks = this.assignments(output.tasks);
                 return output;
               }
               case 'analyzer': {
@@ -290,16 +350,25 @@ export class Dreaming implements MemoryRuntime {
           },
         });
       } else if (this.sync?.conflicts.size) await organize([], true);
-      if (calls.length && reconciliation.reviewed !== true)
-        reason =
-          'Organizer did not finish reconciliation. ' +
-          String(reconciliation.report);
+      if (calls.length && reconciliation.reviewed !== true) {
+        // Unresolved task conflicts block their owners. Shared conflicts
+        // block publication independently of local review completion.
+        const report = string(reconciliation.report);
+        if (
+          this.conflicts.size &&
+          [...this.conflicts.values()].every((entry) =>
+            this.tasks.has(entry.taskId),
+          )
+        )
+          localReason = report;
+        else if (!this.sync?.conflicts.size) reason = report;
+      }
     } catch (error) {
       checkMemoryFailure(context, error);
       reason = errorText(error);
       this.warnings.push(reason);
     }
-    await this.settle(context, reason);
+    await this.settle(context, reason, localReason);
     if (this.sync) {
       try {
         this.syncStatus = await this.sync.publish(async () => {

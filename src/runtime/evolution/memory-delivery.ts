@@ -10,6 +10,8 @@ import type {
 } from '../../contracts/index.js';
 import { object, string, strings, digest } from '../../shared/json.js';
 import { errorText } from '../../shared/errors.js';
+import { invokeAgentWithResult } from '../../shared/agent-result.js';
+import { fields, stringList } from '../../shared/experience.js';
 import { agentExecutionDeadline } from '../../shared/agent-deadline.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
 import { PersistenceError } from '../storage/persistence-error.js';
@@ -25,6 +27,30 @@ import {
 } from './memory-visibility.js';
 import { asObject } from './evidence-window.js';
 import type { MemoryConfig } from './schema.js';
+
+const recommendationToolSchema: JsonObject = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['observationIds'],
+  properties: {
+    observationIds: {
+      type: 'array',
+      description:
+        'Distinct finding IDs read with memory_read in this session, most relevant first, up to the requested limit. Use an empty list when none apply.',
+      items: { type: 'string' },
+    },
+  },
+};
+
+function parseRecommendation(input: JsonObject): string[] {
+  const ids = stringList(
+    fields(input, ['observationIds']).observationIds,
+    'observationIds',
+  );
+  if (new Set(ids).size !== ids.length)
+    throw new Error('Recommend each observation ID only once.');
+  return ids;
+}
 
 function guidance(recommended: boolean): string {
   return [
@@ -47,16 +73,16 @@ export function chooseFindings(
     .flatMap((id) => tools.observations.get(id) ?? [])
     .slice(0, limit);
   const counts = new Map<string, number>();
-  for (const { experience } of selected)
-    counts.set(experience.id, (counts.get(experience.id) ?? 0) + 1);
-  return selected.map(({ experience, observation }) => {
-    const injected = counts.get(experience.id);
-    counts.delete(experience.id);
+  for (const { experienceId } of selected)
+    counts.set(experienceId, (counts.get(experienceId) ?? 0) + 1);
+  return selected.map(({ experienceId, topic, total, observation }) => {
+    const injected = counts.get(experienceId);
+    counts.delete(experienceId);
     return {
-      experienceId: experience.id,
-      topic: experience.topic,
+      experienceId,
+      topic,
       ...observation,
-      ...(injected ? { total: experience.observations.length, injected } : {}),
+      ...(injected ? { total, injected } : {}),
     };
   });
 }
@@ -70,6 +96,7 @@ interface Attached {
 export class MemoryDelivery {
   private readonly admitted = new WeakSet<BeforeAgentInvokeEvent>();
   private readonly lib: ExperienceLibrary;
+  private readonly priorRecommendations = new Set<string>();
   constructor(
     private readonly config: MemoryConfig,
     directory: string,
@@ -77,6 +104,12 @@ export class MemoryDelivery {
     private readonly retries?: ReadonlyMap<string, JsonObject>,
   ) {
     this.lib = new ExperienceLibrary(directory, config.library);
+    for (const prior of retries?.values() ?? [])
+      if (
+        prior.bindingId === '_recommender' &&
+        typeof prior.agentToolKey === 'string'
+      )
+        this.priorRecommendations.add(prior.agentToolKey);
   }
   async prepare(
     event: BeforeAgentInvokeEvent,
@@ -195,11 +228,18 @@ export class MemoryDelivery {
         durationMs: Date.now() - started,
         toolCalls: tools?.calls ?? 0,
         injected: findings.length,
+        ...(tools?.deliveryMetrics
+          ? { delivery: structuredClone(tools.deliveryMetrics) }
+          : {}),
       },
     });
     if (!rec) return finish('skipped', 'recommendation disabled');
     try {
+      // A completed selection can outlive the last topic. Route this exact
+      // invocation through normal Agent recovery before consulting the graph.
+      const replayKey = digest({ path, requestDigest });
       if (
+        !this.priorRecommendations.has(replayKey) &&
         !this.lib.read((db) =>
           db.prepare('SELECT 1 FROM experiences LIMIT 1').get(),
         )
@@ -223,7 +263,7 @@ export class MemoryDelivery {
       const { signal: requestSignal } = timeout;
       tools = new MemoryTools({
         role: 'recommender',
-        replayKey: requestDigest,
+        replayKey,
         lib: this.lib,
         config: this.config,
         limit,
@@ -260,12 +300,31 @@ export class MemoryDelivery {
       requestSignal.throwIfAborted();
       let abort: Disposable | undefined;
       try {
-        const pending = ctx.invokeAgent('_recommender', {
-          cwd,
-          tools: tools.tools,
-          message,
-        });
-        const output = await Promise.race([
+        const reads = tools.observations;
+        const pending = invokeAgentWithResult(
+          ctx,
+          '_recommender',
+          { cwd, tools: tools.tools, message },
+          {
+            description: 'Submit the findings to recommend to this caller.',
+            inputSchema: recommendationToolSchema,
+            parse: parseRecommendation,
+            validateResult(ids) {
+              if (ids.length > rec.limit)
+                throw new Error(
+                  'Recommend at most ' + rec.limit + ' findings.',
+                );
+              const unread = ids.filter((id) => !reads.has(id));
+              if (unread.length)
+                throw new Error(
+                  'Use only findings read with memory_read. Unread IDs: ' +
+                    unread.join(', '),
+                );
+            },
+            maxSupplements: 1,
+          },
+        );
+        const ids = await Promise.race([
           pending,
           new Promise<never>((_, reject) => {
             abort = addAbortListener(requestSignal, () =>
@@ -274,16 +333,9 @@ export class MemoryDelivery {
           }),
         ]);
         requestSignal.throwIfAborted();
-        let ids: string[];
-        try {
-          ids = strings(JSON.parse(output.text), 'Recommended observation IDs');
-        } catch {
-          return finish(
-            'failed',
-            'Invalid recommendation. Expected an array of observation IDs.',
-          );
-        }
         const findings = chooseFindings(tools, ids, rec.limit);
+        if (findings.length !== ids.length)
+          throw new Error('Missing confirmed recommendation reads.');
         return findings.length
           ? finish('delivered', 'selected from read findings', findings)
           : finish('skipped', 'no valid findings');

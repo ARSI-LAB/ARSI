@@ -29,6 +29,11 @@ export type MemoryStage = {
   cwd: string;
   tools: AgentTool[];
   request: JsonObject;
+  /** Validate a proposed result against this stage without changing review state. */
+  validateResult?(
+    result: JsonObject,
+    signal?: AbortSignal,
+  ): void | Promise<void>;
 };
 /** Scoped to an admitted Memory call. The runtime owns selection, execution and durable acceptance. */
 export interface MemoryRuntime {

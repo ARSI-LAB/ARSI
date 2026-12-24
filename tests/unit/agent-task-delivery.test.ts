@@ -1,3 +1,4 @@
+import { agentFixture } from '../helpers/agent-delivery.js';
 import { parseProposal } from '../../src/plugins/proposer-agent/skill.js';
 import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
 import assert from 'node:assert/strict';
@@ -7,18 +8,15 @@ import { getLogger } from '@logtape/logtape';
 import {
   access,
   mkdir,
-  mkdtemp,
   readFile,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import {
   parseFileTree,
-  RuntimeContext,
   type AgentInput,
   type JsonObject,
   type Operation,
@@ -27,11 +25,9 @@ import {
   AgentSessionUnavailableError,
   OperationRejectedError,
 } from '../../src/contracts/runtime/errors.js';
-import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { shouldRetainAgentSession } from '../../src/plugins/shared/native-agent/session.js';
 import { deliverAgentTask } from '../../src/runtime/services/agent-execution/delivery.js';
 import { managedAgentOperation } from '../../src/runtime/services/agent-execution/task.js';
-import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { deliverySupplement } from '../../src/shared/agent-delivery.js';
 
@@ -45,37 +41,6 @@ const deliveryTool = {
     additionalProperties: false,
   },
 };
-
-async function agentFixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), 'rsi-agent-delivery-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const context = new RuntimeContext().extend({
-    experimentId: 'agent-delivery',
-    callId: 'agent',
-    directory: join(root, 'agent'),
-    dataDirectory: join(root, 'data'),
-    signal: new AbortController().signal,
-    artifacts: new FileArtifacts(join(root, 'artifacts')),
-    facts: new FileFacts(join(root, 'facts')),
-  });
-  await mkdir(context.directory);
-  const directory = await prepareAgentProject(
-    context.extend({ directory: join(root, 'owner') }),
-    'Read the input and edit the candidate only when requested.',
-    { 'candidate/input.txt': 'original' },
-    [],
-    [],
-  );
-  return {
-    context,
-    directory,
-    execute: (
-      operation: Operation,
-      request: AgentInput,
-      scope: RuntimeContext = context,
-    ) => deliverAgentTask(operation, request, scope),
-  };
-}
 
 for (const fails of [false, true]) {
   test(`a redirected checkpoint workspace cleans up after fallback ${fails ? 'failure' : 'success'}`, async (t) => {

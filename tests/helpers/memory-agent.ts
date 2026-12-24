@@ -88,9 +88,16 @@ export async function inspectAssignment(
     await readMaterial(ctx, string(object(catalog.materials[0]).ref));
   return catalog;
 }
-export const reviewed = {
-  text: JSON.stringify({ reviewed: true, report: 'Verified.' }),
-};
+export async function submit(
+  ctx: RuntimeContext,
+  input: JsonObject,
+): Promise<AgentOutput> {
+  await ctx.callAgentTool('submit_result', input);
+  return { text: 'Finished.' };
+}
+export function reviewed(ctx: RuntimeContext): Promise<AgentOutput> {
+  return submit(ctx, { reviewed: true, report: 'Verified.' });
+}
 
 /** A deterministic Agent backend for integration with real Policy and measurement fixtures. */
 export async function reviewMeasurements(
@@ -107,7 +114,7 @@ export async function reviewMeasurements(
       await ctx.callAgentTool('memory_read', { id: object(hits[0]).id }),
     );
     if (!Array.isArray(topic.observations)) throw new Error('No observations.');
-    return { text: JSON.stringify([object(topic.observations[0]).id]) };
+    return submit(ctx, { observationIds: [object(topic.observations[0]).id] });
   }
   if (
     input.memory ||
@@ -122,9 +129,9 @@ export async function reviewMeasurements(
       origin: object(item).origin,
       callId: object(item).callId,
     }));
-    return {
-      text: JSON.stringify([{ focus: 'Check training measurements', calls }]),
-    };
+    return submit(ctx, {
+      tasks: [{ focus: 'Check training measurements', calls }],
+    });
   }
   if (data.task) {
     const calls = object(data.task).calls;
@@ -162,5 +169,5 @@ export async function reviewMeasurements(
       });
     }
   }
-  return reviewed;
+  return reviewed(ctx);
 }

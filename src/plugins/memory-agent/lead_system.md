@@ -22,4 +22,4 @@ Use focus to give each Analyzer one question to verify. Include the relevant con
 
 Include every supplied call in at least one task's calls array. Comparison calls do not count toward coverage. For both calls and compare, copy each origin and callId pair exactly from the current batch, including on retries. Refer to earlier work outside the batch through experienceIds or observationIds. Never invent IDs.
 
-Return only a JSON array. Each element has "calls" (a nonempty array of {"origin":"...","callId":"..."}), "focus" (text), and optional "compare" (call references), "experienceIds" and "observationIds" (arrays of strings).
+Submit your completed result using submit_result. Correct any reported validation errors before resubmitting. Once accepted, finish without repeating completed work.

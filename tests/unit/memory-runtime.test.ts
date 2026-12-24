@@ -1,4 +1,5 @@
 import test, { type TestContext } from 'node:test';
+import { memoryFixture as setup } from '../helpers/memory-runtime.js';
 import assert from 'node:assert/strict';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -26,59 +27,16 @@ import { parseCallDetail } from '../../web/api/observation-client.js';
 import { snapshotLibrary } from '../../src/runtime/services/memory-transfer.js';
 import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
 import { typedArtifact } from '../../src/contracts/models/measurement.js';
+import { measurementFixture } from '../helpers/manager-fixture.js';
 import {
-  managerFixture,
-  measurementFixture,
-} from '../helpers/manager-fixture.js';
-import {
-  scriptedAgent,
-  registerMemory,
   assignments,
   reviewed,
+  submit,
   messageData,
   inspectAssignment,
   listAssignment,
-  type AgentHandler,
 } from '../helpers/memory-agent.js';
 
-async function setup(
-  t: TestContext,
-  execute: (ctx: RuntimeContext) => Promise<JsonObject>,
-  handler: AgentHandler,
-  config: JsonObject = {},
-  rounds = 2,
-  steps?: JsonObject[],
-  agentBindings: Record<string, { plugin: string; config: JsonObject }> = {},
-) {
-  const fixture = await managerFixture(execute, {
-    register: registerMemory,
-    plugins: [scriptedAgent(handler)],
-    bindings: {
-      backend: { plugin: 'test.backend', config: { model: 'original' } },
-      ...agentBindings,
-    },
-    budget: { operations: 100 },
-    policy: {
-      defaults: { memory: { configFile: './memory.yaml' } },
-      steps: steps ?? [
-        {
-          id: 'looping',
-          type: 'loop',
-          maxIterations: rounds,
-          steps: [{ id: 'work', type: 'invoke', use: 'driver' }],
-        },
-      ],
-      output: {},
-    },
-  });
-  t.after(() => fixture.dispose());
-  await writeFile(
-    join(fixture.manager.rootDirectory, 'memory.yaml'),
-    stringify(config),
-  );
-  const lib = new ExperienceLibrary(fixture.manager.directory, 'default');
-  return { ...fixture, lib };
-}
 const names = ['memory_search', 'memory_read', 'material_path'];
 const message = 'Optimize the batch.';
 async function runWorker(ctx: RuntimeContext): Promise<JsonObject> {
@@ -173,21 +131,33 @@ test('Dreaming writes evidence, a later call receives original findings and can 
         const selected = object(observations[0]);
         assert.ok(Array.isArray(selected.evidence));
         ref = string(selected.evidence[0]);
-        return {
-          text: JSON.stringify([
-            'not-read',
-            selected.id,
-            selected.id,
-            object(observations[1]).id,
-          ]),
-        };
+        // Both permitted reads are spent. Invalid submissions can still be repaired.
+        await assert.rejects(
+          submit(ctx, { observationIds: ['not-read'] }),
+          /Unread IDs: not-read/,
+        );
+        await assert.rejects(
+          submit(ctx, { observationIds: [selected.id, selected.id] }),
+          /only once/,
+        );
+        await assert.rejects(
+          submit(ctx, {
+            observationIds: [selected.id, object(observations[1]).id],
+          }),
+          /at most 1/,
+        );
+        await assert.rejects(
+          submit(ctx, { observationIds: [' '] }),
+          /must contain text/,
+        );
+        return submit(ctx, { observationIds: [selected.id] });
       }
       if (data.calls) {
         steps.push('lead');
         assert.equal(config.model, 'original');
         assert.ok(!request.tools?.some((item) => item.name === 'memory_write'));
         assert.ok(!JSON.stringify(data.calls).includes('secret material'));
-        return { text: JSON.stringify(assignments(data)) };
+        return submit(ctx, { tasks: assignments(data) });
       }
       if (data.task) {
         steps.push('analyzer');
@@ -257,10 +227,10 @@ test('Dreaming writes evidence, a later call receives original findings and can 
             ],
           });
         }
-        return reviewed;
+        return reviewed(ctx);
       }
       steps.push('organizer');
-      return reviewed;
+      return reviewed(ctx);
     },
     {
       implementation: { config: { agentRef: 'backend' } },
@@ -377,11 +347,11 @@ test('Recommendations can read and deliver findings after six tool calls by defa
         assert.ok(Array.isArray(topics));
         const observations = object(topics[0]).observations;
         assert.ok(Array.isArray(observations));
-        return { text: JSON.stringify([object(observations[0]).id]) };
+        return submit(ctx, { observationIds: [object(observations[0]).id] });
       }
-      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
       if (data.task) await inspectAssignment(data, ctx);
-      return reviewed;
+      return reviewed(ctx);
     },
     {},
     1,
@@ -426,14 +396,18 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
         async (request, ctx) => {
           if (ctx.bindingId === '_recommender') {
             recommended++;
-            if (mode === 'invalid') return { text: 'not JSON' };
+            if (mode === 'invalid') {
+              if (recommended === 2)
+                assert.match(request.message, /Delivery supplement 1 of 1/);
+              return { text: '{"observationIds":[]}' };
+            }
             if (mode === 'timeout') {
               await new Promise<void>((resolve) =>
                 ctx.signal.addEventListener('abort', () => resolve(), {
                   once: true,
                 }),
               );
-              return { text: '[]' };
+              return { text: 'cancelled' };
             }
             if (mode === 'invalid-tool') {
               await assert.rejects(
@@ -441,7 +415,7 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
               );
             } else await ctx.callAgentTool('memory_search', {});
             await ctx.callAgentTool('memory_search', {});
-            return { text: '[]' };
+            return { text: 'cancelled' };
           }
           if (request.message === message) {
             ran++;
@@ -459,9 +433,9 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
             return { text: 'done' };
           }
           const data = messageData(request.message);
-          if (data.calls) return { text: JSON.stringify(assignments(data)) };
+          if (data.calls) return submit(ctx, { tasks: assignments(data) });
           if (data.task) await inspectAssignment(data, ctx);
-          return reviewed;
+          return reviewed(ctx);
         },
         {
           recommendation:
@@ -482,7 +456,10 @@ test('Recommendation failures fall back to search and do not stop a caller or ex
       });
       await f.run();
       assert.equal(ran, 1);
-      assert.equal(recommended, mode === 'off' || mode === 'excluded' ? 0 : 1);
+      assert.equal(
+        recommended,
+        mode === 'off' || mode === 'excluded' ? 0 : mode === 'invalid' ? 2 : 1,
+      );
       if (recommended) {
         const calls = await f.manager.records('test').list('calls');
         const info = object(
@@ -517,7 +494,7 @@ test('a catalog alone or a failed copy leaves visible evidence pending for backf
     async () => ({}),
     async (request, ctx) => {
       const data = messageData(request.message);
-      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
       if (data.task) {
         review++;
         if (review === 1) await listAssignment(data, ctx);
@@ -528,7 +505,7 @@ test('a catalog alone or a failed copy leaves visible evidence pending for backf
           );
         else await inspectAssignment(data, ctx);
       }
-      return reviewed;
+      return reviewed(ctx);
     },
     {},
     1,
@@ -566,14 +543,14 @@ test('Failed and omitted calls stay pending, skip ordinary triggers and are retr
       if (data.calls) {
         const tasks = assignments(data);
         batches.push(tasks.length);
-        return { text: JSON.stringify(batches.length === 2 ? [] : tasks) };
+        return submit(ctx, { tasks: batches.length === 2 ? [] : tasks });
       }
       if (data.task) {
         analyzer++;
         if (analyzer === 1) throw new Error('Analyzer unavailable.');
         await inspectAssignment(data, ctx);
       }
-      return reviewed;
+      return reviewed(ctx);
     },
     {},
     3,
@@ -600,7 +577,7 @@ test('An unfinished Organizer keeps the Analyzer edit and leaves the call eligib
     async () => ({}),
     async (request, ctx) => {
       const data = messageData(request.message);
-      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
       if (data.task) {
         await inspectAssignment(data, ctx);
         if (!reviews)
@@ -613,16 +590,14 @@ test('An unfinished Organizer keeps the Analyzer edit and leaves the call eligib
               },
             ],
           });
-        return reviewed;
+        return reviewed(ctx);
       }
       return ++reviews === 1
-        ? {
-            text: JSON.stringify({
-              reviewed: false,
-              report: 'Interrupted reconciliation.',
-            }),
-          }
-        : reviewed;
+        ? submit(ctx, {
+            reviewed: false,
+            report: 'Interrupted reconciliation.',
+          })
+        : reviewed(ctx);
     },
     {},
     1,
@@ -653,7 +628,7 @@ test('Resume reports a committed batch without replaying reviews or edits', asyn
       const data = messageData(request.message);
       if (data.calls) {
         stages.push('lead');
-        return { text: JSON.stringify(assignments(data)) };
+        return submit(ctx, { tasks: assignments(data) });
       }
       if (data.task) {
         stages.push('analyzer');
@@ -666,7 +641,7 @@ test('Resume reports a committed batch without replaying reviews or edits', asyn
             ],
           });
       } else stages.push('organizer');
-      return reviewed;
+      return reviewed(ctx);
     },
     {},
     1,
@@ -719,11 +694,11 @@ test('Resume restores Analyzer inspections, edits and unresolved conflicts befor
     async () => ({}),
     async (request, ctx) => {
       const data = messageData(request.message);
-      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
       if (data.task) {
         analyses++;
         const source = await inspectAssignment(data, ctx);
-        if (object(data.task).id !== 'task-1') return reviewed;
+        if (object(data.task).id !== 'task-1') return reviewed(ctx);
         pending = string(source.callId);
         const edit = {
           topic: 'Batch',
@@ -744,7 +719,7 @@ test('Resume restores Analyzer inspections, edits and unresolved conflicts befor
             new Error('Interrupted before reconciliation'),
           );
       }
-      return reviewed;
+      return reviewed(ctx);
     },
     {},
     1,
@@ -782,9 +757,9 @@ test('A failed business step is registered without an automatic review', async (
     async () => {
       throw new Error('Cannot start the evaluator');
     },
-    async () => {
+    async (_request, ctx) => {
       agents++;
-      return reviewed;
+      return reviewed(ctx);
     },
   );
   await assert.rejects(f.run(), /Cannot start the evaluator/);
@@ -833,10 +808,10 @@ test('An exhausted local review budget preserves other receipts and defers only 
           );
           ctx.signal.throwIfAborted();
         }
-        return { text: JSON.stringify(tasks) };
+        return submit(ctx, { tasks });
       }
       if (data.task) await inspectAssignment(data, ctx);
-      return reviewed;
+      return reviewed(ctx);
     },
     { budget: { timeoutSeconds: 60 } },
     3,
@@ -945,7 +920,7 @@ test('Memory separates verified environments, private native fields, execution l
         async (request, ctx) => {
           if (ctx.bindingId === '_recommender') {
             recommendation = request.message;
-            return { text: '[]' };
+            return submit(ctx, { observationIds: [] });
           }
           if (request.message === message) {
             for (const runId of ['parent', 'child']) {
@@ -989,7 +964,7 @@ test('Memory separates verified environments, private native fields, execution l
               view !== 'training-summary',
             );
             assert.ok(object(object(data.constraints).experiment).recipe);
-            return { text: JSON.stringify(assignments(data)) };
+            return submit(ctx, { tasks: assignments(data) });
           }
           if (data.task) {
             const catalog = await listAssignment(data, ctx);
@@ -1005,7 +980,7 @@ test('Memory separates verified environments, private native fields, execution l
               );
             }
           }
-          return reviewed;
+          return reviewed(ctx);
         },
         { evidence: { view } },
         1,
@@ -1107,7 +1082,7 @@ test('A second conflicting edit stays pending until the Organizer reads and reso
           async () => ({}),
           async (request, ctx) => {
             const data = messageData(request.message);
-            if (data.calls) return { text: JSON.stringify(assignments(data)) };
+            if (data.calls) return submit(ctx, { tasks: assignments(data) });
             if (data.task) {
               await inspectAssignment(data, ctx);
               for (const [before, after] of [
@@ -1135,6 +1110,9 @@ test('A second conflicting edit stays pending until the Organizer reads and reso
                 (data.localConflicts as JsonObject[]).map((item) => item.ref),
                 [conflict],
               );
+              await assert.rejects(reviewed(ctx), (error: Error) =>
+                error.message.includes(conflict),
+              );
               if (resolve) {
                 await ctx.callAgentTool('memory_read', {
                   conflictRef: conflict,
@@ -1156,8 +1134,13 @@ test('A second conflicting edit stays pending until the Organizer reads and reso
                 });
               }
               checked = true;
+              if (!resolve)
+                return submit(ctx, {
+                  reviewed: false,
+                  report: 'Unresolved edit.',
+                });
             }
-            return reviewed;
+            return reviewed(ctx);
           },
           {},
           1,
@@ -1209,9 +1192,9 @@ async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
       if (ctx.bindingId === '_recommender') {
         recommended.push(string(messageData(request.message).task));
         const topic = object(await ctx.callAgentTool('memory_read', { id }));
-        return {
-          text: JSON.stringify([(topic.observations as JsonObject[])[0]!.id]),
-        };
+        return submit(ctx, {
+          observationIds: [(topic.observations as JsonObject[])[0]!.id],
+        });
       }
       if (request.message === task) {
         messages.push(object(request.memory));
@@ -1225,9 +1208,9 @@ async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
         return { text: 'done' };
       }
       const data = messageData(request.message);
-      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
       if (data.task) await inspectAssignment(data, ctx);
-      return reviewed;
+      return reviewed(ctx);
     },
     {},
     1,
@@ -1310,7 +1293,7 @@ test('Newly completed Agent traces invalidate a stale write and reopen a previou
         return { text: 'done' };
       }
       const data = messageData(request.message);
-      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
       if (data.task) {
         await inspectAssignment(data, ctx);
         if (++reviews === 1) {
@@ -1329,7 +1312,7 @@ test('Newly completed Agent traces invalidate a stale write and reopen a previou
           );
         }
       }
-      return reviewed;
+      return reviewed(ctx);
     },
     {},
     1,
@@ -1354,9 +1337,9 @@ test('a shared branch mismatch stops startup before business or Memory calls', a
   const f = await setup(
     t,
     async () => ({ call: ++calls }),
-    async () => {
+    async (_request, ctx) => {
       calls++;
-      return reviewed;
+      return reviewed(ctx);
     },
   );
   const shared = join(f.manager.rootDirectory, 'shared.git');
@@ -1379,7 +1362,7 @@ test('an unreadable binding stops startup even if the local graph is readable', 
   const f = await setup(
     t,
     async () => ({ call: ++calls }),
-    async () => reviewed,
+    async (_request, ctx) => reviewed(ctx),
   );
   const shared = join(f.manager.rootDirectory, 'shared.git');
   editLibrary(f.manager.directory, {
@@ -1405,9 +1388,9 @@ test('an unreachable remote still permits local review for the configured branch
     async () => ({}),
     async (request, ctx) => {
       const data = messageData(request.message);
-      if (data.calls) return { text: JSON.stringify(assignments(data)) };
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
       if (data.task) await inspectAssignment(data, ctx);
-      return reviewed;
+      return reviewed(ctx);
     },
     {},
     1,
@@ -1433,7 +1416,7 @@ test(
       async () => ({}),
       async (request, ctx) => {
         const data = messageData(request.message);
-        if (data.calls) return { text: JSON.stringify(assignments(data)) };
+        if (data.calls) return submit(ctx, { tasks: assignments(data) });
         if (data.task) await inspectAssignment(data, ctx);
         else {
           assert.ok(
@@ -1441,6 +1424,9 @@ test(
               data.sharedConflicts.length === 1,
           );
           const conflictRef = object(data.sharedConflicts[0]).ref;
+          await assert.rejects(reviewed(ctx), (error: Error) =>
+            error.message.includes(string(conflictRef)),
+          );
           await ctx.callAgentTool('memory_read', { conflictRef });
           await ctx.callAgentTool('memory_write', {
             conflictRef,
@@ -1448,7 +1434,7 @@ test(
           });
           resolutions++;
         }
-        return reviewed;
+        return reviewed(ctx);
       },
       {},
       1,
@@ -1519,7 +1505,7 @@ test(
         const data = messageData(request.message);
         if (data.calls) {
           stages.push('lead');
-          return { text: JSON.stringify(assignments(data)) };
+          return submit(ctx, { tasks: assignments(data) });
         }
         if (data.task) {
           stages.push('analyzer');
@@ -1541,7 +1527,7 @@ test(
             });
           }
         }
-        return reviewed;
+        return reviewed(ctx);
       },
       {},
       1,

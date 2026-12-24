@@ -26,6 +26,7 @@ import {
   messageData,
   registerMemory,
   reviewed,
+  submit,
   scriptedAgent,
 } from '../helpers/memory-agent.js';
 
@@ -47,13 +48,13 @@ async function setup(
         assert.equal(ctx.bindingId, 'backend');
         assert.equal(config.model, 'original');
         assert.equal(request.memory, undefined);
-        if (data.calls) return { text: JSON.stringify(assignments(data)) };
+        if (data.calls) return submit(ctx, { tasks: assignments(data) });
         if (data.task) {
           await inspectAssignment(data, ctx);
           reviews++;
           await ctx.charge('modelTokens', 10);
         }
-        return reviewed;
+        return reviewed(ctx);
       }),
     ],
     register: registerMemory,

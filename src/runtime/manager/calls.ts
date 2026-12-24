@@ -461,6 +461,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             directory: join(ctx.directory, 'attempts', attemptId),
           });
         }
+        // Keep the scoped identity even when the process stops before tool
+        // metadata can be published with the final receipt.
+        const toolKey = agentInput && activeTools(ctx)?.replayKey;
         const receipt: JsonObject = {
           ...info,
           pluginId: binding.plugin,
@@ -471,6 +474,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ? {
                 agentBindingDigest: digest(binding.config),
                 agentDeliveryKey: deliveryKey,
+                ...(toolKey ? { agentToolKey: toolKey } : {}),
                 ...(traceAttemptId ? { traceAttemptId } : {}),
               }
             : {}),

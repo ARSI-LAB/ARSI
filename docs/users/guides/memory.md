@@ -40,6 +40,8 @@ flowchart LR
 - After each batch, the Runtime registers each business call by experiment ID and `callId`, including failures. Retries and child Agent traces stay with their parent call. The original records remain in `.rsi/experiments/<id>/`.
 - The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
 - The Lead prioritizes questions that could change what a future Agent tries, checks or avoids. Even a failure seen once at a specific input size can merit investigation. Analyzers verify the evidence and decide whether to add or revise a finding.
+- The Lead must assign every call in the batch at least once. A reference in `compare` alone does not count. Separate tasks can review the same call. If the plan still falls short after all supplements, the batch stays `pending` and no Analyzer starts.
+- All four roles submit through `submit_result`. The Lead, each Analyzer and the Organizer can each receive up to three supplements. Library edits still go through the existing write tools. Analyzers and the Organizer can report incomplete work with `reviewed: false` and a reason. Local conflicts affect the calls assigned to the tasks involved. Shared conflicts pause publication.
 - The built-in prompts ask reviewers to organize topics around recurring problems, decisions or mechanisms. Look for distinguishing terms in titles, aliases in keywords and the scope of a finding in its conditions. Repeated evidence can strengthen an existing finding. Different conditions or contrary results can warrant separate findings under the same topic.
 - A call becomes `processed` once all responsible tasks finish their review and resolve write conflicts. A confirmed no-change counts. Missed, failed or timed-out work stays `pending`. Committed edits survive. Changed source material reopens a call.
 
@@ -63,7 +65,7 @@ sequenceDiagram
     A->>K: Check counterexamples and evidence as needed
 ```
 
-The Recommender is asked to select findings that add useful information, including exceptions and complementary checks. It can return fewer than the limit or several findings from the same topic. The Runtime keeps only IDs read during this recommendation, removes duplicates in order and injects the original text. Each topic’s first entry shows the number injected and the total. Eligible Agents retain these read-only Memory tools when recommendations are disabled, time out, fail or return no matches.
+The Recommender is asked to select findings that add useful information, including exceptions and complementary checks. It can return fewer than the limit or several findings from the same topic. An empty selection is valid. The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime injects the original findings in the submitted order. Each topic’s first entry shows the number injected and the total. Eligible Agents retain these read-only Memory tools when recommendations are disabled, time out, fail or return no matches.
 
 | Tool | Use |
 | --- | --- |
@@ -193,6 +195,8 @@ recommendation:
 | `limit` | Maximum findings to deliver, default 12. |
 | `timeoutSeconds` | Time limit per recommendation, default 600 seconds and capped at half the remaining task time. |
 | `maxToolCalls` | Optional cap on Memory tool calls per recommendation. Omit it for no call count limit. Time limits still apply. A batch read counts once. Parallel requests count separately. Pagination and failed requests also count. The Agent manages its own native tools separately. |
+
+The Recommender has at most one supplement within the same deadline. `submit_result` consumes no `maxToolCalls` allowance. The caller's `metadata.memory.delivery` records launches, session reuse, and the number, serialized bytes and duration of Runtime journal writes. Match `callId` and `round` to `usage.reported` in the recommendation trace. Follow the backend's cumulative or incremental token accounting. Usage is unknown when the backend omits it.
 
 Use positive integers for counts, sizes and time limits. Timeouts are capped at `2147483` seconds. The old `recommendation.config` field has been removed. To change the model, configure an Agent binding and reference it with `agentRef`.
 

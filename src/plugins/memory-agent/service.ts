@@ -3,13 +3,13 @@ import type {
   MemoryInput,
   MemoryOutput,
   OperationDefinition,
-  JsonObject,
 } from '../../contracts/index.js';
-import { object } from '../../shared/json.js';
-import { parseConfig, validate } from '../../shared/schema.js';
+import { invokeAgentWithResult } from '../../shared/agent-result.js';
 import {
-  assignmentsSchema,
-  reviewSchema,
+  analysisPlanToolSchema,
+  parseAnalysisPlan,
+  parseReview,
+  reviewToolSchema,
   type MemoryAgentConfig,
 } from './schema.js';
 
@@ -51,8 +51,8 @@ export const createMemoryAgent: OperationDefinition<
         context,
         config.policyRef,
         async (stage) => {
-          const { role, tools, cwd } = stage;
-          const { text } = await stage.context.invokeAgent(config.agentRef, {
+          const { role, tools, cwd, validateResult } = stage;
+          const request = {
             cwd,
             tools,
             message: [
@@ -62,26 +62,32 @@ export const createMemoryAgent: OperationDefinition<
                 ...stage.request,
               }),
             ].join('\n\n'),
-          });
-          const result: unknown = JSON.parse(text);
-          if (role === 'lead') {
-            validate(assignmentsSchema, result, 'Memory Lead tasks');
-            if (!Array.isArray(result))
-              throw new Error('Invalid Lead task list.');
-            const tasks = result.map((value) => object(value));
-            return {
-              tasks: tasks.map((task, index) => ({
-                ...task,
-                id: 'task-' + (index + 1),
-              })),
-            };
-          }
-          return object(
-            parseConfig<JsonObject>(
-              reviewSchema,
-              result,
-              'Memory ' + role + ' review',
-            ),
+          };
+          if (role === 'lead')
+            return invokeAgentWithResult(
+              stage.context,
+              config.agentRef,
+              request,
+              {
+                description: 'Submit the completed analysis plan.',
+                inputSchema: analysisPlanToolSchema,
+                parse: parseAnalysisPlan,
+                validateResult,
+              },
+            );
+          return invokeAgentWithResult(
+            stage.context,
+            config.agentRef,
+            request,
+            {
+              description:
+                role === 'analyzer'
+                  ? 'Submit the review of the assigned calls.'
+                  : 'Submit the reconciliation report.',
+              inputSchema: reviewToolSchema,
+              parse: parseReview,
+              validateResult,
+            },
           );
         },
       );

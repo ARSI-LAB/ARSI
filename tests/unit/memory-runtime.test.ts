@@ -2,6 +2,8 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { execFileSync, spawnSync } from 'node:child_process';
+import { Recipe } from '../../src/runtime/loaders/recipe.js';
+import { MemoryTools } from '../../src/runtime/evolution/memory-tools.js';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
 import { appendFile, writeFile } from 'node:fs/promises';
@@ -97,19 +99,57 @@ async function runWorker(ctx: RuntimeContext): Promise<JsonObject> {
   };
 }
 
-test('Dreaming writes evidence, a later call receives original findings and can query without recording a business delivery', async (t) => {
+function hasRipgrep(): boolean {
   const rg = spawnSync('rg', ['--version'], {
     windowsHide: true,
     timeout: 5000,
   });
-  const missingRg =
-    rg.error && 'code' in rg.error && rg.error.code === 'ENOENT';
-  if (missingRg) {
-    t.diagnostic('Testing material_grep without ripgrep on PATH.');
-  } else {
-    assert.ifError(rg.error);
-    assert.equal(rg.status, 0);
-  }
+  if (rg.error && 'code' in rg.error && rg.error.code === 'ENOENT')
+    return false;
+  assert.ifError(rg.error);
+  assert.equal(rg.status, 0);
+  return true;
+}
+
+test('material_grep keeps capped matches when ripgrep closes stdin early', async (t) => {
+  if (!hasRipgrep()) return t.skip('Requires ripgrep');
+  const { manager, lib } = await setup(t, runWorker, async () =>
+    assert.fail('Search must not invoke an Agent'),
+  );
+  const { memory } = await Recipe.load(
+    join(manager.rootDirectory, 'recipe.yaml'),
+    manager.options.registry,
+  );
+  assert.ok(memory);
+  const tools = new MemoryTools({ role: 'consumer', config: memory, lib });
+  const ref = lib.saveMaterial({
+    name: 'long log',
+    view: 'training',
+    // Force the writer to outlive rg --max-count on Windows.
+    text: 'match first\n'.repeat(100) + 'match later\n'.repeat(150000),
+  });
+  tools.grant({ evidence: [ref] });
+  const search = (pattern: string) =>
+    tools.execute('material_grep', { ref, pattern }, () => {}, t.signal);
+  const expected = Array.from({ length: 100 }, (_, i) => ({
+    line: i + 1,
+    text: 'match first',
+  }));
+  assert.deepEqual(await search('match'), {
+    matches: expected,
+    truncated: true,
+  });
+  assert.deepEqual(await search('first'), {
+    matches: expected,
+    truncated: false,
+  });
+  assert.deepEqual(await search('absent'), { matches: [], truncated: false });
+  await assert.rejects(search('['), /Unable to search material/);
+});
+
+test('Dreaming writes evidence, a later call receives original findings and can query without recording a business delivery', async (t) => {
+  const missingRg = !hasRipgrep();
+  if (missingRg) t.diagnostic('Testing material_grep without ripgrep on PATH.');
   const steps: string[] = [];
   const delivered: JsonObject[] = [];
   let ref = '';

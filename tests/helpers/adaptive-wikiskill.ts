@@ -14,6 +14,7 @@ import { managerFixture, measurementFixture } from './manager-fixture.js';
 import { processRuntime } from './adaptive-trust.js';
 export async function wikiFixture(
   options: {
+    plugins?: OperationDefinition[];
     agent?: OperationDefinition;
     reflection?: OperationDefinition;
     patch?: JsonObject;
@@ -39,6 +40,7 @@ export async function wikiFixture(
     options.agent ?? plugin('wiki.agent', agentContract, unavailable);
   const f = await managerFixture(unavailable, {
     plugins: [
+      ...(options.plugins ?? []),
       agent,
       plugin('wiki.selector', metricSelectorContract, unavailable),
       plugin('wiki.proposer', proposerContract, async (raw) => {

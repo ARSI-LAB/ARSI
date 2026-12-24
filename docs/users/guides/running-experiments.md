@@ -205,3 +205,7 @@ Metrics that share a display label include their recorded metric names so distin
 | Budget exceeded or request timed out                              | Check the operation and evaluation counts, wall time, individual request time, full Agent time and benchmark time. See [limits](configuration.md#limits-and-budgets). |
 | Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                |
 | Memory or Reflection rejected an update                          | Inspect saved reasons and subsequent flow. The experiment can continue with the previous Memory snapshot or plugin revision after an update fails. Cancellation and experiment-wide budget exhaustion still stop the experiment.                                   |
+
+### Official evaluation
+
+Declare `evaluationProtocol` to have the Manager assign every submitted candidate to the complete validation split. The evaluator receives `candidateRef` and `taskIds` and returns a recorded Measurement. Give it its own registered identity. Each required repeat is a separate call. The host checks item identities, scores, coverage, call identity and content, recomputes the mean, retains ties, then freezes the incumbent for the test split. An empty feedback list defers ranking until search ends. Budget exhaustion leaves unfinished assignments pending.

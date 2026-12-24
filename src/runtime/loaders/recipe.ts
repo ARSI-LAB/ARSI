@@ -1,5 +1,6 @@
 import {
   resolveTrustLock,
+  graderDigest,
   type TrustLock,
   type TrustOptions,
 } from './trust.js';
@@ -307,7 +308,32 @@ export class Recipe {
     ] as const)
       if (data[field] !== undefined)
         Object.assign(security, { [field]: data[field] });
+    const protocol = security.evaluationProtocol;
+    if (protocol) {
+      const { evaluator } = protocol;
+      const registered = registry.get(evaluator.plugin);
+      validate(
+        registered.configSchema,
+        evaluator.config,
+        'evaluationProtocol.evaluator.config',
+      );
+      evaluator.config = resolveConfig(
+        evaluator.config,
+        directory,
+        registered.configSchema,
+      );
+      if (
+        policy.id === 'policy.wikiskill' &&
+        resolvedPolicyConfig.stopAtScore != null
+      )
+        throw new Error(
+          'stopAtScore requires feedback unavailable to this Policy',
+        );
+    }
     const trust = resolveTrustLock({
+      ...(protocol
+        ? { graderResources: await graderDigest(protocol, registry) }
+        : {}),
       options: security,
       bindings,
       reflection,

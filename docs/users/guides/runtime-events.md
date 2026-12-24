@@ -302,3 +302,5 @@ const candidateRef = await ctx.recordCandidate(artifactRef, parentCandidateRef);
 - **Terminal listeners perform cleanup only.** In `rsi/experiment-finished`, read records, flush logs, or release local resources; do not start new controlled business calls.
 - **Recovery resumes pending boundaries.** The executor checkpoints a serial boundary before dispatch and marks it complete after all listeners return. An interruption in between can deliver the same boundary again. Listeners that persist effects should identify the boundary by experiment, Policy scope, boundary kind, step path, and iteration. Completed boundaries and saved fact notifications are skipped on resume.
 - **The Runtime cleans up subscriptions.** Plugins must release their own files, connections, and other resources in `dispose()`.
+
+A protected run records last verified results and pending validation counts under `official`. The Manager stores assignment receipts separately from Policy State and checks committed evaluator calls on recovery. Ordinary measurement notifications alone do not establish adoption.

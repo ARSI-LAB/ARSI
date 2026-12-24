@@ -1,3 +1,6 @@
+import { lstat, readFile } from 'node:fs/promises';
+import { configPathFields, isResourceUrl } from '../../shared/paths.js';
+import { readArtifactFiles } from '../storage/index.js';
 import type { RecipeDeclaration } from '../../contracts/recipe.js';
 import type { Binding } from './binding.js';
 import type { ReflectionConfig } from '../evolution/schema.js';
@@ -19,14 +22,43 @@ type TrustInput = {
   reflection?: ReflectionConfig;
   registry: Registry;
   memory?: string;
+  graderResources?: string;
 };
 export type TrustLock = NonNullable<ReturnType<typeof resolveTrustLock>>;
+export async function graderDigest(
+  protocol: NonNullable<TrustOptions['evaluationProtocol']>,
+  registry: Registry,
+): Promise<string> {
+  const { plugin, config } = protocol.evaluator;
+  const definition = registry.get(plugin);
+  const sources: Record<string, string> = {};
+  for (const { reference, pointer, kind } of configPathFields(
+    definition.configSchema,
+    config,
+  )) {
+    if (isResourceUrl(reference))
+      throw new Error('Official scoring resources require a locked local copy');
+    const info = await lstat(reference);
+    if (kind === 'directory' && info.isDirectory())
+      sources[pointer] = digest(await readArtifactFiles(reference));
+    else if (kind === 'file' && info.isFile())
+      sources[pointer] = digest((await readFile(reference)).toString('base64'));
+    else throw new Error('Invalid official scoring resource ' + pointer);
+  }
+  return digest({
+    sources,
+    contract: definition.contract,
+    implementation: registry.identity(plugin),
+    config,
+  });
+}
 export function resolveTrustLock({
   options,
   bindings,
   reflection,
   registry,
   memory,
+  graderResources,
 }: TrustInput) {
   const {
     pluginRuntime: runtime,
@@ -71,6 +103,7 @@ export function resolveTrustLock({
       grants.immutable.map((name) => [name, registry.identity(plugins[name])]),
     ),
     ...(isolation ? { isolation } : {}),
+    ...(graderResources ? { graderResources } : {}),
     ...(official ? { evaluator: registry.identity(official) } : {}),
     optionsDigest: digest(options),
   };

@@ -1,3 +1,5 @@
+import { graderDigest } from '../loaders/trust.js';
+import { OfficialEvaluation, officialBinding } from './official-evaluation.js';
 import { verifyBackend } from '../services/plugin-execution/executor.js';
 import { grantedFields } from '../evolution/schema.js';
 import { verifyFinalMeasurement } from './delivery.js';
@@ -456,6 +458,7 @@ export class Manager {
     const facts = this.records(id);
     let execution: RuntimeContext;
     const records = new ExperimentRecords(id, facts);
+    let official: OfficialEvaluation | undefined;
     const attempt = options[workerAttempt];
     const onReusedCalls = continuing ? options.onReusedCalls : undefined;
     const reported = new Set<string>();
@@ -918,10 +921,8 @@ export class Manager {
           controller.signal,
           recipe.trust?.isolation,
         );
-      if (recipe.security.evaluationProtocol)
-        throw new Error(
-          'Formal evaluation requires an enabled protocol driver',
-        );
+      const protocol = recipe.security.evaluationProtocol;
+      const grader = protocol?.evaluator;
       const policy = recipe.policy;
       const bindings: Record<string, Binding> = Object.fromEntries(
         Object.entries(recipe.bindings).map(([name, binding]) => [
@@ -961,7 +962,10 @@ export class Manager {
         records,
         artifacts,
         this.options.registry,
-        (bindingId) => activation.bindings[bindingId]?.plugin,
+        (bindingId) =>
+          bindingId === officialBinding
+            ? grader?.plugin
+            : activation.bindings[bindingId]?.plugin,
       );
       const sources =
         memory || reflection ? new Map<string, string[]>() : undefined;
@@ -985,7 +989,9 @@ export class Manager {
         binding: (name) =>
           name === '_application'
             ? recipe.application.toJSON()
-            : activation.bindings[name],
+            : name === officialBinding
+              ? grader
+              : activation.bindings[name],
         operation: (bindingId, binding) =>
           instances.acquire(bindingId, binding),
         admit(ctx, publish) {
@@ -1018,7 +1024,7 @@ export class Manager {
           throw new Error(`Binding ${name} does not implement contract.agent`);
         return agentExecutionTimeoutMs(definition.configSchema, binding.config);
       });
-      const invokeBinding = (
+      const dispatchBinding = (
         binding: string,
         input: JsonValue,
         caller: RuntimeContext,
@@ -1037,6 +1043,28 @@ export class Manager {
               path,
             )
           : calls.invoke(binding, input, caller, path);
+      const invokeBinding = async (
+        binding: string,
+        input: JsonValue,
+        caller: RuntimeContext,
+        path?: string,
+      ): Promise<JsonValue> => {
+        if (binding === officialBinding)
+          throw new Error('Official evaluation is Runtime owned');
+        if (official) {
+          const selected = activation.bindings[binding];
+          if (selected) {
+            const projection = official.project(
+              this.options.registry.get(selected.plugin).contract.id,
+              input,
+            );
+            if (projection) return projection;
+          }
+        }
+        const result = await dispatchBinding(binding, input, caller, path);
+        if (official && caller.callId === 'root') await official.settle();
+        return result;
+      };
       const admit = <T>(work: () => Promise<T>): Promise<T> =>
         dispatch ? dispatch.run(work) : work();
       services = execution.extend({
@@ -1060,7 +1088,14 @@ export class Manager {
           return experimentFacts.readCandidate(ref, this);
         },
         async readMeasurement(this: RuntimeContext, ref) {
-          return experimentFacts.readMeasurement(ref, this);
+          const value = await experimentFacts.readMeasurement(ref, this);
+          if (
+            protocol &&
+            value.evaluator.pluginId === protocol.evaluator.plugin &&
+            this.bindingId !== '_root'
+          )
+            throw new Error('Denied official measurement access');
+          return value;
         },
         async recordCandidate(this: RuntimeContext, artifactRef, parentRef) {
           const ctx = this;
@@ -1070,6 +1105,7 @@ export class Manager {
             parentRef,
             ctx,
           );
+          await official?.submit(ref);
           try {
             services.event.emit('rsi/candidate-recorded', {
               experimentId: id,
@@ -1127,6 +1163,10 @@ export class Manager {
           return admit(() => invokeAgent.call(this, ref, input, options));
         },
         async readEvidence(this: RuntimeContext, refs, options) {
+          if (protocol)
+            for (const ref of refs)
+              if (ref.startsWith('measurement-'))
+                await this.readMeasurement(ref);
           return experimentFacts.readEvidence(refs, options, this);
         },
         async withInstance(
@@ -1191,6 +1231,25 @@ export class Manager {
           registrations.set(b.plugin, this.options.registry.retain(b.plugin));
       }
       const root = context('_root', 'root');
+      if (protocol && recipe.trust) {
+        official = new OfficialEvaluation({
+          lock: recipe.trust.digest,
+          protocol,
+          records,
+          artifacts,
+          invoke: async (input, path) => {
+            if (
+              (await graderDigest(protocol, this.options.registry)) !==
+              recipe.trust?.graderResources
+            )
+              throw new Error(
+                'Official evaluator or scoring resources changed',
+              );
+            return calls.invoke(officialBinding, input, root, path);
+          },
+        });
+        await official.restore();
+      }
       const requirement = recipe.delivery;
       const checkDelivery = requirement
         ? (output: JsonValue) =>
@@ -1292,6 +1351,10 @@ export class Manager {
         initial = object(await businessWait(admit(initialize)));
       }
       await saveRunning();
+      if (official) {
+        await official.submit(string(initial.initialCandidateRef));
+        await businessWait(official.settle());
+      }
       try {
         services.event.emit('rsi/experiment-started', experimentInfo);
       } catch (error) {
@@ -1315,7 +1378,8 @@ export class Manager {
           routing: {
             committedOutput(path, binding) {
               // Uncheckpointed Agent receipts require admission and request matching.
-              if (reflection || isAgentBinding(binding)) return undefined;
+              if (official || reflection || isAgentBinding(binding))
+                return undefined;
               const call = retryCalls?.get(path);
               if (call?.status !== 'succeeded' || call.output === undefined)
                 return undefined;
@@ -1336,11 +1400,13 @@ export class Manager {
           incrementalCheckpoint: checkpoints,
         }).then(
           async (output) => {
+            if (official) output = await official.finish(output);
             await checkDelivery?.(output);
             return { status: 'succeeded' as const, output };
           },
           (error: unknown) => {
-            if (!(error instanceof PolicyOutputUnavailableError)) throw error;
+            if (official || !(error instanceof PolicyOutputUnavailableError))
+              throw error;
             return {
               status: 'degraded' as const,
               outputUnavailableReason: error.message,
@@ -1356,6 +1422,7 @@ export class Manager {
       const complete: JsonObject = {
         ...(await this.get(id)),
         ...result,
+        ...(official ? { official: official.summary } : {}),
         ...(requirement
           ? {
               finalMeasurement:
@@ -1440,6 +1507,7 @@ export class Manager {
           : {}),
         status,
         ...(recipe.delivery ? { finalMeasurement: 'unmet' } : {}),
+        ...(official ? { official: official.summary } : {}),
         evolution: activeEvolution?.summary ??
           previous.evolution ?? {
             memoryRef: null,

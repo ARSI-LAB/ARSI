@@ -211,3 +211,5 @@ arsi run my-experiment/recipe.yaml --id baseline-01 --plugin-dir ./my-extension
 ```
 
 更多扩展加载说明见[注册插件](writing-plugins_zh.md#第二步注册插件)。修改未完成实验使用的 Policy 前，先核对[恢复要求](running-experiments_zh.md#取消与恢复)。
+
+受保护实验可请求已授权的训练题。完整验证请求返回不透明投影，测试请求推迟至冻结之后执行。WikiSkill 使用当前候选投影，需留空 `stopAtScore`。Runtime 负责提交正式选择，Policy 可保留自己的搜索偏好。

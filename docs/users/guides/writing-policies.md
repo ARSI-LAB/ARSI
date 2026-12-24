@@ -211,3 +211,5 @@ arsi run my-experiment/recipe.yaml --id baseline-01 --plugin-dir ./my-extension
 ```
 
 See [Register the plugin](writing-plugins.md#step-2-register-the-plugin) for more loading details. Before changing a Policy used by an unfinished experiment, check the [recovery requirements](running-experiments.md#cancellation-and-resume).
+
+For a protected run, training requests can use authorized training tasks. Complete validation requests receive opaque projections. Final test requests are deferred until freeze. WikiSkill uses the incumbent projection and requires `stopAtScore` to be unset. Only the Runtime commits official selection. A Policy may keep independent search preferences.

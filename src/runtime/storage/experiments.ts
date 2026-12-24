@@ -30,6 +30,7 @@ import {
 } from './history.js';
 
 const byExperiment = new Set([
+  'official',
   'experiments',
   'definitions',
   'controls',
@@ -58,6 +59,7 @@ const folders = new Map([
   ['policy-trigger-checkpoints', 'runtime/checkpoints/triggers'],
 ]);
 const singleFiles = new Map([
+  ['official', 'runtime/official.json'],
   ['controls', 'runtime/control.json'],
   ['watchdog-startups', 'watchdog/startup.json'],
   ['cleanup', 'runtime/cleanup.json'],

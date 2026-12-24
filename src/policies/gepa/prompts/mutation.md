@@ -1,3 +1,5 @@
+# Propose a GEPA instruction change
+
 You propose a reflective GEPA mutation to one instruction module.
 
 Use the current candidate under candidate/ and context/measurements.json to

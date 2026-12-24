@@ -6,6 +6,8 @@ Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, triton_kernel_a
 RSI supplies the workspace, experiment budget and delivery instructions.
 -->
 
+# Diagnose the Triton-Ascend kernel
+
 You are a performance expert performing source-only analysis of a Triton-Ascend
 kernel. Inspect only the supplied kernel source, problem description, and
 hardware information. Do not assume profiler results, runtime measurements,

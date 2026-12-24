@@ -317,10 +317,37 @@ test('Runtime never restarts a round with unconfirmed cleanup', async (t) => {
   );
 });
 
+test('sealed cleanup leaves a linked session entry target intact', async (t) => {
+  const { directory, execute } = await agentFixture(t);
+  let owner: string | undefined;
+  await execute(
+    {
+      async execute(input) {
+        owner = dirname(string(object(input).cwd));
+        await symlink(
+          directory,
+          join(owner, 'session-link'),
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
+        return { text: 'Finished.' };
+      },
+      async dispose() {},
+    },
+    { cwd: directory, message: 'Read the candidate.' },
+  );
+  assert.ok(owner);
+  await assert.rejects(access(owner), { code: 'ENOENT' });
+  assert.equal(
+    await readFile(join(directory, 'candidate/input.txt'), 'utf8'),
+    'original',
+  );
+});
+
 for (const [code, target] of [
   ['EPERM', 'workspace'],
   ['EACCES', 'owner'],
   ['EIO', 'workspace'],
+  ['EIO', 'sibling'],
 ] as const) {
   test(`Agent delivery after ${target} cleanup reports ${code}`, async (t) => {
     const { context, directory, execute } = await agentFixture(t);
@@ -331,6 +358,7 @@ for (const [code, target] of [
     };
     let owner: string | undefined;
     let workspace: string | undefined;
+    let sibling: string | undefined;
     let runs = 0;
     const operation: Operation = {
       async execute(input) {
@@ -338,13 +366,15 @@ for (const [code, target] of [
         const cwd = string(object(input).cwd);
         workspace = cwd;
         owner = dirname(cwd);
+        sibling = join(owner, 'session.json');
+        await writeFile(sibling, '{}');
         await writeFile(join(cwd, 'candidate/output.txt'), 'delivered');
         return { text: 'Finished.' };
       },
       async dispose() {},
     };
     const original = fs.promises.rm;
-    let attemptedOwner = false;
+    const mixed = target === 'sibling';
     const warnings = t.mock.method(
       getLogger(['arsi', 'runtime', 'cleanup']),
       'warn',
@@ -353,17 +383,13 @@ for (const [code, target] of [
       fs.promises,
       'rm',
       async (...args: Parameters<typeof rm>) => {
-        if (args[0] === owner) attemptedOwner = true;
-        // Recursive rm can report a denied child while removing the owner.
-        if (
-          args[0] === owner ||
-          (target === 'workspace' && args[0] === workspace)
-        ) {
+        // A single recursive removal can report only the first error.
+        if (args[0] === owner || (target !== 'owner' && args[0] === workspace))
           throw Object.assign(new Error('cleanup denied'), {
-            code,
-            path: target === 'workspace' ? workspace : owner,
+            code: mixed ? 'EPERM' : code,
           });
-        }
+        if (mixed && args[0] === sibling)
+          throw Object.assign(new Error('session cleanup failed'), { code });
         await original(...args);
       },
     );
@@ -387,8 +413,9 @@ for (const [code, target] of [
         assert.equal(warning.code, code);
         assert.equal(warning.callId, context.callId);
         assert.match(string(warning.owner), /^[a-f0-9]{64}$/);
+        assert.ok(sibling);
+        await assert.rejects(access(sibling), { code: 'ENOENT' });
       }
-      assert.ok(attemptedOwner);
       assert.equal(runs, 1);
       assert.equal(
         (await context.facts.read('agent-delivery', 'agent')).phase,

@@ -4,6 +4,7 @@ import {
   mkdir,
   mkdtemp,
   open,
+  readdir,
   realpath,
   rm,
   writeFile,
@@ -123,6 +124,36 @@ async function verifiedRoot(directory: string): Promise<string> {
   if (!(await lstat(root)).isDirectory() || (await realpath(root)) !== root)
     throw new ArtifactEntryError('Agent replaced the task project directory');
   return root;
+}
+
+/** A denied workspace must not mask an independent session file failure. */
+export async function removeSealedSession(
+  owner: string,
+): Promise<string | undefined> {
+  let denied: string | undefined;
+  const recordDenial = (error: unknown): void => {
+    if (isMissing(error)) return;
+    if (
+      !(error instanceof Error) ||
+      !('code' in error) ||
+      (error.code !== 'EPERM' && error.code !== 'EACCES')
+    )
+      throw error;
+    denied ??= error.code;
+  };
+  let entries: string[];
+  try {
+    if ((await verifiedRoot(owner)) !== owner)
+      throw new ArtifactEntryError('Agent redirected its session directory');
+    entries = await readdir(owner);
+  } catch (error) {
+    recordDenial(error);
+    return denied;
+  }
+  for (const name of entries)
+    await removePrivateTree(join(owner, name)).catch(recordDenial);
+  if (!denied) await removePrivateTree(owner).catch(recordDenial);
+  return denied;
 }
 
 export async function captureAgentDirectory(

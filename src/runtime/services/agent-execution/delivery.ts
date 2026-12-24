@@ -36,6 +36,7 @@ import {
   captureEditItems,
   prepareAgentDeliveryDirectory,
   prepareEditAttempt,
+  removeSealedSession,
   reopenEditDirectory,
   verifyEditSnapshot,
   restoreAcceptedEdits,
@@ -464,32 +465,22 @@ export async function deliverAgentTask(
       `Agent delivery incomplete after ${maxSupplements} supplements. ${checkpoint!.missing}`,
     );
   } finally {
-    if (!preserveWorkspace && !returned) {
-      try {
-        // After sealing, remove the entire session in one pass so a denied
-        // task directory cannot prevent an attempt to clean its siblings.
-        if (!sealed && directory) await removePrivateTree(directory);
-        if (!checkpoint?.session || round > maxSupplements)
-          await removePrivateTree(agentSessionDirectory);
-      } catch (error) {
-        // A sealed delivery can already be replayed without the working copy.
-        if (
-          !sealed ||
-          !(error instanceof Error) ||
-          !('code' in error) ||
-          (error.code !== 'EPERM' && error.code !== 'EACCES')
-        )
-          throw error;
+    if (sealed) {
+      const code = await removeSealedSession(agentSessionDirectory);
+      if (code)
         logger.warn(
           'Could not remove agent-delivery/{owner} after sealing {callId} ({code})',
           {
             experimentId: context.experimentId,
             callId: context.callId,
             owner: basename(agentSessionDirectory),
-            code: error.code,
+            code,
           },
         );
-      }
+    } else if (!preserveWorkspace && !returned) {
+      if (directory) await removePrivateTree(directory);
+      if (!checkpoint?.session || round > maxSupplements)
+        await removePrivateTree(agentSessionDirectory);
     }
   }
 }

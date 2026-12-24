@@ -252,3 +252,5 @@ On Evaluator cancellation, RSI asks the SDK to stop its probes and clean up. The
 ## Executor requirements
 
 Recipe loading rejects unmet isolation requirements before initialization. The Node process backend supports `separateProcess`. It provides no hostile-code confinement. A request for `untrusted` execution fails on this backend.
+
+For Recipes with `pluginRuntime`, doctor checks the selected execution backend. A worker launch checks its effective isolation and configuration again before loading code. The built-in backend supports cooperative code in a separate process.

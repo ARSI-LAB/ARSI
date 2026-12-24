@@ -742,6 +742,12 @@ try {
  }
  const installed=new URL('./node_modules/arsi/dist/src/',import.meta.url);
  const {validate}=await import(new URL('shared/schema.js',installed));
+ const {buildPlugin}=await import(new URL('runtime/services/plugin-execution/build.js',installed));
+ const generated=await buildPlugin({files:{'index.ts':\`import {defineContract,type OperationDefinition} from 'arsi/contracts';
+ export default {id:'consumer.probe',configSchema:true,capabilities:{services:[]},
+ contract:defineContract({id:'probe',input_schema:true,output_schema:{type:'number'}}),
+ async create(){return {async execute(){return process.pid>0?1:0},async dispose(){}}}} satisfies OperationDefinition;\`},samples:[{input:null,output:1}]},AbortSignal.timeout(20000));
+ assert.equal(generated.metadata.id,'consumer.probe');
  assert.equal(operatorProposerContract.id,'contract.proposer-operator');
  const firstProposal={action:'propose',phase:'static',entryCandidateRef:'entry',baselineMeasurementRef:'baseline',attempt:1,goal:'Improve',analysisRef:null,historyRef:null};
  const repairProposal={action:'repair',phase:'static',failedCandidateRef:'failed',measurementRef:'measurement',analysisRef:'analysis',historyRef:null,attempt:1,repairIndex:1,goal:'Repair'};

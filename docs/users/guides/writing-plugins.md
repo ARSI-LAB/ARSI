@@ -459,3 +459,7 @@ Registrations in a host only apply to that Runtime. A separately started CLI loa
 ## Operation privileges
 
 Declare required `capabilities.services` and config references such as `capabilities.bindings.agentRef` with a contract ID. The host decides which requests are allowed. A declaration alone confers no privileges.
+
+### Build a worker operation
+
+Use a TypeScript `index.ts` with a default export that satisfies `OperationDefinition`. Include `capabilities.services` even when empty. Use local relative imports with `.js` extensions and `arsi/contracts`. A `*.test.ts` module exports a default function taking the operation and the test context. The process provides empty mock evidence. Use samples to check concrete input and output against the contract. Builds use strict NodeNext type checking, ESM bundling and a separate disposable test process. A change in source, tests, config or toolchain invalidates the preview. The running process receives no parent environment variables.

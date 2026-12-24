@@ -1,3 +1,4 @@
+import { verifyBackend } from '../services/plugin-execution/executor.js';
 import { grantedFields } from '../evolution/schema.js';
 import { verifyFinalMeasurement } from './delivery.js';
 import { ObservationQueries } from '../services/observation.js';
@@ -911,6 +912,12 @@ export class Manager {
             : {}),
         });
       }
+      if (recipe.security.pluginRuntime)
+        await verifyBackend(
+          recipe.security.pluginRuntime.execution,
+          controller.signal,
+          recipe.trust?.isolation,
+        );
       if (recipe.security.evaluationProtocol)
         throw new Error(
           'Formal evaluation requires an enabled protocol driver',

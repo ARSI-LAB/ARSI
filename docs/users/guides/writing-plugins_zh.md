@@ -459,3 +459,7 @@ try {
 ## Operation 权限
 
 通过 `capabilities.services` 声明所需服务，通过 `capabilities.bindings.agentRef` 等配置引用声明依赖契约 ID。宿主决定允许哪些请求。声明本身不授予权限。
+
+### 构建子进程插件
+
+在 TypeScript `index.ts` 中默认导出满足 `OperationDefinition` 的定义，显式填写 `capabilities.services`，无需服务时填空数组。支持使用带 `.js` 扩展名的本地相对导入和 `arsi/contracts`。`*.test.ts` 默认导出接收操作实例及测试上下文的函数，证据服务返回空的模拟数据。可用样例按契约核验输入输出。构建会执行严格的 NodeNext 类型检查、打包 ESM 并在独立临时进程运行测试。更改源码、测试、配置或工具链会使预览失效。插件进程不继承宿主环境变量。

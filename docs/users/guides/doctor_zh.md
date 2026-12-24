@@ -252,3 +252,5 @@ Evaluator 取消时，RSI 请求 SDK 结束探测并清理资源。SDK 最长有
 ## 执行器要求
 
 加载 Recipe 时在初始化前拒绝不满足的隔离要求。Node 子进程后端支持 `separateProcess`，无法提供恶意代码强隔离。该后端拒绝 `untrusted` 执行请求。
+
+配置 `pluginRuntime` 后，doctor 会检查选定的执行后端。启动 Worker 前会再次检查实际隔离能力和配置。内置后端支持在独立进程中运行协作式代码。

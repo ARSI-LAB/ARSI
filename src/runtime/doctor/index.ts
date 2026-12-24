@@ -1,3 +1,4 @@
+import { verifyBackend } from '../services/plugin-execution/executor.js';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
@@ -163,6 +164,12 @@ export async function doctorRecipe(
       rootDirectory: sourceRuntime.context.rootDirectory,
       runtimeDirectory: sourceRuntime.manager.directory,
     });
+    if (recipe.security.pluginRuntime)
+      await verifyBackend(
+        recipe.security.pluginRuntime.execution,
+        signal,
+        recipe.trust?.isolation,
+      );
     await readWatchdogPrompt(recipe.sourcePath, recipe.watchdog);
   } catch (error) {
     signal.throwIfAborted();

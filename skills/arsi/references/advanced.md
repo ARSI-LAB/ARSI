@@ -35,7 +35,7 @@ Relative paths resolve from the file that declares them. Each configuration reje
 
 | Field | Applies to | Required | Allowed values / defaults |
 | --- | --- | --- | --- |
-| `library`, `shared` | Memory | No | One local directory name (default `default`) and an optional Git repository. The first push publishes the whole library with referenced evidence on `arsi-memory`. Choose a new library to keep prior work local. |
+| `library`, `shared`, `sharedBranch` | Memory | No | `library` names a local directory (default `default`). Set `shared` to a Git repository and optionally set `sharedBranch` to a short branch name (default `arsi-memory`). The first push publishes the whole library with referenced evidence. Choose a new library when changing repositories or branches. |
 | `trigger` | Both | No | `every` is a positive count (default 1). Memory accepts `on: loop` (default) or `after-step` and checks pending calls at normal completion. Reflection accepts `loop-iteration` (default), `loop-end`, `experiment-end` or `after-step`. `after-step` requires a unique serial `step` outside parallel `foreach` branches. |
 | `evidence` | Both | No | `view` defaults to `training`. Use `execution` for pure execution material or `training-summary` for feedback summaries. Select steps and bindings with `includeSteps`, `excludeSteps`, `includeBindings` and `excludeBindings`. Memory limits each newly attached or pushed item with `maxMaterialBytes` (262144 by default). Reflection also accepts `memory` as a source of consolidation receipts. |
 | `targets` | Memory | No | Use `include` and `exclude` arrays of caller binding names. All business callers participate by default. Enabled Reflection receives tools and recommendations separately. |

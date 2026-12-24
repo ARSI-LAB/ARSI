@@ -116,7 +116,7 @@ budget: {}
 - **Recommendations** can each supply up to 12 findings and take up to 600 seconds. Tool calls have no default count limit.
 - **Consolidation and recommendations share an Agent by default.** If the Policy declares exactly one Agent, Memory reuses it. With zero or multiple Agents, Memory uses the built-in `agent.pi`.
 - **Choose an Agent** that can use the supplied Memory tools and read local files. DSH and OpenCode can also perform consolidation and recommendation.
-- **Sharing** is off by default. Omitting `shared` keeps the library local.
+- **Sharing** is off by default. Omit both `shared` and `sharedBranch` to keep the library local.
 
 ### Customize the configuration
 
@@ -141,7 +141,7 @@ budget: { timeoutSeconds: 300 }
 
 | Setting | Usage |
 | --- | --- |
-| `library`, `shared` | Use a single directory name for the library. To reuse findings across machines, see [Enable sharing](#enable-sharing). |
+| `library`, `shared`, `sharedBranch` | Use a single directory name for the library. For a Git repository and optional branch, see [Enable sharing](#enable-sharing). |
 | `targets.include`, `targets.exclude` | Specify business binding names. Include first, then exclude. `include: []` selects no business bindings. Enabled Reflection participates separately. |
 | `trigger` | Set the [consolidation timing and frequency](#consolidation-timing-and-frequency). The default is once per top-level iteration. |
 | `evidence.view` | `training` includes training feedback and execution material. `training-summary` allows only training feedback summaries. `execution` allows pure execution material only. |
@@ -203,7 +203,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-Use `--dry-run` to check the configuration source, library, Git repository, Agent and pending calls without writing to the library, calling a model or contacting Git. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
+Use `--dry-run` to check the configuration source, library, Git repository, effective branch, Agent and pending calls without writing to the library, calling a model or contacting Git. Check `warnings` for a local library bound to a different repository or branch. Backfill processes only pending calls in the target library. It never reruns business steps or calls the Recommender.
 
 Backfill uses the experiment’s locked Memory settings, or built-in defaults if Memory was disabled. `--config` replaces the settings for this invocation and resolves from the current directory. Set `CALL_ID` to a business call ID from the preview. Repeat `--call` to select several. Backfill respects `evidence` and `budget` and ignores `trigger` and `targets`.
 
@@ -211,26 +211,28 @@ Press Ctrl+C to cancel backfill. The CLI exits with code `130`. Unfinished calls
 
 ## Enable sharing
 
-To reuse findings across machines, point each machine’s `memory.yaml` at the same Git repository. Set `library` to the local library name and `shared` to the URL of an existing repository.
+To reuse findings across machines, point each machine’s `memory.yaml` at the same Git repository and branch. Set `library` to the local library name and `shared` to the URL of an existing repository. With `shared` set, `sharedBranch` defaults to `arsi-memory`. To choose another branch, enter its short name without `refs/heads/`. Setting `sharedBranch` requires `shared`.
 
 **The first push uploads all existing topics, links and complete referenced evidence from the selected library.** Choose a fresh library name to keep earlier experience local.
 
 ```yaml
 library: team
 shared: git@github.com:my-team/my-project.git
+sharedBranch: memory/team
 ```
 
 ```mermaid
 flowchart LR
-    G["Git · arsi-memory"] -->|"Pull at startup and before review"| M["Three-way merge"]
+    G["Git · memory/team"] -->|"Pull at startup and before review"| M["Three-way merge"]
     M -->|"Clean"| K[("Local library")]
     M -->|"Conflict"| O["Organizer checks evidence"]
     O -->|"Resolved"| K
     K -->|"Push changes once conflicts are resolved"| G
 ```
 
-- Use noninteractive Git credentials over SSH or HTTPS. HTTPS also accepts `ARSI_MEMORY_GIT_TOKEN` from the environment. The first push needs permission to create `arsi-memory`. Keep tokens out of URLs and YAML.
-- One repository represents one shared graph, even with different local library names. The last sync is the merge base. Edits to different findings merge independently. The Organizer reviews incompatible edits to the same finding. Unresolved conflicts pause pushes. Git failures preserve local work. Backfill can sync manual edits even with no pending calls.
+- Use noninteractive Git credentials over SSH or HTTPS. HTTPS also accepts `ARSI_MEMORY_GIT_TOKEN` from the environment. The first push creates the selected branch if it is missing. Keep tokens out of URLs and YAML.
+- Each branch holds its own graph. A local library binds to one repository and branch. To switch either one, choose a new `library`. To copy existing findings into that library, use [offline transfer](#transfer-offline).
+- The last sync is the merge base. Edits to different findings merge independently. The Organizer reviews incompatible edits to the same finding. Unresolved conflicts pause pushes. Git failures preserve local work. Backfill can sync manual edits even with no pending calls.
 - Only `experiences/` and referenced `evidence/` travel on this branch. SQLite, processing state and experiment directories stay local. Oversized remote material is retained with a warning. Oversized new material pauses the push.
 
 ### Transfer offline
@@ -258,5 +260,5 @@ In the sample library below, choose `team` and search for `Concurrency 116`. The
 
 - `evidence.view` restricts supporting material. Finding text remains visible across the library. Separate training and held-out workloads with distinct libraries and repositories or disable sharing. A public read-only Dashboard hides evidence references and editing controls while exposing finding text.
 - Compare measured models, versions, hardware and workloads. `updatedAt` records editing time.
-- Libraries live under `.rsi/memory/<library>/`. Omitting `shared` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
+- Libraries live under `.rsi/memory/<library>/`. Omitting `shared` and `sharedBranch` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
 - When migrating, remove `goal`, `directory` and `implementation.config.prompt` from `memory.yaml`. Memory uses the experiment description, Policy inputs and visible business records to identify the objective.

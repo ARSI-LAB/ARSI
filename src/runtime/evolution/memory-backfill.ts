@@ -6,6 +6,7 @@ import { digest } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Manager } from '../manager/index.js';
 import { callIdentity } from '../manager/calls.js';
+import { defaultSharedBranch, MemoryGit } from '../storage/memory-git.js';
 import { experimentBindings } from './bindings.js';
 import { memoryConstraints, remember } from './memory.js';
 import { MemoryHistory } from './memory-history.js';
@@ -62,16 +63,16 @@ export function backfillMemory(
     )
       throw new Error('Unknown Memory Agent binding: ' + agentRef);
     const callIds = options.callIds && [...new Set(options.callIds)];
-    const selection = await new MemoryHistory(context, config).select(
-      'backfill',
-      callIds,
-      true,
-    );
+    const history = new MemoryHistory(context, config);
+    const selection = await history.select('backfill', callIds, true);
     const preview: JsonObject = {
       origin: id,
       source: file ?? (original ? 'experiment' : 'default'),
       library: config.library,
       shared: config.shared ?? null,
+      sharedBranch: config.shared
+        ? (config.sharedBranch ?? defaultSharedBranch)
+        : null,
       agent:
         agent && typeof agentRef === 'string'
           ? {
@@ -95,7 +96,17 @@ export function backfillMemory(
       dryRun: !!options.dryRun,
     };
     context.signal.throwIfAborted();
-    if (options.dryRun) return preview;
+    if (options.dryRun) {
+      if (config.shared) {
+        const warning = new MemoryGit(
+          history.lib,
+          config.shared,
+          config.sharedBranch,
+        ).bindingWarning();
+        if (warning) preview.warnings = [warning];
+      }
+      return preview;
+    }
     const stepPath =
       'backfill/' +
       digest({

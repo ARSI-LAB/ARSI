@@ -117,7 +117,7 @@ budget: {}
 - **推荐**每次最多注入 12 条发现，时限为 600 秒，默认不限制工具调用次数。
 - **整理和推荐默认共用同一个 Agent**。Policy 只声明了一个 Agent 时直接复用，未声明或声明了多个时使用内置的 `agent.pi`。
 - **选择 Agent 时**，请确认它能调用 Memory 工具并读取本地文件。DSH 和 OpenCode 也可以用于整理和推荐。
-- **共享**默认关闭。省略 `shared` 时，Memory 只读写本机库。
+- **共享**默认关闭。同时省略 `shared` 和 `sharedBranch` 时，Memory 只读写本机库。
 
 ### 自定义配置
 
@@ -142,7 +142,7 @@ budget: { timeoutSeconds: 300 }
 
 | 配置项                                                                             | 用法                                                                                                                          |
 | ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `library`、`shared`                                                              | 库名只能填单个目录名。要跨机器复用经验，见[开启共享](#开启共享)。                                                                                         |
+| `library`、`shared`、`sharedBranch`                                              | 库名只能填单个目录名。仓库和分支的设置见[开启共享](#开启共享)。                                                                                         |
 | `targets.include`、`targets.exclude`                                             | 用业务绑定名，先包含再排除。`include: []` 不接入任何业务绑定。已启用的 Reflection 单独接入。                                                                 |
 | `trigger`                                                                       | 设置[整理时机与频率](#整理时机与频率)。默认每轮顶层循环结束后整理一次。                                                                |
 | `evidence.view`                                                                 | `training` 允许训练反馈和执行材料。`training-summary` 只提供训练反馈汇总。`execution` 只提供纯执行材料。                                                   |
@@ -204,7 +204,7 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-先用 `--dry-run` 核对配置来源、库、共享仓库、Agent 和待整理调用。预览不写库、不调模型、不访问 Git。正式补录仅处理目标库中待整理的调用，不重跑业务步骤，也不调用 Recommender。
+先用 `--dry-run` 核对配置来源、库、共享仓库、实际分支、Agent 和待整理调用。本机库已经绑定其他仓库或分支时，预览会在 `warnings` 中提示。预览不写库、不调模型、不访问 Git。正式补录仅处理目标库中待整理的调用，不重跑业务步骤，也不调用 Recommender。
 
 默认使用实验锁定的 Memory 配置。原实验关闭了 Memory 时采用内置默认值。`--config` 相对当前目录，整份替换本次配置。`CALL_ID` 取预览中的业务调用编号，可重复传 `--call`。补录遵守 `evidence` 和 `budget`，不受 `trigger` 或 `targets` 限制。
 
@@ -212,26 +212,28 @@ arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 
 ## 开启共享
 
-要在多台机器间复用经验，让各自的 `memory.yaml` 指向同一个 Git 仓库。`library` 选择本机库，`shared` 指定远端仓库。将示例中的地址换成已有仓库的地址。
+要在多台机器间复用经验，让各自的 `memory.yaml` 指向同一个 Git 仓库的同一分支。`library` 选择本机库，`shared` 指定已有仓库的地址。只填 `shared` 时默认使用 `arsi-memory` 分支。要指定其他分支，在 `sharedBranch` 中填分支短名，省略 `refs/heads/` 前缀。设置 `sharedBranch` 时必须同时填写 `shared`。
 
 **首次推送会上传所选库已有的全部主题、关联和仍被引用的完整依据。** 如果历史经验应留在本机，先选一个全新的库名。
 
 ```yaml
 library: team
 shared: git@github.com:my-team/my-project.git
+sharedBranch: memory/team
 ```
 
 ```mermaid
 flowchart LR
-    G["Git · arsi-memory"] -->|"启动及整理前拉取"| M["三方合并"]
+    G["Git · memory/team"] -->|"启动及整理前拉取"| M["三方合并"]
     M -->|"无冲突"| K[("本机库")]
     M -->|"冲突"| O["Organizer 核对依据"]
     O -->|"确认取舍"| K
     K -->|"无冲突时推送变更"| G
 ```
 
-- 使用本机 Git 的非交互式 SSH 或 HTTPS 凭证。HTTPS 也可设置环境变量 `ARSI_MEMORY_GIT_TOKEN`。首次推送需要创建 `arsi-memory` 分支的权限。不要把令牌写进 URL 或 YAML。
-- 同一仓库对应一张共享图谱，本机库名可以不同。以上次同步为基准，不同发现独立合并。同一发现被改成不同内容时，由 Organizer 核对取舍。未解决的冲突会暂停推送，Git 失败时保留本机改动。即使没有待整理调用，补录也能同步手动编辑。
+- 使用本机 Git 的非交互式 SSH 或 HTTPS 凭证。HTTPS 也可设置环境变量 `ARSI_MEMORY_GIT_TOKEN`。指定分支不存在时，首次推送会创建该分支。不要把令牌写进 URL 或 YAML。
+- 每个分支各自保存一张经验图谱。一个本机库只绑定一个仓库和分支。要更换仓库或分支，请改用新的 `library`。需要把已有经验复制到新库时，见[离线传递](#离线传递)。
+- 以上次同步为基准，不同发现独立合并。同一发现被改成不同内容时，由 Organizer 核对取舍。未解决的冲突会暂停推送，Git 失败时保留本机改动。即使没有待整理调用，补录也能同步手动编辑。
 - 分支只保存 `experiences/` 和被引用的 `evidence/`，不上传 SQLite、整理状态或整个实验目录。远端已有的超限依据会保留并告警，超限的新依据会暂停推送。
 
 ### 离线传递
@@ -259,5 +261,5 @@ arsi memory import ./team.json --library review
 
 - `evidence.view` 限制材料回查，经验正文仍在同库共享。训练和留出评测需要隔离时，请分库并使用不同仓库或关闭共享。公开只读 Dashboard 隐藏依据引用和编辑入口，经验正文仍可见。
 - 优先比较实测模型、版本、硬件和负载。`updatedAt` 是编辑时间。
-- 库位于 `.rsi/memory/<library>/`。省略 `shared` 只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
+- 库位于 `.rsi/memory/<library>/`。同时省略 `shared` 和 `sharedBranch` 只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
 - 迁移旧配置时，从 `memory.yaml` 移除 `goal`、`directory` 和 `implementation.config.prompt`。整理时会结合实验描述、Policy 输入和可见的业务记录判断任务目标。

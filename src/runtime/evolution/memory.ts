@@ -42,6 +42,7 @@ export async function pullOnStartup(
     new ExperienceLibrary(context.dataDirectory, config.library),
     config.shared,
     config.maxMaterialBytes,
+    config.sharedBranch,
     context.signal,
   );
   try {
@@ -107,6 +108,7 @@ export async function remember(
           history.lib,
           config.shared,
           config.maxMaterialBytes,
+          config.sharedBranch,
           cycle.signal,
         );
         try {

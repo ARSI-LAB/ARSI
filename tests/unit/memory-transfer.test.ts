@@ -17,7 +17,10 @@ import {
 } from '../../src/runtime/services/memory-transfer.js';
 import { MemorySync } from '../../src/runtime/services/memory-sync.js';
 import { mergeMemory } from '../../src/runtime/services/memory-merge.js';
-import { checkShared } from '../../src/runtime/storage/memory-git.js';
+import {
+  checkShared,
+  checkSharedBranch,
+} from '../../src/runtime/storage/memory-git.js';
 
 async function setup(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'arsi-transfer-'));
@@ -132,6 +135,108 @@ test('Offline transfer validates the whole bundle before replacement and leaves 
     '--bad',
   ])
     assert.throws(() => checkShared(url));
+});
+
+test('Memory sharing accepts literal short branch names only', () => {
+  for (const branch of ['arsi-memory', 'team/v1.2', 'memory/团队-1'])
+    assert.equal(checkSharedBranch(branch), branch);
+  for (const branch of [
+    '',
+    'HEAD',
+    '@',
+    'refs/tags/release',
+    '-bad',
+    '/bad',
+    'bad/',
+    'a//b',
+    'a/.hidden',
+    'a.lock/b',
+    'a..b',
+    'a.',
+    'a@{1}',
+    'a b',
+    'a\nb',
+    'a\\b',
+    'a:b',
+    'a~b',
+    'a^b',
+    'a?b',
+    'a*b',
+    'a[b',
+  ])
+    assert.throws(() => checkSharedBranch(branch), /memory\.sharedBranch/);
+});
+
+test('Git sync keeps branches independent and binds each library to one target', async (t) => {
+  const { root, one, two } = await setup(t);
+  const remote = join(root, 'shared.git');
+  const git = (...args: string[]) =>
+    execFileSync('git', ['--git-dir', remote, ...args], {
+      encoding: 'utf8',
+      windowsHide: true,
+    }).trim();
+  git('init', '--bare', '-q', remote);
+  const sync = (lib: ExperienceLibrary, branch?: string) =>
+    new MemorySync(lib, remote, 262144, branch);
+  const original = sync(one);
+  await original.pull();
+  assert.equal(await original.publish(), 'pushed');
+  const originalHead = git('rev-parse', 'refs/heads/arsi-memory');
+  // An explicit default must also work with the original repository-only binding.
+  const explicit = sync(one, 'arsi-memory');
+  await explicit.pull();
+  assert.equal(await explicit.publish(), 'unchanged');
+
+  const branch = 'memory/team-a';
+  const team = sync(two, branch);
+  await team.pull();
+  assert.deepEqual(snapshotLibrary(two).experiences, []);
+  const ref = two.saveMaterial({
+    name: 'team log',
+    view: 'execution',
+    text: 'team only',
+  });
+  writeExperience(two, new MemoryReads(), {
+    topic: 'Team',
+    changes: [
+      {
+        op: 'add_observation',
+        observation: { finding: 'team result', evidence: [ref] },
+      },
+    ],
+  });
+  assert.equal(await team.publish(), 'pushed');
+  const fresh = new ExperienceLibrary(root, 'fresh');
+  const reader = sync(fresh, branch);
+  await reader.pull();
+  assert.deepEqual(snapshotLibrary(fresh), snapshotLibrary(two));
+  assert.equal(await reader.publish(), 'unchanged');
+  const teamHead = git('rev-parse', 'refs/heads/' + branch);
+  assert.notEqual(teamHead, originalHead);
+  assert.equal(git('rev-list', '--count', teamHead), '1');
+
+  await assert.rejects(
+    sync(one, branch).pull(),
+    /different shared repository or branch/,
+  );
+  await assert.rejects(
+    sync(two).pull(),
+    /different shared repository or branch/,
+  );
+  await assert.rejects(
+    sync(two, 'memory/team-b').pull(),
+    /different shared repository or branch/,
+  );
+  await original.pull();
+  assert.equal(await original.publish(), 'unchanged');
+  assert.equal(git('rev-parse', 'refs/heads/arsi-memory'), originalHead);
+  assert.equal(git('rev-parse', 'refs/heads/' + branch), teamHead);
+  assert.deepEqual(
+    git('for-each-ref', '--format=%(refname:short)', 'refs/heads').split(
+      /\r?\n/,
+    ),
+    ['arsi-memory', branch],
+  );
 });
 
 test(

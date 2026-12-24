@@ -577,6 +577,24 @@ test('Recipe toggles preserve or replace a Policy file and skip disabled configu
   assert.equal((await f.load({ memory: false })).memory, undefined);
 });
 
+test('only changing the effective shared branch changes the Memory configuration digest', async (t) => {
+  const f = await fixture(t, []);
+  const load = async (sharedBranch?: string) => {
+    await writeFile(
+      join(f.recipeDir, 'memory.yaml'),
+      JSON.stringify({
+        shared: 'git@github.com:example/experience.git',
+        sharedBranch,
+      }),
+    );
+    return (await f.load({ memory: { configFile: './memory.yaml' } })).memory!;
+  };
+  const implicit = await load();
+  assert.equal(implicit.sharedBranch, undefined);
+  assert.equal((await load('arsi-memory')).digest, implicit.digest);
+  assert.notEqual((await load('team/other')).digest, implicit.digest);
+});
+
 test('definition locks preserve evolution configurations, the library, Dreaming Policy and Agent settings across recovery', async (t) => {
   const f = await fixture(t, []);
   object(f.policy.defaults).reflection = reflectionFile;
@@ -584,6 +602,8 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
     join(f.recipeDir, 'memory.yaml'),
     JSON.stringify({
       library: 'team',
+      shared: 'git@github.com:example/experience.git',
+      sharedBranch: 'team/findings',
       recommendation: { limit: 7, maxToolCalls: 9 },
     }),
   );
@@ -600,6 +620,11 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
   const locked = await lockDefinition(recipe, f.registry, store, dir);
   const memory = parseLockedConfig('memory', locked.memory!),
     reflection = parseLockedConfig('reflection', locked.reflection!);
+  assert.equal(memory.sharedBranch, 'team/findings');
+  assert.throws(
+    () => parseLockedConfig('memory', { ...memory, sharedBranch: 'bad:ref' }),
+    /sharedBranch/,
+  );
   // Earlier definition locks can contain an empty target set.
   assert.deepEqual(
     parseLockedConfig('reflection', {

@@ -1403,9 +1403,11 @@ test(
     execFileSync('git', ['init', '--bare', '-q', remote], {
       windowsHide: true,
     });
+    const sharedBranch = 'memory/team';
+    const file = join(f.manager.rootDirectory, 'memory.yaml');
     await writeFile(
-      join(f.manager.rootDirectory, 'memory.yaml'),
-      stringify({ shared: remote, recommendation: false }),
+      file,
+      stringify({ shared: remote, sharedBranch, recommendation: false }),
     );
     const { id } = editLibrary(f.manager.directory, {
       op: 'create',
@@ -1415,8 +1417,24 @@ test(
     await f.run();
     assert.deepEqual(stages, ['lead', 'analyzer', 'organizer']);
     stages.length = 0;
+    await writeFile(
+      file,
+      stringify({ shared: remote, sharedBranch: 'memory/other' }),
+    );
+    const preview = await backfillMemory(f.manager, 'test', { dryRun: true });
+    assert.equal(preview.sharedBranch, sharedBranch);
+    assert.equal(preview.warnings, undefined);
+    const changed = await backfillMemory(f.manager, 'test', {
+      config: file,
+      dryRun: true,
+    });
+    assert.equal(changed.sharedBranch, 'memory/other');
+    assert.match(
+      JSON.stringify(changed.warnings),
+      /different shared repository or branch/,
+    );
     const peer = new ExperienceLibrary(f.manager.directory, 'peer');
-    const sync = new MemorySync(peer, remote, 262144);
+    const sync = new MemorySync(peer, remote, 262144, sharedBranch);
     await sync.pull();
     const finding = (lib: ExperienceLibrary) =>
       snapshotLibrary(lib).experiences[0].observations[0];
@@ -1440,6 +1458,7 @@ test(
     edit(f.lib, 'default', 'dashboard edit');
     const publish = await backfillMemory(f.manager, 'test');
     assert.equal(publish.syncStatus, 'pushed');
+    assert.equal(publish.sharedBranch, sharedBranch);
     assert.equal(
       (await backfillMemory(f.manager, 'test')).syncStatus,
       'unchanged',

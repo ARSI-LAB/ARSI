@@ -53,6 +53,7 @@ export type MemoryConfiguration = Omit<
 > & {
   library?: string;
   shared?: string;
+  sharedBranch?: string;
   recommendation?: boolean | MemoryRecommendation;
   trigger?: { on?: 'loop' | 'after-step'; every?: number; step?: string };
   budget?: { timeoutSeconds?: number };
@@ -160,13 +161,16 @@ export function runtimeEvolutionFileSchema(
   return {
     type: 'object',
     additionalProperties: false,
-    ...(kind === 'reflection' ? { required: ['targets'] } : {}),
+    ...(kind === 'reflection'
+      ? { required: ['targets'] }
+      : { dependencies: { sharedBranch: ['shared'] } }),
     properties: {
       ...common,
       ...(kind === 'memory'
         ? {
             library: name,
             shared: name,
+            sharedBranch: name,
             trigger: {
               ...runtimeEvolutionTriggerSchema,
               properties: {

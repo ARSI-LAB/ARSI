@@ -56,9 +56,10 @@ export class MemorySync {
     private readonly lib: ExperienceLibrary,
     remote: string,
     private readonly maxBytes: number,
+    branch?: string,
     private readonly signal?: AbortSignal,
   ) {
-    this.git = new MemoryGit(lib, remote, signal);
+    this.git = new MemoryGit(lib, remote, branch, signal);
   }
   async pull(): Promise<void> {
     this.pulled = undefined;

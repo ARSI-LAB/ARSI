@@ -132,6 +132,7 @@ test('backfill validates and previews before writes, scopes each run and leaves 
   assert.equal(preview.source, path);
   assert.equal(preview.library, 'preview');
   assert.equal(preview.shared, 'git@github.com:example/no-remote.git');
+  assert.equal(preview.sharedBranch, 'arsi-memory');
   assert.deepEqual(preview.agent, {
     ref: 'backend',
     plugin: 'test.backend',
@@ -160,6 +161,7 @@ test('backfill validates and previews before writes, scopes each run and leaves 
   const first = await cli('backfill', 'test', '--call', calls[1]);
   assert.equal(first.source, 'default');
   assert.equal(first.shared, null);
+  assert.equal(first.sharedBranch, null);
   assert.equal(first.library, 'default');
   assert.equal(object(first.usage).operations, 4);
   assert.equal(object(first.usage).modelTokens, 10);
@@ -252,6 +254,29 @@ test('A failed batch commit rolls back all completion flags and reuses the revie
     (await backfillMemory(manager, 'test', { callIds: calls })).status,
     'skipped',
   );
+});
+
+test('backfill previews a custom shared branch and rejects invalid targets before opening a library', async (t) => {
+  const { manager, cli, path, counts } = await setup(t);
+  const preview = async (config: JsonObject) => {
+    await writeFile(path, JSON.stringify(config));
+    return cli('backfill', 'test', '--config', path, '--dry-run');
+  };
+  const shared = 'git@github.com:example/no-remote.git';
+  const sharedBranch = 'memory/team-a';
+  const report = await preview({ shared, sharedBranch });
+  assert.equal(report.shared, shared);
+  assert.equal(report.sharedBranch, sharedBranch);
+  await assert.rejects(preview({ sharedBranch }), /shared.*sharedBranch/);
+  for (const branch of ['', 'bad:name', 'refs/heads/main', 'a//b', 42])
+    await assert.rejects(
+      preview({ shared, sharedBranch: branch }),
+      /sharedBranch/,
+    );
+  await assert.rejects(access(join(manager.directory, 'memory')), {
+    code: 'ENOENT',
+  });
+  assert.deepEqual(counts(), { business: 2, agents: 0, reviews: 0 });
 });
 
 test('backfill reads the locked definition after source removal, and --config replaces it', async (t) => {

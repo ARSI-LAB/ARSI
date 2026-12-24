@@ -23,21 +23,14 @@ export const createMemoryAgent: OperationDefinition<
   const [lead, analyzer, organizer] = await Promise.all(
     ['lead_system', 'analyzer_system', 'organizer_system'].map(prompt),
   );
-  const prompts = {
-    lead: [lead],
-    analyzer: [analyzer],
-    organizer: [
-      organizer,
-      'Organize the reviewed changes and resolve outstanding conflicts.',
-    ],
-  };
+  const prompts = { lead, analyzer, organizer };
   ctx.event?.on('rsi/doctor', () => [
     {
       id: 'prompts',
       reason: 'Restore the bundled Memory role prompts.',
       async check() {
         const recommender = await prompt('recommender_system');
-        return [lead, analyzer, organizer, recommender].every((value) =>
+        return [...Object.values(prompts), recommender].every((value) =>
           Boolean(value?.trim()),
         );
       },
@@ -56,7 +49,7 @@ export const createMemoryAgent: OperationDefinition<
             cwd,
             tools,
             message: [
-              ...prompts[role],
+              prompts[role],
               JSON.stringify({
                 constraints: input.constraints,
                 ...stage.request,

@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   AgentTool,
@@ -132,7 +133,7 @@ test('Lead repairs a complete assignment in-session and may overlap tasks withou
   );
 });
 
-test('Analyzer receives local edits while Organizer also receives topic and shared conflict tools', async (t) => {
+test('Dreaming sends each role its own prompt, task data and authorized tools', async (t) => {
   let analyzer: AgentTool[] = [];
   let organizer: AgentTool[] = [];
   const f = await memoryFixture(
@@ -140,11 +141,26 @@ test('Analyzer receives local edits while Organizer also receives topic and shar
     async () => ({}),
     async (request, ctx) => {
       const data = messageData(request.message);
+      const role = data.calls ? 'lead' : data.task ? 'analyzer' : 'organizer';
+      const source = new URL(
+        '../../src/plugins/memory-agent/' + role + '_system.md',
+        import.meta.url,
+      );
+      assert.equal(
+        request.message.slice(0, request.message.lastIndexOf('\n')).trim(),
+        (await readFile(source, 'utf8')).trim(),
+      );
       if (data.calls) return submit(ctx, { tasks: assignments(data) });
       if (data.task) {
         analyzer = request.tools ?? [];
         await inspectAssignment(data, ctx);
-      } else organizer = request.tools ?? [];
+      } else {
+        organizer = request.tools ?? [];
+        assert.ok(Array.isArray(data.reports) && data.reports.length === 1);
+        assert.deepEqual(data.changes, []);
+        assert.deepEqual(data.localConflicts, []);
+        assert.deepEqual(data.sharedConflicts, []);
+      }
       return reviewed(ctx);
     },
     {},

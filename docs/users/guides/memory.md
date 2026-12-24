@@ -32,7 +32,7 @@ In the Dashboard, open **Workspace → Memory** to browse findings. In the exper
 flowchart LR
     P["Pending calls"] --> L["Lead assigns tasks"]
     L --> A["Analyzers verify evidence"]
-    A --> O["Organizer resolves conflicts"]
+    A --> O["Organizer reviews topics and resolves conflicts"]
     A --> K[("Project library")]
     O --> K
 ```
@@ -42,7 +42,8 @@ flowchart LR
 - The Lead prioritizes questions that could change what a future Agent tries, checks or avoids. Even a failure seen once at a specific input size can merit investigation. Analyzers verify the evidence and decide whether to add or revise a finding.
 - The Lead must assign every call in the batch at least once. A reference in `compare` alone does not count. Separate tasks can review the same call. If the plan still falls short after all supplements, the batch stays `pending` and no Analyzer starts.
 - All four roles submit through `submit_result`. The Lead, each Analyzer and the Organizer can each receive up to three supplements. Library edits still go through the existing write tools. Analyzers and the Organizer can report incomplete work with `reviewed: false` and a reason. Local conflicts affect the calls assigned to the tasks involved. Shared conflicts pause publication.
-- Analyzers check the Lead's assumptions against actual actions and measurements. A missed acceptance threshold alone cannot establish that an approach had no effect. New evidence can strengthen an existing finding or warrant a separate finding under different conditions. Analyzers can retry their own conflicting edit once. Only the Organizer can move findings, merge or delete topics and resolve shared conflicts.
+- Analyzers check the Lead's assumptions against actual actions and measurements. A missed acceptance threshold alone cannot establish that an approach had no effect. New evidence can strengthen an existing finding or warrant a separate finding under different conditions. Analyzers can retry their own conflicting edit once.
+- The Organizer reviews changes across tasks. It can merge topics that answer the same question while keeping findings with different conditions or results separate. It can split or link topics when that helps future readers and leave useful entries unchanged. Only the Organizer can move findings, merge or delete topics and resolve shared conflicts.
 - A call becomes `processed` once all responsible tasks finish their review and resolve write conflicts. A confirmed no-change counts. Missed, failed or timed-out work stays `pending`. Committed edits survive. Changed source material reopens a call.
 
 ### Deliver findings to a later Agent

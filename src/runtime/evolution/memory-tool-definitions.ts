@@ -101,7 +101,10 @@ function writeTool(organizer: boolean): AgentTool {
       removeEvidence: field(list, 'Refs to detach.'),
       ...(organizer
         ? {
-            fromId: field(text, 'Source topic for a move or merge.'),
+            fromId: field(
+              text,
+              'Read the source topic first. Moves require observationId. Merges require an existing target.',
+            ),
           }
         : {}),
       to: field(text, 'Target topic ID. Read both endpoints.'),
@@ -138,7 +141,7 @@ function writeTool(organizer: boolean): AgentTool {
 const remove = tool(
   'memory_remove',
   'Remove a previously read topic and its links. Evidence and call history remain.',
-  { id: text, conflictRef: text },
+  { id: text, conflictRef: field(text, 'Pending local removal conflict.') },
   ['id'],
 );
 

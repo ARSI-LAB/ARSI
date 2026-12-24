@@ -1,3 +1,4 @@
+import { defineContract } from '../../contracts/contract.js';
 import { dirname, resolve } from 'node:path';
 import type {
   JsonObject,
@@ -225,15 +226,28 @@ export class Policy {
   }
 
   /** Recompile an editable body against the same declarations and resource origins. */
-  withBody(body: JsonObject): Policy {
+  withBody(body: JsonObject, plugins: JsonObject = {}): Policy {
     unknownKeys(
       body,
       ['steps', 'state', 'state_schema', 'output'],
       'Policy body',
     );
     const contracts = Object.values(this.requirements);
+    const declaration = this.toJSON();
+    const require = object(declaration.require ?? {});
+    for (const [binding, entry] of Object.entries(plugins)) {
+      const contract = defineContract(object(entry).contract);
+      const expected =
+        this.requirements[binding] ??
+        contracts.find((c) => c.id === contract.id);
+      if (expected && digest(expected) !== digest(contract))
+        throw new Error('Incompatible plugin contract ' + binding);
+      if (!this.requirements[binding])
+        require[binding] = { contract: contract.id };
+      contracts.push(contract);
+    }
     return new Policy(
-      { ...this.toJSON(), ...body },
+      { ...declaration, ...body, require },
       {
         sourcePath: this.sourcePath,
         directory: this.directory,

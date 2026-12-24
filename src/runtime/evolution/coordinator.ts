@@ -8,7 +8,7 @@ import type { JsonObject } from '../../contracts/json.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { RuntimeEvolutionActivation } from '../manager/activation.js';
 import type { Policy } from '../policy/policy.js';
-import { string } from '../../shared/json.js';
+import { string, object } from '../../shared/json.js';
 import { policyBody } from '../policy/continuation.js';
 import { StrategyEvolution, triggerSnapshot } from './strategy.js';
 import { remember } from './memory.js';
@@ -33,6 +33,7 @@ type CoordinatorOptions = Pick<
 > & {
   policy: Policy;
   plugins?: ReflectionOptions['plugins'];
+  installPlugins?: ReflectionOptions['installPlugins'];
   checkDelivery?: ReflectionOptions['checkDelivery'];
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
@@ -133,7 +134,13 @@ export class RuntimeEvolutionCoordinator {
           revision.ref !== ref
         )
           throw new Error('Invalid Policy activation owner');
-        if (revision.kind === 'generated') this.strategy.restore(revision);
+        if (revision.kind === 'generated') {
+          if (ref === activation.reflectionRevisionRef && revision.transition)
+            await this.options.installPlugins?.(
+              object(object(revision.transition).plugins ?? {}),
+            );
+          this.strategy.restore(revision);
+        }
         ref = revision.parentRef === null ? null : string(revision.parentRef);
       }
     }
@@ -184,6 +191,7 @@ export class RuntimeEvolutionCoordinator {
         },
         strategy: this.strategy,
         plugins: this.options.plugins,
+        installPlugins: this.options.installPlugins,
         activeRevision: activation.reflectionRevisionRef,
         checkDelivery: this.options.checkDelivery,
         initialStrategy: () =>

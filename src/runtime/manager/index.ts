@@ -1,3 +1,4 @@
+import { installer } from '../evolution/plugin-revision.js';
 import { graderDigest } from '../loaders/trust.js';
 import { OfficialEvaluation, officialBinding } from './official-evaluation.js';
 import { verifyBackend } from '../services/plugin-execution/executor.js';
@@ -814,10 +815,11 @@ export class Manager {
         }),
     });
     attempt?.dispatch.subscribe(events, attempt.terminal);
-    const instances = new Instances(
-      this.options.registry,
-      events,
-      (bindingId) => context(bindingId, 'instance-' + randomUUID()),
+    const registry = recipe.security.pluginRuntime
+      ? this.options.registry.experimentView()
+      : this.options.registry;
+    const instances = new Instances(registry, events, (bindingId) =>
+      context(bindingId, 'instance-' + randomUUID()),
     );
     const cleanup = new CleanupLifecycle(
       id,
@@ -828,7 +830,11 @@ export class Manager {
       async () => {
         for (const release of registrations.values()) release();
         registrations.clear();
-        await releaseLock();
+        try {
+          if (registry !== this.options.registry) await registry.dispose();
+        } finally {
+          await releaseLock();
+        }
       },
     );
     this.cleanups.set(id, cleanup);
@@ -942,7 +948,7 @@ export class Manager {
         id,
         bindings,
         facts,
-        registry: this.options.registry,
+        registry,
         instances,
         cleanup,
         event: events.event,
@@ -961,7 +967,7 @@ export class Manager {
       const experimentFacts = new ExperimentFacts(
         records,
         artifacts,
-        this.options.registry,
+        registry,
         (bindingId) =>
           bindingId === officialBinding
             ? grader?.plugin
@@ -972,7 +978,7 @@ export class Manager {
       const calls = createCallExecutor({
         sources,
         records,
-        registry: this.options.registry,
+        registry,
         revisionRefs: activation.revisionRefs,
         ...(reflection
           ? {
@@ -1007,19 +1013,17 @@ export class Manager {
         },
       });
       activeCalls = calls;
-      const manager = this;
       const isAgentBinding = (name: string): boolean => {
         const binding = activation.bindings[name];
         return (
           !!binding &&
-          manager.options.registry.get(binding.plugin).contract.id ===
-            agentContract.id
+          registry.get(binding.plugin).contract.id === agentContract.id
         );
       };
       const invokeAgent = createAgentInvoker(calls, delivery, (name) => {
         const binding = activation.bindings[name];
         if (!binding) throw new Error(`Unknown Agent ${name}`);
-        const definition = manager.options.registry.get(binding.plugin);
+        const definition = registry.get(binding.plugin);
         if (definition.contract.id !== agentContract.id)
           throw new Error(`Binding ${name} does not implement contract.agent`);
         return agentExecutionTimeoutMs(definition.configSchema, binding.config);
@@ -1055,7 +1059,7 @@ export class Manager {
           const selected = activation.bindings[binding];
           if (selected) {
             const projection = official.project(
-              this.options.registry.get(selected.plugin).contract.id,
+              registry.get(selected.plugin).contract.id,
               input,
             );
             if (projection) return projection;
@@ -1261,6 +1265,12 @@ export class Manager {
         recipe.security.evolutionScope &&
         reflection?.plugins
           ? {
+              installPlugins: installer(
+                registry,
+                root,
+                recipe.security.pluginRuntime,
+                protocol,
+              ),
               plugins: {
                 grants: recipe.trust.grants,
                 scope: recipe.security.evolutionScope,
@@ -1284,7 +1294,7 @@ export class Manager {
         sourceResources: resourceOrigins,
         bindingSchemas: policy.bindingSchemas,
         checkpoints,
-        getDefinition: (name) => this.options.registry.get(name),
+        getDefinition: (name) => registry.get(name),
         callId: (binding, input, path) => {
           const prior = retryCalls?.get(path);
           return typeof prior?.callId === 'string'

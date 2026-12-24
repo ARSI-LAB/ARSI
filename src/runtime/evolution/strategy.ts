@@ -54,7 +54,10 @@ export interface StrategyDraft {
   id: string;
   files: FileTreeFile[];
   allowed: string[];
-  check(files: Map<string, FileTreeFile>): PreparedStrategy;
+  check(
+    files: Map<string, FileTreeFile>,
+    plugins?: JsonObject,
+  ): PreparedStrategy;
 }
 
 function file(path: string, value: JsonValue): FileTreeFile {
@@ -203,6 +206,7 @@ export class StrategyEvolution {
       this.progress.draft(object(transition.body), object(transition.cuts)),
       transition.rollback === true,
       object(transition.added),
+      object(transition.plugins ?? {}),
     );
     if (canonical(change.record) !== canonical(transition))
       throw new Error('Stale Policy activation');
@@ -276,7 +280,7 @@ export class StrategyEvolution {
       id,
       files,
       allowed,
-      check: (updated) => {
+      check: (updated, plugins = {}) => {
         for (const entry of files) {
           const next = updated.get(entry.path);
           if (
@@ -333,6 +337,10 @@ export class StrategyEvolution {
         const change = this.progress.prepare(
           target ? this.progress.draft(object(target.body)) : body,
           !!target,
+          undefined,
+          rollback
+            ? object(object(rollback.transition ?? {}).plugins ?? {})
+            : plugins,
         );
         const next = checkRules(
           change.policy,

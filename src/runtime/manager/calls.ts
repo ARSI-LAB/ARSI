@@ -502,6 +502,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ? { policySources: options.sources.get(path)! }
             : {}),
           pluginId: binding.plugin,
+          ...(binding.plugin.startsWith('generated.') &&
+          definition.implementationDigest
+            ? { pluginArtifactDigest: definition.implementationDigest }
+            : {}),
           contractId: definition.contract.id,
           status: 'running',
           ...(policyRevisionRef !== undefined

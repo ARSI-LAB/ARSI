@@ -269,3 +269,5 @@ Use `targets.plugins.create` and `targets.plugins.bindings` in the Recipe-select
 ### Develop a plugin in a draft
 
 With an explicit plugin target, use `plugin_inspect` for the current `draftId` and `snapshot`. Refresh both after editing. Supply them to `plugin_scaffold` with an implementation ID and a contract, then edit the private files. Run `plugin_build`, `plugin_test` and `plugin_validate` with the same plugin and config. Each requires a tested build. Use `plugin_bind` with a binding name, plugin and config, then review `plugin_diff`. The host owns `plugins/changes.json`. Binding alone changes no active operation. Rebind after source edits.
+
+To confirm use in one round, match the Revision's artifact digest to the loaded worker and its call receipt. Check the training reference, the new operation's output and the next Proposer's actual input. Official adoption needs its own validation decision.

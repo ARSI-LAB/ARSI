@@ -49,6 +49,14 @@ export class Registry {
     this.contracts.set(contract.id, contract);
     return contract;
   }
+  /** Copy trusted registrations once before applying experiment-local revisions. */
+  experimentView(): Registry {
+    const view = new Registry();
+    for (const [k, v] of this.registrations) view.registrations.set(k, v);
+    for (const [k, v] of this.contracts) view.contracts.set(k, v);
+    for (const [k, v] of this.policyFiles) view.policyFiles.set(k, v);
+    return view;
+  }
   findContract(id: string): PluginContract | undefined {
     return this.contracts.get(id);
   }
@@ -110,6 +118,8 @@ export class Registry {
           'contract',
           'configSchema',
           'implementationDigest',
+          'capabilities',
+          'concurrency',
           'create',
         ].includes(key),
     );

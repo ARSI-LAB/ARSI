@@ -238,7 +238,13 @@ export class PolicyContinuation {
     return draft;
   }
 
-  prepare(raw: JsonObject, rollback = false, saved?: JsonObject): PolicySwitch {
+  private original?: Policy;
+  prepare(
+    raw: JsonObject,
+    rollback = false,
+    saved?: JsonObject,
+    plugins: JsonObject = {},
+  ): PolicySwitch {
     const { key, policy, frames, state, inputs } = this.current;
     const body = structuredClone(raw);
     unknownKeys(
@@ -274,7 +280,8 @@ export class PolicyContinuation {
       }
     }
     if (!rollback) validateExtension(this.body, body);
-    const revised = policy.withBody(body);
+    this.original ??= policy;
+    const revised = this.original.withBody(body, plugins);
     const scopes = new Map<string, ContinuationScope>();
     const stack: PolicySwitch['stack'] = [];
     let block: StepBlock = revised;
@@ -391,6 +398,7 @@ export class PolicyContinuation {
       record: {
         boundary: this.boundary,
         body: policyBody(revised),
+        ...(Object.keys(plugins).length ? { plugins } : {}),
         cuts,
         added,
         rollback,
@@ -444,6 +452,7 @@ export class PolicyContinuation {
         this.draft(object(saved.body), object(saved.cuts)),
         saved.rollback === true,
         object(saved.added),
+        object(saved.plugins ?? {}),
       );
       if (canonical(change.record) !== canonical(saved))
         throw new Error('Corrupt Policy switch at ' + key);

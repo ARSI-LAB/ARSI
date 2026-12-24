@@ -19,9 +19,11 @@ export async function wikiFixture(
     reflection?: OperationDefinition;
     patch?: JsonObject;
     marker?: string;
+    edit?: boolean;
   } = {},
 ) {
   const calls: string[] = [];
+  let validations = 0;
   const marker = options.marker ?? 'missing-order-header';
   const plugin = (
     id: string,
@@ -39,6 +41,29 @@ export async function wikiFixture(
   const agent =
     options.agent ?? plugin('wiki.agent', agentContract, unavailable);
   const f = await managerFixture(unavailable, {
+    ...(options.edit
+      ? {
+          instanceActions: {
+            async validate() {
+              validations++;
+              return { action: 'validate' as const };
+            },
+            async commit(input, ctx) {
+              const work = await ctx.workspaces.read(input.editRef);
+              const tree = await ctx.artifacts.capture(work.directory);
+              return {
+                action: 'commit' as const,
+                status: 'created' as const,
+                candidateRef: await ctx.recordCandidate(
+                  tree,
+                  input.parentCandidateRef,
+                ),
+                diffRef: tree,
+              };
+            },
+          },
+        }
+      : {}),
     plugins: [
       ...(options.plugins ?? []),
       agent,
@@ -59,6 +84,14 @@ export async function wikiFixture(
         const data = await measurementFixture(ctx);
         const measurementRef = await ctx.recordMeasurement({
           ...data,
+          ...(options.edit
+            ? {
+                metrics: {
+                  ...object(data.metrics),
+                  ['failure-' + marker]: object(data.metrics).score!,
+                },
+              }
+            : {}),
           candidateRef: string(request.candidateRef),
           diagnosticsRef:
             id === 't1'
@@ -98,7 +131,7 @@ export async function wikiFixture(
       },
       bindings: {
         agent: { plugin: agent.id },
-        proposer: { plugin: 'wiki.proposer' },
+        proposer: { plugin: options.edit ? 'proposer.agent' : 'wiki.proposer' },
         evaluator: { plugin: 'wiki.grader' },
         selector: { plugin: 'wiki.selector' },
       },
@@ -106,5 +139,12 @@ export async function wikiFixture(
       ...options.patch,
     }),
   );
-  return { ...f, calls, marker };
+  return {
+    ...f,
+    calls,
+    marker,
+    get validations() {
+      return validations;
+    },
+  };
 }

@@ -1,0 +1,117 @@
+import type {
+  Binding,
+  JsonObject,
+  PluginRuntime,
+  EvaluationProtocol,
+  RuntimeContext,
+} from '../../contracts/index.js';
+import type { PluginChange } from './plugin-tools.js';
+import type { Registry } from '../registry/index.js';
+import { digest, object, string } from '../../shared/json.js';
+import { pluginExecutor } from '../services/plugin-execution/executor.js';
+import { parseArtifact } from '../services/plugin-execution/artifact.js';
+import { permits, workerServices } from '../manager/capabilities.js';
+import { validate } from '../../shared/schema.js';
+export function pluginSnapshot(
+  parent: JsonObject,
+  changes: PluginChange[],
+): JsonObject {
+  const prior = object(object(parent.transition ?? {}).plugins ?? {});
+  const next = { ...prior };
+  for (const { artifact, binding, ...change } of changes) {
+    next[binding] = {
+      ...change,
+      ref: 'artifact:' + digest(artifact),
+      digest: artifact.digest,
+      contract: object(artifact.metadata.contract),
+    };
+  }
+  return next;
+}
+export type PluginInstaller = (
+  snapshot: JsonObject,
+) => Promise<Record<string, Binding>>;
+/** Installs sealed definitions in one experiment's private registry. Instances start during Manager preparation. */
+export function installer(
+  registry: Registry,
+  ctx: RuntimeContext,
+  runtime: PluginRuntime,
+  protocol?: EvaluationProtocol,
+): PluginInstaller {
+  const registered = new Set<string>();
+  return async (snapshot) => {
+    const result: Record<string, Binding> = {};
+    for (const [binding, raw] of Object.entries(snapshot)) {
+      const entry = object(raw);
+      const artifact = parseArtifact(
+        await ctx.artifacts.readJson(string(entry.ref)),
+      );
+      const { metadata } = artifact;
+      if (
+        entry.digest !== artifact.digest ||
+        entry.plugin !== metadata.id ||
+        digest(entry.contract) !== digest(metadata.contract)
+      )
+        throw new Error('Plugin revision identity mismatch');
+      const config = object(entry.config);
+      validate(metadata.configSchema, config, 'Revision plugin config');
+      const grant = (entry.action === 'add'
+        ? runtime.added
+        : runtime.bindings?.[binding]) ?? { services: [], invoke: [] };
+      const requested = metadata.capabilities!;
+      for (const method of requested.services)
+        permits(grant, requested, method);
+      const id = 'generated.' + digest({ binding, entry });
+      result[binding] = { plugin: id, config };
+      if (registered.has(id)) continue;
+      registry.registerOperation({
+        ...metadata,
+        id,
+        implementationDigest: artifact.digest,
+        async create(config, host) {
+          const worker = await pluginExecutor.prepare(
+            artifact,
+            {
+              binding,
+              config,
+              experimentId: ctx.experimentId,
+              execution: runtime.execution,
+              timeoutMs: runtime.workerTimeoutSeconds * 1000,
+            },
+            host.signal,
+          );
+          try {
+            await ctx.facts.write('plugin-loads', id, {
+              experimentId: ctx.experimentId,
+              binding,
+              digest: worker.digest,
+              pid: worker.pid,
+            });
+          } catch (error) {
+            await worker.dispose();
+            throw error;
+          }
+          return {
+            async execute(input, context) {
+              return worker.execute({
+                id: context.callId,
+                signal: context.signal,
+                input,
+                service: workerServices(
+                  context,
+                  input,
+                  grant,
+                  requested,
+                  protocol,
+                ),
+              });
+            },
+            dispose: worker.dispose,
+          };
+        },
+      });
+      registered.add(id);
+    }
+    return result;
+  };
+}

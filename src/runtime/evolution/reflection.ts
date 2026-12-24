@@ -1,3 +1,4 @@
+import { pluginSnapshot, type PluginInstaller } from './plugin-revision.js';
 import { PluginDraft, type PluginEnvironment } from './plugin-tools.js';
 import { strategyChanges } from './strategy-diff.js';
 import type { PreparedStrategy } from './strategy.js';
@@ -52,6 +53,7 @@ export interface ReflectionOptions extends CycleOptions {
   config: ReflectionConfig;
   strategy?: StrategyEvolution;
   plugins?: PluginEnvironment;
+  installPlugins?: PluginInstaller;
   initialStrategy?(): JsonObject;
   bindingSchemas?: Readonly<Record<string, JsonSchema>>;
   reflectionRevisionRef: string | null;
@@ -506,6 +508,10 @@ async function reviseResources(
         }),
       );
       const ref = string(prior.reflectionRevisionRef);
+      const savedRevision = await options.context.facts.read('revisions', ref);
+      await options.installPlugins?.(
+        object(object(savedRevision.transition ?? {}).plugins ?? {}),
+      );
       await restoreRevisionResources(options, object(prior.revisions), changes);
       const prepared =
         options.strategy &&
@@ -652,7 +658,7 @@ async function reviseResources(
         if (path.startsWith('plugins/')) files.delete(path);
     const prepared = (() => {
       try {
-        return workspace?.check(files);
+        return workspace?.check(files, pluginSnapshot(parent!, pluginChanges));
       } catch (cause) {
         throw new OperationRejectedError(
           'Invalid Policy draft: ' + errorText(cause),
@@ -667,6 +673,7 @@ async function reviseResources(
     let after = artifactRef;
     if (prepared?.rollback) {
       if (
+        pluginChanges.length ||
         configs.size ||
         canonical([...files.values()].sort(byPath)) !==
           canonical([...oldFiles.values()].sort(byPath))
@@ -843,9 +850,10 @@ async function reviseResources(
     prepared: strategy,
     pluginChanges,
   } = await readChanges(string(proposal.resourceRef));
-  if (pluginChanges.length)
-    throw new Error('Plugin activation requires a prepared revision');
-  if (!configs.size && !strategy?.changed)
+  const nextPlugins = object(strategy?.change.record.plugins ?? {});
+  const priorPlugins = object(object(parent.transition ?? {}).plugins ?? {});
+  const pluginsChanged = digest(nextPlugins) !== digest(priorPlugins);
+  if (!configs.size && !strategy?.changed && !pluginsChanged)
     return finish('no-change', { parents, reason });
   const revision = strategy
     ? strategyRevisionRef(
@@ -885,6 +893,20 @@ async function reviseResources(
         'Revised binding ' + key,
       );
     changes[key] = { ...binding, config };
+  }
+  if (pluginsChanged) {
+    if (!options.installPlugins)
+      throw new Error('No authorized plugin installer');
+    for (const change of pluginChanges)
+      await artifacts.putJson(change.artifact);
+    const staged = await options.installPlugins(nextPlugins);
+    for (const [key, binding] of Object.entries(staged)) {
+      if (digest(binding) === digest(options.bindings[key] ?? null)) continue;
+      if (configs.has(key))
+        throw new Error('Conflicting plugin and resource edits ' + key);
+      changes[key] = binding;
+      changedBindings.push(key);
+    }
   }
   const generationReason =
     typeof result.reason === 'string'

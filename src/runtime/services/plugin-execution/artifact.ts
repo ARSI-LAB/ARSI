@@ -5,7 +5,7 @@ import type {
   JsonValue,
 } from '../../../contracts/index.js';
 import { pluginServices } from '../../../contracts/plugin-evolution.js';
-import { digest, object, string } from '../../../shared/json.js';
+import { digest, object, string, strings } from '../../../shared/json.js';
 import { validate, validateSchemaDefinition } from '../../../shared/schema.js';
 import type { IsolationReport } from './isolation.js';
 
@@ -30,6 +30,34 @@ export type WorkerCall = {
   service?: (method: string, args: JsonValue[]) => Promise<JsonValue>;
 };
 
+export function parseArtifact(value: unknown): PluginArtifact {
+  const raw = object(value, 'Worker artifact'),
+    report = object(raw.isolation);
+  const files: Record<string, string> = {};
+  for (const [path, text] of Object.entries(object(raw.files))) {
+    if (typeof text !== 'string') throw new Error('Invalid plugin source');
+    files[path] = text;
+  }
+  const artifact = {
+    sourceDigest: string(raw.sourceDigest),
+    files,
+    code: string(raw.code),
+    map: string(raw.map),
+    lock: object(raw.lock),
+    inputDigest: string(raw.inputDigest),
+    metadata: metadata(raw.metadata),
+    digest: string(raw.digest),
+    isolation: {
+      backend: string(report.backend),
+      version: string(report.version),
+      configuration: string(report.configuration),
+      supported: strings(report.supported),
+      effective: strings(report.effective),
+    },
+  };
+  verifyPluginArtifact(artifact);
+  return artifact;
+}
 export function metadata(value: unknown): Metadata {
   const data = object(value, 'plugin metadata');
   const id = string(data.id, 'plugin id');

@@ -2,6 +2,8 @@ import { workerAttempt } from '../../src/runtime/manager/index.js';
 import { WatchdogDispatch } from '../../src/runtime/watchdog/live.js';
 import { saveIncident } from '../../src/runtime/watchdog/records.js';
 import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { readdir } from 'node:fs/promises';
+import { stringify } from 'yaml';
 import { readFile, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
@@ -249,5 +251,70 @@ for (const improve of [true, false, null, 'repair'])
       assert.deepEqual(f.calls, ['t1']);
       assert.deepEqual(calls, [['v1', 'v2'], ['v1', 'v2'], ['h1']]);
       assert.equal(object(result.official).adoptionCount, improve ? 1 : 0);
+      if (improve === null) {
+        const root = f.manager.rootDirectory;
+        const ref = string(analyze.policyRevisionRef);
+        const evidence = await f.manager.observations.adaptive('test');
+        assert.equal(
+          object(evidence.official).score,
+          object(result.official).score,
+        );
+        assert.equal(
+          (await f.manager.observations.overview('test')).official
+            ?.adoptionCount,
+          0,
+        );
+        const active =
+          Array.isArray(evidence.revisions) &&
+          evidence.revisions
+            .map((v) => object(v))
+            .find((row) => row.id === ref);
+        assert.ok(
+          active && Array.isArray(active.plugins),
+          JSON.stringify(evidence).slice(-1400),
+        );
+        assert.equal(
+          object(active.plugins[0]).observedUse,
+          'confirmed',
+          JSON.stringify(active.plugins),
+        );
+        const strategy = join(root, 'portable');
+        await f.manager.exportStrategy(ref, strategy);
+        await f.manager.exportPlugin(ref, 'analyzer', join(root, 'alone'));
+        const entries = await readdir(join(strategy, 'plugins'));
+        assert.equal(entries.length, 1);
+        assert.equal(
+          await readFile(
+            join(strategy, 'plugins', entries[0]!, 'plugin.json'),
+            'utf8',
+          ),
+          await readFile(join(root, 'alone/plugin.json'), 'utf8'),
+        );
+        const original = await readYaml(join(root, 'recipe.yaml'));
+        for (const [id, selection] of [
+          ['fresh', { package: './portable' }],
+          ['direct', { revision: ref }],
+        ] as const) {
+          const file = join(root, id + '.yaml');
+          await writeFile(
+            file,
+            stringify({
+              ...original,
+              reflection: false,
+              policy: { ...object(original.policy), ...selection },
+            }),
+          );
+          const imported = await f.manager.run(file, { id });
+          assert.equal(imported.status, 'succeeded');
+          const call = (await f.manager.facts.list('calls')).find(
+            (c) => c.experimentId === id && c.bindingId === 'analyzer',
+          );
+          assert.equal(
+            object(call?.output).goal,
+            'Improve reusable skills by local analysis',
+          );
+          assert.notEqual(call?.callId, analyze.callId);
+        }
+      }
     },
   );

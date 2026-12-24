@@ -304,3 +304,7 @@ const candidateRef = await ctx.recordCandidate(artifactRef, parentCandidateRef);
 - **The Runtime cleans up subscriptions.** Plugins must release their own files, connections, and other resources in `dispose()`.
 
 A protected run records last verified results and pending validation counts under `official`. The Manager stores assignment receipts separately from Policy State and checks committed evaluator calls on recovery. Ordinary measurement notifications alone do not establish adoption.
+
+### Inspect plugin use
+
+Run `arsi reflection evidence <experiment-id>` or inspect the Dashboard revision details. The projection links an implementation digest to loading, attempts, repairs and downstream requests. A successful downstream receipt must reference the producing step and carry a matching output value. Missing evidence leaves use unknown. The overview separates official validation, held-out score, pending validations and adoption count. Unknown usage remains null.

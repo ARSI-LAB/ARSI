@@ -39,6 +39,26 @@ export function Overview({
   );
   return (
     <div className="section-stack">
+      {data.official ? (
+        <section aria-label="Official evaluation" className="overview-metrics">
+          <div>
+            <span>Official validation</span>
+            <strong>{data.official.score}</strong>
+          </div>
+          <div>
+            <span>Held-out test</span>
+            <strong>{data.official.testScore ?? 'Pending'}</strong>
+          </div>
+          <div>
+            <span>Accepted changes</span>
+            <strong>{data.official.adoptionCount}</strong>
+          </div>
+          <div>
+            <span>Pending validation</span>
+            <strong>{data.official.pendingValidations}</strong>
+          </div>
+        </section>
+      ) : null}
       {inference ? (
         <InferenceReport
           id={data.id}

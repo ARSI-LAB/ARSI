@@ -424,6 +424,21 @@ function Detail({
             <p>{record.reason}</p>
           </div>
         ) : null}
+        {record.plugins?.map((plugin) => (
+          <div key={plugin.binding} className="detail-section">
+            <h3>
+              {plugin.binding} · {plugin.implementation}
+            </h3>
+            <code title={plugin.artifactDigest}>
+              {plugin.artifactDigest.slice(0, 16)}
+            </code>
+            <p>
+              Built · {plugin.loaded ? 'Loaded' : 'Load unconfirmed'} ·{' '}
+              {plugin.calls} calls · Downstream use {plugin.observedUse}
+              {plugin.repair ? ' · ' + plugin.repair : ''}
+            </p>
+          </div>
+        ))}
         {!memory ? (
           <RevisionEvidence id={id} record={record} records={records} />
         ) : null}

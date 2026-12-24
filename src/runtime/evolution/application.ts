@@ -277,6 +277,13 @@ class SnapshotApplication {
                 .artifactsFor(string(record.experimentId))
                 .readJson(string(root.resourceRef)),
             ).files;
+      if (
+        Object.keys(object(object(record.transition ?? {}).plugins ?? {}))
+          .length
+      )
+        throw new Error(
+          'File-only application cannot apply plugin code. Export the revision.',
+        );
       if (initial) {
         if (
           canonical(root.strategy ?? null) !==

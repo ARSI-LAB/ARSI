@@ -1,4 +1,13 @@
 export interface EvolutionRecord {
+  plugins?: {
+    binding: string;
+    implementation: string;
+    artifactDigest: string;
+    loaded: boolean;
+    observedUse: string;
+    calls: number;
+    repair: string | null;
+  }[];
   id: string;
   evolutionId: string | null;
   triggerOn: string | null;
@@ -95,6 +104,23 @@ export function parseEvolution(raw: unknown): EvolutionRecord[] {
     const item = record(value);
     return {
       id: text(item.id),
+      ...(Array.isArray(item.plugins)
+        ? {
+            plugins: item.plugins.map((raw) => {
+              const p = record(raw);
+              return {
+                binding: text(p.binding),
+                implementation: text(p.implementation),
+                artifactDigest: text(p.artifactDigest),
+                loaded: p.loaded === true,
+                observedUse:
+                  p.observedUse === 'confirmed' ? 'confirmed' : 'unknown',
+                calls: Array.isArray(p.attempts) ? p.attempts.length : 0,
+                repair: optional(p.repair),
+              };
+            }),
+          }
+        : {}),
       evolutionId: optional(item.evolutionId),
       triggerOn: optional(item.triggerOn),
       triggerCount: positive(item.triggerCount),

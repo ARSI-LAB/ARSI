@@ -275,3 +275,7 @@ policy:
 ### 限次修复
 
 Runtime 持久化已测试插件的注册信息，在派发 Reflection 前记录修复请求。修复可获得失败步骤、契约、已知的源码位置和输入摘要。修复不能编辑 Policy 流程、State、正式协议或恢复控制。重试原调用前会核对已发布版本和生效版本。前提条件见 [Watchdog 指南](watchdog_zh.md)。
+
+### 导出代码
+
+使用 `arsi reflection export <revisionID> --to <directory>` 导出已提交策略。添加 `--binding <alias>` 可单独写出插件和源码树。含代码策略使用 `rsi.strategy/v2`，每个唯一包在 `plugins/<digest>/` 中保存一份。纯数据策略保留 `rsi.strategy/v1`。文件回写拒绝含生成代码的变更。导出内容包括源码、测试、声明资源和依赖身份。分享前请核查源码中的私有数据。目标实验依据本地权限重新构建并从声明的 State 开始。

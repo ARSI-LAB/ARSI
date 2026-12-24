@@ -302,3 +302,7 @@ Recipe 可用 `evolutionScope.plugins` 限制编辑、`pluginRuntime` 限制执�
 用相对 Recipe 的 `pluginRuntime.sourceDirectories` 额外提供 `<plugin-id>.json` 快照。每份快照包含 `pluginId`、`implementationDigest`、`entry`、相对路径到 UTF-8 文本的 `files` 映射、`resources`、`readonly` 路径和文件映射的规范摘要 `sourceDigest`。内置和外部快照中应恰有一份匹配。缺少快照时拒绝修改，替换需独立授权。
 
 用 `pluginRuntime.npm` 批准已安装的精确版本，例如 `{"yaml":"2.9.1"}`。编译器仅向临时目录映射获准的包，记录发行包锁文件摘要，不运行安装器或包脚本。依赖缺失时请单独更新受信安装环境。
+
+### 导入插件
+
+将 `bindings.<alias>.package` 设为相对 Recipe 的导出目录，提供本地 `config` 并省略该绑定的 `plugin`。通过 `pluginRuntime.bindings.<alias>` 显式授权运行服务。单插件包必须满足现有 Policy 的要求。整套策略使用 `policy.package` 或 `policy.revision`，两者共用准入检查。新增绑定在没有单独授权时使用目标实验的 `added` 授权。框架核对已安装的执行器、契约、声明依赖和生效关系。后续编辑需另行指定 Reflection 目标。

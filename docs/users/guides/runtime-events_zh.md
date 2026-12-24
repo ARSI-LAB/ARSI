@@ -303,3 +303,7 @@ const candidateRef = await ctx.recordCandidate(artifactRef, parentCandidateRef);
 - **订阅由 Runtime 清理。**插件自行持有的文件、连接等资源，仍需由插件的 `dispose()` 释放。
 
 受保护实验的 `official` 字段记录最近核验结果与待验证数。Manager 将分配回执独立于 Policy State 存储，恢复时核对已提交的评测器调用。单独收到测量通知不能证明候选已获采纳。
+
+### 核查插件使用
+
+运行 `arsi reflection evidence <experiment-id>` 或查看 Dashboard 的修订详情。观测记录按实现摘要关联加载、调用尝试、修复与下游请求。成功的下游回执需引用上游步骤并携带匹配的输出值。缺少证据时将使用状态标为未知。概览分别显示正式验证、留出集成绩、待验证数量和采纳次数。未知用量保留为空。

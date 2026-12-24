@@ -1,5 +1,9 @@
 import { strategyChanges } from '../evolution/strategy-diff.js';
-import { historicalSource, executionTrace } from './revision-observation.js';
+import {
+  historicalSource,
+  executionTrace,
+  pluginEvidence,
+} from './revision-observation.js';
 import {
   ExperimentReader,
   compareCalls,
@@ -190,6 +194,23 @@ export async function includeWatchdogStartups(
 }
 
 /** Reads recorded facts without interpreting Policy outputs. */
+function officialScores(
+  source: JsonObject,
+): NonNullable<ExperimentOverview['official']> {
+  const { score, testScore, adoptionCount, pendingValidations } = source;
+  if (
+    typeof score !== 'number' ||
+    typeof adoptionCount !== 'number' ||
+    typeof pendingValidations !== 'number'
+  )
+    throw new Error('Invalid official summary');
+  return {
+    score,
+    testScore: typeof testScore === 'number' ? testScore : null,
+    adoptionCount,
+    pendingValidations,
+  };
+}
 export class ObservationQueries {
   private readonly artifactsFor: (id: string) => ReportArtifacts;
   constructor(
@@ -467,6 +488,22 @@ export class ObservationQueries {
         typeof run?.triggerEvery === 'number' ? run.triggerEvery : null,
       inProgress: isEvolutionInProgress(run?.status),
     });
+    const plugins = new Map<JsonValue | undefined, JsonObject[]>();
+    if (
+      !memory &&
+      snapshots.some(
+        (entry) => entry.transition && object(entry.transition).plugins,
+      )
+    ) {
+      const [calls, loads, repairs] = await Promise.all([
+        this.ownedReceipts(id),
+        this.owned('plugin-loads', id),
+        this.owned('plugin-repairs', id),
+      ]);
+      for (const entry of snapshots)
+        if (entry.transition)
+          plugins.set(entry.ref, pluginEvidence(entry, calls, loads, repairs));
+    }
     const records: JsonObject[] = snapshots.map((entry) => {
       const run =
         attempts.get(entry.evolutionId) ??
@@ -498,6 +535,9 @@ export class ObservationQueries {
               continuation: entry.continuation ?? [],
               restoredFrom: entry.restoredFrom ?? null,
               executions: traces.get(String(entry.ref)) ?? [],
+              ...(plugins.has(entry.ref)
+                ? { plugins: plugins.get(entry.ref)! }
+                : {}),
               snapshotMissing: entry.kind === 'unavailable',
               firstCalls: [
                 ...(firstCalls.get(String(entry.ref))?.values() ?? []),
@@ -553,6 +593,33 @@ export class ObservationQueries {
     return records.map((record) => object(this.clean(record, secrets)));
   }
 
+  async adaptive(id: string): Promise<JsonObject> {
+    const experiment = await this.experiment(id, true);
+    const revisions = await this.evolution(id, 'revisions');
+    const official = object(experiment.official ?? {});
+    const usage = object(experiment.usage ?? {});
+    return {
+      experimentId: id,
+      status: experiment.status ?? 'unknown',
+      revisions,
+      official:
+        typeof official.score === 'number'
+          ? {
+              score: official.score,
+              testScore: official.testScore ?? null,
+              incumbentRef: official.incumbentRef ?? null,
+              adoptionCount: official.adoptionCount ?? 0,
+              pendingValidations: official.pendingValidations ?? null,
+              receipts: official.receipts ?? [],
+              testReceipts: official.testReceipts ?? [],
+            }
+          : null,
+      usage: Object.fromEntries(
+        Object.entries(usage).filter(([, v]) => typeof v === 'number'),
+      ),
+      knownTokens: typeof usage.tokens === 'number' ? usage.tokens : null,
+    };
+  }
   async assertRevision(id: string, ref: string): Promise<void> {
     await this.assertSnapshot('revisions', id, ref);
   }
@@ -897,6 +964,9 @@ export class ObservationQueries {
           }
         : {}),
       usage,
+      ...(record.official && typeof object(record.official).score === 'number'
+        ? { official: officialScores(object(record.official)) }
+        : {}),
       limits: numbers(record.recipe ? object(record.recipe).budget : undefined),
       output: this.preview(record.output, secrets),
     };

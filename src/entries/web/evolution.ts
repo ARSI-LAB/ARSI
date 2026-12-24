@@ -40,6 +40,11 @@ export function registerEvolutionRoutes(
   };
   type Params = { id: string; ref: string };
   type Destination = { targetDir?: string };
+  app.get<{ Params: { id: string } }>(
+    '/api/observation/experiments/:id/adaptive',
+    { schema: { params } },
+    (request) => queries.adaptive(request.params.id),
+  );
   for (const kind of ['revisions', 'memories'] as const) {
     app.get<{ Params: { id: string } }>(
       `/api/observation/experiments/:id/${kind}`,

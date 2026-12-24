@@ -1,3 +1,5 @@
+import type { PluginArtifact } from '../services/plugin-execution/artifact.js';
+import type { PluginGrant } from '../../contracts/plugin-evolution.js';
 import type {
   Binding,
   JsonObject,
@@ -67,62 +69,15 @@ export function installer(
         config,
       };
       if (registered.has(id)) continue;
-      registry.registerOperation({
-        ...metadata,
+      registerArtifact(
+        registry,
         id,
-        implementationDigest: artifact.digest,
-        async create(config, host) {
-          const worker = await ResidentWorker.start(
-            artifact,
-            {
-              binding,
-              config,
-              experimentId: ctx.experimentId,
-              execution: runtime.execution,
-              timeoutMs: runtime.workerTimeoutSeconds * 1000,
-            },
-            grant,
-            host.signal,
-            async (worker) => {
-              await ctx.facts.write('plugin-loads', id, {
-                experimentId: ctx.experimentId,
-                binding,
-                digest: worker.digest,
-                pid: worker.pid,
-              });
-            },
-          );
-          return {
-            async execute(input, context) {
-              const owned = new Set<string>();
-              const result = await worker.execute({
-                id: context.callId,
-                signal: context.signal,
-                input,
-                service: workerServices(
-                  context,
-                  input,
-                  grant,
-                  requested,
-                  protocol,
-                  config,
-                  owned,
-                  metadata.contract.id,
-                ),
-              });
-              await validateResult(
-                metadata.contract.id,
-                input,
-                result,
-                context,
-                owned,
-              );
-              return result;
-            },
-            dispose: worker.dispose,
-          };
-        },
-      });
+        binding,
+        artifact,
+        runtime,
+        grant,
+        protocol,
+      );
       registered.add(id);
     }
     return result;
@@ -185,4 +140,73 @@ async function validateResult(
     )
       throw new Error('Denied unrelated selection');
   }
+}
+
+export function registerArtifact(
+  registry: Registry,
+  id: string,
+  binding: string,
+  artifact: PluginArtifact,
+  runtime: PluginRuntime,
+  grant: PluginGrant,
+  protocol?: EvaluationProtocol,
+): void {
+  const metadata = artifact.metadata;
+  const requested = metadata.capabilities!;
+  registry.registerOperation({
+    ...metadata,
+    id,
+    implementationDigest: artifact.digest,
+    async create(config, host) {
+      const worker = await ResidentWorker.start(
+        artifact,
+        {
+          binding,
+          config,
+          experimentId: host.experimentId,
+          execution: runtime.execution,
+          timeoutMs: runtime.workerTimeoutSeconds * 1000,
+        },
+        grant,
+        host.signal,
+        async (worker) => {
+          await host.facts.write('plugin-loads', id, {
+            experimentId: host.experimentId,
+            binding,
+            digest: worker.digest,
+            pid: worker.pid,
+          });
+        },
+      );
+      return {
+        async execute(input, context) {
+          const owned = new Set<string>();
+          const result = await worker.execute({
+            id: context.callId,
+            signal: context.signal,
+            input,
+            service: workerServices(
+              context,
+              input,
+              grant,
+              requested,
+              protocol,
+              config,
+              owned,
+              metadata.contract.id,
+            ),
+          });
+          await validateResult(
+            metadata.contract.id,
+            input,
+            result,
+            context,
+            owned,
+          );
+          return result;
+        },
+        dispose: worker.dispose,
+      };
+    },
+  });
 }

@@ -135,6 +135,15 @@ export function resolveTrustLock({
   }
   const state = {
     version: 1,
+    ...(Object.values(plugins).some((id) => id.startsWith('generated.'))
+      ? {
+          imported: Object.fromEntries(
+            Object.entries(plugins)
+              .filter(([, id]) => id.startsWith('generated.'))
+              .map(([name, id]) => [name, registry.identity(id)]),
+          ),
+        }
+      : {}),
     grants,
     identities: Object.fromEntries(
       grants.immutable.map((name) => [name, registry.identity(plugins[name])]),

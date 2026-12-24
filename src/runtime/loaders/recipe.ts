@@ -35,6 +35,7 @@ import { resolveConfig } from './config.js';
 import { readYaml } from './yaml.js';
 
 export interface RecipeLoadOptions {
+  localRegistry?: Registry;
   sourcePath?: string;
   lockedEvolution?: boolean;
   rootDirectory?: string;
@@ -91,6 +92,7 @@ export class Recipe {
   readonly policyConfig: JsonObject;
   readonly policyInput: JsonObject;
   readonly bindings: Readonly<Record<string, Binding>>;
+  readonly localRegistry?: Registry;
   readonly strategySource?: StrategySource;
   readonly delivery?: RecipeDeclaration['delivery'];
   readonly budget: Readonly<Record<string, number>>;
@@ -113,6 +115,7 @@ export class Recipe {
     policyConfig: JsonObject;
     policyInput: JsonObject;
     bindings: Record<string, Binding>;
+    localRegistry?: Registry;
     strategySource?: StrategySource;
     delivery?: RecipeDeclaration['delivery'];
     budget: Record<string, number>;
@@ -122,6 +125,7 @@ export class Recipe {
     disabledEvolution: RuntimeEvolutionKind[];
   }) {
     this.evolutionDeclarations = freezeSnapshot(options.evolutionDeclarations);
+    this.localRegistry = options.localRegistry;
     this.trust = options.trust;
     this.security = freezeSnapshot(options.security);
     this.id = options.id;
@@ -186,7 +190,10 @@ export class Recipe {
       options.policy ??
       (await Policy.load(registry.policy(policyId), registry));
     const policy = manifest
-      ? registered.withBody(object(manifest.body))
+      ? registered.withBody(
+          object(manifest.body),
+          object(manifest.plugins ?? {}),
+        )
       : registered;
     if (policy.id !== policyId)
       throw new Error(
@@ -223,12 +230,40 @@ export class Recipe {
       ? await strategyBindings(
           manifest,
           selectedPolicy,
-          policy,
+          registered,
           registry,
           provided,
           runtime,
         )
       : undefined;
+    const security: TrustOptions = {};
+    for (const field of [
+      'pluginRuntime',
+      'evolutionScope',
+      'evaluationProtocol',
+    ] as const)
+      if (data[field] !== undefined)
+        Object.assign(security, { [field]: data[field] });
+    let localRegistry = options.localRegistry;
+    if (
+      manifest?.plugins ||
+      Object.values(provided).some(
+        (value) => object(value).package !== undefined,
+      )
+    ) {
+      const { loadPackages } = await import('./plugin-packages.js');
+      localRegistry = await loadPackages(
+        provided,
+        manifest,
+        policy,
+        registered,
+        directory,
+        registry,
+        security.pluginRuntime,
+        security.evaluationProtocol,
+      );
+    }
+    if (localRegistry) registry = localRegistry;
     for (const name of [...Object.keys(defaults), ...Object.keys(provided)]) {
       if (!Object.hasOwn(policy.requirements, name))
         throw new Error(
@@ -300,14 +335,6 @@ export class Recipe {
     if (data.memory !== undefined) evolutionDeclarations.memory = data.memory;
     if (data.reflection !== undefined)
       evolutionDeclarations.reflection = data.reflection;
-    const security: TrustOptions = {};
-    for (const field of [
-      'pluginRuntime',
-      'evolutionScope',
-      'evaluationProtocol',
-    ] as const)
-      if (data[field] !== undefined)
-        Object.assign(security, { [field]: data[field] });
     const protocol = security.evaluationProtocol;
     if (protocol) {
       const { evaluator } = protocol;
@@ -344,6 +371,7 @@ export class Recipe {
       security,
       trust,
       strategySource,
+      localRegistry,
       evolutionDeclarations,
       id: string(data.id, 'recipe.id'),
       ...(data.description === undefined

@@ -1,3 +1,9 @@
+import {
+  portablePlugin,
+  writePluginPackage,
+  strategyCodeFormat,
+} from './portable-plugin.js';
+import { parseArtifact } from '../services/plugin-execution/artifact.js';
 import { mkdir, writeFile, rm } from 'node:fs/promises';
 import { resolve, join, dirname, win32 } from 'node:path';
 import {
@@ -37,7 +43,7 @@ export function policyInterface(policy: JsonObject): string {
   });
 }
 
-function portableText(text: string, secrets: string[]): void {
+export function portableText(text: string, secrets: string[]): void {
   if (
     secrets.some((s) => text.includes(s)) ||
     /\b(?:api[-_]?key|access[-_]?token|password|client[-_]?secret|authorization)["']?\s*[:=]\s*["']?(?:bearer\s+)?[\w+./=-]{8,}/i.test(
@@ -55,7 +61,7 @@ function portableText(text: string, secrets: string[]): void {
     );
 }
 
-function portableValue(value: JsonValue, secrets: string[]): void {
+export function portableValue(value: JsonValue, secrets: string[]): void {
   if (typeof value === 'string') {
     if (win32.isAbsolute(value))
       throw new Error('Strategy contains an absolute path');
@@ -146,8 +152,36 @@ export async function portableRevision(
         kind: member.kind,
         path: memberPath(root, member),
       };
+  const plugins: JsonObject = {},
+    packages: JsonObject = {};
+  for (const [name, value] of Object.entries(
+    object(object(revision.transition ?? {}).plugins ?? {}),
+  )) {
+    const entry = object(value);
+    const artifact = parseArtifact(
+      await artifactsFor(id).readJson(string(entry.ref)),
+    );
+    if (
+      entry.digest !== artifact.digest ||
+      entry.plugin !== artifact.metadata.id ||
+      digest(entry.contract) !== digest(artifact.metadata.contract)
+    )
+      throw new Error('Invalid exported plugin identity');
+    const payload = portablePlugin(artifact, secrets);
+    const key = digest(payload);
+    const config = object(entry.config);
+    portableValue(config, secrets);
+    packages[key] = payload;
+    plugins[name] = {
+      package: key,
+      contract: object(artifact.metadata.contract),
+      config,
+    };
+  }
+  const code = Object.keys(plugins).length > 0;
   return {
-    schemaVersion: strategyFormat,
+    ...(code ? { plugins, packages } : {}),
+    schemaVersion: code ? strategyCodeFormat : strategyFormat,
     revision: ref,
     policyId: string(policy.id),
     interface: policyInterface(policy),
@@ -166,6 +200,13 @@ export async function exportStrategy(
   await mkdir(dirname(directory), { recursive: true });
   await mkdir(directory);
   try {
+    const packages = object(manifest.packages ?? {});
+    for (const [hash, value] of Object.entries(packages)) {
+      if (digest(value) !== hash) throw new Error('Package identity changed');
+      await writePluginPackage(join(directory, 'plugins', hash), object(value));
+    }
+    manifest = { ...manifest };
+    delete manifest.packages;
     await writeFile(
       join(directory, 'strategy.json'),
       JSON.stringify({ manifest, digest: digest(manifest) }, null, 2) + '\n',

@@ -37,6 +37,12 @@ export interface WatchdogIncident {
   error: string | null;
 }
 export interface ExperimentOverview extends ExperimentSummary {
+  official?: {
+    score: number;
+    testScore: number | null;
+    adoptionCount: number;
+    pendingValidations: number;
+  };
   /** Absent when the experiment predates explicit Reflection switch recording. */
   reflectionEnabled?: boolean;
   watchdog?: WatchdogIncident[];

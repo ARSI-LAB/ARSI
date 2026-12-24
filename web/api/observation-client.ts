@@ -124,11 +124,29 @@ export function parseExperiment(raw: unknown): ExperimentSummary {
 }
 export function parseOverview(raw: unknown): ExperimentOverview {
   const data = record(raw);
+  const official =
+    data.official === undefined ? undefined : record(data.official);
   const config = data.watchdogConfig;
   const settings =
     config === undefined || config === false ? config : record(config);
   return {
     ...parseExperiment(data),
+    ...(official &&
+    typeof official.score === 'number' &&
+    typeof official.adoptionCount === 'number' &&
+    typeof official.pendingValidations === 'number'
+      ? {
+          official: {
+            score: official.score,
+            testScore:
+              typeof official.testScore === 'number'
+                ? official.testScore
+                : null,
+            adoptionCount: official.adoptionCount,
+            pendingValidations: official.pendingValidations,
+          },
+        }
+      : {}),
     ...(typeof data.reflectionEnabled === 'boolean' && {
       reflectionEnabled: data.reflectionEnabled,
     }),

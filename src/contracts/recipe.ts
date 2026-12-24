@@ -16,6 +16,7 @@ import {
 
 /** A declaration may inherit its plugin and individual configuration fields. */
 export interface BindingDeclaration {
+  package?: string;
   plugin?: string;
   config?: JsonObject;
 }
@@ -83,7 +84,7 @@ export interface Recipe extends RecipeDeclaration {
   budget: Record<string, number>;
 }
 
-export const bindingDeclarationSchema: JsonSchema = {
+export const bindingDeclarationSchema = {
   type: 'object',
   properties: {
     plugin: { type: 'string', minLength: 1 },
@@ -135,7 +136,14 @@ export const recipeDeclarationSchema: JsonSchema = {
     },
     bindings: {
       type: 'object',
-      additionalProperties: bindingDeclarationSchema,
+      additionalProperties: {
+        ...bindingDeclarationSchema,
+        not: { required: ['plugin', 'package'] },
+        properties: {
+          ...bindingDeclarationSchema.properties,
+          package: { type: 'string', minLength: 1 },
+        },
+      },
     },
     budget: {
       type: 'object',

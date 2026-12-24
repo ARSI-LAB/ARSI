@@ -275,3 +275,7 @@ To confirm use in one round, match the Revision's artifact digest to the loaded 
 ### Bounded repair
 
 The Runtime journals tested plugin registrations and records a repair request before dispatching Reflection. A repair receives the failed step, contract, source location when known, and input digest. It cannot edit Policy flow, State, the official protocol or recovery controls. Publication is reconciled with the active revision before retrying the same call. Use the [Watchdog guide](watchdog.md) for prerequisites.
+
+### Export code
+
+Run `arsi reflection export <revisionID> --to <directory>` for a committed strategy. Add `--binding <alias>` to write one plugin and its source tree. Code-bearing strategies use `rsi.strategy/v2` with one copy under `plugins/<digest>/` per unique package. Data-only strategies keep `rsi.strategy/v1`. File application refuses generated code. Exports contain source, tests, declared resources and dependency identities. Review source for private data before sharing. Destination experiments rebuild under local permissions and start from declared State.

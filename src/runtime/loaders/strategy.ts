@@ -31,6 +31,10 @@ import type { Registry } from '../registry/index.js';
 import type { Policy } from '../policy/policy.js';
 import type { Binding } from './binding.js';
 
+import {
+  readPluginPackage,
+  strategyCodeFormat,
+} from '../evolution/portable-plugin.js';
 export interface StrategySource {
   manifest: JsonObject;
   request: string;
@@ -78,9 +82,23 @@ export async function loadStrategy(
     manifest = object(document.manifest);
     if (document.digest !== digest(manifest))
       throw new Error('Strategy package digest mismatch');
+    if (manifest.schemaVersion === strategyCodeFormat) {
+      const packages: JsonObject = {};
+      for (const entry of Object.values(object(manifest.plugins))) {
+        const key = string(object(entry).package);
+        if (!/^[a-f0-9]{64}$/.test(key))
+          throw new Error('Invalid package path');
+        packages[key] ??= await readPluginPackage(
+          join(folder, 'plugins', key),
+          key,
+        );
+      }
+      manifest.packages = packages;
+    }
   }
   if (
-    manifest.schemaVersion !== strategyFormat ||
+    (manifest.schemaVersion !== strategyFormat &&
+      manifest.schemaVersion !== strategyCodeFormat) ||
     !/^revision-[a-f0-9]{64}$/.test(string(manifest.revision))
   )
     throw new Error('Invalid strategy package');
@@ -95,6 +113,9 @@ export async function loadStrategy(
       'triggers',
       'bindings',
       'tree',
+      ...(manifest.schemaVersion === strategyCodeFormat
+        ? ['plugins', 'packages']
+        : []),
     ],
     'strategy',
   );

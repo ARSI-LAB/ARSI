@@ -107,3 +107,74 @@ export async function historicalSource(
         '[revision resource]',
       );
 }
+
+function leaves(value: JsonValue | undefined): string[] {
+  if (typeof value === 'string') return value.length >= 8 ? [value] : [];
+  if (!value || typeof value !== 'object') return [];
+  return Object.values(value).flatMap(leaves);
+}
+/** Evidence requires an admitted data-flow edge and a value present in the consumer request. */
+export function pluginEvidence(
+  snapshot: JsonObject,
+  calls: JsonObject[],
+  loads: JsonObject[],
+  repairs: JsonObject[],
+): JsonObject[] {
+  const entries = object(object(snapshot.transition ?? {}).plugins ?? {});
+  return Object.entries(entries).map(([binding, raw]) => {
+    const entry = object(raw);
+    const digest = string(entry.digest);
+    const matching = calls.filter(
+      (c) =>
+        c.pluginArtifactDigest === digest &&
+        c.policyRevisionRef === snapshot.ref &&
+        c.experimentId === snapshot.experimentId &&
+        c.bindingId === (binding === 'memory' ? '_memory' : binding),
+    );
+    const loaded = loads.some(
+      (l) =>
+        l.binding === binding &&
+        l.digest === digest &&
+        l.experimentId === snapshot.experimentId,
+    );
+    const attempts = matching.map((c) => {
+      const values = new Set(leaves(c.output));
+      const consumer =
+        c.status === 'succeeded' && loaded
+          ? calls.find(
+              (d) =>
+                d.experimentId === c.experimentId &&
+                d.status === 'succeeded' &&
+                d.callId !== c.callId &&
+                typeof c.path === 'string' &&
+                strings(d.policySources ?? []).includes(c.path) &&
+                leaves(d.input).some((value) => values.has(value)),
+            )
+          : undefined;
+      return {
+        ...executionTrace(c),
+        consumerCallId: consumer?.callId ?? null,
+        consumerPath: consumer?.path ?? null,
+        consumerAttemptId: consumer ? attemptKey(consumer) : null,
+        repairId: c.repairId ?? null,
+      };
+    });
+    const repair = repairs.find(
+      (r) => r.revision === snapshot.ref && r.binding === binding,
+    );
+    return {
+      binding,
+      implementation: string(entry.plugin),
+      action: entry.action!,
+      artifactDigest: digest,
+      contract: string(object(entry.contract).id),
+      built: true,
+      loaded,
+      attempts,
+      observedUse: attempts.some((a) => a.consumerCallId !== null)
+        ? 'confirmed'
+        : 'unknown',
+      repair: repair?.status ?? null,
+    };
+  });
+}

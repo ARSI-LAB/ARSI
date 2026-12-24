@@ -350,6 +350,32 @@ export class Manager {
       ? record
       : { ...record, partialOutput: partial };
   }
+  async exportPlugin(
+    revision: string,
+    binding: string,
+    directory: string,
+  ): Promise<JsonObject> {
+    const manifest = await portableRevision(
+      this.facts,
+      this.artifactsFor.bind(this),
+      revision,
+    );
+    const entry = object(
+      object(manifest.plugins ?? {})[binding],
+      'Committed plugin ' + binding,
+    );
+    const payload = object(object(manifest.packages)[string(entry.package)]);
+    const { writePluginPackage } = await import(
+      '../evolution/portable-plugin.js'
+    );
+    await writePluginPackage(resolve(directory), payload);
+    return {
+      directory: resolve(directory),
+      binding,
+      revision,
+      digest: digest(payload),
+    };
+  }
   /** Export only the portable part of a committed revision into a fresh directory. */
   async exportStrategy(
     revision: string,
@@ -522,7 +548,7 @@ export class Manager {
         const readPolicy = (source = locked) =>
           new Policy(source.policy, {
             sourcePath: string(source.policySourcePath),
-            contracts: this.options.registry,
+            contracts: recipe.localRegistry ?? this.options.registry,
           });
         const priorRetry = object(locked.retry ?? {});
         const oldPolicyInputs = (source: JsonObject) => {
@@ -611,7 +637,7 @@ export class Manager {
         const archiveId = definitionArchiveId(id, locked);
         definition = await lockDefinition(
           recipe,
-          this.options.registry,
+          recipe.localRegistry ?? this.options.registry,
           execution.artifacts,
           resources,
           {
@@ -636,10 +662,11 @@ export class Manager {
           );
         recipe = await Recipe.fromJSON(
           definition.recipe,
-          this.options.registry,
+          recipe.localRegistry ?? this.options.registry,
           {
             sourcePath: recipe.sourcePath,
             policy: recipe.policy,
+            localRegistry: recipe.localRegistry,
             lockedEvolution: true,
             ...(definition.memory
               ? { memory: parseLockedMemory(definition.memory) }
@@ -818,9 +845,11 @@ export class Manager {
         }),
     });
     attempt?.dispatch.subscribe(events, attempt.terminal);
-    const registry = recipe.security.pluginRuntime
-      ? this.options.registry.experimentView()
-      : this.options.registry;
+    const registry =
+      recipe.localRegistry ??
+      (recipe.security.pluginRuntime
+        ? this.options.registry.experimentView()
+        : this.options.registry);
     const instances = new Instances(registry, events, (bindingId) =>
       context(bindingId, 'instance-' + randomUUID()),
     );
@@ -903,7 +932,7 @@ export class Manager {
       if (!continuing) {
         const locked = await lockDefinition(
           recipe,
-          this.options.registry,
+          recipe.localRegistry ?? this.options.registry,
           artifacts,
           resources,
         );
@@ -912,9 +941,10 @@ export class Manager {
         // Make initialization recoverable if the worker dies before returning a candidate.
         await saveRunning();
         resourceOrigins = readResourceOrigins(locked);
-        recipe = await Recipe.fromJSON(locked.recipe, this.options.registry, {
+        recipe = await Recipe.fromJSON(locked.recipe, registry, {
           sourcePath: string(locked.recipeSourcePath),
           policy: recipe.policy,
+          localRegistry: recipe.localRegistry,
           lockedEvolution: true,
           ...(locked.memory
             ? { memory: parseLockedMemory(locked.memory) }
@@ -988,7 +1018,9 @@ export class Manager {
             : activation.bindings[bindingId]?.plugin,
       );
       const sources =
-        memory || reflection ? new Map<string, string[]>() : undefined;
+        memory || reflection || limits
+          ? new Map<string, string[]>()
+          : undefined;
       const calls = createCallExecutor({
         sources,
         ...(protocol ? { protocolDigest: digest(protocol) } : {}),
@@ -1292,7 +1324,8 @@ export class Manager {
         ...Object.values(bindings),
       ]) {
         if (!registrations.has(b.plugin))
-          registrations.set(b.plugin, this.options.registry.retain(b.plugin));
+          if (!b.plugin.startsWith('generated.'))
+            registrations.set(b.plugin, this.options.registry.retain(b.plugin));
       }
       const root = context('_root', 'root');
       if (protocol && recipe.trust) {

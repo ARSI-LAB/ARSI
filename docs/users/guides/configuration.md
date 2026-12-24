@@ -307,3 +307,7 @@ List approved destination aliases in `invoke`. A declared dependency may be pend
 Set `pluginRuntime.sourceDirectories` relative to the Recipe to supply additional `<plugin-id>.json` snapshots. Each contains `pluginId`, `implementationDigest`, `entry`, a relative UTF-8 `files` map, `resources`, `readonly` paths and the canonical `sourceDigest` of the file map. Supply exactly one matching identity across bundled and external sources. A missing snapshot blocks modification. Replacement requires its own permission.
 
 Use `pluginRuntime.npm` to approve installed exact versions, for example `{"yaml":"2.9.1"}`. The compiler projects only approved packages into the temporary resolver and records the distribution lock digest. It runs no installer or package scripts. Upgrade the trusted installation separately if a dependency is unavailable.
+
+### Import a plugin
+
+Set `bindings.<alias>.package` to an exported directory relative to the Recipe and supply local `config`. Omit `plugin` on this binding. Grant services explicitly through `pluginRuntime.bindings.<alias>`. A standalone package must satisfy an existing Policy requirement. For whole strategies, `policy.package` and `policy.revision` share the admission checks. Additional bindings use the destination's `added` grant unless individually configured. The installed backend, contract, declared dependencies and active graph must match. Further edits require separate Reflection targets.

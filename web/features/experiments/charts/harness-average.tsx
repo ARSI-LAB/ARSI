@@ -4,15 +4,12 @@ import {
   BarChart,
   CartesianGrid,
   LabelList,
+  Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import type { MeasurementSummary } from '../../../api/observation-client';
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from '../../../components/ui/chart';
+import { ChartContainer } from '../../../components/ui/chart';
 import { useRoundLabels } from '../round-labels';
 import {
   primaryMetric,
@@ -80,14 +77,17 @@ export function HarnessAverage({
             tickLine={false}
             axisLine={false}
           />
-          <ChartTooltip
-            content={
-              <ChartTooltipContent
-                formatter={(value) =>
-                  typeof value === 'number' ? scoreLabel(value) : String(value)
-                }
-              />
-            }
+          <Tooltip
+            content={({ active, label, payload }) => {
+              const value = payload[0]?.value;
+              if (!active || typeof value !== 'number') return null;
+              return (
+                <div className="observation-tooltip">
+                  <strong>{label}</strong>
+                  <p>{scoreLabel(value)}</p>
+                </div>
+              );
+            }}
           />
           <Bar
             dataKey="value"

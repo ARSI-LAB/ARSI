@@ -82,6 +82,21 @@ try {
     "allowBuilds:\n  esbuild: true\n  protobufjs: false\n  '@google/genai': false\n",
   );
   run(['add', join(temporary, archives[0])], consumer);
+  const webLicenses = await readFile(
+    join(
+      consumer,
+      'node_modules/arsi/dist/src/entries/web/public/third-party-licenses.txt',
+    ),
+    'utf8',
+  );
+  const chartLicense = await readFile(
+    join(root, 'node_modules/recharts/LICENSE'),
+    'utf8',
+  );
+  assert.ok(
+    webLicenses.includes(chartLicense.trim()),
+    'the installed dashboard includes the Recharts license',
+  );
   const command = join(
     consumer,
     'node_modules/arsi/dist/src/entries/cli/main.js',

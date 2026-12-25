@@ -15,7 +15,6 @@ import {
 } from '../../contracts/index.js';
 import { digest, object, string, strings } from '../../shared/json.js';
 import { payloadSecrets, secretValues } from '../../shared/secrets.js';
-import { assertDefinitionLock } from '../manager/definition-lock.js';
 import { parseCoveringRoots, memberPath } from './resources.js';
 import { parameterPath } from './parameters.js';
 
@@ -76,6 +75,10 @@ export async function portableRevision(
   artifactsFor: (id: string) => ArtifactStore,
   ref: string,
 ): Promise<JsonObject> {
+  // Loading Recipe schemas must not initialize the Manager's built-in plugins.
+  const { assertDefinitionLock } = await import(
+    '../manager/definition-lock.js'
+  );
   const revision = await facts.read('revisions', ref);
   const id = string(revision.experimentId);
   const lock = await facts.read('definitions', id);

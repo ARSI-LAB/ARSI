@@ -92,6 +92,8 @@ This section defines reusable engineering conventions. Check the current public 
 
 ### Files and dependencies
 
+- For original ARSI source files, use the full Apache 2.0 header from the [license appendix](LICENSE) with `Copyright 2026 Huawei Technologies Co., Ltd.` for Huawei work from 2026. Use the appropriate comment syntax after any interpreter directive or HTML doctype. Keep machine-generated and byte-sensitive files intact.
+- Preserve upstream copyright, license and attribution notices. Identify local changes to adapted files and record the source and terms in the [third-party notices](Third_Party_Open_Source_Software_Notice.md). Verify ownership before adding a new copyright line.
 - Root [.editorconfig](.editorconfig) and [.gitattributes](.gitattributes) define text formatting: UTF-8, LF, two-space indentation, and a final newline. TypeScript uses single quotes and semicolons; enforce these through actual formatting configuration once tooling is established.
 - Preserve Markdown trailing spaces used for explicit line breaks. For fixtures with assertions about line endings, encoding, or raw bytes, set `-text` for explicit files or dedicated directories in `.gitattributes` and disable the corresponding automatic conversion in `.editorconfig` to avoid altering inputs.
 - [.gitignore](.gitignore) excludes only identified local files and generated artifacts. Verify new rules with both paths that should be ignored and paths that should remain tracked. Keep source, lockfiles, declarations, fixtures, and formal records trackable.

@@ -28,6 +28,7 @@
   "files": [
     "dist",
     "README.md",
+    "Third_Party_Open_Source_Software_Notice.md",
     "pnpm-lock.yaml"
   ],
   "scripts": {

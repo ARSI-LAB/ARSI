@@ -204,18 +204,25 @@ export async function writeReplay(
 ): Promise<string> {
   harnessCredentials(input);
   const config = object(structuredClone(input));
-  const solver = object(object(object(config.evaluation).solver).config);
+  const binding = object(object(config.evaluation).solver);
+  const solver = object(binding.config);
   const runtime = plain(solver.runtime);
   const resources = plain(solver.resources);
   const signal = options.execution ? options.signal : undefined;
   if (runtime.path !== undefined) {
     const path = string(runtime.path);
-    runtime.path = await stage(
-      path,
-      root,
-      options.source ? 'source' : 'runtime/' + basename(path),
-      signal,
-    );
+    if (binding.name === 'jiuwenswarm' && (await lstat(path)).isFile()) {
+      // A Python entry point alone cannot recreate an installation on the replay host.
+      delete runtime.path;
+      runtime.source = 'local';
+    } else {
+      runtime.path = await stage(
+        path,
+        root,
+        options.source ? 'source' : 'runtime/' + basename(path),
+        signal,
+      );
+    }
   }
   if (resources.path !== undefined)
     resources.path = await stage(

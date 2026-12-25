@@ -192,6 +192,16 @@ export async function lockHarnessRuntime(
             : string(object(environment ?? {}).name ?? 'local'),
         )
       : { kind: 'package', path: file };
+    // The Python launcher needs the interpreter and packages in its original environment.
+    if (name === 'jiuwenswarm' && selected.kind === 'file') {
+      runtime.path = selected.path;
+      return {
+        selector,
+        path: selected.path,
+        localInstallation: true,
+        sha256: await digestFile(selected.path, signal),
+      };
+    }
     const saved = await copyProgram(
       selected.path,
       join(directory, 'program'),
@@ -226,6 +236,12 @@ export async function exportProgram(
   root: string,
 ): Promise<string> {
   const source = string(program.path);
+  if (program.localInstallation) {
+    // writeReplay records local discovery without exporting the host path.
+    if ((await digestFile(source)) !== program.sha256)
+      throw new Error('Locked executable digest mismatch');
+    return source;
+  }
   const saved = await copyProgram(
     source,
     join(root, 'runtime'),

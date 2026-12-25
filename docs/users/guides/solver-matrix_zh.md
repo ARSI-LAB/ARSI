@@ -15,9 +15,13 @@
 | `pi`, `simpleagent` | 使用 Pi SDK 发行版、已构建的 SDK 或受支持的 Pi 工作区。 |
 | `dsh` | 发行版或 CLI 工程。使用本地插件时确保运行阶段可用 pnpm。 |
 | `hermes`, `deepagents` | 发行版或兼容的 Python 工程，保留包结构与依赖。 |
-| `jiuwenswarm` | 本地安装或带无头入口的工程，未适配托管版本选择。 |
+| `jiuwenswarm` | 默认选择 PyPI 上最新的 `workswarm` 正式版。可用 `runtime.version` 固定版本（最低 `0.2.11`），用 `runtime.path` 指向源码目录，或用 `runtime.source: local` 显式选择本地运行时。 |
 | `custom` | 用 `runtime.path` 提供程序或工程，由宿主读取资源。 |
 | `dify`, `choice-logprobs` | 分别对应远程工作流和模型选项评分，不涉及本地 Harness 安装。 |
+
+JiuwenSwarm 的托管版本和本地 Python 安装发现需要相应版本的 Evaluator 支持。Evaluator 0.0.9 仅支持源码工程，使用该版本时请指定源码路径，或配置 `runtime.source: local` 并设置 `JIUWENSWARM_CHECKOUT`。续跑此前默认使用本地运行时的实验时，请显式指定 `runtime.source: local`。
+
+使用本地 Python 安装时，ARSI 在重试时校验启动文件的摘要。请保留原 Python 环境。回放 YAML 会在回放机器上重新查找本地安装，可通过 `JIUWENSWARM_BIN` 指向对应的 `jiuwenswarm-process`。Docker 评测请使用托管版本或源码工程。
 
 ## 评测时可加载的资源
 

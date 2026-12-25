@@ -24,11 +24,7 @@ export function programSelector(
   return digest({
     name,
     path: runtime.path ? resolve(base, string(runtime.path)) : null,
-    source:
-      runtime.source ??
-      (name === 'jiuwenswarm' && !runtime.path && !runtime.version
-        ? 'local'
-        : null),
+    source: runtime.source ?? null,
   });
 }
 
@@ -44,10 +40,7 @@ export async function selectRuntime(
   config: JsonObject,
   signal?: AbortSignal,
 ) {
-  const runtime = object(
-    config.runtime ??
-      (name === 'jiuwenswarm' ? { source: 'local' } : { version: 'latest' }),
-  );
+  const runtime = object(config.runtime ?? { version: 'latest' });
   const repositoryCommit = await resolveRuntimeProject(runtime);
   if (name === 'dify') {
     if (config.runtime !== undefined) throw new Error('Dify uses a workflow');

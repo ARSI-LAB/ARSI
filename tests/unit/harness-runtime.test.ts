@@ -15,16 +15,23 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { object, string } from '../../src/shared/json.js';
 import type { JsonObject } from '../../src/contracts/index.js';
+import type { ProgramSelection } from '../../src/plugins/shared/evaluator-adapter/harness-template.js';
 import { prepareHarnessRecipe } from '../../src/runtime/loaders/harness-recipe.js';
 import {
   lockHarnessRuntime,
+  exportHarnessReplay,
+  harnessBinding,
   exportProgram,
 } from '../../src/plugins/shared/evaluator-adapter/harness-runtime.js';
 
 async function setup(t: import('node:test').TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arsi-selection-')));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const expand = async (solver: JsonObject | string, edit = false) => {
+  const expand = async (
+    solver: JsonObject | string,
+    edit = false,
+    selection?: ProgramSelection,
+  ) => {
     await writeFile(
       join(root, 'evaluation.yaml'),
       JSON.stringify({ benchmark: { name: 'gpqa' }, evaluation: { solver } }),
@@ -38,6 +45,7 @@ async function setup(t: import('node:test').TestContext) {
           : { editable: ['skill'] },
       },
       join(root, 'rsi.yaml'),
+      selection,
     );
   };
   return { root, expand };
@@ -65,6 +73,119 @@ test('inspection leaves latest offline and retry retains the locked version', as
     assert.deepEqual(runtime(recipe), runtime(pinned));
   }
 });
+test('JiuwenSwarm defaults to latest and reuses the pinned release in both Recipe forms', async (t) => {
+  const { root, expand } = await setup(t);
+  const name = 'jiuwenswarm';
+  const pinned = await expand({
+    name,
+    config: { runtime: { version: '0.2.11' } },
+  });
+  assert.equal(await lockHarnessRuntime(pinned, root), undefined);
+  assert.deepEqual(runtime(pinned), { version: '0.2.11' });
+  const recipe = await expand(name);
+  assert.deepEqual(runtime(recipe), { version: 'latest' });
+  const full = structuredClone(recipe);
+  const binding = harnessBinding(full);
+  assert.ok(binding);
+  binding.evaluation.solver = name;
+  for (const retry of [recipe, full]) {
+    assert.equal(
+      await lockHarnessRuntime(retry, root, { recipe: pinned }),
+      undefined,
+    );
+    assert.deepEqual(runtime(retry), runtime(pinned));
+  }
+});
+
+test('JiuwenSwarm keeps source projects editable and explicit local checkouts fixed', async (t) => {
+  const { root, expand } = await setup(t);
+  const name = 'jiuwenswarm';
+  const source = join(root, 'checkout');
+  const cli = join(source, 'jiuwenswarm/channels/process_cli');
+  await mkdir(cli, { recursive: true });
+  await writeFile(join(cli, 'main.py'), '');
+  await writeFile(
+    join(source, 'pyproject.toml'),
+    '[project]\nname = "workswarm"\nversion = "0.2.11"\n',
+  );
+  const project = await expand(
+    { name, config: { runtime: { path: './checkout' } } },
+    true,
+  );
+  assert.equal(object(object(project.application).config).root, 'project');
+  assert.equal(await lockHarnessRuntime(project, root), undefined);
+  assert.equal(runtime(project).path, source);
+
+  const old = process.env.JIUWENSWARM_CHECKOUT;
+  t.after(() => {
+    if (old === undefined) delete process.env.JIUWENSWARM_CHECKOUT;
+    else process.env.JIUWENSWARM_CHECKOUT = old;
+  });
+  process.env.JIUWENSWARM_CHECKOUT = source;
+  const selection: ProgramSelection = {};
+  const solver = { name, config: { runtime: { source: 'local' } } };
+  const local = await expand(solver, false, selection);
+  const program = await lockHarnessRuntime(
+    local,
+    root,
+    undefined,
+    undefined,
+    root,
+    selection.selector,
+  );
+  assert.ok(program?.package);
+  assert.notEqual(runtime(local).path, source);
+  assert.equal(
+    await readFile(
+      join(string(program.path), 'jiuwenswarm/channels/process_cli/main.py'),
+      'utf8',
+    ),
+    '',
+  );
+  const latest = await expand(name);
+  assert.deepEqual(runtime(latest), { version: 'latest' });
+  assert.equal(
+    runtime(await expand(solver, false, { previous: program })).path,
+    program.path,
+  );
+  await assert.rejects(
+    expand(name, false, { previous: program }),
+    /selection changed/,
+  );
+});
+
+test('JiuwenSwarm keeps the installed launcher beside Python and replays via local discovery', async (t) => {
+  const { root, expand } = await setup(t);
+  const path = join(root, 'jiuwenswarm-process');
+  await writeFile(path, 'launcher', { mode: 0o755 });
+  const recipe = await expand({
+    name: 'jiuwenswarm',
+    config: { runtime: { path } },
+  });
+  const program = await lockHarnessRuntime(recipe, root);
+  assert.ok(program);
+  assert.deepEqual(runtime(recipe), { path });
+  const out = join(root, 'export');
+  await mkdir(out);
+  const binding = harnessBinding(structuredClone(recipe));
+  assert.ok(binding);
+  await exportHarnessReplay(
+    binding,
+    out,
+    { root: 'resources', directory: out },
+    program,
+  );
+  const yaml = await readFile(join(out, 'evaluator.yaml'), 'utf8');
+  assert.match(yaml, /source: local/);
+  assert.ok(!yaml.includes('jiuwenswarm-process'));
+  assert.deepEqual(await readdir(out), ['evaluator.yaml']);
+  await writeFile(path, 'changed');
+  await assert.rejects(
+    lockHarnessRuntime(recipe, root, { recipe, program }),
+    /digest mismatch/,
+  );
+});
+
 test('executable lock and export isolate the program from its parent and detect tampering', async (t) => {
   const { root, expand } = await setup(t);
   const solver = { name: 'custom', config: { runtime: { path: './solver' } } };

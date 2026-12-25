@@ -15,9 +15,13 @@ For managed runtimes choose the latest release or pin `runtime.version`. Use `ru
 | `pi`, `simpleagent` | Use a Pi SDK release, a built SDK or a supported Pi workspace. |
 | `dsh` | Release or CLI project. Keep pnpm available at runtime for local plugins. |
 | `hermes`, `deepagents` | Release or compatible Python project. Preserve the package layout and dependencies. |
-| `jiuwenswarm` | Local installation or project with a headless entry. No managed version selector. |
+| `jiuwenswarm` | Defaults to the latest stable `workswarm` release on PyPI. Pin a release with `runtime.version` (minimum `0.2.11`), select a checkout with `runtime.path` or request local discovery with `runtime.source: local`. |
 | `custom` | Supply an executable or project with `runtime.path`. The host must consume the resources. |
 | `dify`, `choice-logprobs` | Remote workflow or model scoring respectively. No local Harness to install. |
+
+JiuwenSwarm managed releases and discovery of an installed Python launcher require an Evaluator with those capabilities. Evaluator 0.0.9 supports checkouts only. With that dependency, specify the checkout path or use `runtime.source: local` with `JIUWENSWARM_CHECKOUT`. To resume an experiment that previously defaulted to local discovery, set `runtime.source: local` explicitly.
+
+For a local Python installation, ARSI checks the launcher digest on retry. Keep the Python environment in place. The replay YAML requests local discovery on the replay host. Set `JIUWENSWARM_BIN` to the matching `jiuwenswarm-process` executable there. Use a managed release or a checkout for Docker.
 
 ## Resources loaded for evaluation
 

@@ -64,7 +64,7 @@ Runtime、Manager、编译器、Worker 宿主、权限检查和恢复监督机�
 | [Recipe](../../../src/contracts/recipe.ts) 和 [Reflection 编辑目标](../../../src/contracts/runtime-evolution.ts) 声明实验与可编辑范围。                                                         | 分开锁定执行权限和编辑权限。两者均未配置时保持现有行为。                              |
 | [Policy.withBody](../../../src/runtime/policy/policy.ts) 复用已有依赖声明。[StrategyEvolution](../../../src/runtime/evolution/strategy.ts) 暴露流程、State、触发规则和恢复操作。                | 为草稿增加受校验的插件变更清单。先用实验内契约解析器构造生效依赖，再编译完整 Policy。 |
 | [Registry](../../../src/runtime/registry/index.ts) 注册实现、检查契约。[Instances](../../../src/runtime/manager/instances.ts) 管理实例生命周期。                                                | 绑定解析到内置实现或固定到特定制品的宿主代理。启动时的全局注册保持不变。              |
-| [Reflection](../../../src/runtime/evolution/reflection.ts)、[流程接续](../../../src/runtime/policy/continuation.ts)和[激活管理](../../../src/runtime/manager/activation.ts)负责草稿检查和切换。 | 在校验、接续、持久化和恢复时一起处理生效的契约、绑定与制品身份。                      |
+| [Reflection](../../../src/runtime/evolution/reflection.ts)、[流程接续](../../../src/runtime/policy/continuation.ts)和[激活管理](../../../src/runtime/evolution/activation.ts)负责草稿检查和切换。 | 在校验、接续、持久化和恢复时一起处理生效的契约、绑定与制品身份。                      |
 | [调用管理](../../../src/runtime/manager/calls.ts)、[预算](../../../src/runtime/manager/budget.ts)和 [Watchdog](../../../src/runtime/watchdog/supervisor.ts) 负责回执、用量与恢复。              | 为每次服务请求核对调用方及权限，提供有次数和预算限制的修复操作。                      |
 | [策略导出](../../../src/runtime/evolution/portable.ts)和[导入](../../../src/runtime/loaders/strategy.ts)依赖兼容的已注册插件。                                                                  | 携带所有直接或间接引用的动态制品，导入时在新实验中重建绑定。                          |
 

@@ -596,7 +596,7 @@ assert.equal(missingUsage.knownTokens, null);
 - [ ] 运行 `node --import tsx --test tests/unit/adaptive-office-report.test.ts`。尚无 G3 报告逻辑区分只有加载事件的轨迹。
 - [ ] 构造已激活但无后续调用、完整证据链、自主选择不改、用量未知和任务清单被改动的样例。得分变化不能代替插件使用证据。仅从锁定协议下的 T4a 回执与采纳决定读取正式结果。义务缺失或不匹配时记为未满足。证明高分内部结果也不能替代。
 - [ ] 集成入口要求显式传入实验清单。核对不同实验 ID、原始 Bundle 摘要、互斥的 Office 任务划分、评测与选择规则、模型、预算、期限及插件权限。缺失字段时在发出请求前失败。原始证据存入 `.rsi/`，输出脱敏报告。
-- [ ] 使用现有[原始 Office Bundle](../../../examples/harness/dsh-gepa/baseline/bundle.yaml)和 [WikiSkill Policy](../../../src/policies/wikiskill/policy.yaml)。构造专用 Office Recipe。不得沿用 WikiSkill 示例的 TerminalBench 任务或 GEPA 仅编辑提示词的目标。分开记录 `plugins/office-base/skills/` 下的 Candidate Skill 路径与优化器源码、绑定变更。
+- [ ] 使用现有[原始 Office Bundle](../../../examples/harness/dsh-gepa/baseline/)和 [WikiSkill Policy](../../../src/policies/wikiskill/policy.yaml)。构造专用 Office Recipe。不得沿用 WikiSkill 示例的 TerminalBench 任务或 GEPA 仅编辑提示词的目标。分开记录 `plugins/office-base/skills/` 下的 Candidate Skill 路径与优化器源码、绑定变更。
 - [ ] 在 WikiSkill 和另一个 Policy 上运行四个离线套件。验证不同数据身份、不同步骤名、实际执行器能力以及 CLI 与报告取值。真实实验入口不加入 `pnpm check`。
 - [ ] 通过主测试和分配的安全用例。按第 4 节检查后提交 `[feature] Add explicit G3 Office acceptance runs and evidence reports`。
 

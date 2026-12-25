@@ -10,7 +10,17 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   if (msg.method === 'thread/start') {
     sandbox = msg.params.sandbox;
     const { mode } = JSON.parse(fs.readFileSync('incident.json', 'utf8'));
-    if (
+    if (mode === 'inspect') {
+      const prompt = fs.readFileSync('AGENTS.md', 'utf8');
+      if (
+        sandbox !== 'read-only' ||
+        !prompt.includes('"continue"') ||
+        !prompt.includes('"blocked"') ||
+        prompt.includes('"retry"') ||
+        prompt.includes('host tools')
+      )
+        throw new Error('Expected read-only task diagnosis');
+    } else if (
       mode !== 'dangerous' &&
       ('sandbox' in msg.params || 'approvalPolicy' in msg.params)
     )

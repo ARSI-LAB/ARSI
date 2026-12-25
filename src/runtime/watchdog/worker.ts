@@ -138,11 +138,18 @@ process.once('message', async (request: WorkerRequest) => {
         report.decision === 'request-repair'
           ? 'retry'
           : string(report.decision);
+      report.reason = redact(string(report.reason));
+      for (const key of ['actions', 'evidence']) {
+        if (Array.isArray(report[key]))
+          report[key] = report[key].map((value) => redact(string(value)));
+      }
       if (decision === 'retry') {
-        if (incident.trigger === 'task-failed')
+        if (incident.trigger === 'task-failed') {
+          Object.assign(incident, report);
           throw new Error(
             'Cannot retry a committed task result. Continue or block recovery.',
           );
+        }
         incident.interruptedAttempts = await interruptedAttempts(
           runtime.manager.records(request.id),
           Array.isArray(incident.interruptedCalls)
@@ -152,11 +159,6 @@ process.once('message', async (request: WorkerRequest) => {
       }
       if (decision === 'continue' && incident.canContinue !== true)
         throw new Error('Watchdog cannot continue a failed experiment');
-      report.reason = redact(string(report.reason));
-      for (const key of ['actions', 'evidence']) {
-        if (Array.isArray(report[key]))
-          report[key] = report[key].map((value) => redact(string(value)));
-      }
       signal.throwIfAborted();
       Object.assign(incident, report, {
         outcome:

@@ -24,13 +24,20 @@ const authority: Record<WatchdogConfig['mode'], string> = {
 
 export async function diagnoseIncident(
   context: RuntimeContext,
-  mode: WatchdogConfig['mode'],
+  mode: WatchdogConfig['mode'] | 'inspect',
   files: JsonObject,
   invoke: (input: AgentInput) => Promise<JsonValue>,
 ): Promise<JsonObject> {
+  const capture = mode === 'repair' || mode === 'dangerous';
   const project = await prepareAgentProject(
     context,
-    instructions + '\n\nRecovery authority (' + mode + '): ' + authority[mode],
+    mode === 'inspect'
+      ? 'You are the ARSI Watchdog. This evaluation is already committed. Inspect only. Do not change files, settings or services. Return one bare JSON object with "decision" set to "continue" to reuse the result or "blocked" for operator intervention, a nonempty "reason", "actions" set to [] and "evidence" as an array of concrete observations. Omit secrets.'
+      : instructions +
+          '\n\nRecovery authority (' +
+          mode +
+          '): ' +
+          authority[mode],
     files,
     [fileURLToPath(new URL('./skills/experiment-recovery/', import.meta.url))],
     [],
@@ -43,13 +50,13 @@ export async function diagnoseIncident(
         `The original workspace is ${JSON.stringify(context.rootDirectory)}. ` +
         `The experiment record, if initialized, is ${JSON.stringify(join(context.dataDirectory, 'experiments', context.experimentId, 'head.json'))}. ` +
         `Find attempt events by callId and attemptId in the committed prefix of ${JSON.stringify(join(context.dataDirectory, 'experiments', context.experimentId, 'history.jsonl'))}.`,
-      ...(mode !== 'basic' && { capture: ['settings'] }),
+      ...(capture && { capture: ['settings'] }),
     }),
   );
   const report = parseDecision(string(result.text));
   if (report.decision === 'request-repair' && mode !== 'repair')
     throw new Error('Plugin repair requires repair mode');
-  if (report.decision !== 'blocked' && mode !== 'basic')
+  if (report.decision !== 'blocked' && capture)
     report.snapshotRef = string(result.snapshotRef);
   if (
     mode === 'dangerous' &&

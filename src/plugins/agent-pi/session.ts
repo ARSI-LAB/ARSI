@@ -1,3 +1,4 @@
+import { watchdogAccess } from '../../shared/agent-delivery.js';
 import { memoryInstructions } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { observeNative } from '../shared/native-agent/observe.js';
@@ -197,8 +198,10 @@ export async function createPiSession(
         await resourceLoader.reload();
         if (config.textOnly && (request.role || request.tools?.length))
           throw new Error('Text-only workers reject delegated tools');
-        const tools = config.textOnly ? [] : projectTools(cwd);
-        if (!config.textOnly && request.role === undefined) {
+        const inspect =
+          watchdogAccess in context && context[watchdogAccess] === 'inspect';
+        const tools = config.textOnly || inspect ? [] : projectTools(cwd);
+        if (!config.textOnly && !inspect && request.role === undefined) {
           const tool = await createProjectSubagentTool(
             cwd,
             (role, goal, toolSignal) =>
@@ -267,7 +270,11 @@ export async function createPiSession(
           model,
           modelRuntime: runtime,
           thinkingLevel,
-          ...(config.textOnly ? { noTools: 'all' as const } : {}),
+          ...(config.textOnly
+            ? { noTools: 'all' as const }
+            : inspect
+              ? { tools: ['read'] }
+              : {}),
           customTools: tools,
           resourceLoader,
           sessionManager,

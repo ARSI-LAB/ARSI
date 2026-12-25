@@ -18,7 +18,7 @@ import type { WatchdogConfig } from '../../contracts/recipe.js';
 import { parseEditSnapshotItems } from '../../contracts/models/agent-edit-snapshot.js';
 import { object, string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
-import { hostAgentAccess } from '../../shared/agent-delivery.js';
+import { watchdogAccess } from '../../shared/agent-delivery.js';
 import {
   agentExecutionDeadline,
   agentExecutionTimeoutMs,
@@ -214,13 +214,14 @@ export async function diagnose(
     },
   });
   const environment = await loadEnvironment(settings, request);
+  const mode = incident.trigger === 'task-failed' ? 'inspect' : config.mode;
   const files = {
     'settings/recipe.yaml': source,
     'settings/environment.json': JSON.stringify(environment, null, 2),
     'incident.json': JSON.stringify(
       {
         experimentId: id,
-        mode: config.mode,
+        mode,
         incident,
         originalRecipe: recipePath,
         dataDirectory: manager.directory,
@@ -245,7 +246,7 @@ export async function diagnose(
     const { snapshotRef, ...report } =
       await manager.options.registry.context.rsiWatchdog(
         context,
-        config.mode,
+        mode,
         files,
         async (input) => {
           // Own the deadline once, including delivery, without changing the shared binding.
@@ -253,7 +254,7 @@ export async function diagnose(
           const scope = context.extend({
             signal: deadline.signal,
             [timedAgentCall]: context.callId,
-            [hostAgentAccess]: config.mode === 'dangerous',
+            [watchdogAccess]: mode,
           });
           try {
             const result = await op.execute(input, scope);

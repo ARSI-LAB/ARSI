@@ -53,6 +53,7 @@ for (const scenario of ['task-only', 'task-retry']) {
   test('Watchdog retry checks actual call replay: ' + scenario, async (t) => {
     const { root, manager, run } = await watchdogFixture(t, {
       live: true,
+      watchdog: { mode: 'dangerous' },
       step: {
         plugin: 'test.watchdog-step',
         config: { scenario, decision: 'retry' },
@@ -62,9 +63,25 @@ for (const scenario of ['task-only', 'task-retry']) {
     if (committed)
       await assert.rejects(run(), /Cannot retry a committed task result/);
     else assert.equal((await run()).status, 'succeeded');
+    const diagnostic = JSON.parse(
+      await readFile(join(root, 'diagnostic-worker.json'), 'utf8'),
+    );
+    assert.equal(
+      diagnostic.sandbox,
+      committed ? 'read-only' : 'danger-full-access',
+    );
+    if (!committed) {
+      assert.equal(await readFile(join(root, 'recovered'), 'utf8'), 'ready');
+      const calls = await manager.facts.list('calls');
+      const next = calls.find((call) => call.input.name === 'next');
+      assert.ok(next.output.pid);
+      assert.notEqual(next.output.pid, diagnostic.pid);
+    }
     const { incidents } = await manager.facts.read('watchdog', 'wd');
     assert.equal(incidents.length, 1);
     const [incident] = incidents;
+    assert.equal(incident.decision, 'retry');
+    assert.deepEqual(incident.evidence, ['business.log']);
     assert.equal(incident.taskFailures[0].unitId, 'unit-a');
     assert.deepEqual(
       incident.interruptedCalls,
@@ -82,6 +99,32 @@ for (const scenario of ['task-only', 'task-retry']) {
     );
   });
 }
+
+test('Dangerous Watchdog inspects a committed result without repairs or replay', async (t) => {
+  const { root, manager, run } = await watchdogFixture(t, {
+    live: true,
+    watchdog: { mode: 'dangerous' },
+    step: {
+      plugin: 'test.watchdog-step',
+      config: { scenario: 'task-only', decision: 'continue' },
+    },
+  });
+  assert.equal((await run()).status, 'succeeded');
+  const {
+    incidents: [incident],
+  } = await manager.facts.read('watchdog', 'wd');
+  assert.equal(incident.decision, 'continue');
+  assert.equal(incident.outcome, 'continued');
+  assert.deepEqual(incident.actions, []);
+  assert.equal(incident.candidateSettings, undefined);
+  await assert.rejects(readFile(join(root, 'recovered')), { code: 'ENOENT' });
+  assert.equal(
+    (await readFile(join(root, 'business.log'), 'utf8'))
+      .split('\n')
+      .filter((line) => line === 'evaluate').length,
+    1,
+  );
+});
 
 test('Watchdog distinguishes continued task incidents from terminal failures', () => {
   const render = (trigger, outcome) =>

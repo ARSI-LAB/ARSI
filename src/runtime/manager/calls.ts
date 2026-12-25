@@ -43,6 +43,7 @@ import {
   selectionLogDetails,
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
+import { matchesRepair } from '../evolution/plugin-repair.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
   agentDeliveryKey,
@@ -55,8 +56,13 @@ const logger = getLogger(['arsi', 'runtime', 'manager']);
 export interface CallExecutorOptions {
   evidenceTime?: () => number;
   records: ExperimentRecords;
+  protocolDigest?: string;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
+  policyRevision?(): string | null;
+  repairs?: ReadonlyMap<string, JsonObject>;
+  grantedFields?(binding: string): string[];
+  sources?: ReadonlyMap<string, string[]>;
   /** Keep the call's logical identity while leasing the selected live binding. */
   aliases?: ReadonlyMap<string, string>;
   retryCalls?: ReadonlyMap<string, JsonObject>;
@@ -332,6 +338,43 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const binding = options.binding(instanceId);
       if (!binding) throw new Error(`Unknown binding ${bindingId}`);
       const revisionRef = options.revisionRefs[instanceId];
+      const policyRevisionRef = options.policyRevision?.();
+      const bindingConfigDigest =
+        policyRevisionRef !== undefined ? digest(binding.config) : undefined;
+      const repair = options.repairs?.get(callId);
+      const repaired =
+        prior && matchesRepair(repair, prior, policyRevisionRef, input);
+      if (
+        prior &&
+        policyRevisionRef !== undefined &&
+        !agentInput &&
+        path?.startsWith('steps/') &&
+        (prior.path !== path ||
+          prior.bindingId !== bindingId ||
+          prior.contractId !== definition.contract.id ||
+          (!repaired &&
+            (prior.pluginId !== binding.plugin ||
+              prior.policyRevisionRef !== policyRevisionRef ||
+              prior.bindingConfigDigest !== bindingConfigDigest ||
+              prior.revisionRef !== (revisionRef ?? null))) ||
+          digest(prior.input) !== digest(input))
+      )
+        throw new Error(
+          'Saved call does not match the active Policy at ' + path,
+        );
+      if (
+        prior &&
+        policyRevisionRef !== undefined &&
+        !agentInput &&
+        (prior.status === 'unknown' || prior.status === 'running')
+      )
+        throw Object.assign(
+          new Error(
+            'Cannot repeat a call with an unconfirmed outcome: ' +
+              (path ?? callId),
+          ),
+          { status: 'unknown' },
+        );
       const sameRequest =
         !prior ||
         !options.retryRef ||
@@ -466,9 +509,22 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const toolKey = agentInput && activeTools(ctx)?.replayKey;
         const receipt: JsonObject = {
           ...info,
+          ...(options.protocolDigest
+            ? { protocolDigest: options.protocolDigest }
+            : {}),
+          ...(path && options.sources?.has(path)
+            ? { policySources: options.sources.get(path)! }
+            : {}),
           pluginId: binding.plugin,
+          ...(binding.plugin.startsWith('generated.') &&
+          definition.implementationDigest
+            ? { pluginArtifactDigest: definition.implementationDigest }
+            : {}),
           contractId: definition.contract.id,
           status: 'running',
+          ...(policyRevisionRef !== undefined
+            ? { policyRevisionRef, bindingConfigDigest: bindingConfigDigest! }
+            : {}),
           input,
           ...(deliveryKey
             ? {
@@ -490,6 +546,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(recoveredFrom ? { recoveredFrom } : {}),
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
+          ...(repaired ? { repairId: repair!.id! } : {}),
         };
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
@@ -510,6 +567,17 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           return { durationMs, duration: formatDuration(durationMs) };
         };
         let committed = false;
+        const reported = new Set<string>();
+        const granted =
+          revisionRef && !evolutionCall
+            ? options.grantedFields?.(bindingId)
+            : undefined;
+        ctx = ctx.extend({
+          reportRevisionUse(...pointers: string[]) {
+            for (const pointer of pointers)
+              if (granted?.includes(pointer)) reported.add(pointer);
+          },
+        });
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
         const commit = (value: CallOutcome): Promise<boolean> => {
@@ -520,6 +588,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               activeTools(ctx)?.receiptMetadata?.(bindingId, agentInput);
             await records.finishCall(receipt, {
               ...value,
+              ...(reported.size ? { usedRevisionFields: [...reported] } : {}),
               ...(toolMetadata
                 ? {
                     metadata: {
@@ -615,6 +684,17 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               () => {},
             );
             await write;
+          }
+          if (revisionRef && !evolutionCall) {
+            await records.confirmRevisionDelivery(receipt);
+          }
+          if (
+            options.protocolDigest &&
+            definition.contract.id === 'contract.agentbench'
+          ) {
+            const tasks = object(input).taskIds;
+            if (Array.isArray(tasks))
+              await ctx.charge('evaluationTasks', tasks.length);
           }
           const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);

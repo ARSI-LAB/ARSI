@@ -24,6 +24,14 @@ async function resources(from, to) {
   }
 }
 await resources(join(root, 'src'), join(root, 'dist/src'));
+const { packageSources } = await import(
+  '../dist/src/runtime/loaders/plugin-sources.js'
+);
+await packageSources(root);
+await cp(
+  join(root, 'pnpm-lock.yaml'),
+  join(root, 'dist/plugin-sources/dependencies.yaml'),
+);
 execFileSync(
   process.execPath,
   [

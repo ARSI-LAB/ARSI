@@ -85,7 +85,10 @@ async function finishAttempt(
         ? (end.terminal ?? 'interrupted')
         : 'blocked';
   if (outcome.status === 'blocked') incident.error = redact(outcome.error);
-  if (end.business && incident.decision === 'retry') {
+  if (
+    end.business &&
+    ['retry', 'request-repair'].includes(String(incident.decision))
+  ) {
     // This worker loaded the Recipe under its private environment and, on
     // resume, passed the Manager's definition and checkpoint checks.
     if (typeof incident.candidateSettings === 'string')
@@ -120,7 +123,10 @@ async function recoverDecision(
   incident: JsonObject,
   cancelled: boolean,
 ): Promise<WorkerResult | undefined> {
-  if (incident.outcome === 'resuming' && incident.decision === 'retry')
+  if (
+    incident.outcome === 'resuming' &&
+    ['retry', 'request-repair'].includes(String(incident.decision))
+  )
     return { status: 'retry', incidentId: string(incident.id) };
   if (incident.outcome === 'diagnosing') {
     incident.outcome = cancelled ? 'cancelled' : 'blocked';
@@ -186,7 +192,8 @@ export async function settleAttempt(
   const incidentId = outcome.incidentId;
   const next = history.find((item) => item.id === incidentId);
   if (
-    next?.decision !== 'retry' ||
+    !next ||
+    !['retry', 'request-repair'].includes(String(next.decision)) ||
     next.outcome !== 'resuming' ||
     (next.attemptId !== attemptId && next.id !== incident?.id)
   )

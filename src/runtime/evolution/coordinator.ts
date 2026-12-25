@@ -11,12 +11,19 @@ import type { Recipe } from '../loaders/recipe.js';
 import type { ManagedEvents } from '../services/events.js';
 import { MemoryHistory } from './memory-history.js';
 import { memoryConstraints, pullOnStartup, remember } from './memory.js';
+import { string, object } from '../../shared/json.js';
+import { policyBody } from '../policy/continuation.js';
+import { StrategyEvolution, triggerSnapshot } from './strategy.js';
 import type { RuntimeEvolutionResult } from './records.js';
-import { reflect, type ReflectionOptions } from './reflection.js';
+import {
+  reflect,
+  restoreRevisionResources,
+  type ReflectionOptions,
+} from './reflection.js';
 import type { CycleOptions } from './runner.js';
 import type { MemoryConfig, ReflectionConfig } from './schema.js';
 
-type CoordinatorOptions = Pick<
+export type CoordinatorOptions = Pick<
   CycleOptions,
   | 'evidenceTime'
   | 'context'
@@ -25,18 +32,24 @@ type CoordinatorOptions = Pick<
   | 'callId'
   | 'invoke'
   | 'summaryEvidence'
+  | 'dataset'
 > & {
   diagnose(name: string, error: unknown): void;
   recipe: Recipe;
+  plugins?: ReflectionOptions['plugins'];
+  installPlugins?: ReflectionOptions['installPlugins'];
+  checkDelivery?: ReflectionOptions['checkDelivery'];
   activation: RuntimeEvolutionActivation;
   attempt?: string;
   sourceResources: ReflectionOptions['sourceResources'];
+  bindingSchemas: ReflectionOptions['bindingSchemas'];
   checkpoints: PolicyCheckpoints;
   dispatch?: BusinessDispatch;
 };
 
 /** Dispatch serial Policy hooks against the current activation and their durable attempts. */
 export class RuntimeEvolutionCoordinator {
+  readonly strategy?: StrategyEvolution;
   readonly memory: MemoryConfig | undefined;
   readonly reflection: ReflectionConfig | undefined;
   private readonly priorRuns = new Map<string, JsonObject[]>();
@@ -45,6 +58,18 @@ export class RuntimeEvolutionCoordinator {
   constructor(private readonly options: CoordinatorOptions) {
     this.memory = options.recipe.memory;
     this.reflection = options.recipe.reflection;
+    if (
+      this.reflection &&
+      (this.reflection.strategy ||
+        this.reflection.plugins ||
+        (this.reflection.plugin === 'reflection.agent' &&
+          Object.keys(this.reflection.targets).length))
+    )
+      this.strategy = new StrategyEvolution(
+        options.recipe.policy,
+        { memory: this.memory, reflection: this.reflection },
+        this.reflection.strategy ?? {},
+      );
   }
 
   async start(events: ManagedEvents, continuing: boolean): Promise<void> {
@@ -65,9 +90,11 @@ export class RuntimeEvolutionCoordinator {
   async recordPending(): Promise<void> {
     if (!this.memory) return;
     try {
-      await new MemoryHistory(this.options.context, this.memory).select(
-        'register',
-      );
+      await new MemoryHistory(
+        this.options.context,
+        this.memory,
+        this.options.dataset,
+      ).select('register');
     } catch (error) {
       this.options.diagnose('memory.registration', error);
     }
@@ -83,7 +110,7 @@ export class RuntimeEvolutionCoordinator {
           boundary.policyScopeId !== 'root'
         )
           return;
-        const trigger = config.trigger;
+        const trigger = this.strategy?.trigger(kind) ?? config.trigger;
         const completed =
           kind === 'memory' && boundary.boundary === 'policy-completed';
         if (completed && this.finalMemoryDone) return;
@@ -110,9 +137,13 @@ export class RuntimeEvolutionCoordinator {
         const key = final
           ? 'steps/@policy-completed/memory'
           : `${path}/@${boundary.boundary}/${kind}`;
-        const count = await this.options.checkpoints.triggerHit(kind, key);
+        const count = await this.options.checkpoints.triggerHit(
+          kind,
+          key,
+          this.strategy?.generation(kind),
+        );
         if (!final && count % trigger.every !== 0) return;
-        const execute = () => this.execute(kind, key, path);
+        const execute = () => this.execute(kind, key, path, count);
         if (this.options.dispatch) await this.options.dispatch.run(execute);
         else await execute();
         if (final) this.finalMemoryDone = true;
@@ -137,12 +168,51 @@ export class RuntimeEvolutionCoordinator {
       this.priorRuns.set(record.stepPath, prior);
     }
     await activation.restore();
+    if (this.reflection)
+      await restoreRevisionResources(
+        this.options,
+        activation.revisionRefs,
+        activation.bindings,
+      );
+    if (this.strategy) {
+      const seen = new Set<string>();
+      let ref = activation.reflectionRevisionRef;
+      while (ref) {
+        if (seen.has(ref)) throw new Error('Cyclic Policy activation history');
+        seen.add(ref);
+        const revision = await context.facts.read('revisions', ref);
+        if (
+          revision.experimentId !== context.experimentId ||
+          revision.ref !== ref
+        )
+          throw new Error('Invalid Policy activation owner');
+        if (revision.kind === 'generated') {
+          if (ref === activation.reflectionRevisionRef && revision.transition)
+            await this.options.installPlugins?.(
+              object(object(revision.transition).plugins ?? {}),
+            );
+          if (!revision.repairId) this.strategy.restore(revision);
+        }
+        ref = revision.parentRef === null ? null : string(revision.parentRef);
+      }
+    }
+  }
+
+  async repair(
+    incident: JsonObject,
+    call: JsonObject,
+    trust: string,
+    mode: 'repair' | 'basic' | false,
+  ): Promise<JsonObject> {
+    const { repairFailedCall } = await import('./plugin-repair.js');
+    return repairFailedCall(this.options, incident, call, trust, mode);
   }
 
   async execute(
     kind: RuntimeEvolutionKind,
     stepPath: string,
     triggerPath: string,
+    triggerCount: number,
   ): Promise<RuntimeEvolutionResult> {
     const {
       context,
@@ -161,6 +231,7 @@ export class RuntimeEvolutionCoordinator {
         triggerPath,
         ...(attempt ? { attempt } : {}),
       },
+      triggerCount,
       evidenceTime: this.options.evidenceTime,
       priorAttempts: this.priorRuns.get(stepPath),
       context,
@@ -169,13 +240,29 @@ export class RuntimeEvolutionCoordinator {
       callId,
       getDefinition,
       summaryEvidence: this.options.summaryEvidence,
+      dataset: this.options.dataset,
       bindings: activation.bindings,
       revisionRefs: activation.revisionRefs,
     };
     if (kind === 'reflection' && this.reflection)
       return reflect({
         ...common,
-        config: this.reflection,
+        config: {
+          ...this.reflection,
+          trigger:
+            this.strategy?.trigger('reflection') ?? this.reflection.trigger,
+        },
+        strategy: this.strategy,
+        plugins: this.options.plugins,
+        installPlugins: this.options.installPlugins,
+        activeRevision: activation.reflectionRevisionRef,
+        checkDelivery: this.options.checkDelivery,
+        initialStrategy: () =>
+          this.strategy?.snapshot ?? {
+            body: policyBody(this.options.recipe.policy),
+            triggers: triggerSnapshot(this.memory, this.reflection),
+          },
+        bindingSchemas: this.options.bindingSchemas,
         sourceResources,
         reflectionRevisionRef: activation.reflectionRevisionRef,
         initialize: (parents, head) => activation.initialize(parents, head),
@@ -186,10 +273,14 @@ export class RuntimeEvolutionCoordinator {
       throw new Error('Unknown runtime evolution module ' + kind);
     return remember({
       ...common,
-      config: this.memory,
+      config: {
+        ...this.memory,
+        trigger: this.strategy?.trigger('memory') ?? this.memory.trigger,
+      },
       trigger: stepPath.includes('/@policy-completed/')
         ? 'experiment-end'
-        : this.memory.trigger.on === 'after-step'
+        : (this.strategy?.trigger('memory') ?? this.memory.trigger).on ===
+            'after-step'
           ? 'after-step'
           : 'loop',
       constraints: memoryConstraints(this.options.recipe),
@@ -202,15 +293,15 @@ function matchesBoundary(
   event: PolicyBoundaryCompletedEvent,
 ): boolean {
   switch (trigger.on) {
+    case 'before-step':
+      return (
+        event.boundary === 'step-starting' && event.stepId === trigger.step
+      );
     case 'after-step':
       return (
         event.boundary === 'step-completed' && event.stepId === trigger.step
       );
-    case 'loop-end':
-      return event.boundary === 'loop-completed';
-    case 'experiment-end':
-      return event.boundary === 'policy-completed';
-    case 'loop-iteration':
+    case 'loop':
       return event.hasTopLevelLoop
         ? event.boundary === 'iteration-completed'
         : event.boundary === 'policy-completed';

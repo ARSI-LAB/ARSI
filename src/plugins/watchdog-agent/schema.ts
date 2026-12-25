@@ -9,14 +9,21 @@ export function parseDecision(reply: string): JsonObject {
   if (
     decision.decision !== 'continue' &&
     decision.decision !== 'retry' &&
+    decision.decision !== 'request-repair' &&
     decision.decision !== 'blocked'
   )
     throw new Error('Invalid Watchdog decision');
   const evidence = strings(decision.evidence, 'evidence');
-  if (decision.decision === 'retry' && !evidence.length)
+  if (
+    (decision.decision === 'retry' || decision.decision === 'request-repair') &&
+    !evidence.length
+  )
     throw new Error('Watchdog retry requires replay evidence');
   const report: JsonObject = {
     decision: decision.decision,
+    ...(decision.decision === 'request-repair'
+      ? { callId: string(decision.callId, 'failed plugin callId') }
+      : {}),
     reason: string(decision.reason),
     actions: strings(decision.actions, 'actions'),
     evidence,

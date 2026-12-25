@@ -1,13 +1,16 @@
 import { lstat, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { JsonValue } from '../../contracts/json.js';
+import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   runtimeEvolutionFileSchema,
   type RuntimeEvolutionKind,
+  runtimeEvolutionTriggerSchema,
+  type RuntimeEvolutionTrigger,
   type MemoryConfiguration,
   type ReflectionConfiguration,
 } from '../../contracts/runtime-evolution.js';
+import { errorText } from '../../shared/errors.js';
 import { digest, object, string } from '../../shared/json.js';
 import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { parseConfig, validate } from '../../shared/schema.js';
@@ -20,7 +23,7 @@ import { resolveConfig } from '../loaders/config.js';
 import { readYaml } from '../../shared/yaml.js';
 import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
-import { selectParameters } from './parameters.js';
+import { defaultConfigPaths, selectParameters } from './parameters.js';
 import { libraryName } from '../../shared/experience.js';
 import {
   checkShared,
@@ -52,6 +55,7 @@ interface Resolution {
   bindings: Readonly<Record<string, Binding>>;
   registry: Registry;
   memoryEnabled: boolean;
+  importedTriggers?: JsonObject;
 }
 async function regularResource(
   path: string,
@@ -86,10 +90,21 @@ function selectsAll(
 async function editableTargets(
   declaration: ReflectionConfiguration,
   bindings: Resolution['bindings'],
+  recipeFile: boolean,
 ): Promise<ReflectionConfig['targets']> {
   const entries: EditableRoot[] = [];
   const targets: ReflectionConfig['targets'] = {};
-  const { include = {}, exclude, parameters = {} } = declaration.targets;
+  // A Policy preset can constrain scalars but cannot grant file access.
+  const explicit = recipeFile ? declaration.targets : undefined;
+  const { include = {}, exclude } = explicit ?? {};
+  const parameters = declaration.targets?.parameters ?? {};
+  const selection = explicit ? explicit.config : '*';
+  if (selection && selection !== '*')
+    checkNames(
+      Object.keys(selection),
+      Object.keys(bindings),
+      'reflection.targets.config',
+    );
   for (const [key, filter] of Object.entries({ include, exclude, parameters }))
     if (filter)
       checkNames(
@@ -134,19 +149,49 @@ async function editableTargets(
     }
     if (resources.length) targets[name] = { resources };
   }
-  for (const [name, rules] of Object.entries(parameters)) {
-    if (selectsAll(exclude?.[name]))
-      throw new Error(
-        'reflection.targets.parameters cannot select excluded binding ' + name,
-      );
-    const { definition, config } = bindings[name];
-    selectParameters(definition.configSchema, config, rules);
+  for (const [name, { definition, config }] of Object.entries(bindings)) {
+    const business = ![
+      'contract.agent',
+      'contract.memory',
+      'contract.reflection',
+      'contract.watchdog',
+    ].includes(definition.contract.id);
+    if (!explicit && !business) continue;
+    const rules = parameters[name];
+    const excluded = selectsAll(exclude?.[name]);
+    if (excluded && (rules || (selection !== '*' && selection?.[name])))
+      throw new Error('Reflection cannot select excluded binding ' + name);
+    if (excluded) continue;
+    const schema = definition.configSchema;
+    let paths = selection === '*' ? [] : (selection?.[name] ?? []);
+    if (selection === '*' && business) {
+      paths = defaultConfigPaths(schema, config);
+      if (!explicit && rules)
+        paths = paths.filter((path) => !Object.hasOwn(rules, path));
+    }
+    if (!rules && !paths.length) continue;
+    try {
+      selectParameters(schema, config, rules ?? {}, paths);
+    } catch (cause) {
+      throw new Error('reflection.targets.' + name + ': ' + errorText(cause), {
+        cause,
+      });
+    }
     targets[name] = {
       resources: targets[name]?.resources ?? [],
-      parameters: rules,
+      ...(rules ? { parameters: rules } : {}),
+      ...(paths.length ? { config: paths } : {}),
     };
   }
-  if (!Object.keys(targets).length)
+  if (
+    explicit &&
+    !explicit.policy &&
+    !explicit.state &&
+    !explicit.triggers &&
+    !explicit.plugins &&
+    selection !== '*' &&
+    !Object.keys(targets).length
+  )
     throw new Error(
       'reflection.targets must select at least one editable resource or parameter',
     );
@@ -168,7 +213,7 @@ export async function validateRuntimeEvolution(
 ): Promise<MemoryConfig | ReflectionConfig | undefined> {
   const { policy, registry, bindings, override } = source;
   const fallback = source.backfill ? undefined : policy.defaults[kind];
-  const enabled = override ?? fallback;
+  const enabled = kind === 'reflection' ? override : (override ?? fallback);
   if (enabled === false || (kind === 'reflection' && enabled === undefined))
     return undefined;
   const choice = override && typeof override === 'object' ? override : fallback;
@@ -180,10 +225,6 @@ export async function validateRuntimeEvolution(
     choice && typeof choice === 'object'
       ? resolve(base, string(object(choice).configFile))
       : undefined;
-  if (kind === 'reflection' && !file)
-    throw new Error(
-      'reflection requires a configFile declaring targets.include or targets.parameters. Provide reflection: { configFile } in the Recipe or Policy defaults',
-    );
   const raw = file
     ? await readYaml(file).catch((cause: unknown) => {
         throw new Error(kind + '.configFile ' + file + ': ' + String(cause), {
@@ -215,18 +256,26 @@ export async function validateRuntimeEvolution(
   }
   const { declaration } = parsed;
   const directory = file ? dirname(file) : source.recipeDirectory;
+  const historical = source.importedTriggers?.[kind];
   const trigger = compileTrigger(
-    parsed.kind === 'memory'
-      ? {
-          ...parsed.declaration.trigger,
-          on:
-            parsed.declaration.trigger?.on === 'after-step'
-              ? 'after-step'
-              : 'loop-iteration',
-        }
-      : (parsed.declaration.trigger ?? {}),
+    historical
+      ? parseConfig<RuntimeEvolutionTrigger>(
+          runtimeEvolutionTriggerSchema,
+          historical,
+          'strategy.trigger',
+        )
+      : (declaration.trigger ?? {}),
     policy.flowIndex,
   );
+  if (
+    historical &&
+    file &&
+    choice === override &&
+    object(raw).trigger !== undefined &&
+    digest(trigger) !==
+      digest(compileTrigger(declaration.trigger ?? {}, policy.flowIndex))
+  )
+    throw new Error('Conflicting imported ' + kind + ' trigger');
   const {
     view = 'training',
     includeSteps,
@@ -389,15 +438,42 @@ export async function validateRuntimeEvolution(
     await readFile(goalFile),
   );
   if (!goal.trim()) throw new Error('reflection.goal is empty: ' + goalFile);
+  const {
+    plugins,
+    policy: flow,
+    state,
+    triggers,
+  } = (typeof override === 'object' ? parsed.declaration.targets : undefined) ??
+  {};
+  if (triggers?.includes('memory') && !source.memoryEnabled)
+    throw new Error('reflection.targets.triggers: Memory is disabled');
   const result = {
     ...common,
     ...(agentBinding ? { agentBinding } : {}),
     goal,
     goalFile,
+    authority:
+      typeof override === 'object' && parsed.declaration.targets
+        ? ('recipe' as const)
+        : ('default' as const),
+    ...(plugins ? { plugins } : {}),
+    ...(flow || state || triggers
+      ? {
+          strategy: {
+            ...(flow ? { policy: flow } : {}),
+            ...(state ? { state } : {}),
+            ...(triggers ? { triggers } : {}),
+          },
+        }
+      : {}),
     ...(parsed.declaration.evidence?.window
       ? { evidenceWindow: parsed.declaration.evidence.window }
       : {}),
-    targets: await editableTargets(parsed.declaration, bindings),
+    targets: await editableTargets(
+      parsed.declaration,
+      bindings,
+      typeof override === 'object',
+    ),
   };
   return { ...result, digest: digest(result) };
 }

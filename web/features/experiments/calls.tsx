@@ -52,7 +52,10 @@ function useAttempt(
   summary?: CallSummary,
   ownerAttemptId?: string,
 ) {
+  const routeSelection = useRoute();
   const [selection, select] = React.useState('');
+  const requested =
+    routeSelection.call === callId ? routeSelection.attempt : undefined;
   const path =
     '/' + encodeURIComponent(id) + '/calls/' + encodeURIComponent(callId);
   const retried = !!summary?.attemptId && summary.attemptId !== callId;
@@ -70,7 +73,8 @@ function useAttempt(
       row.reusedByAttemptIds?.includes(ownerAttemptId),
   );
   const attempt =
-    items?.find((row) => row.attemptId === selection) ?? items?.at(-1);
+    items?.find((row) => row.attemptId === (selection || requested)) ??
+    items?.at(-1);
   const picker = (
     <>
       {history.error ? <p className="error-notice">{history.error}</p> : null}
@@ -342,7 +346,7 @@ function CallPayload({
                     <dt>
                       {kind === 'memory'
                         ? 'Memory snapshot'
-                        : 'Resource revision'}
+                        : 'Reflection revision'}
                     </dt>
                     <dd>
                       <a
@@ -358,6 +362,22 @@ function CallPayload({
                   </React.Fragment>
                 ) : null;
               })}
+              {current.policyRevisionRef &&
+              current.policyRevisionRef !== current.revisionRef ? (
+                <>
+                  <dt>Policy revision</dt>
+                  <dd>
+                    <a
+                      className="text-link"
+                      href={route(id, 'evolution', undefined, undefined, {
+                        revision: current.policyRevisionRef,
+                      })}
+                    >
+                      {current.policyRevisionRef}
+                    </a>
+                  </dd>
+                </>
+              ) : null}
               <dt>Started</dt>
               <dd>
                 <Timestamp value={current.startedAt} />

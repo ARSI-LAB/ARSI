@@ -21,7 +21,7 @@ Policies use `rsi.policy/v1` with `rsi.recipe/v1` Recipes. The main fields are:
 | `require`             | Declare binding names and their public contracts, such as `evaluator` requiring `contract.agentbench`.                          |
 | `defaults.bindings`   | Supply default plugins and configuration that the Recipe can override.                                                          |
 | `defaults.memory` | Memory is on by default. Set `false` to disable it or supply a `configFile` to customize it. |
-| `defaults.reflection` | Enable Reflection with `{ configFile: ./reflection.yaml }`. Omit the field or set `false` to leave it off by default. |
+| `defaults.reflection` | Supply an optional preset with `{ configFile: ./reflection.yaml }`. Only a Recipe can enable Reflection. |
 | `state_schema`        | Define shared-state fields and types when the flow needs state.                                                                 |
 | `state`               | Set initial shared-state values; expressions can read `input`, `application`, and `config`.                                     |
 | `steps`               | Ordered execution steps, each declaring `id` and `type`.                                                                        |
@@ -35,7 +35,7 @@ Use the optional `require.<name>.binding_schema` to constrain a binding when a P
 
 An inherited resource path in `defaults.bindings` (a plugin configuration field marked `x-rsi-path`) can be a whole-scalar `${{ ... }}` expression. During Recipe assembly, `application.plugin` and `application.config` provide the validated Application binding. The expression must return a path string. Relative defaults resolve from the Policy directory. An explicit Recipe path takes precedence and resolves from the Recipe directory. Within `oneOf` and `anyOf`, fields such as a format discriminator still select the applicable branches. Path constraints such as a `.json` suffix apply to the expression result. The loader validates the complete configuration before resolving relative paths.
 
-Grant file access through `targets.include` and scalar parameter access through `targets.parameters` in the Reflection file. Either can stand alone. Use binding names from `require` and fields configured for those bindings. A Recipe can replace this file. See the [Reflection guide](reflection.md).
+The Reflection preset can specify a trigger, evidence filters, a budget and scalar limits. The Recipe controls which settings and resources [Reflection](reflection.md) can edit.
 
 ## Steps and data flow
 
@@ -66,6 +66,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # Current shared state
 ```
 
 - Expressions occupy the entire field value. `steps` can reference completed steps in the current or enclosing block.
+- `concat(a, b)` joins two arrays or two strings. A string can also be combined with a finite number.
 - Use `steps.<id>.status` to guard access to step output. `unavailable` exposes a `reason`. For a `partial` `foreach`, read successful items by index.
 - `application.initialCandidate` identifies the initial candidate. `application.config` provides the validated Application configuration. `loop.index` is the current iteration index. On resume, Application configuration changes must preserve the initial state values derived from that configuration.
 

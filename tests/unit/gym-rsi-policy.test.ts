@@ -42,7 +42,7 @@ async function loadGymPolicy(): Promise<Policy> {
   );
 }
 
-test('WikiSkill and Gym defaults exclude held-out evidence and authorize configured Proposer prompts, skills and roles', async (t) => {
+test('WikiSkill and Gym defaults exclude held-out evidence without granting Proposer resource access', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
@@ -56,7 +56,7 @@ test('WikiSkill and Gym defaults exclude held-out evidence and authorize configu
   ] as const) {
     const sourcePath = 'examples/harness/' + example + '/recipe.yaml';
     const declaration = await readYaml(sourcePath);
-    delete declaration.reflection;
+    declaration.reflection = true;
     object(object(declaration.policy).config).maxRounds = 2;
     object(declaration.bindings).proposer = {
       config: {
@@ -71,10 +71,7 @@ test('WikiSkill and Gym defaults exclude held-out evidence and authorize configu
       },
     };
     const recipe = await Recipe.fromJSON(declaration, registry, { sourcePath });
-    assert.deepEqual(
-      new Set(recipe.reflection?.targets.proposer?.resources),
-      new Set(['/prompt', '/skills/0', '/subagents/0/prompt']),
-    );
+    assert.deepEqual(recipe.reflection?.targets, {});
     assert.deepEqual(recipe.memory?.trigger, {
       on: 'after-step',
       step: 'train',

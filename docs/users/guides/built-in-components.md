@@ -116,7 +116,7 @@ Before committing a new candidate, the Application checks the actual file change
 
 ### Reflection
 
-At a configured boundary, the Runtime invokes the Reflection plugin, validates changes against the authorized resources and activates revisions for later calls. Agent Policies select a named Proposer's local `prompt`, `skills` and `subagents` resources with `proposer: '*'`. Harness² names its Invariant and Domain Proposers separately. From metrics round 2, Operator Search applies accepted Reflection revisions before generating the next proposal. Set `reflection: false` in the Recipe to disable Reflection. See the [Reflection guide](reflection.md).
+Enable Reflection in the Recipe with `reflection: true` to tune business plugin settings. Operator Search can adjust the history window and similarity threshold before proposals from metrics round 2 onward. A Recipe-specific configuration can grant file edits for prompts and Skills. See the [Reflection guide](reflection.md).
 
 ### Inference configuration candidates
 

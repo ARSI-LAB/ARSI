@@ -152,6 +152,10 @@ export class ExperimentFacts {
         : null;
       if (references && references.experimentId !== this.records.id)
         throw new Error('Evidence belongs to another experiment');
+      if (references?.view === 'evolution-observations/v1')
+        throw new Error(
+          'Evolution snapshots are restricted to their prepared evidence files',
+        );
       if (view !== 'delivery' && references?.summary)
         summaries.push(executionEvidenceValue(references.summary));
       for (const measurementRef of references

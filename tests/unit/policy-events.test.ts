@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
 import type { JsonObject } from '../../src/contracts/index.js';
+import { object } from '../../src/shared/json.js';
 import { Policy } from '../../src/runtime/policy/index.js';
 import type { PolicyOptions } from '../../src/runtime/policy/index.js';
 
@@ -130,15 +131,20 @@ test('committed step events and loop boundaries carry stable paths without stage
   assert.deepEqual(trace, [
     'start-a',
     'start-b',
+    'boundary:steps/first/@step-starting',
+    'boundary:steps/first/iteration-0/advance/@step-starting',
     'steps/first/iteration-0/advance',
     'boundary:steps/first/iteration-0/advance/@step-completed',
     'boundary:steps/first/iteration-0',
+    'boundary:steps/first/iteration-1/advance/@step-starting',
     'steps/first/iteration-1/advance',
     'boundary:steps/first/iteration-1/advance/@step-completed',
     'boundary:steps/first/iteration-1',
     'steps/first',
     'boundary:steps/first/@loop-completed',
     'boundary:steps/first/@step-completed',
+    'boundary:steps/second/@step-starting',
+    'boundary:steps/second/iteration-0/advance/@step-starting',
     'steps/second/iteration-0/advance',
     'boundary:steps/second/iteration-0/advance/@step-completed',
     'boundary:steps/second/iteration-0',
@@ -181,7 +187,7 @@ test('recovery skips committed steps and boundaries while marking execution resu
   );
   assert.deepEqual(resumed, [false, true]);
   assert.equal(steps, 5);
-  assert.equal(boundaries, 11);
+  assert.equal(boundaries, 16);
 });
 test('notification errors preserve commits and native synchronous listener truncation', async (t) => {
   const context = new Context();
@@ -214,8 +220,9 @@ test('boundary listener failure preserves the step and redelivers the pending bo
   t.after(() => context.fiber.dispose());
   let checkpoint: JsonObject = {};
   const delivered: string[] = [];
-  const off = context.on('rsi/policy-boundary-completed', async () => {
-    throw new Error('boundary listener failed');
+  const off = context.on('rsi/policy-boundary-completed', async (event) => {
+    if (event.boundary === 'step-completed')
+      throw new Error('boundary listener failed');
   });
   context.on('rsi/policy-boundary-completed', (event) => {
     delivered.push(`${event.boundary}:${event.stepPath ?? ''}`);
@@ -242,14 +249,17 @@ test('boundary listener failure preserves the step and redelivers the pending bo
     ],
     false,
   );
-  assert.deepEqual(delivered, []);
+  assert.deepEqual(delivered, [
+    'step-starting:steps/first',
+    'step-starting:steps/first/iteration-0/advance',
+  ]);
   off();
   assert.equal(
     await policy.execute({ ...runOptions, restore: checkpoint }),
     12,
   );
-  assert.equal(delivered[0], 'step-completed:steps/first/iteration-0/advance');
-  assert.equal(delivered.length, 11);
+  assert.equal(delivered[2], 'step-completed:steps/first/iteration-0/advance');
+  assert.equal(delivered.length, 16);
 });
 
 test('nested loops and parallel foreach items produce only eligible serial boundaries', async (t) => {
@@ -279,8 +289,11 @@ test('nested loops and parallel foreach items produce only eligible serial bound
     ],
   }).execute(options(context));
   assert.deepEqual(boundaries, [
+    'step-starting:branch',
+    'step-starting:nested',
     'step-completed:nested',
     'step-completed:branch',
+    'step-starting:parallel',
     'step-completed:parallel',
     'policy-completed:',
   ]);
@@ -299,7 +312,8 @@ test('checkpoint failure emits no step event and a durable snapshot can finish o
       ...options(context),
       checkpoint: async (value) => {
         snapshot = value;
-        throw new Error('checkpoint interrupted');
+        if (Object.keys(object(value.journal)).length)
+          throw new Error('checkpoint interrupted');
       },
     }),
     /checkpoint interrupted/,

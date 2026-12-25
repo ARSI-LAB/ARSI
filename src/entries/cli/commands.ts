@@ -364,6 +364,31 @@ export async function runCommand(
           manager.snapshots(kind).list(id || undefined),
         ),
       );
+    if (kind === 'reflection')
+      group
+        .command('evidence <experiment-id>')
+        .description('Show revision use and independent evaluation results')
+        .action((id: string, _options: unknown, command: Command) =>
+          runJson(command, ({ manager }) => manager.observations.adaptive(id)),
+        );
+    if (kind === 'reflection')
+      group
+        .command('export <revisionID>')
+        .description('Export a portable Policy strategy to a new directory')
+        .requiredOption('--to <directory>', 'New directory for strategy.json')
+        .option('--binding <alias>', 'Export one committed plugin')
+        .action(
+          (
+            id: string,
+            options: { to: string; binding?: string },
+            command: Command,
+          ) =>
+            runJson(command, ({ manager }) =>
+              options.binding
+                ? manager.exportPlugin(id, options.binding, options.to)
+                : manager.exportStrategy(id, options.to),
+            ),
+        );
     for (const operation of ['show', 'apply'] as const) {
       group
         .command(`${operation} <${idParameter}>`)

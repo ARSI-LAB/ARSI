@@ -1,3 +1,4 @@
+import { loadStrategy } from '../loaders/strategy.js';
 import { shorthandWorker } from '../../policies/greedy/preset.js';
 import {
   credentialReferences,
@@ -131,13 +132,18 @@ export async function diagnose(
     ...((locked && lockedCredentials(locked)) ?? []),
   ];
   const short = shorthandIdentity(recipe);
+  const selection = short ? { id: short.policy } : object(recipe.policy);
+  const imported =
+    !locked && !selection.id
+      ? await loadStrategy(selection, dirname(recipePath), manager.directory)
+      : undefined;
   const policy = locked
     ? new Policy(locked.policy, {
         sourcePath: string(locked.policySourcePath),
         contracts: registry,
       })
     : await Policy.load(
-        registry.policy(short?.policy ?? string(object(recipe.policy).id)),
+        registry.policy(string(selection.id ?? imported?.manifest.policyId)),
         registry,
       );
   const ref = selectAgentRef(policy, config.agentRef, 'watchdog.agentRef');
@@ -286,6 +292,8 @@ export async function diagnose(
           'environment',
         ),
       ];
+      if (report.decision === 'request-repair' && changes.length)
+        throw new Error('Plugin repair cannot change experiment settings');
       if (report.decision === 'continue' && changes.length)
         throw new Error(
           'Watchdog must request a restart to apply changed settings',

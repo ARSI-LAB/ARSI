@@ -1,3 +1,13 @@
+import {
+  type EvolutionScope,
+  type PluginRuntime,
+  evolutionScopeSchema,
+  pluginRuntimeSchema,
+} from './plugin-evolution.js';
+import {
+  type EvaluationProtocol,
+  evaluationProtocolSchema,
+} from './evaluation-protocol.js';
 import type { JsonObject, JsonSchema } from './json.js';
 import {
   runtimeEvolutionDeclarationSchema,
@@ -6,6 +16,7 @@ import {
 
 /** A declaration may inherit its plugin and individual configuration fields. */
 export interface BindingDeclaration {
+  package?: string;
   plugin?: string;
   config?: JsonObject;
 }
@@ -41,13 +52,25 @@ export const watchdogConfigSchema: JsonSchema = {
 };
 
 export interface RecipeDeclaration {
+  evolutionScope?: EvolutionScope;
+  pluginRuntime?: PluginRuntime;
+  evaluationProtocol?: EvaluationProtocol;
   schemaVersion: 'rsi.recipe/v1';
   id: string;
   description?: string;
   application: { plugin: string; config?: JsonObject };
-  policy: { id: string; config?: JsonObject; input?: JsonObject };
+  policy: (
+    | { id: string; revision?: string; package?: never }
+    | { package: string; id?: string; revision?: never }
+  ) & {
+    config?: JsonObject;
+    input?: JsonObject;
+    overrides?: { bindings: Record<string, { config: JsonObject }> };
+  };
   bindings?: Record<string, BindingDeclaration>;
   budget?: Record<string, number>;
+  /** JSON pointers into the final output. Both references must resolve in this experiment. */
+  delivery?: { candidateRef: string; measurementRef: string };
   watchdog?: WatchdogConfig | false;
   memory?: RuntimeEvolutionDeclaration;
   reflection?: RuntimeEvolutionDeclaration;
@@ -61,7 +84,7 @@ export interface Recipe extends RecipeDeclaration {
   budget: Record<string, number>;
 }
 
-export const bindingDeclarationSchema: JsonSchema = {
+export const bindingDeclarationSchema = {
   type: 'object',
   properties: {
     plugin: { type: 'string', minLength: 1 },
@@ -74,6 +97,9 @@ export const recipeDeclarationSchema: JsonSchema = {
   type: 'object',
   properties: {
     schemaVersion: { const: 'rsi.recipe/v1' },
+    evolutionScope: evolutionScopeSchema,
+    pluginRuntime: pluginRuntimeSchema,
+    evaluationProtocol: evaluationProtocolSchema,
     id: { type: 'string', minLength: 1 },
     description: { type: 'string' },
     application: {
@@ -86,17 +112,51 @@ export const recipeDeclarationSchema: JsonSchema = {
         id: { type: 'string', minLength: 1 },
         config: { type: 'object' },
         input: { type: 'object' },
+        revision: { type: 'string', pattern: '^revision-[0-9a-f]{64}$' },
+        package: { type: 'string', minLength: 1 },
+        overrides: {
+          type: 'object',
+          required: ['bindings'],
+          properties: {
+            bindings: {
+              type: 'object',
+              additionalProperties: {
+                type: 'object',
+                required: ['config'],
+                properties: { config: { type: 'object' } },
+                additionalProperties: false,
+              },
+            },
+          },
+          additionalProperties: false,
+        },
       },
-      required: ['id'],
+      anyOf: [{ required: ['id'] }, { required: ['package'] }],
       additionalProperties: false,
     },
     bindings: {
       type: 'object',
-      additionalProperties: bindingDeclarationSchema,
+      additionalProperties: {
+        ...bindingDeclarationSchema,
+        not: { required: ['plugin', 'package'] },
+        properties: {
+          ...bindingDeclarationSchema.properties,
+          package: { type: 'string', minLength: 1 },
+        },
+      },
     },
     budget: {
       type: 'object',
       additionalProperties: { type: 'number', minimum: 0 },
+    },
+    delivery: {
+      type: 'object',
+      properties: {
+        candidateRef: { type: 'string', pattern: '^/(?:[^~]|~[01])+$' },
+        measurementRef: { type: 'string', pattern: '^/(?:[^~]|~[01])+$' },
+      },
+      required: ['candidateRef', 'measurementRef'],
+      additionalProperties: false,
     },
     watchdog: {
       anyOf: [{ const: false }, watchdogConfigSchema],

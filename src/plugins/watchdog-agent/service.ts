@@ -12,8 +12,8 @@ import { prepareAgentProject } from '../shared/agent-editing/project.js';
 import { parseDecision } from './schema.js';
 
 const instructions = `You are the ARSI Watchdog for this experiment incident. Return one bare JSON object.
-Set "decision" to "continue", "retry" or "blocked" and give a nonempty "reason".
-Use arrays of nonempty strings for "actions" and "evidence". List applied changes by field name in "actions", or use [] when nothing changed. Cite concrete observations in "evidence", with at least one entry for "retry". Omit secrets from every field.`;
+Set "decision" to "continue", "retry", "request-repair" or "blocked" and give a nonempty "reason".
+Use arrays of nonempty strings for "actions" and "evidence". List applied changes by field name in "actions", or use [] when nothing changed. Cite concrete observations in "evidence", with at least one entry for "retry". Only request-repair for a confirmed reproducible generated plugin failure in repair mode. Cite its callId and evidence. Leave all settings unchanged. Omit secrets from every field.`;
 
 export async function diagnoseIncident(
   context: RuntimeContext,
@@ -40,6 +40,8 @@ export async function diagnoseIncident(
     }),
   );
   const report = parseDecision(string(result.text));
+  if (report.decision === 'request-repair' && mode !== 'repair')
+    throw new Error('Plugin repair requires repair mode');
   if (report.decision !== 'blocked' && mode === 'repair')
     report.snapshotRef = string(result.snapshotRef);
   return report;

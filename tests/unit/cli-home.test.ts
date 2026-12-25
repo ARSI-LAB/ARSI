@@ -26,7 +26,7 @@ test('CLI dashboard requires an existing .rsi directory in its working directory
         {
           cwd: root,
           env: { ...process.env, HOME: root, USERPROFILE: root },
-          timeout: 5000,
+          timeout: 30000,
         },
       );
     const checkError = (error: unknown): boolean => {

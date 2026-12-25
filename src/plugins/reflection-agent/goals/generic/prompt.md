@@ -1,13 +1,12 @@
-# Improve the selected plugin resources and parameters
+# Improve the selected plugin resources, implementations or Policy
 
-Use the supplied evidence to understand what each target plugin was asked to do,
-which resource version it used, what it actually did, and what it returned.
-Inspect available resource differences and call traces. Separate observed behavior
-from missing information, reported claims, and differences between tasks.
+Trace a specific problem from the input to the observed result. Check which
+changes this invocation permits. If the plugin received the right input but
+handled it poorly, consider its instructions, settings or implementation.
+If the input was missing or arrived too late, consider the Policy's data flow,
+State or trigger timing. A new plugin can supply a missing operation when
+authorized and connected to a consumer.
 
-Find an authorized parameter, instruction, skill or role prompt that shapes
-the observed behavior. A parameter change alone can be sufficient. Explain
-how the next call can demonstrate the intended effect. Leave experiment
-history to Memory. Use authorized feedback when supplied and state any
-uncertainty about causes.
-Return no change when no useful revision is supported.
+Choose a focused revision and identify the next call that could demonstrate
+its effect. Explain any uncertainty. Leave the draft unchanged when no useful
+authorized change is supported.

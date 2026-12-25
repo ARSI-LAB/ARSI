@@ -49,6 +49,17 @@ export class Registry {
     this.contracts.set(contract.id, contract);
     return contract;
   }
+  /** Copy trusted registrations once before applying experiment-local revisions. */
+  experimentView(): Registry {
+    const view = new Registry();
+    for (const [k, v] of this.registrations) view.registrations.set(k, v);
+    for (const [k, v] of this.contracts) view.contracts.set(k, v);
+    for (const [k, v] of this.policyFiles) view.policyFiles.set(k, v);
+    return view;
+  }
+  findContract(id: string): PluginContract | undefined {
+    return this.contracts.get(id);
+  }
   contract(id: string): PluginContract {
     const contract = this.contracts.get(id);
     if (!contract) throw new Error(`Unknown contract ${id}`);
@@ -107,6 +118,9 @@ export class Registry {
           'contract',
           'configSchema',
           'implementationDigest',
+          'capabilities',
+          'evaluationResources',
+          'concurrency',
           'create',
         ].includes(key),
     );
@@ -173,6 +187,9 @@ export class Registry {
         definition.implementationDigest ??
         digest({
           factory: definition.create.toString(),
+          ...(definition.evaluationResources
+            ? { evaluationResources: definition.evaluationResources.toString() }
+            : {}),
           contract,
           config: definition.configSchema,
         }),

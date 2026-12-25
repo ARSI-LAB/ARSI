@@ -132,13 +132,13 @@ The table lists common rule fields used when writing `configSchema`:
 | `items` / `minItems` / `uniqueItems` | Specify array element types, minimum length, and whether duplicates are allowed. | `items: { type: 'string' }, minItems: 1, uniqueItems: true`.                       |
 | `oneOf`                              | Define structures where exactly one must match.                                  | An array of Schemas, often used to distinguish inputs and outputs by `action`.     |
 | `x-rsi-path`                         | Mark a configuration field as a file or directory path.                          | Set `'x-rsi-path': 'file'` or `'directory'` on a string field.                     |
-| `x-rsi-tunable` | Allow Reflection to tune a scalar when the Policy or Recipe authorizes its JSON pointer. | `{ type: 'boolean', 'x-rsi-tunable': true }` |
+| `x-rsi-tunable` | Make a setting eligible for editing when the Recipe enables Reflection. | `{ type: 'boolean', 'x-rsi-tunable': true }` |
 | `x-rsi-binding`                      | Declare the contract required by a binding reference.                            | Set `'x-rsi-binding': 'contract.agent'` on a field that names an Agent binding.    |
 | `x-rsi-agent-timeout` | Name the top-level configuration field holding the complete Agent invocation timeout in integer milliseconds (1–2,147,483,647). The deadline covers all delivery rounds and tool checks. | Pi declares `'x-rsi-agent-timeout': 'executionTimeoutMs'` at the root of its configuration schema. |
 
 Runtime merges Policy and Recipe configuration, fills defaults, validates it, and passes the result to `create`.
 
-- Mark only non-sensitive scalar fields with `x-rsi-tunable`. [Reflection](reflection.md#targets-fields) can tune these fields through `targets.parameters` even if the plugin has no editable files. Read the revised configuration in `create`.
+- Mark only non-sensitive settings with `x-rsi-tunable`. For objects and arrays the entire value can be replaced. Mark individual children for a narrower scope. Read the revised configuration in `create`. See [Reflection](reflection.md#targets-fields).
 - `x-rsi-path` tells the Runtime how to resolve paths relative to the declaring file, lets Doctor check them and lets the definition lock capture local resources for resume. Reflection edit access comes from the binding and resource fields explicitly selected in `targets.include` in the Reflection configuration.
 - Use `'local-file'` or `'local-directory'` for an input that requires a local file or directory. Doctor rejects URLs and paths that are themselves symbolic links for these declarations.
 
@@ -161,6 +161,18 @@ Runtime validates the input against the contract before calling `execute(input, 
 | ------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
 | `execute(input, context)` | Perform one business call.                                                                | Required; asynchronously return output matching the public contract. `input` contains the data for this call. |
 | `dispose()`               | Release instance-owned processes, connections, listeners, and other long-lived resources. | Required; complete cleanup asynchronously. May be empty when there are no resources.                          |
+
+### Dynamic plugins in the Runtime process
+
+The built-in `PluginExecutor` imports each sealed package into the Runtime process. Preview, tests and live calls use the same backend. Each binding instance loads a fresh module and gets its own temporary `context.directory`. Use `context.pluginResources` for sealed resources. The process working directory stays unchanged.
+
+Only enable code you trust with the Runtime's memory, environment and filesystem access. Grants apply to calls made through the Runtime API. A plugin can still interfere with the process, read host secrets or terminate the experiment directly. Keep code and tests cooperative, check `context.signal`, avoid blocking the event loop and clean up in `dispose`. A timeout revokes service access and retires the instance. It cannot forcibly interrupt synchronous code.
+
+Export an `OperationDefinition` as the default export of `index.ts`. Declare required services in `capabilities.services` and binding contracts in `capabilities.bindings`. For example, to call an Agent, request `invokeAgent` and map `agentRef` to `contract.agent`. The Recipe must also authorize the service and target alias.
+
+Use `context.grantedServices` to check available services and `context.pluginResources` to read named resources. Calls run serially unless the plugin sets `concurrency.maxInFlight`. The Recipe can lower this limit.
+
+Set `pluginRuntime.sourceDirectories` to locate additional source snapshots and `pluginRuntime.npm` to allow exact versions of installed packages. To edit a private copy, pass `source: true` to `plugin_scaffold` and list any shared helpers in `privateHelpers`.
 
 ## Example: Write and use a minimal Proposer
 
@@ -400,6 +412,8 @@ Read the final reply from `result.text`. For file edits, list the authorized dir
 Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application’s `validate` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate' }`. For Reflection, use `validateResourceEdit(artifactRef)`.
 
 Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
+
+For a read-only tool set in a single `capture: ['candidate']` workspace, use `inspectFiles(name, tree, signal)` instead of a delivery validator for tool calls. The Runtime supplies the current file tree and returns the query result to the Agent without recording an accepted delivery. Use `validateFile` separately for the final snapshot.
 
 When a single structured result completes the task, import `invokeAgentWithResult` from `arsi`. It appends `submit_result` for that invocation. Keep that name free and tell the Agent to submit in your own message. The helper leaves the message and existing tools intact.
 

@@ -69,6 +69,16 @@ type DispatchOptions = Pick<
 > & {
   bindings: Readonly<Record<string, Binding>>;
   application?: Binding;
+  adaptive?: Pick<
+    CallExecutorOptions,
+    | 'sources'
+    | 'repairs'
+    | 'protocolDigest'
+    | 'policyRevision'
+    | 'grantedFields'
+    | 'context'
+    | 'binding'
+  >;
   readonly cleanup: AbortSignal;
   deadline?: number;
   dispatch?: BusinessDispatch;
@@ -140,7 +150,9 @@ export class ExperimentExecution {
       records,
       base.artifacts,
       registry,
-      (name) => bindings[name]?.plugin,
+      (name) =>
+        (options.adaptive ? options.adaptive.binding(name) : bindings[name])
+          ?.plugin,
     );
     const calls = createCallExecutor({
       evidenceTime: options.evidenceTime,
@@ -154,6 +166,7 @@ export class ExperimentExecution {
       context: this.context,
       binding: (name) =>
         name === '_application' ? options.application : bindings[name],
+      ...options.adaptive,
       operation: (name, binding) => this.instances.acquire(name, binding),
       admit(ctx, publish) {
         options.assertBusiness?.();

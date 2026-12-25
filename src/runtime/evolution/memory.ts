@@ -74,7 +74,7 @@ export async function remember(
     async execute(cycle) {
       context.signal.throwIfAborted();
       const scoped = context.extend({ signal: cycle.signal });
-      const history = new MemoryHistory(scoped, config);
+      const history = new MemoryHistory(scoped, config, options.dataset);
       const recovered: MemoryCallResult[] = [];
       const selected = await history.select(
         trigger,

@@ -63,10 +63,22 @@ export function registerObservationRoutes(
     { schema: { params } },
     (request) => queries.details(request.params.id),
   );
-  app.get<{ Params: { id: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { revision?: string } }>(
     '/api/observation/experiments/:id/policy-structure',
-    { schema: { params } },
-    (request) => queries.policyStructure(request.params.id),
+    {
+      schema: {
+        params,
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            revision: { type: 'string', minLength: 1, maxLength: 200 },
+          },
+        },
+      },
+    },
+    (request) =>
+      queries.policyStructure(request.params.id, request.query.revision),
   );
   app.get<{
     Params: { id: string; ref: string };

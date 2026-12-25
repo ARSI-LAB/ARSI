@@ -2,43 +2,34 @@
 
 English | [简体中文](reflection_zh.md) · [Getting started](../getting-started.md)
 
-Reflection can tune plugin parameters, edit resource files or do both in a single revision. The Runtime validates proposals and creates plugin instances with the revised configuration. Subsequent calls record the acquired revision.
+Reflection can revise plugin settings, resources and implementations, Policy steps, State and triggers during a run. The Runtime validates each revision before activating it.
 
-## Enable or override Reflection
+## Enable Reflection
 
-A Policy sets `defaults.reflection` and a Recipe overrides it with `reflection`:
+Reflection is off by default. Choose one of these settings in the Recipe.
 
-| Value | Behavior |
-| --- | --- |
-| Omitted | Recipe inherits `defaults.reflection` from the Policy. If the Policy also omits it, Reflection stays **off**. |
-| `false` | Disable Reflection. |
-| `true` | Use the configuration file in the Policy’s `defaults.reflection`. Loading fails if the Policy supplies no file. |
-| `{ configFile: <path> }` | Load a complete Reflection YAML file relative to the declaring Policy or Recipe file. A Recipe file replaces the Policy file. |
+- `reflection: true` enables tuning with the Policy’s preset trigger, evidence filters, scalar limits and budget, if provided.
+- `reflection: { configFile: ./reflection.yaml }` replaces the preset. Use this file to authorize edits to resources, plugins or the Policy. The path is relative to the Recipe.
 
 ### Built-in Policy defaults
 
-The six built-in Agent Policies each supply a Reflection configuration; Parameter Grid and Optuna disable Reflection by default:
-
-| Policy | Default Reflection configuration |
+| Policy | Preset |
 | --- | --- |
-| `policy.wikiskill` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, test]`, `targets.include: { proposer: '*' }`. |
-| `policy.gym-rsi` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `excludeSteps: [baseline, baseline_score, validate, promotion]`, `targets.include: { proposer: '*' }`. |
-| `policy.harness2` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }` (after each task), `evidence.view: execution` (verifier-blind), `targets.include: { invariantProposer: '*', domainProposer: '*' }`, `budget: { timeoutSeconds: 3600 }`. |
-| `policy.gepa` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `includeSteps: [proposal, proposal_evaluation]`, `targets.include: { proposer: '*' }`. |
-| `policy.parameter-agent` | Enabled (`./reflection.yaml`): `trigger: { on: loop-iteration }`, `evidence.view: training`, `targets.include: { proposer: '*' }`. |
-| `policy.operator-search` | Enabled. At `before_metrics_proposal` in each entered metrics round from round 2 onward, Reflection uses cumulative training evidence. It can revise `proposer.promptsDirectory`, `summarizer.promptFile`, the Proposer’s `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
-| `policy.parameter-grid`, `policy.parameter-optuna` | Disabled by default (`defaults.reflection: false`). |
-
-Operator Search repeats static diagnosis on the next attempt if Reflection changed the Proposer prompts or the previous diagnosis was incomplete.
+| `policy.wikiskill` | Training evidence excludes `baseline`, `baseline_score`, `validate` and `test`. |
+| `policy.gym-rsi` | Training evidence excludes `baseline`, `baseline_score`, `validate` and `promotion`. |
+| `policy.harness2` | Execution evidence after each task with a 3600-second timeout. |
+| `policy.gepa` | Training evidence from `proposal` and `proposal_evaluation`. |
+| `policy.operator-search` | After `before_metrics_proposal` from metrics round 2 onward, use cumulative training evidence. Tune `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
+| `policy.parameter-agent`, `policy.parameter-grid`, `policy.parameter-optuna` | Runtime defaults, including `loop` and training evidence. |
 
 ## Configuration file reference
 
-Declare `targets.include`, `targets.parameters` or both. Each can select different bindings. Unknown fields fail validation. Relative paths resolve against the configuration file’s directory. See the [runtime evolution schema](../../../src/contracts/runtime-evolution.ts).
+Omitting `targets` allows edits to settings marked `x-rsi-tunable: true`. Setting `targets` replaces this default. Include `config: '*'` to keep all tunable settings editable. Paths resolve relative to the configuration file. See the [configuration schema](../../../src/contracts/runtime-evolution.ts).
 
-This Harness²-style configuration grants access to the local resources of its two Proposers:
+This example grants access to the local resources of both Harness² Proposers.
 
 ```yaml
-trigger: { on: loop-iteration, every: 2 }
+trigger: { on: loop, every: 2 }
 evidence: { view: execution }
 targets:
   include:
@@ -51,8 +42,8 @@ budget: { timeoutSeconds: 3600 }
 
 | Field | Required | Type / Values | Default | Purpose |
 | --- | --- | --- | --- | --- |
-| `targets` | **Yes** | Object | None | Select at least one editable resource or parameter on a Policy binding. |
-| `trigger` | No | Object | `{ on: 'loop-iteration', every: 1 }` | Serial Policy boundary and cadence for running Reflection. |
+| `targets` | No | Object | Tunable plugin settings | Explicit grants must be nonempty. |
+| `trigger` | No | Object | `{ on: 'loop', every: 1 }` | Serial Policy boundary and cadence for running Reflection. |
 | `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each reflection window. |
 | `goal` | No | Nonempty path string | Built-in [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 nonempty text file describing what Reflection should improve. |
 | `implementation` | No | Object | `reflection.agent` (`contract.reflection`) | Select and configure the Reflection generator plugin. |
@@ -64,7 +55,13 @@ budget: { timeoutSeconds: 3600 }
 | --- | --- | --- | --- |
 | `targets.include` | For file edits | Nonempty map of `<bindingName>: '*' \| ['*'] \| string[]` | Grant access to configured local `x-rsi-path` resources. |
 | `targets.exclude` | No | Map with the same selectors as `include` | Exclude selected resource fields. Excluding a binding with `'*'` or `['*']` conflicts with a parameter grant for that binding. |
-| `targets.parameters` | For parameter edits | Nonempty map of binding names to JSON pointers and JSON Schema constraints | Grant access to configured scalar fields marked `x-rsi-tunable: true` by the plugin. |
+| `targets.config` | No | `'*'` or binding names mapped to nonempty JSON pointer lists | Allow tunable scalars, objects or arrays. Pointers cannot overlap each other or `parameters`. |
+| `targets.parameters` | No | Binding names mapped to pointers and JSON Schema constraints | Restrict configured tunable scalars. |
+| `targets.policy` | No | `true` | Edit steps and final output in `policy/flow.json`. |
+| `targets.state` | No | `true` | Add typed fields and initialization rules in `policy/state.json`. Changing a writing step also requires `policy`. |
+| `targets.triggers` | No | Nonempty list of `reflection` or `memory` | Edit only those enabled modules' rules in `policy/triggers.json`. |
+| `targets.plugins.create` | No | `true` | Add a plugin and use it in the flow. Enable `targets.policy` and grant `evolutionScope.plugins.create` in the Recipe. |
+| `targets.plugins.bindings` | No | Binding names mapped to lists of `modify` or `replace` | Allow edits or replacements within the Recipe’s `evolutionScope.plugins.bindings`. |
 
 Per-binding selector syntax:
 
@@ -98,15 +95,37 @@ targets:
       /embedding/similarityThreshold: { minimum: 0.4, maximum: 0.9 }
 ```
 
-The Agent edits the values of existing JSON pointers in `candidate/parameters/<binding>.json`. The Runtime checks the exact keys, each field constraint and the complete revised plugin configuration before activation.
+The Agent edits JSON pointers in `candidate/parameters/<binding>.json`. Optional settings may be added or removed under `config`. The Runtime verifies the entire plugin configuration and any Policy binding schema. Resource paths, binding references, credentials, environment and budget remain protected.
+
+### Revise a running Policy
+
+This configuration runs Reflection before every third call to `repair`. An accepted revision applies to that call.
+
+```yaml
+trigger: { on: before-step, step: repair, every: 3 }
+targets:
+  config:
+    repairer: [/rules/enabled]
+  include:
+    repairer: [prompt]
+  policy: true
+  state: true
+  triggers: [reflection]
+```
+
+In `policy/flow.json`, steps inserted after `boundary` can run on the current visit. Steps inserted before it run on the next visit. Completed results are retained. Changed triggers start counting at the next boundary.
+
+Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. For plugin changes, check grants with `plugin_inspect`, prepare the source with `plugin_scaffold`, then run `plugin_build`, `plugin_test` and `plugin_validate`. Call `plugin_bind` after the last edit and inspect `plugin_diff`.
+
+To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
 
 ### `trigger` fields
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `trigger.on` | No | `'loop-iteration'` \| `'loop-end'` \| `'experiment-end'` \| `'after-step'` | `'loop-iteration'` | `loop-iteration`: after each top-level loop iteration, or at experiment end when the Policy has no top-level loop.<br>`loop-end`: once when a top-level loop finishes.<br>`experiment-end`: once after the last top-level step, before the Policy finalizes its output.<br>`after-step`: after a serial step matching `trigger.step`. |
+| `trigger.on` | No | `loop` \| `before-step` \| `after-step` | `loop` | `loop` counts completed iterations across top-level loops, including `break` and `continue`. With no top-level loop it matches once before final output evaluation. Declared loops with zero iterations contribute no matches. Step triggers run before input evaluation or after the step result commits, respectively. |
 | `trigger.every` | No | Integer `>= 1` | `1` | Run on every *N*-th matching boundary (for example, `every: 2` runs on matches 2, 4, 6, ...). |
-| `trigger.step` | Conditional | Nonempty step ID string | None | Required when `trigger.on` is `'after-step'` and forbidden otherwise. Must match a Policy step ID outside parallel `foreach` branches. |
+| `trigger.step` | Conditional | Nonempty step ID string | None | Required for `before-step` and `after-step`, forbidden for `loop`. Must identify one unique serial step. A parallel `foreach` can only be targeted as a whole. |
 
 Memory runs before Reflection when both match the same boundary.
 
@@ -120,6 +139,8 @@ Memory runs before Reflection when both match the same boundary.
 | `evidence.excludeBindings` | No | Unique `string[]` of Policy binding names and/or `'memory'` | None | Exclude calls from the listed bindings. A shared Reflection file may list `'memory'` in `excludeBindings` even when a Recipe disables Memory. |
 | `evidence.includeSteps` | No | Unique `string[]` of Policy step IDs | All Policy steps | Restrict observed Policy calls to the listed steps (does not filter Memory update receipts). |
 | `evidence.excludeSteps` | No | Unique `string[]` of Policy step IDs | None | Exclude Policy calls from the listed steps (for example, validation or test splits). |
+
+The Runtime checks `taskId` and `taskIds` against the configured dataset splits. Restrictions also apply to results derived through other steps, State or measurement references.
 
 **Memory and held-out data**
 
@@ -156,8 +177,10 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 ## Integrate a custom plugin with Reflection
 
 1. In the plugin’s [`configSchema`](writing-plugins.md#configschema), mark non-sensitive settings such as `enabled: { type: 'boolean', 'x-rsi-tunable': true }`. Use `x-rsi-path` for editable files and directories.
-2. Set initial values in the Policy or Recipe or supply schema defaults. Grant parameter access through `targets.parameters` and file access through `targets.include` in the Reflection file.
+2. Set initial values in the Policy or Recipe or supply schema defaults. The Recipe can narrow access with `targets.config`, constrain scalars with `targets.parameters` and grant file edits with `targets.include`.
 3. Read the revised configuration in `create(config, context)` so subsequent calls use the new values.
+
+If you implement `contract.reflection`, return the input `draftId` unchanged whenever it is present.
 
 ## Execution outcomes and persistence
 
@@ -167,12 +190,39 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 | --- | --- |
 | `activated` | Validated edits were saved as a joint revision, materialized under `.rsi/experiments/<experiment-id>/revisions/<revision-id>/resources/`, and activated for all affected bindings (`changedBindings`). |
 | `no-change` | The proposal made no effective changes. Active revisions stay unchanged. |
-| `skipped` | No usable observations appeared in the evidence window; generator was not invoked. |
+| `skipped` | No editable settings or usable observations. The generator did not run. |
 | `rejected` | Generator failed, timed out locally, or proposed invalid edits (such as editing outside `targets`, deleting files, changing file permissions, or writing non-UTF-8 content). Existing active revisions remain in effect and the experiment continues. |
 
 Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and run results live under `.rsi/experiments/<experiment-id>/evolution/` (`revisions/`, `runs/`).
 
+In the Dashboard, open **Reflection & Memory → Reflection** to compare revisions and inspect calls under each Policy. Plugins can report that they used a setting with `context.reportRevisionUse?.('/historyWindow')`. Run `arsi reflection evidence <experiment-id>` to check downstream use.
+
 ## Apply a revision to future experiments
+
+### Start from an earlier strategy
+
+Select an activated revision with `arsi reflection list <experiment-id>`. In the same store, specify the Policy ID and revision in the new Recipe. Use `overrides.bindings` to replace imported settings.
+
+```yaml
+policy:
+  id: policy.operator-search
+  revision: revision-<64-hex-digits>
+  overrides:
+    bindings:
+      proposer:
+        config: { historyWindow: 5 }
+```
+
+For a separate store, run `arsi reflection export <revisionID> --to ./optimized-strategy` with a new directory. Copy that directory and select it relative to the new Recipe.
+
+```yaml
+policy:
+  package: ./optimized-strategy
+```
+
+To export a single plugin, add `--binding <alias>` and load it with `bindings.<alias>.package`. New experiments initialize State from the strategy and use the new Recipe’s permissions and budget.
+
+### Export resource files only
 
 If parameter values differ from the initial revision, `arsi reflection apply` rejects the entire revision, including any file edits. Inspect the parameter files in the `snapshot` returned by `arsi reflection show <revisionID>` and set them in the Policy or Recipe for future experiments.
 

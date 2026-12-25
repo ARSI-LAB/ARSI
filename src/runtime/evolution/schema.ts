@@ -1,8 +1,15 @@
+import {
+  type PluginTargets,
+  pluginTargetsSchema,
+} from '../../contracts/plugin-evolution.js';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import type { JsonSchema } from '../../contracts/index.js';
 import {
   runtimeEvolutionNames,
+  type StrategyPermissions,
+  strategyPermissionFields,
   reflectionParameterRulesSchema,
+  reflectionConfigPathsSchema,
   type ReflectionParameterRules,
   runtimeEvolutionEvidenceViews,
   runtimeEvolutionEvidenceWindows,
@@ -53,12 +60,19 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
   policy?: JsonObject;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
+  authority?: 'default' | 'recipe';
   goal: string;
   goalFile: string;
   evidenceWindow?: ReflectionEvidenceWindow;
+  strategy?: StrategyPermissions;
+  plugins?: PluginTargets;
   targets: Record<
     string,
-    { resources: string[]; parameters?: ReflectionParameterRules }
+    {
+      resources: string[];
+      config?: string[];
+      parameters?: ReflectionParameterRules;
+    }
   >;
 };
 const text = { type: 'string', minLength: 1 };
@@ -182,6 +196,14 @@ export function parseLockedConfig(
               },
             }
           : {
+              plugins: pluginTargetsSchema,
+              authority: { enum: ['default', 'recipe'] },
+              strategy: {
+                type: 'object',
+                minProperties: 1,
+                properties: strategyPermissionFields,
+                additionalProperties: false,
+              },
               goal: text,
               goalFile: text,
               evidenceWindow: { enum: [...runtimeEvolutionEvidenceWindows] },
@@ -191,6 +213,7 @@ export function parseLockedConfig(
                   type: 'object',
                   properties: {
                     resources: runtimeEvolutionNames,
+                    config: reflectionConfigPathsSchema,
                     parameters: reflectionParameterRulesSchema,
                   },
                   required: ['resources'],
@@ -210,4 +233,18 @@ export function parseLockedConfig(
     return memory;
   }
   return raw as ReflectionConfig;
+}
+
+export function grantedFields(
+  config: ReflectionConfig,
+  name: string,
+): string[] {
+  const target = config.targets[name];
+  return target
+    ? [
+        ...(target.config ?? []),
+        ...Object.keys(target.parameters ?? {}),
+        ...target.resources,
+      ]
+    : [];
 }

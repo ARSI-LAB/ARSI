@@ -79,6 +79,9 @@ test('wrong public types fail validation and actual startup before calls while a
       runtime.registry,
     );
     const recipe = loaded.toJSON();
+    recipe.reflection = {
+      configFile: resolve('examples/harness/dsh-harness2/reflection.yaml'),
+    };
     const bindings =
       recipe.bindings as import('../../src/contracts/index.js').JsonObject;
     bindings.invariantProposer = {

@@ -493,6 +493,7 @@ test('An SDK receipt store exposes owned measurements independently of list orde
     path: 'steps/measure',
     bindingId: 'evaluator',
     contractId: 'contract.agentbench',
+    input: { taskIds: ['train'] },
     status: 'succeeded',
     output: { measurementRef: measurement.ref },
   };
@@ -509,7 +510,33 @@ test('An SDK receipt store exposes owned measurements independently of list orde
         if (kind === 'call-attempts')
           return [{ ...receipt, status: 'running', output: null }];
         if (kind === 'calls')
-          return [{ ...receipt, attemptId: 'second' }, peer];
+          return [
+            { ...receipt, attemptId: 'second' },
+            peer,
+            {
+              ...receipt,
+              callId: 'grading',
+              bindingId: '_official',
+              path: 'steps/grading',
+              output: null,
+            },
+            {
+              ...receipt,
+              callId: 'validation',
+              path: 'steps/validation',
+              input: { taskIds: ['validation'] },
+              output: null,
+            },
+            {
+              ...receipt,
+              callId: 'derived',
+              contractId: 'contract.proposer',
+              bindingId: 'worker',
+              path: 'steps/derived',
+              policySources: ['steps/grading'],
+              output: null,
+            },
+          ];
         if (kind === 'measurements') {
           const rows = [
             measurement,
@@ -535,8 +562,20 @@ test('An SDK receipt store exposes owned measurements independently of list orde
       return measurement;
     },
   });
-  const history = new MemoryHistory(context, config);
+  const history = new MemoryHistory(context, config, {
+    trainTaskIds: ['train'],
+    validationTaskIds: ['validation'],
+  });
   const selected = await history.select('backfill');
+  assert.deepEqual([...selected.keys()].sort(), ['evaluate', 'peer']);
+  assert.deepEqual([...(await history.select('loop')).keys()].sort(), [
+    'evaluate',
+    'peer',
+  ]);
+  await assert.rejects(
+    history.select('backfill', ['validation']),
+    /Not a business call/,
+  );
   assert.doesNotThrow(await history.verify(selected, ['evaluate']));
   const catalog = await new MemoryMaterials(context, config, selected).list(
     'test',

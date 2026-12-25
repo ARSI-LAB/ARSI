@@ -163,6 +163,14 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
                 ),
                 /proposer/,
               );
+              assert.ok(Array.isArray(request.tools));
+              assert.deepEqual(
+                request.tools
+                  .map((tool) => object(tool).name)
+                  .filter((name) => String(name).startsWith('policy_'))
+                  .sort(),
+                ['policy_diff', 'policy_inspect', 'policy_validate'],
+              );
               assert.ok(
                 Array.isArray(request.tools) &&
                   request.tools.some(
@@ -241,6 +249,11 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
         }),
       );
     }
+    if (!customized)
+      await writeFile(
+        join(root, 'scene/reflection.yaml'),
+        JSON.stringify({ targets: { include: { proposer: ['prompt'] } } }),
+      );
     const recipe = join(root, 'recipe.json');
     await writeFile(
       recipe,
@@ -277,11 +290,9 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
           },
         },
         ...(customized
-          ? {
-              memory: { configFile: './scene/memory.yaml' },
-              reflection: { configFile: './scene/reflection.yaml' },
-            }
+          ? { memory: { configFile: './scene/memory.yaml' } }
           : {}),
+        reflection: { configFile: './scene/reflection.yaml' },
         bindings: {
           agent: { plugin: 'evolution.agent' },
           ...(customized

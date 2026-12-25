@@ -66,7 +66,7 @@ export function backfillMemory(
     )
       throw new Error('Unknown Memory Agent binding: ' + agentRef);
     const callIds = options.callIds && [...new Set(options.callIds)];
-    const history = new MemoryHistory(context, config);
+    const history = new MemoryHistory(context, config, recipe.evidenceDataset);
     const warning = history.sharing?.bindingWarning();
     if (warning && !options.dryRun) throw new MemoryBindingError(warning);
     const selection = warning
@@ -114,11 +114,17 @@ export function backfillMemory(
     const outcome = await experiment.execute(
       bindings,
       // The preview can race another writer. Recover only under the experiment lock.
-      (base) => new MemoryHistory(base, config).preparedBackfill(stepPath),
+      (base) =>
+        new MemoryHistory(
+          base,
+          config,
+          recipe.evidenceDataset,
+        ).preparedBackfill(stepPath),
       async (execution) => {
         const { context: root, prior } = execution;
         const result = await remember({
           config,
+          dataset: recipe.evidenceDataset,
           context: root,
           directory: root.dataDirectory,
           bindings,

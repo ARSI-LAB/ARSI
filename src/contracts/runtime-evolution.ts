@@ -1,10 +1,12 @@
+import { type PluginTargets, pluginTargetsSchema } from './plugin-evolution.js';
 import type { JsonObject } from './json.js';
 
 export const runtimeEvolutionKinds = ['memory', 'reflection'] as const;
 export type RuntimeEvolutionKind = (typeof runtimeEvolutionKinds)[number];
 export type RuntimeEvolutionDeclaration = boolean | { configFile: string };
+const stepTriggers = ['before-step', 'after-step'] as const;
 export type RuntimeEvolutionTrigger = {
-  on: 'loop-iteration' | 'loop-end' | 'experiment-end' | 'after-step';
+  on: 'loop' | (typeof stepTriggers)[number];
   every: number;
   step?: string;
 };
@@ -88,13 +90,38 @@ export const reflectionParameterRulesSchema = {
   },
 };
 type ParameterSelection = Record<string, ReflectionParameterRules>;
+export type StrategyPermissions = {
+  policy?: true;
+  state?: true;
+  triggers?: RuntimeEvolutionKind[];
+};
+export const strategyPermissionFields = {
+  policy: { const: true },
+  state: { const: true },
+  triggers: {
+    type: 'array',
+    minItems: 1,
+    uniqueItems: true,
+    items: { enum: ['memory', 'reflection'] },
+  },
+};
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
   goal?: string;
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
-  targets: { exclude?: ResourceSelection } & (
-    | { include: ResourceSelection; parameters?: ParameterSelection }
-    | { include?: ResourceSelection; parameters: ParameterSelection }
-  );
+  targets?: StrategyPermissions & {
+    plugins?: PluginTargets;
+    config?: '*' | Record<string, string[]>;
+    include?: ResourceSelection;
+    exclude?: ResourceSelection;
+    parameters?: ParameterSelection;
+  };
+};
+
+export const reflectionConfigPathsSchema = {
+  type: 'array',
+  minItems: 1,
+  uniqueItems: true,
+  items: { type: 'string', pattern: '^/' },
 };
 
 const name = { type: 'string', minLength: 1, pattern: '\\S' };
@@ -112,11 +139,14 @@ export const runtimeEvolutionTriggerSchema = {
   type: 'object',
   properties: {
     on: {
-      enum: ['loop-iteration', 'loop-end', 'experiment-end', 'after-step'],
+      enum: ['loop', ...stepTriggers],
     },
     every: positive,
     step: name,
   },
+  if: { required: ['on'], properties: { on: { enum: [...stepTriggers] } } },
+  then: { required: ['step'] },
+  else: { not: { required: ['step'] } },
   additionalProperties: false,
 };
 export const runtimeEvolutionDeclarationSchema: JsonObject = {
@@ -161,9 +191,9 @@ export function runtimeEvolutionFileSchema(
   return {
     type: 'object',
     additionalProperties: false,
-    ...(kind === 'reflection'
-      ? { required: ['targets'] }
-      : { dependencies: { sharedBranch: ['shared'] } }),
+    ...(kind === 'memory'
+      ? { dependencies: { sharedBranch: ['shared'] } }
+      : {}),
     properties: {
       ...common,
       ...(kind === 'memory'
@@ -235,8 +265,28 @@ export function runtimeEvolutionFileSchema(
               },
             }
           : {
-              anyOf: [{ required: ['include'] }, { required: ['parameters'] }],
+              anyOf: [
+                { required: ['include'] },
+                { required: ['plugins'] },
+                { required: ['parameters'] },
+                { required: ['config'] },
+                ...Object.keys(strategyPermissionFields).map((key) => ({
+                  required: [key],
+                })),
+              ],
               properties: {
+                ...strategyPermissionFields,
+                plugins: pluginTargetsSchema,
+                config: {
+                  oneOf: [
+                    { const: '*' },
+                    {
+                      type: 'object',
+                      minProperties: 1,
+                      additionalProperties: reflectionConfigPathsSchema,
+                    },
+                  ],
+                },
                 include: { ...resources, minProperties: 1 },
                 exclude: resources,
                 parameters: {

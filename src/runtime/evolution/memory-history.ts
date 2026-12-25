@@ -20,6 +20,7 @@ import {
   HistoryIndex,
 } from '../storage/history.js';
 import type { ScopedStore } from '../storage/experiment-records.js';
+import { restrictDerivedObservations } from './provenance.js';
 import type { MemoryConfig } from './schema.js';
 import { asObject, matchesObservedStep } from './evidence-window.js';
 
@@ -157,6 +158,7 @@ export class MemoryHistory {
   constructor(
     readonly context: RuntimeContext,
     readonly config: MemoryConfig,
+    private readonly dataset?: JsonValue,
   ) {
     this.lib = new ExperienceLibrary(context.dataDirectory, config.library);
     if (config.shared)
@@ -168,7 +170,7 @@ export class MemoryHistory {
     this.origin = context.experimentId;
     this.store = context.facts;
   }
-  private async index(): Promise<HistoryIndex> {
+  private async history(): Promise<HistoryIndex> {
     if (this.store.index) return this.store.index();
     // SDK FactStore implementations can expose receipts without a file journal.
     const index = new HistoryIndex();
@@ -232,8 +234,28 @@ export class MemoryHistory {
         index.runs.set(string(row.evolutionId), row);
     return index;
   }
+  private async index(): Promise<{
+    index: HistoryIndex;
+    excluded: Set<string>;
+  }> {
+    const index = await this.history();
+    const excluded = new Set<string>();
+    await restrictDerivedObservations(
+      {
+        context: this.context,
+        kind: 'memory',
+        view: this.config.evidenceView,
+        dataset: this.dataset,
+      },
+      [...index.calls.values()],
+      excluded,
+      (record) => observesMemoryCall(this.config, record),
+    );
+    return { index, excluded };
+  }
   private sources(
     index: HistoryIndex,
+    excluded: Set<string>,
     only?: Set<string>,
     includeRunning = false,
   ): MemorySelection {
@@ -266,7 +288,7 @@ export class MemoryHistory {
       }
     const result: MemorySelection = new Map();
     for (const [callId, record] of index.calls) {
-      if (only && !only.has(callId)) continue;
+      if (excluded.has(callId) || (only && !only.has(callId))) continue;
       if (
         record.parentCallId !== 'root' ||
         typeof record.path !== 'string' ||
@@ -288,6 +310,7 @@ export class MemoryHistory {
         )
           continue;
         if (
+          excluded.has(string(receipt.callId)) ||
           receipt.bindingId === '_memory' ||
           receipt.bindingId === '_reflection' ||
           receipt.bindingId === '_recommender' ||
@@ -329,7 +352,7 @@ export class MemoryHistory {
   }
   /** Reuse a prepared review only for the same request and unchanged source material. */
   async preparedBackfill(stepPath: string): Promise<JsonObject | undefined> {
-    const index = await this.index();
+    const { index, excluded } = await this.index();
     const prior = [...index.runs.values()]
       .reverse()
       .find(
@@ -343,6 +366,7 @@ export class MemoryHistory {
       return;
     const sources = this.sources(
       index,
+      excluded,
       new Set(prior.sourceStamps.map((raw) => string(object(raw).callId))),
       true,
     );
@@ -365,9 +389,10 @@ export class MemoryHistory {
     dryRun = false,
     replay?: { prior: JsonObject; results: MemoryCallResult[] },
   ): Promise<MemorySelection> {
-    const index = await this.index();
+    const { index, excluded } = await this.index();
     const sources = this.sources(
       index,
+      excluded,
       callIds && new Set(callIds),
       trigger === 'backfill',
     );
@@ -460,11 +485,12 @@ export class MemoryHistory {
   }
   private sourceErrors(
     index: HistoryIndex,
+    excluded: Set<string>,
     sources: MemorySelection,
     keys: Set<string>,
   ): Map<string, string> {
     this.context.signal.throwIfAborted();
-    const current = this.sources(index, keys);
+    const current = this.sources(index, excluded, keys);
     const errors = new Map<string, string>();
     for (const id of keys)
       if (
@@ -482,9 +508,14 @@ export class MemoryHistory {
     ids: Iterable<string>,
   ): Promise<() => void> {
     const keys = new Set(ids);
-    const index = await this.index();
+    const { index, excluded } = await this.index();
     return () => {
-      const [reason] = this.sourceErrors(index, sources, keys).values();
+      const [reason] = this.sourceErrors(
+        index,
+        excluded,
+        sources,
+        keys,
+      ).values();
       if (reason) throw new Error(reason);
     };
   }
@@ -494,10 +525,15 @@ export class MemoryHistory {
     ids: string[],
   ): Promise<Map<string, string>> {
     if (!ids.length) return new Map();
-    const index = await this.index();
+    const { index, excluded } = await this.index();
     try {
       return this.lib.write((db) => {
-        const errors = this.sourceErrors(index, sources, new Set(ids));
+        const errors = this.sourceErrors(
+          index,
+          excluded,
+          sources,
+          new Set(ids),
+        );
         const mark = db.prepare(
           "UPDATE experiment_records SET status='processed' WHERE origin=? AND callId=? AND status='pending'",
         );

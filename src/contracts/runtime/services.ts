@@ -1,3 +1,4 @@
+import type { FileTreeArtifact } from '../models/file-tree.js';
 import type { Candidate } from '../models/candidate.js';
 import type { JsonObject, JsonValue } from '../json.js';
 import type { EventPipeline } from './events.js';
@@ -61,6 +62,8 @@ declare module './context.js' {
     artifacts: ArtifactStore;
     facts: FactStore;
     workspaces: WorkspaceService;
+    /** Report configuration pointers actually used during this attempt. Only granted paths are retained. */
+    reportRevisionUse?(...pointers: string[]): void;
     readCandidate(this: RuntimeContext, ref: string): Promise<Candidate>;
     recordCandidate(
       this: RuntimeContext,
@@ -71,12 +74,23 @@ declare module './context.js' {
       this: RuntimeContext,
       measurement: JsonObject,
     ): Promise<string>;
+    /** Sealed text resources by package-relative name, available only to dynamic plugins. */
+    readonly pluginResources?: Readonly<Record<string, string>>;
+    /** Effective service names on a scoped host call. This hint never grants access. */
+    readonly grantedServices?: readonly import('../plugin-evolution.js').PluginService[];
     readMeasurement(this: RuntimeContext, ref: string): Promise<JsonObject>;
     application(this: RuntimeContext, input: JsonObject): Promise<JsonObject>;
     applicationMetadata(this: RuntimeContext): Promise<JsonObject>;
     /** During an evolution call, preflight a proposed resource tree before publishing it. */
     readonly validateResourceEdit?: {
       (artifactRef: string): Promise<void>;
+      /** Preview the exact current draft without writing an artifact or committing a revision. */
+      preview?(
+        name: string,
+        tree: FileTreeArtifact,
+        signal: AbortSignal,
+      ): Promise<JsonObject>;
+      development?: AgentDeliveryOptions['development'];
       /** Literal directories selected by Reflection for these exact edit constraints. */
       directoryRootsFor?(constraints: JsonObject): readonly string[];
     };

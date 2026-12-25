@@ -142,3 +142,57 @@
     }
   }
 }
+
+@layer components {
+  .revision-evidence {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .revision-evidence ul {
+    padding-left: 1.25rem;
+  }
+  .revision-scope {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .revision-visits {
+    max-height: 24rem;
+    overflow: auto;
+  }
+  .revision-visits table {
+    width: 100%;
+    text-align: left;
+    border-collapse: collapse;
+  }
+  .revision-visits th,
+  .revision-visits td {
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .revision-visits th {
+    position: sticky;
+    top: 0;
+    background: var(--card);
+  }
+  .revision-visits small {
+    display: block;
+    color: var(--muted-foreground);
+  }
+  .policy-step[data-revision-change='added'] {
+    box-shadow: 0 0 0 2px var(--success);
+  }
+  .policy-step[data-revision-change='changed'] {
+    box-shadow: 0 0 0 2px var(--primary);
+  }
+  .policy-step[data-revision-change='removed'] {
+    border-style: dashed;
+  }
+  .policy-step[data-revision-change='next'] {
+    outline: 3px double var(--primary);
+    outline-offset: 3px;
+  }
+}

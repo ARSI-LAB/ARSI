@@ -21,7 +21,7 @@ Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。�
 | `require`             | 声明流程使用的绑定名及其公共契约，如 `evaluator` 需要 `contract.agentbench`。  |
 | `defaults.bindings`   | 为绑定提供默认插件和配置，Recipe 可以覆盖。                                    |
 | `defaults.memory` | Memory 默认启用。设为 `false` 可关闭，提供 `configFile` 可自定义配置。 |
-| `defaults.reflection` | 用 `{ configFile: ./reflection.yaml }` 启用 Reflection。省略或设为 `false` 时默认关闭。 |
+| `defaults.reflection` | 通过 `{ configFile: ./reflection.yaml }` 提供可选预设。只有 Recipe 可以开启 Reflection。 |
 | `state_schema`        | 使用共享状态时，定义状态字段和类型。                                           |
 | `state`               | 设置共享状态的初始值；可用表达式读取 `input`、`application` 和 `config`。      |
 | `steps`               | 按顺序执行的步骤列表，每步声明 `id` 和 `type`。                                |
@@ -35,7 +35,7 @@ Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。�
 
 在 `defaults.bindings` 中，插件配置里标有 `x-rsi-path` 的资源路径可以用占据整个值的 `${{ ... }}` 表达式。Recipe 组装时，表达式可通过 `application.plugin` 和 `application.config` 读取已校验的 Application 绑定，并须返回路径字符串。默认相对路径以 Policy 目录为基准。Recipe 显式配置的路径优先，并以 Recipe 目录为基准。对于 `oneOf` 和 `anyOf`，格式等判别字段仍用于选择适用的分支。路径约束（例如 `.json` 后缀）作用于表达式的求值结果。加载器会在解析相对路径前校验完整配置。
 
-在 Reflection 文件中用 `targets.include` 授权编辑文件，用 `targets.parameters` 授权调整标量参数。两者可以单独使用，也可以同时使用。绑定名取自 `require`，字段必须已在对应绑定中配置。Recipe 可以替换整个文件。详见 [Reflection 使用指南](reflection_zh.md)。
+Reflection 预设可以指定触发规则、证据过滤、预算和标量限制。Recipe 决定 [Reflection](reflection_zh.md) 可以修改哪些配置和资源。
 
 ## 步骤与数据传递
 
@@ -66,6 +66,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # 当前共享状态
 ```
 
 - 表达式须占据整个字段值，`steps` 只能引用当前区块或外层已完成的步骤。
+- `concat(a, b)` 可以拼接两个数组、两个字符串，或一个字符串和一个有限数值。
 - 通过 `steps.<id>.status` 判断能否读取步骤输出。`unavailable` 状态会提供 `reason`；`foreach` 的状态为 `partial` 时，可按索引读取成功项。
 - `application.initialCandidate` 标识初始候选，`application.config` 提供已校验的 Application 配置，`loop.index` 表示当前迭代索引。续跑时可以修改 Application 配置，但由该配置决定的 Policy 初始状态值须保持一致。
 

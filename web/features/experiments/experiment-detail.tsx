@@ -114,6 +114,7 @@ export function Experiment({
         <Evolution
           id={id}
           finished={!!result.data.finishedAt}
+          reflectionEnabled={result.data.reflectionEnabled}
           library={result.data.memoryLibrary}
         />
       ) : result.data && view === 'watchdog' ? (

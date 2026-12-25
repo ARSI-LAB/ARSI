@@ -1,3 +1,4 @@
+import { restrictDerivedObservations } from './provenance.js';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
 import { matchesStepPath } from './trigger.js';
@@ -59,6 +60,7 @@ export async function selectEvidenceWindow(
   if (options.priorRef) {
     const saved = await context.facts.read('evidence-views', options.priorRef);
     if (
+      options.priorRef !== 'evidence-' + digest(saved) ||
       saved.experimentId !== context.experimentId ||
       saved.view !== 'evolution-observations/v1' ||
       saved.boundaryId !== options.identity ||
@@ -255,6 +257,12 @@ export async function selectEvidenceWindow(
       belongsTo(record.parentCallId, memoryCalls)
     )
       excludedIds.add(String(record.callId));
+  await restrictDerivedObservations(
+    options,
+    allRecords,
+    excludedIds,
+    (record) => matchesPrimary(record, options),
+  );
   const excludedProducers = new Set<string>();
   for (const record of allRecords) {
     if (

@@ -7,7 +7,7 @@ import type {
 import { parseFileTree } from '../../contracts/index.js';
 import { canonical, object, string } from '../../shared/json.js';
 import { secretValues, redactText } from '../../shared/secrets.js';
-import { excerpt } from '../services/facts/evidence-packets.js';
+import { excerpt } from '../../shared/excerpt.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
 
 const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];

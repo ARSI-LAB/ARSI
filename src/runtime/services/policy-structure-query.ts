@@ -217,6 +217,9 @@ function redactStructureStrings(
 }
 
 interface PolicyStructureQuery {
+  applyRevision?: (
+    source: ReturnType<typeof readDefinitionLock>,
+  ) => Promise<void>;
   readDefinition: () => Promise<JsonObject>;
   collectSecrets: (locked: JsonObject) => Promise<string[]>;
   clean: (
@@ -233,6 +236,7 @@ export async function queryPolicyStructure(
   id: string,
   {
     readDefinition,
+    applyRevision,
     collectSecrets,
     clean,
     isSecretField,
@@ -282,6 +286,17 @@ export async function queryPolicyStructure(
       return unavailablePolicyStructure(id, error.category, error.message);
     throw error;
   }
+  if (applyRevision) {
+    try {
+      await applyRevision(source);
+    } catch {
+      return unavailablePolicyStructure(
+        id,
+        'missing-source',
+        'This revision has no readable Policy or resource snapshot.',
+      );
+    }
+  }
   const config = object(source.recipe.policy).config;
   const model = projectPolicyStructure(
     { experimentId: id, ...source },
@@ -293,6 +308,7 @@ export async function queryPolicyStructure(
         !location.split('/').some(isSecretField),
     },
   );
+  if (applyRevision) model.source.snapshot = 'revision';
   for (const detail of model.details) {
     detail.declaration = clean(detail.declaration, secrets, true);
     detail.configuration = clean(detail.configuration, secrets, true);

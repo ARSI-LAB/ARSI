@@ -82,12 +82,22 @@ try {
     "allowBuilds:\n  esbuild: true\n  protobufjs: false\n  '@google/genai': false\n",
   );
   run(['add', join(temporary, archives[0])], consumer);
+  const installedRoot = join(consumer, 'node_modules/arsi');
+  const dashboard = join(installedRoot, 'dist/src/entries/web/public');
+  const noticeFile = 'Third_Party_Open_Source_Software_Notice.md';
+  const notice = await readFile(join(root, noticeFile), 'utf8');
+  assert.equal(
+    await readFile(join(installedRoot, noticeFile), 'utf8'),
+    notice,
+    'the installed package retains the full third-party notice',
+  );
   const webLicenses = await readFile(
-    join(
-      consumer,
-      'node_modules/arsi/dist/src/entries/web/public/third-party-licenses.txt',
-    ),
+    join(dashboard, 'third-party-licenses.txt'),
     'utf8',
+  );
+  assert.ok(
+    notice.trim() && webLicenses.includes(notice),
+    'the installed dashboard includes the full notice for adapted components',
   );
   const chartLicense = await readFile(
     join(root, 'node_modules/recharts/LICENSE'),

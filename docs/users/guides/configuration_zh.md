@@ -140,7 +140,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。 |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
 | `memory`        | 否   | 按边界更新经验。                         | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。                                                                                                                                                                   |
-| `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。仅在可信隔离环境中使用 `{ mode: dangerous }` 授权外部修复。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
+| `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
 | `reflection` | 否 | 启用 [Reflection](reflection_zh.md)。 | 默认关闭。设为 `true` 可修改插件标记为可调的配置，或用 `{ configFile: ./reflection.yaml }` 指定修改范围。 |
 | `evolutionScope` | 否 | 限定插件修改范围。 | 用 `plugins.create` 和 `plugins.bindings` 授权新增和修改，用 `plugins.immutable` 冻结绑定或实现。 |
 | `pluginRuntime` | 否 | 配置插件执行环境。 | 填写 `execution`、`maxAddedBindings` 和 `workerTimeoutSeconds`。在 `bindings` 中按别名授权服务（`services`）和调用目标（`invoke`），用 `added` 指定新增插件的权限。 |
@@ -328,7 +328,7 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 
 ### Agent 权限
 
-业务任务、Memory 整理和推荐、文件交付及 Watchdog 的 `basic` 和 `repair` 模式都沿用原生客户端配置的沙盒、网络权限和审批策略。显式选择 `dangerous` 时，ARSI 仅对本次诊断会话向 Codex 和 TRAE CLI 请求完整宿主访问并关闭交互审批。ARSI 以非交互方式运行，不能代替用户批准客户端发出的权限申请。操作被拒绝时，任务可能失败。运行前请确认所选 Agent 在自身权限范围内能读取提供的文件并完成所需操作。
+业务任务、Memory 整理和推荐、文件交付及 Watchdog 的 `basic` 和 `repair` 模式都沿用原生客户端配置的沙盒、网络权限和审批策略。在 `dangerous` 模式下，ARSI 向 Codex 和 TRAE 请求完整宿主访问权限（`danger-full-access`），无需交互审批。ARSI 以非交互方式运行，不能代替用户批准客户端发出的权限申请。操作被拒绝时，任务可能失败。运行前请确认所选 Agent 在自身权限范围内能读取提供的文件并完成所需操作。
 
 Codex 和 TRAE CLI 通过各自的 app-server 接收任务工具。Claude Code、DSH 和 OpenCode 通过需要认证的本机 MCP 服务接收工具。ARSI 注册工具时不追加放行规则，每次调用仍按任务声明的 Schema 校验。
 

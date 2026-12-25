@@ -25,12 +25,18 @@ const shape = {
   type: 'array',
   items: { type: 'integer', minimum: 1 },
 };
-const dtype = { enum: ['float16', 'bfloat16', 'float32'] };
-const inputDtype = { enum: [...dtype.enum, 'int32', 'int64'] };
+const floatDtypes = ['float16', 'bfloat16', 'float32'];
+const inputDtype = { enum: [...floatDtypes, 'int32', 'int64'] };
 const tensorSchema = recordSchema(
   { shape, dtype: inputDtype, contiguous: { type: 'boolean', default: true } },
   ['shape', 'dtype'],
 );
+const outputTensor = recordSchema({
+  shape,
+  dtype: { enum: [...floatDtypes, 'int8'] },
+  contiguous: { type: 'boolean' },
+  independent: { type: 'boolean' },
+});
 const requiredTask = {
   schemaVersion: { const: 'rsi.kernel-task/v1' },
   id: text,
@@ -41,12 +47,12 @@ const requiredTask = {
   },
   contract: recordSchema({
     inputs: { type: 'array', minItems: 1, items: tensorSchema },
-    output: recordSchema({
-      shape,
-      dtype,
-      contiguous: { type: 'boolean' },
-      independent: { type: 'boolean' },
-    }),
+    output: {
+      oneOf: [
+        outputTensor,
+        { type: 'array', minItems: 1, items: outputTensor },
+      ],
+    },
     inputUnmodified: { type: 'boolean' },
   }),
 };

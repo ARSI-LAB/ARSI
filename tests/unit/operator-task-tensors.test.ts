@@ -195,3 +195,21 @@ test('full-call replay bytes belong to the task digest and are staged outside ca
     (await loadOperatorTask(directory)).taskDigest,
   );
 });
+
+test('operator task preserves ordered quantized outputs and validates every tensor', async (t) => {
+  const { load } = await taskFiles(t);
+  const y = { ...output, dtype: 'int8' };
+  const scale = { ...output, shape: [], dtype: 'float32' };
+  const task = await load([fp16], [y, scale]);
+  assert.deepEqual(task.definition.contract, {
+    inputs: [{ ...fp16, contiguous: true }],
+    output: [y, scale],
+    inputUnmodified: true,
+  });
+  assert.notEqual(task.taskDigest, (await load([fp16], [scale, y])).taskDigest);
+  await assert.rejects(load([fp16], []), /operator task/);
+  await assert.rejects(
+    load([fp16], [y, { ...scale, dtype: 'float64' }]),
+    /operator task/,
+  );
+});

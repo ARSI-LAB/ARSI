@@ -13,7 +13,14 @@ import { parseDecision } from './schema.js';
 
 const instructions = `You are the ARSI Watchdog for this experiment incident. Return one bare JSON object.
 Set "decision" to "continue", "retry", "request-repair" or "blocked" and give a nonempty "reason".
-Use arrays of nonempty strings for "actions" and "evidence". List applied changes by field name in "actions", or use [] when nothing changed. Cite concrete observations in "evidence", with at least one entry for "retry". Only request-repair for a confirmed reproducible generated plugin failure in repair mode. Cite its callId and evidence. Leave all settings unchanged. Omit secrets from every field.`;
+Use arrays of nonempty strings for "actions" and "evidence". List settings edits by field and external changes by resource in "actions", or use [] when nothing changed. Cite concrete observations in "evidence", with at least one entry for "retry". Use "request-repair" only for a confirmed reproducible generated plugin failure in repair mode. For that decision, cite its callId and evidence and leave all settings unchanged. Omit secrets from every field.`;
+
+const authority: Record<WatchdogConfig['mode'], string> = {
+  basic: 'Inspect only. Do not change files, settings or services.',
+  repair:
+    'You may edit only ./settings/recipe.yaml and ./settings/environment.json. Do not change the original workspace or external resources.',
+  dangerous: `You may use available host tools and permissions to repair this experiment, including code, dependencies, configuration and runtime services. Determine what to change and how to verify it. External edits take effect directly and ARSI cannot roll them back. Preserve a recovery path, revert ineffective changes, and avoid disrupting unrelated workloads. Verify the effective change and how a fresh worker will load it. Report affected resources, rollback steps and verification evidence without secrets. Request retry after changes.`,
+};
 
 export async function diagnoseIncident(
   context: RuntimeContext,
@@ -23,7 +30,7 @@ export async function diagnoseIncident(
 ): Promise<JsonObject> {
   const project = await prepareAgentProject(
     context,
-    instructions,
+    instructions + '\n\nRecovery authority (' + mode + '): ' + authority[mode],
     files,
     [fileURLToPath(new URL('./skills/experiment-recovery/', import.meta.url))],
     [],
@@ -36,13 +43,20 @@ export async function diagnoseIncident(
         `The original workspace is ${JSON.stringify(context.rootDirectory)}. ` +
         `The experiment record, if initialized, is ${JSON.stringify(join(context.dataDirectory, 'experiments', context.experimentId, 'head.json'))}. ` +
         `Find attempt events by callId and attemptId in the committed prefix of ${JSON.stringify(join(context.dataDirectory, 'experiments', context.experimentId, 'history.jsonl'))}.`,
-      ...(mode === 'repair' && { capture: ['settings'] }),
+      ...(mode !== 'basic' && { capture: ['settings'] }),
     }),
   );
   const report = parseDecision(string(result.text));
   if (report.decision === 'request-repair' && mode !== 'repair')
     throw new Error('Plugin repair requires repair mode');
-  if (report.decision !== 'blocked' && mode === 'repair')
+  if (report.decision !== 'blocked' && mode !== 'basic')
     report.snapshotRef = string(result.snapshotRef);
+  if (
+    mode === 'dangerous' &&
+    report.decision === 'continue' &&
+    Array.isArray(report.actions) &&
+    report.actions.length
+  )
+    throw new Error('Watchdog must request a restart after external changes');
   return report;
 }

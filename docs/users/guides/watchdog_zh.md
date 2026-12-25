@@ -12,6 +12,7 @@
 | --- | --- |
 | 省略，或写 `watchdog: { mode: basic }` | Agent 可以查看故障，按原设置继续或重试。适合想保留实验条件、只处理临时故障的情况。 |
 | `watchdog: { mode: repair }` | Agent 还可以调整本次实验的配置或环境变量，再重试。改动写入本次实验的配置副本。 |
+| `watchdog: { mode: dangerous }` | Agent 可使用运行账户和后端允许的工具直接修改代码、文件、依赖及运行环境。仅限可信、隔离的实验。 |
 | `watchdog: false` | 关闭自动恢复，由你决定如何处理故障。 |
 
 如果某个调用可能一直等下去，请给**这个调用**设置超时。只有它报错或超时后，Watchdog 才能处理这种卡住的情况。
@@ -32,7 +33,7 @@ watchdog:
 
 | 参数 | 什么时候填 | 省略时的行为 |
 | --- | --- | --- |
-| `mode` | 写 `watchdog` 配置块时必填，可选 `basic` 或 `repair`。 | 省略整个 `watchdog` 时使用 `basic`。 |
+| `mode` | 写 `watchdog` 配置块时必填，可选 `basic`、`repair` 或 `dangerous`。 | 省略整个 `watchdog` 时使用 `basic`。 |
 | `agentRef` | 想指定由谁排查时，填 Policy 中的 Agent **绑定名**，如 `agent`。 | Policy 只声明了一个 Agent 时使用它。声明了多个或没有声明时，使用内置的 `agent.pi`。 |
 | `promptFile` | 想给 Agent 补充要求时，填说明文件的路径。相对路径从 Recipe 所在目录算起。 | 只用内置的恢复说明。 |
 | `timeoutMs` | 想调整 Agent **每次排查故障**的时限时填写，单位为毫秒，取正整数。 | 默认 30 分钟。如果所选 Agent 的任务时限更长，则沿用该时限。 |
@@ -42,6 +43,19 @@ watchdog:
 要让 Watchdog 在生成的插件出错时请求修复，请将 `watchdog.mode` 设为 `repair`，将 `pluginRuntime.maxRepairAttempts` 设为正整数，并授权 [Reflection](reflection_zh.md) 修改该绑定。修复成功后，Runtime 会重试失败的调用。
 
 SDK 使用自定义插件时，通过 `pluginDirectories` 传入插件目录。如果实验依赖只在启动脚本中可用的插件、Policy 或服务，请设置 `watchdog: false`。
+
+## 任务异常和恢复权限
+
+Evaluator 报告无效结果、不支持的任务或基础设施超时时，Watchdog 会收集题目和尝试标识。等已开始的调用结束后，它会把这些记录和外层错误合并诊断。正常零分和 Agent 超时不会单独触发诊断。已提交的结果仍遵循检查点复用规则。
+
+```yaml
+watchdog:
+  mode: dangerous
+```
+
+只有显式选择 `dangerous` 才授权外部修复。无需声明文件清单或验证脚本。Agent 自行选择验证方法，并在决策中记录改动、证据及回退方法。重试会启动新 Worker，重新加载代码和环境。必要的构建、部署及生效验证由 Agent 负责。已运行的监督进程不会自动重新加载。
+
+**外部修改会直接生效，即使诊断失败或取消也不会自动回滚。** 请使用隔离账户或容器，限制凭据和共享服务访问。ARSI 管理的设置快照只覆盖私有 Recipe 和环境变量。`basic` 与 `repair` 的操作范围还依赖后端执行约束。Pi 的原生工具拥有运行账户权限，提示词无法代替系统隔离。Codex 和 TRAE 的危险模式诊断会请求 `danger-full-access`。实际权限仍取决于后端和宿主策略。
 
 ## 查看结果，决定是否接手
 

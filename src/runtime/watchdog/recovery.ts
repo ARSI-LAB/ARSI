@@ -18,6 +18,7 @@ import type { WatchdogConfig } from '../../contracts/recipe.js';
 import { parseEditSnapshotItems } from '../../contracts/models/agent-edit-snapshot.js';
 import { object, string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { hostAgentAccess } from '../../shared/agent-delivery.js';
 import {
   agentExecutionDeadline,
   agentExecutionTimeoutMs,
@@ -252,6 +253,7 @@ export async function diagnose(
           const scope = context.extend({
             signal: deadline.signal,
             [timedAgentCall]: context.callId,
+            [hostAgentAccess]: config.mode === 'dangerous',
           });
           try {
             const result = await op.execute(input, scope);
@@ -284,6 +286,11 @@ export async function diagnose(
         throw new Error(
           'Watchdog cannot replace the user-selected evaluation template',
         );
+      if (
+        object(repaired.watchdog ?? {}).mode !==
+        object(recipe.watchdog ?? {}).mode
+      )
+        throw new Error('Watchdog cannot change its recovery mode');
       const changes = [
         ...changedFields(recipe, repaired, 'recipe'),
         ...changedFields(

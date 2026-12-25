@@ -236,14 +236,15 @@ process.once('message', async (request: WorkerRequest) => {
                 throw new Error(
                   'Watchdog blocked: ' + string(request.incident.reason),
                 );
-              // An extension may capture process.env during module registration.
+              // Reload external code as well as environment captured at registration.
               if (
-                Array.isArray(request.incident.changedFields) &&
-                request.incident.changedFields.some(
-                  (field) =>
-                    typeof field === 'string' &&
-                    field.startsWith('environment.'),
-                )
+                request.config.mode === 'dangerous' ||
+                (Array.isArray(request.incident.changedFields) &&
+                  request.incident.changedFields.some(
+                    (field) =>
+                      typeof field === 'string' &&
+                      field.startsWith('environment.'),
+                  ))
               )
                 throw new Retry(
                   string(request.incident.id),

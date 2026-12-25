@@ -2,12 +2,18 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
+let sandbox;
 const send = (message) => process.stdout.write(JSON.stringify(message) + '\n');
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line);
   if (msg.method === 'initialize') send({ id: msg.id, result: {} });
   if (msg.method === 'thread/start') {
-    if ('sandbox' in msg.params || 'approvalPolicy' in msg.params)
+    sandbox = msg.params.sandbox;
+    const { mode } = JSON.parse(fs.readFileSync('incident.json', 'utf8'));
+    if (
+      mode !== 'dangerous' &&
+      ('sandbox' in msg.params || 'approvalPolicy' in msg.params)
+    )
       throw new Error('Unexpected Watchdog permission override');
     send({ id: msg.id, result: { thread: { id: 'stub' } } });
   }
@@ -25,6 +31,10 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
       process.argv.some((arg) => /^(sandbox|approval_policy)/.test(arg)),
     ),
   );
+  fs.writeFileSync(
+    path.join(workspace, 'diagnostic-worker.json'),
+    JSON.stringify({ pid: process.ppid, sandbox }),
+  );
   const unsafe = fs.existsSync(path.join(workspace, 'remote-job'));
   const actions = [];
   const file = 'settings/recipe.yaml';
@@ -32,12 +42,16 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const { step } = recipe.bindings ?? {};
   const external = recipe.evaluation === 'evaluation.yaml';
   if (step?.config?.decision === 'stall') return;
-  if (mode === 'repair' && external) {
+  if (mode === 'dangerous') {
+    fs.writeFileSync(path.join(workspace, 'recovered'), 'ready');
+    actions.push('Updated external file');
+  } else if (mode === 'repair' && external) {
     fs.writeFileSync(
       'settings/environment.json',
       JSON.stringify({ SOLVER_KEY: 'rejected-override-marker' }),
     );
   } else if (mode === 'repair' && !unsafe && step) {
+    if (step.config.escalate) recipe.watchdog.mode = 'dangerous';
     step.config.timeout = 100;
     fs.writeFileSync(file, JSON.stringify(recipe));
     fs.writeFileSync(

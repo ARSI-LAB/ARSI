@@ -1,9 +1,10 @@
+import type { WatchdogConfig } from '../../contracts/recipe.js';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import { digest, string } from '../../shared/json.js';
 
 export interface RepairRequest {
   incident: string;
-  mode: 'repair' | 'basic' | false;
+  mode: WatchdogConfig['mode'] | false;
   reflection: boolean;
   maxAttempts: number;
   call: JsonObject;

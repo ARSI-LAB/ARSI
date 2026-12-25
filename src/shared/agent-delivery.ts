@@ -23,3 +23,6 @@ export function agentSupplementLimit(
     );
   return value;
 }
+
+/** Explicit host access for one dangerous Watchdog diagnosis. */
+export const hostAgentAccess = Symbol('Watchdog host access');

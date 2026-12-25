@@ -79,6 +79,7 @@ test('repairs one invocation without losing confirmed work or replaying unknown 
   for (const override of [
     { reflection: false },
     { mode: 'basic' as const },
+    { mode: 'dangerous' as const },
     { allowed: false },
     { calls: [failed, { parentCallId: 'c', status: 'unknown' }] },
     { call: { ...failed, status: 'running' } },

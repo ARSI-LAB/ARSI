@@ -1,3 +1,4 @@
+import { hostAgentAccess } from '../../../shared/agent-delivery.js';
 import { nativeTask } from '../../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../native-agent/session.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -105,7 +106,10 @@ async function runSessionAttempt(
     type: 'function',
     ...tool,
   }));
-  // Let the native client resolve sandbox, network and approval policies for every session.
+  // Only an explicitly dangerous Watchdog invocation requests host access.
+  const hostAccess =
+    hostAgentAccess in options.context &&
+    options.context[hostAgentAccess] === true;
   const launchConfig = [
     `project_root_markers=[${JSON.stringify(projectMarker)}]`,
   ];
@@ -255,6 +259,10 @@ async function runSessionAttempt(
           method: request.sessionId ? 'thread/resume' : 'thread/start',
           params: {
             cwd: options.directory,
+            ...(hostAccess && {
+              approvalPolicy: 'never',
+              sandbox: 'danger-full-access',
+            }),
             ...(request.sessionId
               ? { threadId: request.sessionId }
               : {

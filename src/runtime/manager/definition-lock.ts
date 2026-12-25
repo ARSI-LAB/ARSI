@@ -1,9 +1,18 @@
+import { randomUUID } from 'node:crypto';
+import {
+  harnessCredentials,
+  harnessEvaluator,
+} from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
+import { validateHarnessInputs } from '../builtins.js';
+import {
+  harnessBinding,
+  lockHarnessRuntime,
+} from '../../plugins/shared/evaluator-adapter/harness-runtime.js';
 import { lstat, readFile, mkdir } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type {
   ArtifactStore,
   JsonObject,
-  JsonValue,
   JsonSchema,
 } from '../../contracts/index.js';
 import { object, string, digest } from '../../shared/json.js';
@@ -11,12 +20,8 @@ import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { pointerParent } from '../loaders/config.js';
 import type { Recipe } from '../loaders/recipe.js';
 import type { Registry } from '../registry/index.js';
-import {
-  parseLockedConfig,
-  type MemoryConfig,
-  type ReflectionConfig,
-} from '../evolution/schema.js';
-import { captureMemorySeed } from '../evolution/memory.js';
+import { runtimeEvolutionKinds } from '../../contracts/runtime-evolution.js';
+import { evolutionResourceSchemas } from '../evolution/schema.js';
 import { evolutionAgentBinding } from '../evolution/validation.js';
 import { inside } from '../storage/index.js';
 
@@ -24,13 +29,6 @@ export const definitionLockVersion = 'rsi.definition-lock/v3';
 
 export function definitionArchiveId(id: string, locked: JsonObject): string {
   return digest({ id, definition: locked.digest });
-}
-
-export function parseLockedMemory(value: JsonValue): MemoryConfig {
-  return parseLockedConfig('memory', value);
-}
-export function parseLockedReflection(value: JsonValue): ReflectionConfig {
-  return parseLockedConfig('reflection', value);
 }
 
 export function readResourceOrigins(
@@ -74,16 +72,39 @@ export async function lockDefinition(
   directory: string,
   retry?: JsonObject,
   previous?: JsonObject,
+  signal?: AbortSignal,
+  installation?: JsonObject,
 ): Promise<JsonObject> {
   const declaration = recipe.toJSON();
+  const evaluator = harnessEvaluator(declaration);
+  const credentialVariables = evaluator
+    ? [...harnessCredentials(evaluator.config)].sort()
+    : [];
   const resources: JsonObject[] = [];
   const plugins: JsonObject = {};
   const bindingVersions: JsonObject = {};
   const resourceOrigins: JsonObject = {};
   const previousResources = previous && resourceSnapshots(previous);
+  // Publish paths only through the definition lock. A dead writer can leave
+  // an incomplete copy, which no later initialization may reuse or overwrite.
   const attemptDirectory = retry
     ? inside(directory, join(directory, string(retry.ref)))
-    : directory;
+    : join(directory, 'initial-' + randomUUID());
+  const application = object(declaration.application);
+  if (application.plugin === 'application.harness')
+    await validateHarnessInputs(
+      object(application.config),
+      harnessBinding(declaration)?.name,
+      signal,
+    );
+  const program = await lockHarnessRuntime(
+    declaration,
+    attemptDirectory,
+    previous,
+    signal,
+    dirname(recipe.sourcePath),
+    recipe.programSelector,
+  );
   const capture = async (
     id: string,
     config: JsonObject,
@@ -150,7 +171,6 @@ export async function lockDefinition(
     '_policy',
     recipe.policy.configSchema,
   );
-  const application = object(declaration.application);
   await capture(
     string(application.plugin),
     object(application.config),
@@ -160,7 +180,7 @@ export async function lockDefinition(
     const binding = object(entry);
     await capture(string(binding.plugin), object(binding.config), name);
   }
-  const evolution: JsonObject = { memory: null, reflection: null };
+  const evolution: JsonObject = {};
   const synthesized = recipe.bindings[evolutionAgentBinding];
   if (synthesized) {
     const id = synthesized.pluginId;
@@ -174,9 +194,12 @@ export async function lockDefinition(
         'Locked runtime evolution Agent implementation changed: ' + id,
       );
   }
-  for (const kind of ['memory', 'reflection'] as const) {
+  for (const kind of runtimeEvolutionKinds) {
     const module = recipe[kind];
-    if (!module) continue;
+    if (!module) {
+      evolution[kind] = null;
+      continue;
+    }
     const owner = '_' + kind;
     const data = object(structuredClone(module));
     if (previous && previous[kind]) {
@@ -212,16 +235,8 @@ export async function lockDefinition(
       undefined,
       '/config',
     );
-    const fields = await capture('', data, owner, {
-      type: 'object',
-      properties: { goalFile: { type: 'string', 'x-rsi-path': 'file' } },
-    });
-    if (kind === 'memory') {
-      const source = recipe.memory?.seed?.directory;
-      if (source) object(resourceOrigins[owner])['/directory'] = source;
-      data.seedArtifactRef = await captureMemorySeed(artifacts, source);
-      fields['/directory'] = data.seedArtifactRef;
-    }
+    const schema = evolutionResourceSchemas[kind];
+    const fields = schema ? await capture('', data, owner, schema) : {};
     data.digest = digest({
       configuration: module.digest,
       pluginResources: bindingVersions[owner],
@@ -240,6 +255,7 @@ export async function lockDefinition(
   }
   const locked: JsonObject = {
     schemaVersion: definitionLockVersion,
+    ...(credentialVariables.length ? { credentialVariables } : {}),
     policyApplicationConfig: true,
     ...(recipe.trust ? { trust: recipe.trust } : {}),
     recipe: declaration,
@@ -260,11 +276,33 @@ export async function lockDefinition(
     plugins,
     bindingVersions,
     resources,
+    ...(program ? { program } : {}),
+    ...(installation ? { installation } : {}),
     resourceOrigins,
     ...evolution,
     ...(retry === undefined ? {} : { retry }),
   };
   return { ...locked, digest: digest(locked) };
+}
+
+// Auto-discovery is a one-time import. Only the locked copy can supply a retry.
+export async function restoreInstallation(
+  locked: JsonObject,
+  artifacts: ArtifactStore,
+  directory: string,
+) {
+  if (!locked.installation || !object(locked.installation).resources) return;
+  const app = object(object(object(locked.recipe).application).config);
+  const path = object(app.baseline ?? {}).directory;
+  if (!path) return;
+  const snapshot = resourceSnapshots(locked).get(basename(string(path)));
+  if (!snapshot || snapshot.directory !== path)
+    throw new Error('Missing locked installation snapshot');
+  await restoreResource(
+    artifacts,
+    inside(directory, snapshot.directory),
+    snapshot.artifactRef,
+  );
 }
 
 async function restoreResource(

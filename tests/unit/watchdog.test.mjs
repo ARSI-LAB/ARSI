@@ -103,7 +103,7 @@ test('A short business Agent deadline leaves time for Watchdog diagnosis', async
   assert.equal((await onlyIncident(manager)).outcome, 'succeeded');
 });
 
-test('Repair requests a writable project and overrides only the diagnostic deadline', async (t) => {
+test('Repair preserves native permissions and overrides only the diagnostic deadline', async (t) => {
   const { manager, run, root, recipe, path } = await watchdogFixture(t, {
     step: step('retry', 'retry'),
     watchdog: { mode: 'repair', timeoutMs: 60_000 },
@@ -114,7 +114,7 @@ test('Repair requests a writable project and overrides only the diagnostic deadl
   assert.equal(result.status, 'succeeded');
   assert.equal(
     await readFile(join(root, 'codex-sandbox.json'), 'utf8'),
-    'true',
+    'false',
   );
   assert.equal(result.recipe.bindings.agent.config.timeoutMs, 1);
   assert.equal(result.recipe.bindings.step.config.timeout, 100);
@@ -207,7 +207,8 @@ async function memoryFixture(t, config = {}) {
   await writeFile(
     join(fixture.root, 'memory.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'first' },
+      trigger: { on: 'after-step', step: 'second' },
+      recommendation: false,
       evidence: { view: 'execution' },
       implementation: { ref: 'test.watchdog-memory', config },
     }),
@@ -222,7 +223,7 @@ test('A rejected Memory proposal is persisted without invoking the Watchdog Agen
   assert.equal(updates.length, 1);
   const [update] = updates;
   assert.equal(update.status, 'rejected');
-  assert.equal(update.result.reason, 'Executable Memory file: lesson.md');
+  assert.match(update.result.reason, /out-of-scope/);
   assert.equal(
     (await manager.facts.read('calls', update.callId)).status,
     'succeeded',
@@ -249,6 +250,6 @@ test('A failed Memory call triggers diagnosis once and its rejection stays check
   );
   assert.equal(
     await readFile(join(root, 'business.log'), 'utf8'),
-    'prepare\nmemory\nevaluate\n',
+    'prepare\nevaluate\nmemory\n',
   );
 });

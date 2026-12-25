@@ -1,0 +1,127 @@
+import type {
+  Finding,
+  Topic,
+  Observation,
+  FindingPatch,
+} from '../contracts/models/experience.js';
+import type { JsonObject } from '../contracts/json.js';
+export const memoryPageSize = 5;
+
+export function fields(
+  value: unknown,
+  allowed?: readonly string[],
+): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value))
+    throw new Error('Expected a Memory object.');
+  if (allowed) {
+    for (const key of Object.keys(value))
+      if (!allowed.includes(key)) throw new Error('Unexpected field: ' + key);
+  }
+  return value as Record<string, unknown>;
+}
+
+export function nonempty(value: unknown, label: string): string {
+  if (typeof value !== 'string' || !value.trim() || value.includes('\0'))
+    throw new Error(label + ' must contain text.');
+  return value;
+}
+
+export function libraryName(value: unknown = 'default'): string {
+  const name = nonempty(value, 'Memory library');
+  if (
+    /[/\\:*?"<>|\x00-\x1f]|[. ]$|^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)/i.test(
+      name,
+    ) ||
+    name !== name.trim()
+  )
+    throw new Error(
+      'Memory library must be a single directory name, not a path.',
+    );
+  return name;
+}
+
+export function stringList(value: unknown, label: string): string[] {
+  if (!Array.isArray(value)) throw new Error(label + ' must be a list.');
+  return value.map((item) => nonempty(item, label));
+}
+
+/** Match the ASCII-only case folding of SQLite's NOCASE unique index. */
+export function topicKey(topic: string): string {
+  return topic.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+}
+
+export function readTopicPatch(value: unknown): Partial<Topic> {
+  const item = fields(value, ['topic', 'keywords']);
+  const result: Partial<Topic> = {};
+  if (item.topic !== undefined)
+    result.topic = nonempty(item.topic, 'Topic').trim();
+  if (item.keywords !== undefined)
+    result.keywords = [
+      ...new Set(stringList(item.keywords, 'Alias').map((word) => word.trim())),
+    ];
+  if (!Object.keys(result).length)
+    throw new Error('Specify a topic or keywords.');
+  return result;
+}
+export function readTopic(value: unknown): Topic {
+  const { topic, keywords } = readTopicPatch(value);
+  return {
+    topic: nonempty(topic, 'Topic'),
+    ...(keywords?.length ? { keywords } : {}),
+  };
+}
+
+export function readFindingPatch(value: unknown): FindingPatch {
+  const item = fields(value, ['finding', 'conditions', 'advice']);
+  const result: FindingPatch = {};
+  if (item.finding !== undefined)
+    result.finding = nonempty(item.finding, 'Finding');
+  if (item.conditions === null) result.conditions = null;
+  else if (item.conditions !== undefined) {
+    const conditions = fields(item.conditions);
+    for (const key of Object.keys(conditions)) nonempty(key, 'Condition name');
+    // The enclosing request is decoded as JSON and checked again at the mutation boundary.
+    result.conditions = conditions as JsonObject;
+  }
+  if (item.advice !== undefined)
+    result.advice =
+      item.advice === null ? null : nonempty(item.advice, 'Advice');
+  return result;
+}
+export function readFinding(value: unknown): Finding {
+  const { evidence, ...raw } = fields(value);
+  const { finding, conditions, advice } = readFindingPatch(raw);
+  if (conditions === null || advice === null)
+    throw new Error('Only a patch can clear fields with null.');
+  const refs =
+    evidence === undefined
+      ? []
+      : [...new Set(stringList(evidence, 'Evidence'))];
+  return {
+    finding: nonempty(finding, 'Finding'),
+    ...(conditions && Object.keys(conditions).length ? { conditions } : {}),
+    ...(advice ? { advice } : {}),
+    ...(refs.length ? { evidence: refs } : {}),
+  };
+}
+
+export function readObservation(value: unknown): Observation {
+  const { id, updatedAt, ...finding } = fields(value);
+  const date = nonempty(updatedAt, 'updatedAt');
+  if (
+    !Number.isFinite(Date.parse(date)) ||
+    !/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z$/.test(date)
+  )
+    throw new Error('updatedAt must be an ISO 8601 UTC timestamp.');
+  return {
+    id: nonempty(id, 'Observation ID'),
+    updatedAt: date,
+    ...readFinding(finding),
+  };
+}
+
+export function readFindings(value: unknown): Observation[] {
+  if (!Array.isArray(value) || !value.length)
+    throw new Error('A topic needs at least one finding.');
+  return value.map(readObservation);
+}

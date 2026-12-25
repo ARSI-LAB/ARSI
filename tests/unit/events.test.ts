@@ -365,24 +365,24 @@ test('emit preserves synchronous truncation and tracks earlier asynchronous reje
   await service.dispose();
 });
 
-test('asynchronous Memory activation observer failures are diagnostics', async () => {
+test('asynchronous Memory consolidation observer failures are diagnostics', async () => {
   const { service, diagnostics, add } = fixture();
   const activation = {
     experimentId: 'experiment',
-    activationId: 'activation',
-    memoryVersionRef: 'version',
-    artifactRef: 'snapshot',
+    evolutionId: 'run',
+    library: 'default',
+    processedRefs: [{ origin: 'experiment', callId: 'call' }],
   };
   add('observer', (event) => {
-    event.on('rsi/memory-activated', async (info) => {
+    event.on('rsi/memory-consolidated', async (info) => {
       assert.deepEqual(info, activation);
       throw new Error('observer failed');
     });
   });
-  service.event.emit('rsi/memory-activated', activation);
+  service.event.emit('rsi/memory-consolidated', activation);
   await service.idle();
   assert.equal(diagnostics.length, 1);
-  assert.equal(diagnostics[0]!.eventName, 'rsi/memory-activated');
+  assert.equal(diagnostics[0]!.eventName, 'rsi/memory-consolidated');
   assert.match(String(diagnostics[0]!.error), /observer failed/);
   await service.dispose();
 });

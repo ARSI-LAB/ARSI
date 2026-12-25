@@ -89,8 +89,7 @@ export function workerServices(
     if (method === 'agentTool' && contract === 'contract.agent')
       return ctx.callAgentTool(string(args[0]), object(args[1]));
     if (method === 'putArtifact') {
-      if (ctx.bindingId !== '_memory')
-        permits(grant, requested, 'recordMeasurement');
+      permits(grant, requested, 'recordMeasurement');
       // Check every edge before granting the new handle so nested indexes cannot
       // re-export a caller-supplied reference under a different access label.
       assertOwned(args[0]!, owned);
@@ -100,11 +99,7 @@ export function workerServices(
     }
     if (method === 'readArtifact') {
       const ref = string(args[0]);
-      if (
-        !owned.has(ref) &&
-        !(ctx.bindingId === '_memory' && ref === object(input).resourceRef)
-      )
-        throw new Error('Denied artifact handle');
+      if (!owned.has(ref)) throw new Error('Denied artifact handle');
       return ctx.artifacts.readJson(ref, 1048576);
     }
     permits(grant, requested, method);
@@ -116,22 +111,8 @@ export function workerServices(
         !refs.every((ref) => containsRef(input, ref))
       )
         throw new Error('Denied evidence outside call inputs');
-      if (ctx.bindingId === '_memory') {
-        const files: JsonObject[] = [];
-        for (const ref of refs) {
-          const snapshot = await ctx.facts.read('evidence-views', ref);
-          if (
-            ref !== 'evidence-' + digest(snapshot) ||
-            snapshot.moduleKind !== 'memory' ||
-            snapshot.experimentId !== ctx.experimentId ||
-            snapshot.evidenceView !== grant.evidence ||
-            snapshot.boundaryId !== ctx.scope?.id
-          )
-            throw new Error('Denied Memory projection');
-          files.push(object(snapshot.files));
-        }
-        return files;
-      }
+      if (ctx.bindingId === '_memory')
+        throw new Error('Denied direct evidence access for Memory');
       for (const ref of refs) await assertTraining(ctx, ref, protocol);
       const options = object(args[1] ?? {});
       if (options.format !== undefined)

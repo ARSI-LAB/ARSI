@@ -1,3 +1,8 @@
+import type { NativeOptions } from '../../runtime/loaders/native-inputs.js';
+import {
+  installationOptions,
+  registerNativeDelivery,
+} from './native-delivery.js';
 import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { aborted } from 'node:util';
@@ -10,6 +15,12 @@ import {
 } from 'commander';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import type { Runtime } from '../../runtime/context.js';
+import { backfillMemory } from '../../runtime/evolution/memory-backfill.js';
+import { ExperienceLibrary } from '../../runtime/storage/experience-library.js';
+import {
+  exportMemory,
+  importMemory,
+} from '../../runtime/services/memory-transfer.js';
 import { string } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { formatDoctorSummary } from '../../runtime/doctor/report.js';
@@ -89,15 +100,18 @@ export async function runCommand(
       '\nRun facts are saved in .rsi/ under the current directory.\nExtensions load from ~/.arsi/plugins/<name>/index.mjs by default.\nEach plugin directory must contain index.mjs exporting register(registry).',
     );
   const commandOptions = addLogOptions(program, context.defaults);
+  registerNativeDelivery(program, runJson, runStandalone);
 
-  program
-    .command('run <recipe.yaml>')
+  installationOptions(program.command('run <recipe.yaml>'))
     .description('Run or resume an experiment')
     .option('--id <experiment-id>', 'Set the experiment ID')
     .option('--resume', 'Resume an experiment using a compatible Recipe')
+    .option(
+      '--allow-native-auth-in-docker',
+      'Allow personal credentials in trusted local Docker tasks during this run',
+    )
     .action(runExperiment);
-  program
-    .command('doctor <recipe.yaml>')
+  installationOptions(program.command('doctor <recipe.yaml>'))
     .description('Check experiment configuration and runtime prerequisites')
     .option(
       '--id <experiment-id>',
@@ -117,6 +131,41 @@ export async function runCommand(
       ]),
     )
     .action(list);
+  program
+    .command('export-harness <experiment-id> <directory>')
+    .description('Export a native Harness and a standalone evaluation file')
+    .option(
+      '--portable',
+      'Interpret the first argument as a retained Evaluator run directory and extract its portable build',
+    )
+    .option(
+      '--candidate <ref>',
+      'Choose a specific candidate instead of the winner',
+    )
+    .action(
+      (
+        id: string,
+        directory: string,
+        options: { candidate?: string; portable?: boolean },
+        command: Command,
+      ) =>
+        options.portable
+          ? runStandalone(command, async () => {
+              if (options.candidate)
+                throw new Error('--portable cannot select a candidate');
+              return (
+                await import(
+                  '../../plugins/shared/evaluator-adapter/harness-runtime.js'
+                )
+              ).exportPortableArtifact(id, directory);
+            })
+          : runJson(command, async ({ manager }) => {
+              const { exportHarness } = await import(
+                '../../runtime/manager/export-harness.js'
+              );
+              return exportHarness(manager, id, directory, options.candidate);
+            }),
+    );
   program
     .command('show <experiment-id>')
     .description('Show an experiment')
@@ -182,7 +231,85 @@ export async function runCommand(
       '\nWith no ID or flags, cleanup previews the workspace. Checkpoints, results and logs are kept for --resume. Required images may be pulled or built again.',
     )
     .action(cleanup);
-  registerSnapshotCommands('memory', 'versionID', 'Memory ID');
+  const memory = registerSnapshotCommands(
+    'memory',
+    'versionID',
+    'Memory ID',
+  ).description(
+    'Consolidate experiment calls and transfer local experience libraries',
+  );
+  memory
+    .command('backfill <experiment-id>')
+    .description('Consolidate pending calls from a saved experiment')
+    .option(
+      '--config <file>',
+      'Replace the saved Memory settings for this backfill',
+    )
+    .option(
+      '--call <callId>',
+      'Limit to this business call (repeatable)',
+      (id: string, ids: string[] = []) => [...ids, id],
+    )
+    .option(
+      '--dry-run',
+      'Preview settings and pending calls without writing, contacting Git, or running Agents',
+    )
+    .action(
+      (
+        id: string,
+        options: { config?: string; call?: string[]; dryRun?: boolean },
+        command: Command,
+      ) =>
+        runAction(command, async () => {
+          const { manager } = await openRuntime();
+          const report = await backfillMemory(manager, id, {
+            signal: context.signal,
+            config: options.config,
+            callIds: options.call,
+            dryRun: options.dryRun,
+          });
+          return {
+            exitCode:
+              report.status === 'cancelled'
+                ? 130
+                : report.status === 'rejected'
+                  ? 1
+                  : 0,
+            stdout: JSON.stringify(report, null, 2) + '\n',
+          };
+        }),
+    );
+  for (const action of ['export', 'import'] as const) {
+    const transfer = memory
+      .command(action + ' <file>')
+      .description(
+        action === 'export'
+          ? 'Export the graph and its referenced materials as JSON'
+          : 'Import an exported experience library',
+      )
+      .option('--library <name>', 'Select the local library', 'default');
+    if (action === 'import')
+      transfer.option(
+        '--replace',
+        'Replace the graph in a library that has never been shared',
+      );
+    transfer.action(
+      (
+        file: string,
+        options: { library: string; replace?: boolean },
+        command: Command,
+      ) =>
+        runJson(command, ({ manager }) => {
+          const library = new ExperienceLibrary(
+            manager.directory,
+            options.library,
+          );
+          return action === 'export'
+            ? exportMemory(library, resolve(file))
+            : importMemory(library, resolve(file), options.replace);
+        }),
+    );
+  }
   registerSnapshotCommands('reflection', 'revisionID', 'Revision ID');
   program
     .command('catalog')
@@ -223,16 +350,18 @@ export async function runCommand(
     kind: RuntimeEvolutionKind,
     idParameter: string,
     idLabel: string,
-  ): void {
+  ): Command {
     const group = program
       .command(kind)
       .description(`Inspect and apply ${kind} snapshots`);
     group
       .command('list [experiment-id]')
-      .description(`List ${kind} snapshots`)
+      .description(
+        `List ${kind} snapshots${kind === 'memory' ? ' saved by earlier experiments' : ''}`,
+      )
       .action((id: string | undefined, _options: unknown, command: Command) =>
         runJson(command, ({ manager }) =>
-          manager[kind]().list(id || undefined),
+          manager.snapshots(kind).list(id || undefined),
         ),
       );
     if (kind === 'reflection')
@@ -270,10 +399,11 @@ export async function runCommand(
         .action((id: string, options: { to?: string }, command: Command) => {
           if (!id) throw new Error(`${idLabel} is required`);
           return runJson(command, ({ manager }) =>
-            manager[kind]()[operation](id, options),
+            manager.snapshots(kind)[operation](id, options),
           );
         });
     }
+    return group;
   }
 
   function openRuntime(): Promise<Runtime> {
@@ -284,13 +414,14 @@ export async function runCommand(
     command: Command,
     execute: (runtime: Runtime) => unknown,
   ): Promise<void> {
-    return runAction(command, async () => {
-      const runtime = await openRuntime();
-      return {
-        exitCode: 0,
-        stdout: JSON.stringify(await execute(runtime), null, 2) + '\n',
-      };
-    });
+    return runStandalone(command, async () => execute(await openRuntime()));
+  }
+
+  function runStandalone(command: Command, execute: () => unknown) {
+    return runAction(command, async () => ({
+      exitCode: 0,
+      stdout: JSON.stringify(await execute(), null, 2) + '\n',
+    }));
   }
 
   async function runAction(
@@ -315,7 +446,18 @@ export async function runCommand(
 
   function runExperiment(
     file: string,
-    { id, resume = false }: { id?: string; resume?: boolean },
+    {
+      id,
+      resume = false,
+      allowNativeAuthInDocker,
+      home,
+      scope,
+      executable,
+    }: NativeOptions & {
+      id?: string;
+      resume?: boolean;
+      allowNativeAuthInDocker?: boolean;
+    },
     command: Command,
   ): Promise<void> {
     if (resume && !id) command.error('--resume requires --id');
@@ -323,6 +465,8 @@ export async function runCommand(
       const { manager } = await openRuntime();
       const { executeRun } = await import('./run/index.js');
       const experiment = await executeRun(manager, resolve(file), {
+        native: overrides({ home, scope, executable }),
+        ...(allowNativeAuthInDocker && { allowNativeAuthInDocker }),
         id,
         resume,
         signal: context.signal,
@@ -340,12 +484,19 @@ export async function runCommand(
 
   function runDoctorCommand(
     recipePath: string,
-    { json = false, id }: { json?: boolean; id?: string },
+    {
+      json = false,
+      id,
+      home,
+      scope,
+      executable,
+    }: NativeOptions & { json?: boolean; id?: string },
     command: Command,
   ): Promise<void> {
     return runAction(command, async () => {
       const { runDoctor } = await import('../../runtime/doctor/index.js');
       const report = await runDoctor(recipePath, {
+        native: overrides({ home, scope, executable }),
         experimentId: id,
         signal: context.signal,
         openRuntime,
@@ -500,4 +651,13 @@ function commandPath(command: Command): string {
   return command.parent?.parent
     ? `${commandPath(command.parent)} ${command.name()}`
     : command.name();
+}
+
+function overrides({ home, scope, executable }: NativeOptions) {
+  if (!home && !scope && !executable) return;
+  return {
+    ...(home ? { home: resolve(home) } : {}),
+    ...(scope ? { scope } : {}),
+    ...(executable ? { executable: resolve(executable) } : {}),
+  };
 }

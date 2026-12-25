@@ -1,9 +1,11 @@
 import { constants } from 'node:fs';
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
   open,
+  readdir,
   realpath,
   rename,
   rm,
@@ -181,6 +183,60 @@ export async function applyDraftEdits(
   } finally {
     await removePrivateTree(staging);
   }
+}
+
+/** Remove siblings independently so a denied file cannot hide a second I/O failure. */
+export async function removeSealedSession(
+  owner: string,
+): Promise<string | undefined> {
+  let denied: string | undefined;
+  const recordDenial = (error: unknown): boolean => {
+    if (isMissing(error)) return true;
+    if (
+      !(error instanceof Error) ||
+      !('code' in error) ||
+      (error.code !== 'EPERM' && error.code !== 'EACCES')
+    )
+      throw error;
+    denied ??= error.code;
+    return false;
+  };
+  const remove = async (path: string): Promise<boolean> => {
+    const info = await lstat(path);
+    if (info.isDirectory()) {
+      // Restore owner access on private directories only. Windows mode bits
+      // do not describe ACLs and lack the execute bit even for readable dirs.
+      if (process.platform !== 'win32' && (info.mode & 0o700) !== 0o700)
+        await chmod(path, (info.mode & 0o777) | 0o700);
+      const entries = await readdir(path).catch((error: unknown) => {
+        if (
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'EACCES'
+          )
+        )
+          throw error;
+        return readdir(path);
+      });
+      let empty = true;
+      for (const name of entries)
+        if (!(await remove(join(path, name)).catch(recordDenial)))
+          empty = false;
+      if (!empty) return false;
+    }
+    // At this point only a leaf, a link, or an empty directory remains.
+    await removePrivateTree(path);
+    return true;
+  };
+  try {
+    if ((await verifiedRoot(owner)) !== owner)
+      throw new ArtifactEntryError('Agent redirected its session directory');
+    await remove(owner);
+  } catch (error) {
+    recordDenial(error);
+  }
+  return denied;
 }
 
 export async function captureAgentDirectory(

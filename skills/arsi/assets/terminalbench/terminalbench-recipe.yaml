@@ -3,8 +3,10 @@ id: recipe.skill-terminalbench
 memory: false
 reflection: false
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
+    root: resources
+    harness: dsh
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 policy:
@@ -12,7 +14,8 @@ policy:
   config:
     maxRounds: 1
     taskIds: [terminal-bench/html-js-filter]
-    goal: Improve prompt.md instructions for reliable terminal task completion;
+    goal:
+      Improve plugins/instructions/prompt.md instructions for reliable terminal task completion;
       preserve generality and do not embed benchmark answers.
   input: {}
 bindings:
@@ -32,12 +35,15 @@ bindings:
   evaluator:
     plugin: evaluator.agentbench
     config:
+      protocol: harness
       services:
         default:
           model: ${MODEL_NAME}
           base_url: ${SOLVER_MODEL_ENDPOINT}
           api_key: ${MODEL_API_KEY}
           maxTokens: 4096
+      evaluation:
+        solver: { name: dsh, config: { runtime: { version: 0.2.2-rc.1 } } }
       benchmark: { name: terminalbench, version: '4.0' }
       environment: { platform: linux/amd64 }
       scheduler: { name: local, concurrency: 1 }

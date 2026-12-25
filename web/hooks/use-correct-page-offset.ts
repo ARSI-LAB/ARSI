@@ -5,14 +5,15 @@ import { replaceRouteSelection } from '../app/use-route';
 export function useCorrectPageOffset(
   offset: number,
   total: number | undefined,
+  pageSize = 50,
 ): boolean {
   const expired = total !== undefined && offset > 0 && offset >= total;
   useEffect(() => {
     if (expired && total !== undefined) {
       replaceRouteSelection({
-        offset: Math.floor(Math.max(0, total - 1) / 50) * 50,
+        offset: Math.floor(Math.max(0, total - 1) / pageSize) * pageSize,
       });
     }
-  }, [expired, total, offset]);
+  }, [expired, total, offset, pageSize]);
   return expired;
 }

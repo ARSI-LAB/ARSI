@@ -57,7 +57,7 @@ test('E05 reauthorizes portable code without importing source-run state', async 
 import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
 import { judge, protocol } from '../helpers/official-evaluation.js';
 import { processRuntime } from '../helpers/adaptive-trust.js';
-import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { readYaml } from '../../src/shared/yaml.js';
 import { object } from '../../src/shared/json.js';
 import { stringify } from 'yaml';
 test('loads a single plugin in its own experiment without granting permission to evolve it', async (t) => {

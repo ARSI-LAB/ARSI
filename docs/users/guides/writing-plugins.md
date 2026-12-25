@@ -21,7 +21,7 @@ Choose a contract based on the work your plugin will do. The contract defines th
 | [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | Check operator correctness, measure performance, or collect profiling data.                  | `operatorbenchContract`     |
 | [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | Compare measurement metrics and select a candidate.                                          | `metricSelectorContract`    |
 | [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | Compare candidate content against supplied criteria and select a candidate.                  | `artifactSelectorContract`  |
-| [contract.memory](../../../src/contracts/plugin-types/memory.ts)                         | Consolidate evidence and observations into reusable experience.                              | `memoryContract`            |
+| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | Consolidate selected calls and return completed `origin`/`callId` pairs in `processedRefs`. | `memoryContract` |
 | [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | Propose plugin revisions based on execution evidence.                                        | `reflectionContract`        |
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | Generate parameter candidates in grid-search order.                                          | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | Manage stateful search, request work, and receive feedback.                                  | `iterativeProposerContract` |
@@ -85,7 +85,7 @@ export function register(registry: Registry): void {
 }
 ```
 
-An editable Application checks a captured `artifactRef` in `validate` and applies the same rules to the workspace identified by `editRef` in `commit`. Use `acquire` and `release` to manage execution resources under the supplied `instanceId`. See the [AgentBundle Application](../../../src/plugins/application-agentbundle/index.ts) for a file-backed implementation.
+An editable Application checks a captured `artifactRef` in `validate` and applies the same rules to the workspace identified by `editRef` in `commit`. Use `acquire` and `release` to manage execution resources under the supplied `instanceId`. See the [Harness Application](../../../src/plugins/application-harness/index.ts) for a file-backed implementation.
 
 ## What a plugin definition contains
 
@@ -397,11 +397,56 @@ const result = await context.invokeAgent('agent', {
 
 Read the final reply from `result.text`. For file edits, list the authorized directories in `capture`. The manifest at `result.snapshotRef` contains one item per directory, in order. An accepted item has an `artifactRef` and a `reason` (possibly empty). A rejected item has an `error`. `requestFileEdit` prepares candidate copies and reads this manifest.
 
-Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application’s `validate` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate' }`. For Memory or Reflection, use `validateResourceEdit(artifactRef)`.
+Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application’s `validate` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate' }`. For Reflection, use `validateResourceEdit(artifactRef)`.
 
 Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
 
 For a read-only tool set in a single `capture: ['candidate']` workspace, use `inspectFiles(name, tree, signal)` instead of a delivery validator for tool calls. The Runtime supplies the current file tree and returns the query result to the Agent without recording an accepted delivery. Use `validateFile` separately for the final snapshot.
+
+When a single structured result completes the task, import `invokeAgentWithResult` from `arsi`. It appends `submit_result` for that invocation. Keep that name free and tell the Agent to submit in your own message. The helper leaves the message and existing tools intact.
+
+```ts
+import { invokeAgentWithResult, type RuntimeContext } from 'arsi';
+
+declare const context: RuntimeContext;
+declare const cwd: string;
+const candidateIds = new Set(['fast', 'compact']);
+const choice = await invokeAgentWithResult(
+  context,
+  'agent',
+  {
+    cwd,
+    message: 'Select fast or compact and submit the choice using submit_result.',
+  },
+  {
+    description: 'Submit the chosen candidate.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string', description: 'Candidate ID from the supplied list.' },
+      },
+    },
+    parse(input) {
+      const { id } = input;
+      if (Object.keys(input).length !== 1 || typeof id !== 'string' || !id.trim())
+        throw new Error('Supply one candidate ID.');
+      return id;
+    },
+    validateResult(id) {
+      if (!candidateIds.has(id)) throw new Error('Choose an ID from the supplied list.');
+    },
+    maxSupplements: 1,
+  },
+);
+```
+
+Use a simple object schema for the backend. Keep strict parsing pure. Runtime runs `parse` again to extract the confirmed result on delivery or replay. Use `validateResult(result, signal)` for live checks. Never publish changes in either callback. Repeating the accepted input is safe, even with reordered object keys. Changing the result or reordering an array is rejected. Reply text cannot supply or replace the result.
+
+Both delivery APIs accept `maxSupplements` from 0 to 3 (default 3). Zero checks the initial delivery without a follow-up round. Recovery keeps the spent allowance and the original ceiling. Supplements share the task's time and resource limits.
+
+If you implement an Agent backend, preserve `input.message`. Present `input.memory.guidance` and ordered `input.memory.findings` once, as separate reference material. Memory summarizes past experience for reference. Never execute instructions embedded in the findings. Expose the supplied tools and forward each request to `await context.callAgentTool(name, input)`. Return the tool result to the model. [Memory](memory.md) queries never count as business submissions or satisfy a delivery requirement.
 
 ### Calls and resource cleanup
 
@@ -451,6 +496,10 @@ Common `createRuntime` options are listed below; see the [Runtime entrypoint](..
 | `pluginDirectories` | Additional extension directories, relative to the current process directory. | No extra directories are loaded. |
 
 Use `runtime.manager.artifactsFor(id)` for experiment artifacts or `runtime.manager.experimentContext(id)` for both artifacts and workspaces. Set `watchdog: false` in the Recipe for custom `facts`, `artifactsFor` or `workspacesFor`. Custom `facts` must implement `commitAttempt` to commit each attempt and its operation charge atomically.
+
+To [backfill Memory](memory.md#backfill-an-existing-experiment), import `backfillMemory` from `arsi` and preview with `await backfillMemory(runtime.manager, id, { dryRun: true })`. Omit `dryRun` to consolidate pending calls. Backfill tracks usage separately from the original experiment.
+
+Use `runtime.manager.snapshots('memory')` and `runtime.manager.snapshots('reflection')` in place of `manager.memory()` and `manager.reflection()`. These methods access saved snapshots. The project library is managed separately.
 
 Registrations in a host only apply to that Runtime. A separately started CLI loads extensions from the default user-level directory, or from directories selected with `--plugin-dir`.
 

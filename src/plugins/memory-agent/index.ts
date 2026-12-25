@@ -3,15 +3,15 @@ import type {
   MemoryOutput,
   OperationDefinition,
 } from '../../contracts/index.js';
-import { configSchema, type RuntimeEvolutionAgentConfig } from './schema.js';
+import { configSchema, type MemoryAgentConfig } from './schema.js';
 import { memoryContract } from '../../contracts/plugin-types/index.js';
 import { createMemoryAgent } from './service.js';
 export const memoryDefinition: OperationDefinition<
   MemoryInput,
   MemoryOutput,
-  RuntimeEvolutionAgentConfig
+  MemoryAgentConfig
 > = {
-  id: 'memory.agent',
+  id: 'memory.experience',
   description: 'Consolidate experiment experience into reusable memory.',
   contract: memoryContract,
   configSchema,

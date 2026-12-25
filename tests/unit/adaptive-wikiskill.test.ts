@@ -4,7 +4,7 @@ import { digest } from '../../src/shared/json.js';
 import { workerAttempt } from '../../src/runtime/manager/index.js';
 import { WatchdogDispatch } from '../../src/runtime/watchdog/live.js';
 import { saveIncident } from '../../src/runtime/watchdog/records.js';
-import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { readYaml } from '../../src/shared/yaml.js';
 import { readdir } from 'node:fs/promises';
 import { stringify } from 'yaml';
 import { readFile, writeFile } from 'node:fs/promises';

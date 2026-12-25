@@ -94,7 +94,9 @@ export function Pagination({
   page,
   offset,
   setOffset,
+  pageSize = 50,
 }: {
+  pageSize?: number;
   page: Page<unknown>;
   offset: number;
   setOffset: (value: number) => void;
@@ -116,7 +118,7 @@ export function Pagination({
         <button
           className="quiet-button"
           disabled={offset === 0}
-          onClick={() => setOffset(Math.max(0, offset - 50))}
+          onClick={() => setOffset(Math.max(0, offset - pageSize))}
         >
           Previous
         </button>

@@ -18,7 +18,9 @@
 
 ## 配置参数
 
-只想开启修复时，写 `watchdog: { mode: repair }` 就够了。下面是用到全部参数的例子。假设你的 Policy 有一个名为 `agent` 的 Agent 绑定，你希望用它来排查故障，每次最多给它 10 分钟。
+设置 `watchdog: { mode: repair }` 可开启修复。请先检查所选 Agent 的原生沙盒和审批策略，确认它无需交互审批就能修改本次实验的配置副本。ARSI 不会授予写权限，也不能代替用户批准请求。详见 [Agent 权限](configuration_zh.md#agent-权限)。
+
+下面是用到全部参数的例子。假设你的 Policy 有一个名为 `agent` 的 Agent 绑定，你希望用它来排查故障，每次最多给它 10 分钟。
 
 ```yaml
 watchdog:

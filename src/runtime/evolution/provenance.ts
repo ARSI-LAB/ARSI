@@ -56,7 +56,7 @@ function references(
 
 /** Resolve actual source visits across revisions before expanding any diagnostics, summaries or files. */
 export async function restrictDerivedObservations(
-  options: EvidenceOptions,
+  options: Pick<EvidenceOptions, 'context' | 'kind' | 'dataset' | 'view'>,
   records: JsonObject[],
   excluded: Set<string>,
   selected: (record: JsonObject) => boolean,
@@ -71,7 +71,7 @@ export async function restrictDerivedObservations(
     byId.set(id, record);
     if (record.parentCallId === 'root' && typeof record.path === 'string')
       byPath.set(record.path, id);
-    const ref = fields(record.output).measurementRef;
+    const ref = fields(record.outputLinks ?? record.output).measurementRef;
     if (
       typeof ref === 'string' &&
       !String(record.contractId).startsWith('contract.selector')
@@ -119,6 +119,7 @@ export async function restrictDerivedObservations(
     if (record.policySources !== undefined)
       references(input, measurements, sources);
     if (record.bindingId === '_memory' && options.kind === 'reflection') {
+      for (const callId of strings(input.callIds ?? [])) sources.add(callId);
       for (const ref of strings(input.evidenceRefs ?? [])) {
         const view = await optionalFact(
           options.context.facts,

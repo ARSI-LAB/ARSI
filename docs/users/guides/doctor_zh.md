@@ -109,10 +109,10 @@ arsi doctor my-experiment/recipe.yaml --json
 
 | 实现                      | 实际检查                                                                                                                                                      |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `application.agentbundle` | 1. 检查目标定义、基线和必需文件是否可读。<br>2. 初始化应用并校验 AgentBundle 内容。<br>3. 获取临时实例，读取内容，释放实例并确认清理完成。                    |
+| `application.harness` | 1. 检查目标定义、基线和必需文件是否可读。<br>2. 初始化应用并校验 Harness 内容。<br>3. 获取临时实例，读取内容，释放实例并确认清理完成。                    |
 | `application.kernel`      | 1. 检查目标定义、基线和内核源文件。<br>2. 初始化应用并校验内核源码结构。<br>3. 获取临时实例，读取源码，释放实例并确认清理完成。                               |
 | `application.inference`   | 1. 检查目标定义和基线输入。<br>2. 检查本地启动命令、工作目录和资源，或远程控制脚本的解释器、脚本及参数文件。<br>3. 检查凭据所需的环境变量和启动配置是否合法。 |
-| `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 从 RSI 进程连接模型服务，确认模型列表包含所选模型。                                                    |
+| `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 从 RSI 进程连接模型服务，确认模型列表包含所选模型。 代理服务可能接受未列在模型列表中的别名。此项仅检查模型列表，不发送推理请求。 |
 | `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 `options` 中的 CLI 参数。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
 | `agent.claudecode`        | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                       |
 | `agent.dsh`               | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                             |
@@ -123,7 +123,7 @@ arsi doctor my-experiment/recipe.yaml --json
 
 ### Proposer、Memory、Reflection 与 Selector
 
-Doctor 检查已启用的运行时演进模块配置、显式指定的 Memory 源目录和选用的 Agent。当 `memory.agent` 或 `reflection.agent` 省略 `implementation.config.agentRef` 时，Doctor 会检查 Policy 声明的唯一 `contract.agent` 绑定。如果 Policy 没有声明或声明了多个这类绑定，Doctor 会检查该模块使用的内部绑定 `_evolutionAgent`（`agent.pi`）。禁用模块跳过资源加载。Reflection 配置中的 `proposer: '*'` 选择该绑定已配置的本地资源，包括 `prompt`、`skills` 目录和 `subagents` 的提示词文件。如果选中的目标包含内置资源，Doctor 会在 `reflection.targets` 检查项中提示如何导出。
+Doctor 检查已启用的运行时演进模块配置、所选本机经验库和选用的 Agent。当 `memory.experience` 或 `reflection.agent` 省略 `implementation.config.agentRef` 时，Doctor 会检查 Policy 声明的唯一 `contract.agent` 绑定。如果 Policy 没有声明或声明了多个这类绑定，Doctor 会检查该模块使用的内部绑定 `_evolutionAgent`（`agent.pi`）。禁用模块跳过资源加载。Reflection 配置中的 `proposer: '*'` 选择该绑定已配置的本地资源，包括 `prompt`、`skills` 目录和 `subagents` 的提示词文件。如果选中的目标包含内置资源，Doctor 会在 `reflection.targets` 检查项中提示如何导出。
 
 | 实现                        | 实际检查                                                                                                                                                |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -133,7 +133,7 @@ Doctor 检查已启用的运行时演进模块配置、显式指定的 Memory �
 | `proposer.optuna`           | 1. 校验采样器、搜索空间和约束处理配置。<br>2. 读取 Application 基线中 `config.path` 指向的文件，确认内容为 JSON 对象。<br>3. 检查 Python 依赖及其版本。 |
 | `proposer.pareto-evolution` | 1. 检查提示词模块定义是否合法。<br>2. 检查各模块文件是否存在于本地基线或文件树制品中。                                                                  |
 | `summarizer.operator`       | 检查 `promptFile` 是否可读且包含非空白文本。                                                                                                            |
-| `memory.agent`              | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取提示词和 Skill。<br>3. 在隔离项目中装配编辑环境。                                                  |
+| `memory.experience` | 校验选定的 Agent、整理 Policy 和推荐配置，检查已有库的表与索引及内置角色提示词。此检查不进行 Git 同步，也不运行 Dreaming。 |
 | `reflection.agent`          | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取提示词、Skill 和内置评审角色提示词。<br>3. 在隔离项目中装配编辑环境。                                |
 | `selector.metric`           | 1. 校验指标选择配置。<br>2. 检查候选资格条件和约束上下界，并确认组件可以创建和释放。                                                                    |
 | `selector.artifact`         | 1. 检查所选 Agent 的绑定和兼容性。<br>2. 读取选择提示词、Skill 和角色提示词。<br>3. 准备隔离的选择项目。                                          |
@@ -147,7 +147,7 @@ Doctor 检查已启用的运行时演进模块配置、显式指定的 Memory �
 
 | 实现                       | 实际检查                                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------------------- |
-| `evaluator.agentbench`     | 1. 核对 Application 兼容性，准备 AgentBundle 路径和选中的任务。<br>2. 将评测配置交给 SDK 检查。 |
+| `evaluator.agentbench`     | 1. 核对 Application 兼容性，准备 Harness 路径和选中的任务。<br>2. 将评测配置交给 SDK 检查。 |
 | `evaluator.inferencebench` | 1. 核对 Application 兼容性，用占位推理端点准备评测配置。<br>2. 将评测配置交给 SDK 检查。        |
 | `evaluator.operatorbench`  | 1. 读取算子任务，使用首个用例准备评测配置。<br>2. 将评测配置交给 SDK 检查。                     |
 

@@ -146,7 +146,7 @@ Memory runs before Reflection when both match the same boundary.
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
-| `evidence.view` | No | `'training'` \| `'execution'` \| `'training-summary'` | `'training'` | `training`: combines authorized feedback in `context/evolution/training-summary.json` with redacted execution files, call records, eligible child Agent diagnostics and workspaces, and the updated Memory snapshot when available.<br>`execution`: full redacted execution files, call records, eligible child Agent diagnostics/workspaces, and Memory snapshot without scoring feedback. Use for verifier-blind Reflection.<br>`training-summary`: compact call summaries, bounded previews, authorized feedback, and only the Memory update receipt (no snapshot text).<br>See [Evidence](../concepts/architecture.md#evidence). |
+| `evidence.view` | No | `'training'` \| `'execution'` \| `'training-summary'` | `'training'` | `training` combines authorized feedback in `context/evolution/training-summary.json` with redacted execution files, call records, eligible child Agent diagnostics and workspaces.<br>`execution` omits scoring feedback.<br>`training-summary` provides compact call summaries, bounded previews and authorized feedback.<br>See [Evidence](../concepts/architecture.md#evidence). |
 | `evidence.window` | No | `'incremental'` or `'cumulative'` | `'incremental'` | Cumulative mode reselects completed calls up to the current trigger across earlier rounds in the same experiment and Policy scope. Binding, step, visibility and byte limits still apply. |
 | `evidence.includeBindings` | No | Unique `string[]` of Policy binding names and/or `'memory'` | All Policy bindings, plus `'memory'` when Memory is enabled | Restrict observed primary calls to the listed bindings. Explicitly listing `'memory'` requires Memory to be enabled. |
 | `evidence.excludeBindings` | No | Unique `string[]` of Policy binding names and/or `'memory'` | None | Exclude calls from the listed bindings. A shared Reflection file may list `'memory'` in `excludeBindings` even when a Recipe disables Memory. |
@@ -155,7 +155,9 @@ Memory runs before Reflection when both match the same boundary.
 
 Runtime checks actual `taskId` and `taskIds` against the task splits in the Policy configuration’s `dataset`. It tracks dependencies through calls, control flow, State fields and measurement references. Reading all of State combines the sources of every visible field. Renaming a step preserves these restrictions. An independent training evaluation can be shared while its selection rationale stays withheld.
 
-Reflection also checks the evidence windows and ancestors of observed Memory versions against its own permissions. Unknown sources, excluded results or broader views than an authorized `execution` view withhold the derived content. Use `excludeBindings: [memory]` to exclude Memory. Empty evidence windows skip the generator.
+**Memory and held-out data**
+
+`excludeBindings: [memory]` removes consolidation receipts from the evidence window. When Memory is enabled, Reflection receives the same guidance and read-only tools with or without recommended findings. Use separate libraries for isolated workloads. Empty Reflection windows skip generation.
 
 For operator search, training views include a round summary file when its summarizer, proposal, repairs, measurements and decision are in the authorized scope. Follow `summaryPath` in the call index. Completed profile feedback carries an `OPERATOR_PROFILE` diagnostic with measured kernel observations.
 
@@ -260,7 +262,7 @@ Use `arsi reflection list <experiment-id>` to find a revision, newest first. A g
 
 **For repeated in-place updates**, put every resource you intend to evolve in a dedicated subdirectory of your own project when you first write the Recipe. Point the binding at those copies before starting the experiment. Run `arsi doctor recipe.yaml` and check `reflection.targets` for a built-in resource export notice. Use `reflection show` to verify the write destinations for a particular revision.
 
-To restore the baseline, preview and apply the **Initial version**. Its preview compares every selected root with the current destination. Use `arsi reflection apply <initialRevisionID> --to ./baseline` to export the complete baseline. See [Memory](memory.md) for the shared experience directory.
+To restore the baseline, preview and apply the **Initial version**. Its preview compares every selected root with the current destination. Use `arsi reflection apply <initialRevisionID> --to ./baseline` to export the complete baseline. See [Memory](memory.md) for project libraries and sharing.
 
 ## Plugin edit scope
 

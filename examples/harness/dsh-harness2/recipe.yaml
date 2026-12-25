@@ -2,7 +2,7 @@ schemaVersion: rsi.recipe/v1
 id: dsh-harness2
 reflection: { configFile: ./reflection.yaml }
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
@@ -36,16 +36,19 @@ bindings:
   evaluator:
     plugin: evaluator.agentbench
     config:
+      protocol: harness
       services:
         default:
           model: ${EVALUATOR_MODEL_NAME}
           base_url: ${MODEL_ENDPOINT}
           api_key: ${MODEL_API_KEY}
+      evaluation:
+        solver:
+          name: dsh
+          config: { runtime: { version: 0.2.2-rc.1 } }
       benchmark:
         name: workbuddy
         scenario: office
-        solver:
-          name: agentbundle
       scheduler:
         name: local
       run:

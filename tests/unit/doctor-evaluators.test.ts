@@ -11,6 +11,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
+import { FileArtifacts } from '../../src/runtime/storage/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
@@ -76,7 +77,7 @@ async function fixture(t: test.TestContext) {
       schemaVersion: 'rsi.recipe/v1',
       id: 'doctor-sdk-fixture',
       application: {
-        plugin: 'application.agentbundle',
+        plugin: 'application.harness',
         config: {
           target: {
             schema: resolve('examples/harness/dsh-harness2/target.yaml'),
@@ -121,6 +122,7 @@ async function fixture(t: test.TestContext) {
 function agentConfig(): JsonObject {
   return {
     benchmark: 'workbuddy',
+    evaluation: { solver: { name: 'dsh' } },
     services: {
       default: {
         model: 'evaluation-model',
@@ -150,15 +152,14 @@ test('agentbench delegates effective task and service configuration to SDK docto
     const config = object(
       JSON.parse(await readFile(options.configPath, 'utf8')),
     );
-    const benchmark = object(config.benchmark);
-    const solver = object(benchmark.solver);
-    assert.equal(solver.name, 'agentbundle');
+    const solver = object(object(config.evaluation).solver);
+    assert.equal(solver.name, 'dsh');
     assert.equal(
-      object(solver.config).path,
+      object(object(solver.config).resources).path,
       object(f.recipe.application.config.baseline).directory,
     );
-    assert.deepEqual(object(config.run).taskIds, ['fixture-task']);
-    assert.equal(object(config.run).maxTasks, null);
+    assert.deepEqual(object(config.run).unitIds, ['fixture-task']);
+    assert.equal(object(config.run).maxUnits, undefined);
     assert.equal(object(config.run).sampling, undefined);
     assert.equal(object(config.run).offset, undefined);
     assert.ok(String(object(config.output).directory).startsWith(f.directory));
@@ -391,7 +392,7 @@ test('agentbench rejects Application-owned solver and output overrides before SD
       ...agentConfig(),
       benchmark: {
         name: 'workbuddy',
-        solver: { name: 'agentbundle', config: { path: '/unowned' } },
+        solver: { name: 'dsh', config: { resources: { path: '/unowned' } } },
       },
     },
     { ...agentConfig(), output: { directory: '/unowned' } },
@@ -507,7 +508,7 @@ test('operatorbench delegates first-case SDK assessment configuration and reject
       object(object(prepared.benchmark).config).operation,
       'evaluate',
     );
-    const selected = object(prepared.run).taskIds;
+    const selected = object(prepared.run).unitIds;
     assert.ok(Array.isArray(selected));
     assert.equal(selected.length, 1);
     assert.ok(
@@ -549,4 +550,82 @@ test('operatorbench delegates first-case SDK assessment configuration and reject
     'failed',
   );
   assert.equal(calls, 1);
+});
+
+for (const root of ['project', 'source']) {
+  test(
+    'doctor binds ' + root + ' artifacts using the same roots as execution',
+    async (t) => {
+      const f = await fixture(t);
+      const artifacts = new FileArtifacts(join(f.directory, 'store'));
+      const files =
+        root === 'project'
+          ? ['source/main.js', 'resources/instructions.md']
+          : ['main.js'];
+      const artifactRef = await artifacts.putJson({
+        kind: 'file-tree',
+        files: files.map((path) => ({ path, base64: 'YQ==', mode: 420 })),
+      });
+      const declaration = f.recipe.toJSON();
+      const app = object(object(declaration.application).config);
+      app.root = root;
+      app.baseline = { artifactRef };
+      app.harness = 'dsh';
+      const recipe = await Recipe.fromJSON(declaration, f.registry, {
+        sourcePath: f.recipe.sourcePath,
+      });
+      const ctx = f.context(agentConfig(), 'evaluator.agentbench', {
+        recipe,
+        runtime: new RuntimeContext().extend({ artifacts }),
+      });
+      const steps = await defineAgentbenchDoctor(async () => nativeReport())(
+        ctx,
+      );
+      await runDoctorRules(steps, ctx.signal);
+      const config = object(
+        JSON.parse(
+          await readFile(join(ctx.directory, 'evaluator.json'), 'utf8'),
+        ),
+      );
+      const options = object(object(object(config.evaluation).solver).config);
+      const base = join(ctx.directory, 'baseline');
+      assert.equal(
+        object(options.runtime).path,
+        root === 'project' ? join(base, 'source') : base,
+      );
+      assert.deepEqual(
+        options.resources,
+        root === 'project' ? { path: join(base, 'resources') } : undefined,
+      );
+    },
+  );
+}
+
+test('a full Greedy Recipe preflights the same ordered unit IDs as execution', async (t) => {
+  const f = await fixture(t);
+  const unitIds = ['test:2', 'test:0'];
+  const cfg = { ...agentConfig(), run: { maxUnits: 1, offset: 4 } };
+  const data = f.recipe.toJSON();
+  const recipe = await Recipe.fromJSON(
+    {
+      schemaVersion: data.schemaVersion,
+      id: data.id,
+      application: data.application,
+      policy: {
+        id: 'policy.greedy',
+        config: { goal: 'Improve', maxRounds: 1, unitIds },
+      },
+      memory: false,
+      reflection: false,
+      bindings: { evaluator: { plugin: 'evaluator.agentbench', config: cfg } },
+    },
+    f.registry,
+  );
+  const ctx = f.context(cfg, 'evaluator.agentbench', { recipe });
+  let run: unknown;
+  await createAgentbenchDoctor(async (options) => {
+    run = object(JSON.parse(await readFile(options.configPath, 'utf8'))).run;
+    return nativeReport();
+  })(ctx);
+  assert.deepEqual(run, { unitIds });
 });

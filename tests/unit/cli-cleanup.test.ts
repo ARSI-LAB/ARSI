@@ -593,16 +593,26 @@ test('manual cleanup awaits each distinct binding in this experiment’s saved R
 test('cleanup reports initialization failures per binding and retries after the dependency recovers', async (t) => {
   let ready = false;
   const seen: string[] = [];
+  const previous = process.env.RSI_CLEANUP_FIXTURE;
+  process.env.RSI_CLEANUP_FIXTURE = 'secret-for-initialization';
+  t.after(() => {
+    if (previous === undefined) delete process.env.RSI_CLEANUP_FIXTURE;
+    else process.env.RSI_CLEANUP_FIXTURE = previous;
+  });
   const f = await managerFixture(async () => ({}), {
     bindings: {
       unused: {
         plugin: 'test.driver',
-        config: { apiKey: 'secret-for-initialization' },
+        config: { apiKey: '${RSI_CLEANUP_FIXTURE}' },
       },
     },
     driverEvents(events, config, ctx) {
-      if (ctx.bindingId === 'unused' && !ready)
-        throw new Error('Dependency offline: ' + config.apiKey);
+      if (ctx.bindingId === 'unused' && !ready) {
+        assert.equal(config.apiKey, '${RSI_CLEANUP_FIXTURE}');
+        throw new Error(
+          'Dependency offline: ' + process.env.RSI_CLEANUP_FIXTURE,
+        );
+      }
       events.on('rsi/cleanup', () => {
         seen.push(ctx.bindingId);
         return [];

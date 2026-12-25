@@ -4,8 +4,13 @@ import {
   type TrustLock,
   type TrustOptions,
 } from './trust.js';
+import {
+  harnessCredentials,
+  isHarnessEvaluation,
+} from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
+import type { NativeInputs } from './native-inputs.js';
 import { dirname, resolve } from 'node:path';
-import type { JsonObject } from '../../contracts/json.js';
+import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   recipeDeclarationSchema,
   type WatchdogConfig,
@@ -32,12 +37,16 @@ import {
 } from './strategy.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
-import { readYaml } from './yaml.js';
+import { prepareHarnessRecipe } from './harness-recipe.js';
+import { shorthandIdentity } from './greedy-recipe.js';
+import { readYaml } from '../../shared/yaml.js';
 
 export interface RecipeLoadOptions {
   lockedTrust?: JsonObject;
   packageInputs?: TrustLock['packageInputs'];
   localRegistry?: Registry;
+  lockedProgram?: JsonObject;
+  nativeInputs?: NativeInputs;
   sourcePath?: string;
   lockedEvolution?: boolean;
   rootDirectory?: string;
@@ -90,6 +99,7 @@ export class Recipe {
   readonly id: string;
   readonly description: string | undefined;
   readonly sourcePath: string;
+  readonly programSelector: string | undefined;
   readonly application: Binding;
   readonly policy: Policy;
   readonly policyConfig: JsonObject;
@@ -106,10 +116,22 @@ export class Recipe {
 
   private readonly evolutionDeclarations: JsonObject;
 
+  get evidenceDataset(): JsonValue | undefined {
+    const splits = this.security.evaluationProtocol?.splits;
+    return splits
+      ? {
+          trainTaskIds: splits.train,
+          validationTaskIds: splits.validation,
+          testTaskIds: splits.test,
+        }
+      : this.policyConfig.dataset;
+  }
+
   private constructor(options: {
     trust?: TrustLock;
     security: TrustOptions;
     evolutionDeclarations: JsonObject;
+    programSelector: string | undefined;
     id: string;
     description?: string;
     sourcePath: string;
@@ -131,6 +153,7 @@ export class Recipe {
     this.localRegistry = options.localRegistry;
     this.trust = options.trust;
     this.security = freezeSnapshot(options.security);
+    this.programSelector = options.programSelector;
     this.id = options.id;
     this.description = options.description;
     this.sourcePath = options.sourcePath;
@@ -170,9 +193,22 @@ export class Recipe {
     registry: Registry,
     options: RecipeLoadOptions = {},
   ): Promise<Recipe> {
-    const data = object(structuredClone(value), 'recipe');
-    validate(recipeDeclarationSchema, data, 'recipe');
     const sourcePath = resolve(options.sourcePath ?? 'recipe.yaml');
+    const raw = object(structuredClone(value), 'recipe');
+    const selection: { previous?: JsonObject; selector?: string } =
+      options.lockedProgram ? { previous: options.lockedProgram } : {};
+    const short = shorthandIdentity(raw);
+    if (!short) validate(recipeDeclarationSchema, raw, 'recipe');
+    const data =
+      options.policy && !short
+        ? raw
+        : await prepareHarnessRecipe(
+            raw,
+            sourcePath,
+            selection,
+            options.nativeInputs,
+          );
+    if (short) validate(recipeDeclarationSchema, data, 'recipe');
     const directory = dirname(sourcePath);
     const selectedPolicy = object(data.policy, 'recipe.policy');
     const runtime =
@@ -330,6 +366,13 @@ export class Recipe {
         imported?.get(name),
       );
     }
+    // Policy defaults and Recipe overrides have now been merged.
+    const evaluator = bindings.evaluator;
+    if (
+      evaluator &&
+      isHarnessEvaluation(application.pluginId, evaluator.pluginId)
+    )
+      harnessCredentials(evaluator.config);
     const watchdog = data.watchdog as WatchdogConfig | false;
     if (watchdog && watchdog.agentRef !== undefined)
       selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
@@ -390,6 +433,7 @@ export class Recipe {
       trust,
       strategySource,
       localRegistry,
+      programSelector: selection.selector,
       evolutionDeclarations,
       id: string(data.id, 'recipe.id'),
       ...(data.description === undefined

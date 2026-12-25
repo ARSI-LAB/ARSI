@@ -5,7 +5,7 @@ description: GEPA v2 reflective prompt optimization of the sole Office
   validation tasks.
 reflection: { configFile: ./reflection.yaml }
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
     target:
       schema: ./target.yaml
@@ -54,17 +54,21 @@ bindings:
   evaluator:
     plugin: evaluator.agentbench
     config:
+      protocol: harness
       services:
         default:
           model: deepseek-v4.1-flash
           base_url: ${MODEL_ENDPOINT}
           api_key: ${MODEL_API_KEY}
           api: openai-completions
+      evaluation:
+        solver:
+          name: dsh
+          config: { runtime: { version: 0.2.2-rc.1 } }
+        includeTaskAnswer: true
       benchmark:
         name: workbuddy
         scenario: office
-        solver:
-          name: agentbundle
         config:
           dataset: wb-bench-office-v1.0
           cacheDir: ${GEPA_WORKBUDDY_CACHE}
@@ -81,7 +85,6 @@ bindings:
         name: local
         concurrency: 5
       run:
-        includeTaskAnswer: true
         timeoutSeconds: 14400
         preparation:
           mode: pipeline

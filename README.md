@@ -158,7 +158,7 @@ When you want AI to help continuously improve agents, models, or AI infrastructu
 
 _Harness² example · The Proposer references the `agent` binding. Changing that binding in the Recipe routes the same call from `agent.pi` to `agent.codex` on the next run._
 
-- **Application (optimization target and instantiation)** is the core plugin selected under `application` in the Recipe. It defines what to optimize, what may change, and how to prepare and release candidate instances for evaluation. Built-in Applications manage Agent Bundles, inference service configurations, and kernels written in Triton-Ascend or Ascend C.
+- **Application (optimization target and instantiation)** is the core plugin selected under `application` in the Recipe. It defines what to optimize, what may change, and how to prepare and release candidate instances for evaluation. Built-in Applications manage Harness source and resources, inference service configurations, and kernels written in Triton-Ascend or Ascend C.
 - **Policy (optimization strategy)** defines the RSI loop, stopping conditions, and the contract each plugin binding requires.
 - **Plugin** implements a contract. The contract specifies the inputs and outputs, and implementations that satisfy it can be swapped.
 - **Recipe** selects the Application and Policy, binds the plugins used by the flow, and supplies configuration and budgets.
@@ -190,7 +190,7 @@ Requirements
 
 1. **Node.js** >= 24.22.1 and < 25.
 2. **pnpm** 11.22.0.
-3. **Git**, required to fetch the AgentBundle and Evaluator SDK dependencies.
+3. **Git**, required to fetch the Evaluator SDK.
 
 ```sh
 # Clone and build arsi.
@@ -247,7 +247,7 @@ export MODEL_API_KEY="your-api-key"
 
 #### 2. Validate, run, and resume an experiment
 
-The Harness² example optimizes an AgentBundle baseline across 10 tasks, with up to 40 evaluations and a 72-hour time budget. For a first run, keep just the first task in `policy.config.dataset.taskIds` in [recipe.yaml](examples/harness/dsh-harness2/recipe.yaml).
+The Harness² example optimizes native DSH plugins across 10 tasks, with up to 40 evaluations and a 72-hour time budget. For a first run, keep just the first task in `policy.config.dataset.taskIds` in [recipe.yaml](examples/harness/dsh-harness2/recipe.yaml).
 
 ```sh
 # Validate the Recipe without starting the experiment.

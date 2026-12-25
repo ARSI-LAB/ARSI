@@ -1,0 +1,23 @@
+services:
+  default:
+    api: openai-responses
+    model: ${MODEL_NAME}
+    api_key: ${MODEL_API_KEY}
+    base_url: ${MODEL_ENDPOINT}
+
+benchmark:
+  name: gpqa
+  config:
+    localPath: ./questions.csv
+
+environment: local
+
+evaluation:
+  solver:
+    name: codex
+    config:
+      runtime:
+        source: local
+
+run:
+  unitIds: ['test:0']

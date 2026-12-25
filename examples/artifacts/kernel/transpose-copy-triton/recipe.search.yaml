@@ -60,6 +60,7 @@ bindings:
   evaluator:
     plugin: evaluator.operatorbench
     config:
+      protocol: operator
       task:
         directory: ./task
       benchmark:

@@ -18,7 +18,9 @@ If a call can hang indefinitely, set a timeout on **that call**. Watchdog can ac
 
 ## Configuration reference
 
-To enable repairs, `watchdog: { mode: repair }` is enough. The example below uses all four fields. It assumes your Policy declares an Agent binding named `agent` and gives that Agent up to 10 minutes to investigate each failure.
+Set `watchdog: { mode: repair }` to enable repairs. First check that the selected Agent’s native sandbox and approval policy allow it to edit the experiment’s staged settings copy without interactive approval. ARSI cannot grant write access or approve a prompt. See [Agent permissions](configuration.md#agent-permissions).
+
+The example below uses all four fields. It assumes your Policy declares an Agent binding named `agent` and gives that Agent up to 10 minutes to investigate each failure.
 
 ```yaml
 watchdog:

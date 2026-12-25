@@ -45,6 +45,7 @@ export interface ExperimentOverview extends ExperimentSummary {
   };
   /** Absent when the experiment predates explicit Reflection switch recording. */
   reflectionEnabled?: boolean;
+  memoryLibrary?: string | null;
   watchdog?: WatchdogIncident[];
   /** Experiment-local mode and optional overrides recorded at run time. Older runs can omit this. */
   watchdogConfig?:
@@ -61,6 +62,14 @@ export interface CallSummary {
   revisionRef?: string | null;
   policyRevisionRef?: string;
   memoryRef?: string | null;
+  memory?: {
+    library: string;
+    status: string;
+    reason: string;
+    durationMs: number;
+    toolCalls: number;
+    injected: number;
+  };
   /** Persisted runtime evolution trigger location, separate from the call execution path. */
   triggerPath?: string | null;
   callId: string;
@@ -82,6 +91,18 @@ export interface AttemptSummary extends CallSummary {
   reusedByAttemptIds?: string[];
 }
 export interface CallDetail extends CallSummary {
+  memoryFindings?: {
+    id: string;
+    experienceId: string;
+    topic: string;
+    finding: string;
+    updatedAt: string;
+    advice: string | null;
+    conditions: string | null;
+    injected?: number;
+    total?: number;
+  }[];
+  memoryQueries?: { name: string; status: string; input: string }[];
   input: JsonPreview | null;
   output: JsonPreview | null;
 }

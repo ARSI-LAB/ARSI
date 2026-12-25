@@ -158,7 +158,7 @@
 
 _Harness² 示例 · Proposer 通过 `agent` 引用绑定。在 Recipe 中修改绑定后，下一次运行时同一个调用就会从 `agent.pi` 切换到 `agent.codex`。_
 
-- **Application（优化目标与实例化）** 是 Recipe 在 `application` 下选择的核心插件。它定义优化什么、允许改动什么，以及如何为评测准备和释放候选实例。内置实现可管理 AgentBundle、推理服务配置，以及使用 Triton-Ascend 或 Ascend C 编写的算子。
+- **Application（优化目标与实例化）** 是 Recipe 在 `application` 下选择的核心插件。它定义优化什么、允许改动什么，以及如何为评测准备和释放候选实例。内置实现可管理 Harness 源码和资源、推理服务配置，以及使用 Triton-Ascend 或 Ascend C 编写的算子。
 - **Policy（优化策略）** 定义 RSI 循环、停止条件，以及各插件绑定所需的契约。
 - **Plugin（插件）** 实现一个契约。契约规定输入和输出，满足同一契约的实现可以替换。
 - **Recipe（实验配方）** 选择 Application 和 Policy，为流程绑定具体插件，并提供配置和预算。
@@ -190,7 +190,7 @@ _Harness² 示例 · Proposer 通过 `agent` 引用绑定。在 Recipe 中修改
 
 1. **Node.js** >= 24.22.1 且 < 25。
 2. **pnpm** 11.22.0。
-3. **Git**，用于拉取 AgentBundle 和 Evaluator SDK 依赖。
+3. **Git**，用于拉取 Evaluator SDK 依赖。
 
 ```sh
 # 克隆并构建 arsi。
@@ -247,7 +247,7 @@ export MODEL_API_KEY="your-api-key"
 
 #### 2. 校验、运行与续跑实验
 
-Harness² 默认在 10 个任务上优化 AgentBundle 基线（最多 40 次评测、72 小时实验总时限）。首次试跑可先在 [recipe.yaml](examples/harness/dsh-harness2/recipe.yaml) 的 `policy.config.dataset.taskIds` 中只保留第一道题：
+Harness² 默认在 10 个任务上优化 DSH 插件基线（最多 40 次评测、72 小时实验总时限）。首次试跑可先在 [recipe.yaml](examples/harness/dsh-harness2/recipe.yaml) 的 `policy.config.dataset.taskIds` 中只保留第一道题：
 
 ```sh
 # 校验实验配方，不启动实验。

@@ -7,6 +7,7 @@ import type {
   JsonValue,
   OperationDefinition,
   RuntimeContext,
+  MemoryRuntime,
 } from '../../contracts/index.js';
 import type { SummaryEvidence } from '../../contracts/models/summary-evidence.js';
 import { digest, string } from '../../shared/json.js';
@@ -27,6 +28,7 @@ import {
 import type { MemoryConfig, ReflectionConfig } from './validation.js';
 
 export interface CycleOptions {
+  evidenceTime?: () => number;
   config: MemoryConfig | ReflectionConfig;
   invocation: {
     policyScopeId: string;
@@ -51,10 +53,36 @@ export interface CycleOptions {
     key: string,
     scope: BudgetScope,
     validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
+    memory?: MemoryRuntime,
   ): Promise<JsonValue>;
 }
+/** Apply the same edit and evidence scope to online and standalone evolution calls. */
+export function cycleInvoker(
+  root: RuntimeContext,
+  invoke: (
+    binding: string,
+    input: JsonValue,
+    context: RuntimeContext,
+    path: string,
+  ) => Promise<JsonValue>,
+): CycleOptions['invoke'] {
+  return (binding, input, path, scope, validateResourceEdit, memory) =>
+    invoke(
+      binding,
+      input,
+      root.extend({
+        scope,
+        signal: scope.signal,
+        validateResourceEdit,
+        memory,
+      }),
+      path,
+    );
+}
+
 export interface EvolutionCycle {
   identity: string;
+  signal: AbortSignal;
   prior: JsonObject | null;
   assertScope(): void;
   save(status: RuntimeEvolutionStatus, data?: JsonObject): Promise<void>;
@@ -66,6 +94,7 @@ export interface EvolutionCycle {
   invoke(
     input: JsonObject,
     validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
+    memory?: MemoryRuntime,
   ): Promise<JsonValue>;
 }
 interface EvolutionHandler {
@@ -120,7 +149,10 @@ export async function runEvolutionCycle(
     ? string(replay.evolutionId)
     : 'evolution-' + kind + '-' + digest({ experimentId, kind, ...invocation });
   const prior = await optionalFact(facts, 'evolution-runs', identity);
-  const startedAt = prior ? string(prior.startedAt) : new Date().toISOString();
+  const now = options.evidenceTime ?? Date.now;
+  const startedAt = prior
+    ? string(prior.startedAt)
+    : new Date(now()).toISOString();
   if (prior) {
     const record = readEvolutionRecord(prior);
     if (
@@ -193,7 +225,7 @@ export async function runEvolutionCycle(
     });
     return result;
   };
-  const elapsed = Date.now() - Date.parse(startedAt);
+  const elapsed = now() - Date.parse(startedAt);
   if (!Number.isFinite(elapsed))
     throw new Error('Invalid persisted runtime evolution start time');
   const wall = config.budget.elapsedWallMs;
@@ -207,6 +239,7 @@ export async function runEvolutionCycle(
   );
   const scope: BudgetScope = {
     id: identity,
+    ...(wall === undefined ? {} : { deadlineAt: Date.parse(startedAt) + wall }),
     signal: timeout
       ? AbortSignal.any([context.signal, timeout])
       : context.signal,
@@ -217,12 +250,13 @@ export async function runEvolutionCycle(
   };
   const assertScope = (): void => {
     context.signal.throwIfAborted();
-    if (wall !== undefined && Date.now() - Date.parse(startedAt) >= wall)
+    if (wall !== undefined && now() - Date.parse(startedAt) >= wall)
       throw new Error('Runtime evolution local wall budget exhausted');
     scope.signal.throwIfAborted();
   };
   const cycle: EvolutionCycle = {
     identity,
+    signal: scope.signal,
     prior,
     assertScope,
     save,
@@ -265,7 +299,7 @@ export async function runEvolutionCycle(
         });
       return evidence;
     },
-    async invoke(input, validateResourceEdit) {
+    async invoke(input, validateResourceEdit, memory) {
       assertScope();
       const key = 'evolution/' + identity,
         binding = '_' + kind;
@@ -277,6 +311,7 @@ export async function runEvolutionCycle(
         key,
         scope,
         validateResourceEdit,
+        memory,
       );
       assertScope();
       return output;

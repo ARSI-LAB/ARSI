@@ -16,12 +16,12 @@ arsi run .rsi/skill-demo/recipe.yaml --id demo-01 --resume --plugin-dir .rsi/ski
 arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 ```
 
-Use the ID from the corresponding list to preview and apply a snapshot.
+Preview pending calls with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
 
 ```sh
-arsi memory list [experiment-id]
-arsi memory show <versionID> [--to <directory>]
-arsi memory apply <versionID> [--to <directory>]
+arsi memory backfill <experiment-id> [--config <file>] [--call <id>] [--dry-run]
+arsi memory export <file> [--library <name>]
+arsi memory import <file> [--library <name>] [--replace]
 arsi reflection list [experiment-id]
 arsi reflection show <revisionID> [--to <directory>]
 arsi reflection apply <revisionID> [--to <directory>]

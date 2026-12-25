@@ -12,6 +12,9 @@ import { OfficialEvaluation, officialBinding } from './official-evaluation.js';
 import { verifyBackend } from '../services/plugin-execution/executor.js';
 import { grantedFields } from '../evolution/schema.js';
 import { verifyFinalMeasurement } from './delivery.js';
+import { NativeInputs } from '../loaders/native-inputs.js';
+import { optionalFact } from '../../shared/optional-fact.js';
+import { dockerAuthConsent } from '../../shared/docker-auth.js';
 import { ObservationQueries } from '../services/observation.js';
 import {
   ExperimentRecords,
@@ -22,7 +25,10 @@ import { ExperimentStore, scopeFacts } from '../storage/experiments.js';
 import { runWithWatchdog } from '../watchdog/supervisor.js';
 import type { WatchdogAttempt } from '../watchdog/live.js';
 import type { HostContext, RuntimeOptions } from '../context.js';
-import { agentProcessLauncher } from '../services/agent-execution/process.js';
+import {
+  runtimeEvolutionKinds,
+  type RuntimeEvolutionKind,
+} from '../../contracts/runtime-evolution.js';
 import { redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
 import { join, resolve, dirname } from 'node:path';
@@ -31,42 +37,31 @@ import { getConfig, getLogger, withContext } from '@logtape/logtape';
 import type {
   ArtifactStore,
   FactStore,
-  Binding,
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
-import {
-  agentContract,
-  type AgentInput,
-} from '../../contracts/plugin-types/agent.js';
-import { parseConfig } from '../../shared/schema.js';
-import { agentExecutionTimeoutMs } from '../../shared/agent-deadline.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 import { object, string, digest } from '../../shared/json.js';
-import { readYaml } from '../loaders/yaml.js';
+import { readYaml } from '../../shared/yaml.js';
+import { callIdentity, type CallExecutor } from './calls.js';
+import { ExperimentExecution, waitForExecution } from './execution.js';
 import {
-  callIdentity,
-  createCallExecutor,
-  type CallExecutor,
-} from './calls.js';
-import { createAgentInvoker } from './invoke-agent.js';
-import { Instances } from './instances.js';
+  withSavedExperiment,
+  type SavedExperiment,
+} from './saved-experiment.js';
 import { acquireExecutionLock, isWatchdogActive } from './execution-lock.js';
-import { ManagedEvents } from '../services/events.js';
 import { FileWorkspaces, safeId } from '../storage/index.js';
 import type { Registry } from '../registry/index.js';
 import { Recipe } from '../loaders/recipe.js';
 import { Policy } from '../policy/index.js';
 import {
   assertDefinitionLock,
+  restoreInstallation,
   definitionArchiveId,
   lockDefinition,
-  parseLockedReflection,
-  parseLockedMemory,
   readResourceOrigins,
 } from './definition-lock.js';
-import { ExperimentFacts } from './facts.js';
 import { readExperimentRecord } from './records.js';
 import {
   assertRetryShape,
@@ -80,20 +75,25 @@ import {
   assertCleanupResolved,
   reconcilePersistedCleanup,
 } from './cleanup.js';
-import { RuntimeEvolutionActivation } from './activation.js';
+import {
+  RuntimeEvolutionActivation,
+  evolutionSummary,
+} from '../evolution/activation.js';
 import { exportStrategy, portableRevision } from '../evolution/portable.js';
 import { projectionTransitions } from '../evolution/strategy.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
-import { MemoryDelivery } from '../evolution/memory-delivery.js';
-import { initializeMemory } from '../evolution/memory.js';
+import {
+  experimentBindings,
+  isEvolutionBinding,
+  prepareEvolutionAgents,
+} from '../evolution/bindings.js';
+import { lockedEvolution } from '../evolution/schema.js';
+import { cycleInvoker } from '../evolution/runner.js';
 import {
   acquireResourceGate,
   type ResourceGate,
 } from '../evolution/exclusion.js';
-import {
-  RevisionApplication,
-  MemoryApplication,
-} from '../evolution/application.js';
+import { openSnapshots } from '../evolution/application.js';
 import {
   PolicyCheckpoints,
   readPolicyCheckpoint,
@@ -119,6 +119,8 @@ export interface RunSession {
 }
 
 export interface RunOptions {
+  native?: import('../loaders/native-inputs.js').NativeOptions;
+  allowNativeAuthInDocker?: boolean;
   [workerAttempt]?: WatchdogAttempt;
   id?: string;
   signal?: AbortSignal;
@@ -139,8 +141,9 @@ function publishLogRedactor(
       redactConfiguration({
         recipe:
           source instanceof Recipe ? source.toJSON() : (source.recipe ?? null),
-        memory: source.memory ?? null,
-        reflection: source.reflection ?? null,
+        ...Object.fromEntries(
+          runtimeEvolutionKinds.map((kind) => [kind, source[kind] ?? null]),
+        ),
       }),
     );
   } catch {
@@ -218,10 +221,39 @@ export class Manager {
   run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
     const session: RunSession = { controller: new AbortController() };
     const execute = (attempt: AttemptOptions) =>
-      this.execute(recipePath, attempt, session);
+      dockerAuthConsent.run(attempt.allowNativeAuthInDocker === true, () => {
+        const inputs = new NativeInputs(
+          attempt.native,
+          attempt.id ? this.artifactsFor(safeId(attempt.id)) : undefined,
+        );
+        return this.execute(recipePath, attempt, session, inputs).finally(() =>
+          inputs.dispose(),
+        );
+      });
     const job = options[workerAttempt]
       ? execute(options)
       : runWithWatchdog(this, recipePath, options, session, execute);
+    return this.track(job, session);
+  }
+  /** Scope an operation on a recorded experiment to Runtime cancellation and disposal. */
+  withSavedExperiment(
+    id: string,
+    signal: AbortSignal | undefined,
+    inspect: (experiment: SavedExperiment) => Promise<JsonObject>,
+  ): Promise<JsonObject> {
+    const controller = new AbortController();
+    const combined = signal
+      ? AbortSignal.any([signal, controller.signal])
+      : controller.signal;
+    return this.track(
+      withSavedExperiment(this, safeId(id), controller, combined, inspect),
+      { controller },
+    );
+  }
+  private track(
+    job: Promise<JsonObject>,
+    session: RunSession,
+  ): Promise<JsonObject> {
     this.sessions.set(job, session);
     const finished = () => this.sessions.delete(job);
     void job.then(finished, finished);
@@ -394,26 +426,16 @@ export class Manager {
     );
     return exportStrategy(manifest, directory);
   }
-  reflection(): RevisionApplication {
-    return new RevisionApplication({
-      directory: this.directory,
-      rootDirectory: this.rootDirectory,
-      facts: this.facts,
-      artifactsFor: this.artifactsFor,
-    });
+  /** Saved snapshots remain inspectable independently of an experiment's lifetime. */
+  snapshots(kind: RuntimeEvolutionKind): ReturnType<typeof openSnapshots> {
+    return openSnapshots(kind, this);
   }
-  memory(): MemoryApplication {
-    return new MemoryApplication({
-      directory: this.directory,
-      rootDirectory: this.rootDirectory,
-      facts: this.facts,
-      artifactsFor: this.artifactsFor,
-    });
-  }
+
   private async execute(
     recipePath: string,
     options: AttemptOptions,
     session: RunSession,
+    nativeInputs: NativeInputs,
   ): Promise<JsonObject> {
     const continuing = options.resume === true;
     const attempt = options[workerAttempt];
@@ -427,6 +449,7 @@ export class Manager {
         sourcePath: recipePath,
         rootDirectory: this.rootDirectory,
         runtimeDirectory: this.directory,
+        nativeInputs,
       });
     try {
       if (continuing || attempt) {
@@ -474,6 +497,7 @@ export class Manager {
         recipePath,
         options,
         { id, continuing, recipe },
+        nativeInputs,
         controller,
         releaseLock,
       );
@@ -486,10 +510,15 @@ export class Manager {
     recipePath: string,
     options: AttemptOptions,
     identity: { id: string; continuing: boolean; recipe: Recipe },
+    nativeInputs: NativeInputs,
     controller: AbortController,
     releaseLock: () => Promise<void>,
   ): Promise<JsonObject> {
-    const { id, continuing } = identity;
+    const { id } = identity;
+    let continuing = identity.continuing;
+    const retrySignal = options.signal
+      ? AbortSignal.any([controller.signal, options.signal])
+      : controller.signal;
     const facts = this.records(id);
     let execution: RuntimeContext;
     const records = new ExperimentRecords(id, facts);
@@ -533,6 +562,28 @@ export class Manager {
         resumedRecord = readExperimentRecord(await this.get(id));
         if (resumedRecord.id !== id)
           throw new Error('Experiment identity mismatch');
+        retrySignal.throwIfAborted();
+        if (
+          resumedRecord.initializationPending === true &&
+          (resumedRecord.status === 'failed' ||
+            resumedRecord.status === 'cancelled') &&
+          !(await optionalFact(facts, 'definitions', id))
+        ) {
+          recipe = await Recipe.fromJSON(
+            options.declaration ?? (await readYaml(recipePath)),
+            this.options.registry,
+            {
+              sourcePath: recipePath,
+              rootDirectory: this.rootDirectory,
+              runtimeDirectory: this.directory,
+              nativeInputs,
+            },
+          );
+          publishLogRedactor(options, recipe);
+          continuing = false;
+        }
+      }
+      if (continuing && resumedRecord) {
         const locked = await records.definition();
         assertDefinitionLock(locked);
         if (
@@ -556,6 +607,8 @@ export class Manager {
             sourcePath: string(source.policySourcePath),
             contracts: recipe.localRegistry ?? this.options.registry,
           });
+        await restoreInstallation(locked, execution.artifacts, resources);
+        nativeInputs.previous = locked;
         const priorRetry = object(locked.retry ?? {});
         const oldPolicyInputs = (source: JsonObject) => {
           const policy = object(object(source.recipe).policy);
@@ -595,7 +648,9 @@ export class Manager {
           lockedTrust: object(locked.trust ?? {}),
           rootDirectory: this.rootDirectory,
           runtimeDirectory: this.directory,
-          lockedEvolution: true,
+          nativeInputs,
+          ...(locked.program ? { lockedProgram: object(locked.program) } : {}),
+          ...lockedEvolution(locked),
           ...(locked.strategyOrigin
             ? {
                 lockedStrategy: {
@@ -607,12 +662,6 @@ export class Manager {
                   ),
                 },
               }
-            : {}),
-          ...(locked.memory
-            ? { memory: parseLockedMemory(locked.memory) }
-            : {}),
-          ...(locked.reflection
-            ? { reflection: parseLockedReflection(locked.reflection) }
             : {}),
         });
         publishLogRedactor(options, recipe);
@@ -664,6 +713,8 @@ export class Manager {
             ...(recovery ? { recovery: { ...recovery } } : {}),
           },
           locked,
+          retrySignal,
+          nativeInputs.metadata,
         );
         if (
           recipe.reflection?.strategy &&
@@ -672,6 +723,7 @@ export class Manager {
           throw new Error(
             'Retry cannot replace bindings underneath an online Policy revision',
           );
+        retrySignal.throwIfAborted();
         if (restore && locked.policyApplicationConfig === true)
           assertRetryApplicationState(
             readPolicy(),
@@ -686,15 +738,10 @@ export class Manager {
             policy: recipe.policy,
             packageInputs: recipe.trust?.packageInputs,
             localRegistry: recipe.localRegistry,
-            lockedEvolution: true,
-            ...(definition.memory
-              ? { memory: parseLockedMemory(definition.memory) }
-              : {}),
-            ...(definition.reflection
-              ? { reflection: parseLockedReflection(definition.reflection) }
-              : {}),
+            ...lockedEvolution(definition),
           },
         );
+        retrySignal.throwIfAborted();
         await archiveUnresolvedCleanup(facts, id, archiveId);
         await records.lockDefinition(definition, {
           ref: archiveId,
@@ -703,7 +750,8 @@ export class Manager {
         resourceOrigins = readResourceOrigins(definition);
       } else {
         await assertCleanupResolved(facts, id);
-        await records.assertNew();
+        if (!resumedRecord) await records.assertNew();
+        else retrySignal.throwIfAborted();
       }
     } catch (error) {
       await releaseLock();
@@ -762,6 +810,9 @@ export class Manager {
         recipe: recipe.toJSON(),
         reflectionEnabled: !!recipe.reflection,
         status: 'running',
+        ...(runtimeEvolutionKinds.some((kind) => recipe[kind])
+          ? { evolution: evolutionSummary(recipe, activeEvolution) }
+          : {}),
         startedAt: experimentStartedAt,
         application: initial,
       });
@@ -788,7 +839,7 @@ export class Manager {
     let activeEvolution: RuntimeEvolutionActivation | undefined;
     // Definition locking can fail before the call executor is assembled.
     let activeCalls: CallExecutor | undefined;
-    let services: RuntimeContext;
+    let activeCoordinator: RuntimeEvolutionCoordinator | undefined;
     const cleanupMs = recipe.budget.cleanupReserveMs;
     let acceptingBusiness = true;
     let terminalSaveAttempted = false;
@@ -797,38 +848,15 @@ export class Manager {
       if (!acceptingBusiness)
         throw new Error('Experiment no longer accepts business calls');
     };
-    const context = (
-      bindingId: string,
-      callId: string,
-      parent = services,
-    ): RuntimeContext =>
-      parent.extend({
-        callId,
-        bindingId,
-        idempotencyKey: callId,
-        directory: join(this.directory, 'experiments', id, 'traces', callId),
-      });
     const diagnostics = new Set<Promise<void>>();
     const businessTasks = new Set<Promise<unknown>>();
-    const businessWait = async <T>(
+    const businessWait = <T>(
       job: Promise<T>,
       waitSignal = signal,
     ): Promise<T> => {
       businessTasks.add(job);
       void job.finally(() => businessTasks.delete(job)).catch(() => {});
-      let abort: (() => void) | undefined;
-      try {
-        return await Promise.race([
-          job,
-          new Promise<never>((_resolve, reject) => {
-            abort = () => reject(waitSignal.reason);
-            if (waitSignal.aborted) abort();
-            else waitSignal.addEventListener('abort', abort, { once: true });
-          }),
-        ]);
-      } finally {
-        if (abort) waitSignal.removeEventListener('abort', abort);
-      }
+      return waitForExecution(job, waitSignal);
     };
     const diagnose = (
       eventName: string,
@@ -850,28 +878,25 @@ export class Manager {
       diagnostics.add(job);
       void job.finally(() => diagnostics.delete(job)).catch(() => {});
     };
-    const events = new ManagedEvents({
-      runDetached:
-        watchdogDispatch && ((notify) => watchdogDispatch.independent(notify)),
-      context: (bindingId, listenerId, instanceSignal) =>
-        context(bindingId, listenerId).extend({
-          signal: AbortSignal.any([signal, instanceSignal]),
-        }),
-      diagnostic: ({ eventName, bindingId, listenerId, error }) =>
-        diagnose(eventName, error, {
-          bindingId: bindingId ?? null,
-          listenerId: listenerId ?? null,
-        }),
-    });
-    attempt?.dispatch.subscribe(events, attempt.terminal);
     const registry =
       recipe.localRegistry ??
       (recipe.security.pluginRuntime
         ? this.options.registry.experimentView()
         : this.options.registry);
-    const instances = new Instances(registry, events, (bindingId) =>
-      context(bindingId, 'instance-' + randomUUID()),
-    );
+    const environment = new ExperimentExecution({
+      base: execution,
+      records,
+      registry,
+      budget,
+      get signal() {
+        return signal;
+      },
+      runDetached:
+        watchdogDispatch && ((notify) => watchdogDispatch.independent(notify)),
+      diagnose,
+    });
+    const { events, instances, context } = environment;
+    attempt?.dispatch.subscribe(events, attempt.terminal);
     const cleanup = new CleanupLifecycle(
       id,
       cleanupMs,
@@ -889,14 +914,6 @@ export class Manager {
       },
     );
     this.cleanups.set(id, cleanup);
-    const charge = async (
-      metric: string,
-      amount: number,
-      ctx: RuntimeContext,
-    ): Promise<void> => {
-      assertBusiness();
-      await budget.charge(metric, amount, ctx);
-    };
     const drain = async (closeWhenIdle = false): Promise<void> => {
       do {
         await Promise.all([
@@ -954,6 +971,10 @@ export class Manager {
           recipe.localRegistry ?? this.options.registry,
           artifacts,
           resources,
+          undefined,
+          undefined,
+          signal,
+          nativeInputs.metadata,
         );
         definition = locked;
         await records.lockDefinition(locked);
@@ -965,13 +986,7 @@ export class Manager {
           packageInputs: recipe.trust?.packageInputs,
           policy: recipe.policy,
           localRegistry: recipe.localRegistry,
-          lockedEvolution: true,
-          ...(locked.memory
-            ? { memory: parseLockedMemory(locked.memory) }
-            : {}),
-          ...(locked.reflection
-            ? { reflection: parseLockedReflection(locked.reflection) }
-            : {}),
+          ...lockedEvolution(locked),
         });
       }
       if (recipe.security.pluginRuntime)
@@ -987,20 +1002,8 @@ export class Manager {
         protocol?.splits.train ??
         (limits ? trainingTasks(recipe.policyConfig.dataset) : []);
       const policy = recipe.policy;
-      const bindings: Record<string, Binding> = Object.fromEntries(
-        Object.entries(recipe.bindings).map(([name, binding]) => [
-          name,
-          binding.toJSON(),
-        ]),
-      );
+      const bindings = experimentBindings(recipe);
       const { reflection, memory } = recipe;
-      for (const [name, module] of [
-        ['_memory', memory],
-        ['_reflection', reflection],
-      ] as const) {
-        if (module)
-          bindings[name] = { plugin: module.plugin, config: module.config };
-      }
       const controlAgent =
         limits && reflection && typeof reflection.config.agentRef === 'string'
           ? reflection.config.agentRef
@@ -1023,81 +1026,94 @@ export class Manager {
         bindingVersions: definition && object(definition.bindingVersions),
       });
       activeEvolution = activation;
-      const delivery = memory ? new MemoryDelivery(artifacts) : undefined;
-      if (delivery) {
-        const scope = events.prepare('_memoryDelivery', 'last');
-        scope.event.on('rsi/before-agent-invoke', (event, next) =>
-          delivery.prepare(event, next),
-        );
-        events.activate(scope);
-      }
-      const experimentFacts = new ExperimentFacts(
-        records,
-        artifacts,
-        registry,
-        (bindingId) =>
-          bindingId === officialBinding
-            ? grader?.plugin
-            : activation.bindings[bindingId]?.plugin,
-      );
+      // Calls and the evolution windows that consume them must agree on order.
+      // A backwards wall-clock adjustment must not hide a completed call from
+      // its own boundary. Keep this clock local to this execution.
+      let epoch = Date.now();
+      let anchor = performance.now();
+      const evidenceTime = () => {
+        const tick = performance.now();
+        const wall = Date.now();
+        const projected = epoch + Math.floor(tick - anchor);
+        if (wall <= projected) return projected;
+        epoch = wall;
+        anchor = tick;
+        return wall;
+      };
       const sources =
         memory || reflection || limits
           ? new Map<string, string[]>()
           : undefined;
-      const calls = createCallExecutor({
-        sources,
-        ...(protocol ? { protocolDigest: digest(protocol) } : {}),
-        records,
-        registry,
+      const {
+        calls,
+        experimentFacts,
+        isAgentBinding,
+        invokeBinding: dispatchBinding,
+      } = environment.bind({
+        evidenceTime,
+        bindings: activation.bindings,
+        adaptive: {
+          sources,
+          repairs,
+          ...(protocol ? { protocolDigest: digest(protocol) } : {}),
+          ...(reflection
+            ? {
+                policyRevision: () => activation.reflectionRevisionRef,
+                grantedFields: (name) => grantedFields(reflection, name),
+              }
+            : {}),
+
+          context: (name, callId, parent) => {
+            const scoped = context(name, callId, parent);
+            if (name === '_application') return applicationScope(scoped);
+            if (!limits || (name.startsWith('_') && name !== '_memory'))
+              return scoped;
+            const selected = activation.bindings[name];
+            if (!selected) return scoped;
+            const dynamic = selected.plugin.startsWith('generated.');
+            const grant =
+              limits.bindings?.[name === '_memory' ? 'memory' : name] ??
+              (dynamic &&
+              (!recipe.bindings[name] ||
+                recipe.trust?.packageInputs?.[name]?.added)
+                ? limits.added
+                : undefined);
+            return callScope(
+              scoped,
+              name,
+              grant ?? (dynamic ? { services: [], invoke: [] } : undefined),
+              registry.get(selected.plugin).capabilities,
+              permittedTraining,
+            );
+          },
+          binding: (name) =>
+            name === '_application'
+              ? recipe.application.toJSON()
+              : name === officialBinding
+                ? grader
+                : activation.bindings[name],
+        },
+        application: recipe.application.toJSON(),
+        ...prepareEvolutionAgents(
+          recipe,
+          this.directory,
+          events,
+          activation,
+          retryCalls,
+        ),
+        dispatch,
+        deadline:
+          elapsedWallMs === undefined
+            ? undefined
+            : Date.parse(experimentStartedAt) + elapsedWallMs,
+        get cleanup() {
+          return cleanup.signal;
+        },
         revisionRefs: activation.revisionRefs,
-        ...(reflection
-          ? {
-              policyRevision: () => activation.reflectionRevisionRef,
-              grantedFields: (name) => grantedFields(reflection, name),
-            }
-          : {}),
-        memoryForBinding: (name) =>
-          memory?.consumers.includes(name) ? activation.memory : null,
         retryCalls,
-        repairs,
         retryRef,
         onReusedCall: reportReused && ((call) => reportReused([call])),
-        context: (name, callId, parent) => {
-          const scoped = context(name, callId, parent);
-          if (name === '_application') return applicationScope(scoped);
-          if (!limits || (name.startsWith('_') && name !== '_memory'))
-            return scoped;
-          const selected = activation.bindings[name];
-          if (!selected) return scoped;
-          const dynamic = selected.plugin.startsWith('generated.');
-          const grant =
-            limits.bindings?.[name === '_memory' ? 'memory' : name] ??
-            (dynamic &&
-            (!recipe.bindings[name] ||
-              recipe.trust?.packageInputs?.[name]?.added)
-              ? limits.added
-              : undefined);
-          return callScope(
-            scoped,
-            name,
-            grant ?? (dynamic ? { services: [], invoke: [] } : undefined),
-            registry.get(selected.plugin).capabilities,
-            permittedTraining,
-          );
-        },
-        binding: (name) =>
-          name === '_application'
-            ? recipe.application.toJSON()
-            : name === officialBinding
-              ? grader
-              : activation.bindings[name],
-        operation: (bindingId, binding) =>
-          instances.acquire(bindingId, binding),
-        admit(ctx, publish) {
-          assertBusiness();
-          return budget.admit(ctx, publish);
-        },
-        diagnose,
+        assertBusiness,
         onFailure: (error, caller) => {
           if (!caller.scope && !signal.aborted) {
             failureCause = error;
@@ -1106,40 +1122,6 @@ export class Manager {
         },
       });
       activeCalls = calls;
-      const isAgentBinding = (name: string): boolean => {
-        const binding = activation.bindings[name];
-        return (
-          !!binding &&
-          registry.get(binding.plugin).contract.id === agentContract.id
-        );
-      };
-      const invokeAgent = createAgentInvoker(calls, delivery, (name) => {
-        const binding = activation.bindings[name];
-        if (!binding) throw new Error(`Unknown Agent ${name}`);
-        const definition = registry.get(binding.plugin);
-        if (definition.contract.id !== agentContract.id)
-          throw new Error(`Binding ${name} does not implement contract.agent`);
-        return agentExecutionTimeoutMs(definition.configSchema, binding.config);
-      });
-      const dispatchBinding = (
-        binding: string,
-        input: JsonValue,
-        caller: RuntimeContext,
-        path?: string,
-      ): Promise<JsonValue> =>
-        isAgentBinding(binding)
-          ? invokeAgent.call(
-              caller,
-              binding,
-              parseConfig<AgentInput>(
-                agentContract.input_schema,
-                input,
-                `${binding} input`,
-              ),
-              undefined,
-              path,
-            )
-          : calls.invoke(binding, input, caller, path);
       const invokeBinding = async (
         binding: string,
         input: JsonValue,
@@ -1162,25 +1144,10 @@ export class Manager {
         if (official && caller.callId === 'root') await official.settle();
         return result;
       };
+      const baseServices = environment.services;
       const admit = <T>(work: () => Promise<T>): Promise<T> =>
         dispatch ? dispatch.run(work) : work();
-      services = execution.extend({
-        event: events.event,
-        get signal() {
-          return signal;
-        },
-        get cleanup() {
-          return cleanup.signal;
-        },
-        runAgentProcess(this: RuntimeContext, spec, onLine) {
-          return agentProcessLauncher({
-            project: this.agentProject ?? this.directory,
-            signal: this.signal,
-          })(spec, onLine);
-        },
-        async charge(this: RuntimeContext, metric, amount) {
-          return charge(metric, amount, this);
-        },
+      const services: RuntimeContext = baseServices.extend({
         async readCandidate(this: RuntimeContext, ref) {
           requireService(this, 'readCandidate');
           return experimentFacts.readCandidate(ref, this);
@@ -1266,7 +1233,7 @@ export class Manager {
             isAgentBinding(binding) ? 'invokeAgent' : 'invoke',
             binding,
           );
-          if (binding === '_memory' || binding === '_reflection')
+          if (isEvolutionBinding(binding))
             throw new Error(
               'Runtime evolution modules require a Policy trigger',
             );
@@ -1280,7 +1247,7 @@ export class Manager {
             bindings._pinnedAgent
           )
             ref = '_pinnedAgent';
-          return admit(() => invokeAgent.call(this, ref, input, options));
+          return baseServices.invokeAgent.call(this, ref, input, options);
         },
         async readEvidence(this: RuntimeContext, refs, options) {
           const grant = requireService(this, 'readEvidence');
@@ -1349,6 +1316,7 @@ export class Manager {
           });
         },
       });
+      environment.services = services;
       for (const b of [
         recipe.application.toJSON(),
         ...Object.values(bindings),
@@ -1432,21 +1400,15 @@ export class Manager {
           official && requirement
             ? async (output) => official!.checkProjection(output, requirement)
             : checkDelivery,
-        dataset: protocol
-          ? {
-              trainTaskIds: protocol.splits.train,
-              validationTaskIds: protocol.splits.validation,
-              testTaskIds: protocol.splits.test,
-            }
-          : recipe.policyConfig.dataset,
-        policy,
+        dataset: recipe.evidenceDataset,
+        evidenceTime,
         context: root,
+        diagnose,
         summaryEvidence:
           this.options.registry.context.get('rsiSummaryEvidence'),
         directory: this.directory,
         dispatch,
-        memory,
-        reflection,
+        recipe,
         activation,
         attempt: retryRef,
         sourceResources: resourceOrigins,
@@ -1459,23 +1421,16 @@ export class Manager {
             ? prior.callId
             : callIdentity(id, binding, path, input);
         },
-        invoke: (binding, input, path, scope, validateResourceEdit) =>
+        invoke: cycleInvoker(root, (binding, input, caller, path) =>
           businessWait(
-            calls.invoke(
-              binding,
-              input,
-              root.extend({
-                scope,
-                signal: scope.signal,
-                validateResourceEdit,
-              }),
-              path,
-            ),
-            scope.signal,
+            calls.invoke(binding, input, caller, path),
+            caller.signal,
           ),
+        ),
       });
+      activeCoordinator = evolution;
+      await evolution.start(events, continuing);
       if (continuing) {
-        await evolution.restore();
         const incident = (await readWatchdog(this.facts, id)).at(-1);
         if (
           incident?.decision === 'request-repair' &&
@@ -1507,21 +1462,6 @@ export class Manager {
             )
               repairs.set(row.callId, row);
       }
-      if (memory || reflection) {
-        const scope = events.prepare('_evolutionBoundaries');
-        evolution.subscribe(scope.event);
-        events.activate(scope);
-      }
-      if (memory && !activation.memory)
-        await initializeMemory({
-          config: memory,
-          experimentId: id,
-          facts,
-          artifacts,
-          sourceDirectory:
-            resourceOrigins._memory?.['/directory'] ?? memory.seed?.directory,
-          save: (value) => activation.initializeMemory(value),
-        });
       const experimentInfo = {
         experimentId: id,
         recipeId: recipe.id,
@@ -1629,7 +1569,7 @@ export class Manager {
                 result.status === 'succeeded' ? 'verified' : 'unmet',
             }
           : {}),
-        evolution: activation.summary,
+        evolution: evolutionSummary(recipe, activation),
         usage: budget.usage,
         durationMs: Date.now() - Date.parse(experimentStartedAt),
         finishedAt: new Date().toISOString(),
@@ -1637,6 +1577,30 @@ export class Manager {
       if (result.status === 'degraded' && policy.partialOutput) {
         const partial = await readPartialOutput();
         if (partial !== undefined) complete.partialOutput = partial;
+      }
+      if (
+        result.status === 'succeeded' &&
+        recipe.application.pluginId === 'application.harness'
+      ) {
+        try {
+          const { saveHarnessResult } = await import('./export-harness.js');
+          const saved = await saveHarnessResult(this, id, complete);
+          if (saved)
+            complete.result = {
+              ...saved,
+              harness: recipe.application.config.harness ?? null,
+            };
+        } catch (error) {
+          // An export error must never discard an otherwise valid selection.
+          const code = (error as NodeJS.ErrnoException).code;
+          complete.result = {
+            error:
+              code === 'EEXIST'
+                ? 'Result already exists. Existing files were preserved.'
+                : 'Standalone export failed.',
+            retry: 'arsi export-harness ' + id + ' <new-directory>',
+          };
+        }
       }
       await cleanup.markPending();
       terminalSaveAttempted = true;
@@ -1663,6 +1627,7 @@ export class Manager {
       }
       closeBusiness();
       if (terminalSaveAttempted) throw error;
+      await activeCoordinator?.recordPending();
       let previous: JsonObject = {
         id,
         recipeId: recipe.id,
@@ -1696,6 +1661,7 @@ export class Manager {
       terminalSaveAttempted = true;
       await records.saveExperiment({
         ...previous,
+        ...(!definition ? { initializationPending: true } : {}),
         ...(retryRef
           ? {
               recipeId: recipe.id,
@@ -1708,12 +1674,10 @@ export class Manager {
         status,
         ...(recipe.delivery ? { finalMeasurement: 'unmet' } : {}),
         ...(official ? { official: official.summary } : {}),
-        evolution: activeEvolution?.summary ??
-          previous.evolution ?? {
-            memoryRef: null,
-            memoryArtifactRef: null,
-            revisionRefs: {},
-          },
+        evolution:
+          !activeEvolution && previous.evolution != null
+            ? previous.evolution
+            : evolutionSummary(recipe, activeEvolution),
         error: records.describeError(error),
         ...(budgetMetric === undefined
           ? {}

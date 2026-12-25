@@ -4,6 +4,21 @@ import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
 function boundaryViolation(source, target) {
+  const native = 'src/plugins/application-harness/native/';
+  if (
+    source.startsWith(native) &&
+    !source.slice(native.length).includes('/') &&
+    !['registry.ts', 'index.ts'].includes(source.slice(native.length)) &&
+    target.startsWith(native) &&
+    target.slice(native.length).includes('/')
+  )
+    return 'Register installation-specific behavior through the native registry.';
+  if (
+    source.startsWith('src/runtime/') &&
+    target.endsWith('/harness-template.ts') &&
+    source !== 'src/runtime/loaders/harness-recipe.ts'
+  )
+    return 'Use the common Harness recipe preparation path.';
   if (target.startsWith('examples/'))
     return 'Source and web modules cannot depend on examples. Move reusable code into its owning source module.';
   if (
@@ -98,6 +113,14 @@ export function checkArchitecture(root) {
         const literal = moduleLiteral(node);
         if (literal && ts.isStringLiteralLike(literal)) {
           const specifier = literal.text;
+          if (
+            specifier === 'arsi-evaluator' &&
+            (source.startsWith('src/shared/') ||
+              source.startsWith('src/runtime/'))
+          )
+            errors.push(
+              source + ': Keep Evaluator SDK calls in plugin adapters.',
+            );
           const result = ts.resolveModuleName(
             specifier,
             path,

@@ -17,14 +17,17 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi list policies`                   | Inspect Policy descriptions, Schemas, requirements, and compatible plugins.                                                               |
 | `arsi doctor <recipe.yaml>`            | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                  |
 | `arsi run <recipe.yaml>`               | Start or resume an experiment and persist its records.                                                                                    |
+| `arsi export-harness <id> <directory>` | Export a selected Harness candidate. |
+| `arsi apply-harness <id>` | Preview changes to an installation. |
+| `arsi rollback-harness <receipt>` | Preview restoration from a receipt. |
 | `arsi list`                            | List saved experiments.                                                                                                                   |
 | `arsi show <experiment-id>`            | Print saved experiment status, output, and error information.                                                                             |
 | `arsi cancel <experiment-id>`          | Send a cancellation request to the specified experiment.                                                                                  |
 | `arsi cleanup [experiment-id]`         | [Preview or release experiment resources](#clean-up-experiment-resources).                                                                |
 | `arsi dashboard`                       | Serve a local web dashboard for inspecting experiments.                                                                                   |
-| `arsi memory list [experiment-id]` | List the experiment’s Memory snapshots. |
-| `arsi memory show <versionID> [--to <directory>]` | Preview the snapshot and destination changes. |
-| `arsi memory apply <versionID> [--to <directory>]` | Write a snapshot to its configured source directory or the export destination. |
+| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | Preview or consolidate pending business calls. Repeat `--call` to select several. See [Memory](memory.md). |
+| `arsi memory export <file> [--library <name>]` | Export one library and its referenced evidence as JSON. |
+| `arsi memory import <file> [--library <name>] [--replace]` | Import a bundle. Replacement requires a library that has never been bound to a Git repository. |
 | `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
 | `arsi reflection show <revisionID> [--to <directory>]` | Preview the revision and changes at the selected destination. |
 | `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md#apply-a-revision-to-future-experiments). |
@@ -100,6 +103,30 @@ Experiment records and artifacts live in `.rsi/experiments/<experiment-id>/`. Ba
 - `arsi attempts <experiment-id> <call-id>` lists attempts. Add `--attempt <attempt-id>` to preview inputs and outputs.
 - Preserve the store and supply a valid Recipe and its referenced resources when retrying.
 
+## Replay a Harness evaluation
+
+1. For an ordinary run, omit `evaluation.solver.config.resources`. Run `arsi-evaluator run evaluator.yaml`. The [standalone program](../../../examples/harness/custom-greedy/source/evaluator.yaml) needs no skills or model.
+2. To load selected resources, supply lists under `resources` or a complete `resources.path`. The [calculator](../../../examples/harness/custom-greedy/joint/evaluator.yaml) uses a local project and one named skill. Run the same command. Each Solver validates the selected capabilities and loads its own resource formats.
+3. To optimize, point [recipe.yaml](../../../examples/harness/custom-greedy/joint/recipe.yaml) at the evaluation file. Set environment variables for the optimization worker as described in the [example](../../../examples/harness/README.md). Run the following commands from the example directory.
+
+```sh
+arsi run recipe.yaml --id review
+arsi show review
+arsi history review
+arsi export-harness review selected
+arsi-evaluator run selected/evaluator.yaml
+```
+
+Read the selected files in `.rsi/experiments/review/result/`. Harness² lists per-candidate outputs in `deliveries.json`. `show` reports changes and paths. `history` tracks candidate lineage. An export makes another independent copy. Add `--candidate <ref>` to select a different registered proposal, such as `output.lastCandidateRef` when available. Gym exports native files and a receipt only.
+
+### Replay an individual call
+
+For an experiment called `review`, open `.rsi/experiments/review/traces/<call-id>/`. Match `candidate.json` to the call and candidate in the measurement. This receipt identifies the candidate tree, the resource digest when present and the SHA-256 of the call's YAML. A YAML digest alone cannot distinguish two candidates with identical relative paths.
+
+Copy `evaluator.yaml` and only the inputs referenced by it into a new directory. In the calculator example, copy `source/`, `resources/` and `dataset.csv`. Run `arsi-evaluator run evaluator.yaml` from the copy with the appropriate runtime and build tools. A copied receipt is optional. Each replay writes its results under `runs/`. ARSI keeps `evaluator.json` for the original SDK execution and cleanup, so leave it in the trace directory. The call YAML reproduces that call’s exact task slice. For a selected measurement, check the exported task IDs. GEPA uses the selection split and WikiSkill uses validation tasks. Without a selected slice the template determines the tasks.
+
+Compare task IDs, program and resource digests, tool calls and scores. Supply credentials through the environment and prepare any external services, datasets and build tools. Inspect private inputs before sharing. To check behavior in a new native session, follow [Harness delivery](harness-delivery.md).
+
 ## Cancellation and resume
 
 Watchdog tries to recover failed runs by default. To allow repairs or turn off automatic recovery, see the [Watchdog guide](watchdog.md).
@@ -119,7 +146,7 @@ To continue a failed, cancelled, or interrupted experiment, use the same workspa
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-Runtime restores budget usage, the active Memory snapshot, compatible Reflection revisions, call receipts, and checkpoints. It checks the supplied Policy shape before executing unfinished steps.
+The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Retrying an interrupted Agent call preserves the original Memory delivery if the admitted request, Agent bindings and recommendation settings match. New lookups read the current library.
 
 Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
 
@@ -180,7 +207,7 @@ Durations exclude idle gaps between runs. Stages can overlap, and evolution call
 arsi dashboard --port <port>
 ```
 
-Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone who can reach the port can read experiment records, artifacts, prompts, and Agent traces without signing in. Use a workspace whose contents are suitable for publication. The server accepts only GET and HEAD requests and disables the local file change preview.
+Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone who can reach the port can read experiment records, artifacts, prompts, Agent traces and the contents of [project Memory](memory.md#browse-and-edit-project-memory) without signing in. Use a workspace whose contents are suitable for publication. The server accepts only GET and HEAD requests, omits local evidence references from project Memory and disables the local file change preview.
 
 Run from an experiment workspace that already contains `.rsi/`. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
 
@@ -204,7 +231,7 @@ Metrics that share a display label include their recorded metric names so distin
 | Unknown plugin, Policy, or undeclared binding                     | Inspect the current catalog, load the extension in this process, and match the Policy's `require`. File presence alone does not register it.                                |
 | Budget exceeded or request timed out                              | Check the operation and evaluation counts, wall time, individual request time, full Agent time and benchmark time. See [limits](configuration.md#limits-and-budgets). |
 | Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                |
-| Memory or Reflection rejected an update                          | Inspect saved reasons and subsequent flow. The experiment can continue with the previous Memory snapshot or plugin revision after an update fails. Cancellation and experiment-wide budget exhaustion still stop the experiment.                                   |
+| Memory or Reflection rejected an update | Check the saved reason. Committed Memory edits survive and unresolved calls remain pending. Reflection keeps the previous revision. Cancellation and experiment-wide budget exhaustion still stop execution. |
 
 ### Official evaluation
 

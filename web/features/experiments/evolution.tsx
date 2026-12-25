@@ -420,7 +420,7 @@ function Detail({
       <div className="ui-card-content section-stack">
         {record.reason ? (
           <div className="evolution-reason">
-            <h3>{memory ? 'What was learned' : 'Reflection reason'}</h3>
+            <h3>{memory ? 'Consolidation result' : 'Why this changed'}</h3>
             <p>{record.reason}</p>
           </div>
         ) : null}
@@ -442,8 +442,45 @@ function Detail({
         {!memory ? (
           <RevisionEvidence id={id} record={record} records={records} />
         ) : null}
-        {record.resourceRef &&
-        (record.hasConfiguration || record.hasResources) ? (
+        {record.library ? (
+          <div className="section-stack">
+            <p>
+              <a
+                className="text-link"
+                href={route(null, 'memory', undefined, undefined, {
+                  library: record.library,
+                })}
+              >
+                {record.library}
+              </a>
+              {record.trigger ? ' · ' + record.trigger : ''}
+            </p>
+            {record.warnings?.map((warning, index) => (
+              <p className="error-notice" key={index}>
+                {warning}
+              </p>
+            ))}
+            {record.results?.map((row) => (
+              <div key={row.callId}>
+                <a
+                  className="text-link"
+                  href={route(row.origin, 'calls', undefined, undefined, {
+                    call: row.callId,
+                  })}
+                >
+                  {row.callId}
+                </a>
+                <p>
+                  {row.status} · {row.reason}
+                </p>
+              </div>
+            ))}
+            {record.inProgress ? (
+              <p role="status">Consolidation in progress…</p>
+            ) : null}
+          </div>
+        ) : record.resourceRef &&
+          (record.hasConfiguration || record.hasResources) ? (
           <>
             <div className="section-heading">
               {record.hasConfiguration && record.hasResources ? (
@@ -581,7 +618,9 @@ export function Evolution({
   id,
   finished,
   reflectionEnabled,
+  library,
 }: {
+  library?: string | null;
   id: string;
   finished: boolean;
   reflectionEnabled?: boolean;
@@ -647,9 +686,21 @@ export function Evolution({
             Memory
           </button>
         </div>
-        <button className="quiet-button" onClick={records.refresh}>
-          Refresh
-        </button>
+        <div className="actions">
+          {memory ? (
+            <a
+              className="text-link"
+              href={route(null, 'memory', undefined, undefined, {
+                library: library ?? undefined,
+              })}
+            >
+              Open project Memory
+            </a>
+          ) : null}
+          <button className="quiet-button" onClick={records.refresh}>
+            Refresh
+          </button>
+        </div>
       </div>
       <Feedback {...records} />
       {!memory && all.length ? (

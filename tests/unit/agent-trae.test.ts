@@ -60,8 +60,8 @@ test('TRAE edits a private project and records unphased replies separately for e
       });
     await emit({ id: 1, result: {} });
     const start = object(sent.at(-1)?.params);
-    assert.equal(start.sandbox, 'workspace-write');
-    assert.equal(start.approvalPolicy, 'never');
+    assert.equal('sandbox' in start, false);
+    assert.equal('approvalPolicy' in start, false);
     assert.equal(start.cwd, project);
     await emit({
       id: 2,

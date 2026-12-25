@@ -188,7 +188,13 @@ export async function repairFailedCall(
   trust: string,
   mode: RepairRequest['mode'],
 ): Promise<RepairOutcome> {
-  const { activation, context, plugins, reflection, installPlugins } = options;
+  const {
+    activation,
+    context,
+    plugins,
+    recipe: { reflection },
+    installPlugins,
+  } = options;
   const { facts, experimentId, artifacts, signal } = context;
   const binding = string(call.bindingId),
     callId = string(call.callId);

@@ -75,7 +75,7 @@ export interface StepContext {
       output?: Template;
     },
   ): Promise<StepResult>;
-  boundary(iteration: number): Promise<void>;
+  boundary(iteration: number, finalIteration?: boolean): Promise<void>;
 }
 export interface Step {
   readonly id: string;
@@ -342,8 +342,7 @@ export class LoopStep implements Step {
       `${context.stepPath}.maxIterations`,
       Number.MAX_SAFE_INTEGER,
     );
-    for (let index = 0; ; index++) {
-      context.signal.throwIfAborted();
+    const refresh = (): void => {
       const current = context.currentStep?.();
       if (current instanceof LoopStep && current !== active) {
         if (
@@ -356,23 +355,34 @@ export class LoopStep implements Step {
           );
         active = current;
       }
+    };
+    const canEnter = (index: number): boolean => {
+      return (
+        index < maximum &&
+        boolean(
+          context.evaluate(active.condition, { loop: { index } }),
+          `${context.stepPath}.while`,
+        )
+      );
+    };
+    for (let index = 0; ; index++) {
+      context.signal.throwIfAborted();
       const locals = { loop: { index } };
       const scope = `iteration-${index}`;
-      const entered = await context.decision(scope, () => {
-        return (
-          index < maximum &&
-          boolean(
-            context.evaluate(active.condition, locals),
-            `${context.stepPath}.while`,
-          )
-        );
-      });
+      refresh();
+      const entered = await context.decision(scope, () => canEnter(index));
       if (entered !== true) break;
       const result = await context.runSteps(active.steps, {
         scope,
         locals,
       });
-      await context.boundary(index);
+      refresh();
+      // Memory needs a final-iteration hint. Only commit the next decision
+      // after Reflection has had a chance to replace the loop and its state.
+      await context.boundary(
+        index,
+        result.kind === 'break' || !canEnter(index + 1),
+      );
       if (result.kind === 'break') break;
     }
     const latest = context.currentStep?.();

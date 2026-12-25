@@ -42,7 +42,7 @@ Use these judgment rules:
 
 ## Metrics-guided optimization
 
-2. Runtime is the primary performance signal.
+1. Runtime is the primary performance signal.
    - A faster verified kernel is effective only when the speedup exceeds the
      configured promotion noise floor.
    - A verified but slower kernel is not effective, even if one profiler counter looks
@@ -53,7 +53,7 @@ Use these judgment rules:
      promotion floor may remain in the beam, but `tryPatterns` should request repeated
      same-device median confirmation before calling it a durable improvement.
 
-3. Treat all-zero or missing pipe counters as unreliable evidence.
+2. Treat all-zero or missing pipe counters as unreliable evidence.
    - Check the units in the supplied profile before comparing percentages and 0–1 ratios.
    - "Not collected" means no candidate profile was run; do not reinterpret it as
      measured zeros or as evidence of fallback, serialization, or scalar execution.
@@ -66,13 +66,13 @@ Use these judgment rules:
    - Do not recommend more aggressive tiling, buffering, or math rewrites solely from
      all-zero counters.
 
-4. Separate diagnosis quality from fix quality.
+3. Separate diagnosis quality from fix quality.
    - The bottleneck diagnosis may be plausible even when the fix regressed, but mark it
      unproven if the only supporting evidence is all-zero counters.
    - Mark the fix ineffective when it causes slowdown, fails verification, collapses
      counters, or changes several variables so attribution is impossible.
 
-5. Make avoid/try patterns operational.
+4. Make avoid/try patterns operational.
    - Add a pattern to `avoidPatterns` only when this attempt or supplied history
      provides concrete evidence that it failed. Do not turn generic cautionary examples
      into unconditional bans.
@@ -84,7 +84,7 @@ Use these judgment rules:
    - Name the one variable to change next and the invariant that must remain unchanged. Avoid
      recommendations such as "optimize tiling and fusion" that bundle multiple mechanisms.
 
-6. Detect stateful false positives and contract changes.
+5. Detect stateful false positives and contract changes.
    - If an autotuned tile changes coverage while the grid stays fixed, or a candidate can rely on
      warmup/trial writes, classify it as a correctness failure even if one call passed.
    - If output allocation, aliasing, in-place mutation, stride, dtype, or return identity changed,

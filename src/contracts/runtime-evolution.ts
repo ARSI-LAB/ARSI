@@ -1,7 +1,8 @@
 import { type PluginTargets, pluginTargetsSchema } from './plugin-evolution.js';
 import type { JsonObject } from './json.js';
 
-export type RuntimeEvolutionKind = 'memory' | 'reflection';
+export const runtimeEvolutionKinds = ['memory', 'reflection'] as const;
+export type RuntimeEvolutionKind = (typeof runtimeEvolutionKinds)[number];
 export type RuntimeEvolutionDeclaration = boolean | { configFile: string };
 const stepTriggers = ['before-step', 'after-step'] as const;
 export type RuntimeEvolutionTrigger = {
@@ -40,11 +41,25 @@ type RuntimeEvolutionFile = {
   trigger?: Partial<RuntimeEvolutionTrigger>;
   evidence?: EvidenceDeclaration;
   implementation?: { contract?: string; ref?: string; config?: JsonObject };
-  goal?: string;
   budget?: RuntimeEvolutionBudget;
 };
-export type MemoryConfiguration = RuntimeEvolutionFile & {
-  directory?: string;
+export type MemoryRecommendation = {
+  agentRef?: string;
+  limit?: number;
+  timeoutSeconds?: number;
+  maxToolCalls?: number;
+};
+export type MemoryConfiguration = Omit<
+  RuntimeEvolutionFile,
+  'trigger' | 'budget'
+> & {
+  library?: string;
+  shared?: string;
+  sharedBranch?: string;
+  recommendation?: boolean | MemoryRecommendation;
+  trigger?: { on?: 'loop' | 'after-step'; every?: number; step?: string };
+  budget?: { timeoutSeconds?: number };
+  evidence?: EvidenceDeclaration & { maxMaterialBytes?: number };
   targets?: { include?: string[]; exclude?: string[] };
 };
 export type ResourceSelection = Record<string, string[] | '*'>;
@@ -91,6 +106,7 @@ export const strategyPermissionFields = {
   },
 };
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
+  goal?: string;
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
   targets?: StrategyPermissions & {
     plugins?: PluginTargets;
@@ -146,7 +162,6 @@ export const runtimeEvolutionDeclarationSchema: JsonObject = {
 };
 const common = {
   trigger: runtimeEvolutionTriggerSchema,
-  goal: name,
   budget: {
     type: 'object',
     properties: {
@@ -176,8 +191,46 @@ export function runtimeEvolutionFileSchema(
   return {
     type: 'object',
     additionalProperties: false,
+    ...(kind === 'memory'
+      ? { dependencies: { sharedBranch: ['shared'] } }
+      : {}),
     properties: {
       ...common,
+      ...(kind === 'memory'
+        ? {
+            library: name,
+            shared: name,
+            sharedBranch: name,
+            trigger: {
+              ...runtimeEvolutionTriggerSchema,
+              properties: {
+                ...runtimeEvolutionTriggerSchema.properties,
+                on: { enum: ['loop', 'after-step'] },
+              },
+            },
+            budget: {
+              ...common.budget,
+              properties: {
+                timeoutSeconds: common.budget.properties.timeoutSeconds,
+              },
+            },
+            recommendation: {
+              oneOf: [
+                { type: 'boolean' },
+                {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    agentRef: name,
+                    limit: positive,
+                    maxToolCalls: positive,
+                    timeoutSeconds: common.budget.properties.timeoutSeconds,
+                  },
+                },
+              ],
+            },
+          }
+        : { goal: name }),
       evidence: {
         type: 'object',
         additionalProperties: false,
@@ -185,7 +238,7 @@ export function runtimeEvolutionFileSchema(
           view: { enum: [...runtimeEvolutionEvidenceViews] },
           ...(kind === 'reflection'
             ? { window: { enum: [...runtimeEvolutionEvidenceWindows] } }
-            : {}),
+            : { maxMaterialBytes: positive }),
           includeBindings: runtimeEvolutionNames,
           excludeBindings: runtimeEvolutionNames,
           includeSteps: runtimeEvolutionNames,
@@ -201,7 +254,6 @@ export function runtimeEvolutionFileSchema(
         },
         additionalProperties: false,
       },
-      ...(kind === 'memory' ? { directory: name } : {}),
       targets: {
         type: 'object',
         additionalProperties: false,

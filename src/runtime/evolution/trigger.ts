@@ -19,6 +19,13 @@ export function compileTrigger(
   trigger: Partial<RuntimeEvolutionTrigger>,
   index: FlowIndex,
 ): RuntimeEvolutionTrigger {
+  if (
+    (trigger.step !== undefined) !==
+    (trigger.on === 'after-step' || trigger.on === 'before-step')
+  )
+    throw new Error(
+      'trigger.step is required exactly for before-step and after-step',
+    );
   if (trigger.step !== undefined) {
     const matches = stepLocations(index, trigger.step);
     if (matches.length !== 1)

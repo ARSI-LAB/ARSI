@@ -199,7 +199,7 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
     new Set(proposerInstances.map((config) => config.taskDirectory)).size,
     1,
   );
-  const revisions = await fixture.manager.reflection().list('test');
+  const revisions = await fixture.manager.snapshots('reflection').list('test');
   assert.equal(revisions.length, 3);
   assert.deepEqual(
     revisions.map((revision) => revision.changedBindings),
@@ -207,7 +207,7 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
   );
   assert.equal(await readFile(summary, 'utf8'), 'original summary');
   const id = string(revisions[0]!.revisionID);
-  const app = fixture.manager.reflection();
+  const app = fixture.manager.snapshots('reflection');
   const destination = linked ? join(directory, 'export') : prompts;
   if (linked) {
     const preview = await app.show(id);

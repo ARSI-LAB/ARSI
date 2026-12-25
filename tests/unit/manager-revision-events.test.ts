@@ -26,7 +26,15 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-test('Manager activates committed revisions before notifying, retains the old chain, and resumes without replay', async (t) => {
+// Bound the test independently of the experiment clock. Activation and recovery
+// wait on explicit gates and persisted events, including on slow filesystems.
+test(
+  'Manager activates committed revisions before notifying, retains the old chain, and resumes without replay',
+  { timeout: 120_000 },
+  verifyRevisionEvents,
+);
+
+async function verifyRevisionEvents(t: test.TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'rsi-revision-events-'));
   const registry = new Registry();
   const manager = new Manager({ registry, rootDirectory: root });
@@ -190,7 +198,6 @@ test('Manager activates committed revisions before notifying, retains the old ch
       targets: { include: { worker: ['prompt'], unused: ['prompt'] } },
       goal: './reflection-goal.md',
       implementation: { ref: 'revision.reflector', config: {} },
-      budget: { timeoutSeconds: 5 },
     }),
   );
   await writeFile(
@@ -271,7 +278,7 @@ test('Manager activates committed revisions before notifying, retains the old ch
           config: { prompt: './unused-prompt.txt' },
         },
       },
-      budget: { operations: 20, elapsedWallMs: 10000, cleanupReserveMs: 1000 },
+      budget: { operations: 20 },
     }),
   );
   const result = await manager.run(recipePath, { id: 'revision-events' });
@@ -368,4 +375,4 @@ test('Manager activates committed revisions before notifying, retains the old ch
   );
   assert.equal(activated.status, 'activated');
   assert.equal(proposals, 2);
-});
+}

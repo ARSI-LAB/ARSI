@@ -134,6 +134,14 @@ test('only nonempty diffs confined to docs or root Markdown take the documentati
   write('package.json');
   check(false, 'root non-Markdown');
   check(false, 'empty diff');
+  for (const [file, expected] of [
+    ['tests/fixtures/operator-sdk/executable.ts', 'true'],
+    ['tests/fixtures/operator-sdk/worker.mjs', 'true'],
+    ['tests/unit/operator-sdk.test.ts', 'false'],
+  ]) {
+    write(file);
+    assert.equal(check(false, file).package, expected, file);
+  }
   write('.github/workflows/ci.yml');
   const workflow = check(
     false,
@@ -193,6 +201,10 @@ test('Linux checks, packaging and Windows shards depend only on path detection a
   }
   assert.equal(jobs.package.name, 'CI / Package');
   assert.equal(jobs.package.if, undefined);
+  assert.equal(
+    jobs.package.steps.find((step) => step.run === 'pnpm check:package')?.if,
+    "needs.scope.outputs.package == 'true'",
+  );
   for (const job of [check, jobs.package, shard]) {
     assert.equal(job.needs, 'scope');
     const pnpm = job.steps.findIndex((step) =>

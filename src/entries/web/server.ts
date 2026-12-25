@@ -1,5 +1,6 @@
 import { ObservationQueries } from '../../runtime/services/observation.js';
 import { registerEvolutionRoutes } from './evolution.js';
+import { registerMemoryRoutes } from './memory.js';
 import { registerObservationRoutes } from './observation.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
@@ -10,13 +11,7 @@ import type { Registry } from '../../runtime/registry/index.js';
 export interface ServerRuntime {
   manager: Pick<
     Manager,
-    | 'list'
-    | 'get'
-    | 'cancel'
-    | 'facts'
-    | 'artifactsFor'
-    | 'reflection'
-    | 'memory'
+    'list' | 'get' | 'cancel' | 'facts' | 'artifactsFor' | 'snapshots'
   > & { readonly directory?: string };
   registry: Pick<Registry, 'catalog'> & Partial<Pick<Registry, 'get'>>;
 }
@@ -83,6 +78,8 @@ export async function createServer(
     publicReadOnly ? undefined : tracerUrl,
   );
   registerEvolutionRoutes(app, runtime.manager, queries, publicReadOnly);
+  if (runtime.manager.directory)
+    registerMemoryRoutes(app, runtime.manager.directory, publicReadOnly);
   app.get('/api/catalog', async () => runtime.registry.catalog());
   app.get('/api/experiments', async () => runtime.manager.list());
   app.get<{ Params: { id: string } }>(

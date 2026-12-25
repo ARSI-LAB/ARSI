@@ -192,6 +192,16 @@ export function canModifyTargetFile(target: Target, path: string): boolean {
     (targetEntry(target, path)?.changes.includes('modify') ?? false)
   );
 }
+// Check net authorization, keeping byte and file budgets per proposal.
+export function checkBaselineChanges(
+  before: FileTree,
+  after: FileTree,
+  target: Target,
+) {
+  const { entries, id, protected: locked } = target;
+  return checkTarget(before, after, { entries, id, protected: locked });
+}
+
 export function checkTarget(
   before: FileTree,
   after: FileTree,

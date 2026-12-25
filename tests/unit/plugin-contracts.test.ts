@@ -85,8 +85,8 @@ test('wrong public types fail validation and actual startup before calls while a
     const bindings =
       recipe.bindings as import('../../src/contracts/index.js').JsonObject;
     bindings.invariantProposer = {
-      plugin: 'memory.agent',
-      config: { prompt: resolve('src/policies/harness2/memory.md') },
+      plugin: 'memory.experience',
+      config: {},
     };
     const path = join(root, 'recipe.yaml');
     await writeFile(path, stringify(recipe));

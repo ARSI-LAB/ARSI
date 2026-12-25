@@ -1,0 +1,33 @@
+schemaVersion: rsi.policy/v1
+id: policy.memory.dreaming
+description: Assign committed calls, review related findings concurrently, and organize changes.
+input_schema: { type: object }
+output_schema: { type: object }
+require:
+  stage: { contract: contract.memory.stage }
+steps:
+  - id: assign
+    type: invoke
+    use: stage
+    with: { role: lead }
+  - id: review
+    type: foreach
+    foreach: ${{ steps.assign.output.tasks }}
+    as: task
+    key: ${{ task.id }}
+    concurrency: 4
+    steps:
+      - id: analyze
+        type: invoke
+        use: stage
+        with:
+          role: analyzer
+          task: ${{ task }}
+    output: ${{ steps.analyze.output }}
+  - id: organize
+    type: invoke
+    use: stage
+    with:
+      role: organizer
+      reports: ${{ steps.review.output }}
+output: ${{ steps.organize.output }}

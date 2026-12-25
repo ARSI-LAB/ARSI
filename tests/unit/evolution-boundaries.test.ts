@@ -10,14 +10,22 @@ import {
   type JsonObject,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
+import {
+  registerMemory,
+  assignments,
+  inspectAssignment,
+  messageData,
+  reviewed,
+  submit,
+} from '../helpers/memory-agent.js';
 import { object } from '../../src/shared/json.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
-test('unchanged Memory and Reflection workspaces preserve their active resources and the following Policy step runs', (t) =>
+test('Memory and Reflection preserve unchanged resources and the following Policy step runs', (t) =>
   runResourceEdits(t, false));
-test('Memory and Reflection return structural rejection reasons before sealing the Agent call', (t) =>
+test('Reflection receives Memory tools even without business targets and can repair structural errors', (t) =>
   runResourceEdits(t, true));
 
 async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
@@ -27,29 +35,36 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
     contract: agentContract,
     configSchema: {},
     create: async () => ({
-      async execute(raw) {
+      async execute(raw, ctx) {
         const input = object(raw);
+        if (!input.memory) {
+          const data = messageData(String(input.message));
+          if (data.calls) return submit(ctx, { tasks: assignments(data) });
+          if (data.task) {
+            attempts.memory++;
+            await inspectAssignment(data, ctx);
+          }
+          return reviewed(ctx);
+        }
+        assert.ok(
+          Array.isArray(input.tools) &&
+            input.tools.some((tool) => object(tool).name === 'memory_read'),
+        );
         const cwd = String(input.cwd);
         const metadata = JSON.parse(
           await readFile(join(cwd, 'context/input.json'), 'utf8'),
         );
-        const path = metadata.editConstraints?.allowedPaths?.[0];
-        const role = path ? 'reflection' : 'memory';
-        attempts[role]++;
-        if (correctInvalid && attempts[role] === 1) {
-          if (path) await rm(join(cwd, 'candidate', path));
-          else
-            await writeFile(join(cwd, 'candidate/note.md'), Buffer.from([0]));
+        const path = metadata.editConstraints.allowedPaths[0];
+        attempts.reflection++;
+        if (correctInvalid && attempts.reflection === 1) {
+          await rm(join(cwd, 'candidate', path));
           return { text: 'Submitted changes.' };
         }
-        if (correctInvalid) {
+        if (correctInvalid)
           assert.match(
             String(input.message),
-            role === 'memory'
-              ? /Binary Memory resource: note\.md/
-              : /Reflection delete denied.*prompt/,
+            /Reflection delete denied.*prompt/,
           );
-        }
         return { text: 'No edits needed.' };
       },
       async dispose() {},
@@ -71,11 +86,12 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
   const snapshots: JsonObject[] = [];
   const f = await managerFixture(
     async (ctx) => {
-      snapshots.push(await ctx.facts.read('activations', 'test'));
+      snapshots.push((await ctx.facts.list('activations'))[0] ?? {});
       return { visited: snapshots.length };
     },
     {
-      plugins: [agent, memoryDefinition, reflectionDefinition, target],
+      plugins: [agent, reflectionDefinition, target],
+      register: registerMemory,
       reflection: { configFile: 'reflection.yaml' },
       bindings: {
         agent: { plugin: agent.id, config: {} },
@@ -95,12 +111,14 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
   );
   t.after(f.dispose);
   const root = f.manager.rootDirectory;
-  await mkdir(join(root, 'seed'));
-  await writeFile(join(root, 'seed/note.md'), 'Keep this observation.');
   await writeFile(join(root, 'guidance.md'), 'Original guidance');
   const trigger = { on: 'after-step', step: 'work' };
   for (const [file, definition, fields] of [
-    ['memory.yaml', memoryDefinition.id, { directory: './seed' }],
+    [
+      'memory.yaml',
+      memoryDefinition.id,
+      { targets: { include: [] }, recommendation: false },
+    ],
     [
       'reflection.yaml',
       reflectionDefinition.id,
@@ -123,12 +141,16 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
     attempts,
     correctInvalid
       ? { memory: 2, reflection: 2 }
-      : { memory: 1, reflection: 1 },
+      : { memory: 2, reflection: 1 },
   );
   const runs = await f.manager.facts.list('evolution-runs');
-  assert.deepEqual(runs.map((r) => r.kind).sort(), ['memory', 'reflection']);
+  assert.deepEqual(runs.map((r) => r.kind).sort(), [
+    'memory',
+    'memory',
+    'reflection',
+  ]);
   for (const r of runs) {
-    assert.equal(r.status, 'no-change');
+    assert.equal(r.status, 'no-change', String(r.reason));
   }
   const calls = await f.manager.facts.list('calls');
   for (const binding of ['_memory', '_reflection']) {
@@ -138,11 +160,12 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
     );
     assert.deepEqual(
       attempts.map((c) => c.status),
-      ['succeeded'],
+      binding === '_memory'
+        ? ['succeeded', 'succeeded', 'succeeded']
+        : ['succeeded'],
     );
   }
-  assert.ok(object(snapshots[0]?.memory).ref);
-  assert.deepEqual(snapshots[1]?.memory, snapshots[0]?.memory);
+  assert.equal(object(result.evolution).memoryLibrary, 'default');
   const revisions = await f.manager.facts.list('revisions');
   assert.deepEqual(
     revisions.map((r) => r.kind),
@@ -246,12 +269,22 @@ test('Reflection repairs a blocked directory and an unportable name before expor
     (r) => r.kind === 'generated',
   );
   assert.ok(revision);
-  await fixture.manager.reflection().apply(String(revision.ref));
+  await fixture.manager.snapshots('reflection').apply(String(revision.ref));
   assert.equal(
     await readFile(join(root, 'guide/.settings/.instructions'), 'utf8'),
     'Updated',
   );
 });
+
+function noChanges(input: unknown): JsonObject {
+  const { origin, callIds } = object(input);
+  assert.ok(Array.isArray(callIds));
+  return {
+    status: 'no-change',
+    reason: 'unchanged',
+    processedRefs: callIds.map((callId) => ({ origin, callId })),
+  };
+}
 
 function recordTriggers(order: string[]) {
   const memory: OperationDefinition = {
@@ -261,12 +294,7 @@ function recordTriggers(order: string[]) {
     create: async () => ({
       async execute(input) {
         order.push('memory');
-        return {
-          status: 'no-change',
-          resourceRef: object(input).resourceRef!,
-          changeRef: null,
-          reason: 'unchanged',
-        };
+        return noChanges(input);
       },
       async dispose() {},
     }),
@@ -336,6 +364,7 @@ test('independent trigger counters survive a failure between Memory and Reflecti
     join(manager.rootDirectory, 'memory.yaml'),
     JSON.stringify({
       trigger: { every: 2 },
+      recommendation: false,
       implementation: { ref: memory.id },
     }),
   );
@@ -431,6 +460,7 @@ test('loop defaults and explicit rules agree across continue, break and multiple
       join(f.manager.rootDirectory, 'memory.yaml'),
       JSON.stringify({
         trigger: memoryRule,
+        recommendation: false,
         implementation: { ref: memory.id },
       }),
     );
@@ -491,7 +521,7 @@ test('loop defaults and explicit rules agree across continue, break and multiple
   );
 });
 
-test('step triggers and loop cadence select their serial boundaries', async (t) => {
+test('loop and after-step counters combine with a single final sweep', async (t) => {
   const call = { id: 'work', type: 'invoke', use: 'driver' };
   const loop = { id: 'train', type: 'loop', maxIterations: 2, steps: [call] };
   const scenarios: {
@@ -501,50 +531,43 @@ test('step triggers and loop cadence select their serial boundaries', async (t) 
     expected: string[];
   }[] = [
     {
-      name: 'after the whole loop',
-      trigger: { on: 'after-step', step: 'train' },
+      name: 'loop',
+      trigger: { on: 'loop' },
       steps: [loop],
-      expected: ['steps/train'],
+      expected: ['steps/train/iteration-0', 'steps/train/iteration-1'],
     },
     {
       name: 'after-step',
       trigger: { on: 'after-step', step: 'work' },
       steps: [loop],
       expected: [
+        'steps',
         'steps/train/iteration-0/work',
         'steps/train/iteration-1/work',
       ],
     },
     {
-      name: 'before the second call',
-      trigger: { on: 'before-step', step: 'work', every: 2 },
+      name: 'final before every threshold',
+      trigger: { on: 'loop', every: 3 },
       steps: [loop],
-      expected: ['steps/train/iteration-1/work'],
+      expected: ['steps/train/iteration-1'],
     },
     {
-      name: 'loop counts across top-level loops',
-      trigger: { on: 'loop', every: 2 },
-      steps: [
-        { ...structuredClone(loop), id: 'prepare', maxIterations: 1 },
-        loop,
-      ],
-      expected: ['steps/train/iteration-0'],
-    },
-    {
-      name: 'only a branch contains a loop',
-      steps: [{ id: 'branch', type: 'if', if: true, then: { steps: [loop] } }],
-      expected: ['steps'],
+      name: 'after entire loop',
+      trigger: { on: 'after-step', step: 'train' },
+      steps: [loop],
+      expected: ['steps/train'],
     },
     {
       name: 'zero iterations',
       steps: [{ ...loop, while: false }],
-      expected: [],
+      expected: ['steps'],
     },
     {
       name: 'loopless below frequency',
       trigger: { every: 2 },
       steps: [call],
-      expected: [],
+      expected: ['steps'],
     },
     { name: 'loopless default', steps: [call], expected: ['steps'] },
   ];
@@ -555,12 +578,7 @@ test('step triggers and loop cadence select their serial boundaries', async (t) 
         contract: memoryContract,
         configSchema: {},
         create: async () => ({
-          execute: async (input) => ({
-            status: 'no-change',
-            resourceRef: object(input).resourceRef!,
-            changeRef: null,
-            reason: 'unchanged',
-          }),
+          execute: async (input) => noChanges(input),
           dispose: async () => {},
         }),
       };
@@ -578,11 +596,27 @@ test('step triggers and loop cadence select their serial boundaries', async (t) 
       t.after(() => f.dispose());
       await writeFile(
         join(f.manager.rootDirectory, 'memory.yaml'),
-        JSON.stringify({ trigger, implementation: { ref: generator.id } }),
+        JSON.stringify({
+          trigger,
+          recommendation: false,
+          implementation: { ref: generator.id },
+        }),
       );
       await f.run();
       const runs = await f.manager.facts.list('evolution-runs');
       assert.deepEqual(runs.map((r) => r.triggerPath).sort(), expected);
-      assert.ok(runs.every((r) => r.status === 'no-change'));
+      assert.ok(
+        runs.every(
+          (r) =>
+            r.status === 'no-change' ||
+            (r.triggerPath === 'steps' && r.status === 'skipped'),
+        ),
+      );
+      assert.equal(
+        runs.flatMap((r) =>
+          Array.isArray(r.processedRefs) ? r.processedRefs : [],
+        ).length,
+        steps[0].while === false ? 0 : steps[0].type === 'loop' ? 2 : 1,
+      );
     });
 });

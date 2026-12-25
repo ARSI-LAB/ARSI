@@ -24,6 +24,9 @@ import {
 import { renderTaskMessage } from '../shared/agent-editing/task-message.js';
 import { proposerExecutionContext } from './execution-context.js';
 import { metricEvidence } from './metric-evidence.js';
+import { proposeAuthored } from './authored.js';
+import { proposeSkill } from './skill.js';
+import { proposeSingleSource } from './source.js';
 import { checkProposerAgent } from './doctor.js';
 
 export const createProposerAgent: OperationDefinition<
@@ -37,7 +40,21 @@ export const createProposerAgent: OperationDefinition<
   return {
     async execute(input, context) {
       const parent = await context.readCandidate(input.parent);
+      if (config.delivery === 'skill')
+        return proposeSkill(config, context, input, parent);
       const metadata = await context.applicationMetadata();
+      if (config.delivery === 'authored')
+        return proposeAuthored(config, context, input, parent, metadata.target);
+      if (config.delivery === 'files') {
+        const proposal = await proposeSingleSource(
+          config,
+          context,
+          input,
+          parent,
+          metadata.target,
+        );
+        if (proposal) return proposal;
+      }
       const refs = editEvidenceRefs(input);
       const view = config.evidenceView ?? 'execution';
       const detailed =

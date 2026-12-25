@@ -1,4 +1,5 @@
 import { scopeFacts } from '../storage/experiments.js';
+import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
@@ -733,4 +734,13 @@ export class MemoryApplication extends SnapshotApplication {
   constructor(options: ApplicationOptions) {
     super(options, 'memory-revisions');
   }
+}
+
+export function openSnapshots(
+  kind: RuntimeEvolutionKind,
+  options: ApplicationOptions,
+): MemoryApplication | RevisionApplication {
+  if (kind === 'memory') return new MemoryApplication(options);
+  if (kind === 'reflection') return new RevisionApplication(options);
+  throw new Error('Unknown snapshot kind: ' + kind);
 }

@@ -201,7 +201,7 @@ test('Reflection returns invalid numeric edits for correction and the next call 
   assert.equal(revisions.length, 1);
   assert.deepEqual(revisions[0]!.changedBindings, ['proposer']);
   await assert.rejects(
-    manager.reflection().apply(string(revisions[0]!.ref)),
+    manager.snapshots('reflection').apply(string(revisions[0]!.ref)),
     /binding parameters/,
   );
   assert.equal(
@@ -284,7 +284,7 @@ test('a plugin without resources can tune booleans and enums before its next cal
   assert.equal(revisions.length, 1);
   assert.deepEqual(revisions[0]!.sourceRoots, []);
   await assert.rejects(
-    manager.reflection().apply(string(revisions[0]!.ref)),
+    manager.snapshots('reflection').apply(string(revisions[0]!.ref)),
     /binding parameters/,
   );
 });
@@ -401,7 +401,7 @@ test('before-step delivers structured configuration on the triggering call and k
     1,
   );
   await assert.rejects(
-    manager.reflection().apply(string(revisions[0]!.ref)),
+    manager.snapshots('reflection').apply(string(revisions[0]!.ref)),
     /binding parameters/,
   );
 });

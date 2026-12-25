@@ -97,6 +97,34 @@ export function formatDoctorSummary(
     `${passed} passed, ${failed.length} failed, ${unchecked.length} unchecked.`,
   ];
 
+  const inputs = report.checks.find(
+    (check) => check.id === 'harness.inputs',
+  )?.details;
+  if (inputs) {
+    lines.push('', 'Harness inputs');
+    for (const [key, value] of Object.entries(inputs)) {
+      if (value === null) continue;
+      if (
+        key === 'installation' &&
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value)
+      ) {
+        for (const field of [
+          'home',
+          'version',
+          'resources',
+          'disabledResources',
+          'omitted',
+          'skipped',
+          'limitations',
+        ]) {
+          if (value[field] !== undefined)
+            lines.push('  ' + field + '  ' + JSON.stringify(value[field]));
+        }
+      } else lines.push('  ' + key + '  ' + JSON.stringify(value));
+    }
+  }
   if (failed.length) lines.push('', 'Failed checks');
   for (const check of failed) {
     lines.push(describeCheck(check));

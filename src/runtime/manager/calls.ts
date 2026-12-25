@@ -3,6 +3,11 @@ import type {
   OperationCharge,
   CallOutcome,
 } from '../storage/experiment-records.js';
+import { activeTools } from '../services/agent-execution/runtime-tools.js';
+import {
+  isEvolutionBinding,
+  scopeEvolutionCall,
+} from '../evolution/bindings.js';
 import { persistFact } from '../storage/persistence-error.js';
 import {
   AgentDeliveryIncompleteError,
@@ -15,8 +20,6 @@ import { agentContract } from '../../contracts/index.js';
 import { artifactSelectorContract } from '../../contracts/plugin-types/selector-artifacts.js';
 import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
 import { assertOwnedAgentProject } from '../../shared/agent-project.js';
-import { pinnedMemory } from '../evolution/memory-delivery.js';
-import type { ActiveMemory } from '../evolution/memory.js';
 import type {
   Binding,
   RuntimeContext,
@@ -50,7 +53,8 @@ import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
-interface CallExecutorOptions {
+export interface CallExecutorOptions {
+  evidenceTime?: () => number;
   records: ExperimentRecords;
   protocolDigest?: string;
   registry: Registry;
@@ -59,7 +63,8 @@ interface CallExecutorOptions {
   repairs?: ReadonlyMap<string, JsonObject>;
   grantedFields?(binding: string): string[];
   sources?: ReadonlyMap<string, string[]>;
-  memoryForBinding?(bindingId: string): ActiveMemory | null;
+  /** Keep the call's logical identity while leasing the selected live binding. */
+  aliases?: ReadonlyMap<string, string>;
   retryCalls?: ReadonlyMap<string, JsonObject>;
   retryRef?: string;
   onReusedCall?(receipt: JsonObject): void;
@@ -87,7 +92,7 @@ export interface CallExecutor {
   readonly pending: number;
   close(): void;
   idle(): Promise<void>;
-  unconfirmed(): Promise<void>;
+  unconfirmed(): Promise<string[]>;
 }
 
 interface AgentCallOptions {
@@ -223,8 +228,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     let definition: OperationDefinition;
     let agentInput: JsonObject | undefined;
     let project: string | undefined;
+    const instanceId = options.aliases?.get(bindingId) ?? bindingId;
     try {
-      const selected = options.binding(bindingId);
+      const selected = options.binding(instanceId);
       if (!selected) throw new Error(`Unknown binding ${bindingId}`);
       definition = options.registry.get(selected.plugin);
       json(input);
@@ -305,16 +311,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       return output;
     };
     const evolutionCall =
-      bindingId === '_memory' ||
-      bindingId === '_reflection' ||
-      optionalCalls.has(caller.callId);
-    const memory = evolutionCall
-      ? null
-      : (options.memoryForBinding?.(bindingId) ?? null);
+      isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
     const job = (async (): Promise<JsonValue> => {
-      let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
-        [pinnedMemory]: memory,
-      });
+      let ctx = scopeEvolutionCall(context(bindingId, callId, caller));
       const parentSignal = ctx.signal;
       if (deadlineSignal)
         ctx = ctx.extend({ signal: deadlineSignal, [timedAgentCall]: callId });
@@ -336,9 +335,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ? options.onReusedCall
           : undefined;
       // Read the active binding after the receipt lookup, in the same turn as lease acquisition.
-      const binding = options.binding(bindingId);
+      const binding = options.binding(instanceId);
       if (!binding) throw new Error(`Unknown binding ${bindingId}`);
-      const revisionRef = options.revisionRefs[bindingId];
+      const revisionRef = options.revisionRefs[instanceId];
       const policyRevisionRef = options.policyRevision?.();
       const bindingConfigDigest =
         policyRevisionRef !== undefined ? digest(binding.config) : undefined;
@@ -392,6 +391,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const output = checkedOutput(prior.output);
         if (agentInput?.capture)
           await verifyEditSnapshot(ctx, string(object(output).snapshotRef));
+        if (agentInput)
+          activeTools(ctx)?.restoreReceipt?.(object(prior.metadata ?? {}));
         if (agentInput && caller.callId !== 'root')
           await records.reuseAgent(prior, caller.idempotencyKey);
         reportReuse?.(prior);
@@ -461,7 +462,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           },
         });
       }
-      const lease = await options.operation(bindingId, binding);
+      const lease = await options.operation(instanceId, binding);
       ctx = ctx.extend({ event: lease.event });
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
@@ -503,6 +504,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             directory: join(ctx.directory, 'attempts', attemptId),
           });
         }
+        // Keep the scoped identity even when the process stops before tool
+        // metadata can be published with the final receipt.
+        const toolKey = agentInput && activeTools(ctx)?.replayKey;
         const receipt: JsonObject = {
           ...info,
           ...(options.protocolDigest
@@ -526,6 +530,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ? {
                 agentBindingDigest: digest(binding.config),
                 agentDeliveryKey: deliveryKey,
+                ...(toolKey ? { agentToolKey: toolKey } : {}),
                 ...(traceAttemptId ? { traceAttemptId } : {}),
               }
             : {}),
@@ -535,18 +540,14 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             : {
                 agentProjectArtifactRef: projectArtifactRef,
               }),
-          startedAt: new Date().toISOString(),
+          startedAt: new Date(
+            options.evidenceTime?.() ?? Date.now(),
+          ).toISOString(),
           ...(recoveredFrom ? { recoveredFrom } : {}),
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
           ...(repaired ? { repairId: repair!.id! } : {}),
         };
-        const startAttempt = async (operation?: OperationCharge) => {
-          await mkdir(ctx.directory, { recursive: true });
-          await records.startCall(receipt, operation, prior ?? undefined);
-        };
-        if (traceAttemptId) await startAttempt();
-        else await admit(ctx, startAttempt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
         const label = callLabel(
@@ -565,7 +566,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           const durationMs = performance.now() - start;
           return { durationMs, duration: formatDuration(durationMs) };
         };
-        logger.debug('Running {label}', { ...info, label, activeTask });
         let committed = false;
         const reported = new Set<string>();
         const granted =
@@ -583,12 +583,26 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const commit = (value: CallOutcome): Promise<boolean> => {
           const write = writes.then(async () => {
             if (committed) return false;
+            const toolMetadata =
+              agentInput &&
+              activeTools(ctx)?.receiptMetadata?.(bindingId, agentInput);
             await records.finishCall(receipt, {
               ...value,
               ...(reported.size ? { usedRevisionFields: [...reported] } : {}),
-              finishedAt: new Date().toISOString(),
+              ...(toolMetadata
+                ? {
+                    metadata: {
+                      ...object(receipt.metadata ?? {}),
+                      ...toolMetadata,
+                    },
+                  }
+                : {}),
+              finishedAt: new Date(
+                options.evidenceTime?.() ?? Date.now(),
+              ).toISOString(),
             });
             committed = true;
+            uncertain.delete(callId);
             return true;
           });
           writes = write.then(
@@ -597,7 +611,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           );
           return write;
         };
-        uncertain.set(callId, async () => {
+        const markUnknown = async (): Promise<void> => {
           if (
             await commit({
               status: 'unknown',
@@ -622,7 +636,28 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               options.diagnose('rsi/call-unknown', error);
             }
           }
-        });
+        };
+        const startAttempt = async (operation?: OperationCharge) => {
+          await mkdir(ctx.directory, { recursive: true });
+          if (!accepting)
+            throw new Error('Experiment no longer accepts business calls');
+          const opening = records.startCall(
+            receipt,
+            operation,
+            prior ?? undefined,
+          );
+          // A terminal receipt must follow its start, even if cancellation came first.
+          uncertain.set(callId, () => opening.then(markUnknown));
+          try {
+            await opening;
+          } catch (error) {
+            uncertain.delete(callId);
+            throw error;
+          }
+        };
+        if (traceAttemptId) await startAttempt();
+        else await admit(ctx, startAttempt);
+        logger.debug('Running {label}', { ...info, label, activeTask });
         let output: JsonValue;
         try {
           const decision = await ctx.event.waterfall(
@@ -742,7 +777,6 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           throw error;
         } finally {
           childFailures.delete(callId);
-          uncertain.delete(callId);
           logger.trace('Settled {label}', {
             ...info,
             label,
@@ -845,6 +879,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     },
     async unconfirmed() {
       await Promise.allSettled([...uncertain.values()].map((mark) => mark()));
+      return [...uncertain.keys()];
     },
   };
 }

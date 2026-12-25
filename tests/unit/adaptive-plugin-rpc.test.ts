@@ -276,10 +276,7 @@ test('C05 derived branch, state, memory and prompt observations stay excluded af
     await restrictDerivedObservations(
       {
         context: new RuntimeContext(),
-        identity: 'test',
-        capturedAt: 'now',
         kind,
-        observe: {},
       },
       structuredClone(calls),
       blocked,

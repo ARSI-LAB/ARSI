@@ -31,6 +31,8 @@ export interface AgentDeliveryOptions {
       signal: AbortSignal,
     ): Promise<{ result: JsonObject; edits?: FileTreeFile[] }>;
   };
+  /** Maximum delivery supplements after the initial round. Defaults to 3, in the range 0–3. */
+  maxSupplements?: number;
   /** Return 'already-accepted' to acknowledge a repeat without recording another delivery. */
   validateTool?(
     name: string,
@@ -38,7 +40,12 @@ export interface AgentDeliveryOptions {
     accepted: AgentToolCall[],
     signal: AbortSignal,
   ): void | 'already-accepted' | Promise<void | 'already-accepted'>;
-  missingDelivery?(accepted: AgentToolCall[], text: string): string | undefined;
+  /** Request a supplement within this call's budget, or accept the response. */
+  missingDelivery?(
+    accepted: AgentToolCall[],
+    text: string,
+    signal: AbortSignal,
+  ): string | undefined | Promise<string | undefined>;
   /** Check a captured file tree. OperationRejectedError requests repair of that path. */
   validateFile?(
     path: string,
@@ -52,6 +59,8 @@ export type AgentInput = {
   message: string;
   cwd: string;
   role?: string;
+  /** Runtime-supplied reference material, separate from the original user task. */
+  memory?: { guidance: string; findings: JsonObject[] };
   tools?: AgentTool[];
   /** Supplied to the backend only by Runtime when continuing a confirmed round. */
   sessionId?: string;
@@ -74,6 +83,15 @@ export const agentContract = defineContract({
       cwd: { type: 'string', minLength: 1 },
       role: { type: 'string', pattern: '^[a-z0-9]+(?:-[a-z0-9]+)*$' },
       message: { type: 'string', minLength: 1, pattern: '\\S' },
+      memory: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['guidance', 'findings'],
+        properties: {
+          guidance: { type: 'string', minLength: 1 },
+          findings: { type: 'array', items: { type: 'object' } },
+        },
+      },
       tools: {
         type: 'array',
         items: {

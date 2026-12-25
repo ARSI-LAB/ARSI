@@ -85,7 +85,7 @@ async function fixture(t: TestContext): Promise<{
       schemaVersion: 'rsi.recipe/v1',
       id: 'doctor-business',
       application: {
-        plugin: 'application.agentbundle',
+        plugin: 'application.harness',
         config: {
           target: { schema: join(root, 'target.yaml') },
           baseline: { directory: baseline },
@@ -122,12 +122,7 @@ async function fixture(t: TestContext): Promise<{
   };
 }
 
-for (const id of [
-  'proposer.agent',
-  'memory.agent',
-  'reflection.agent',
-  'selector.artifact',
-]) {
+for (const id of ['proposer.agent', 'reflection.agent', 'selector.artifact']) {
   test(`${id} prepares an editing project without invoking an Agent and reports a missing prompt`, async (t) => {
     const f = await fixture(t);
     const working = f.probe(id, { agentRef: 'agent', prompt: f.prompt });
@@ -176,7 +171,7 @@ for (const id of [
 
 test('editor checks diagnose missing skill instructions and reject duplicate roles and skills', async (t) => {
   const f = await fixture(t);
-  const missingSkill = f.probe('memory.agent', {
+  const missingSkill = f.probe('proposer.agent', {
     agentRef: 'agent',
     prompt: f.prompt,
     skills: [join(f.root, 'missing-skill')],
@@ -303,7 +298,7 @@ test('proposer.pareto-evolution checks module identities and the real baseline f
     {
       ...artifact.recipe.toJSON(),
       application: {
-        plugin: 'application.agentbundle',
+        plugin: 'application.harness',
         config: { target: { schema: {} }, baseline: { artifactRef } },
       },
     },

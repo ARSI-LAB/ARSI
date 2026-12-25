@@ -1,57 +1,89 @@
-import type { RuntimeEvolutionAgentConfig } from './schema.js';
+import { readFile } from 'node:fs/promises';
 import type {
   MemoryInput,
   MemoryOutput,
   OperationDefinition,
 } from '../../contracts/index.js';
-import { string } from '../../shared/json.js';
-import { editResource } from '../shared/agent-editing/index.js';
-import { agentEditorDoctorRules } from '../shared/agent-editing/doctor.js';
+import { invokeAgentWithResult } from '../../shared/agent-result.js';
 import {
-  evolutionContext,
-  evolutionTaskVariables,
-} from '../shared/agent-editing/evolution-context.js';
-import { renderTaskMessage } from '../shared/agent-editing/task-message.js';
+  analysisPlanToolSchema,
+  parseAnalysisPlan,
+  parseReview,
+  reviewToolSchema,
+  type MemoryAgentConfig,
+} from './schema.js';
 
 export const createMemoryAgent: OperationDefinition<
   MemoryInput,
   MemoryOutput,
-  RuntimeEvolutionAgentConfig
+  MemoryAgentConfig
 >['create'] = async (config, ctx) => {
-  ctx.event?.on('rsi/doctor', (request) => agentEditorDoctorRules(request));
+  const prompt = async (name: string): Promise<string> =>
+    readFile(new URL('./' + name + '.md', import.meta.url), 'utf8');
+  const [lead, analyzer, organizer] = await Promise.all(
+    ['lead_system', 'analyzer_system', 'organizer_system'].map(prompt),
+  );
+  const prompts = { lead, analyzer, organizer };
+  ctx.event?.on('rsi/doctor', () => [
+    {
+      id: 'prompts',
+      reason: 'Restore the bundled Memory role prompts.',
+      async check() {
+        const recommender = await prompt('recommender_system');
+        return [...Object.values(prompts), recommender].every((value) =>
+          Boolean(value?.trim()),
+        );
+      },
+    },
+  ]);
   return {
     async execute(input, context) {
-      const evidence = await evolutionContext(
-        'memory',
-        input.evidenceRefs,
+      if (!context.memory)
+        throw new Error('Memory requires a Runtime consolidation scope.');
+      return context.memory.runPolicy(
         context,
+        config.policyRef,
+        async (stage) => {
+          const { role, tools, cwd, validateResult } = stage;
+          const request = {
+            cwd,
+            tools,
+            message: [
+              prompts[role],
+              JSON.stringify({
+                constraints: input.constraints,
+                ...stage.request,
+              }),
+            ].join('\n\n'),
+          };
+          if (role === 'lead')
+            return invokeAgentWithResult(
+              stage.context,
+              config.agentRef,
+              request,
+              {
+                description: 'Submit the completed analysis plan.',
+                inputSchema: analysisPlanToolSchema,
+                parse: parseAnalysisPlan,
+                validateResult,
+              },
+            );
+          return invokeAgentWithResult(
+            stage.context,
+            config.agentRef,
+            request,
+            {
+              description:
+                role === 'analyzer'
+                  ? 'Submit the review of the assigned calls.'
+                  : 'Submit the reconciliation report.',
+              inputSchema: reviewToolSchema,
+              parse: parseReview,
+              validateResult,
+            },
+          );
+        },
       );
-      const updated = await editResource(
-        config,
-        input,
-        input.resourceRef,
-        context,
-        await renderTaskMessage(
-          context,
-          config.messageTemplates,
-          `Update experiment memory for the following objective:\n\n${input.goal}`,
-          evolutionTaskVariables(input.goal, evidence),
-        ),
-        evidence,
-      );
-      if (updated.changeRef === null)
-        return {
-          status: 'no-change',
-          resourceRef: input.resourceRef,
-          changeRef: null,
-          reason: updated.reason,
-        };
-      return {
-        status: 'updated',
-        resourceRef: string(updated.resourceRef),
-        changeRef: updated.changeRef,
-        reason: updated.reason,
-      };
     },
     async dispose() {},
   };

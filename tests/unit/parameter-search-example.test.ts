@@ -59,8 +59,11 @@ test('vLLM tuning example uses AgentX against the Application endpoint with matc
       },
     );
     const config = loaded.experiment;
-    assert.equal(config.solver.name, 'agentx-replay');
-    assert.equal(config.solver.config.tokenizer, 'fixture/tokenizer');
+    assert.equal(config.components.driver!.name, 'agentx-replay');
+    assert.equal(
+      config.components.driver!.config.tokenizer,
+      'fixture/tokenizer',
+    );
     assert.equal(config.services.default!.endpoint, 'http://127.0.0.1:8004/v1');
     assert.equal(config.services.default!.maxTokens, undefined);
     const workload = config.benchmark.config;

@@ -6,6 +6,6 @@ export function apply(ctx) {
     name: 'skill:instructions',
     order: 3300,
     interpolate: false,
-    text: readFileSync(new URL('../../prompt.md', import.meta.url), 'utf8'),
+    text: readFileSync(new URL('./prompt.md', import.meta.url), 'utf8'),
   });
 }

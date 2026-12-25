@@ -9,12 +9,12 @@ import {
 export function conditions(
   config: SdkEvaluatorConfig,
   snapshot: JsonObject | null,
-  _execution: JsonObject,
+  execution: JsonObject,
 ): JsonObject {
   const run = snapshot ? plain(snapshot.run) : {};
   const source = run.source ?? null;
   const identity = run.identity ?? null;
-  const solver = nullableObject(run.solverProvenance);
+  const solver = nullableObject(run.runtimeProvenance);
   const fixed = object(clone(config));
   const unresolved: string[] = [];
   for (const value of Object.values(plain(fixed.services))) {
@@ -36,14 +36,22 @@ export function conditions(
   }
   delete fixed.output;
   const r = plain(fixed.run);
-  delete r.taskIds;
-  delete r.maxTasks;
+  delete r.unitIds;
+  delete r.maxUnits;
   delete r.sampling;
   fixed.run = r;
-  const b = object(fixed.benchmark);
+  const b = object(fixed.evaluation);
   const s = plain(b.solver);
   const sc = plain(s.config);
-  delete sc.path;
+  const sourceCandidate =
+    execution.root === 'source' ||
+    (execution.root === 'project' && execution.editSource === true);
+  if (execution.root === 'project' || sourceCandidate)
+    delete plain(sc.runtime).path;
+  const resources = plain(sc.resources);
+  delete resources.path;
+  if (!Object.keys(resources).length) delete sc.resources;
+  // A temporary DSH profile location is local to the evaluation attempt.
   delete sc.dshhome;
   delete sc.dshprofile;
   s.config = sc;
@@ -57,8 +65,27 @@ export function conditions(
   if (!solver) reasons.push('SDK solver provenance unavailable');
   const solverFixed = solver ? object(clone(solver)) : null;
   if (solverFixed) {
-    delete solverFixed.bundle;
+    if (solverFixed.harness === 'pi') delete solverFixed.artifact;
+    if (
+      solverFixed.runtimeRecipeContent &&
+      solverFixed.runtimeSourceContent &&
+      ['pi', 'deepagents', 'jiuwenswarm'].includes(String(solverFixed.harness))
+    ) {
+      // The installation also contains the editable resource tree. Source,
+      // recipe, tool policy and dependency identities remain fixed.
+      delete solverFixed.runtimeContent;
+    }
+    delete solverFixed.solverResourceContent;
+    delete solverFixed.solverSkillCount;
     delete solverFixed.installation;
+    if (sourceCandidate)
+      for (const key of [
+        'runtimeContent',
+        'runtimeSourceContent',
+        'runtimeArtifactContent',
+        'runtimeRecipeContent',
+      ])
+        delete solverFixed[key];
   }
   return {
     protocol: 1,
@@ -78,7 +105,15 @@ export function conditions(
           )
         : [],
     },
-    candidateFactors: ['candidateRef', 'bundleDigest', 'artifactDigest'],
+    candidateFactors: [
+      'candidateRef',
+      'resourceDigest',
+      'artifactDigest',
+      ...(sourceCandidate ? ['runtimeSourceContent'] : []),
+      ...(sourceCandidate && solver?.runtimeArtifactContent
+        ? ['runtimeArtifactContent']
+        : []),
+    ],
   };
 }
 function environmentConditions(raw: JsonObject): JsonObject {

@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { join, dirname, resolve } from 'node:path';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { digest, object, string, strings } from '../../src/shared/json.js';
-import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { readYaml } from '../../src/shared/yaml.js';
 import { readArtifactFiles } from '../../src/runtime/storage/index.js';
 import {
   requireIsolation,
@@ -352,7 +352,7 @@ export async function validateManifest(
     equal(data.evaluationProtocol, protocol, 'evaluation protocol');
     equal(object(data.watchdog).mode, 'repair', 'Watchdog');
     const app = object(data.application);
-    equal(app.plugin, 'application.agentbundle', 'Application');
+    equal(app.plugin, 'application.harness', 'Application');
     const appConfig = object(app.config);
     equal(
       digest(
@@ -398,7 +398,8 @@ export async function validateManifest(
       'dataset',
     );
     equal(
-      object(object(object(benchmark.solver).config).runtime).version,
+      object(object(object(object(grading.evaluation).solver).config).runtime)
+        .version,
       version,
       'DSH version',
     );
@@ -414,7 +415,10 @@ export async function validateManifest(
     );
     equal(object(grading.environment).name, 'docker', 'environment');
     equal(object(grading.scheduler).concurrency, concurrency, 'concurrency');
-    if (object(grading.run).includeTaskAnswer)
+    if (
+      object(grading.evaluation).includeTaskAnswer ||
+      object(grading.run).includeTaskAnswer
+    )
       throw new Error('Answer disclosure is forbidden');
     const memory = await readYaml(
       resolve(root, string(object(data.memory).configFile)),

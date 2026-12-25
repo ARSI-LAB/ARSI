@@ -5,6 +5,13 @@ import { createServer, type ServerResponse } from 'node:http';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { memoryTools } from '../../src/runtime/evolution/memory-tool-definitions.js';
+import { MemoryTools } from '../../src/runtime/evolution/memory-tools.js';
+import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
+import {
+  runtimeTools,
+  type RuntimeTools,
+} from '../../src/runtime/services/agent-execution/runtime-tools.js';
 import { object } from '../../src/shared/json.js';
 import type {
   AgentInput,
@@ -151,14 +158,16 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
   const invoke = async (
     project: string,
     message: string,
-    extra: Pick<AgentInput, 'tools' | 'capture'> = {},
+    extra: Pick<AgentInput, 'tools' | 'capture' | 'memory'> = {},
     agentDelivery?: AgentDeliveryOptions,
+    review?: RuntimeTools,
   ) => {
     const id = 'call-' + serial++;
     const scope = context.extend({
       directory: join(directory, id),
       callId: id,
       agentDelivery,
+      ...(review ? { [runtimeTools]: review } : {}),
     });
     const ref = await scope.artifacts.capture(project);
     const input = join(
@@ -203,6 +212,16 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
       }
     },
     definition: registry.get(piDefinition.id),
+    runReview: (review: RuntimeTools) =>
+      invoke(
+        cwd,
+        agentTaskMessage,
+        { tools: memoryTools('recommender') },
+        undefined,
+        review,
+      ),
+    runWithMemory: (memory: AgentInput['memory']) =>
+      invoke(cwd, agentTaskMessage, { memory, tools: memoryTools('consumer') }),
     runFreeForm: (message: string, capture?: string[]) =>
       invoke(cwd, message, capture ? { capture } : {}),
     run: (agentDelivery?: AgentDeliveryOptions, tools?: AgentInput['tools']) =>
@@ -397,6 +416,135 @@ test('Pi uses the workspace instructions, default tools, and on-demand skill con
     assert.match(JSON.stringify(fixture.requests[1]), /WORKSPACE_SKILL_BODY/);
   } finally {
     await fixture.close();
+  }
+});
+
+test('Pi text-only workers expose no native tools and reject Memory tools before a model request', async (t) => {
+  const fixture = await modelFixture([{ content: '{"ok":true}' }], {
+    textOnly: true,
+  });
+  t.after(() => fixture.close());
+  assert.equal((await fixture.runFreeForm('Return JSON.')).text, '{"ok":true}');
+  assert.deepEqual(fixture.requests[0]!.tools ?? [], []);
+  await assert.rejects(
+    fixture.run(undefined, memoryTools('analyzer')),
+    /Text-only workers reject delegated tools/,
+  );
+  assert.equal(fixture.requests.length, 1);
+});
+
+test('Pi retains native tools during review and adds reference findings to the business system prompt once', async (t) => {
+  const fixture = await modelFixture([
+    { tool: { name: 'memory_search', arguments: '{"query":"batch"}' } },
+    { content: '[]' },
+    { content: 'done' },
+  ]);
+  t.after(() => fixture.close());
+  const output = await fixture.runReview({
+    handles: (name) =>
+      memoryTools('recommender').some((tool) => tool.name === name),
+    async execute(name, input, validate) {
+      validate(input);
+      assert.equal(name, 'memory_search');
+      assert.deepEqual(input, { query: 'batch' });
+      return [{ topic: 'concurrency limits' }];
+    },
+  });
+  assert.deepEqual(output, { text: '[]' });
+  const names = (index: number) =>
+    (fixture.requests[index]!.tools as JsonObject[])
+      .map((t) => object(t.function).name)
+      .sort();
+  assert.deepEqual(names(0), [
+    'bash',
+    'edit',
+    'material_path',
+    'memory_read',
+    'memory_search',
+    'read',
+    'write',
+  ]);
+  assert.match(JSON.stringify(fixture.requests[1]), /concurrency limits/);
+  await fixture.runWithMemory({
+    guidance: 'Review these conditions',
+    findings: [
+      {
+        topic: 'Batch size',
+        finding: 'try a lower value',
+        total: 3,
+        injected: 1,
+      },
+    ],
+  });
+  const messages = fixture.requests[2]!.messages as JsonObject[];
+  assert.deepEqual(messages.find((m) => m.role === 'user')?.content, [
+    { type: 'text', text: agentTaskMessage },
+  ]);
+  const instructions = JSON.stringify(
+    messages.filter((m) => m.role === 'system' || m.role === 'developer'),
+  );
+  assert.equal(instructions.match(/Review these conditions/g)?.length, 1);
+  assert.equal(instructions.match(/try a lower value/g)?.length, 1);
+  assert.deepEqual(names(2), names(0));
+});
+
+test('Pi can page past an oversized line and a limited read in a complete Memory file', async (t) => {
+  const lookup = { name: 'material_path', arguments: '' };
+  const first = { name: 'read', arguments: '' };
+  const page = { name: 'read', arguments: '' };
+  const last = { name: 'read', arguments: '' };
+  const f = await modelFixture([
+    { tool: lookup },
+    { tool: first },
+    { tool: page },
+    { tool: last },
+    { content: '[]' },
+  ]);
+  t.after(() => f.close());
+  const lib = new ExperienceLibrary(f.directory, 'fixture');
+  const text =
+    'oversized-'.repeat(140000) +
+    '\n' +
+    'match first\n'.repeat(100) +
+    'match later\n'.repeat(150000) +
+    'Final evidence marker';
+  const ref = lib.saveMaterial({ name: 'trace', view: 'training', text });
+  const review = new MemoryTools({
+    role: 'recommender',
+    lib,
+    config: { evidenceView: 'training', maxMaterialBytes: 32768 },
+  });
+  review.grant({ evidence: [ref] });
+  lookup.arguments = JSON.stringify({ ref });
+  const result = await f.runReview({
+    handles: (name) => review.handles(name),
+    async execute(...args) {
+      const descriptor = object(await review.execute(...args));
+      first.arguments = JSON.stringify({ path: descriptor.path });
+      page.arguments = JSON.stringify({
+        path: descriptor.path,
+        offset: 2,
+        limit: 100,
+      });
+      last.arguments = JSON.stringify({
+        path: descriptor.path,
+        offset: 150101,
+      });
+      return descriptor;
+    },
+  });
+  assert.deepEqual(result, { text: '[]' });
+  assert.equal(f.requests.length, 5);
+  const inputs = f.requests.map((request) => JSON.stringify(request));
+  assert.match(inputs[1], /\.arsi-materials-/);
+  assert.match(inputs[2], /exceeds/);
+  assert.equal(inputs[3]!.match(/match first/g)?.length, 100);
+  assert.doesNotMatch(inputs[3], /match later|Final evidence marker/);
+  assert.match(inputs[4], /match later/);
+  assert.match(inputs[4], /Final evidence marker/);
+  for (const input of inputs) {
+    assert.doesNotMatch(input, /oversized-/);
+    assert.ok(Buffer.byteLength(input) < 64 * 1024);
   }
 });
 

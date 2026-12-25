@@ -1,241 +1,325 @@
-import { persistFact } from '../storage/persistence-error.js';
-import {
-  parseFileTree,
-  OperationRejectedError,
-  type ArtifactStore,
-  type FactStore,
-  type FileTreeFile,
-  type JsonObject,
+import type {
+  JsonObject,
+  MemoryInput,
+  MemoryOutput,
+  MemoryCallResult,
+  RuntimeContext,
 } from '../../contracts/index.js';
-import { canonical, digest, object, string } from '../../shared/json.js';
-import { inspectPath, stat, validateSnapshotEntry } from './snapshot-paths.js';
-import { excludedArtifactEntries } from '../../shared/artifact-entries.js';
-import type { RuntimeEvolutionResult } from './records.js';
+import { memoryContract } from '../../contracts/plugin-types/memory.js';
+import { digest, object } from '../../shared/json.js';
+import { errorText, isUnknownOutcome } from '../../shared/errors.js';
+import { parseConfig } from '../../shared/schema.js';
+import type { Recipe } from '../loaders/recipe.js';
+import { MemorySync } from '../services/memory-sync.js';
+import { ExperienceLibrary } from '../storage/experience-library.js';
+import { Dreaming, checkMemoryFailure } from './dreaming.js';
+import { MemoryHistory } from './memory-history.js';
+import { memoryProjection } from './memory-visibility.js';
+import type {
+  RuntimeEvolutionResult,
+  RuntimeEvolutionTerminalStatus,
+} from './records.js';
 import { runEvolutionCycle, type CycleOptions } from './runner.js';
-import type { MemoryConfig } from './validation.js';
+import type { MemoryConfig } from './schema.js';
 
-export interface ActiveMemory extends JsonObject {
-  ref: string;
-  artifactRef: string;
-  rootRef: string;
-}
-export function parseActiveMemory(value: unknown): ActiveMemory {
-  const record = object(value, 'active Memory');
+/** Online and backfill reviews use the same locked experiment identity. Never pass backend configuration. */
+export function memoryConstraints(recipe: Recipe): JsonObject {
   return {
-    ref: string(record.ref),
-    artifactRef: string(record.artifactRef),
-    rootRef: string(record.rootRef),
+    recipe: recipe.id,
+    ...(recipe.description ? { description: recipe.description } : {}),
+    application: recipe.application.pluginId,
+    policy: recipe.policy.id,
+    input: recipe.policyInput,
   };
 }
-/** A Memory version contains only ordinary non-executable UTF-8 files. */
-export function memoryFiles(raw: unknown): FileTreeFile[] {
-  const tree = parseFileTree(raw);
-  const paths = new Set(tree.files.map((file) => file.path));
-  for (const file of tree.files) {
-    validateSnapshotEntry(file.path);
-    if (
-      file.path
-        .split('/')
-        .some((part) => excludedArtifactEntries.includes(part))
-    )
-      throw new OperationRejectedError(
-        'Unsupported Memory snapshot entry: ' + file.path,
-      );
-    if (file.mode & 0o111)
-      throw new OperationRejectedError('Executable Memory file: ' + file.path);
-    const content = Buffer.from(file.base64, 'base64');
-    if (content.includes(0))
-      throw new OperationRejectedError('Binary Memory resource: ' + file.path);
-    try {
-      new TextDecoder('utf-8', { fatal: true }).decode(content);
-    } catch (cause) {
-      throw new OperationRejectedError(
-        'Invalid UTF-8 Memory resource: ' + file.path,
-        { cause },
-      );
-    }
-    const parts = file.path.split('/');
-    for (let count = 1; count < parts.length; count++)
-      if (paths.has(parts.slice(0, count).join('/')))
-        throw new OperationRejectedError(
-          'Memory file is also a directory: ' + file.path,
-        );
-  }
-  return tree.files;
-}
-export async function captureMemorySeed(
-  artifacts: ArtifactStore,
-  directory?: string,
-): Promise<string> {
-  if (directory) {
-    await inspectPath(directory);
-    const existing = await stat(directory);
-    if (existing) {
-      if (!existing.isDirectory())
-        throw new Error('Invalid Memory directory: ' + directory);
-      return artifacts.capture(directory);
-    }
-  }
-  return artifacts.putJson({ kind: 'file-tree', files: [] });
-}
-export async function initializeMemory(options: {
-  config: MemoryConfig;
-  experimentId: string;
-  sourceDirectory?: string;
-  facts: FactStore;
-  artifacts: ArtifactStore;
-  save(memory: ActiveMemory): Promise<void>;
-}): Promise<void> {
-  const { config, experimentId, facts, artifacts } = options;
-  const artifactRef = string(
-    config.seedArtifactRef,
-    'locked initial Memory artifact',
+export async function pullOnStartup(
+  context: RuntimeContext,
+  config: MemoryConfig,
+  diagnose: (name: string, error: unknown) => void,
+): Promise<void> {
+  if (!config.shared) return;
+  const sync = new MemorySync(
+    new ExperienceLibrary(context.dataDirectory, config.library),
+    config.shared,
+    config.maxMaterialBytes,
+    config.sharedBranch,
+    context.signal,
   );
-  memoryFiles(await artifacts.readJson(artifactRef));
-  const ref =
-    'memory-' + digest({ experimentId, artifactRef, seed: 'initial' });
-  const memory = { ref, rootRef: ref, artifactRef };
-  await persistFact(facts, 'memory-revisions', ref, {
-    ...memory,
-    resourceRef: artifactRef,
-    changeRef: null,
-    reason: 'Initial Memory snapshot',
-    experimentId,
-    parentRef: null,
-    parentArtifactRef: null,
-    kind: 'initial',
-    status: 'initial',
-    sourceDirectory: options.sourceDirectory ?? null,
-  });
-  await options.save(memory);
+  try {
+    await sync.pull();
+    for (const warning of sync.warnings)
+      diagnose('memory.shared', new Error(warning));
+  } catch (error) {
+    checkMemoryFailure(context, error);
+    diagnose('memory.shared', error);
+  }
 }
 interface MemoryOptions extends CycleOptions {
   config: MemoryConfig;
-  active(): ActiveMemory | null;
-  saveMemory(memory: ActiveMemory, evolutionId: string): Promise<void>;
+  trigger: MemoryInput['trigger'];
+  constraints?: JsonObject;
+  callIds?: string[];
 }
 export async function remember(
   options: MemoryOptions,
 ): Promise<RuntimeEvolutionResult> {
-  const { context, config } = options;
-  const includes = async (record: JsonObject): Promise<boolean> => {
-    let ref: string | null = options.active()?.ref ?? null;
-    const visited = new Set<string>();
-    while (ref && !visited.has(ref)) {
-      if (ref === record.memoryRef) return true;
-      visited.add(ref);
-      const parent = (await context.facts.read('memory-revisions', ref))
-        .parentRef;
-      ref = typeof parent === 'string' ? parent : null;
-    }
-    return false;
-  };
+  const { context, config, trigger, callIds } = options;
   return runEvolutionCycle(options, 'memory', {
-    includes,
-    parentsMatch: (record) =>
-      record.parentRef === (options.active()?.ref ?? null),
+    async includes() {
+      return false;
+    },
+    parentsMatch() {
+      return true;
+    },
     async execute(cycle) {
-      const { prior, identity } = cycle;
-      const parent = options.active();
-      if (prior?.status === 'validated') {
-        if (!(await includes(prior))) {
-          if (prior.parentRef !== (parent?.ref ?? null))
-            throw new Error(
-              'Memory recovery conflicts with the active snapshot',
-            );
-          cycle.assertScope();
-          await options.saveMemory(parseActiveMemory(prior.memory), identity);
-        }
-        return cycle.finish('activated', prior);
-      }
-      const evidence = await cycle.evidence();
-      if (!evidence.callCount)
-        return cycle.finish('skipped', {
-          reason: 'no usable observations in this evidence window',
+      context.signal.throwIfAborted();
+      const scoped = context.extend({ signal: cycle.signal });
+      const history = new MemoryHistory(scoped, config, options.dataset);
+      const recovered: MemoryCallResult[] = [];
+      const selected = await history.select(
+        trigger,
+        callIds,
+        false,
+        cycle.prior ? { prior: cycle.prior, results: recovered } : undefined,
+      );
+      // A saved running receipt has no confirmed outcome. Retain it for later backfill
+      // without presenting incomplete material to an Analyzer as a completed task.
+      for (const [callId, source] of selected) {
+        if (source.summary.callStatus !== 'running') continue;
+        selected.delete(callId);
+        recovered.push({
+          callId,
+          origin: context.experimentId,
+          fingerprint: source.fingerprint,
+          status: 'pending',
+          reason: 'No terminal receipt. The business outcome is unknown.',
         });
-      const input = {
-        goal: config.goal,
-        evidenceRefs: [string(evidence.ref)],
-        parentVersionRef: parent?.ref ?? null,
-        resourceRef: parent?.artifactRef ?? null,
-        editConstraints: {},
-      };
-      if (
-        prior?.status === 'prepared' &&
-        canonical(input) !== canonical(prior.input)
-      )
-        throw new Error('Prepared Memory input changed before recovery');
-      const parents = {
-        parentRef: parent?.ref ?? null,
-        parentArtifactRef: parent?.artifactRef ?? null,
-      };
-      await cycle.save('prepared', { ...parents, input });
-      const before = parent
-        ? memoryFiles(await context.artifacts.readJson(parent.artifactRef))
-        : [];
-      const previous = new Map(before.map((file) => [file.path, file]));
-      async function hasChanges(artifactRef: string): Promise<boolean> {
-        const raw = await context.artifacts.readJson(artifactRef);
-        const after = memoryFiles(raw);
-        for (const file of after) {
-          const original = previous.get(file.path);
-          if (original && original.mode !== file.mode)
-            throw new OperationRejectedError(
-              'Memory resource mode change denied: ' + file.path,
-            );
-        }
-        return (
-          before.length !== after.length ||
-          after.some((file) => previous.get(file.path)?.base64 !== file.base64)
-        );
       }
-      const result = object(
-        await cycle.invoke(input, async (artifactRef) => {
-          await hasChanges(artifactRef);
+      const earlierChanges =
+        recovered.some((entry) => entry.status === 'processed') &&
+        Array.isArray(cycle.prior?.changes)
+          ? cycle.prior.changes
+          : [];
+      const warnings: string[] = [];
+      let sync: MemorySync | undefined;
+      let syncStatus: Dreaming['syncStatus'];
+      if (config.shared) {
+        sync = new MemorySync(
+          history.lib,
+          config.shared,
+          config.maxMaterialBytes,
+          config.sharedBranch,
+          cycle.signal,
+        );
+        try {
+          await sync.pull();
+          for (const change of earlierChanges)
+            sync.restoreResolution(object(change));
+        } catch (error) {
+          checkMemoryFailure(scoped, error);
+          warnings.push(errorText(error));
+          syncStatus = 'failed';
+          sync = undefined;
+        }
+      }
+      const selectedIds = [...selected.keys()];
+      const sourceStamps = [...recovered, ...selected.values()].map(
+        ({ callId, fingerprint }) => ({
+          origin: context.experimentId,
+          callId,
+          fingerprint,
         }),
       );
-      const reason = result.reason;
-      if (typeof reason !== 'string')
-        throw new Error('Memory proposal reason must be a string');
-      if (result.status === 'no-change')
-        return cycle.finish('no-change', { reason, ...parents });
-      if (result.status !== 'updated')
-        throw new Error('Invalid Memory proposal');
-      const artifactRef = string(result.resourceRef),
-        changeRef = string(result.changeRef);
-      await context.artifacts.readJson(changeRef);
-      if (!(await hasChanges(artifactRef)))
-        return cycle.finish('no-change', { reason, ...parents });
-      const ref =
-        'memory-' +
-        digest({
-          experimentId: context.experimentId,
-          identity,
-          artifactRef,
-          ...parents,
+      const info = {
+        library: config.library,
+        origin: context.experimentId,
+        trigger,
+        callIds: sourceStamps.map((s) => s.callId),
+        sourceStamps,
+      };
+      const finish = async (
+        status: RuntimeEvolutionTerminalStatus,
+        results: MemoryCallResult[],
+        data: JsonObject,
+      ): Promise<RuntimeEvolutionResult> => {
+        const processedRefs = results
+          .filter((r) => r.status === 'processed')
+          .map(({ origin, callId }) => ({ origin, callId }));
+        const result = await cycle.finish(status, {
+          ...info,
+          ...data,
+          results,
+          processedRefs,
+          ...(syncStatus ? { syncStatus } : {}),
         });
-      const memory = { ref, artifactRef, rootRef: parent?.rootRef ?? ref };
-      const sourceDirectory = parent
-        ? (await context.facts.read('memory-revisions', parent.rootRef))
-            .sourceDirectory
-        : null;
-      await persistFact(context.facts, 'memory-revisions', ref, {
-        ...memory,
-        resourceRef: artifactRef,
-        sourceDirectory: sourceDirectory ?? null,
-        ...parents,
-        experimentId: context.experimentId,
-        kind: 'generated',
-        status: 'validated',
-        evolutionId: identity,
-        changeRef,
-        reason,
+        if (results.length || status !== 'skipped')
+          context.event.emit('rsi/memory-consolidated', {
+            experimentId: context.experimentId,
+            evolutionId: result.evolutionId,
+            library: config.library,
+            processedRefs,
+          });
+        return result;
+      };
+      if (!selected.size && sync && !sync.conflicts.size) {
+        try {
+          syncStatus = await sync.publish();
+        } catch (error) {
+          checkMemoryFailure(scoped, error);
+          syncStatus = 'failed';
+          warnings.push(errorText(error));
+        }
+      }
+      // A concurrent push can introduce conflicts even when there was no work at pull time.
+      if (!selected.size && !sync?.conflicts.size) {
+        if (sync) warnings.push(...sync.warnings);
+        if (recovered.length) {
+          const pending = recovered.find((entry) => entry.status === 'pending');
+          return finish(
+            pending
+              ? 'rejected'
+              : earlierChanges.length
+                ? 'updated'
+                : 'no-change',
+            recovered,
+            {
+              reason:
+                pending?.reason ??
+                `Recovered ${recovered.length} confirmed Memory results.`,
+              warnings,
+              changes: earlierChanges,
+            },
+          );
+        }
+        return finish('skipped', [], {
+          reason:
+            syncStatus === 'pushed'
+              ? 'No eligible Memory calls. Published local changes.'
+              : 'No eligible Memory calls.',
+          warnings,
+        });
+      }
+      const input: MemoryInput = {
+        origin: context.experimentId,
+        library: config.library,
+        trigger,
+        constraints: {
+          experiment: memoryProjection(
+            options.constraints ?? {},
+            config.evidenceView,
+          ),
+        },
+        callIds: selectedIds,
+      };
+      const runtime = new Dreaming(history, selected, sync, async () => {
+        await cycle.save('prepared', {
+          changes: [...earlierChanges, ...runtime.changes],
+        });
       });
-      const validated = { ...parents, memory, memoryRef: ref, reason };
-      await cycle.save('validated', validated);
-      cycle.assertScope();
-      await options.saveMemory(memory, identity);
-      return cycle.finish('activated', validated);
+      context.signal.throwIfAborted();
+      await cycle.save('prepared', {
+        ...info,
+        input,
+        warnings,
+        results: recovered,
+      });
+      let output: MemoryOutput;
+      try {
+        const raw = await cycle.invoke(
+          input,
+          async () => {
+            throw new Error('Memory does not edit file resources.');
+          },
+          runtime,
+        );
+        output = parseConfig<MemoryOutput>(
+          memoryContract.output_schema,
+          raw,
+          'Memory output',
+        );
+      } catch (error) {
+        checkMemoryFailure(context, error);
+        if (isUnknownOutcome(error)) throw error;
+        const reason = errorText(error);
+        const results = [...recovered, ...selected.values()].map(
+          (source) =>
+            runtime.results.get(source.callId) ??
+            ('status' in source
+              ? source
+              : {
+                  origin: context.experimentId,
+                  callId: source.callId,
+                  fingerprint: source.fingerprint,
+                  status: 'pending' as const,
+                  reason,
+                }),
+        );
+        syncStatus = runtime.syncStatus ?? syncStatus;
+        return finish('rejected', results, {
+          reason,
+          warnings,
+          changes: [...earlierChanges, ...runtime.changes],
+        });
+      }
+      const processed = output.processedRefs;
+      const completed = new Set(processed.map((r) => r.callId));
+      const details = new Map(output.results?.map((r) => [r.callId, r]));
+      if (
+        processed.some(
+          (r) => r.origin !== context.experimentId || !selected.has(r.callId),
+        ) ||
+        output.results?.some(
+          (r) =>
+            r.origin !== context.experimentId ||
+            !selected.has(r.callId) ||
+            (r.status === 'processed') !== completed.has(r.callId),
+        ) ||
+        details.size !== (output.results?.length ?? 0)
+      )
+        throw new Error(
+          'Memory returned inconsistent or out-of-scope call receipts.',
+        );
+      let errors: Map<string, string> | undefined;
+      if (config.plugin === 'memory.experience') {
+        if (
+          digest([...runtime.results.values()]) !== digest(output.results) &&
+          !cycle.prior
+        )
+          throw new Error('Unverified Memory processing result.');
+      } else {
+        errors = await history.complete(selected, [...completed]);
+      }
+      const results: MemoryCallResult[] = [
+        ...recovered,
+        ...[...selected.values()].map(
+          ({ callId, fingerprint }): MemoryCallResult => ({
+            origin: context.experimentId,
+            callId,
+            fingerprint,
+            status:
+              completed.has(callId) && !errors?.has(callId)
+                ? 'processed'
+                : 'pending',
+            reason:
+              errors?.get(callId) ??
+              details.get(callId)?.reason ??
+              output.reason,
+          }),
+        ),
+      ];
+      syncStatus = runtime.syncStatus ?? syncStatus;
+      return finish(
+        output.status === 'failed' ||
+          results.some((entry) => entry.status === 'pending')
+          ? 'rejected'
+          : output.status,
+        results,
+        {
+          reason: output.reason,
+          warnings: [...warnings, ...(output.warnings ?? [])],
+          changes: [...earlierChanges, ...runtime.changes],
+        },
+      );
     },
   });
 }

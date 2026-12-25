@@ -93,15 +93,6 @@ async function validateResult(
   ctx: RuntimeContext,
   owned: Set<string>,
 ): Promise<void> {
-  if (contract === 'contract.memory') {
-    const result = object(output);
-    if (
-      result.status === 'updated' &&
-      (!owned.has(string(result.resourceRef)) ||
-        !owned.has(string(result.changeRef)))
-    )
-      throw new Error('Denied foreign Memory artifacts');
-  }
   if (contract === 'contract.proposer') {
     const result = object(output);
     const parent = string(object(input).parent);

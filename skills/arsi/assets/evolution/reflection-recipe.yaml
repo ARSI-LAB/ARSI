@@ -1,8 +1,10 @@
 schemaVersion: rsi.recipe/v1
 id: recipe.skill-reflection
 application:
-  plugin: application.agentbundle
+  plugin: application.harness
   config:
+    root: resources
+    harness: dsh
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 policy:

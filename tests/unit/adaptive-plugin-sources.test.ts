@@ -217,7 +217,7 @@ import {
 import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
 import { judge, protocol } from '../helpers/official-evaluation.js';
 import { processRuntime } from '../helpers/adaptive-trust.js';
-import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { readYaml } from '../../src/shared/yaml.js';
 import { stringify } from 'yaml';
 import { object, string } from '../../src/shared/json.js';
 test('a sealed copied proposer uses its private helper in a real Worker request and submits a typed edit', async (t) => {

@@ -1,3 +1,4 @@
+import { nativeTask } from '../../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../native-agent/session.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeNative } from '../native-agent/observe.js';
@@ -12,12 +13,10 @@ import type {
   AgentOutput,
   AgentProcessLauncher,
   RuntimeContext,
-  JsonObject,
   JsonValue,
 } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
-import { writableAgentProject } from '../../../shared/agent-delivery.js';
 import { runAppServerProcess } from './process.js';
 
 const backendNames = { 'agent.codex': 'Codex', 'agent.trae': 'TRAE CLI' };
@@ -106,38 +105,10 @@ async function runSessionAttempt(
     type: 'function',
     ...tool,
   }));
-  const writable =
-    writableAgentProject in options.context &&
-    options.context[writableAgentProject] === true;
-  const checkWindowsSandbox =
-    !trae && process.platform === 'win32' && !writable;
+  // Let the native client resolve sandbox, network and approval policies for every session.
   const launchConfig = [
-    'approval_policy="never"',
     `project_root_markers=[${JSON.stringify(projectMarker)}]`,
   ];
-  // Set the default before explicit CLI options, scoped to this app-server.
-  if (!trae && writable) launchConfig.push('sandbox_mode="workspace-write"');
-  else if (checkWindowsSandbox)
-    launchConfig.push('sandbox_workspace_write.network_access=true');
-  const startThread = (
-    send: (message: JsonValue) => void,
-    policy: JsonObject,
-  ): void => {
-    send({
-      id: 2,
-      method: request.sessionId ? 'thread/resume' : 'thread/start',
-      params: {
-        cwd: options.directory,
-        ...(request.sessionId
-          ? { threadId: request.sessionId }
-          : {
-              ephemeral: !hasRoles && !resumable,
-              ...(dynamicTools?.length ? { dynamicTools } : {}),
-            }),
-        ...policy,
-      },
-    });
-  };
   const agentsDir = join(
     options.directory,
     trae ? '.trae' : '.codex',
@@ -279,50 +250,19 @@ async function runSessionAttempt(
       }
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
-        if (trae) {
-          startThread(send, {
-            approvalPolicy: 'never',
-            sandbox:
-              writable || request.capture?.length
-                ? 'workspace-write'
-                : 'read-only',
-          });
-        } else if (checkWindowsSandbox) {
-          send({
-            id: 4,
-            method: 'config/read',
-            params: { cwd: options.directory },
-          });
-        } else {
-          startThread(send, {});
-        }
-      } else if (
-        checkWindowsSandbox &&
-        message.method === undefined &&
-        message.id === 4
-      ) {
-        const configRead = object(message.result, 'Codex config/read');
-        const config = object(configRead.config, 'Codex config');
-        const origins = object(configRead.origins, 'Codex config origins');
-        const windows =
-          config.windows == null
-            ? {}
-            : object(config.windows, 'Codex Windows config');
-        if (
-          windows.sandbox === 'elevated' ||
-          windows.sandbox === 'unelevated'
-        ) {
-          startThread(send, { sandbox: 'workspace-write' });
-        } else if (
-          windows.sandbox == null &&
-          !Object.hasOwn(origins, 'windows.sandbox')
-        ) {
-          startThread(send, { sandbox: 'danger-full-access' });
-        } else {
-          throw new Error(
-            'Cannot determine the configured Windows Codex sandbox',
-          );
-        }
+        send({
+          id: 2,
+          method: request.sessionId ? 'thread/resume' : 'thread/start',
+          params: {
+            cwd: options.directory,
+            ...(request.sessionId
+              ? { threadId: request.sessionId }
+              : {
+                  ephemeral: !hasRoles && !resumable,
+                  ...(dynamicTools?.length ? { dynamicTools } : {}),
+                }),
+          },
+        });
       } else if (message.method === undefined && message.id === 2) {
         const configuration = object(message.result);
         threadId = string(object(configuration.thread).id);
@@ -343,7 +283,7 @@ async function runSessionAttempt(
           native: { sessionId: threadId },
           event: {
             type: 'task.submitted',
-            text: request.message,
+            text: nativeTask(request),
           },
         });
         send({
@@ -351,7 +291,7 @@ async function runSessionAttempt(
           method: 'turn/start',
           params: {
             threadId,
-            input: [{ type: 'text', text: request.message }],
+            input: [{ type: 'text', text: nativeTask(request) }],
             cwd: options.directory,
           },
         });

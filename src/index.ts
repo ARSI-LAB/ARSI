@@ -13,6 +13,10 @@ export {
 export { Registry } from './runtime/registry/index.js';
 export { Manager } from './runtime/manager/index.js';
 export {
+  backfillMemory,
+  type MemoryBackfillOptions,
+} from './runtime/evolution/memory-backfill.js';
+export {
   Policy,
   evaluateTemplate,
   type ContractResolver,
@@ -20,6 +24,10 @@ export {
 } from './runtime/policy/index.js';
 export { defineContract } from './contracts/contract.js';
 export { RuntimeContext } from './contracts/runtime/context.js';
+export {
+  invokeAgentWithResult,
+  type AgentResultSpec,
+} from './shared/agent-result.js';
 export * from './contracts/plugin-types/index.js';
 export type * from './contracts/index.js';
 export {

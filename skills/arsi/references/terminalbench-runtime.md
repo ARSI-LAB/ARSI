@@ -1,6 +1,6 @@
 # TerminalBench asset and solver runtime contract
 
-This describes the supplied Evaluator SDK's TerminalBench 4.0 + AgentBundle DSH + local Docker path, not remote Ray or every benchmark. The consumer must be able to import both `arsi` and `arsi-evaluator` public package roots. Never import their internal files. The SDK is an explicit prerequisite for the standalone preflight helper.
+This describes the supplied Evaluator SDK's TerminalBench 4.0 + DSH plugin DSH + local Docker path, not remote Ray or every benchmark. The consumer must be able to import both `arsi` and `arsi-evaluator` public package roots. Never import their internal files. The SDK is an explicit prerequisite for the standalone preflight helper.
 
 ## Prepare tasks through public APIs
 
@@ -18,7 +18,7 @@ Run `docker context ls` and test the appropriate context with `docker --context 
 
 ## Where the solver and model connection run
 
-The coordinator and RSI editing Agent run on the host. For Docker AgentBundle tasks, DSH runs inside the solve container. The Evaluator prepares its runtime, uploads/installs the selected bundle and injects model settings; do not hand-install DSH into the baseline or override the RSI-owned `benchmark.solver.config.path`.
+The coordinator and RSI editing Agent run on the host. For Docker DSH plugin tasks, DSH runs inside the solve container. The Evaluator prepares its runtime, uploads/installs the selected bundle and injects model settings; do not hand-install DSH into the baseline or override the RSI-owned `evaluation.solver.config.resources.path`.
 
 The SDK obtains solver credentials/model settings from `evaluator.config.services.default` (unless an explicit supported service binding selects another service). Isolated `model-api` execution uses a separate SDK gateway container and a Unix-socket volume; the solve container reaches it through a loopback forwarder at port 18080. The SDK rewrites the solver settings to that mapped endpoint. Do **not** put the private 18080 endpoint in the Recipe yourself.
 

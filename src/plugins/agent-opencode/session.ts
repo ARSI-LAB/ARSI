@@ -1,3 +1,4 @@
+import { nativeTask } from '../../shared/agent-memory.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import {
   AgentOutputError,
@@ -25,7 +26,6 @@ export function launchEnvironment(directory: string): NodeJS.ProcessEnv {
 export function addToolConfig(
   env: NodeJS.ProcessEnv,
   endpoint: import('../shared/native-agent/tool-server.js').AgentToolEndpoint,
-  tools: NonNullable<AgentInput['tools']>,
 ): NodeJS.ProcessEnv {
   const content = env.OPENCODE_CONFIG_CONTENT?.trim();
   let config: JsonObject = {};
@@ -51,9 +51,6 @@ export function addToolConfig(
   const servers = object(mcp.servers ?? {}, 'OpenCode mcp.servers');
   if (Object.hasOwn(mcp, 'arsi') || Object.hasOwn(servers, 'arsi'))
     throw new Error('OpenCode server name arsi is reserved for task tools');
-  const permissions = config.permissions ?? [];
-  if (!Array.isArray(permissions))
-    throw new Error('OpenCode permissions must be an array');
   return {
     ...env,
     OPENCODE_CONFIG_CONTENT: JSON.stringify({
@@ -65,14 +62,6 @@ export function addToolConfig(
           arsi: { type: 'remote', ...endpoint, oauth: false, codemode: false },
         },
       },
-      permissions: [
-        ...permissions,
-        ...tools.map((tool) => ({
-          action: 'arsi_' + tool.name,
-          resource: '*',
-          effect: 'allow',
-        })),
-      ],
     }),
   };
 }
@@ -109,7 +98,7 @@ export async function runSession(options: {
   await runNativeJsonProcess(
     config.executable ?? 'opencode',
     args,
-    request.message,
+    nativeTask(request),
     (line) => {
       let event: JsonObject;
       try {

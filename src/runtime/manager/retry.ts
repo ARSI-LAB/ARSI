@@ -5,7 +5,7 @@ import type {
   JsonValue,
 } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
-import { memoryContract } from '../../contracts/plugin-types/memory.js';
+import { isHandledEvolutionFailure } from '../evolution/records.js';
 import { digest, object, string } from '../../shared/json.js';
 import type { Policy } from '../policy/policy.js';
 
@@ -14,12 +14,14 @@ export function agentReplayKey(
   parentCallId: string,
   input: JsonObject,
   projectArtifactRef: string,
+  toolKey?: string,
 ): string {
   return (
     'agent/' +
     digest({
       binding,
       parentCallId,
+      ...(toolKey ? { toolKey } : {}),
       input: { ...input, cwd: projectArtifactRef },
     })
   );
@@ -80,12 +82,19 @@ export function assertRetryShape(locked: JsonObject, policy: Policy): void {
 export async function readRetryCalls(
   facts: FactStore,
   id: string,
+  rootCallId?: string,
 ): Promise<ReadonlyMap<string, JsonObject>> {
   const receipts = new Map<string, JsonObject>();
   const calls = facts.scan ? facts.scan('calls') : await facts.list('calls');
   for await (const call of calls) {
     const { path } = call;
     if (call.experimentId !== id || typeof path !== 'string') continue;
+    if (
+      rootCallId &&
+      call.callId !== rootCallId &&
+      call.parentCallId !== rootCallId
+    )
+      continue;
     const nestedAgent =
       call.contractId === agentContract.id && path.startsWith('agent/');
     const policy =
@@ -116,16 +125,7 @@ export function checkpointedCalls(
         return hasInitialCandidate && call.status === 'succeeded';
       if (!entry || object(object(entry).result).kind !== 'completed')
         return false;
-      const { output, status, contractId } = call;
-      return (
-        status === 'succeeded' ||
-        (status === 'failed' &&
-          contractId === memoryContract.id &&
-          output !== null &&
-          typeof output === 'object' &&
-          !Array.isArray(output) &&
-          output.status === 'failed')
-      );
+      return call.status === 'succeeded' || isHandledEvolutionFailure(call);
     })
     .map(([, call]) => call);
 }

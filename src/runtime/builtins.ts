@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import { Registry } from './registry/index.js';
 import { Policy } from './policy/index.js';
-import { agentbundleDefinition } from '../plugins/application-agentbundle/index.js';
+import { harnessDefinition } from '../plugins/application-harness/index.js';
 import { inferenceDefinition } from '../plugins/application-inference/index.js';
 import { piDefinition } from '../plugins/agent-pi/index.js';
 import { claudeCodeDefinition } from '../plugins/agent-claudecode/index.js';
@@ -16,6 +16,7 @@ import { operatorSummarizerDefinition } from '../plugins/summarizer-operator/ind
 import { gridProposerDefinition } from '../plugins/proposer-grid/index.js';
 import { optunaProposerDefinition } from '../plugins/proposer-optuna/index.js';
 import { paretoEvolutionProposerDefinition } from '../plugins/proposer-pareto-evolution/index.js';
+import { memoryStageContract } from '../contracts/plugin-types/memory.js';
 import { memoryDefinition } from '../plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../plugins/reflection-agent/index.js';
 import { agentbenchDefinition } from '../plugins/evaluator-agentbench/index.js';
@@ -46,14 +47,17 @@ export async function registerWorkerWatchdog(
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.context.provide('rsiSummaryEvidence', operatorSummaryEvidence);
-  registry.registerApplication(agentbundleDefinition);
+  registry.registerApplication(harnessDefinition);
   registry.registerApplication(inferenceDefinition);
   registry.registerApplication(kernelApplicationDefinition);
   for (const [, definition] of builtinSourceDefinitions())
     registry.registerOperation(definition);
   registry.registerOperation(reflectionDefinition);
+  registry.registerContract(memoryStageContract);
   for (const path of [
+    'memory/dreaming.yaml',
     'harness2/policy.yaml',
+    'greedy/policy.yaml',
     'wikiskill/policy.yaml',
     'gym-rsi/policy.yaml',
     'operator-search/policy.yaml',
@@ -92,3 +96,19 @@ export function builtinSourceDefinitions(): [string, OperationDefinition][] {
     ['evaluator-operatorbench', operatorbenchDefinition],
   ];
 }
+
+// Offline application operations do not require an experiment or a running evaluator.
+export * as nativeDelivery from '../plugins/application-harness/native/index.js';
+export {
+  bindHarnessInputs,
+  planHarnessTarget,
+} from '../plugins/application-harness/target.js';
+export { validateHarnessInputs } from '../plugins/application-harness/project.js';
+export { exportCandidate } from '../plugins/application-harness/export.js';
+export {
+  installCandidate,
+  rollbackCandidate,
+  type Destination,
+  type DeliveryOptions,
+} from '../plugins/application-harness/install.js';
+export { mergeBaseline } from '../plugins/application-harness/merge.js';

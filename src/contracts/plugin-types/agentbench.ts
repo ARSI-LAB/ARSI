@@ -12,7 +12,6 @@ export const agentbenchContract = defineContract({
       candidateRef: { minLength: 1, type: 'string' },
       taskIds: {
         items: { minLength: 1, type: 'string' },
-        minItems: 1,
         type: 'array',
         uniqueItems: true,
       },

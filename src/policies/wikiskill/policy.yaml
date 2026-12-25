@@ -1,6 +1,6 @@
 schemaVersion: rsi.policy/v1
 id: policy.wikiskill
-description: Optimize skill-based agent bundles with candidate evaluation and
+description: Optimize native Agent skills with candidate evaluation and
   persistent Wiki memory.
 input_schema:
   $ref: ../../contracts/policies/candidate-input.yaml

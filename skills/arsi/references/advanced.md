@@ -1,6 +1,6 @@
 # Models, Memory and Reflection
 
-For installation and the shared baseline, see [quickstart](quickstart.md). The complete opt-in variant is [evolution-recipe.yaml](../assets/evolution/evolution-recipe.yaml) with [evolution.yaml](../assets/evolution/evolution.yaml) and the editor prompts in the same directory. It uses real `agent.pi`, `proposer.agent`, `memory.agent`, `reflection.agent` and the demonstration text evaluator. It does not measure benchmark intelligence.
+For installation and the shared baseline, see [quickstart](quickstart.md). The complete opt-in variant is [evolution-recipe.yaml](../assets/evolution/evolution-recipe.yaml) with [evolution.yaml](../assets/evolution/evolution.yaml) and the editor prompts in the same directory. It uses real `agent.pi`, `proposer.agent`, `memory.experience`, `reflection.agent` and the demonstration text evaluator. It does not measure benchmark intelligence.
 
 ## Choose the smallest complete workflow
 
@@ -31,32 +31,33 @@ For proposer-only use, run the complete [model-recipe.yaml](../assets/evolution/
 
 Configure top-level `memory` and `reflection` in the Recipe. Omit `reflection` or set it to `false` to disable it. Use `reflection: true` for tunable plugin settings with the Policy preset if available. Memory can inherit its Policy default. For either module, `{ configFile: <path> }` replaces the preset. When both match the same serial boundary, Memory runs first and Reflection second.
 
-Every YAML configuration file rejects unknown fields (`additionalProperties: false`), and relative paths inside it resolve against that file's directory:
+Relative paths resolve from the file that declares them. Each configuration rejects unknown fields.
 
 | Field | Applies to | Required | Allowed values / defaults |
 | --- | --- | --- | --- |
-| `directory` | Memory only | No | Dedicated user-owned directory path (seed snapshot at start; default write-back target for `arsi memory show/apply`; starts empty if absent or omitted). |
-| `trigger` | Both | No | `{ on?, every?, step? }`. The default `loop` counts completed top-level iterations or matches once before output when no top-level loop is declared. Only `before-step` and `after-step` require a `step`, a unique serial step ID outside parallel execution. Set `every` to a positive integer (default 1). |
-| `evidence` | Both | No | `{ view?, includeBindings?, excludeBindings?, includeSteps?, excludeSteps? }`. `view`: `'training'` (default: full redacted traces + authorized feedback), `'execution'` (verifier-blind full redacted traces), or `'training-summary'` (bounded previews + feedback). `includeBindings`/`excludeBindings` take Policy binding names; Reflection also accepts `'memory'` (`includeBindings: [memory]` requires Memory enabled; `excludeBindings: [memory]` is allowed even when Memory is off). Step filters apply only to Policy calls. |
-| `targets` | Memory | No | `{ include?, exclude? }` of Policy binding names eligible to receive `context/memory/` during `ctx.invokeAgent` (default: all Policy bindings; internal `_memory`/`_reflection` are always excluded). |
+| `library`, `shared`, `sharedBranch` | Memory | No | `library` names a local directory (default `default`). Set `shared` to a Git repository and optionally set `sharedBranch` to a short branch name (default `arsi-memory`). The first push publishes the whole library with referenced evidence. Choose a new library when changing repositories or branches. |
+| `trigger` | Both | No | Memory accepts `loop` and `after-step`. Reflection also accepts `before-step`. Step triggers require a unique serial step. Set `every` to a positive integer. Memory also checks pending work at completion. |
+| `evidence` | Both | No | `view` defaults to `training`. Use `execution` for pure execution material or `training-summary` for feedback summaries. Select steps and bindings with `includeSteps`, `excludeSteps`, `includeBindings` and `excludeBindings`. Memory limits each newly attached or pushed item with `maxMaterialBytes` (262144 by default). Reflection also accepts `memory` as a source of consolidation receipts. |
+| `targets` | Memory | No | Use `include` and `exclude` arrays of caller binding names. All business callers participate by default. Enabled Reflection receives tools and recommendations separately. |
+| `recommendation` | Memory | No | Enabled by default. Set `false` for on-demand search only. The object form accepts `limit` (12 findings), `timeoutSeconds` (600), `maxToolCalls` (no call count limit by default) and `agentRef`. Omit `agentRef` to reuse the consolidation Agent or name a declared `contract.agent` binding. |
 | `targets` | Reflection | No | Omission allows only `x-rsi-tunable` settings. Explicit targets replace the default. Use `config: '*'` or a map of bindings to tunable JSON pointers. Use `include` with optional `exclude` to grant selected local resources such as `{ proposer: [prompt] }`. Grant flow, additive State declarations or trigger edits separately with `policy: true`, `state: true` or `triggers: [memory, reflection]` for enabled modules. |
-| `goal` | Both | No | Nonempty UTF-8 text file path (defaults to built-in Memory or generic Reflection goal). |
-| `implementation` | Both | No | `{ contract?, ref?, config? }`. `contract`: `'contract.memory'` or `'contract.reflection'`. `ref`: registered plugin ID (default `'memory.agent'` / `'reflection.agent'`). Built-in `config` accepts `agentRef` (declared `contract.agent` binding; omitted reuses sole Policy Agent binding or creates internal `_evolutionAgent` via `agent.pi`), `prompt` (file path), and `skills` (array of local skill directory paths, default `[]`). |
-| `budget` | Both | No | `{ timeoutSeconds?, evidenceBytes? }`. `timeoutSeconds`: integer `1`–`2147483`. `evidenceBytes`: integer `>= 1`. |
+| `goal` | Reflection | No | Path to a nonempty UTF-8 file. Defaults to the generic Reflection goal. Memory uses the experiment context and visible call evidence. |
+| `implementation` | Both | No | Specify `contract`, `ref` and `config`. Defaults are `memory.experience` under `contract.memory` and `reflection.agent` under `contract.reflection`. Both accept `config.agentRef`, defaulting to the only declared Agent or `agent.pi`. Memory accepts `config.policyRef` (default `policy.memory.dreaming`). Reflection accepts `config.prompt` and `config.skills`. |
+| `budget` | Both | No | `timeoutSeconds` limits one invocation. Reflection also accepts `evidenceBytes`. |
 
-- Memory mounts its pinned nonempty UTF-8 snapshot read-only under `context/memory/` in derived Agent projects of eligible callers and records `metadata.memoryVersionRef` on the call receipt.
-- Reflection edits shared/nested resource roots once and produces one joint revision covering all affected bindings (`changedBindings`). Both `training` and `execution` views expose an observed Memory snapshot when available; `training-summary` exposes only the Memory update receipt.
-- Empty evidence windows skip the generator (`skipped`). Ordinary proposal failures or invalid edits record `rejected` and keep the previous active snapshot/revision in place. Experiment cancellation, critical persistence errors and experiment-wide budget exhaustion still stop execution.
+- Memory keeps findings, conditions, advice and evidence in a named library. Eligible Agents receive selected original findings or search guidance plus `memory_search`, `memory_read` and `material_path`. During consolidation, `memory_read({origin,callId})` lists authorized materials. Use `material_path({ref})` for a selected item and inspect the sanitized copy with native tools in the same round. Cite refs only. Check native read or search events to verify use. The Agent's own permissions apply outside the copies.
+- Reflection edits shared resource roots once and produces a joint revision covering affected bindings (`changedBindings`). Filtering Memory receipts out of Reflection’s evidence window does not isolate library text. Use separate libraries when isolation matters.
+- Memory keeps committed changes and retries missed or failed calls at normal completion. Reflection retains the previous revision after rejected edits. Cancellation, critical persistence errors and experiment-wide budget exhaustion still stop execution.
 
-Inspect Memory and revisions using `arsi memory list <id>` and `arsi reflection list <id>`. The experiment's `evolution` summary identifies the resulting Memory snapshot and active revisions. A call receipt contains the version acquired by that binding.
+Inspect **Reflection & Memory** and **Call history** in the Dashboard. Use `arsi memory backfill <id> --dry-run` to preview pending calls and `arsi reflection list <id>` to inspect revisions.
 
 ## Acceptance evidence
 
-For Memory: identify the new memory artifact, the subsequent Agent call receipt’s `metadata.memoryVersionRef`, loaded content delivered to its Agent, and subsequent executed candidate/evaluation. For Reflection: identify generated revision, accepted activation, a later invocation's revision identity and loaded Proposer instructions, then actual execution using it in the same unfinished task. Last-round activation has no subsequent execution and cannot establish online use. Report partial evidence honestly; file existence or a successful model response alone is insufficient.
+For Memory, verify the saved finding, the Recommender’s read, the original text in a later Agent’s input and actual use in its resulting change or evaluation. For Reflection, verify the proposed revision, acceptance, loading, delivery and execution in the same unfinished task. Report partial evidence honestly. A final update alone cannot establish later use.
 
 The default two-round examples trigger each enabled module after each round. Later Agent receipts show which resources the second round acquired.
 
-Edit authorized files under `candidate/`. For ranked Proposer batches, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Each copy can have a matching note such as `notes/01.md`. For a single edit, explain the decision in the final reply. Treat `context/` and `sources/` as read-only. Memory may delete authorized files. Reflection preserves existing files and file modes.
+Edit authorized files under `candidate/`. For ranked Proposer batches, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Each copy can have a matching note such as `notes/01.md`. For a single edit, explain the decision in the final reply. Treat `context/` and `sources/` as read-only. Reflection preserves existing files and file modes.
 
 ## Budgeting real editing calls
 
@@ -66,6 +67,6 @@ An edit can fail validation, leave files unchanged, or time out. Follow [bounded
 
 ## Observe the right Reflection layer
 
-Inspect `evolution-runs` and the experiment's `evolution.revisionRefs` for accepted revisions. List Memory snapshots with `arsi memory list <id>`. Keep the selected candidate and measurement alongside those references.
+Inspect `evolution-runs` and the experiment’s `evolution.revisionRefs` for accepted revisions. Use `evolution.memoryLibrary` to identify the selected project library. Keep the selected candidate and measurement alongside those references.
 
 A raw generator receipt (the internal Reflection generator call, often binding `_reflection`) can return `{ status: 'proposed', proposal, reason }`. That is the generator contract, **not** the Runtime activation result. Do not assert that this raw output must equal `activated`. Link the evolution run's `revisionRefs` with the later proposer's call revisionRef and loaded Proposer instructions, then inspect its produced candidate and subsequent measurement. A revision fact labelled `validated` by itself is insufficient to show later use; the downstream evidence is required.

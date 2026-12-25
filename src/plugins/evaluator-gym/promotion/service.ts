@@ -1,10 +1,10 @@
+import { gymTransport } from '../transport.js';
 import { getLogger } from '@logtape/logtape';
 import type {
   JsonObject,
   Operation,
   RuntimeContext,
 } from '../../../contracts/index.js';
-import { string } from '../../../shared/json.js';
 import {
   reportTaskPhase,
   reportTaskProgress,
@@ -167,23 +167,10 @@ async function evaluateRole(
   context: RuntimeContext,
 ): Promise<RoleResult> {
   context.signal.throwIfAborted();
-  return context.withInstance(ref, 'agentbundle', async (execution) => {
+  return context.withInstance(ref, 'harness', async (execution) => {
     context.signal.throwIfAborted();
-    const digest = string(
-      execution.bundleDigest,
-      `${role} execution.bundleDigest`,
-    );
-    const directory =
-      typeof execution.directory === 'string' ? execution.directory : null;
-    const bundleKind =
-      typeof execution.bundleKind === 'string' &&
-      execution.bundleKind.length > 0
-        ? execution.bundleKind
-        : null;
-    if (directory === null || bundleKind === null)
-      throw new Error(
-        `${role} evaluation requires the acquired bundle directory and kind so the Gym adapter can install the candidate`,
-      );
+    await using transfer = await gymTransport(execution);
+    const { directory, candidateKind, candidateDigest: digest } = transfer;
     const defaults = settings.promotionDefaults;
     reportTaskProgress(
       logger,
@@ -195,7 +182,7 @@ async function evaluateRole(
         candidateId: ref,
         candidateDigest: digest,
         candidateDir: directory,
-        candidateKind: bundleKind,
+        candidateKind,
         adapter: defaults.adapter,
         benchmark: defaults.benchmark,
         seed: defaults.seed,
@@ -251,7 +238,9 @@ function reportIssues(
   if (report.split !== 'holdout')
     issues.push(`${label} report is not a holdout report`);
   if (report.candidateDigest !== role.digest)
-    issues.push(`${label} report candidate_digest does not match the bundle`);
+    issues.push(
+      `${label} report candidate_digest does not match the candidate`,
+    );
   if (report.benchmark !== settings.promotionDefaults.benchmark)
     issues.push(`${label} report benchmark does not match the release config`);
   if (report.adapter !== settings.promotionDefaults.adapter)

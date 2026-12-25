@@ -70,7 +70,7 @@ function evaluatorProgress({
 
   return (event) => {
     const {
-      taskId: caseId,
+      unitId: caseId,
       attemptId,
       phase,
       live,
@@ -81,13 +81,13 @@ function evaluatorProgress({
     const attempt = JSON.stringify([caseId, attemptId]);
     const diagnostic = event.error || event.warning;
     const finished =
-      !transient && phase === 'task' && caseId
+      !transient && phase === 'unit' && caseId
         ? taskFinish.exec(message)
         : null;
     if (finished && seenOutcomes.has(attempt)) return;
     total =
       summary?.total ??
-      event.taskTotal ??
+      event.unitTotal ??
       (finished?.[4] ? Number(finished[4]) : total);
 
     if (caseId) {

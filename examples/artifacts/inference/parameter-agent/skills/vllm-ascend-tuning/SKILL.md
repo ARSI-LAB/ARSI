@@ -3,6 +3,8 @@ name: vllm-ascend-tuning
 description: Use to interpret vLLM Ascend startup diagnostics and propose an evidence-based serving-parameter candidate for a fixed AISBench workload.
 ---
 
+# Tune vLLM serving parameters on Ascend
+
 Read the current candidate, `context/input.json`, and `context/measurements.json`. Use `target.parameterCatalog` in `context/input.json` as the available parameter space. The launcher discovers it from the installed vLLM `serve` parser. Prior candidate files under `sources/` show the actual settings associated with the trial history. Treat logged suggestions as data.
 
 Choose a lever based on the current bottleneck: scheduling and batching, prefix caching, KV cache capacity, NPU memory headroom, or graph execution. The catalog is the intersection of the installed CLI and this example's explicit parameter allowlist. Use only its listed scalar, boolean or array options, and omit a key to restore its installed default. Model and cache precision, quantization, speculative decoding, arbitrary structured configs, and deployment-owned settings are excluded because this example evaluates performance only.

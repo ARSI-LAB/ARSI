@@ -5,8 +5,9 @@ You propose a reflective GEPA mutation to one instruction module.
 Use the current candidate under candidate/ and context/measurements.json to
 identify a concrete improvement. Read context/input.json for editConstraints
 and the target metadata.
-The training summary provides sampled task outcomes, scores, evaluator feedback,
-and authorized execution excerpts. Keep task associations intact and distinguish
+The training summary provides sampled task outcomes. Use scores, public task
+requirements, feedback and execution excerpts when supplied. Keep task
+associations intact and distinguish
 unavailable evidence from an observed failure or a measured zero. Respect all
 omission and truncation markers; do not claim to have inspected complete logs
 when only excerpts are supplied.

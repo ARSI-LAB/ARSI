@@ -39,6 +39,7 @@ export { agentConfigSchema, type AgentEditingConfig } from './schema.js';
 export const agentInputPath = 'context/input.json';
 export const agentEvidencePath = 'context/measurements.json';
 export interface ReadOnlyEditContext {
+  compact?: boolean;
   files: JsonObject;
   evidence?: JsonValue;
   input: JsonObject;
@@ -169,7 +170,9 @@ export async function requestFileEdit(
   };
   const projectFiles: JsonObject = {
     ...files,
-    [agentEvidencePath]: projectJson(evidence),
+    [agentEvidencePath]: readOnly?.compact
+      ? canonical(evidence)
+      : projectJson(evidence),
     [agentInputPath]: projectJson(metadata),
   };
   const guide = `## Project input

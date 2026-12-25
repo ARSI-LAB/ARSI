@@ -63,6 +63,8 @@ export interface RuntimeTools {
   readonly replayKey?: string;
   /** Optional per-invocation diagnostics, independent of call and tool budgets. */
   readonly deliveryMetrics?: DeliveryMetrics;
+  /** Persist the tool allowance even when files are the only delivery. */
+  readonly checkpointOnFileDelivery?: boolean;
   /** State needed when a delivery resumes before a call receipt has been published. */
   checkpoint?(confirmed?: JsonObject): JsonObject | undefined;
   restoreReceipt?(metadata: JsonObject): void;

@@ -58,6 +58,13 @@ export interface WorkspaceService {
   read(ref: string): Promise<Workspace>;
   release(ref: string): Promise<void>;
 }
+export interface HarnessEvidenceRequest {
+  view: RuntimeEvolutionEvidenceView;
+  mode: 'compact' | 'query';
+  focus: 'quality' | 'resources' | 'tools' | 'latency' | 'usage';
+  agentRef: string;
+  textOnly: boolean;
+}
 declare module './context.js' {
   interface RuntimeContext<C extends JsonObject = JsonObject> {
     readonly event: EventPipeline<C>;
@@ -120,6 +127,11 @@ declare module './context.js' {
       input: AgentInput,
       options?: AgentDeliveryOptions,
     ): Promise<AgentOutput>;
+    /** Trusted built-in proposals only. The host resolves the admitted call's own inputs. */
+    prepareHarnessEvidence?(
+      this: RuntimeContext,
+      request: HarnessEvidenceRequest,
+    ): Promise<{ summary: JsonObject; context: RuntimeContext } | undefined>;
     readEvidence(
       this: RuntimeContext,
       refs: string[],

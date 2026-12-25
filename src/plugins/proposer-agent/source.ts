@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { proposerEvidence } from './harness.js';
 import {
   parseTarget,
   canModifyTargetFile,
@@ -64,9 +65,11 @@ export async function proposeSingleSource(
   if (bytes.includes(0) || !Buffer.from(bytes.toString()).equals(bytes)) return;
   const prompt = await loadAgentPrompt(config);
   const cwd = await prepareAgentProject(context, prompt, {}, [], []);
-  const evidence = await context.readEvidence(editEvidenceRefs(input), {
-    view: config.evidenceView ?? 'execution',
-  });
+  const evidence =
+    (await proposerEvidence(config, context, true))?.summary ??
+    (await context.readEvidence(editEvidenceRefs(input), {
+      view: config.evidenceView ?? 'execution',
+    }));
   return requestJsonProposal(
     config,
     context,

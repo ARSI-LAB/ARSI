@@ -208,7 +208,8 @@ export async function deliverAgentTask(
     calls?: AgentToolCall[],
   ): Promise<void> => {
     const receipt =
-      terminal && value.phase !== 'running'
+      (terminal || scopedTools?.checkpointOnFileDelivery) &&
+      value.phase !== 'running'
         ? scopedTools?.checkpoint?.(
             calls?.find((call) => call.name === terminal)?.input,
           )

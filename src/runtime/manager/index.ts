@@ -36,6 +36,7 @@ import {
 } from '../storage/experiment-records.js';
 import type { HistoryPage } from '../../contracts/observation.js';
 import { ExperimentStore, scopeFacts } from '../storage/experiments.js';
+import { prepareHarnessEvidence } from './harness-evidence.js';
 import { runWithWatchdog } from '../watchdog/supervisor.js';
 import type { WatchdogAttempt } from '../watchdog/live.js';
 import type { HostContext, RuntimeOptions } from '../context.js';
@@ -1285,6 +1286,40 @@ export class Manager {
           )
             ref = '_pinnedAgent';
           return baseServices.invokeAgent.call(this, ref, input, options);
+        },
+        async prepareHarnessEvidence(this: RuntimeContext, request) {
+          if (recipe.application.pluginId !== 'application.harness') return;
+          const owner = activation.bindings[this.bindingId];
+          if (
+            owner?.plugin !== 'proposer.agent' ||
+            this.grantedServices ||
+            this.pluginResources
+          )
+            return;
+          if (
+            (owner.config.evidenceView ?? 'execution') !== request.view ||
+            (owner.config.agentRef ?? 'agent.default') !== request.agentRef ||
+            request.focus !== (owner.config.evidenceFocus ?? 'quality') ||
+            request.mode !==
+              (owner.config.harnessEvidence ??
+                (request.view === 'execution' ? 'legacy' : 'compact'))
+          )
+            throw new Error('Denied unconfigured Harness evidence');
+          const agent = activation.bindings[request.agentRef];
+          const prepared = await prepareHarnessEvidence(this, request, {
+            policy: policy.id,
+            config: recipe.policyConfig,
+            resourceOnly:
+              (recipe.application.config.root ?? 'resources') === 'resources',
+            ...(protocol && { protocol }),
+            ...(agent &&
+              agent.config.textOnly !== true && { agent: agent.plugin }),
+          });
+          if (!prepared && owner.config.harnessEvidence)
+            logger.warn(
+              'Using original feedback because no compatible Harness evidence is available for this proposal.',
+            );
+          return prepared;
         },
         async readEvidence(this: RuntimeContext, refs, options) {
           const grant = requireService(this, 'readEvidence');

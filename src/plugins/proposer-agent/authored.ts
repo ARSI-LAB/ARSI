@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { proposerEvidence } from './harness.js';
 import { matchesGlob } from 'node:path';
 import {
   OperationRejectedError,
@@ -134,9 +135,11 @@ export async function proposeAuthored(
     throw new OperationRejectedError(
       'Narrow the authored target to 256 KiB of input',
     );
-  const evidence = await context.readEvidence(editEvidenceRefs(input), {
-    view: config.evidenceView ?? 'execution',
-  });
+  const evidence =
+    (await proposerEvidence(config, context, true))?.summary ??
+    (await context.readEvidence(editEvidenceRefs(input), {
+      view: config.evidenceView ?? 'execution',
+    }));
   const notes = await researchNotes(config.research, context.signal);
   const prompt = await loadAgentPrompt(config);
   const cwd = await prepareAgentProject(context, prompt, {}, [], []);

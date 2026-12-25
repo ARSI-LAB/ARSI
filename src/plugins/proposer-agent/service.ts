@@ -42,6 +42,7 @@ import { proposeAuthored } from './authored.js';
 import { proposeSkill } from './skill.js';
 import { proposeSingleSource } from './source.js';
 import { checkProposerAgent } from './doctor.js';
+import { proposerEvidence } from './harness.js';
 
 export const createProposerAgent: OperationDefinition<
   ProposerInput,
@@ -71,8 +72,9 @@ export const createProposerAgent: OperationDefinition<
       }
       const refs = editEvidenceRefs(input);
       const view = config.evidenceView ?? 'execution';
+      const compact = await proposerEvidence(config, context, false);
       const detailed =
-        view === 'training-summary'
+        compact || view === 'training-summary'
           ? undefined
           : proposerExecutionContext(
               object(
@@ -80,11 +82,14 @@ export const createProposerAgent: OperationDefinition<
               ),
             );
       const evidenceContext: ReadOnlyEditContext = detailed ?? {
+        compact: !!compact,
         files: {},
-        evidence: await context.readEvidence(refs, { view }),
+        evidence:
+          compact?.summary ?? (await context.readEvidence(refs, { view })),
         input: {},
       };
       if (
+        !compact &&
         view !== 'execution' &&
         (!context.grantedServices ||
           context.grantedServices.includes('readMeasurement'))
@@ -105,7 +110,7 @@ export const createProposerAgent: OperationDefinition<
         config,
         { ...input, target: metadata.target },
         parent.artifactRef,
-        context,
+        compact?.context ?? context,
         await renderTaskMessage(
           context,
           config.messageTemplates,

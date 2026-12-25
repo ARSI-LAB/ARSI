@@ -55,7 +55,7 @@ test('policy.parameter-agent loads default evolution resources with either Refle
   const options = { sourcePath: join(root, 'recipe.yaml') };
   const standard = await Recipe.fromJSON(declaration, registry, options);
   assert.equal(standard.memory?.evidenceView, 'training');
-  assert.equal(standard.reflection?.evidenceView, 'training');
+  assert.equal(standard.reflection, undefined);
   assert.equal(
     standard.bindings.proposer!.config.prompt,
     join(root, 'prompt.md'),
@@ -64,9 +64,6 @@ test('policy.parameter-agent loads default evolution resources with either Refle
     standard.bindings.proposer!.config.evidenceView,
     'training-summary',
   );
-  assert.deepEqual(standard.reflection?.targets, {
-    proposer: { resources: ['/prompt'] },
-  });
   for (const reflection of [false, true]) {
     const loaded = await Recipe.fromJSON(
       { ...declaration, reflection },
@@ -74,13 +71,18 @@ test('policy.parameter-agent loads default evolution resources with either Refle
       options,
     );
     assert.equal(Boolean(loaded.reflection), reflection);
+    if (reflection) assert.deepEqual(loaded.reflection?.targets, {});
     const reloaded = await Recipe.fromJSON(loaded.toJSON(), registry, options);
     assert.deepEqual(reloaded.reflection, loaded.reflection);
   }
 
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    JSON.stringify({ targets: { include: { proposer: '*' } } }),
+  );
   const missingSkill = {
     ...declaration,
-    reflection: true,
+    reflection: { configFile: './reflection.yaml' },
     bindings: {
       ...declaration.bindings,
       proposer: { config: { skills: ['./missing-skill'] } },

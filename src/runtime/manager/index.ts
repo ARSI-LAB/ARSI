@@ -1,4 +1,18 @@
 import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
+import { readWatchdog } from '../watchdog/records.js';
+import {
+  callScope,
+  requireService,
+  assertTraining,
+  trainingTasks,
+  applicationScope,
+} from './capabilities.js';
+import { installer } from '../evolution/plugin-revision.js';
+import { graderDigest } from '../loaders/trust.js';
+import { OfficialEvaluation, officialBinding } from './official-evaluation.js';
+import { verifyBackend } from '../services/plugin-execution/executor.js';
+import { grantedFields } from '../evolution/schema.js';
+import { verifyFinalMeasurement } from './delivery.js';
 import { NativeInputs } from '../loaders/native-inputs.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { dockerAuthConsent } from '../../shared/docker-auth.js';
@@ -18,7 +32,7 @@ import {
 } from '../../contracts/runtime-evolution.js';
 import { redactConfiguration } from '../../shared/errors.js';
 import { formatDuration } from '../../shared/call-log.js';
-import { join, resolve } from 'node:path';
+import { join, resolve, dirname } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { getConfig, getLogger, withContext } from '@logtape/logtape';
 import type {
@@ -66,6 +80,8 @@ import {
   RuntimeEvolutionActivation,
   evolutionSummary,
 } from '../evolution/activation.js';
+import { exportStrategy, portableRevision } from '../evolution/portable.js';
+import { projectionTransitions } from '../evolution/strategy.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
 import {
   experimentBindings,
@@ -365,10 +381,51 @@ export class Manager {
         identity: string(saved.identity),
         initialState: object(saved.initialState),
       },
+      locked.reflection
+        ? await projectionTransitions(this.records(id), id)
+        : [],
     );
     return partial === undefined
       ? record
       : { ...record, partialOutput: partial };
+  }
+  async exportPlugin(
+    revision: string,
+    binding: string,
+    directory: string,
+  ): Promise<JsonObject> {
+    const manifest = await portableRevision(
+      this.facts,
+      this.artifactsFor.bind(this),
+      revision,
+    );
+    const entry = object(
+      object(manifest.plugins ?? {})[binding],
+      'Committed plugin ' + binding,
+    );
+    const payload = object(object(manifest.packages)[string(entry.package)]);
+    const { writePluginPackage } = await import(
+      '../evolution/portable-plugin.js'
+    );
+    await writePluginPackage(resolve(directory), payload);
+    return {
+      directory: resolve(directory),
+      binding,
+      revision,
+      digest: digest(payload),
+    };
+  }
+  /** Export only the portable part of a committed revision into a fresh directory. */
+  async exportStrategy(
+    revision: string,
+    directory: string,
+  ): Promise<JsonObject> {
+    const manifest = await portableRevision(
+      this.facts,
+      this.artifactsFor,
+      revision,
+    );
+    return exportStrategy(manifest, directory);
   }
   /** Saved snapshots remain inspectable independently of an experiment's lifetime. */
   snapshots(kind: RuntimeEvolutionKind): ReturnType<typeof openSnapshots> {
@@ -466,6 +523,7 @@ export class Manager {
     const facts = this.records(id);
     let execution: RuntimeContext;
     const records = new ExperimentRecords(id, facts);
+    let official: OfficialEvaluation | undefined;
     const attempt = options[workerAttempt];
     const onReusedCalls = continuing ? options.onReusedCalls : undefined;
     const reported = new Set<string>();
@@ -494,6 +552,7 @@ export class Manager {
     let definition: JsonObject | undefined;
     let recovery: PolicyRecovery | undefined;
     let retryCalls: ReadonlyMap<string, JsonObject> | undefined;
+    const repairs = new Map<string, JsonObject>();
     let retryRef: string | undefined;
     let restore: JsonObject | undefined;
     const checkpoints = new PolicyCheckpoints(facts, id);
@@ -547,7 +606,7 @@ export class Manager {
         const readPolicy = (source = locked) =>
           new Policy(source.policy, {
             sourcePath: string(source.policySourcePath),
-            contracts: this.options.registry,
+            contracts: recipe.localRegistry ?? this.options.registry,
           });
         await restoreInstallation(locked, execution.artifacts, resources);
         nativeInputs.previous = locked;
@@ -570,23 +629,70 @@ export class Manager {
             initialState: object(saved.initialState),
           };
         }
+        const proposed = options.declaration ?? (await readYaml(recipePath));
+        if (locked.trust) {
+          const priorBudget = object(object(locked.recipe).budget ?? {});
+          const requestedBudget = object(object(proposed).budget ?? {});
+          for (const [metric, limit] of Object.entries(priorBudget)) {
+            const current = requestedBudget[metric];
+            if (
+              typeof limit === 'number' &&
+              (typeof current !== 'number' || current > limit)
+            )
+              throw new Error(
+                'Retry exceeds locked experiment budget ' + metric,
+              );
+          }
+        }
         const runtimeLock = savedRuntime(locked);
-        recipe = await Recipe.fromJSON(
-          options.declaration ?? (await readYaml(recipePath)),
-          this.options.registry,
-          {
-            sourcePath: recipePath,
-            rootDirectory: this.rootDirectory,
-            runtimeDirectory: this.directory,
-            nativeInputs,
-            ...(runtimeLock && { runtimeLock }),
-            ...lockedEvolution(locked),
-          },
-        );
+        recipe = await Recipe.fromJSON(proposed, this.options.registry, {
+          sourcePath: recipePath,
+          lockedTrust: object(locked.trust ?? {}),
+          rootDirectory: this.rootDirectory,
+          runtimeDirectory: this.directory,
+          nativeInputs,
+          ...(runtimeLock && { runtimeLock }),
+          ...lockedEvolution(locked),
+          ...(locked.strategyOrigin
+            ? {
+                lockedStrategy: {
+                  request: string(object(locked.strategyOrigin).request),
+                  manifest: object(
+                    await execution.artifacts.readJson(
+                      string(object(locked.strategyOrigin).manifestRef),
+                    ),
+                  ),
+                },
+              }
+            : {}),
+        });
         publishLogRedactor(options, recipe);
+        if (digest(locked.trust ?? null) !== digest(recipe.trust ?? null))
+          throw new Error(
+            'Retry cannot change the locked experiment trust boundary',
+          );
+        if (
+          digest(recipe.delivery ?? null) !==
+          digest(object(locked.recipe).delivery ?? null)
+        )
+          throw new Error(
+            'Retry cannot change the locked Recipe delivery requirement',
+          );
+        if (!locked.strategyOrigin && recipe.strategySource)
+          throw new Error('Retry cannot introduce a Policy strategy source');
         assertRetryShape(locked, recipe.policy);
+        if (
+          recipe.reflection?.strategy &&
+          digest(locked.policy) !== digest(recipe.policy.toJSON())
+        )
+          throw new Error(
+            'Retry requires the original Policy declaration for online strategy revisions',
+          );
         retryCalls = await readRetryCalls(facts, id);
-        restore = await checkpoints.restore();
+        restore = await checkpoints.restore(
+          !!recipe.reflection &&
+            digest(locked.policy) === digest(recipe.policy.toJSON()),
+        );
         if (restore) {
           if (recovery) readPolicyCheckpoint(restore, recovery.identity);
           else
@@ -600,7 +706,7 @@ export class Manager {
         const archiveId = definitionArchiveId(id, locked);
         definition = await lockDefinition(
           recipe,
-          this.options.registry,
+          recipe.localRegistry ?? this.options.registry,
           execution.artifacts,
           resources,
           {
@@ -612,6 +718,13 @@ export class Manager {
           retrySignal,
           nativeInputs.metadata,
         );
+        if (
+          recipe.reflection?.strategy &&
+          digest(locked.bindingVersions) !== digest(definition.bindingVersions)
+        )
+          throw new Error(
+            'Retry cannot replace bindings underneath an online Policy revision',
+          );
         retrySignal.throwIfAborted();
         if (restore && locked.policyApplicationConfig === true)
           assertRetryApplicationState(
@@ -621,10 +734,12 @@ export class Manager {
           );
         recipe = await Recipe.fromJSON(
           definition.recipe,
-          this.options.registry,
+          recipe.localRegistry ?? this.options.registry,
           {
             sourcePath: recipe.sourcePath,
             policy: recipe.policy,
+            packageInputs: recipe.trust?.packageInputs,
+            localRegistry: recipe.localRegistry,
             ...lockedEvolution(definition),
           },
         );
@@ -695,6 +810,7 @@ export class Manager {
         recipeId: recipe.id,
         recipePath: recipe.sourcePath,
         recipe: recipe.toJSON(),
+        reflectionEnabled: !!recipe.reflection,
         status: 'running',
         ...(runtimeEvolutionKinds.some((kind) => recipe[kind])
           ? { evolution: evolutionSummary(recipe, activeEvolution) }
@@ -715,6 +831,7 @@ export class Manager {
             },
             snapshot,
             recovery,
+            recipe.reflection ? await projectionTransitions(facts, id) : [],
           );
       } catch (error) {
         diagnose('rsi/partial-policy-output', error);
@@ -763,10 +880,15 @@ export class Manager {
       diagnostics.add(job);
       void job.finally(() => diagnostics.delete(job)).catch(() => {});
     };
+    const registry =
+      recipe.localRegistry ??
+      (recipe.security.pluginRuntime
+        ? this.options.registry.experimentView()
+        : this.options.registry);
     const environment = new ExperimentExecution({
       base: execution,
       records,
-      registry: this.options.registry,
+      registry,
       budget,
       get signal() {
         return signal;
@@ -786,7 +908,11 @@ export class Manager {
       async () => {
         for (const release of registrations.values()) release();
         registrations.clear();
-        await releaseLock();
+        try {
+          if (registry !== this.options.registry) await registry.dispose();
+        } finally {
+          await releaseLock();
+        }
       },
     );
     this.cleanups.set(id, cleanup);
@@ -844,7 +970,7 @@ export class Manager {
       if (!continuing) {
         const locked = await lockDefinition(
           recipe,
-          this.options.registry,
+          recipe.localRegistry ?? this.options.registry,
           artifacts,
           resources,
           undefined,
@@ -857,19 +983,44 @@ export class Manager {
         // Make initialization recoverable if the worker dies before returning a candidate.
         await saveRunning();
         resourceOrigins = readResourceOrigins(locked);
-        recipe = await Recipe.fromJSON(locked.recipe, this.options.registry, {
+        recipe = await Recipe.fromJSON(locked.recipe, registry, {
           sourcePath: string(locked.recipeSourcePath),
+          packageInputs: recipe.trust?.packageInputs,
           policy: recipe.policy,
+          localRegistry: recipe.localRegistry,
           ...lockedEvolution(locked),
         });
       }
+      if (recipe.security.pluginRuntime)
+        await verifyBackend(
+          recipe.security.pluginRuntime.execution,
+          controller.signal,
+          recipe.trust?.isolation,
+        );
+      const limits = recipe.security.pluginRuntime;
+      const protocol = recipe.security.evaluationProtocol;
+      const grader = protocol?.evaluator;
+      const permittedTraining =
+        protocol?.splits.train ??
+        (limits ? trainingTasks(recipe.policyConfig.dataset) : []);
       const policy = recipe.policy;
       const bindings = experimentBindings(recipe);
+      const { reflection, memory } = recipe;
+      const controlAgent =
+        limits && reflection && typeof reflection.config.agentRef === 'string'
+          ? reflection.config.agentRef
+          : undefined;
+      if (
+        controlAgent &&
+        bindings[controlAgent] &&
+        reflection?.plugins?.bindings?.[controlAgent]
+      )
+        bindings._pinnedAgent = structuredClone(bindings[controlAgent]);
       const activation = new RuntimeEvolutionActivation({
         id,
         bindings,
         facts,
-        registry: this.options.registry,
+        registry,
         instances,
         cleanup,
         event: events.event,
@@ -891,50 +1042,140 @@ export class Manager {
         anchor = tick;
         return wall;
       };
-      const { calls, experimentFacts, isAgentBinding, invokeBinding } =
-        environment.bind({
-          evidenceTime,
-          bindings: activation.bindings,
-          application: recipe.application.toJSON(),
-          ...prepareEvolutionAgents(
-            recipe,
-            this.directory,
-            events,
-            activation,
-            retryCalls,
-          ),
-          dispatch,
-          deadline:
-            elapsedWallMs === undefined
-              ? undefined
-              : Date.parse(experimentStartedAt) + elapsedWallMs,
-          get cleanup() {
-            return cleanup.signal;
+      const sources =
+        memory || reflection || limits
+          ? new Map<string, string[]>()
+          : undefined;
+      const {
+        calls,
+        experimentFacts,
+        isAgentBinding,
+        invokeBinding: dispatchBinding,
+      } = environment.bind({
+        evidenceTime,
+        bindings: activation.bindings,
+        adaptive: {
+          sources,
+          repairs,
+          ...(protocol ? { protocolDigest: digest(protocol) } : {}),
+          ...(reflection
+            ? {
+                policyRevision: () => activation.reflectionRevisionRef,
+                grantedFields: (name) => grantedFields(reflection, name),
+              }
+            : {}),
+
+          context: (name, callId, parent) => {
+            const scoped = context(name, callId, parent);
+            if (name === '_application') return applicationScope(scoped);
+            if (!limits || (name.startsWith('_') && name !== '_memory'))
+              return scoped;
+            const selected = activation.bindings[name];
+            if (!selected) return scoped;
+            const dynamic = selected.plugin.startsWith('generated.');
+            const grant =
+              limits.bindings?.[name === '_memory' ? 'memory' : name] ??
+              (dynamic &&
+              (!recipe.bindings[name] ||
+                recipe.trust?.packageInputs?.[name]?.added)
+                ? limits.added
+                : undefined);
+            return callScope(
+              scoped,
+              name,
+              grant ?? (dynamic ? { services: [], invoke: [] } : undefined),
+              registry.get(selected.plugin).capabilities,
+              permittedTraining,
+            );
           },
-          revisionRefs: activation.revisionRefs,
+          binding: (name) =>
+            name === '_application'
+              ? recipe.application.toJSON()
+              : name === officialBinding
+                ? grader
+                : activation.bindings[name],
+        },
+        application: recipe.application.toJSON(),
+        ...prepareEvolutionAgents(
+          recipe,
+          this.directory,
+          events,
+          activation,
           retryCalls,
-          retryRef,
-          onReusedCall: reportReused && ((call) => reportReused([call])),
-          assertBusiness,
-          onFailure: (error, caller) => {
-            if (!caller.scope && !signal.aborted) {
-              failureCause = error;
-              stopping.abort(error);
-            }
-          },
-        });
+        ),
+        dispatch,
+        deadline:
+          elapsedWallMs === undefined
+            ? undefined
+            : Date.parse(experimentStartedAt) + elapsedWallMs,
+        get cleanup() {
+          return cleanup.signal;
+        },
+        revisionRefs: activation.revisionRefs,
+        retryCalls,
+        retryRef,
+        onReusedCall: reportReused && ((call) => reportReused([call])),
+        assertBusiness,
+        onFailure: (error, caller) => {
+          if (!caller.scope && !signal.aborted) {
+            failureCause = error;
+            stopping.abort(error);
+          }
+        },
+      });
       activeCalls = calls;
+      const invokeBinding = async (
+        binding: string,
+        input: JsonValue,
+        caller: RuntimeContext,
+        path?: string,
+      ): Promise<JsonValue> => {
+        if (binding === officialBinding)
+          throw new Error('Official evaluation is Runtime owned');
+        if (official) {
+          const selected = activation.bindings[binding];
+          if (selected) {
+            const projection = official.project(
+              registry.get(selected.plugin).contract.id,
+              input,
+            );
+            if (projection) return projection;
+          }
+        }
+        const result = await dispatchBinding(binding, input, caller, path);
+        if (official && caller.callId === 'root') await official.settle();
+        return result;
+      };
+      const baseServices = environment.services;
       const admit = <T>(work: () => Promise<T>): Promise<T> =>
         dispatch ? dispatch.run(work) : work();
-      const services: RuntimeContext = environment.services.extend({
+      const services: RuntimeContext = baseServices.extend({
+        async readCandidate(this: RuntimeContext, ref) {
+          requireService(this, 'readCandidate');
+          return experimentFacts.readCandidate(ref, this);
+        },
+        async readMeasurement(this: RuntimeContext, ref) {
+          if (requireService(this, 'readMeasurement'))
+            await assertTraining(this, ref, protocol);
+          const value = await experimentFacts.readMeasurement(ref, this);
+          if (
+            protocol &&
+            value.evaluator.pluginId === protocol.evaluator.plugin &&
+            this.bindingId !== '_root'
+          )
+            throw new Error('Denied official measurement access');
+          return value;
+        },
         async recordCandidate(this: RuntimeContext, artifactRef, parentRef) {
           const ctx = this;
           assertBusiness();
+          requireService(ctx, 'proposeCandidate');
           const ref = await experimentFacts.recordCandidate(
             artifactRef,
             parentRef,
             ctx,
           );
+          await official?.submit(ref);
           try {
             services.event.emit('rsi/candidate-recorded', {
               experimentId: id,
@@ -951,6 +1192,7 @@ export class Manager {
         async recordMeasurement(this: RuntimeContext, measurement) {
           const ctx = this;
           assertBusiness();
+          requireService(ctx, 'recordMeasurement');
           const ref = await experimentFacts.recordMeasurement(measurement, ctx);
           try {
             services.event.emit('rsi/measurement-recorded', {
@@ -966,6 +1208,7 @@ export class Manager {
         },
         async applicationMetadata(this: RuntimeContext) {
           const ctx = this;
+          requireService(ctx, 'applicationMetadata');
           if (ctx.experimentId !== id)
             throw new Error(
               'Application metadata belongs to another experiment',
@@ -977,16 +1220,48 @@ export class Manager {
           };
         },
         async application(this: RuntimeContext, input) {
+          if (
+            requireService(this, 'proposeCandidate') &&
+            !['commit', 'validate'].includes(String(input.action))
+          )
+            throw new Error('Denied Application action');
           return object(
             await admit(() => calls.invoke('_application', input, this)),
           );
         },
         async invoke(this: RuntimeContext, binding, input) {
+          requireService(
+            this,
+            isAgentBinding(binding) ? 'invokeAgent' : 'invoke',
+            binding,
+          );
           if (isEvolutionBinding(binding))
             throw new Error(
               'Runtime evolution modules require a Policy trigger',
             );
           return admit(() => invokeBinding(binding, input, this));
+        },
+        invokeAgent(this: RuntimeContext, ref, input, options) {
+          requireService(this, 'invokeAgent', ref);
+          if (
+            this.bindingId === '_reflection' &&
+            ref === controlAgent &&
+            bindings._pinnedAgent
+          )
+            ref = '_pinnedAgent';
+          return baseServices.invokeAgent.call(this, ref, input, options);
+        },
+        async readEvidence(this: RuntimeContext, refs, options) {
+          const grant = requireService(this, 'readEvidence');
+          if (grant) {
+            if (!grant.evidence || grant.evidence !== options?.view)
+              throw new Error('Denied evidence view');
+            for (const ref of refs) await assertTraining(this, ref, protocol);
+          } else if (protocol)
+            for (const ref of refs)
+              if (ref.startsWith('measurement-'))
+                await this.readMeasurement(ref);
+          return experimentFacts.readEvidence(refs, options, this);
         },
         async withInstance(
           this: RuntimeContext,
@@ -995,6 +1270,7 @@ export class Manager {
           use,
         ) {
           const ctx = this;
+          requireService(ctx, 'withInstance');
           return admit(async () => {
             const instanceId =
               'instance-' +
@@ -1048,10 +1324,85 @@ export class Manager {
         ...Object.values(bindings),
       ]) {
         if (!registrations.has(b.plugin))
-          registrations.set(b.plugin, this.options.registry.retain(b.plugin));
+          if (!b.plugin.startsWith('generated.'))
+            registrations.set(b.plugin, this.options.registry.retain(b.plugin));
       }
       const root = context('_root', 'root');
+      if (protocol && recipe.trust) {
+        official = new OfficialEvaluation({
+          lock: recipe.trust.digest,
+          protocol,
+          records,
+          artifacts,
+          invoke: async (input, path) => {
+            if (
+              (await graderDigest(protocol, this.options.registry)) !==
+              recipe.trust?.graderResources
+            )
+              throw new Error(
+                'Official evaluator or scoring resources changed',
+              );
+            const result = await calls.invoke(
+              officialBinding,
+              input,
+              root,
+              path,
+            );
+            if (
+              (await graderDigest(protocol, this.options.registry)) !==
+              recipe.trust?.graderResources
+            )
+              throw new Error(
+                'Official evaluator or scoring resources changed during dispatch',
+              );
+            return result;
+          },
+        });
+        await official.restore();
+      }
+      const requirement = recipe.delivery;
+      const checkDelivery = requirement
+        ? (output: JsonValue) =>
+            verifyFinalMeasurement(requirement, output, root)
+        : undefined;
       const evolution = new RuntimeEvolutionCoordinator({
+        ...(recipe.trust &&
+        recipe.security.pluginRuntime &&
+        recipe.security.evolutionScope &&
+        reflection?.plugins
+          ? {
+              installPlugins: installer(
+                registry,
+                root,
+                recipe.security.pluginRuntime,
+                protocol,
+              ),
+              plugins: {
+                grants: recipe.trust.grants,
+                reservedIds: this.options.registry.catalog().plugins,
+                source: async (id: string) => {
+                  const { resolvePluginSource } = await import(
+                    '../loaders/plugin-sources.js'
+                  );
+                  return resolvePluginSource(
+                    id,
+                    this.options.registry.identity(id),
+                    (
+                      recipe.security.pluginRuntime?.sourceDirectories ?? []
+                    ).map((dir) => resolve(dirname(recipe.sourcePath), dir)),
+                  );
+                },
+                scope: recipe.security.evolutionScope,
+                runtime: recipe.security.pluginRuntime,
+                known: (id: string) => this.options.registry.findContract(id),
+              },
+            }
+          : {}),
+        checkDelivery:
+          official && requirement
+            ? async (output) => official!.checkProjection(output, requirement)
+            : checkDelivery,
+        dataset: recipe.evidenceDataset,
         evidenceTime,
         context: root,
         diagnose,
@@ -1063,8 +1414,9 @@ export class Manager {
         activation,
         attempt: retryRef,
         sourceResources: resourceOrigins,
+        bindingSchemas: policy.bindingSchemas,
         checkpoints,
-        getDefinition: (name) => this.options.registry.get(name),
+        getDefinition: (name) => registry.get(name),
         callId: (binding, input, path) => {
           const prior = retryCalls?.get(path);
           return typeof prior?.callId === 'string'
@@ -1080,6 +1432,38 @@ export class Manager {
       });
       activeCoordinator = evolution;
       await evolution.start(events, continuing);
+      if (continuing) {
+        const incident = (await readWatchdog(this.facts, id)).at(-1);
+        if (
+          incident?.decision === 'request-repair' &&
+          incident.outcome === 'resuming'
+        ) {
+          const callId = string(incident.repairCallId);
+          const failed = await facts.read('calls', callId);
+          if (failed.status !== 'succeeded') {
+            const outcome = await evolution.repair(
+              incident,
+              failed,
+              recipe.trust?.digest ?? '',
+              recipe.watchdog && recipe.watchdog.mode,
+            );
+            if (outcome.status === 'blocked')
+              throw new Error(
+                'Plugin repair blocked. ' + string(outcome.reason),
+              );
+            repairs.set(callId, outcome);
+          }
+        }
+        if (limits)
+          for (const row of await facts.list('plugin-repairs'))
+            if (
+              row.experimentId === id &&
+              row.trust === recipe.trust?.digest &&
+              row.revision === activation.reflectionRevisionRef &&
+              typeof row.callId === 'string'
+            )
+              repairs.set(row.callId, row);
+      }
       const experimentInfo = {
         experimentId: id,
         recipeId: recipe.id,
@@ -1109,6 +1493,10 @@ export class Manager {
         initial = object(await businessWait(admit(initialize)));
       }
       await saveRunning();
+      if (official) {
+        await official.submit(string(initial.initialCandidateRef));
+        await businessWait(official.settle());
+      }
       try {
         services.event.emit('rsi/experiment-started', experimentInfo);
       } catch (error) {
@@ -1116,6 +1504,12 @@ export class Manager {
       }
       const result = await businessWait(
         executeControlledPolicy(policy, {
+          continuation: evolution.strategy?.progress,
+          traceSources: sources
+            ? (path, paths) => {
+                sources.set(path, paths);
+              }
+            : undefined,
           dispatch,
           input: recipe.policyInput,
           config: recipe.policyConfig,
@@ -1126,7 +1520,8 @@ export class Manager {
           routing: {
             committedOutput(path, binding) {
               // Uncheckpointed Agent receipts require admission and request matching.
-              if (isAgentBinding(binding)) return undefined;
+              if (official || reflection || isAgentBinding(binding))
+                return undefined;
               const call = retryCalls?.get(path);
               if (call?.status !== 'succeeded' || call.output === undefined)
                 return undefined;
@@ -1146,9 +1541,14 @@ export class Manager {
             invokeBinding(binding, value, root, path),
           incrementalCheckpoint: checkpoints,
         }).then(
-          (output) => ({ status: 'succeeded' as const, output }),
+          async (output) => {
+            if (official) output = await official.finish(output, requirement);
+            await checkDelivery?.(output);
+            return { status: 'succeeded' as const, output };
+          },
           (error: unknown) => {
-            if (!(error instanceof PolicyOutputUnavailableError)) throw error;
+            if (official || !(error instanceof PolicyOutputUnavailableError))
+              throw error;
             return {
               status: 'degraded' as const,
               outputUnavailableReason: error.message,
@@ -1164,6 +1564,13 @@ export class Manager {
       const complete: JsonObject = {
         ...(await this.get(id)),
         ...result,
+        ...(official ? { official: official.summary } : {}),
+        ...(requirement
+          ? {
+              finalMeasurement:
+                result.status === 'succeeded' ? 'verified' : 'unmet',
+            }
+          : {}),
         evolution: evolutionSummary(recipe, activation),
         usage: budget.usage,
         durationMs: Date.now() - Date.parse(experimentStartedAt),
@@ -1229,6 +1636,7 @@ export class Manager {
         recipePath: recipe.sourcePath,
         startedAt: experimentStartedAt,
         recipe: recipe.toJSON(),
+        reflectionEnabled: !!recipe.reflection,
         application: initial,
       };
       try {
@@ -1261,10 +1669,13 @@ export class Manager {
               recipeId: recipe.id,
               recipePath: recipe.sourcePath,
               recipe: recipe.toJSON(),
+              reflectionEnabled: !!recipe.reflection,
               application: initial,
             }
           : {}),
         status,
+        ...(recipe.delivery ? { finalMeasurement: 'unmet' } : {}),
+        ...(official ? { official: official.summary } : {}),
         evolution:
           !activeEvolution && previous.evolution != null
             ? previous.evolution

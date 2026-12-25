@@ -126,6 +126,7 @@ ctx.event.emit('rsi/agent-observation', {
 | --- | --- |
 | `iteration-completed` | 顶层循环每轮迭代完成后，`iteration` 从零开始。 |
 | `loop-completed` | 顶层循环结束时触发一次。 |
+| `step-starting` | 确定进入串行步骤后、输入求值前触发。并行 `foreach` 内各项的步骤不产生此边界。 |
 | `step-completed` | 串行步骤完成后触发，并行 `foreach` 内各项的步骤不产生此边界。 |
 | `policy-completed` | 最后一个顶层步骤完成后，Policy 确定最终输出前。 |
 

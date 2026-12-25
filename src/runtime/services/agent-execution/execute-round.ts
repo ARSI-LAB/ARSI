@@ -1,3 +1,4 @@
+import { inspectCandidate, applyDraftEdits } from './edit-snapshot.js';
 import { addAbortListener } from 'node:events';
 import type {
   AgentInput,
@@ -65,6 +66,31 @@ export async function executeAgentRound(
       if (!validate) return unknownTool();
       const data = object(raw, 'Agent tool input');
       validate(data);
+      const development = agentDelivery?.development;
+      if (development?.tools.some((t) => t.name === name)) {
+        if (request.capture?.length !== 1 || request.capture[0] !== 'candidate')
+          throw new Error('Plugin development requires a single candidate');
+        const tree = await inspectCandidate(request.cwd);
+        const { result, edits } = await development.run(
+          name,
+          data,
+          tree,
+          signal,
+        );
+        signal.throwIfAborted();
+        if (edits?.length)
+          await applyDraftEdits(request.cwd, tree, edits, signal);
+        return result;
+      }
+      if (agentDelivery?.inspectFiles) {
+        if (request.capture?.length !== 1 || request.capture[0] !== 'candidate')
+          throw new Error('Draft inspection requires the candidate workspace');
+        const tree = await inspectCandidate(request.cwd);
+        signal.throwIfAborted();
+        const result = await agentDelivery.inspectFiles(name, tree, signal);
+        signal.throwIfAborted();
+        return result;
+      }
       const validation = agentDelivery?.validateTool?.(
         name,
         structuredClone(data),

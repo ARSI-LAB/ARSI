@@ -54,6 +54,7 @@ export interface EvidenceOptions {
   view?: RuntimeEvolutionEvidenceView;
   window?: ReflectionEvidenceWindow;
   summaryEvidence?: SummaryEvidence;
+  dataset?: JsonValue;
   isAgentBinding?(binding: string): boolean;
   currentRevisionRefs?: JsonObject;
 }

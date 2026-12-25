@@ -278,7 +278,21 @@ class SnapshotApplication {
                 .artifactsFor(string(record.experimentId))
                 .readJson(string(root.resourceRef)),
             ).files;
+      if (
+        Object.keys(object(object(record.transition ?? {}).plugins ?? {}))
+          .length
+      )
+        throw new Error(
+          'File-only application cannot apply plugin code. Export the revision.',
+        );
       if (initial) {
+        if (
+          canonical(root.strategy ?? null) !==
+          canonical(record.strategy ?? null)
+        )
+          throw new Error(
+            'This revision changes Policy. File-only application cannot apply the whole revision.',
+          );
         for (const path of revisionParameterPaths(root)) {
           const before = initial.find((file) => file.path === path);
           const after = snapshot.find((file) => file.path === path);

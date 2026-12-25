@@ -42,7 +42,7 @@ export const createReflectionAgent: OperationDefinition<
         await renderTaskMessage(
           context,
           config.messageTemplates,
-          `Propose revisions to the authorized resources for the following objective:\n\n${input.goal}`,
+          `Check the available tools and edit permissions. Use the supplied evidence to decide whether a revision would help achieve this objective.\n\n${input.goal}`,
           evolutionTaskVariables(input.goal, evidence),
         ),
         evidence,
@@ -52,6 +52,7 @@ export const createReflectionAgent: OperationDefinition<
         return {
           status: 'proposed',
           proposal: {
+            ...(input.draftId ? { draftId: input.draftId } : {}),
             parentRevisionRefs: input.parentRevisionRefs,
             resourceRef: string(updated.resourceRef),
             changeRef: updated.changeRef,

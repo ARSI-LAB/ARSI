@@ -13,7 +13,7 @@ import {
   publishAgentProject,
   projectMarker,
 } from '../../../shared/agent-project.js';
-import { excludedArtifactEntries } from '../../../runtime/storage/index.js';
+import { excludedArtifactEntries } from '../../../shared/artifact-entries.js';
 import { object } from '../../../shared/json.js';
 import { safePath } from '../file-application/target.js';
 

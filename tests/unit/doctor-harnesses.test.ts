@@ -96,6 +96,9 @@ async function fixture(
     runtime.registry,
   );
   const data = recipe.toJSON();
+  object(data.reflection).configFile = resolve(
+    `examples/harness/${name}/reflection.yaml`,
+  );
   const ids = [...new Set(selectedTasks(recipe.policyConfig))];
   assert.ok(ids.length > 0);
   const dataset = join(root, 'dataset');

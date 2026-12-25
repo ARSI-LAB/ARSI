@@ -31,9 +31,11 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
 | `arsi reflection show <revisionID> [--to <directory>]` | Preview the revision and changes at the selected destination. |
 | `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md#apply-a-revision-to-future-experiments). |
+| `arsi reflection evidence <experiment-id>` | Inspect plugin calls, downstream use and official scores. |
+| `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | Export a strategy or a single plugin. |
 | `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
 
-Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. An Agent Policy using `proposer: '*'` can revise your configured `prompt`, `skills` and `subagents` resources. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
+Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
 
 ### Interactive CLI
 
@@ -96,6 +98,8 @@ arsi show terminal-skills-01
 ## Read results and evidence
 
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.
+
+With `evaluationProtocol`, a candidate must improve the mean score on the full validation split to replace the incumbent. Check `official.score` for the current validation score, `official.pendingValidations` for outstanding evaluations and `official.testScore` for the final test score. If the Recipe requires `delivery`, `finalMeasurement` reports `verified` or `unmet`.
 
 Experiment records and artifacts live in `.rsi/experiments/<experiment-id>/`. Back up the whole directory. For older formats, resume with the original version or start a new run with a different ID.
 

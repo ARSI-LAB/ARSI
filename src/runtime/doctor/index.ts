@@ -1,3 +1,4 @@
+import { verifyBackend } from '../services/plugin-execution/executor.js';
 import { NativeInputs } from '../loaders/native-inputs.js';
 import { object } from '../../shared/json.js';
 import { resolve } from 'node:path';
@@ -179,6 +180,12 @@ export async function doctorRecipe(
         runtimeDirectory: sourceRuntime.manager.directory,
         nativeInputs,
       });
+      if (recipe.security.pluginRuntime)
+        await verifyBackend(
+          recipe.security.pluginRuntime.execution,
+          signal,
+          recipe.trust?.isolation,
+        );
       await readWatchdogPrompt(recipe.sourcePath, recipe.watchdog);
     } catch (error) {
       signal.throwIfAborted();

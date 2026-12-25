@@ -244,12 +244,33 @@ export async function lockDefinition(
     });
     evolution[kind] = data;
   }
+  if (previous && recipe.trust) {
+    for (const name of recipe.trust.grants.immutable) {
+      if (
+        previous.bindingVersions &&
+        object(previous.bindingVersions)[name] !== bindingVersions[name]
+      )
+        throw new Error('Retry cannot change immutable binding ' + name);
+    }
+  }
   const locked: JsonObject = {
     schemaVersion: definitionLockVersion,
     ...(credentialVariables.length ? { credentialVariables } : {}),
     policyApplicationConfig: true,
+    ...(recipe.trust ? { trust: recipe.trust } : {}),
     recipe: declaration,
     policy: recipe.policy.toJSON(),
+    ...(recipe.strategySource
+      ? {
+          strategyOrigin: {
+            revision: recipe.strategySource.manifest.revision!,
+            request: recipe.strategySource.request,
+            manifestRef: await artifacts.putJson(
+              recipe.strategySource.manifest,
+            ),
+          },
+        }
+      : {}),
     recipeSourcePath: recipe.sourcePath,
     policySourcePath: recipe.policy.sourcePath,
     plugins,

@@ -36,7 +36,7 @@ This file defines repository-wide development workflow, engineering conventions,
 | `examples/artifacts/`                                         | Artifact optimization examples                                                                                       |
 | `tests/unit/`                                                 | Minimal behavior tests; run real evaluations separately and explicitly                                               |
 | `scripts/`                                                    | Build, packaging, and independent consumption verification                                                           |
-| `docs/`                                                       | Design, task, and experiment records                                                                                 |
+| `docs/`                                                       | User guides, documentation guidelines, and optional project records                                                 |
 
 Recipes and Policies use only `rsi.recipe/v1` and `rsi.policy/v1`; do not retain old parsers, Host/Profile, RolePlugin, or migration entrypoints. Each plugin implements one public contract from `src/contracts/plugin-types` and owns its configuration Schema. The contract defines its input/output Schemas. Register Applications with `registerApplication` and an `actions` object containing `initialize`, `validate`, `commit`, `acquire`, and `release`. Other plugins use `registerOperation` and implement `execute`. Policy require entries reference registered contract IDs; compile and load Policies with the Runtime registry. Startup code explicitly registers plugins and Policies; there is no separate Runtime configuration.
 
@@ -50,8 +50,8 @@ Keep all runtime data in the ignored `.rsi/` directory and one-off probes in `.s
 
 - Confirm the current branch, working tree, and relevant files first; preserve existing changes. Deliver one complete step within the current assignment and leave later design items for subsequent tasks.
 - Before changing code, dependencies, tests, or engineering configuration, follow the [engineering conventions](#engineering-conventions) below. Read the [documentation guidelines](docs/AGENTS.md) before adding or changing documentation.
-- Check relevant existing designs before implementing features or changing public interfaces, plugin responsibilities, or main flows. Create design documents only when the user explicitly requests design documentation; a new decision alone does not require a new document.
-- Create task breakdowns and task records only when the user explicitly requests them. Do not create design or task documents for every request or change, or make them a prerequisite for editing code. When requested, follow the [documentation guidelines](docs/AGENTS.md) for record organization, naming, and content, and record actual results before delivery. Otherwise, explain relevant decisions and verification in the delivery response.
+- Before implementing features or changing public interfaces, plugin responsibilities, or main flows, consult any relevant design records.
+- Create design documents, task breakdowns, and task records only on explicit request. Include actual results before delivery. Otherwise, report decisions and verification in the delivery response.
 - Modify the root `README.md` only when the user explicitly requests it. Do not automatically add content or update it as part of development changes.
 - Read root `AGENTS.local.md` when present for local supplements. Keep shared guidelines portable; do not record personal paths, secrets, or temporary branch state.
 
@@ -126,10 +126,7 @@ Do not append `Author`, `Co-authored-by`, or other attribution paragraphs to com
 
 ## Documentation retention and append-only rules
 
-- Retain designs in `docs/design/` only when their document date is no more than 14 days before the cleanup date, and task records in `docs/tasks/` for no more than 5 days, including the boundary date. Use document dates rather than modification times to avoid extending retention. For undated older files, use the date first tracked by Git.
-- Group same-day documents under `docs/design/YYYY-MM-DD/` and `docs/tasks/YYYY-MM-DD/`. Keep separate files rather than combining unrelated topics. Name new files `YYYY-MM-DD-<topic>.md` or `YYYY-MM-DD-<type>-<topic>.md`, adding a same-day sequence when needed.
-- Historical design/task documents are **append-only across new files, not revised in place**. When the user explicitly requests new design/task documentation, record later revisions, progress, acceptance results, and corrections in a new document dated today, referencing earlier documents and explaining what is supplemented or superseded. Otherwise, report these in the delivery response. Do not append new conclusions to earlier documents or revise their status or results. Records newly created during the current, undelivered task may be completed during that task.
-- Apply these rules to retention cleanup, date-directory moves, and necessary link repairs without rewriting historical content. Remove expired documents from the working tree; Git retains their history. Use historical links to specific commits when references are still needed, without leaving broken local links.
-- These rules replace earlier requirements to keep appending to an original design/task document. README files, navigation, AGENTS.md, and other entrypoints or rule files may be maintained to reflect the actual structure.
+- Follow the [documentation guidelines](docs/AGENTS.md) for record naming, content, retention, and cleanup. Leave no placeholders after removing the last record in a directory.
+- Keep the text of delivered records unchanged. Put requested updates in a new dated file and link to the earlier record or its Git history.
 
 Organize plugin files around three responsibilities: `schema.ts` defines input, output, and configuration Schemas; `service.ts` implements business logic and lifecycles; `index.ts` assembles and exports the plugin definition. Do not register shared internal tools as public plugins. The `arsi-evaluator` dependency pins the Evaluator SDK from `ARSI-LAB/ARSI-Evaluator` by release tag. The lockfile records the resolved commit and archive integrity. The SDK owns its dependencies and prepare/build lifecycle.

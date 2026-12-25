@@ -24,7 +24,9 @@ import { Registry } from '../../src/runtime/registry/index.js';
 export function registerManagerApplication(
   registry: Registry,
   onInitialize?: (context: RuntimeContext) => Promise<void>,
-  instanceActions?: Pick<ApplicationActions, 'acquire' | 'release'>,
+  instanceActions?: Partial<
+    Pick<ApplicationActions, 'acquire' | 'release' | 'validate' | 'commit'>
+  >,
 ): void {
   registry.registerApplication({
     id: 'test.application',
@@ -50,7 +52,10 @@ export async function managerFixture(
     bindings?: Record<string, Binding>;
     context?: RuntimeContext;
     policy?: JsonObject;
-    instanceActions?: Pick<ApplicationActions, 'acquire' | 'release'>;
+    reflection?: boolean | { configFile: string };
+    instanceActions?: Partial<
+      Pick<ApplicationActions, 'acquire' | 'release' | 'validate' | 'commit'>
+    >;
     initialize?(context: RuntimeContext): Promise<void>;
     disposeDriver?(): Promise<void>;
     driverEvents?(
@@ -137,6 +142,9 @@ export async function managerFixture(
       stringify({
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
+        ...(options.reflection !== undefined
+          ? { reflection: options.reflection }
+          : {}),
         id: 'test',
         application: { plugin: 'test.application', config: {} },
         policy: { id: 'test.policy', config: {}, input: {} },

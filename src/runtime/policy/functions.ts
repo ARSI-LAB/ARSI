@@ -57,7 +57,18 @@ export function evaluateDataFunction(
     case 'append':
       return [...array(first!), second!];
     case 'concat':
-      return [...array(first!), ...array(second!)];
+      if (Array.isArray(first) && Array.isArray(second))
+        return [...first, ...second];
+      if (
+        (typeof first === 'string' &&
+          (typeof second === 'string' || Number.isFinite(second))) ||
+        (typeof second === 'string' && Number.isFinite(first))
+      )
+        return `${first}${second}`;
+      throw new ProtocolError(
+        'expression.concat',
+        'requires two arrays, two strings, or a string and a finite number',
+      );
     case 'pluck':
       return array(first!).map((value) => property(value, second!, null));
     case 'some':

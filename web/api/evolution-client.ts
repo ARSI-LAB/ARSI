@@ -1,4 +1,13 @@
 export interface EvolutionRecord {
+  plugins?: {
+    binding: string;
+    implementation: string;
+    artifactDigest: string;
+    loaded: boolean;
+    observedUse: string;
+    calls: number;
+    repair: string | null;
+  }[];
   library?: string | null;
   trigger?: string | null;
   warnings?: string[];
@@ -9,9 +18,17 @@ export interface EvolutionRecord {
     reason: string;
   }[];
   id: string;
+  evolutionId: string | null;
+  triggerOn: string | null;
+  triggerCount: number | null;
+  triggerEvery: number | null;
+  hasConfiguration: boolean;
+  hasResources: boolean;
+  readOnly: boolean;
   binding: string | null;
   bindings: string[];
   changedBindings: string[];
+  firstCalls: { bindingId: string; callId: string; path: string | null }[];
   depth: number;
   kind: string;
   parentRef: string | null;
@@ -23,6 +40,47 @@ export interface EvolutionRecord {
   inProgress: boolean;
   path: string | null;
   startedAt: string | null;
+  finishedAt: string | null;
+  authority: string | null;
+  grants: string[];
+  evidenceView: string | null;
+  evidenceViewRef: string | null;
+  hasStrategy: boolean;
+  configChanges: {
+    binding: string;
+    pointer: string;
+    before: string;
+    after: string;
+  }[];
+  snapshotMissing: boolean;
+  restoredFrom: string | null;
+  strategyChanges: {
+    path: string;
+    action: string;
+    before: string | null;
+    after: string | null;
+  }[];
+  continuation: {
+    path: string;
+    preserved: string[];
+    skipped: string[];
+    nextStep: string | null;
+    active: string | null;
+  }[];
+  executions: {
+    callId: string;
+    attemptId: string;
+    path: string | null;
+    status: string;
+    bindingId: string;
+    delivered: boolean;
+    used: string[];
+    revisionRef: string | null;
+    inputCandidate: string | null;
+    outputCandidate: string | null;
+    measurement: string | null;
+    configDigest: string | null;
+  }[];
 }
 export interface ApplicationPreview {
   applicationAllowed: boolean;
@@ -43,12 +101,42 @@ function text(value: unknown): string {
 function optional(value: unknown): string | null {
   return value == null ? null : text(value);
 }
+function positive(value: unknown): number | null {
+  if (value == null) return null;
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 1)
+    throw new Error('Invalid evolution trigger count');
+  return value;
+}
 export function parseEvolution(raw: unknown): EvolutionRecord[] {
   if (!Array.isArray(raw)) throw new Error('Invalid evolution records');
   return raw.map((value) => {
     const item = record(value);
     return {
       id: text(item.id),
+      ...(Array.isArray(item.plugins)
+        ? {
+            plugins: item.plugins.map((raw) => {
+              const p = record(raw);
+              return {
+                binding: text(p.binding),
+                implementation: text(p.implementation),
+                artifactDigest: text(p.artifactDigest),
+                loaded: p.loaded === true,
+                observedUse:
+                  p.observedUse === 'confirmed' ? 'confirmed' : 'unknown',
+                calls: Array.isArray(p.attempts) ? p.attempts.length : 0,
+                repair: optional(p.repair),
+              };
+            }),
+          }
+        : {}),
+      evolutionId: optional(item.evolutionId),
+      triggerOn: optional(item.triggerOn),
+      triggerCount: positive(item.triggerCount),
+      triggerEvery: positive(item.triggerEvery),
+      hasConfiguration: item.hasConfiguration === true,
+      hasResources: item.hasResources !== false,
+      readOnly: item.readOnly === true,
       ...(item.library
         ? {
             library: text(item.library),
@@ -74,6 +162,16 @@ export function parseEvolution(raw: unknown): EvolutionRecord[] {
       changedBindings: Array.isArray(item.changedBindings)
         ? item.changedBindings.map(text)
         : [],
+      firstCalls: Array.isArray(item.firstCalls)
+        ? item.firstCalls.map((value) => {
+            const call = record(value);
+            return {
+              bindingId: text(call.bindingId),
+              callId: text(call.callId),
+              path: optional(call.path),
+            };
+          })
+        : [],
       depth: typeof item.depth === 'number' ? item.depth : 0,
       kind: text(item.kind),
       parentRef: optional(item.parentRef),
@@ -85,6 +183,71 @@ export function parseEvolution(raw: unknown): EvolutionRecord[] {
       inProgress: item.inProgress === true,
       path: optional(item.path),
       startedAt: optional(item.startedAt),
+      finishedAt: optional(item.finishedAt),
+      authority: optional(item.authority),
+      grants: Array.isArray(item.grants) ? item.grants.map(text) : [],
+      evidenceView: optional(item.evidenceView),
+      evidenceViewRef: optional(item.evidenceViewRef),
+      hasStrategy: item.hasStrategy === true,
+      configChanges: Array.isArray(item.configChanges)
+        ? item.configChanges.map((value) => {
+            const change = record(value);
+            return {
+              binding: text(change.binding),
+              pointer: text(change.pointer),
+              before: JSON.stringify(change.before) ?? 'absent',
+              after: JSON.stringify(change.after) ?? 'absent',
+            };
+          })
+        : [],
+      snapshotMissing: item.snapshotMissing === true,
+      restoredFrom: optional(item.restoredFrom),
+      strategyChanges: Array.isArray(item.strategyChanges)
+        ? item.strategyChanges.map((value) => {
+            const change = record(value);
+            return {
+              path: text(change.path),
+              action: text(change.action),
+              before: optional(change.before),
+              after: optional(change.after),
+            };
+          })
+        : [],
+      continuation: Array.isArray(item.continuation)
+        ? item.continuation.map((value) => {
+            const scope = record(value);
+            return {
+              path: text(scope.path),
+              nextStep: optional(scope.nextStep),
+              active: optional(scope.active),
+              preserved: Array.isArray(scope.preserved)
+                ? scope.preserved.map(text)
+                : [],
+              skipped: Array.isArray(scope.skipped)
+                ? scope.skipped.map(text)
+                : [],
+            };
+          })
+        : [],
+      executions: Array.isArray(item.executions)
+        ? item.executions.map((value) => {
+            const visit = record(value);
+            return {
+              callId: text(visit.callId),
+              attemptId: text(visit.attemptId),
+              bindingId: text(visit.bindingId),
+              path: optional(visit.path),
+              status: text(visit.status),
+              revisionRef: optional(visit.revisionRef),
+              delivered: visit.delivered === true,
+              used: Array.isArray(visit.used) ? visit.used.map(text) : [],
+              inputCandidate: optional(visit.inputCandidate),
+              outputCandidate: optional(visit.outputCandidate),
+              measurement: optional(visit.measurement),
+              configDigest: optional(visit.configDigest),
+            };
+          })
+        : [],
     };
   });
 }

@@ -1,3 +1,4 @@
+import { MissingStateCheckpoint } from '../policy/checkpoint.js';
 import type { AttemptWrite, ScopedStore } from './experiment-records.js';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -29,6 +30,7 @@ import {
 } from './history.js';
 
 const byExperiment = new Set([
+  'official',
   'experiments',
   'definitions',
   'controls',
@@ -52,11 +54,17 @@ const folders = new Map([
   ['memory-revisions', 'evolution/memory'],
   ['revisions', 'evolution/revisions'],
   ['evolution-runs', 'evolution/runs'],
+  ['plugin-builds', 'evolution/builds'],
+  ['plugin-reads', 'evolution/reads'],
+  ['plugin-loads', 'evolution/loads'],
+  ['plugin-repairs', 'evolution/repairs'],
+  ['plugin-drafts', 'evolution/drafts'],
   ['evidence-views', 'evolution/evidence'],
   ['checkpoint-entries', 'runtime/checkpoints/entries'],
   ['policy-trigger-checkpoints', 'runtime/checkpoints/triggers'],
 ]);
 const singleFiles = new Map([
+  ['official', 'runtime/official.json'],
   ['controls', 'runtime/control.json'],
   ['watchdog-startups', 'watchdog/startup.json'],
   ['cleanup', 'runtime/cleanup.json'],
@@ -236,6 +244,38 @@ function matchesOutput(receipt: JsonObject, output: JsonValue): boolean {
 export class ExperimentFiles implements ScopedStore {
   readonly history: ExperimentHistory;
   private readonly runtime: FileFacts;
+  private pendingEntry?: { key: string; record: JsonObject };
+
+  // The publication event commits the reconstruction data alongside the head.
+  // Large values use verified artifacts and can also be recovered from the local copy.
+  private async backup(record: JsonObject): Promise<JsonObject> {
+    if (Buffer.byteLength(JSON.stringify(record)) <= inlineLimit)
+      return { snapshot: record };
+    return {
+      snapshotRef: await this.artifacts.putJson(record),
+      ...(record.stateWrite === true && record.kind === 'step'
+        ? { statePath: string(record.path) }
+        : {}),
+    };
+  }
+  private async reconstruct(
+    backup: JsonObject,
+    path: string,
+  ): Promise<JsonObject> {
+    if (backup.snapshot !== undefined)
+      return structuredClone(object(backup.snapshot));
+    const ref = string(backup.snapshotRef);
+    try {
+      return object(await this.artifacts.readJson(ref));
+    } catch (error) {
+      const copy = await read(path);
+      if ('artifact:' + digest(copy) !== ref)
+        throw new Error('Committed recovery data is unavailable', {
+          cause: error,
+        });
+      return copy;
+    }
+  }
   constructor(
     readonly directory: string,
     readonly id: string,
@@ -596,11 +636,48 @@ export class ExperimentFiles implements ScopedStore {
       );
       if (kind === 'definition-attempts') kind = 'definitions';
       if (kind === 'budgets' || kind === 'checkpoints') return state;
+      if (kind === 'activations' && state.recovery)
+        return this.reconstruct(
+          object(state.recovery),
+          join(
+            this.directory,
+            'runtime',
+            kind,
+            safeId(string(state.file)) + '.json',
+          ),
+        );
       return this.readStateFile(kind, string(state.file));
     }
     if (publications.has(kind)) {
       const index = await this.history.snapshot();
       return this.published(index, kind, key);
+    }
+    if (
+      kind === 'checkpoint-entries' ||
+      kind === 'policy-trigger-checkpoints'
+    ) {
+      const index = await this.history.snapshot();
+      const backup = index.state.get(kind + '/' + key);
+      if (backup) {
+        let record: JsonObject;
+        try {
+          record = await this.reconstruct(backup, this.path(kind, key));
+        } catch (error) {
+          if (
+            kind === 'checkpoint-entries' &&
+            typeof backup.statePath === 'string'
+          )
+            throw new MissingStateCheckpoint(
+              backup.statePath,
+              string(backup.snapshotRef),
+              error,
+            );
+          throw error;
+        }
+        return kind === 'checkpoint-entries'
+          ? this.expandCheckpoint(record)
+          : record;
+      }
     }
     const entry = await read(this.path(kind, key));
     return kind === 'checkpoint-entries' ? this.expandCheckpoint(entry) : entry;
@@ -714,7 +791,52 @@ export class ExperimentFiles implements ScopedStore {
         'budgets',
       ].includes(kind)
     ) {
-      if (kind === 'checkpoint-entries') await this.packCheckpoint(record);
+      if (
+        kind === 'policy-trigger-checkpoints' &&
+        (await this.index()).state.get('definitions')?.trackProgress
+      ) {
+        await atomic(this.path(kind, key), record);
+        await this.history.publish(async () => ({
+          event: {
+            type: 'trigger.matched',
+            state: kind + '/' + key,
+            data: { snapshot: record },
+          },
+        }));
+        return;
+      }
+      if (kind === 'checkpoint-entries') {
+        const previous =
+          record.stateWrite === true &&
+          (await this.index()).state.get(kind + '/' + key);
+        if (previous) {
+          if (
+            previous.snapshotRef !== 'artifact:' + digest(record) ||
+            previous.statePath !== record.path
+          )
+            throw new Error('Cannot replace a committed State checkpoint');
+          await atomic(this.path(kind, key), record);
+          await this.history.publish(async (index) => ({
+            event: {
+              type: 'checkpoint.recovered',
+              state: kind + '/' + key,
+              data: previous,
+              ref: key,
+              path: record.path,
+              reason:
+                'State rebuilt from earlier checkpoints and verified against the committed digest',
+              revisionRef:
+                index.state.get('activations')?.reflectionRevisionRef ?? null,
+              lostSteps: 0,
+            },
+          }));
+          return;
+        }
+        await this.packCheckpoint(record);
+        await atomic(this.path(kind, key), record);
+        this.pendingEntry = { key, record };
+        return;
+      }
       return atomic(this.path(kind, key), record);
     }
     await this.history.publish(async (index, seq) => {
@@ -752,12 +874,23 @@ export class ExperimentFiles implements ScopedStore {
         return { event: { type: 'attempt.archived', attemptId, ref: key } };
       }
       if (kind === 'budgets' || kind === 'checkpoints') {
+        const pending = kind === 'checkpoints' ? this.pendingEntry : undefined;
+        const recover =
+          pending &&
+          index.state.get('definitions')?.trackProgress &&
+          pending.key === this.id + '.' + (Number(record.entries) - 1);
         return {
           event: {
             type:
               kind === 'budgets' ? 'budget.restored' : 'checkpoint.published',
             state: kind,
             ...delta(index.state.get(kind), record),
+            ...(recover && pending
+              ? {
+                  entryKey: pending.key,
+                  entryBackup: await this.backup(pending.record),
+                }
+              : {}),
           },
         };
       }
@@ -784,7 +917,16 @@ export class ExperimentFiles implements ScopedStore {
           event: {
             type,
             state: kind,
-            data: { file },
+            data: {
+              file,
+              ...(kind === 'definitions' && record.reflection
+                ? { trackProgress: true }
+                : {}),
+              ...(kind === 'activations' &&
+              typeof record.reflectionRevisionRef === 'string'
+                ? { recovery: await this.backup(record) }
+                : {}),
+            },
             ...(kind === 'definitions' && record.retry
               ? {
                   previousDefinition:

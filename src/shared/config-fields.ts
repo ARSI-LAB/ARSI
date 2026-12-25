@@ -10,13 +10,20 @@ const escapePointer = (key: string): string =>
 export function visitConfigValues(
   schema: JsonSchema,
   value: JsonValue,
-  visit: (pointer: string, value: JsonValue, schema: JsonObject) => void,
-  pending?: ReadonlySet<string>,
+  visit: (
+    pointer: string,
+    value: JsonValue | undefined,
+    schema: JsonObject,
+  ) => void,
+  {
+    pending,
+    includeMissing = false,
+  }: { pending?: ReadonlySet<string>; includeMissing?: boolean } = {},
 ): void {
   const root = typeof schema === 'boolean' ? {} : schema;
   const walk = (
     shape: JsonSchema,
-    current: JsonValue,
+    current: JsonValue | undefined,
     pointer: string,
     depth: number,
     schemaPointer: string,
@@ -69,10 +76,10 @@ export function visitConfigValues(
       for (const [key, child] of Object.entries(
         object(shape.properties ?? {}),
       )) {
-        if (Object.hasOwn(current, key))
+        if (includeMissing || Object.hasOwn(current, key))
           walk(
             typeof child === 'boolean' ? child : object(child),
-            current[key],
+            Object.hasOwn(current, key) ? current[key] : undefined,
             `${pointer}/${escapePointer(key)}`,
             depth + 1,
             `${schemaPointer}/properties/${escapePointer(key)}`,
@@ -87,6 +94,7 @@ export function visitConfigValues(
         const branchPointer = `${schemaPointer}/${keyword}/${index}`;
         let matches = true;
         if (keyword !== 'allOf') {
+          if (current === undefined) continue;
           let matcher = matchers.get(root);
           if (!matcher) {
             matcher = new Ajv.default({

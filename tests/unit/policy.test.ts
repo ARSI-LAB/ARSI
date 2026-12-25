@@ -36,6 +36,52 @@ function options() {
     checkpoint: async (_value: JsonObject) => {},
   };
 }
+
+test('concat formats a revised proposal goal from State and still joins task lists', async () => {
+  const policy = new Policy({
+    ...base,
+    steps: [
+      {
+        id: 'advance',
+        type: 'state',
+        state: { count: '${{ state.count + 1 }}' },
+      },
+    ],
+    output: {
+      goal: "${{ concat('Proposal round ', concat(state.count, ': check files')) }}",
+      focus: "${{ concat('round-', state.count) }}",
+      tasks: '${{ concat(input.first, input.second) }}',
+    },
+  });
+  const input = { first: ['a'], second: ['b'] };
+  assert.deepEqual(await policy.execute({ ...options(), input }), {
+    goal: 'Proposal round 1: check files',
+    focus: 'round-1',
+    tasks: ['a', 'b'],
+  });
+  assert.deepEqual(input, { first: ['a'], second: ['b'] });
+});
+
+test('concat rejects incompatible operands without coercing them to text', async () => {
+  const policy = new Policy({
+    ...base,
+    output: '${{ concat(input.a, input.b) }}',
+  });
+  const invalid: [JsonValue, JsonValue][] = [
+    [[], 'text'],
+    ['text', {}],
+    [true, 'text'],
+    ['text', null],
+    [1, 2],
+  ];
+  for (const [a, b] of invalid) {
+    await assert.rejects(
+      policy.execute({ ...options(), input: { a, b } }),
+      /expression\.concat/,
+    );
+  }
+});
+
 test('an unavailable foreach item leaves other items executable and survives checkpoint replay', async () => {
   const contract = {
     id: 'contract.work',

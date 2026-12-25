@@ -137,12 +137,27 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `id`            | 是   | 为这份实验配置命名。                     | 如 `my-terminal-skills`；某次运行的实验 ID 可通过 CLI 的 `--id` 指定。                                                                                                                                                                      |
 | `description`   | 否   | 说明这份配置的用途。                     | 填写一段说明文字。                                                                                                                                                                                                                          |
 | `application`   | 是   | 指定优化对象及其管理方式。               | `plugin` 填 Application ID，如 `application.harness`；`config` 填该实现需要的参数，如 `target`、`baseline`。 详见 [Application](built-in-components_zh.md#application)。                                                                    |
-| `policy`        | 是   | 选择实验流程，并提供流程参数和初始数据。 | `id` 填 Policy ID，如 `policy.wikiskill`；`config` 填Policy规定需要的参数值，如轮数、数据集等；`input` 填Policy规定需要的输入数据，如初始候选等。                                                                                           |
+| `policy` | 是 | 选择实验流程，提供参数和初始输入。 | 填写 `id`、`config` 和 `input`。复用[已有策略](reflection_zh.md#从已有策略启动实验)时，指定 `id` 和 `revision`，或用 `package` 加载策略包。 |
 | `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                                                                                             |
+| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。 |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
 | `memory`        | 否   | 按边界更新经验。                         | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。                                                                                                                                                                   |
 | `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
-| `reflection`    | 否   | 修订指定绑定的资源或参数。               | 省略时沿用 Policy 设置。`true` 要求 Policy 已提供配置文件。可设为 `false` 关闭，或用 `{ configFile: ./reflection.yaml }` 指定完整配置文件，其中至少声明 `targets.include` 或 `targets.parameters` 之一。见 [Reflection](reflection_zh.md)。 |
+| `reflection` | 否 | 启用 [Reflection](reflection_zh.md)。 | 默认关闭。设为 `true` 可修改插件标记为可调的配置，或用 `{ configFile: ./reflection.yaml }` 指定修改范围。 |
+| `evolutionScope` | 否 | 限定插件修改范围。 | 用 `plugins.create` 和 `plugins.bindings` 授权新增和修改，用 `plugins.immutable` 冻结绑定或实现。 |
+| `pluginRuntime` | 否 | 配置插件执行环境。 | 填写 `execution`、`maxAddedBindings` 和 `workerTimeoutSeconds`。在 `bindings` 中按别名授权服务（`services`）和调用目标（`invoke`），用 `added` 指定新增插件的权限。 |
+| `evaluationProtocol` | 否 | 配置正式评测。 | 指定评测器、数据集、数据划分、评分、覆盖、采纳和反馈规则。WikiSkill 需留空 `stopAtScore`。 |
+
+仅在信任代码可与 Runtime 共享进程时启用[动态插件](writing-plugins_zh.md#runtime-进程内的动态插件)。下例没有为新增插件授予服务权限。`workerTimeoutSeconds` 限制异步等待时间，无法中断阻塞循环。要求 `separateProcess` 或更强隔离的 Recipe 会在启动前被拒绝。旧检查点需要保留原执行后端。
+
+```yaml
+pluginRuntime:
+  execution:
+    trust: cooperative
+    minimumIsolation: []
+  maxAddedBindings: 1
+  workerTimeoutSeconds: 30
+```
 
 - Recipe 中的 `config` 用来配置所选的 Application、Policy 或插件，具体字段和填写要求由各自的配置 Schema 定义。
   - 填写时可以沿用 Schema 默认值，插件绑定还可继承 Policy 的默认配置；
@@ -150,6 +165,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 
 - `application.plugin`、`policy.id` 和 `bindings.<name>.plugin` 均填写已注册的 ID。
   - 例如，Policy 的评测步骤使用 `use: evaluator`，Recipe 就通过 `bindings.evaluator` 指定该步骤使用的 Evaluator 插件与配置。
+  - 加载插件包时，将 `bindings.<name>.package` 设为相对于 Recipe 的插件目录，省略 `plugin`，在 `pluginRuntime.bindings.<name>` 中授权。
 - Recipe 绑定覆盖 Policy 的 `defaults.bindings`：
   - Policy 已提供默认输入时，可省略对应字段。省略 `plugin` 时继承默认实现。
   - Recipe 和 Policy沿用同一实现时，普通对象递归合并；数组、标量和 null 替换原值。
@@ -354,7 +370,7 @@ arsi run path/to/recipe.yaml
 其他情况为 `null`。预算耗尽原因记录在实验顶层，并通过 `partialOutput` 保留最后
 已提交的当前最优结果。
 
-Parameter Agent 的 Proposer 默认用 `training-summary` 读取吞吐量和延迟。每轮结束后 Memory 和 Reflection 复用声明的 `agent` 绑定，默认使用 `training`。要限制为纯执行材料，可像 Harness² 一样设置 `evidence: { view: execution }`。Memory 的 `training-summary` 只提供训练反馈汇总。需要隔离经验正文时应分库。Recipe 可用 `memory: false` 或 `reflection: false` 单独禁用。详见 [Memory](memory_zh.md) 和 [Reflection](reflection_zh.md)。
+Parameter Agent 的 Proposer 默认用 `training-summary` 读取吞吐量和延迟。每轮结束后 Memory 和已显式启用的 Reflection 复用声明的 `agent` 绑定，默认使用 `training`。要限制为纯执行材料，可像 Harness² 一样设置 `evidence: { view: execution }`。Memory 的 `training-summary` 只提供训练反馈汇总。需要隔离经验正文时应分库。Recipe 可用 `memory: false` 或 `reflection: false` 单独禁用。详见 [Memory](memory_zh.md) 和 [Reflection](reflection_zh.md)。
 
 这是可复用的单文件配置搜索编排；目标、研究方法和专家角色由 Recipe 及其资源提供。
 Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
@@ -392,6 +408,7 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | ----------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Recipe                                          | `budget.operations`                                | Runtime 操作调用总数上限，包含嵌套调用。                                                                | 无实验级次数上限。                                                                |
 | Recipe                                          | `budget.evaluationRuns`                            | 评测调用总数上限；一次调用可包含多个任务，OperatorBench 的评测和性能分析调用均计入。                    | 无实验级评测次数上限。                                                            |
+| Recipe | `budget.evaluationTasks` | 启用 `evaluationProtocol` 后，AgentBench 训练和正式评测在调用前按任务 ID 数量扣减额度，失败的调用也会计入。 | 无上限。 |
 | Recipe                                          | `budget.elapsedWallMs`                             | 整个实验的经过时间上限，单位毫秒；恢复时包含中断期间，不会重新计时。                                    | 无实验级运行时长上限。                                                            |
 | Recipe                                          | `budget.cleanupReserveMs`                          | 释放实例、关闭插件等清理工作的时长上限，单位毫秒，单独计时。                                            | 无 Runtime 清理期限。                                                             |
 | Pi                                              | `maxTokens`                                        | 单次模型请求的最大输出 Token 数。                                                                       | 不发送输出 Token 上限，由模型服务决定。                                           |

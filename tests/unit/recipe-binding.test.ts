@@ -741,7 +741,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
   await writeFile(
     join(directory, 'reflection.yaml'),
     stringify({
-      trigger: { on: 'experiment-end' },
+      trigger: { on: 'loop' },
       evidence: { includeBindings: ['worker'] },
       targets: { include: { worker: ['nested'] } },
       implementation: { ref: 'reflection.test' },
@@ -766,7 +766,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
   );
   const recipe = await Recipe.load(recipePath, registry);
   assert.deepEqual(recipe.reflection?.trigger, {
-    on: 'experiment-end',
+    on: 'loop',
     every: 1,
   });
   assert.equal(recipe.reflection?.goal, 'Improve the selected resources.');

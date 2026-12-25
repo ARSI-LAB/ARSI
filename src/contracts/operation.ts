@@ -19,7 +19,15 @@ export interface OperationDefinition<
   id: string;
   description?: string;
   implementationDigest?: string;
+  capabilities?: import('./plugin-evolution.js').PluginCapabilities;
+  concurrency?: { maxInFlight: number };
   contract: PluginContract;
   configSchema: JsonSchema;
+  /** Trusted evaluator adapters can identify local scoring inputs inside opaque SDK configuration. */
+  evaluationResources?(config: JsonObject): readonly {
+    pointer: string;
+    reference: string;
+    kind: 'file' | 'directory';
+  }[];
   create(config: C, context: RuntimeContext<C>): Promise<Operation<I, O>>;
 }

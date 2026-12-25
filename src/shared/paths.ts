@@ -35,7 +35,7 @@ export function configPathFields(
         localOnly: localOnly || previous?.localOnly === true,
       });
     },
-    pending,
+    { pending },
   );
   return [...fields.values()];
 }

@@ -137,12 +137,27 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 | `id`            | Yes      | Name this experiment configuration.                                     | For example, `my-terminal-skills`; use the CLI's `--id` to specify the experiment ID for a particular run.                                                                                                                                                          |
 | `description`   | No       | Explain the purpose of this configuration.                              | Write a short description.                                                                                                                                                                                                                                          |
 | `application`   | Yes      | Specify what to optimize and how it is managed.                         | Set `plugin` to an Application ID, such as `application.harness`; fill `config` with the implementation's parameters, such as `target` and `baseline`. See [Application](built-in-components.md#application).                                                       |
-| `policy`        | Yes      | Choose the experiment flow and provide its parameters and initial data. | Set `id` to a Policy ID, such as `policy.wikiskill`; fill `config` with parameters required by the Policy, such as round counts and datasets, and `input` with its required input data, such as an initial candidate.                                               |
+| `policy` | Yes | Choose the Policy, parameters and initial input. | Set `id`, `config` and `input`. To reuse a [strategy](reflection.md#start-from-an-earlier-strategy), specify `id` and `revision` or load a `package`. |
 | `bindings`      | No       | Specify the plugins and configuration used by actions in the flow.      | Keys match the selected Policy's `require` names. The Policy uses these names to call plugins; the corresponding Recipe entry selects the implementation and parameters through `plugin` and `config`.                                                              |
+| `delivery` | No | Require a measured final candidate. | Use JSON pointers to identify the candidate and its measurement in the output, e.g. `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`. |
 | `budget`        | No       | Limit experiment calls, execution time, and other resources.            | For example, `evaluationRuns: 20` or `elapsedWallMs: 21600000`; see [Limits and budgets](#limits-and-budgets) for the fields.                                                                                                                                       |
 | `memory`        | No       | Update experience at a serial boundary.                                 | Use a boolean or `{ configFile: ./memory.yaml }`. See [Memory](memory.md).                                                                                                                                                                                          |
 | `watchdog`      | No       | Handle experiment failures automatically.                               | Defaults to `basic`. Set `false` to turn it off or `{ mode: repair }` to let the Agent adjust this run’s settings. See the [Watchdog guide](watchdog.md).                                                                                                           |
-| `reflection`    | No       | Revise selected binding resources or parameters.                        | Omit it to inherit the Policy setting. `true` requires a Policy configuration file. Use `false` to disable, or `{ configFile: ./reflection.yaml }` to supply a complete file with `targets.include`, `targets.parameters` or both. See [Reflection](reflection.md). |
+| `reflection` | No | Enable [Reflection](reflection.md). | Off by default. Set `true` to tune plugin settings or `{ configFile: ./reflection.yaml }` to specify editable targets. |
+| `evolutionScope` | No | Limit plugin edits. | Use `plugins.create` and `plugins.bindings` to allow changes. Freeze bindings or implementations with `plugins.immutable`. |
+| `pluginRuntime` | No | Configure plugin execution. | Set `execution`, `maxAddedBindings` and `workerTimeoutSeconds`. Use `bindings` to grant `services` and `invoke` per alias, and `added` for new plugins. |
+| `evaluationProtocol` | No | Configure official evaluation. | Specify the evaluator, dataset, splits, scoring, coverage, acceptance and feedback. Leave `stopAtScore` unset for WikiSkill. |
+
+Enable [dynamic plugins](writing-plugins.md#dynamic-plugins-in-the-runtime-process) only for code trusted to run inside the Runtime process. The following example grants no services to new plugins. `workerTimeoutSeconds` bounds asynchronous waits. It cannot stop a blocking loop. Recipes that require `separateProcess` or stronger isolation fail admission. Keep earlier checkpoints with their original executor.
+
+```yaml
+pluginRuntime:
+  execution:
+    trust: cooperative
+    minimumIsolation: []
+  maxAddedBindings: 1
+  workerTimeoutSeconds: 30
+```
 
 - A Recipe's `config` objects configure the selected Application, Policy, or plugin. Each component's configuration Schema defines the fields and their requirements.
   - You can use Schema defaults, and plugin bindings can also inherit the Policy's default configuration.
@@ -150,6 +165,7 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 
 - Use registered IDs in `application.plugin`, `policy.id`, and `bindings.<name>.plugin`.
   - For example, a Policy's evaluation step uses `use: evaluator`, and the Recipe's `bindings.evaluator` supplies the Evaluator plugin and configuration for that step.
+  - To use an exported plugin, set `bindings.<name>.package` to its directory relative to the Recipe, omit `plugin` and grant access in `pluginRuntime.bindings.<name>`.
 - Recipe bindings override `defaults.bindings` from the Policy:
   - Fields with Policy-provided default inputs can be omitted. Omitting `plugin` inherits the default implementation.
   - When the Recipe and Policy use the same implementation, plain objects merge recursively; arrays, scalars, and null replace their previous values.
@@ -357,7 +373,7 @@ is `max-trials` when the candidate limit is reached, `max-proposal-rounds` when
 the round limit is reached first, otherwise `null`. Budget exhaustion is recorded
 at experiment level and preserves the last committed incumbent in `partialOutput`.
 
-The Parameter Agent Proposer reads throughput and latency using `training-summary`. After each iteration, Memory and Reflection reuse the declared `agent` binding and default to `training`. For execution-only material, set `evidence: { view: execution }` as Harness² does. Memory’s `training-summary` includes only training feedback summaries. Use separate libraries for workloads that must not share findings. To disable a module, set `memory: false` or `reflection: false` in the Recipe. See [Memory](memory.md) and [Reflection](reflection.md).
+The Parameter Agent Proposer reads throughput and latency using `training-summary`. After each iteration, Memory and any explicitly enabled Reflection reuse the declared `agent` binding and default to `training`. For execution-only material, set `evidence: { view: execution }` as Harness² does. Memory’s `training-summary` includes only training feedback summaries. Use separate libraries for workloads that must not share findings. To disable a module, set `memory: false` or `reflection: false` in the Recipe. See [Memory](memory.md) and [Reflection](reflection.md).
 
 This is reusable single-file configuration-search orchestration: objectives,
 research methods and specialist roles come from the Recipe and its resources.
@@ -397,6 +413,7 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | ----------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------- |
 | Recipe                                          | `budget.operations`                                | Maximum Runtime operation calls, including nested calls.                                                                                                     | No experiment-wide call limit.                                                                                    |
 | Recipe                                          | `budget.evaluationRuns`                            | Maximum evaluation calls; one call can cover several tasks. OperatorBench evaluation and profiling calls both count.                                         | No experiment-wide evaluation-call limit.                                                                         |
+| Recipe | `budget.evaluationTasks` | With `evaluationProtocol`, training and official AgentBench calls are charged per task ID before execution, even if the call fails. | Unlimited. |
 | Recipe                                          | `budget.elapsedWallMs`                             | Maximum elapsed experiment time in milliseconds; resume includes time spent interrupted and does not restart the clock.                                      | No experiment-wide elapsed-time limit.                                                                            |
 | Recipe                                          | `budget.cleanupReserveMs`                          | Separate duration limit in milliseconds for cleanup, such as releasing instances and closing plugins.                                                        | No Runtime cleanup deadline.                                                                                      |
 | Pi                                              | `maxTokens`                                        | Maximum output tokens per model request.                                                                                                                     | Omit the output-token limit from the request; the model service decides.                                          |

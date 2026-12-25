@@ -88,7 +88,11 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
                 await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8')
               ).trim(),
             );
-            assert.equal(request.tools, undefined);
+            assert.ok(Array.isArray(request.tools));
+            assert.deepEqual(
+              request.tools.map((tool) => object(tool).name).sort(),
+              ['policy_diff', 'policy_inspect', 'policy_validate'],
+            );
             await writeFile(
               join(string(request.cwd), 'candidate/resources/proposer/prompt'),
               'Verify applicability first.',
@@ -116,7 +120,6 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     },
     defaults: {
       memory: false,
-      reflection: { configFile: './reflection.yaml' },
       bindings: {
         observer: { plugin: 'usage.observer', config: {} },
         proposer: {
@@ -170,6 +173,7 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     recipePath,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       id: 'usage.recipe',
       watchdog: false,
       application: { plugin: 'usage.application', config: {} },
@@ -268,7 +272,11 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
         if (string(request.message).includes('Inspect proposer changes')) {
           reflections++;
           reflectionCalls.push(context.callId);
-          assert.equal(request.tools, undefined);
+          assert.ok(Array.isArray(request.tools));
+          assert.deepEqual(
+            request.tools.map((tool) => object(tool).name).sort(),
+            ['policy_diff', 'policy_inspect', 'policy_validate'],
+          );
           if (reflections === 1)
             await writeFile(
               join(string(request.cwd), 'candidate/resources/proposer/prompt'),
@@ -311,7 +319,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
   await writeFile(
     join(directory, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'loop-iteration' },
+      trigger: { on: 'loop' },
       evidence: { includeBindings: ['proposer'] },
       targets: { include: { proposer: ['prompt'] } },
       goal: './goal.md',
@@ -340,7 +348,6 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
       },
       defaults: {
         memory: false,
-        reflection: { configFile: './reflection.yaml' },
         bindings: {
           proposer: {
             plugin: 'proposer.agent',
@@ -368,6 +375,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
     join(directory, 'recipe.yaml'),
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       id: 'comparison',
       watchdog: false,
       application: { plugin: 'comparison.application', config: {} },

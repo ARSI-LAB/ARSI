@@ -214,7 +214,6 @@ async function verifyRevisionEvents(t: test.TestContext) {
       },
       defaults: {
         memory: false,
-        reflection: { configFile: './reflection.yaml' },
       },
       state_schema: {
         type: 'object',
@@ -266,6 +265,7 @@ async function verifyRevisionEvents(t: test.TestContext) {
     recipePath,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       watchdog: false,
       id: 'revision-events',
       application: { plugin: 'revision.application', config: {} },

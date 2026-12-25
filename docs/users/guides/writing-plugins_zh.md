@@ -132,13 +132,13 @@ export function register(registry: Registry): void {
 | `items` / `minItems` / `uniqueItems` | 指定数组元素类型、最少数量及是否允许重复。 | `items: { type: 'string' }, minItems: 1, uniqueItems: true`。         |
 | `oneOf`                              | 定义只能满足其中一种的结构。               | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                  |
 | `x-rsi-path`                         | 标记配置中的文件或目录路径。               | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。          |
-| `x-rsi-tunable` | 允许 Reflection 在 Policy 或 Recipe 授权对应 JSON 指针后调整标量。 | `{ type: 'boolean', 'x-rsi-tunable': true }` |
+| `x-rsi-tunable` | 将配置标记为 Recipe 开启 Reflection 后的可调字段。 | `{ type: 'boolean', 'x-rsi-tunable': true }` |
 | `x-rsi-binding`                      | 声明绑定引用所需的契约。                   | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。 |
 | `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
 
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
-- 只给不含敏感信息的标量字段标记 `x-rsi-tunable`。即使插件没有可编辑的文件，[Reflection](reflection_zh.md#targets-字段) 也可以通过 `targets.parameters` 调整这些字段。在 `create` 中读取修订后的配置。
+- 只给非敏感配置标记 `x-rsi-tunable`。标记对象或数组后，允许替换整个值。若要缩小范围，可只标记子字段。在 `create` 中读取修订后的配置。详见 [Reflection](reflection_zh.md#targets-字段)。
 - Runtime 根据 `x-rsi-path` 按声明配置的文件解析相对路径，Doctor 据此检查路径，定义锁据此保存恢复实验所需的本地资源。Reflection 的编辑权限由其配置文件中的 `targets.include` 显式授予具体绑定和资源字段。
 - 要求本地文件或目录的输入使用 `'local-file'` 或 `'local-directory'`。对于这些声明，doctor 会拒绝 URL 以及本身是符号链接的路径。
 
@@ -161,6 +161,18 @@ Runtime 在调用 `execute(input, context)` 前按契约校验输入，调用结
 | ------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
 | `execute(input, context)` | 完成一次业务调用。                           | 必需，异步返回符合公共契约的输出；`input` 是本次调用的数据。 |
 | `dispose()`               | 释放实例持有的进程、连接和监听器等长期资源。 | 必需，异步完成清理；没有资源时可为空实现。                   |
+
+### Runtime 进程内的动态插件
+
+内置 `PluginExecutor` 在 Runtime 进程内导入封存的插件包。预览、测试和正式调用使用同一后端。每个绑定实例加载独立的模块副本，并获得自己的临时目录 `context.directory`。通过 `context.pluginResources` 读取封存资源。进程工作目录保持不变。
+
+仅启用可以信任其访问 Runtime 内存、环境变量和文件系统的代码。授权检查覆盖通过 Runtime API 发起的调用。插件仍然可能直接干扰进程、读取宿主凭据或终止实验。插件和测试都应检查 `context.signal`，避免阻塞事件循环，并在 `dispose` 中清理资源。超时会撤销服务访问并停用实例，无法强制中断同步代码。
+
+在 `index.ts` 中默认导出 `OperationDefinition`，用 `capabilities.services` 声明所需服务，用 `capabilities.bindings` 声明依赖契约。例如，调用 Agent 时需申请 `invokeAgent`，并将 `agentRef` 映射到 `contract.agent`。Recipe 还需授权该服务和目标别名。
+
+通过 `context.grantedServices` 查看可用服务，通过 `context.pluginResources` 读取命名资源。插件默认串行执行，可用 `concurrency.maxInFlight` 声明并发上限。Recipe 可以进一步降低上限。
+
+用 `pluginRuntime.sourceDirectories` 指定额外的源码快照目录，用 `pluginRuntime.npm` 指定允许使用的已安装依赖及精确版本。编辑私有副本时，向 `plugin_scaffold` 传入 `source: true`，并在 `privateHelpers` 中列出需要复制的共享模块。
 
 ## 示例：编写并使用一个最小 Proposer
 
@@ -400,6 +412,8 @@ const result = await context.invokeAgent('agent', {
 通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate' }`。Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
 
 在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
+
+若单个 `capture: ['candidate']` 工作区的工具均为只读查询，用 `inspectFiles(name, tree, signal)` 处理工具调用。Runtime 传入当前文件树，将查询结果返回 Agent，不计为已接受的交付。另用 `validateFile` 校验最终快照。
 
 需要一次性交付结构化结果时，从 `arsi` 导入 `invokeAgentWithResult`。它只为本次调用追加 `submit_result`，保留原消息和已有工具。请预留这个工具名，并在自己的提示词中说明如何提交。
 

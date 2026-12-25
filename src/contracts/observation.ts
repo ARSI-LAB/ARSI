@@ -37,6 +37,14 @@ export interface WatchdogIncident {
   error: string | null;
 }
 export interface ExperimentOverview extends ExperimentSummary {
+  official?: {
+    score: number;
+    testScore: number | null;
+    adoptionCount: number;
+    pendingValidations: number;
+  };
+  /** Absent when the experiment predates explicit Reflection switch recording. */
+  reflectionEnabled?: boolean;
   memoryLibrary?: string | null;
   watchdog?: WatchdogIncident[];
   /** Experiment-local mode and optional overrides recorded at run time. Older runs can omit this. */
@@ -52,6 +60,7 @@ export interface CallSummary {
   /** Full history key for the attempt currently represented by this row. */
   attemptId?: string;
   revisionRef?: string | null;
+  policyRevisionRef?: string;
   memoryRef?: string | null;
   memory?: {
     library: string;

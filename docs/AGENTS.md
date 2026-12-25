@@ -11,16 +11,16 @@ This file defines documentation organization and maintenance. See the [root AGEN
 | `users/`             | Project introduction, installation, configuration, usage, and troubleshooting | Keep English and Chinese pages side by side and aligned with current behavior |
 | `lessons/`           | Reusable lessons                                                              | Record established conclusions with evidence references                       |
 
-Create directories only when needed; do not create empty placeholders. Store runtime data, logs, temporary scripts, one-off checks, and raw trajectories in `.scratch/` or other locations specified by the root guidelines, outside formal documentation directories.
+Create directories only when needed and omit empty placeholders. Store runtime data, logs, temporary scripts, one-off checks, and raw trajectories in `.scratch/` or other locations specified by the root guidelines, outside formal documentation directories.
 
-Create design documents, task breakdowns, and task records only when explicitly requested by the user, as specified in the root guidelines. The organization and retention rules below govern requested records; they do not require documents for every request or change.
+Create `design/` and `tasks/` only for design documents, task breakdowns, or task records the user explicitly requests. Leave these directories absent when empty.
 
 ## Retention and date directories
 
 - Retain designs for no more than 14 days and tasks for no more than 5 days according to document dates, including files on the boundary date. Moving files or repairing links does not reset a document's date.
 - Store documents from the same day under `design/YYYY-MM-DD/` or `tasks/YYYY-MM-DD/`, with a separate file for each topic. Keep dates in filenames; move existing files without rewriting their content for consistency.
 - Prefer `YYYY-MM-DD` or `YYYYMMDD` in the filename as the document date. For older undated files, use the date first tracked by Git rather than guessing from modification time.
-- Remove expired documents from the working tree while retaining Git history. Replace references that still need traceability with historical links to a specific commit before cleanup. Do not redate old documents to bypass retention.
+- Remove expired records and any records the user explicitly asks to delete from the working tree. Preserve Git history and replace any remaining references with links to a specific commit. Do not redate old documents to bypass retention.
 
 ## Append-only historical documents
 

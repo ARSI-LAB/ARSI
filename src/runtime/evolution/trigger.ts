@@ -19,22 +19,25 @@ export function compileTrigger(
   trigger: Partial<RuntimeEvolutionTrigger>,
   index: FlowIndex,
 ): RuntimeEvolutionTrigger {
-  if ((trigger.step !== undefined) !== (trigger.on === 'after-step'))
+  if (
+    (trigger.step !== undefined) !==
+    (trigger.on === 'after-step' || trigger.on === 'before-step')
+  )
     throw new Error(
-      'trigger.step is required exactly when trigger.on is after-step',
+      'trigger.step is required exactly for before-step and after-step',
     );
-  if (trigger.on === 'after-step') {
-    const matches = stepLocations(index, trigger.step!);
+  if (trigger.step !== undefined) {
+    const matches = stepLocations(index, trigger.step);
     if (matches.length !== 1)
       throw new Error(
-        'trigger.step must uniquely identify one serial step: ' + trigger.step,
+        'Ambiguous runtime evolution trigger.step: ' + trigger.step,
       );
     if (matches.some((match) => match.parallel))
       throw new Error(
         'Runtime evolution trigger inside a parallel foreach: ' + trigger.step,
       );
   }
-  return { on: 'loop-iteration', every: 1, ...trigger };
+  return { on: 'loop', every: 1, ...trigger };
 }
 /** Match a canonical AST location, preserving IDs even when they resemble runtime path segments. */
 export function matchesStepPath(path: string, location: string): boolean {

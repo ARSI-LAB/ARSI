@@ -6,16 +6,19 @@ import type {
   PolicyBoundaryCompletedEvent,
   RuntimeContext,
 } from '../../contracts/index.js';
+import type { ExecutionFrame, PolicyContinuation } from './continuation.js';
 import type { Policy } from './policy.js';
 import {
   canonical,
   digest,
   object,
   string,
+  strings,
   freezeSnapshot,
 } from '../../shared/json.js';
 import { SchemaValidationError, validate } from '../../shared/schema.js';
 import { AgentDeliveryIncompleteError } from '../../contracts/runtime/errors.js';
+import { PolicySources } from './sources.js';
 import { evaluateTemplate } from './expression.js';
 import {
   type ItemResult,
@@ -50,6 +53,8 @@ export interface PolicyOptions {
   checkpoint(snapshot: JsonObject): Promise<void>;
   restore?: JsonObject;
   recovery?: PolicyRecovery;
+  continuation?: PolicyContinuation;
+  traceSources?(path: string, sources: string[]): void;
   dispatch?: BusinessDispatch;
   routing?: {
     committedOutput?(path: string, binding: string): JsonValue | undefined;
@@ -70,13 +75,11 @@ export type PolicyExecutionOptions =
       checkpoint?: never;
       incrementalCheckpoint: IncrementalPolicyCheckpoint;
     });
-interface Frame {
-  declared: ReadonlySet<string>;
-  outputs: JsonObject;
-}
 interface Environment {
-  frames: readonly Frame[];
+  frames: readonly ExecutionFrame[];
   locals: JsonObject;
+  control?: string[];
+  returned?: Set<string>;
 }
 
 function changedFields(
@@ -234,12 +237,21 @@ export function partialPolicyOutput(
   options: PolicyInputs,
   checkpoint: JsonObject,
   recovery?: PolicyRecovery,
+  transitions: JsonObject[] = [],
 ): JsonValue | undefined {
   const initial = initializePolicy(policy, options, recovery?.initialState);
   const { application, config, input } = initial;
   const identity = recovery?.identity ?? checkpointIdentity(policy, initial);
   const { journal } = readPolicyCheckpoint(checkpoint, identity);
   let state = initial.state;
+  const added = new Set<string>();
+  for (const transition of transitions) {
+    const initialized = object(transition.added);
+    for (const key of Object.keys(initialized)) added.add(key);
+    state = { ...state, ...initialized };
+  }
+  if (transitions.length)
+    policy = policy.withBody(object(transitions.at(-1)!.body));
   const projection = policy.partialOutput;
   // Only checkpoint templates can explicitly guard an unfinished top-level step.
   const steps: JsonObject = projection
@@ -251,7 +263,11 @@ export function partialPolicyOutput(
     const record = object(raw);
     state = { ...state, ...object(record.patch) };
     const [, id, child] = path.split('/');
-    if (child === undefined && id !== undefined) {
+    if (
+      child === undefined &&
+      id !== undefined &&
+      policy.steps.some((step) => step.id === id)
+    ) {
       const result = readStepResult(record.result);
       if (result.kind === 'completed')
         steps[id] = { status: 'completed', output: result.output };
@@ -263,6 +279,8 @@ export function partialPolicyOutput(
           : unavailableStep(result.reason);
     }
   }
+  for (const key of added)
+    if (!Object.hasOwn(policy.stateInitial, key)) delete state[key];
   validate(policy.stateSchema, state, 'policy.state');
   const bindings = { application, config, input, state, steps };
   if (projection) {
@@ -304,6 +322,9 @@ export async function runPolicy(
     options.restore === undefined
       ? { journal: {}, boundaries: {} }
       : readPolicyCheckpoint(options.restore, identity);
+  const continuation = options.continuation;
+  const origins = options.traceSources ? new PolicySources() : undefined;
+  continuation?.checkRestored(boundaries);
   let queue = Promise.resolve();
   if (!options.checkpoint && !options.incrementalCheckpoint)
     throw new Error('Policy execution requires a checkpoint adapter');
@@ -338,6 +359,7 @@ export async function runPolicy(
   function updateState(patch: JsonObject, parallel: boolean): JsonObject {
     if (parallel)
       throw new Error('parallel execution cannot write shared state');
+    continuation?.assertWritable(patch);
     const before = state;
     const proposed = structuredClone({ ...state, ...patch });
     validate(policy.stateSchema, proposed, 'policy.state');
@@ -356,8 +378,8 @@ export async function runPolicy(
       options.events!.diagnose(eventName, error);
     }
   }
-  const hasTopLevelLoop = policy.steps.some((step) => step.type === 'loop');
   async function boundary(
+    scope: Environment,
     key: string,
     event: Pick<
       PolicyBoundaryCompletedEvent,
@@ -365,9 +387,18 @@ export async function runPolicy(
     >,
   ): Promise<void> {
     signal.throwIfAborted();
-    if (boundaries[key] === true) return;
+    if (boundaries[key] === true && !continuation?.has(key)) return;
+    continuation?.enter({
+      key,
+      policy,
+      frames: scope.frames,
+      state,
+      inputs: { ...base, input },
+    });
+    const complete = boundaries[key] === true;
     if (options.dispatch) await options.dispatch.wait();
-    if (eventInfo) {
+    if (eventInfo && !complete) {
+      options.incrementalCheckpoint?.assertStateRecovered?.();
       // A pending boundary is redelivered on resume. Subscribers can reconcile
       // their own effects using the stable step path, boundary and iteration.
       if (boundaries[key] !== false) {
@@ -377,10 +408,16 @@ export async function runPolicy(
       await options.context.event.serial('rsi/policy-boundary-completed', {
         ...eventInfo,
         ...event,
-        hasTopLevelLoop,
+        hasTopLevelLoop: policy.steps.some((step) => step.type === 'loop'),
       });
       signal.throwIfAborted();
     }
+    const change = continuation?.leave();
+    if (change) {
+      policy = change.policy;
+      state = change.state;
+    }
+    if (complete) return;
     boundaries[key] = true;
     await persist({ kind: 'boundary', path: key, value: true });
   }
@@ -388,7 +425,8 @@ export async function runPolicy(
     const outputs: JsonObject = {};
     for (const frame of scope.frames) {
       for (const name of frame.declared) delete outputs[name];
-      Object.assign(outputs, frame.outputs);
+      for (const [name, value] of Object.entries(frame.outputs))
+        if (frame.declared.has(name)) outputs[name] = value;
     }
     return {
       ...base,
@@ -403,39 +441,27 @@ export async function runPolicy(
     template: Template,
     scope: Environment,
     extra?: JsonObject,
+    sources?: Set<string>,
+    fields?: Map<string, Set<string>>,
   ): JsonValue {
     return structuredClone(
-      evaluateTemplate(template, environment(scope, extra)),
+      evaluateTemplate(
+        template,
+        environment(scope, extra),
+        origins && sources
+          ? (parts, key) => {
+              for (const path of origins.read(parts, scope.frames, state)) {
+                sources.add(path);
+                if (fields && key) {
+                  const refs = fields.get(key) ?? new Set<string>();
+                  refs.add(path);
+                  fields.set(key, refs);
+                }
+              }
+            }
+          : undefined,
+      ),
     );
-  }
-  async function runStep(
-    step: Step,
-    scope: Environment,
-    path: string,
-    parallel: boolean,
-  ): Promise<StepResult> {
-    signal.throwIfAborted();
-    const stepPath = `${path}/${step.id}`;
-    if (options.dispatch && step.type !== 'invoke')
-      await options.dispatch.wait();
-    const execute = () => executeStep(step, scope, path, parallel, stepPath);
-    const result =
-      options.dispatch && step.type === 'invoke'
-        ? await options.dispatch.run(execute)
-        : await execute();
-    if (!parallel) {
-      const location = { stepId: step.id, stepPath };
-      if (step.type === 'loop' && path === 'steps')
-        await boundary(`${stepPath}/@loop-completed`, {
-          ...location,
-          boundary: 'loop-completed',
-        });
-      await boundary(`${stepPath}/@step-completed`, {
-        ...location,
-        boundary: 'step-completed',
-      });
-    }
-    return result;
   }
   async function executeStep(
     step: Step,
@@ -445,13 +471,22 @@ export async function runPolicy(
     stepPath: string,
   ): Promise<StepResult> {
     let result: StepResult;
-    if (Object.hasOwn(journal, stepPath)) {
+    const frame = scope.frames.at(-1)!;
+    const replayContainer =
+      Object.hasOwn(journal, stepPath) &&
+      (continuation?.contains(stepPath) ||
+        options.incrementalCheckpoint?.needsStateReplay?.(stepPath));
+    if (Object.hasOwn(journal, stepPath) && !replayContainer) {
       const record = object(journal[stepPath]);
       const patch = object(record.patch);
+      origins?.restore(stepPath, record);
       if (Object.keys(patch).length) updateState(patch, parallel);
       result = readStepResult(record.result);
     } else {
       const before = state;
+      const dependencies = new Set(scope.control ?? []);
+      const fields = new Map<string, Set<string>>();
+      const returned = new Set<string>();
       const context: StepContext = {
         input,
         config,
@@ -462,13 +497,22 @@ export async function runPolicy(
         signal,
         stepPath,
         parallel,
+        currentStep: () => frame.active ?? step,
         evaluate(template, locals) {
-          return evaluate(template, scope, locals);
+          return evaluate(
+            template,
+            scope,
+            locals,
+            dependencies,
+            step.type === 'state' ? fields : undefined,
+          );
         },
         async decision(key, choose) {
           const path = `${stepPath}/@${key}`;
           const previous = journal[path];
           if (previous !== undefined) {
+            for (const source of strings(object(previous).sources ?? []))
+              dependencies.add(source);
             const saved = readStepResult(object(previous).result);
             if (saved.kind !== 'completed')
               throw new Error(`Invalid saved decision ${path}`);
@@ -479,6 +523,7 @@ export async function runPolicy(
           const record = {
             result: { kind: 'completed', output: value },
             patch: {},
+            ...(origins ? { sources: [...dependencies] } : {}),
           };
           journal[path] = record;
           await persist({ kind: 'step', path, value: record });
@@ -486,6 +531,7 @@ export async function runPolicy(
         },
         async invoke(binding, payload) {
           signal.throwIfAborted();
+          options.incrementalCheckpoint?.assertStateRecovered?.();
           const contract = policy.requirements[binding];
           if (!contract)
             throw new Error(`${stepPath}: undeclared dependency ${binding}`);
@@ -494,10 +540,12 @@ export async function runPolicy(
             binding,
           );
           if (committed !== undefined) return structuredClone(committed);
+          const request = structuredClone(payload());
+          options.traceSources?.(stepPath, [...dependencies]);
           const value = await invocation(
             contract,
             binding,
-            structuredClone(payload()),
+            request,
             stepPath,
             parallel,
           );
@@ -506,13 +554,16 @@ export async function runPolicy(
         },
         updateState(patch) {
           signal.throwIfAborted();
-          return updateState(patch, parallel);
+          const changes = updateState(patch, parallel);
+          origins?.write(changes, fields, scope.control ?? []);
+          return changes;
         },
         runSteps(children, settings) {
           return runSteps(
             children,
             {
               frames: scope.frames,
+              ...(origins ? { control: [...dependencies], returned } : {}),
               locals: { ...scope.locals, ...settings.locals },
             },
             `${stepPath}/${settings.scope}`,
@@ -522,7 +573,7 @@ export async function runPolicy(
         },
         async boundary(iteration, finalIteration) {
           if (path === 'steps')
-            await boundary(`${stepPath}/iteration-${iteration}`, {
+            await boundary(scope, `${stepPath}/iteration-${iteration}`, {
               boundary: 'iteration-completed',
               stepId: step.id,
               stepPath,
@@ -550,7 +601,22 @@ export async function runPolicy(
         };
       }
       signal.throwIfAborted();
+      if (replayContainer) {
+        const saved = object(journal[stepPath]);
+        if (canonical(saved.result) !== canonical(result))
+          throw new Error(
+            'Committed container result differs on replay at ' + stepPath,
+          );
+        origins?.restore(stepPath, saved);
+        return result;
+      }
+      for (const path of returned) dependencies.add(path);
       journal[stepPath] = {
+        ...origins?.commit(
+          stepPath,
+          step.type === 'invoke' ? [stepPath] : dependencies,
+          !parallel && step.type !== 'invoke' && step.type !== 'control',
+        ),
         result: structuredClone(result),
         patch: changedFields(before, state),
       };
@@ -558,6 +624,7 @@ export async function runPolicy(
         kind: 'step',
         path: stepPath,
         value: journal[stepPath]!,
+        ...(step.type === 'state' && origins ? { stateWrite: true } : {}),
       });
       if (eventInfo)
         notify('rsi/policy-step-completed', () =>
@@ -576,7 +643,11 @@ export async function runPolicy(
     parallel: boolean,
     output: Template = null,
   ): Promise<Exclude<StepResult, { kind: 'partial' }>> {
-    const frame: Frame = {
+    const frame: ExecutionFrame = {
+      path,
+      next: 0,
+      block: { steps, output },
+      visited: new Set(),
       declared: new Set(steps.map((step) => step.id)),
       outputs: {},
     };
@@ -584,27 +655,68 @@ export async function runPolicy(
       ...inherited,
       frames: [...inherited.frames, frame],
     };
-    for (const step of steps) {
-      const result = await runStep(step, scope, path, parallel);
-      if (result.kind === 'partial') {
+    while (frame.next < frame.block.steps.length) {
+      signal.throwIfAborted();
+      const step = frame.block.steps[frame.next]!;
+      const stepPath = path + '/' + step.id;
+      const location = { stepId: step.id, stepPath };
+      const start = stepPath + '/@step-starting';
+      if (
+        eventInfo &&
+        !parallel &&
+        (!Object.hasOwn(journal, stepPath) || continuation?.has(start))
+      ) {
+        await boundary(scope, start, {
+          ...location,
+          boundary: 'step-starting',
+        });
+        // A before-step switch may replace the entire pending suffix.
+        if (frame.block.steps[frame.next] !== step) continue;
+      }
+      frame.next++;
+      frame.active = step;
+      if (options.dispatch && step.type !== 'invoke')
+        await options.dispatch.wait();
+      const execute = () => executeStep(step, scope, path, parallel, stepPath);
+      const result =
+        options.dispatch && step.type === 'invoke'
+          ? await options.dispatch.run(execute)
+          : await execute();
+      frame.active = undefined;
+      frame.visited.add(step.id);
+      if (result.kind === 'partial')
         frame.outputs[step.id] = partialForEachStep(result.items);
-        continue;
-      }
-      if (result.kind === 'unavailable') {
+      else if (result.kind === 'unavailable')
         frame.outputs[step.id] = unavailableStep(result.reason);
-        continue;
+      else if (result.kind === 'completed')
+        frame.outputs[step.id] = freezeSnapshot({
+          status: 'completed',
+          output: structuredClone(result.output),
+        });
+      else frame.control = result.kind;
+      if (!parallel) {
+        if (step.type === 'loop' && path === 'steps')
+          await boundary(scope, stepPath + '/@loop-completed', {
+            ...location,
+            boundary: 'loop-completed',
+          });
+        await boundary(scope, stepPath + '/@step-completed', {
+          ...location,
+          boundary: 'step-completed',
+        });
       }
-      if (result.kind !== 'completed') return result;
-      frame.outputs[step.id] = freezeSnapshot({
-        status: 'completed',
-        output: structuredClone(result.output),
-      });
+      if (result.kind === 'break' || result.kind === 'continue') return result;
     }
     signal.throwIfAborted();
     if (path === 'steps')
-      await boundary('policy-completed', { boundary: 'policy-completed' });
+      await boundary(scope, 'policy-completed', {
+        boundary: 'policy-completed',
+      });
     try {
-      return { kind: 'completed', output: evaluate(output, scope) };
+      return {
+        kind: 'completed',
+        output: evaluate(frame.block.output, scope, undefined, scope.returned),
+      };
     } catch (error) {
       if (!(error instanceof PolicyOutputUnavailableError)) throw error;
       return { kind: 'unavailable', reason: error.message };

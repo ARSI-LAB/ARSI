@@ -40,11 +40,21 @@ export function registerEvolutionRoutes(
   };
   type Params = { id: string; ref: string };
   type Destination = { targetDir?: string };
+  app.get<{ Params: { id: string } }>(
+    '/api/observation/experiments/:id/adaptive',
+    { schema: { params } },
+    (request) => queries.adaptive(request.params.id),
+  );
   for (const kind of ['revisions', 'memories'] as const) {
     app.get<{ Params: { id: string } }>(
       `/api/observation/experiments/:id/${kind}`,
       { schema: { params } },
-      (request) => queries.evolution(request.params.id, kind),
+      async (request) => {
+        const rows = await queries.evolution(request.params.id, kind);
+        return publicReadOnly
+          ? rows.map((row) => ({ ...row, readOnly: true }))
+          : rows;
+      },
     );
     const snapshotKind = kind === 'memories' ? 'memory' : 'reflection';
     const assertOwnership = ({ id, ref }: Params) =>

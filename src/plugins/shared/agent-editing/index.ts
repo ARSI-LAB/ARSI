@@ -175,6 +175,31 @@ Read context/input.json and context/measurements.json. Treat context and sources
       message,
       cwd,
       capture,
+      ...(delivery?.inspectFiles || delivery?.development
+        ? {
+            tools: [
+              ...(delivery.development?.tools ?? []),
+              ...(delivery.inspectFiles
+                ? Object.entries({
+                    policy_inspect:
+                      'Read the authorized Policy boundary and editable categories.',
+                    policy_validate:
+                      'Validate the current complete candidate without activating it.',
+                    policy_diff:
+                      'Preview changed files, skipped steps and the continuation of each active block.',
+                  }).map(([name, description]) => ({
+                    name,
+                    description,
+                    inputSchema: {
+                      type: 'object',
+                      properties: {},
+                      additionalProperties: false,
+                    },
+                  }))
+                : []),
+            ],
+          }
+        : {}),
     },
     delivery,
   );
@@ -277,6 +302,12 @@ export async function editResource(
     readOnly,
     roles,
     {
+      ...(context.validateResourceEdit?.development
+        ? { development: context.validateResourceEdit.development }
+        : {}),
+      ...(context.validateResourceEdit?.preview
+        ? { inspectFiles: context.validateResourceEdit.preview }
+        : {}),
       async validateFile(_path, artifactRef, signal) {
         const edits = await resourceEdits(artifactRef, signal);
         await context.validateResourceEdit?.(artifactRef);

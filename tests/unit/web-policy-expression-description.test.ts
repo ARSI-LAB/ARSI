@@ -49,10 +49,10 @@ test('keeps nested call positions and quotes bracket property names', () => {
       '${{ concat(append(range(-1, input.count), input.values["first.item"][0]), state.saved) }}',
     ),
     {
-      text: 'Join list 1 below and state.saved in order',
+      text: 'Join value 1 below and state.saved in order',
       operands: [
         {
-          label: 'List 1',
+          label: 'Value 1',
           description: {
             text: 'Add input.values["first.item"][0] to the end of the list below',
             operands: [

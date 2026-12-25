@@ -1,9 +1,7 @@
+import { excerpt } from '../../src/shared/excerpt.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  executionEvidencePackets,
-  excerpt,
-} from '../../src/runtime/services/facts/evidence-packets.js';
+import { executionEvidencePackets } from '../../src/runtime/services/facts/evidence-packets.js';
 
 test('Memory packets accept empty final text, trajectories and tool outputs', () => {
   const result = executionEvidencePackets({

@@ -49,7 +49,8 @@ async function runEdit(
   strategy?: {
     properties: JsonObject;
     config: JsonObject;
-    parameters: JsonObject;
+    parameters?: JsonObject;
+    targets?: JsonObject;
   },
 ) {
   const agent: OperationDefinition = {
@@ -102,6 +103,7 @@ async function runEdit(
   };
   const fixture = await managerFixture(async () => ({}), {
     plugins: [agent, target, reflectionDefinition],
+    reflection: { configFile: 'reflection.yaml' },
     bindings: {
       editor: { plugin: agent.id, config: {} },
       proposer: {
@@ -110,7 +112,6 @@ async function runEdit(
       },
     },
     policy: {
-      defaults: { reflection: { configFile: 'reflection.yaml' } },
       steps: [
         { id: 'first', type: 'invoke', use: 'proposer' },
         { id: 'next', type: 'invoke', use: 'proposer' },
@@ -127,9 +128,13 @@ async function runEdit(
   await writeFile(
     join(root, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'first' },
+      trigger: strategy
+        ? { on: 'before-step', step: 'next' }
+        : { on: 'after-step', step: 'first' },
       targets: strategy
-        ? { parameters: { proposer: strategy.parameters } }
+        ? strategy.parameters
+          ? { parameters: { proposer: strategy.parameters } }
+          : strategy.targets
         : {
             include: { proposer: ['prompt'] },
             parameters: {
@@ -328,4 +333,324 @@ test('Reflection enforces plugin and target schemas together and keeps paths and
       () => selectParameters(schema, config, { [pointer]: {} }),
       /parameter|tunable/,
     );
+});
+
+test('before-step delivers structured configuration on the triggering call and keeps other fields private', async (t) => {
+  const initial = {
+    rules: { enabled: ['syntax'], fixed: true },
+    optional: 'drop',
+    private: 7,
+  };
+  const { manager, output, revisions } = await runEdit(
+    t,
+    async (directory) => {
+      const path = join(directory, parameter);
+      assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
+        '/rules/enabled': ['syntax'],
+        '/optional': 'drop',
+      });
+      await writeFile(
+        path,
+        JSON.stringify({
+          '/rules/enabled': ['syntax', 'imports'],
+          '/settings': { mode: 'strict' },
+        }),
+      );
+    },
+    {
+      config: initial,
+      properties: {
+        rules: {
+          type: 'object',
+          properties: {
+            enabled: {
+              type: 'array',
+              items: { enum: ['syntax', 'imports'] },
+              'x-rsi-tunable': true,
+            },
+            fixed: { type: 'boolean' },
+          },
+        },
+        settings: {
+          type: 'object',
+          'x-rsi-tunable': true,
+          properties: { mode: { type: 'string' } },
+        },
+        optional: { type: 'string', 'x-rsi-tunable': true },
+        private: { type: 'integer' },
+      },
+    },
+  );
+  assert.deepEqual(output, {
+    before: initial,
+    after: {
+      rules: { enabled: ['syntax', 'imports'], fixed: true },
+      private: 7,
+      settings: { mode: 'strict' },
+    },
+  });
+  assert.equal(revisions.length, 1);
+  const [run] = await manager.facts.list('evolution-runs');
+  assert.equal(run?.status, 'activated');
+  const calls = (await manager.facts.list('calls')).filter(
+    (c) => c.bindingId === 'proposer',
+  );
+  assert.equal(calls.length, 2);
+  assert.equal(
+    calls.filter((c) => c.revisionRef === revisions[0]!.ref).length,
+    1,
+  );
+  await assert.rejects(
+    manager.snapshots('reflection').apply(string(revisions[0]!.ref)),
+    /binding parameters/,
+  );
+});
+
+test('an empty default scope skips Reflection without calling the Agent', async (t) => {
+  let calls = 0;
+  const { manager, output, revisions } = await runEdit(
+    t,
+    async () => {
+      calls++;
+    },
+    {
+      properties: { fixed: { type: 'string' } },
+      config: { fixed: 'original' },
+    },
+  );
+  assert.equal(calls, 0);
+  assert.deepEqual(revisions, []);
+  assert.deepEqual(object(output).before, object(output).after);
+  const [run] = await manager.facts.list('evolution-runs');
+  assert.equal(run?.status, 'skipped');
+  assert.match(string(run?.reason), /no editable configuration/);
+});
+
+test('explicit config pointers isolate sibling settings and enforce item constraints before activation', async (t) => {
+  const initial = { rules: { enabled: ['syntax'], private: true } };
+  const messages: string[] = [];
+  const { output, revisions } = await runEdit(
+    t,
+    async (directory, message) => {
+      messages.push(message);
+      const path = join(directory, parameter);
+      if (messages.length === 1)
+        assert.deepEqual(JSON.parse(await readFile(path, 'utf8')), {
+          '/rules/enabled': ['syntax'],
+        });
+      await writeFile(
+        path,
+        JSON.stringify({
+          '/rules/enabled': [messages.length === 2 ? 'invalid' : 'imports'],
+          ...(messages.length === 1 ? { '/rules/private': false } : {}),
+        }),
+      );
+    },
+    {
+      properties: {
+        rules: {
+          type: 'object',
+          properties: {
+            enabled: {
+              type: 'array',
+              items: { enum: ['syntax', 'imports'] },
+              'x-rsi-tunable': true,
+            },
+            private: { type: 'boolean', 'x-rsi-tunable': true },
+          },
+        },
+      },
+      config: initial,
+      targets: { config: { proposer: ['/rules/enabled'] } },
+    },
+  );
+  assert.equal(messages.length, 3);
+  assert.match(messages[1]!, /rules\/private/);
+  assert.match(messages[2]!, /proposer.*rules\/enabled\/0/);
+  assert.deepEqual(output, {
+    before: initial,
+    after: { rules: { enabled: ['imports'], private: true } },
+  });
+  assert.equal(revisions.length, 1);
+});
+
+test('config grants reject overlapping paths, protected descendants and unauthorized defaults', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      options: {
+        type: 'object',
+        'x-rsi-tunable': true,
+        properties: {
+          level: { type: 'integer', 'x-rsi-tunable': true },
+        },
+      },
+      sources: {
+        type: 'array',
+        'x-rsi-tunable': true,
+        items: { type: 'string', 'x-rsi-path': 'file' },
+      },
+      nested: {
+        type: 'object',
+        'x-rsi-tunable': true,
+        properties: {
+          agent: { type: 'string', 'x-rsi-binding': 'contract.agent' },
+        },
+      },
+      mode: { type: 'string', 'x-rsi-tunable': true },
+      extra: { type: 'object', 'x-rsi-tunable': true },
+    },
+    if: { properties: { mode: { const: 'expanded' } } },
+    then: { properties: { hidden: { default: true } } },
+  };
+  const config = {
+    options: { level: 1 },
+    sources: ['base.md'],
+    nested: { agent: 'agent' },
+    mode: 'base',
+    extra: { api_key: 'hidden' },
+  };
+  for (const path of ['/sources', '/nested', '/extra'])
+    assert.throws(
+      () => selectParameters(schema, config, {}, [path]),
+      /unprotected/,
+    );
+  assert.throws(
+    () =>
+      selectParameters(schema, config, { '/options/level': {} }, ['/options']),
+    /Overlapping/,
+  );
+  const selected = selectParameters(schema, config, {}, ['/mode']);
+  assert.throws(
+    () =>
+      applyParameterEdits(
+        '{"/mode":"expanded"}',
+        selected,
+        structuredClone(config),
+      ),
+    /unauthorized configuration/,
+  );
+});
+
+test('the third proposal uses the new window and a later binding schema violation preserves it', async (t) => {
+  const windows: number[] = [];
+  let edits = 0;
+  const editor: OperationDefinition = {
+    id: 'agent.window-editor',
+    contract: agentContract,
+    configSchema: {},
+    create: async () => ({
+      async execute(input) {
+        const path = join(string(object(input).cwd), 'candidate', parameter);
+        const current = JSON.parse(await readFile(path, 'utf8'));
+        assert.deepEqual(current, { '/historyWindow': edits === 0 ? 5 : 10 });
+        edits++;
+        await writeFile(
+          path,
+          JSON.stringify({ '/historyWindow': edits === 1 ? 10 : 11 }),
+        );
+        return { text: 'Expand the history window.' };
+      },
+      async dispose() {},
+    }),
+  };
+  const reader: OperationDefinition = {
+    id: 'test.window-reader',
+    contract: defineContract({
+      id: 'contract.window-reader',
+      input_schema: {},
+      output_schema: {},
+    }),
+    configSchema: {
+      type: 'object',
+      properties: {
+        historyWindow: object(operatorSchema.properties).historyWindow!,
+      },
+    },
+    create: async (config) => ({
+      async execute() {
+        windows.push(Number(config.historyWindow));
+        return { count: windows.length };
+      },
+      async dispose() {},
+    }),
+  };
+  const fixture = await managerFixture(async () => ({}), {
+    plugins: [editor, reader, reflectionDefinition],
+    bindings: {
+      editor: { plugin: editor.id, config: {} },
+      proposer: { plugin: reader.id, config: {} },
+    },
+    reflection: true,
+    policy: {
+      defaults: { reflection: { configFile: 'reflection.yaml' } },
+      require: {
+        driver: { contract: 'contract.test-driver' },
+        editor: { contract: agentContract.id },
+        proposer: {
+          contract: reader.contract.id,
+          binding_schema: {
+            type: 'object',
+            properties: {
+              config: {
+                type: 'object',
+                properties: { historyWindow: { maximum: 10 } },
+              },
+            },
+          },
+        },
+      },
+      steps: [
+        {
+          type: 'loop',
+          id: 'search',
+          maxIterations: 6,
+          steps: [{ id: 'propose', type: 'invoke', use: 'proposer' }],
+        },
+      ],
+      output: {},
+    },
+  });
+  t.after(fixture.dispose);
+  await writeFile(
+    join(fixture.manager.rootDirectory, 'reflection.yaml'),
+    'trigger: { on: before-step, step: propose, every: 3 }\n',
+  );
+  const result = await fixture.run();
+  assert.equal(result.status, 'succeeded');
+  assert.deepEqual(windows, [5, 5, 10, 10, 10, 10]);
+  const runs = await fixture.manager.facts.list('evolution-runs');
+  assert.equal(edits, 2);
+  const history = await fixture.manager.observations.evolution(
+    'test',
+    'revisions',
+  );
+  assert.deepEqual(
+    history.map((r) => [r.kind, r.triggerOn, r.triggerCount, r.triggerEvery]),
+    [
+      ['attempt', 'before-step', 6, 3],
+      ['generated', 'before-step', 3, 3],
+      ['initial', null, null, null],
+    ],
+  );
+  assert.equal(history[1]?.hasConfiguration, true);
+  assert.equal(history[1]?.hasResources, false);
+  const calls = await fixture.manager.facts.list('calls');
+  const third = calls.find(
+    (call) => call.path === 'steps/search/iteration-2/propose',
+  );
+  assert.ok(third);
+  assert.equal(third.revisionRef, history[1]?.id);
+  assert.deepEqual(history[1]?.firstCalls, [
+    { bindingId: 'proposer', callId: third.callId, path: third.path },
+  ]);
+  assert.equal(
+    (await fixture.manager.observations.overview('test')).reflectionEnabled,
+    true,
+  );
+  assert.deepEqual(runs.map((r) => r.status).sort(), ['activated', 'rejected']);
+  assert.match(
+    string(runs.find((r) => r.status === 'rejected')?.reason),
+    /proposer.*historyWindow/,
+  );
 });

@@ -1,3 +1,4 @@
+import type { FileTreeArtifact, FileTreeFile } from '../models/file-tree.js';
 import type { JsonObject } from '../json.js';
 import { defineContract } from '../contract.js';
 
@@ -14,6 +15,22 @@ export type AgentToolCall = {
 
 /** Business checks run inside one Agent call. They may reject input but must not publish effects. */
 export interface AgentDeliveryOptions {
+  /** Read-only tool mode for a single candidate workspace. Queries do not count as accepted deliveries. */
+  inspectFiles?(
+    name: string,
+    tree: FileTreeArtifact,
+    signal: AbortSignal,
+  ): Promise<JsonObject>;
+  /** Host-generated edits are scoped to the current captured candidate and serialized by the Agent. */
+  development?: {
+    tools: AgentTool[];
+    run(
+      name: string,
+      input: JsonObject,
+      tree: FileTreeArtifact,
+      signal: AbortSignal,
+    ): Promise<{ result: JsonObject; edits?: FileTreeFile[] }>;
+  };
   /** Maximum delivery supplements after the initial round. Defaults to 3, in the range 0–3. */
   maxSupplements?: number;
   /** Return 'already-accepted' to acknowledge a repeat without recording another delivery. */

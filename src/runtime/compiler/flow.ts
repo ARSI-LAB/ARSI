@@ -6,22 +6,34 @@ import type {
 import { scopeRoots, validateTemplate, type Scope } from './scope.js';
 import {
   ForEachStep,
+  IfStep,
+  LoopStep,
   type Step,
   type StepValidationContext,
   type Template,
 } from '../policy/steps.js';
 import { type FlowIndex, type StepLocation } from '../evolution/trigger.js';
 
-export function compileFlow(policy: {
-  inputDefaults: JsonObject;
-  stateInitial: JsonObject;
-  stateSchema: JsonSchema;
-  steps: readonly Step[];
-  output: Template;
-  partialOutput?: { when: Template; value: Template };
-  requirements: Readonly<Record<string, PluginContract>>;
-  defaults: JsonObject;
-}): FlowIndex {
+export interface ContinuationScope {
+  next: number;
+  completed: ReadonlySet<string>;
+  active?: string;
+  branch?: string;
+}
+
+export function compileFlow(
+  policy: {
+    inputDefaults: JsonObject;
+    stateInitial: JsonObject;
+    stateSchema: JsonSchema;
+    steps: readonly Step[];
+    output: Template;
+    partialOutput?: { when: Template; value: Template };
+    requirements: Readonly<Record<string, PluginContract>>;
+    defaults: JsonObject;
+  },
+  continuation?: ReadonlyMap<string, ContinuationScope>,
+): FlowIndex {
   const locations: StepLocation[] = [];
   const base: Scope = {
     names: scopeRoots,
@@ -47,6 +59,7 @@ export function compileFlow(policy: {
     possiblyParallel = false,
   ): Scope {
     const completed = new Set<string>();
+    const cursor = continuation?.get(label);
     const local = {
       ...scope,
       frames: [
@@ -54,7 +67,12 @@ export function compileFlow(policy: {
         { declared: new Set(steps.map((step) => step.id)), completed },
       ],
     };
-    for (const step of steps) {
+    for (const [index, step] of steps.entries()) {
+      const active = cursor?.active === step.id;
+      if (cursor && index < cursor.next && !active) {
+        if (cursor.completed.has(step.id)) completed.add(step.id);
+        continue;
+      }
       const context: StepValidationContext = {
         label: `${label}/${step.id}`,
         requirements: policy.requirements,
@@ -63,9 +81,17 @@ export function compileFlow(policy: {
         loopDepth: local.loopDepth,
         names: local.names,
         validateTemplate(template, locals = []) {
+          if (active && step instanceof IfStep) return;
+          if (active && step instanceof ForEachStep) return;
           validateTemplate(template, local, this.label, locals);
         },
         validateSteps(children, options) {
+          if (
+            active &&
+            step instanceof IfStep &&
+            cursor?.branch !== options.scope
+          )
+            return;
           visit(
             children,
             {
@@ -84,6 +110,26 @@ export function compileFlow(policy: {
         },
       };
       step.validate(context);
+      // Later iterations run the whole body but still see this visit's outer frames.
+      if (
+        active &&
+        (step instanceof LoopStep || step instanceof ForEachStep) &&
+        cursor?.branch
+      ) {
+        visit(
+          step.steps,
+          {
+            ...local,
+            names: [
+              ...local.names,
+              step instanceof LoopStep ? 'loop' : step.itemName,
+            ],
+            loopDepth: step instanceof LoopStep ? local.loopDepth + 1 : 0,
+          },
+          `${context.label}/future/steps`,
+          step instanceof ForEachStep ? step.output : undefined,
+        );
+      }
       if (step.type !== 'control') completed.add(step.id);
       locations.push({
         step,

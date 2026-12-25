@@ -124,11 +124,32 @@ export function parseExperiment(raw: unknown): ExperimentSummary {
 }
 export function parseOverview(raw: unknown): ExperimentOverview {
   const data = record(raw);
+  const official =
+    data.official === undefined ? undefined : record(data.official);
   const config = data.watchdogConfig;
   const settings =
     config === undefined || config === false ? config : record(config);
   return {
     ...parseExperiment(data),
+    ...(official &&
+    typeof official.score === 'number' &&
+    typeof official.adoptionCount === 'number' &&
+    typeof official.pendingValidations === 'number'
+      ? {
+          official: {
+            score: official.score,
+            testScore:
+              typeof official.testScore === 'number'
+                ? official.testScore
+                : null,
+            adoptionCount: official.adoptionCount,
+            pendingValidations: official.pendingValidations,
+          },
+        }
+      : {}),
+    ...(typeof data.reflectionEnabled === 'boolean' && {
+      reflectionEnabled: data.reflectionEnabled,
+    }),
     ...(data.memoryLibrary == null
       ? {}
       : { memoryLibrary: text(data.memoryLibrary) }),
@@ -191,6 +212,9 @@ function parseCall(raw: unknown): CallSummary {
     parentCallId: nullable(data.parentCallId),
     bindingId: text(data.bindingId),
     memoryRef: data.memoryRef == null ? null : text(data.memoryRef),
+    ...(data.policyRevisionRef == null
+      ? {}
+      : { policyRevisionRef: text(data.policyRevisionRef) }),
     revisionRef: data.revisionRef == null ? null : text(data.revisionRef),
     triggerPath: data.triggerPath == null ? null : text(data.triggerPath),
     pluginId: text(data.pluginId),
@@ -590,7 +614,7 @@ export function parsePolicyStructure(raw: unknown): PolicyStructure {
       experimentId: text(source.experimentId),
       policyId: nullable(source.policyId),
       definitionDigest: nullable(source.definitionDigest),
-      snapshot: choice(source.snapshot, ['initial']),
+      snapshot: choice(source.snapshot, ['initial', 'revision']),
     },
     availability: {
       overall: choice(availability.overall, states),

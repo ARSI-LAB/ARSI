@@ -82,6 +82,11 @@ export class Instances {
     }
   }
 
+  remove(bindingId: string): Promise<Instance> | undefined {
+    const old = this.current.get(bindingId);
+    this.current.delete(bindingId);
+    return old?.ready;
+  }
   activate(
     bindingId: string,
     instance: Instance,

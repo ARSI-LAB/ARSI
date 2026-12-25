@@ -39,6 +39,8 @@ watchdog:
 
 For the example above, create `watchdog.md` beside the Recipe. You might write “If a grading request times out before submission, you may raise the grading service’s request timeout to 120 seconds.” The 120 seconds apply to grading. The 10 minutes in the YAML apply to the Agent’s investigation. If you allow a budget increase, say so explicitly and give an upper limit. Repairs should preserve the test data, model, and grading rules.
 
+To let Watchdog request a repair for a generated plugin, set `watchdog.mode` to `repair`, set `pluginRuntime.maxRepairAttempts` to a positive integer and authorize [Reflection](reflection.md) to edit that binding. After a successful repair, the Runtime retries the failed call.
+
 For custom SDK plugins, pass their directories in `pluginDirectories`. If the experiment depends on plugins, policies, or services available only in the startup script, set `watchdog: false`.
 
 ## Check the outcome and take over if needed

@@ -1,6 +1,7 @@
 schemaVersion: rsi.recipe/v1
 id: parameter-agent
 description: Tune vLLM Ascend serving parameters against a fixed AISBench workload.
+reflection: { configFile: ./reflection.yaml }
 application:
   plugin: application.inference
   config:

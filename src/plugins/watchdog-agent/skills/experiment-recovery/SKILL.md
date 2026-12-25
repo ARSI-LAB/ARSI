@@ -19,6 +19,8 @@ Account for all affected calls and any entries in `incident.taskFailures`. Corre
 
 ## Choose the decision
 
+For a `task-failed` incident, the call already committed its result. Choose `continue` if that result is acceptable or `blocked` if it is not. Retrying cannot replace it. When other calls failed, assess replay only for those interrupted calls.
+
 - `continue` releases the pause in the same worker. Use it only when `incident.canContinue` is true and the Policy can still meet the operator’s requirements with the current settings.
 - `retry` asks the Manager to start or resume the same experiment ID. The Manager reuses compatible checkpoints and terminal evolution results, including rejections. The guardian handles worker exits and launches replacement workers as needed. Leave process control and business calls to ARSI.
 - `blocked` stops automatic recovery. Name the evidence, permission or correction needed to proceed. Use it if a required past result can no longer be produced.

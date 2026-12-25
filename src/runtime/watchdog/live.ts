@@ -58,12 +58,7 @@ function incidentEvidence(
     ].join('\n'),
     calls,
     ...(tasks.length && { taskFailures: tasks }),
-    interruptedCalls: [
-      ...new Set([
-        ...calls.map((call) => call.callId),
-        ...tasks.map((t) => t.callId),
-      ]),
-    ],
+    interruptedCalls: calls.map((call) => call.callId),
     ...(terminal?.budgetMetric && {
       stopReason: 'budget-exhausted',
       budgetMetric: terminal.budgetMetric,

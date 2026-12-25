@@ -2,7 +2,7 @@
 
 English | [简体中文](watchdog_zh.md) · [Getting started](../getting-started.md)
 
-Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of a request is unknown, or the experiment process exits unexpectedly, Watchdog asks an Agent to check the available results and decide whether the experiment can continue, should retry, or needs your help.
+Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of a request is unknown, or the experiment process exits unexpectedly, Watchdog asks an Agent to check the available results and decide whether the experiment can continue, should retry, or needs your help. Even when the Evaluator call succeeds, invalid or unsupported tasks and infrastructure timeouts trigger diagnosis after active calls finish. A valid zero score or an Agent timeout alone does not.
 
 ## Choose a recovery mode
 

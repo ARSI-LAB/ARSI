@@ -9,7 +9,11 @@ import { optionalFact } from '../../shared/optional-fact.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { string } from '../../shared/json.js';
 import { readYaml } from '../../shared/yaml.js';
-import { interruptedCalls, saveIncident } from './records.js';
+import {
+  interruptedAttempts,
+  interruptedCalls,
+  saveIncident,
+} from './records.js';
 import { WatchdogDispatch } from './live.js';
 import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import { diagnose, loadEnvironment } from './recovery.js';
@@ -134,6 +138,18 @@ process.once('message', async (request: WorkerRequest) => {
         report.decision === 'request-repair'
           ? 'retry'
           : string(report.decision);
+      if (decision === 'retry') {
+        if (incident.trigger === 'task-failed')
+          throw new Error(
+            'Cannot retry a committed task result. Continue or block recovery.',
+          );
+        incident.interruptedAttempts = await interruptedAttempts(
+          runtime.manager.records(request.id),
+          Array.isArray(incident.interruptedCalls)
+            ? incident.interruptedCalls.map((id) => string(id))
+            : [],
+        );
+      }
       if (decision === 'continue' && incident.canContinue !== true)
         throw new Error('Watchdog cannot continue a failed experiment');
       report.reason = redact(string(report.reason));

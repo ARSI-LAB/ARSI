@@ -2,6 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { WatchdogDispatch } from '../../src/runtime/watchdog/live.js';
 import { evaluatorProgress } from '../../src/plugins/shared/evaluator-adapter/sdk.js';
+import { watchdogFixture } from '../helpers/watchdog-fixture.mjs';
+import { readFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { Watchdog } from '../../web/features/experiments/watchdog.tsx';
+
 test('SDK task evidence drains at a safe boundary without treating scores as incidents', async (t) => {
   const reports = [];
   const dispatch = new WatchdogDispatch(async (evidence) => {
@@ -40,4 +47,68 @@ test('SDK task evidence drains at a safe boundary without treating scores as inc
   await dispatch.failed('archive failed', t.signal);
   assert.equal(reports[1].taskFailures[0].unitId, 'unsupported');
   assert.match(reports[1].detail, /archive failed/);
+});
+
+for (const scenario of ['task-only', 'task-retry']) {
+  test('Watchdog retry checks actual call replay: ' + scenario, async (t) => {
+    const { root, manager, run } = await watchdogFixture(t, {
+      live: true,
+      step: {
+        plugin: 'test.watchdog-step',
+        config: { scenario, decision: 'retry' },
+      },
+    });
+    const committed = scenario === 'task-only';
+    if (committed)
+      await assert.rejects(run(), /Cannot retry a committed task result/);
+    else assert.equal((await run()).status, 'succeeded');
+    const { incidents } = await manager.facts.read('watchdog', 'wd');
+    assert.equal(incidents.length, 1);
+    const [incident] = incidents;
+    assert.equal(incident.taskFailures[0].unitId, 'unit-a');
+    assert.deepEqual(
+      incident.interruptedCalls,
+      committed ? [] : [incident.taskFailures[0].callId],
+    );
+    assert.equal(
+      incident.replayProgress,
+      committed ? undefined : 'previous calls succeeded',
+    );
+    assert.equal(
+      (await readFile(join(root, 'business.log'), 'utf8'))
+        .split('\n')
+        .filter((line) => line === 'evaluate').length,
+      committed ? 1 : 2,
+    );
+  });
+}
+
+test('Watchdog distinguishes continued task incidents from terminal failures', () => {
+  const render = (trigger, outcome) =>
+    renderToStaticMarkup(
+      React.createElement(Watchdog, {
+        data: {
+          id: 'demo',
+          watchdog: [
+            {
+              id: 'i',
+              mode: 'basic',
+              at: '2026-01-01T00:00:00Z',
+              trigger,
+              outcome,
+              detail: 'unit-a: invalid',
+              changedFields: [],
+              actions: [],
+              evidence: [],
+            },
+          ],
+        },
+      }),
+    );
+  const html = render('task-failed', 'continued');
+  assert.match(html, /Evaluator task failed/);
+  assert.match(html, /Continued in the same worker/);
+  assert.match(html, /unit-a: invalid/);
+  assert.doesNotMatch(html, /Experiment failed/);
+  assert.match(render('experiment-failed', 'failed'), /Experiment failed/);
 });

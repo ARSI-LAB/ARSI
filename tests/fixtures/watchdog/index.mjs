@@ -1,3 +1,4 @@
+import { evaluatorProgress } from '../../../src/plugins/shared/evaluator-adapter/sdk.ts';
 import assert from 'node:assert/strict';
 import { appendFile, readFile, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -22,6 +23,17 @@ async function evaluate(scenario, ctx, log) {
     throw Object.assign(new Error('No submission ID'), { status: 'unknown' });
   if (scenario === 'cancel')
     await delay(30_000, undefined, { signal: ctx.signal });
+  if (scenario === 'task-only' || scenario === 'task-retry') {
+    if ((await readFile(log, 'utf8')).split('evaluate').length === 2) {
+      evaluatorProgress(ctx)({
+        unitId: 'unit-a',
+        phase: 'unit',
+        message: 'Finished: invalid; score=none; progress 1/1',
+      });
+      if (scenario === 'task-retry') throw new Error('Evaluator interrupted');
+    }
+    return;
+  }
   if (scenario !== 'retry' && scenario !== 'crash') return;
   const attempts = (await readFile(log, 'utf8'))
     .split('\n')

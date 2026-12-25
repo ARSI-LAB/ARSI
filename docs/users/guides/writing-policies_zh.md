@@ -21,30 +21,36 @@ policy:
 
 两次调用之间的本地计算应控制在 1 秒内。Runtime 在循环迭代和收回控制权时检查耗时，等待 `ctx.invoke` 的时间不计入。取消依赖代码协作，阻塞的原生操作仍可能卡住 Runtime。当前环境不提供 Node 或浏览器 API，不能使用 `fetch` 或 `setTimeout`。通过 `ctx.invoke` 把外部操作和耗时工作交给插件。
 
+下面的 Policy 默认测量一次初始候选。将 `policy.config.repeat` 设为 `true` 后，它会保存第一次的结果，并在下一段再采样一次。
+
 ```ts
 import { definePolicy } from 'arsi/policy';
+
+type Progress = { refs: string[] };
 
 export default definePolicy({
   id: 'policy.measure',
   require: { evaluator: 'contract.inferencebench' },
-  checkpoints: ['measured'],
-  stateSchema: {
-    type: 'object',
-    properties: { ref: { type: 'string' } },
-    required: ['ref'],
-  },
-  outputSchema: { type: 'object', required: ['measurementRef'] },
-  async run(ctx) {
-    if (ctx.resume) return { measurementRef: ctx.resume.state.ref };
+  config: { repeat: false },
+  async run(ctx, state: Progress = { refs: [] }) {
     const result = await ctx.invoke('evaluator', {
       candidateRef: ctx.application.initialCandidate,
+      sampleId: String(state.refs.length),
     });
-    return ctx.checkpoint('measured', { ref: result.measurementRef });
+    state.refs.push(result.measurementRef);
+    if (ctx.config.repeat && state.refs.length === 1) {
+      return ctx.checkpoint(state);
+    }
+    return { measurements: state.refs };
   },
 });
 ```
 
-元数据使用 JSON 字面量，可按需添加 `configSchema`、`inputSchema` 和 `defaults`。仅支持从 `arsi/policy` 导入。SDK 为常用契约提供类型提示，运行时校验每次调用的输入和输出。编排代码可以读取 `ctx.input`、`ctx.config`、`ctx.application.initialCandidate` 和 `ctx.signal`。本地计算应保持确定性，所有外部操作都通过 `ctx.invoke` 调用。第三个参数可传 `{ id: 'baseline' }`，为调用位置增加身份校验。
+- 每个绑定只需在 `require` 中声明一次。SDK 推导常用契约的类型，Runtime 校验每次调用的输入和输出。仅支持从 `arsi/policy` 导入，元数据使用内联 JSON 字面量。
+- 用 `config` 设置字符串、数字或布尔默认值。需要整数范围、嵌套配置等约束时，改用 `configSchema`。SDK 推导字段类型，将必填或有默认值的字段视为已提供。Recipe 输入使用 `inputSchema` 声明。
+- 一次执行完成的算法只需写 `run(ctx)`。分段算法可写 `run(ctx, state?: Progress)`，也可像上例一样使用默认参数。首次调用传入 `undefined`，后续调用传入上次保存的状态副本，可以直接修改。只有返回检查点才会提交进度。
+- 编译器根据状态参数和最终返回值类型生成 JSON Schema，支持嵌套对象、数组、可选字段、字面量和简单联合类型。需要额外约束或无法推导时，显式提供 `stateSchema` 或 `outputSchema`。只能保存合法的 JSON 数据，数字必须有限，Map 和 Set 需要先转换。
+- 编排代码可以读取 `ctx.input`、`ctx.config`、`ctx.application.initialCandidate` 和 `ctx.signal`。本地计算应保持确定性，所有外部操作都通过 `ctx.invoke` 调用。第三个参数可传 `{ id: 'baseline' }`，为调用位置增加身份校验。
 
 有先后依赖的调用依次等待。互相独立的调用可以按固定顺序分批并发执行。例如，同时评估一批候选。
 
@@ -67,7 +73,7 @@ Policy 可以捕获已确认没有遗留副作用的业务拒绝（`OperationRej
 
 Parameter Agent 示例通过 `policy.config.evaluationConcurrency` 控制每批评估数量，选择阶段仍按顺序执行。自带的单服务推理 Recipe 会独占推理资源，请保留默认值 `1`。只有在应用和评估器都支持同时独立测量时才调高该值。
 
-返回 JSON 结果表示完成。需要继续时，直接返回 `ctx.checkpoint(name, state)` 的结果。框架提交完整 JSON 状态，重新调用 `run`，通过 `ctx.resume.name` 和 `ctx.resume.state` 交给下一段。请显式保存待评估候选引用、计数和停止条件。局部变量和调用栈不会保留。恢复使用已锁定的代码，只重放未完成的段，按位置、绑定、输入和版本核对调用。如果进程在调用成功提交后退出，即使还没交付给 Policy，Manager 也能复用回执。如果插件执行中进程退出，且无法确认结果，恢复会停止，避免重复执行外部操作。请先核实插件侧的执行记录。重放发生偏离也会停止。
+返回 JSON 结果表示完成。需要继续时，直接返回 `ctx.checkpoint(state)`（默认名 `round-end`）或使用 `ctx.checkpoint('after-propose', state)` 指定名称。编译器从返回的检查点令牌中收集固定名称，也可以继续显式声明 `checkpoints`。框架提交完整 JSON 状态，重新调用 `run`，通过 `ctx.resume.name` 和 `ctx.resume.state` 交给下一段。请显式保存待评估候选引用、计数和停止条件。局部变量和调用栈不会保留。恢复使用已锁定的代码，只重放未完成的段，按位置、绑定、输入和版本核对调用。如果进程在调用成功提交后退出，即使还没交付给 Policy，Manager 也能复用回执。如果插件执行中进程退出，且无法确认结果，恢复会停止，避免重复执行外部操作。请先核实插件侧的执行记录。重放发生偏离也会停止。
 
 在线修改需要在 Recipe 中指定 `reflection: { configFile: ./reflection.yaml }`。以 Parameter Agent 为例，保留原来的 Agent 绑定，在该配置文件中填写以下内容。
 

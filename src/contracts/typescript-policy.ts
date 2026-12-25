@@ -31,17 +31,45 @@ type Operation<C> = C extends keyof Contracts
   ? Contracts[C]
   : [JsonValue, JsonValue];
 declare const marker: unique symbol;
-interface Checkpoint {
-  readonly [marker]: true;
+interface Checkpoint<Name extends string = string> {
+  readonly [marker]: Name;
 }
 type Requirements = Record<string, string>;
+type Scalar = string | number | boolean;
+type ConfigDefaults = Record<string, Scalar>;
+type Widen<T> = T extends string ? string : T extends number ? number : boolean;
+type SchemaValue<S> = S extends { type: 'string' }
+  ? string
+  : S extends { type: 'integer' | 'number' }
+    ? number
+    : S extends { type: 'boolean' }
+      ? boolean
+      : S extends { type: 'null' }
+        ? null
+        : S extends { type: 'array'; items: infer Item }
+          ? SchemaValue<Item>[]
+          : S extends { type: 'object' }
+            ? SchemaObject<S>
+            : JsonValue;
+type PresentKeys<S, P> =
+  | (S extends { required: readonly (infer K)[] } ? K & keyof P : never)
+  | {
+      [K in keyof P]: P[K] extends { default: JsonValue } ? K : never;
+    }[keyof P];
+type SchemaObject<S> = S extends { properties: infer P }
+  ? { [K in PresentKeys<S, P>]: SchemaValue<P[K]> } & {
+      [K in Exclude<keyof P, PresentKeys<S, P>>]?: SchemaValue<P[K]>;
+    }
+  : JsonObject;
+
 export interface PolicyContext<
   R extends Requirements,
-  State extends JsonObject = JsonObject,
+  State extends object = JsonObject,
   Name extends string = string,
+  Config extends object = JsonObject,
 > {
   readonly input: Readonly<JsonObject>;
-  readonly config: Readonly<JsonObject>;
+  readonly config: Readonly<Config>;
   readonly application: { readonly initialCandidate: string };
   readonly signal: AbortSignal;
   readonly resume?: { readonly name: Name; readonly state: Readonly<State> };
@@ -52,32 +80,54 @@ export interface PolicyContext<
     options?: { id: string },
   ): Promise<Operation<R[K]>[1]>;
   /** Return this token immediately. The next invocation receives a JSON copy of state. */
-  checkpoint(name: NoInfer<Name>, state: State): Checkpoint;
+  checkpoint(
+    state: 'round-end' extends Name ? NoInfer<State> : never,
+  ): Checkpoint<'round-end'>;
+  checkpoint<N extends NoInfer<Name>>(
+    name: N,
+    state: NoInfer<State>,
+  ): Checkpoint<N>;
 }
 export interface PolicyDefinition<
   R extends Requirements,
-  State extends JsonObject = JsonObject,
+  State extends object = JsonObject,
   Name extends string = string,
+  Config extends ConfigDefaults = ConfigDefaults,
+  Schema extends JsonObject = JsonObject,
 > {
   id: string;
   description?: string;
   require: R;
   inputSchema?: JsonObject;
   input?: JsonObject;
-  configSchema?: JsonObject;
+  config?: Config;
+  configSchema?: Schema;
   stateSchema?: JsonObject;
   checkpoints?: Name[];
-  outputSchema: JsonSchema;
+  outputSchema?: JsonSchema;
   defaults?: JsonObject;
-  run(ctx: PolicyContext<R, State, Name>): Promise<JsonValue | Checkpoint>;
+  /** The first call receives undefined. Later calls receive an owned copy of the saved state. */
+  run: (
+    ctx: PolicyContext<
+      R,
+      NoInfer<State>,
+      Name,
+      string extends keyof Config
+        ? SchemaObject<Schema>
+        : { [K in keyof Config]: Widen<Config[K]> }
+    >,
+    state?: State,
+  ) => Promise<JsonValue | object>;
 }
 /** Single-file Policy entrypoint. Metadata must be JSON literals for static loading. */
 export function definePolicy<
   const R extends Requirements,
-  State extends JsonObject = JsonObject,
+  State extends object = JsonObject,
   Name extends string = string,
+  const Config extends ConfigDefaults = ConfigDefaults,
+  const Schema extends JsonObject = JsonObject,
 >(
-  definition: PolicyDefinition<R, State, Name>,
-): PolicyDefinition<R, State, Name> {
+  definition: PolicyDefinition<R, State, Name, Config, Schema>,
+): PolicyDefinition<R, State, Name, Config, Schema> {
   return definition;
 }

@@ -103,7 +103,7 @@ export async function runCommand(
   registerNativeDelivery(program, runJson, runStandalone);
   program
     .command('policy')
-    .description('Inspect and validate Policies')
+    .description('Check Policy files and Recipe bindings')
     .command('check <file>')
     .description('Compile a Policy without starting an experiment')
     .option(

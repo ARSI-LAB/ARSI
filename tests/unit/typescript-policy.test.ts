@@ -92,6 +92,23 @@ function editor(edit: (cwd: string) => Promise<void>): OperationDefinition {
   };
 }
 test('Reflection replaces TS between proposal and evaluation in one experiment', async (t) => {
+  const inferred = `import {definePolicy, type JsonValue} from 'arsi/policy';
+function candidate(value: JsonValue) {
+  if (!value || Array.isArray(value) || typeof value !== 'object' || typeof value.label !== 'string')
+    throw new Error('Invalid candidate');
+  return {label:value.label};
+}
+export default definePolicy({
+ id:'policy.example',require:{driver:'contract.test-driver',editor:'contract.agent'},
+ async run(ctx,state?:{pending:{label:string}}){
+  if(!state) {
+    const pending=candidate(await ctx.invoke('driver',{action:'propose'}));
+    return ctx.checkpoint('after-propose',{pending});
+  }
+  const pending=state.pending;
+  return candidate(await ctx.invoke('driver',{action:'evaluate',candidate:pending}));
+ }
+});`;
   const calls: string[] = [];
   let interrupted = false;
   const f = await managerFixture(
@@ -108,12 +125,12 @@ test('Reflection replaces TS between proposal and evaluation in one experiment',
         reflectionDefinition,
         editor(async (path) => {
           const file = join(path, 'policy.ts');
-          assert.equal(await readFile(file, 'utf8'), source);
+          assert.equal(await readFile(file, 'utf8'), inferred);
           await writeFile(
             file,
-            source.replace(
-              'const pending=ctx.resume.state.pending;',
-              `const pending=await ctx.invoke('driver',{action:'repair',candidate:ctx.resume.state.pending});`,
+            inferred.replace(
+              'const pending=state.pending;',
+              `const pending=await ctx.invoke('driver',{action:'repair',candidate:state.pending});`,
             ),
           );
         }),
@@ -122,7 +139,7 @@ test('Reflection replaces TS between proposal and evaluation in one experiment',
   );
   t.after(f.dispose);
   const root = f.manager.rootDirectory;
-  await writeFile(join(root, 'policy.ts'), source);
+  await writeFile(join(root, 'policy.ts'), inferred);
   await writeFile(
     join(root, 'recipe.yaml'),
     JSON.stringify({
@@ -139,7 +156,7 @@ test('Reflection replaces TS between proposal and evaluation in one experiment',
     }),
   );
   await assert.rejects(f.run(), /interrupt evaluation/);
-  assert.equal(await readFile(join(root, 'policy.ts'), 'utf8'), source);
+  assert.equal(await readFile(join(root, 'policy.ts'), 'utf8'), inferred);
   await unlink(join(root, 'policy.ts'));
   const result = await f.manager.run(join(root, 'recipe.yaml'), {
     id: 'test',
@@ -535,6 +552,138 @@ test('policy check validates the selected file without running it and missing se
   assert.deepEqual(await f.manager.facts.list('calls'), []);
 });
 
+const rounds = `import { definePolicy } from 'arsi/policy';
+interface Progress { count: number; history: {score: number; best?: string | null}[] }
+export default definePolicy({
+  id: 'policy.rounds', require: {}, config: { limit: 3, label: 'best', enabled: true },
+  async run(ctx, state: Progress = { count: 0, history: [] }) {
+    state.count++;
+    state.history.push({score: state.count, best: ctx.config.enabled ? ctx.config.label : null});
+    if (state.count === 1) return ctx.checkpoint('initial', state);
+    if (state.count < ctx.config.limit) return ctx.checkpoint(state);
+    return { count: state.count, first: state.history[0] };
+  }
+});`;
+
+test('inferred TS declarations survive revisions, checkpoint shorthand and restoration', async () => {
+  const policy = new Policy({ typescript: rounds });
+  assert.deepEqual(policy.checkpoints, ['initial', 'round-end']);
+  const options = {
+    policyExecution: trust,
+    application: { initialCandidate: 'C0' },
+    context: new RuntimeContext().extend({
+      signal: new AbortController().signal,
+    }),
+    async invoke(): Promise<never> {
+      throw new Error('unexpected call');
+    },
+    async checkpoint() {},
+  };
+  const expected = { count: 3, first: { score: 1, best: 'best' } };
+  assert.deepEqual(await policy.execute(options), expected);
+  let saved: JsonObject | undefined;
+  await assert.rejects(
+    policy.execute({
+      ...options,
+      config: { limit: 4 },
+      async checkpoint(snapshot) {
+        if (object(snapshot.journal)['steps/ts-1']) {
+          saved = snapshot;
+          throw new Error('interrupt round');
+        }
+      },
+    }),
+    /interrupt round/,
+  );
+  assert.ok(saved);
+  const locked = new Policy(policy.toJSON());
+  assert.deepEqual(
+    await locked.execute({ ...options, config: { limit: 4 }, restore: saved }),
+    { ...expected, count: 4 },
+  );
+  await assert.rejects(
+    policy.execute({ ...options, config: { limit: '4' } }),
+    /limit/,
+  );
+  const corrupted = structuredClone(saved);
+  const segment = object(object(corrupted.journal)['steps/ts-1']);
+  const entry = object(object(segment.result).output);
+  object(object(entry.checkpoint).state).count = 'two';
+  await assert.rejects(
+    locked.execute({ ...options, config: { limit: 4 }, restore: corrupted }),
+    /checkpoint.state.*count/,
+  );
+  const revise = (typescript: string) =>
+    policy.withBody({ source: typescript, state_schema: policy.stateSchema });
+  revise(
+    rounds.replace(
+      'score: number; best?: string | null',
+      'best?: null | string; score: number',
+    ),
+  );
+  for (const changed of [
+    rounds.replace("'initial'", "'renamed'"),
+    rounds.replace('count: number;', 'count: number; extra?: number;'),
+    rounds.replace('first: state.history', 'changed: state.history'),
+  ])
+    assert.throws(() => revise(changed), /preserve/);
+});
+
+test('inference rejects unsafe or ambiguous declarations without executing the module', () => {
+  const compile = (typescript: string) => new Policy({ typescript });
+  assert.throws(
+    () =>
+      compile(
+        rounds.replace(
+          'state: Progress = { count: 0, history: [] }',
+          'state: Progress',
+        ),
+      ),
+    /undefined/,
+  );
+  assert.throws(
+    () => compile(rounds.replace("'initial'", 'String(state.count)')),
+    /fixed checkpoint/,
+  );
+  assert.throws(
+    () =>
+      compile(
+        rounds.replace(
+          'checkpoint(state)',
+          "checkpoint({ count: 'bad', history: [] })",
+        ),
+      ),
+    /string.*number/,
+  );
+  assert.throws(
+    () => compile(rounds.replace('best?: string | null', 'best?: unknown')),
+    /run.state.history\[\].best/,
+  );
+  assert.throws(
+    () =>
+      compile(
+        rounds.replace('count: number;', 'count: number; parent?: Progress;'),
+      ),
+    /recursive/,
+  );
+  assert.throws(
+    () =>
+      compile(
+        rounds.replace('config: {', 'configSchema:{type:"object"},config: {'),
+      ),
+    /config or configSchema/,
+  );
+  assert.throws(
+    () => compile(rounds.replace('ctx.config.limit', 'ctx.config.missing')),
+    /missing/,
+  );
+  assert.throws(
+    () =>
+      compile(rounds.replace('first: state.history[0]', 'first: new Map()')),
+    /run.output.first/,
+  );
+});
+
 test('TS example bounds empty proposal rounds and evaluates only remaining batch slots', async (t) => {
   const { proposerContract, inferencebenchContract, metricSelectorContract } =
     await import('../../src/contracts/index.js');
@@ -554,6 +703,7 @@ test('TS example bounds empty proposal rounds and evaluates only remaining batch
     'examples/artifacts/inference/parameter-agent/policy.ts',
     f.manager.options.registry,
   );
+  assert.deepEqual(policy.checkpoints, ['after-propose', 'round-end']);
   let round = 0;
   const evaluated: string[] = [];
   const output = await policy.execute({

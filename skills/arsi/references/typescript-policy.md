@@ -15,34 +15,38 @@ policyExecution: { trust: cooperative }
 
 ## Authoring rules
 
-Import only `arsi/policy`. Use a default export and an async `run(ctx)`. Inline every other field of `definePolicy` as a JSON literal, including nested schemas. For example, write `items: { type: 'object' }` directly. The static reader rejects `items: trialSchema`, shorthand properties, spreads and computed values. Helper functions and constants are fine in the algorithm. Declare `configSchema` and `inputSchema` for any Recipe settings you consume. The following example measures the initial candidate once and returns the saved measurement on the next segment. Substitute the task's actual plugin contracts and algorithm.
+Import only `arsi/policy`. Default-export `definePolicy` with an async `run`. Inline metadata as JSON literals. Helper functions and type declarations are fine in the algorithm. Use `require` once and let the SDK infer binding types. Use scalar `config` defaults or a `configSchema` with explicit constraints such as a positive integer for concurrency. Declare Recipe inputs with `inputSchema`.
+
+Write `run(ctx)` for a single segment. For longer algorithms use `run(ctx, state?: Progress)` or a typed default parameter. The compiler infers state and output schemas from JSON-compatible types, plus checkpoint names from returned tokens. Prefer concrete types. Narrow custom plugin results. Use explicit `stateSchema` or `outputSchema` for additional constraints or ambiguous types. Keep explicit declarations in locked experiments intact.
+
+This example takes a second sample if the Recipe sets `policy.config.repeat` to `true`. Substitute the actual plugin contracts and algorithm.
 
 ```ts
 import { definePolicy } from 'arsi/policy';
 
+type Progress = { refs: string[] };
+
 export default definePolicy({
   id: 'policy.measure',
   require: { evaluator: 'contract.inferencebench' },
-  checkpoints: ['measured'],
-  stateSchema: {
-    type: 'object',
-    properties: { ref: { type: 'string' } },
-    required: ['ref'],
-  },
-  outputSchema: { type: 'object', required: ['measurementRef'] },
-  async run(ctx) {
-    if (ctx.resume) return { measurementRef: ctx.resume.state.ref };
+  config: { repeat: false },
+  async run(ctx, state: Progress = { refs: [] }) {
     const result = await ctx.invoke('evaluator', {
       candidateRef: ctx.application.initialCandidate,
+      sampleId: String(state.refs.length),
     });
-    return ctx.checkpoint('measured', { ref: result.measurementRef });
+    state.refs.push(result.measurementRef);
+    if (ctx.config.repeat && state.refs.length === 1) {
+      return ctx.checkpoint(state);
+    }
+    return { measurements: state.refs };
   },
 });
 ```
 
 - Keep local work deterministic and under one second between calls. Route effects through `ctx.invoke`. Node and browser APIs such as `fetch` and `setTimeout` are unavailable. Avoid time, randomness, mutable module state and unbounded loops. Narrow custom contract results before reading fields.
 - Bound concurrency to actual plugin capacity. Native `Promise.race` and `Promise.any` leave other calls running. Keep their promises and join every call before returning a result or checkpoint. Only confirmed business rejections are catchable.
-- Return the checkpoint token immediately. A new module receives `ctx.resume.name` and JSON `ctx.resume.state`. Preserve pending work, candidate/measurement pairs, counts and termination conditions. Plan checkpoints before work that should benefit from Reflection. Configure `targets: { policy: true }` and an `after-step` trigger naming a checkpoint in the Reflection configuration when requested.
+- Return the checkpoint token immediately. The shorthand `ctx.checkpoint(state)` uses `round-end`. Use `ctx.checkpoint('after-propose', state)` for another fixed name. The next call gets an owned copy as its second argument. Use `ctx.resume?.name` to distinguish stages. Preserve pending work, candidate/measurement pairs, counts and termination conditions. Plan checkpoints before work that should benefit from Reflection. Configure `targets: { policy: true }` and an `after-step` trigger naming a checkpoint in the Reflection configuration when requested.
 
 ## Online Reflection
 

@@ -52,7 +52,9 @@ function* segmentTurns(
       ctx: {
         ...structuredClone(context),
         signal,
-        checkpoint(name: unknown, state: unknown) {
+        checkpoint(...args: [unknown] | [unknown, unknown]) {
+          const [name, state] =
+            args.length === 1 ? ['round-end', args[0]] : args;
           if (checkpoint || calls.length || operations.size) invalid = true;
           checkpoint = {
             name: string(name),
@@ -125,7 +127,7 @@ function* segmentTurns(
       }, ...args);
       return promise;
     };
-    Promise.resolve(exports.default.run(ctx)).then(value => complete(value)).catch(error => fail(error));
+    Promise.resolve(exports.default.run(ctx, ctx.resume?.state)).then(value => complete(value)).catch(error => fail(error));
   `,
     { filename: 'policy.ts' },
   );

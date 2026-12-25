@@ -1,11 +1,5 @@
 import { definePolicy } from 'arsi/policy';
 
-type Bindings = {
-  proposer: 'contract.proposer';
-  evaluator: 'contract.inferencebench';
-  selector: 'contract.selector-metrics';
-  agent: 'contract.agent';
-};
 type Search = {
   baseline: string;
   incumbent: string;
@@ -22,7 +16,7 @@ type Search = {
   }[];
 };
 
-export default definePolicy<Bindings, Search>({
+export default definePolicy({
   id: 'policy.parameter-agent-ts',
   require: {
     proposer: 'contract.proposer',
@@ -51,53 +45,10 @@ export default definePolicy<Bindings, Search>({
       },
     },
   },
-  checkpoints: ['after-propose', 'round-end'],
-  stateSchema: {
-    type: 'object',
-    additionalProperties: false,
-    required: [
-      'baseline',
-      'incumbent',
-      'measurement',
-      'feasible',
-      'rounds',
-      'previousNoChangeReason',
-      'pending',
-      'trials',
-    ],
-    properties: {
-      baseline: { type: 'string' },
-      incumbent: { type: 'string' },
-      measurement: { type: 'string' },
-      feasible: { type: 'boolean' },
-      rounds: { type: 'integer', minimum: 0 },
-      previousNoChangeReason: { type: ['string', 'null'] },
-      pending: { type: 'array', items: { type: 'string' } },
-      trials: {
-        type: 'array',
-        items: {
-          type: 'object',
-          required: ['candidateRef', 'measurementRef', 'accepted', 'reason'],
-          properties: {
-            candidateRef: { type: 'string' },
-            measurementRef: { type: 'string' },
-            accepted: { type: 'boolean' },
-            reason: { type: 'string' },
-          },
-        },
-      },
-    },
-  },
-  outputSchema: {
-    type: 'object',
-    required: ['candidateRef', 'measurementRef', 'trials', 'stopReason'],
-  },
-  async run(ctx) {
+  async run(ctx, search?: Search) {
     const initial = ctx.application.initialCandidate;
-    const limit = Number(ctx.config.maxTrials);
-    let search: Search;
-    if (ctx.resume) search = structuredClone(ctx.resume.state);
-    else {
+    const limit = ctx.config.maxTrials;
+    if (!search) {
       const { measurementRef } = await ctx.invoke('evaluator', {
         candidateRef: initial,
       });
@@ -117,7 +68,7 @@ export default definePolicy<Bindings, Search>({
       };
     }
     if (ctx.resume?.name === 'after-propose') {
-      const width = Number(ctx.config.evaluationConcurrency);
+      const width = ctx.config.evaluationConcurrency;
       for (let offset = 0; offset < search.pending.length; offset += width) {
         const batch = search.pending.slice(offset, offset + width);
         const measurements = await Promise.all(
@@ -146,7 +97,7 @@ export default definePolicy<Bindings, Search>({
         }
       }
       search.pending = [];
-      return ctx.checkpoint('round-end', search);
+      return ctx.checkpoint(search);
     }
     if (search.rounds >= limit || search.trials.length >= limit) {
       return {
@@ -162,12 +113,12 @@ export default definePolicy<Bindings, Search>({
       };
     }
     const maxCandidates = Math.min(
-      Number(ctx.config.candidatesPerRound),
+      ctx.config.candidatesPerRound,
       limit - search.trials.length,
     );
     const proposal = await ctx.invoke('proposer', {
       parent: search.incumbent,
-      goal: String(ctx.config.goal),
+      goal: ctx.config.goal,
       maxCandidates,
       evidenceRefs: [
         search.baseline,
@@ -183,7 +134,7 @@ export default definePolicy<Bindings, Search>({
         previousNoChangeReason: search.previousNoChangeReason,
       },
       editConstraints: {
-        allowedPaths: [String(ctx.config.parameterFile)],
+        allowedPaths: [ctx.config.parameterFile],
         maxChangedFiles: 1,
       },
     });

@@ -21,30 +21,36 @@ Only grant this permission to trusted code, including generated and revised code
 
 Keep local computation under one second between calls. The Runtime checks elapsed time on loop iterations and when control returns to it. Time spent waiting for `ctx.invoke` is excluded. Cancellation is cooperative. A blocking native operation can stall the Runtime, so delegate expensive work and external operations to plugins via `ctx.invoke`. Node and browser APIs such as `fetch` and `setTimeout` are unavailable.
 
+This Policy measures the initial candidate once. Set `policy.config.repeat` to `true` to save the first result and take a second sample on the next segment.
+
 ```ts
 import { definePolicy } from 'arsi/policy';
+
+type Progress = { refs: string[] };
 
 export default definePolicy({
   id: 'policy.measure',
   require: { evaluator: 'contract.inferencebench' },
-  checkpoints: ['measured'],
-  stateSchema: {
-    type: 'object',
-    properties: { ref: { type: 'string' } },
-    required: ['ref'],
-  },
-  outputSchema: { type: 'object', required: ['measurementRef'] },
-  async run(ctx) {
-    if (ctx.resume) return { measurementRef: ctx.resume.state.ref };
+  config: { repeat: false },
+  async run(ctx, state: Progress = { refs: [] }) {
     const result = await ctx.invoke('evaluator', {
       candidateRef: ctx.application.initialCandidate,
+      sampleId: String(state.refs.length),
     });
-    return ctx.checkpoint('measured', { ref: result.measurementRef });
+    state.refs.push(result.measurementRef);
+    if (ctx.config.repeat && state.refs.length === 1) {
+      return ctx.checkpoint(state);
+    }
+    return { measurements: state.refs };
   },
 });
 ```
 
-Use literal JSON metadata, including `configSchema`, `inputSchema` and `defaults` when needed. The only supported module import is `arsi/policy`. The SDK types common contracts and the Runtime checks every plugin input and output. Read `ctx.input`, `ctx.config`, `ctx.application.initialCandidate` and `ctx.signal`. Keep computation deterministic and route all external effects through `ctx.invoke`. A third argument such as `{ id: 'baseline' }` adds an identity check to the call position.
+- Declare each binding once in `require`. The SDK infers common contract types. The Runtime validates every request and result. Import only `arsi/policy` and write metadata as inline JSON literals.
+- Use `config` for string, number and boolean defaults. For constraints such as integer ranges or nested settings, use `configSchema` instead. The SDK infers property types and treats required fields and fields with defaults as present. Use `inputSchema` for Recipe inputs.
+- Omit the second argument for a one-shot algorithm. For multiple segments use `run(ctx, state?: Progress)` or a default parameter as above. The first call receives `undefined`. Later calls receive a working copy of the last saved state. Only a returned checkpoint commits progress.
+- The compiler infers JSON Schemas from the state parameter and final return type, including nested objects, arrays, optional fields, literals and simple unions. Use explicit `stateSchema` or `outputSchema` for additional constraints or when inference is ambiguous. Persist only finite JSON data. Convert maps and sets to JSON before saving.
+- Read `ctx.input`, `ctx.config`, `ctx.application.initialCandidate` and `ctx.signal`. Keep computation deterministic and route external effects through `ctx.invoke`. A third argument such as `{ id: 'baseline' }` adds an identity check to the call position.
 
 Await dependent calls in sequence. For independent operations, submit a bounded batch in a stable order. For example, evaluate a batch of candidate references together.
 
@@ -67,7 +73,7 @@ Only confirmed business rejections (`OperationRejectedError` and subclasses) rea
 
 The Parameter Agent example uses `policy.config.evaluationConcurrency` to bound the batch and runs selection sequentially. Keep the default `1` with the bundled single-service inference Recipe. Its application takes an exclusive resource lease. Raise the value only with an application and evaluator that support independent simultaneous measurements.
 
-Return a JSON result to finish. To continue, return the token from `ctx.checkpoint(name, state)` immediately. This commits the whole JSON state and starts a fresh invocation with `ctx.resume.name` and `ctx.resume.state`. Save pending candidate references, counters and bounds explicitly. Local variables and the call stack are discarded. Resume uses the locked Policy and replays only the unfinished segment, matching calls by position, binding, input and version. If the process stops after a successful call commits, the Manager can reuse its receipt even when delivery is missing. If the process stops during a plugin operation and the outcome is unconfirmed, recovery stops to avoid repeating external effects. Check the plugin's own records before retrying. A divergent replay also stops execution.
+Return a JSON result to finish. To continue, return `ctx.checkpoint(state)` for `round-end` or `ctx.checkpoint('after-propose', state)` for a named handoff. The compiler collects fixed names from returned tokens. You can still declare `checkpoints` explicitly. This commits the whole JSON state and starts a fresh invocation with `ctx.resume.name` and `ctx.resume.state`. Save pending candidate references, counters and bounds explicitly. Local variables and the call stack are discarded. Resume uses the locked Policy and replays only the unfinished segment, matching calls by position, binding, input and version. If the process stops after a successful call commits, the Manager can reuse its receipt even when delivery is missing. If the process stops during a plugin operation and the outcome is unconfirmed, recovery stops to avoid repeating external effects. Check the plugin's own records before retrying. A divergent replay also stops execution.
 
 For online changes, set `reflection: { configFile: ./reflection.yaml }` in the Recipe. For the Parameter Agent example, use the following file with the existing Agent binding.
 

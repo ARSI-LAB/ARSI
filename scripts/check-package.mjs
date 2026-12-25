@@ -743,7 +743,7 @@ for(const [id,template] of [
 assert.equal(runtime.context.traceId,'consumer');
 const authoring = await import('arsi/policy');
 assert.equal(typeof authoring.definePolicy,'function');
-const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},outputSchema:{type:'object'},async run(){return {value:9};}});"});
+const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},config:{value:9},async run(ctx,state?:{value:number}){if(state)return state;return ctx.checkpoint({value:ctx.config.value});}});"});
 assert.deepEqual(await tsPolicy.execute({policyExecution:{trust:'cooperative'},application:{initialCandidate:'C0'},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:9},'installed TypeScript SDK, compiler and Runtime run outside the source checkout');
 const standalonePolicy=new Policy({schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},steps:[],output:{value:7}});
 assert.deepEqual(await standalonePolicy.execute({application:{},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:7},'installed Policy supports direct construction and execution');

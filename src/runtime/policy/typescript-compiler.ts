@@ -10,6 +10,7 @@ import {
   freezeSnapshot,
 } from '../../shared/json.js';
 import { safeIdentifier } from './steps.js';
+import { configFromDefaults, inferPolicyFields } from './typescript-schema.js';
 
 export interface CompiledProgram {
   readonly kind: 'typescript';
@@ -40,14 +41,17 @@ function checkLoops(t: typeof ts): ts.TransformerFactory<ts.SourceFile> {
   };
 }
 
+// CompilerHost receives slash-normalized paths, including on Windows.
 const sdk = fileURLToPath(
   new URL(
     '../../contracts/typescript-policy.' +
       (import.meta.url.endsWith('.ts') ? 'ts' : 'd.ts'),
     import.meta.url,
   ),
-);
-const filename = fileURLToPath(new URL('./user-policy.ts', import.meta.url));
+).replaceAll('\\', '/');
+const filename = fileURLToPath(
+  new URL('./user-policy.ts', import.meta.url),
+).replaceAll('\\', '/');
 const load = createRequire(import.meta.url);
 const cache = new Map<
   string,
@@ -204,7 +208,7 @@ export function compileTypescript(source: string): {
   if (!def || !t.isObjectLiteralExpression(def))
     throw new Error('Expected export default definePolicy({...})');
   const fields: JsonObject = {};
-  let run = false;
+  let run: ts.Node | undefined;
   for (const p of def.properties) {
     if (!p.name)
       throw new Error('Spreads in Policy declarations are unsupported');
@@ -215,15 +219,22 @@ export function compileTypescript(source: string): {
         t.isPropertyAssignment(p) ||
         t.isShorthandPropertyAssignment(p))
     ) {
-      run = true;
+      if (run) throw new Error('Duplicate Policy run');
+      run = t.isPropertyAssignment(p) ? p.initializer : p.name;
       continue;
     }
     if (!t.isPropertyAssignment(p) || name in fields)
       throw new Error('Invalid Policy field ' + name);
     fields[name] = literal(p.initializer);
   }
-  if (!run || fields.outputSchema === undefined)
-    throw new Error('Policy requires run and outputSchema');
+  if (!run) throw new Error('Policy requires run');
+  if (fields.config !== undefined) {
+    if (fields.configSchema !== undefined)
+      throw new Error('Choose config or configSchema, not both');
+    fields.configSchema = configFromDefaults(fields.config);
+    delete fields.config;
+  }
+  inferPolicyFields(t, check, sdk, run, fields);
   unknownKeys(
     fields,
     [
@@ -243,10 +254,13 @@ export function compileTypescript(source: string): {
   const checkpoints = strings(fields.checkpoints ?? [], 'checkpoints');
   if (
     new Set(checkpoints).size !== checkpoints.length ||
-    checkpoints.some((k) => !safeIdentifier.test(k)) ||
-    (checkpoints.length && !fields.stateSchema)
+    checkpoints.some((k) => !safeIdentifier.test(k))
   )
-    throw new Error('Expected unique checkpoint names and a stateSchema');
+    throw new Error('Expected unique, valid checkpoint names');
+  if (checkpoints.length && !fields.stateSchema)
+    throw new Error(
+      'Checkpoints require a typed run(ctx, state?: State) parameter or stateSchema',
+    );
   const declaration: JsonObject = {
     schemaVersion: 'rsi.policy/v1',
     id: string(fields.id),

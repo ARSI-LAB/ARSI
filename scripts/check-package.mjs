@@ -614,6 +614,11 @@ export function register(registry) {
       timeout: 30000,
     },
   );
+  const reflectionPrompt = await readFile(
+    join(root, 'src/plugins/reflection-agent/prompt.md'),
+    'utf8',
+  );
+  assert.ok(reflectionPrompt.trim());
   const previewFixtures = await Promise.all(
     ['paragraphs-and-table.docx', 'pages.pdf'].map(async (path) => ({
       path,
@@ -841,8 +846,8 @@ try {
  const previews=await prepareDocumentPreviews({sources:sourceFiles.map((file,index)=>({artifactRef,path:file.path,pointer:'/files/'+index,access:'delivery'})),files:previewFiles,artifacts,signal:new AbortController().signal});
  assert.deepEqual(previews.map(preview=>preview.inspection),['complete','complete','complete'],'installed parsers extract all supported formats');
  assert.match(JSON.stringify(previewFiles),/Top left/);assert.match(JSON.stringify(previewFiles),/Second page/);assert.match(JSON.stringify(previewFiles),/savedResult/);
- const prompt=fileURLToPath(new URL('plugins/reflection-agent/prompt.md',installed));
- assert.match(await readFile(prompt,'utf8'),/selected plugin/);
+ const prompt=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/prompt.md',installed)));
+ assert.equal(await readFile(prompt,'utf8'),${JSON.stringify(reflectionPrompt)});
  const reviewer=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/reviewer.md',installed)));
  assert.ok((await readFile(reviewer,'utf8')).trim());
  const {createProjectSubagentTool}=await import(new URL('plugins/agent-pi/subagent.js',installed));

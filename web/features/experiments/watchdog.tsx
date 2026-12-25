@@ -9,6 +9,8 @@ import { Card, CardContent } from '../../components/ui/card';
 
 const permissions: Record<string, string> = {
   basic: 'Continue, restart with the existing settings, or stop.',
+  dangerous:
+    'The Agent can change host files and services. External changes are not rolled back automatically.',
   repair:
     'Adjust this run’s private Recipe and environment within the experiment instructions before restarting, continue unchanged, or stop.',
 };
@@ -63,7 +65,9 @@ function Incident({
                     ? 'Call outcome unknown'
                     : item.trigger === 'call-failed'
                       ? 'Call failed'
-                      : 'Experiment failed'}
+                      : item.trigger === 'task-failed'
+                        ? 'Evaluator task failed'
+                        : 'Experiment failed'}
             </strong>
             <small className="muted font-medium">
               <Timestamp value={item.at} /> · {item.mode}

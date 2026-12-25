@@ -5,6 +5,7 @@ import type {
   ProgressListener,
 } from 'arsi-evaluator';
 import type { RuntimeContext } from '../../../contracts/index.js';
+import { taskFailureObserver } from '../../../shared/task-failure.js';
 import { reportTaskProgress } from '../../../shared/task-progress.js';
 import {
   recordCleanupInput,
@@ -34,7 +35,11 @@ export async function sdkRunner(
       options.env ?? process.env,
     );
   const evaluator = new sdk.Evaluator();
-  if (!run || !logger.isEnabledFor('error')) return evaluator.run(options);
+  if (
+    !run ||
+    (!taskFailureObserver.getStore() && !logger.isEnabledFor('error'))
+  )
+    return evaluator.run(options);
   const reportProgress = evaluatorProgress(run.context);
   return evaluator.run({
     ...options,
@@ -53,11 +58,12 @@ interface ActivePhase {
 const taskFinish =
   /^Finished:\s*([^;]+)(?:;\s*score=([^;]+))?(?:;\s*progress\s+(\d+)\/(\d+))?/;
 
-function evaluatorProgress({
+export function evaluatorProgress({
   experimentId,
   bindingId,
   callId,
 }: RuntimeContext): ProgressListener {
+  const observe = taskFailureObserver.getStore();
   const active = new Map<string, ActivePhase>();
   const prepared = new Set<string>();
   const completed = new Set<string>();
@@ -95,6 +101,19 @@ function evaluatorProgress({
         prepared.add(caseId);
       if (finished) {
         seenOutcomes.add(attempt);
+        const status = finished[1]!.trim();
+        if (
+          /^(?:invalid(?: \(infrastructure\))?|unsupported|timeout \(infrastructure\))$/.test(
+            status,
+          )
+        )
+          observe?.({
+            callId,
+            bindingId,
+            unitId: caseId,
+            ...(attemptId && { attemptId }),
+            status,
+          });
         completed.add(caseId);
         active.delete(caseId);
       } else if (

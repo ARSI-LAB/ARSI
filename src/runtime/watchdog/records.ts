@@ -1,3 +1,4 @@
+import { attemptKey } from '../storage/history.js';
 import { scopeFacts } from '../storage/experiments.js';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
@@ -32,13 +33,27 @@ export async function interruptedCalls(
   return interrupted;
 }
 
-export async function passedInterruptedCalls(
+export async function interruptedAttempts(
   facts: FactStore,
   ids: string[],
-): Promise<boolean> {
-  if (!ids.length) return false;
+): Promise<JsonObject> {
+  const attempts: JsonObject = {};
   for (const id of ids) {
-    if ((await optionalFact(facts, 'calls', id))?.status !== 'succeeded')
+    const receipt = await optionalFact(facts, 'calls', id);
+    if (receipt && receipt.status !== 'succeeded')
+      attempts[id] = attemptKey(receipt);
+  }
+  return attempts;
+}
+
+export async function passedInterruptedCalls(
+  facts: FactStore,
+  attempts: JsonObject,
+): Promise<boolean> {
+  if (!Object.keys(attempts).length) return false;
+  for (const [id, previous] of Object.entries(attempts)) {
+    const receipt = await optionalFact(facts, 'calls', id);
+    if (receipt?.status !== 'succeeded' || attemptKey(receipt) === previous)
       return false;
   }
   return true;
@@ -93,14 +108,9 @@ async function finishAttempt(
     // resume, passed the Manager's definition and checkpoint checks.
     if (typeof incident.candidateSettings === 'string')
       incident.settings = incident.candidateSettings;
-    const ids = Array.isArray(incident.interruptedCalls)
-      ? incident.interruptedCalls.filter(
-          (value): value is string => typeof value === 'string',
-        )
-      : [];
     incident.replayProgress = (await passedInterruptedCalls(
       scopeFacts(facts, id),
-      ids,
+      object(incident.interruptedAttempts ?? {}),
     ).catch(() => false))
       ? 'previous calls succeeded'
       : outcome.status === 'completed' && outcome.result.status === 'succeeded'

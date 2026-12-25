@@ -328,7 +328,7 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 
 ### Agent permissions
 
-Native clients retain their configured sandbox, network access and approval policies during normal work, Memory review, file delivery and Watchdog repair. ARSI runs non-interactively and cannot grant a permission requested by the client. A denied action can fail the task. Verify that the chosen Agent can read the supplied files and perform the required operations under its own policy.
+Native clients retain their configured sandbox, network access and approval policies during normal work, Memory review, file delivery and Watchdog modes `basic` and `repair`. In `dangerous` mode, ARSI requests `danger-full-access` without interactive approval for Codex and TRAE. ARSI runs non-interactively and cannot grant a permission requested by the client. A denied action can fail the task. Verify that the chosen Agent can read the supplied files and perform the required operations under its own policy.
 
 Codex and TRAE CLI receive task tools through their app servers. Claude Code, DSH and OpenCode receive an authenticated local MCP endpoint. ARSI registers these tools without adding permission grants and validates each request against the task schema.
 

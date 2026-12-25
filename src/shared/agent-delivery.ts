@@ -23,3 +23,6 @@ export function agentSupplementLimit(
     );
   return value;
 }
+
+/** Effective access for one Watchdog diagnosis. */
+export const watchdogAccess = Symbol('Watchdog access');

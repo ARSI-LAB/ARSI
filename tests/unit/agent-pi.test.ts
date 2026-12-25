@@ -1,3 +1,4 @@
+import { watchdogAccess } from '../../src/shared/agent-delivery.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { getShellConfig } from '@earendil-works/pi-coding-agent';
@@ -87,7 +88,11 @@ function respond(response: ServerResponse, reply: Reply): void {
   );
 }
 
-async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
+async function modelFixture(
+  replies: Reply[],
+  settings: AgentPiConfig = {},
+  inspect = false,
+) {
   const requests: JsonObject[] = [];
   const controller = new AbortController();
   const timers = new Set<ReturnType<typeof setTimeout>>();
@@ -167,6 +172,7 @@ async function modelFixture(replies: Reply[], settings: AgentPiConfig = {}) {
       directory: join(directory, id),
       callId: id,
       agentDelivery,
+      ...(inspect ? { [watchdogAccess]: 'inspect' } : {}),
       ...(review ? { [runtimeTools]: review } : {}),
     });
     const ref = await scope.artifacts.capture(project);
@@ -417,6 +423,18 @@ test('Pi uses the workspace instructions, default tools, and on-demand skill con
   } finally {
     await fixture.close();
   }
+});
+
+test('Pi exposes only read for committed task diagnosis', async (t) => {
+  const fixture = await modelFixture([{ content: 'Done' }], {}, true);
+  t.after(() => fixture.close());
+  await fixture.runFreeForm('Inspect the committed result.');
+  assert.deepEqual(
+    (fixture.requests[0]!.tools as JsonObject[]).map(
+      (tool) => object(tool.function).name,
+    ),
+    ['read'],
+  );
 });
 
 test('Pi text-only workers expose no native tools and reject Memory tools before a model request', async (t) => {

@@ -9,7 +9,11 @@ import { optionalFact } from '../../shared/optional-fact.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { string } from '../../shared/json.js';
 import { readYaml } from '../../shared/yaml.js';
-import { interruptedCalls, saveIncident } from './records.js';
+import {
+  interruptedAttempts,
+  interruptedCalls,
+  saveIncident,
+} from './records.js';
 import { WatchdogDispatch } from './live.js';
 import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import { diagnose, loadEnvironment } from './recovery.js';
@@ -134,13 +138,27 @@ process.once('message', async (request: WorkerRequest) => {
         report.decision === 'request-repair'
           ? 'retry'
           : string(report.decision);
-      if (decision === 'continue' && incident.canContinue !== true)
-        throw new Error('Watchdog cannot continue a failed experiment');
       report.reason = redact(string(report.reason));
       for (const key of ['actions', 'evidence']) {
         if (Array.isArray(report[key]))
           report[key] = report[key].map((value) => redact(string(value)));
       }
+      if (decision === 'retry') {
+        if (incident.trigger === 'task-failed') {
+          Object.assign(incident, report);
+          throw new Error(
+            'Cannot retry a committed task result. Continue or block recovery.',
+          );
+        }
+        incident.interruptedAttempts = await interruptedAttempts(
+          runtime.manager.records(request.id),
+          Array.isArray(incident.interruptedCalls)
+            ? incident.interruptedCalls.map((id) => string(id))
+            : [],
+        );
+      }
+      if (decision === 'continue' && incident.canContinue !== true)
+        throw new Error('Watchdog cannot continue a failed experiment');
       signal.throwIfAborted();
       Object.assign(incident, report, {
         outcome:
@@ -236,14 +254,15 @@ process.once('message', async (request: WorkerRequest) => {
                 throw new Error(
                   'Watchdog blocked: ' + string(request.incident.reason),
                 );
-              // An extension may capture process.env during module registration.
+              // Reload external code as well as environment captured at registration.
               if (
-                Array.isArray(request.incident.changedFields) &&
-                request.incident.changedFields.some(
-                  (field) =>
-                    typeof field === 'string' &&
-                    field.startsWith('environment.'),
-                )
+                request.config.mode === 'dangerous' ||
+                (Array.isArray(request.incident.changedFields) &&
+                  request.incident.changedFields.some(
+                    (field) =>
+                      typeof field === 'string' &&
+                      field.startsWith('environment.'),
+                  ))
               )
                 throw new Retry(
                   string(request.incident.id),

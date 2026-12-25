@@ -2,7 +2,7 @@
 
 English | [简体中文](watchdog_zh.md) · [Getting started](../getting-started.md)
 
-Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of a request is unknown, or the experiment process exits unexpectedly, Watchdog asks an Agent to check the available results and decide whether the experiment can continue, should retry, or needs your help.
+Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of a request is unknown, or the experiment process exits unexpectedly, Watchdog asks an Agent to check the available results and decide whether the experiment can continue, should retry, or needs your help. Even when the Evaluator call succeeds, invalid or unsupported tasks and infrastructure timeouts trigger diagnosis after active calls finish. A valid zero score or an Agent timeout alone does not.
 
 ## Choose a recovery mode
 
@@ -12,6 +12,7 @@ Set `watchdog` at the top level of the Recipe.
 | --- | --- |
 | Omit it, or set `watchdog: { mode: basic }` | The Agent can investigate, then continue or retry with the current settings. Use this for temporary failures when you want to keep the experiment conditions fixed. |
 | `watchdog: { mode: repair }` | The Agent can also adjust this run’s settings or environment variables before retrying. Edits go into this experiment’s own copy of the settings. |
+| `watchdog: { mode: dangerous }` | The Agent can edit code, dependencies and the runtime environment directly. External edits have no automatic rollback. Use only in trusted, isolated environments. |
 | `watchdog: false` | Turn off automatic recovery and handle failures yourself. |
 
 If a call can hang indefinitely, set a timeout on **that call**. Watchdog can act on a stalled call once it reports a failure or times out.
@@ -32,7 +33,7 @@ watchdog:
 
 | Field | When to set it | If omitted |
 | --- | --- | --- |
-| `mode` | Required in a `watchdog` configuration block. Choose `basic` or `repair`. | Omitting the entire `watchdog` block selects `basic`. |
+| `mode` | Required in a `watchdog` configuration block. Choose `basic`, `repair` or `dangerous`. | Omitting the entire `watchdog` block selects `basic`. |
 | `agentRef` | To choose who investigates, enter an Agent **binding name** from the Policy, such as `agent`. | Uses the Policy’s sole Agent if it declares exactly one. Otherwise, uses the built-in `agent.pi`. |
 | `promptFile` | To give the Agent additional instructions, supply a file path. Relative paths start at the Recipe’s directory. | Uses the built-in recovery instructions alone. |
 | `timeoutMs` | To change how long the Agent may spend **investigating one failure**, enter a positive integer in milliseconds. | 30 minutes, or the selected Agent’s task timeout if longer. |
@@ -53,7 +54,9 @@ Open the experiment’s **Watchdog** page to see the failure and the **Agent dec
 | **Restart from checkpoint** | The request was never submitted and the service is available again. ARSI resumes under the same experiment ID, reuses saved predictions that are still valid, and retries grading. |
 | **Stop** | The service may already have accepted the job. Automatic recovery stops so you can check the job status before submitting it a second time. |
 
-Automatic recovery also stops if the Agent’s investigation fails or times out. Once you have resolved the problem and confirmed it is safe to retry, resume from the original workspace with the same experiment ID. For a run named `grading-01`, run this command.
+If only a task failed and the evaluation result is already committed, Watchdog can continue with that result or stop for your review. Resuming with the same ID keeps the result. To rerun the evaluation, start a new experiment.
+
+Automatic recovery also stops if the Agent’s investigation fails or times out. For an interrupted call, resolve the problem and confirm that retrying is safe. Then resume with the same experiment ID from the original workspace, as in this example for `grading-01`.
 
 ```sh
 arsi run recipe.yaml --id grading-01 --resume

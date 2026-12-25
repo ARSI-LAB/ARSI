@@ -1,3 +1,4 @@
+import type { WatchdogConfig } from '../../contracts/recipe.js';
 import type {
   PolicyBoundaryCompletedEvent,
   EventPipeline,
@@ -202,7 +203,7 @@ export class RuntimeEvolutionCoordinator {
     incident: JsonObject,
     call: JsonObject,
     trust: string,
-    mode: 'repair' | 'basic' | false,
+    mode: WatchdogConfig['mode'] | false,
   ): Promise<JsonObject> {
     const { repairFailedCall } = await import('./plugin-repair.js');
     return repairFailedCall(this.options, incident, call, trust, mode);

@@ -253,3 +253,50 @@ test('A failed Memory call triggers diagnosis once and its rejection stays check
     'prepare\nevaluate\nmemory\n',
   );
 });
+
+test('Dangerous recovery after a crash uses a fresh worker even with unchanged settings', async (t) => {
+  const { manager, run, root } = await watchdogFixture(t, {
+    watchdog: { mode: 'dangerous' },
+    step: step('crash', 'retry'),
+  });
+  const record = await run();
+  assert.equal(record.status, 'succeeded');
+  const diagnostic = JSON.parse(
+    await readFile(join(root, 'diagnostic-worker.json'), 'utf8'),
+  );
+  assert.equal(diagnostic.sandbox, 'danger-full-access');
+  assert.notEqual(record.output.pid, diagnostic.pid);
+  assert.equal(await readFile(join(root, 'recovered'), 'utf8'), 'ready');
+  const incident = await onlyIncident(manager);
+  assert.equal(incident.mode, 'dangerous');
+  assert.deepEqual(incident.changedFields, []);
+  assert.deepEqual(incident.actions, ['Updated external file']);
+  assert.equal(incident.replayProgress, 'previous calls succeeded');
+});
+
+test('Repair cannot promote its own snapshot to dangerous', async (t) => {
+  const { manager, run, root } = await watchdogFixture(t, {
+    watchdog: { mode: 'repair' },
+    step: {
+      plugin: 'test.watchdog-step',
+      config: { scenario: 'retry', decision: 'retry', escalate: true },
+    },
+  });
+  await assert.rejects(run(), /cannot change its recovery mode/);
+  assert.equal((await onlyIncident(manager)).outcome, 'blocked');
+  assert.equal(
+    JSON.parse(await readFile(join(root, 'diagnostic-worker.json'), 'utf8'))
+      .sandbox,
+    undefined,
+  );
+});
+
+test('Dangerous changes require retry instead of continuing a stale worker', async (t) => {
+  const { manager, run } = await watchdogFixture(t, {
+    watchdog: { mode: 'dangerous' },
+    live: true,
+    step: step('handled', 'continue'),
+  });
+  await assert.rejects(run(), /restart after external changes/);
+  assert.equal((await onlyIncident(manager)).outcome, 'blocked');
+});

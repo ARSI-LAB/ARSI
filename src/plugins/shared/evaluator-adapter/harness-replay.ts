@@ -12,6 +12,7 @@ import {
   win32,
 } from 'node:path';
 import { stringify } from 'yaml';
+import { runtimeRequest, runtimeSdk } from './runtime-sdk.js';
 import { solverArgumentKind } from 'arsi-evaluator';
 import type { JsonObject } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
@@ -27,7 +28,10 @@ interface EvaluatedInstance {
   signal: AbortSignal;
 }
 
-type Replay = { source: boolean } & (EvaluatedInstance | { execution?: never });
+type Replay = { source: boolean; runtimeLock?: JsonObject } & (
+  | EvaluatedInstance
+  | { execution?: never }
+);
 
 function portable(value: unknown, field = ''): void {
   if (
@@ -69,7 +73,6 @@ export async function stage(
   root: string,
   target: string,
   signal?: AbortSignal,
-  packageRoot = false,
 ): Promise<string> {
   const destination = resolve(root, target);
   if (resolve(source) !== destination) {
@@ -81,12 +84,6 @@ export async function stage(
       errorOnExist: true,
       async filter(path) {
         signal?.throwIfAborted();
-        if (
-          packageRoot &&
-          path !== source &&
-          ['.git', 'node_modules', '__pycache__'].includes(basename(path))
-        )
-          return false;
         const stat = await lstat(path);
         if (!stat.isFile() && !stat.isDirectory())
           throw new Error(
@@ -204,18 +201,40 @@ export async function writeReplay(
 ): Promise<string> {
   harnessCredentials(input);
   const config = object(structuredClone(input));
-  const solver = object(object(object(config.evaluation).solver).config);
-  const runtime = plain(solver.runtime);
+  const binding = object(object(config.evaluation).solver);
+  const solver = object(binding.config);
   const resources = plain(solver.resources);
   const signal = options.execution ? options.signal : undefined;
-  if (runtime.path !== undefined) {
-    const path = string(runtime.path);
-    runtime.path = await stage(
-      path,
-      root,
-      options.source ? 'source' : 'runtime/' + basename(path),
-      signal,
-    );
+  // A standalone AgentBench call may have no experiment definition. Preserve
+  // an omitted Solver default until the SDK resolves it for that one call.
+  if (
+    options.runtimeLock ||
+    options.source ||
+    solver.runtime !== undefined ||
+    !options.execution
+  ) {
+    const exported = await runtimeSdk().exportHarnessRuntime({
+      ...runtimeRequest(
+        config,
+        string(binding.name),
+        solver,
+        root,
+        signal,
+        options.runtimeLock,
+      ),
+      destination: root,
+      ...(options.source && {
+        sourceDirectory: string(object(solver.runtime).path),
+      }),
+    });
+    if (exported.runtime) solver.runtime = exported.runtime;
+    else delete solver.runtime;
+    if (exported.requirements?.length)
+      await writeFile(
+        join(root, 'runtime-requirements.json'),
+        JSON.stringify(exported.requirements, null, 2) + '\n',
+        { flag: 'wx', mode: 0o600, signal },
+      );
   }
   if (resources.path !== undefined)
     resources.path = await stage(

@@ -79,6 +79,10 @@ test('authoring a first DeepAgents Skill starts with the packaged host and grant
   );
   const source = join(root, 'project');
   await mkdir(source);
+  await writeFile(
+    join(source, 'pyproject.toml'),
+    '[project]\nname = "deepagents"\nversion = "0.7.15"\n',
+  );
   const combined = await prepareHarnessRecipe(
     {
       schemaVersion: 'rsi.recipe/v1',

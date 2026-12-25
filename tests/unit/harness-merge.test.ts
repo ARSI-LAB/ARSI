@@ -12,6 +12,9 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { JsonObject } from '../../src/contracts/index.js';
+import { createRuntime } from '../../src/runtime/context.js';
+import { Recipe } from '../../src/runtime/loaders/recipe.js';
+import { lockHarnessRuntime } from '../../src/plugins/shared/evaluator-adapter/harness-runtime.js';
 import { NativeInputs } from '../../src/runtime/loaders/native-inputs.js';
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
 import { prepareHarnessRecipe } from '../../src/runtime/loaders/harness-recipe.js';
@@ -187,7 +190,10 @@ test('a runtime directory supplies source independently of fixed or editable res
   const source = join(root, 'source');
   await mkdir(source);
   await writeFile(join(source, 'main.js'), 'original');
-  const runtime = { path: './source' };
+  const runtime = {
+    path: './source',
+    entry: { executable: 'node', args: ['main.js'] },
+  };
   const fixed = await load(
     { root: 'source' },
     { path: './extra' },
@@ -246,4 +252,81 @@ test('an empty side of a merge contributes no files and keeps the other Skill', 
     );
   }
   assert.deepEqual(await readdir(join(root, 'empty')), []);
+});
+
+test('a full Recipe with a baseline inherits the Policy release before inspection and can override it', async (t) => {
+  const { root, target } = await fixture(t);
+  const rt = await createRuntime({ rootDirectory: root, homeDirectory: false });
+  t.after(() => rt.dispose());
+  const id = 'policy.harness-runtime';
+  const policy = join(root, 'policy.yaml');
+  const solver = (version?: string) => ({
+    name: 'codex',
+    config: version ? { runtime: { version } } : {},
+  });
+  await writeFile(
+    policy,
+    JSON.stringify({
+      schemaVersion: 'rsi.policy/v1',
+      id,
+      input_schema: { type: 'object' },
+      output_schema: { type: 'object' },
+      require: { evaluator: { contract: 'contract.agentbench' } },
+      defaults: {
+        bindings: {
+          evaluator: {
+            plugin: 'evaluator.agentbench',
+            config: { evaluation: { solver: solver('0.167.0') } },
+          },
+        },
+      },
+      steps: [{ id: 'evaluate', type: 'invoke', use: 'evaluator' }],
+      output: {},
+    }),
+  );
+  rt.registry.registerPolicy(id, policy);
+  for (const version of [undefined, '0.171.0']) {
+    const raw = {
+      schemaVersion: 'rsi.recipe/v1',
+      id: 'test.runtime',
+      policy: { id },
+      memory: false,
+      reflection: false,
+      watchdog: false,
+      application: {
+        plugin: 'application.harness',
+        config: { baseline: { directory: './original' }, target },
+      },
+      bindings: {
+        evaluator: {
+          plugin: 'evaluator.agentbench',
+          config: {
+            environment: 'local',
+            benchmark: { name: 'gpqa' },
+            services: { default: { model: 'fixture', auth: 'native' } },
+            evaluation: { solver: solver(version) },
+          },
+        },
+      },
+    };
+    const options = { sourcePath: join(root, 'recipe.yaml') };
+    const recipe = await Recipe.fromJSON(raw, rt.registry, options);
+    const expected = { version: version ?? '0.167.0' };
+    assert.deepEqual(recipe.requestedRuntime, expected);
+    const lock = await lockHarnessRuntime(
+      recipe.toJSON(),
+      root,
+      undefined,
+      undefined,
+      root,
+      recipe.requestedRuntime,
+    );
+    assert.ok(lock);
+    assert.deepEqual(lock.identity, expected);
+    const restored = await Recipe.fromJSON(raw, rt.registry, {
+      ...options,
+      runtimeLock: lock,
+    });
+    assert.deepEqual(restored.requestedRuntime, expected);
+  }
 });

@@ -108,19 +108,42 @@ async function prepare(dir, mode) {
   return proposal;
 }
 
-async function optimize(root, input, initial, selected, mode) {
+async function optimize(root, input, initial, selected, mode, retry = false) {
   const runtime = await createRuntime({
     rootDirectory: join(root, 'store'),
     homeDirectory: false,
   });
   try {
     const { manager } = runtime;
-    const record = await manager.run(join(input, 'recipe.yaml'), { id: mode });
+    const file = join(input, 'recipe.yaml');
+    let locked;
+    if (retry) {
+      await assert.rejects(
+        manager.run(file, { id: mode }),
+        /ARSI_TEST_RUNTIME_KEY/,
+      );
+      locked = (await manager.records(mode).read('definitions', mode))
+        .runtimeLock;
+      assert.equal(locked.schemaVersion, 1);
+      assert.equal(locked.solver, 'custom');
+      process.env.ARSI_TEST_RUNTIME_KEY = 'fixture-only';
+    }
+    const record = await manager.run(file, { id: mode, resume: retry });
+    if (retry)
+      assert.deepEqual(
+        (await manager.records(mode).read('definitions', mode)).runtimeLock,
+        locked,
+      );
     assert.equal(record.status, 'succeeded');
     const baseline = record.application.initialCandidateRef;
     const winner = record.output.candidateRef;
     assert.notEqual(winner, baseline);
-    const measurements = await manager.records(mode).list('measurements');
+    const all = await manager.records(mode).list('measurements');
+    const measurements = all.filter((row) => row.status === 'succeeded');
+    assert.equal(
+      all.filter((row) => row.status === 'failed').length,
+      retry ? 1 : 0,
+    );
     const byCandidate = (ref) =>
       measurements.find((m) => m.candidateRef === ref);
     assert.equal(measurements.length, 2);
@@ -275,4 +298,155 @@ async function standalone(root, initial, selected, mode) {
   if (mode !== 'source')
     await cp(join(initial, 'resources'), resources, { recursive: true });
   await run(cwd, original);
+}
+
+// The same Python command is fixed during Skill search and editable only when
+// the Recipe explicitly authorizes main.py. The mock worker proposes real file edits.
+for (const scope of ['source', 'resources', 'joint']) {
+  test(
+    'Python custom program resumes and exports ' + scope + ' edits',
+    { timeout: 180000, skip: process.platform === 'win32' },
+    async (t) => {
+      const root = await realpath(
+        await mkdtemp(join(tmpdir(), 'arsi-python-')),
+      );
+      t.after(() => rm(root, { recursive: true, force: true }));
+      const input = join(root, 'input');
+      const selected = join(root, 'selected');
+      await cp('examples/harness/custom-greedy/python', input, {
+        recursive: true,
+      });
+      const read = (name) => text(join(input, name));
+      const evaluator = parse(await read('evaluator.yaml'));
+      const recipe = parse(await read('recipe.yaml'));
+      const config = evaluator.evaluation.solver.config;
+      evaluator.services = {
+        default: {
+          model: 'fixture',
+          base_url: 'http://127.0.0.1:1',
+          api_key: '${ARSI_TEST_RUNTIME_KEY}',
+        },
+      };
+      const updateSource = scope !== 'resources';
+      const updateSkill = scope !== 'source';
+      const main = join(input, 'project/main.py');
+      const protectedPath = join(input, 'project/protected.txt');
+      await writeFile(protectedPath, 'keep');
+      let code = await text(main);
+      const files = [];
+      if (updateSkill) {
+        const before =
+          '---\nname: calculator\ndescription: Check the operation.\n---\n\nTool: sum\n';
+        await mkdir(join(input, 'calculator'));
+        await writeFile(join(input, 'calculator/SKILL.md'), before);
+        config.resources = { skills: ['./calculator'] };
+        if (!updateSource) code = code.replace('left + right', 'left * right');
+        code = code
+          .replace(
+            'import sys',
+            'import sys, os, json\nfrom pathlib import Path',
+          )
+          .replace(
+            'answer = multiply(int(left), int(right))',
+            'rule = (Path(os.environ["ARSI_SKILLS_DIR"]) / "calculator/SKILL.md").read_text()\n' +
+              'answer = multiply(int(left), int(right)) if "Tool: multiply" in rule else int(left) + int(right)',
+          )
+          .replace(
+            'print(f"Answer: {label}")',
+            'print(json.dumps({"finalText": f"Answer: {label}", "usage": {"inputTokens": 11, "outputTokens": 2}}))',
+          );
+        config.invocation = { output: 'json' };
+        recipe.optimization.editable = {
+          ...(updateSource && { source: true }),
+          skills: [
+            {
+              name: 'calculator',
+              operations: ['modify'],
+              include: ['SKILL.md'],
+            },
+          ],
+        };
+        if (!updateSource) delete recipe.optimization.source;
+        files.push({
+          path: 'resources/' + skill,
+          content: before.replace('Tool: sum', 'Tool: multiply'),
+        });
+      }
+      if (updateSource) {
+        recipe.optimization.source.protected = ['protected.txt'];
+        files.push({
+          path: 'source/main.py',
+          content: code.replace('left + right', 'left * right'),
+        });
+      }
+      await writeFile(main, code);
+      const url = await chatEndpoint(t, () =>
+        JSON.stringify({
+          description: 'Multiply the operands.',
+          ...(updateSkill ? { files } : { content: files[0].content }),
+        }),
+      );
+      for (const [key, value] of Object.entries({
+        ARSI_TEST_WORKER_URL: url,
+        ARSI_TEST_WORKER_KEY: 'fixture-only',
+        ARSI_TEST_RUNTIME_KEY: undefined,
+      })) {
+        const prior = process.env[key];
+        t.after(() => {
+          if (prior === undefined) delete process.env[key];
+          else process.env[key] = prior;
+        });
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+      recipe.worker = {
+        plugin: 'agent.pi',
+        config: {
+          model: 'writer',
+          base_url: '${ARSI_TEST_WORKER_URL}',
+          api_key: '${ARSI_TEST_WORKER_KEY}',
+          thinkingLevel: 'off',
+        },
+      };
+      recipe.watchdog = false;
+      await writeFile(join(input, 'evaluator.yaml'), JSON.stringify(evaluator));
+      await writeFile(join(input, 'recipe.yaml'), JSON.stringify(recipe));
+      const receipt = await optimize(
+        root,
+        input,
+        join(root, 'initial'),
+        selected,
+        'python-' + scope,
+        true,
+      );
+      assert.deepEqual(
+        receipt.source.patch.paths,
+        updateSource ? ['main.py'] : [],
+      );
+      assert.equal(await text(main), code);
+      assert.equal(await text(join(selected, 'source/protected.txt')), 'keep');
+      await rm(input, { recursive: true });
+      await rm(join(root, 'store'), { recursive: true });
+      const copy = join(root, 'moved');
+      await cp(selected, copy, { recursive: true });
+      await rm(selected, { recursive: true });
+      const { snapshot } = await new Evaluator().run({
+        configPath: join(copy, 'evaluator.yaml'),
+        env: process.env,
+        signal: AbortSignal.timeout(90000),
+      });
+      assert.deepEqual(
+        snapshot.records.map((row) => row.assessment.score),
+        [1, 1],
+      );
+      if (updateSkill)
+        for (const row of snapshot.records)
+          assert.equal(
+            row.accounting.observations.find(
+              (item) => item.id === 'totalTokens',
+            )?.value,
+            13,
+          );
+    },
+  );
 }

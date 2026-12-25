@@ -1,3 +1,4 @@
+import { runtimeSdk } from './runtime-sdk.js';
 import { harnessCredentials } from './harness-credentials.js';
 import { solverCapabilities } from 'arsi-evaluator';
 import { join } from 'node:path';
@@ -73,14 +74,10 @@ export function prepareEvaluationConfig(
   // Candidate resources are complete. Never overlay previously loaded files.
   delete options.resources;
   if (execution.root === 'source' || project) {
-    const runtime = plain(options.runtime);
-    delete runtime.version;
-    delete runtime.source;
-    delete runtime.repository;
-    options.runtime = {
-      ...runtime,
-      path: project ? join(workspace, 'source') : workspace,
-    };
+    options.runtime = runtimeSdk().bindHarnessSource(
+      plain(options.runtime),
+      project ? join(workspace, 'source') : workspace,
+    );
   }
   if (baselineResources) retained.path = baselineResources;
   else if (execution.resourceDigest)

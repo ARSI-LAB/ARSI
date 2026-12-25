@@ -1,3 +1,4 @@
+import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
 import { readWatchdog } from '../watchdog/records.js';
 import {
   callScope,
@@ -650,6 +651,7 @@ export class Manager {
               );
           }
         }
+        const runtimeLock = savedRuntime(locked);
         recipe = await Recipe.fromJSON(proposed, this.options.registry, {
           policy: lockedProgram,
           sourcePath: recipePath,
@@ -657,7 +659,7 @@ export class Manager {
           rootDirectory: this.rootDirectory,
           runtimeDirectory: this.directory,
           nativeInputs,
-          ...(locked.program ? { lockedProgram: object(locked.program) } : {}),
+          ...(runtimeLock && { runtimeLock }),
           ...lockedEvolution(locked),
           ...(locked.strategyOrigin
             ? {

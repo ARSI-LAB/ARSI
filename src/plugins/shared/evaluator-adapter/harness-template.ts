@@ -1,96 +1,29 @@
 import { harnessCredentials } from './harness-credentials.js';
 import { dirname, resolve } from 'node:path';
-import { lstat, realpath } from 'node:fs/promises';
+import { inspectRuntime, type RuntimeSelection } from './runtime-sdk.js';
 import {
-  resolveSolverRuntime,
-  resolveSolverRuntimeFile,
-  resolveRuntimeProject,
   solverResourceRoles,
   normalizeCapabilities,
   resolveSolverResources,
 } from 'arsi-evaluator';
 import { checkHarnessInventory } from '../harness-inventory.js';
 import type { JsonObject } from '../../../contracts/json.js';
-import { digest, object, string } from '../../../shared/json.js';
+import { object, string } from '../../../shared/json.js';
 import { readYaml } from '../../../shared/yaml.js';
 import { fixedResources } from './harness-config.js';
-
-// Remember the user's selector before local discovery or path normalization.
-export function programSelector(
-  name: string,
-  runtime: JsonObject,
-  base: string,
-): string {
-  return digest({
-    name,
-    path: runtime.path ? resolve(base, string(runtime.path)) : null,
-    source:
-      runtime.source ??
-      (name === 'jiuwenswarm' && !runtime.path && !runtime.version
-        ? 'local'
-        : null),
-  });
-}
-
-export interface ProgramSelection {
-  previous?: JsonObject;
-  selector?: string;
-}
-
-/** Resolve local inputs for both Recipe forms. Moving releases stay offline until lock. */
-export async function selectRuntime(
-  template: JsonObject,
-  name: string,
-  config: JsonObject,
-  signal?: AbortSignal,
-) {
-  const runtime = object(
-    config.runtime ??
-      (name === 'jiuwenswarm' ? { source: 'local' } : { version: 'latest' }),
-  );
-  const repositoryCommit = await resolveRuntimeProject(runtime);
-  if (name === 'dify') {
-    if (config.runtime !== undefined) throw new Error('Dify uses a workflow');
-  } else config.runtime = runtime;
-  if (name === 'custom' && !runtime.path)
-    throw new Error('custom requires runtime.path');
-  if (
-    [runtime.path, runtime.version, runtime.source].filter(
-      (v) => v !== undefined,
-    ).length !== 1
-  )
-    throw new Error('Select one runtime version, path or source');
-  if (runtime.source !== undefined) {
-    if (runtime.source !== 'local')
-      throw new Error('Expected runtime.source: local');
-    const environment =
-      typeof template.environment === 'string'
-        ? template.environment
-        : object(template.environment ?? {}).name;
-    const local = await resolveSolverRuntime(name, 'local', {
-      environment: string(environment ?? 'local'),
-      ...(signal ? { signal } : {}),
-    });
-    if (!('path' in local)) throw new Error('Missing local runtime path');
-    delete runtime.source;
-    runtime.path = local.path;
-  }
-  return { runtime, repositoryCommit };
-}
 
 /** Lock paths relative to the input document before the Application captures its own roots. */
 export async function readHarnessTemplate(
   reference: unknown,
   sourcePath: string,
-  selection?: ProgramSelection,
+  selection?: RuntimeSelection,
 ): Promise<{
   template: JsonObject;
   benchmark: JsonObject;
   runtime: JsonObject;
-  runtimeFile: string | undefined;
   explicitResources: boolean;
   fromList: boolean;
-  project: boolean;
+  sourceDirectory: string | undefined;
   path: string | undefined;
   resolved: Awaited<ReturnType<typeof resolveSolverResources>> | undefined;
   role: ReturnType<typeof solverResourceRoles>[number] | undefined;
@@ -128,58 +61,11 @@ export async function readHarnessTemplate(
     (entry) => entry.role === 'skill',
   );
   const explicitResources = config.resources !== undefined;
-  const requested = object(config.runtime ?? {});
-  // A package found from PATH or an SDK entry file remains a fixed program.
-  let project = !!(requested.path || requested.repository);
-  const selector = programSelector(name, requested, base);
-  if (selection) selection.selector = selector;
-  const saved = selection?.previous;
-  if (saved) {
-    if (
-      saved.selector !== selector ||
-      requested.version ||
-      requested.repository
-    )
-      throw new Error(
-        'Fixed executable selection changed since the original run',
-      );
-    project = false;
-    delete requested.source;
-    requested.path = string(saved.path);
-    config.runtime = requested;
-  }
-  const { runtime, repositoryCommit } = await selectRuntime(
-    template,
-    name,
-    config,
-  );
-  let runtimeFile: string | undefined;
-  if (runtime.path !== undefined) {
-    const selected = resolve(base, string(runtime.path));
-    const info = await lstat(selected);
-    if (info.isSymbolicLink())
-      throw new Error(
-        'Specify the real runtime path instead of a symbolic link',
-      );
-    runtime.path = await realpath(selected);
-    if (info.isFile()) {
-      project = false;
-      if (runtime.entry || runtime.build)
-        throw new Error('Runtime entry and build require a directory');
-      const environment =
-        typeof template.environment === 'string'
-          ? template.environment
-          : object(template.environment ?? {}).name;
-      const input = await resolveSolverRuntimeFile(
-        name,
-        string(runtime.path),
-        string(environment ?? 'local'),
-      );
-      runtime.path = input.path;
-      if (input.kind === 'file') runtimeFile = input.path;
-    } else if (!info.isDirectory())
-      throw new Error('Expected a runtime directory or regular file');
-  }
+  const {
+    config: runtime,
+    repositoryCommit,
+    source: project,
+  } = await inspectRuntime(template, name, config, base, selection);
   const { resolved, path, fromList } = await resolveHarnessResources(
     name,
     config,
@@ -204,8 +90,7 @@ export async function readHarnessTemplate(
     template,
     benchmark,
     runtime,
-    runtimeFile,
-    project,
+    sourceDirectory: project?.directory,
     explicitResources,
     fromList,
     path,

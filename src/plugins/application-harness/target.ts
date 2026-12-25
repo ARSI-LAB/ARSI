@@ -9,7 +9,6 @@ export interface HarnessInputs {
   name: string;
   path?: string;
   sourceDirectory?: string;
-  program?: string;
   sourceCommit?: string;
   resourceCommits?: Record<string, string>;
   skill?: { pattern: string; standalone?: boolean };
@@ -61,7 +60,7 @@ export async function planHarnessTarget(
   optimization: JsonObject,
   inputs: HarnessInputs,
 ) {
-  const { name, sourceDirectory, program, skill: role } = inputs;
+  const { name, sourceDirectory, skill: role } = inputs;
   unknownKeys(
     optimization,
     [
@@ -107,11 +106,9 @@ export async function planHarnessTarget(
     (optimization.strategy !== 'test-source' || !editSource)
   )
     throw new Error('test-source requires editable source');
-  if (editSource && program)
-    throw new Error('Source editing requires a directory, not an executable');
   const project = sourceDirectory !== undefined;
   if (editSource && !project)
-    throw new Error('Source editing requires runtime.path');
+    throw new Error('Source editing requires a runtime.path source directory');
   const app: JsonObject = {};
   const path = await bindHarnessInputs(
     app,

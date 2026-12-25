@@ -39,6 +39,7 @@ test('parallel project calls survive workspace removal and preserve the complete
   const input = join(root, 'input');
   const templateFile = join(input, 'evaluation.yaml');
   await mkdir(join(input, 'initial'), { recursive: true });
+  await writeFile(join(input, 'initial', 'main.mjs'), 'export {};');
   const entry = {
     executable: 'node',
     args: ['main.mjs', '--api-path', '/v1/chat/completions'],
@@ -186,7 +187,7 @@ test('explicit MCP settings survive the public YAML and remain comparison condit
   };
   async function read(mcpServers: unknown[], disabled = false) {
     const config = {
-      runtime: { version: '1.0.0' },
+      runtime: { version: '0.2.2-rc.1' },
       resources: { mcpServers },
       ...(disabled ? { capabilities: { mcp: 'disabled' } } : {}),
     };
@@ -320,7 +321,9 @@ test('reject hidden private data and links before publishing a replay', async (t
   };
   const template = {
     benchmark: { name: 'harbor', config: { source: { kind: 'local', path } } },
-    evaluation: { solver: 'codex' },
+    evaluation: {
+      solver: { name: 'codex', config: { runtime: { version: '0.167.0' } } },
+    },
   };
   const prepared = prepareEvaluationConfig(template, options);
   const dest = join(root, 'output');

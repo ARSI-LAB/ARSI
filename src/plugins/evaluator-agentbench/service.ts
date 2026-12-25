@@ -1,4 +1,5 @@
 import { prepareEvaluationConfig } from '../shared/evaluator-adapter/harness-config.js';
+import { savedRuntime } from '../shared/evaluator-adapter/runtime-sdk.js';
 import { writeReplay } from '../shared/evaluator-adapter/harness-replay.js';
 import { dockerAuthConsent } from '../../shared/docker-auth.js';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -48,7 +49,14 @@ export async function createAgentbench(
           // The SDK uses the original locked dataset and workspace identities for
           // comparisons and Docker cleanup. Persist an independent, relocatable
           // view of exactly this input before releasing the instance.
+          const runtimeLock =
+            context.facts && context.experimentId
+              ? savedRuntime(
+                  await context.facts.read('definitions', context.experimentId),
+                )
+              : undefined;
           await writeReplay(evaluationConfig, context.directory, {
+            ...(runtimeLock && { runtimeLock }),
             source: execution.root === 'source' || execution.root === 'project',
             candidateRef,
             execution,

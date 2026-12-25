@@ -20,6 +20,7 @@ import { digest, object, string } from '../../src/shared/json.js';
 import type { JsonObject } from '../../src/contracts/index.js';
 import {
   runtimeSdk,
+  runtimeRequest,
   type RuntimeSelection,
 } from '../../src/plugins/shared/evaluator-adapter/runtime-sdk.js';
 import { prepareHarnessRecipe } from '../../src/runtime/loaders/harness-recipe.js';
@@ -60,7 +61,11 @@ async function setup(t: import('node:test').TestContext) {
   ) => {
     await writeFile(
       join(root, 'evaluation.yaml'),
-      JSON.stringify({ benchmark: { name: 'gpqa' }, evaluation: { solver } }),
+      JSON.stringify({
+        benchmark: { name: 'gpqa' },
+        environment: 'local',
+        evaluation: { solver },
+      }),
     );
     return prepareHarnessRecipe(
       {
@@ -819,5 +824,30 @@ test('a full Recipe can supply the custom entry from its Application candidate',
     object(object(object(object(config.evaluation).solver).config).runtime)
       .path,
     './source',
+  );
+});
+
+test('the SDK selects the profile environment and honors both platform forms', async (t) => {
+  const { root } = await setup(t);
+  const config = { runtime: { version: '1.1.0' } };
+  const lock = (template: JsonObject) =>
+    runtimeSdk().lockHarnessRuntime({
+      ...runtimeRequest(template, 'pi', config, root),
+      destination: root,
+    });
+  const docker = await lock({ environment: 'docker' });
+  const local = await lock({ environment: 'local' });
+  assert.notEqual(docker.selector, local.selector);
+  assert.equal(
+    (await lock({ benchmark: { name: 'terminalbench' } })).selector,
+    docker.selector,
+  );
+  assert.equal((await lock({ benchmark: 'mmlu' })).selector, local.selector);
+  const platform = 'linux/amd64';
+  const specific = await lock({ environment: { name: 'docker', platform } });
+  assert.notEqual(specific.selector, docker.selector);
+  assert.deepEqual(
+    await lock({ environment: { name: 'docker', config: { platform } } }),
+    specific,
   );
 });

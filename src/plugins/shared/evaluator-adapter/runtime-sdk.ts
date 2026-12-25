@@ -72,11 +72,27 @@ export function runtimeRequest(
     typeof template.environment === 'string'
       ? { name: template.environment }
       : object(template.environment ?? {});
-  const { platform } = object(target.config ?? {});
+  const settings = object(target.config ?? {});
+  if (target.platform !== undefined && settings.platform !== undefined)
+    throw new Error(
+      'environment.platform duplicates environment.config.platform',
+    );
+  const platform = target.platform ?? settings.platform;
+  const benchmark =
+    typeof template.benchmark === 'string'
+      ? { name: template.benchmark }
+      : object(template.benchmark ?? {});
   return {
     solver: { name, config },
     directory,
-    environment: string(target.name ?? 'local'),
+    ...(target.name && { environment: string(target.name) }),
+    ...(benchmark.name && {
+      benchmark: {
+        name: string(benchmark.name),
+        ...(benchmark.version && { version: string(benchmark.version) }),
+        ...(benchmark.scenario && { scenario: string(benchmark.scenario) }),
+      },
+    }),
     ...(typeof platform === 'string' ? { platform } : {}),
     signal,
     ...(previous && { previous }),

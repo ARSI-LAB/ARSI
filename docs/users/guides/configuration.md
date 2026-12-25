@@ -8,6 +8,8 @@ Harness RSI requires an Evaluator build that exports `inspectHarnessRuntime`, `l
 
 Use [Codex with a Skill](../../../examples/harness/codex-greedy/runtime/recipe.yaml) to start. Set the task, model, Solver, `runtime`, `capabilities` and `resources` in `evaluator.yaml`. Reference it from `recipe.yaml` and choose the algorithm, worker, iterations and edit permissions. Check the [Solver matrix](solver-matrix.md) before choosing a resource format.
 
+When you omit `environment`, Evaluator applies the benchmark profile during inspection, locking and execution. For example, GPQA and TerminalBench default to Docker. Set `environment: local` when using a local-only installation on a benchmark that supports it.
+
 For a managed release, omit `evaluation.solver.config.runtime` or use `version: latest`. Evaluator resolves the version when ARSI first locks the experiment. Keep the generated release metadata with the replay. Set `runtime.version` to pin it. For a single executable, set `runtime.path`. Resume reuses the locked copy. Supply the entire project if the program needs companion files. Use the same experiment ID and `--resume` after a failed release lookup.
 
 - Choose `runtime: { source: local }` for an installed program or select a release by version or the latest default. ARSI snapshots supported user resources, including read-only evaluation inputs. Use trusted installations because plugins can execute code. A pinned release skips a known mismatched local installation. With no resources the run starts from an empty tree or packaged defaults.

@@ -19,9 +19,9 @@
 | `custom` | 用 `runtime.path` 提供程序或工程，由宿主读取资源。 |
 | `dify`, `choice-logprobs` | 分别对应远程工作流和模型选项评分，不涉及本地 Harness 安装。 |
 
-JiuwenSwarm 的托管版本和本地 Python 安装发现需要相应版本的 Evaluator 支持。Evaluator 0.0.9 仅支持源码工程，使用该版本时请指定源码路径，或配置 `runtime.source: local` 并设置 `JIUWENSWARM_CHECKOUT`。续跑此前默认使用本地运行时的实验时，请显式指定 `runtime.source: local`。
+Evaluator 根据所选 Solver 检查程序。`runtime.source: local` 发现的程序保持固定。编辑工程时请显式选择工程并在 Recipe 中授权源码范围。JiuwenSwarm 的本地安装需要保留启动器及配套 Python 环境。续跑时 Evaluator 校验启动器和解释器摘要、发行版本。回放 YAML 会在回放机上重新查找本地安装，可用 `JIUWENSWARM_BIN` 指向匹配的 `jiuwenswarm-process`。Docker 请使用发行版或源码工程。
 
-使用本地 Python 安装时，ARSI 在重试时校验启动文件的摘要。请保留原 Python 环境。回放 YAML 会在回放机器上重新查找本地安装，可通过 `JIUWENSWARM_BIN` 指向对应的 `jiuwenswarm-process`。Docker 评测请使用托管版本或源码工程。
+本分支的 Harness RSI 需要导出 `inspectHarnessRuntime`、`lockHarnessRuntime` 和 `exportHarnessRuntime` 的 Evaluator。当前锁定的 0.0.9 尚未提供这些接口。跨仓库联调时先构建 Evaluator，在 ARSI 测试工作区链接本地包后再构建 ARSI。正式版本发布前保留原有依赖声明和锁文件。
 
 ## 评测时可加载的资源
 

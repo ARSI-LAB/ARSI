@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { inputDigest } from '../../src/plugins/shared/evaluator-adapter/harness-replay.js';
+import { readYaml } from '../../src/shared/yaml.js';
 import { createRuntime } from '../../src/runtime/context.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -13,16 +16,39 @@ import {
 } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { object, string } from '../../src/shared/json.js';
+import { digest, object, string } from '../../src/shared/json.js';
 import type { JsonObject } from '../../src/contracts/index.js';
-import type { ProgramSelection } from '../../src/plugins/shared/evaluator-adapter/harness-template.js';
+import {
+  runtimeSdk,
+  type RuntimeSelection,
+} from '../../src/plugins/shared/evaluator-adapter/runtime-sdk.js';
 import { prepareHarnessRecipe } from '../../src/runtime/loaders/harness-recipe.js';
 import {
   lockHarnessRuntime,
   exportHarnessReplay,
   harnessBinding,
-  exportProgram,
 } from '../../src/plugins/shared/evaluator-adapter/harness-runtime.js';
+
+async function exportRuntime(
+  recipe: JsonObject,
+  lock: JsonObject,
+  root: string,
+) {
+  const binding = harnessBinding(structuredClone(recipe));
+  assert.ok(binding);
+  await mkdir(root);
+  await exportHarnessReplay(
+    binding,
+    root,
+    { root: 'resources', directory: root },
+    lock,
+  );
+  const config = await readYaml(join(root, 'evaluator.yaml'));
+  return string(
+    object(object(object(object(config.evaluation).solver).config).runtime)
+      .path,
+  );
+}
 
 async function setup(t: import('node:test').TestContext) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'arsi-selection-')));
@@ -30,7 +56,7 @@ async function setup(t: import('node:test').TestContext) {
   const expand = async (
     solver: JsonObject | string,
     edit = false,
-    selection?: ProgramSelection,
+    selection?: RuntimeSelection,
   ) => {
     await writeFile(
       join(root, 'evaluation.yaml'),
@@ -55,6 +81,13 @@ function runtime(declaration: JsonObject) {
   const solver = object(object(object(evaluator.config).evaluation).solver);
   return object(object(solver.config).runtime);
 }
+test('an older SDK reports the missing Harness capability only when requested', () => {
+  assert.throws(
+    () => runtimeSdk({ resolveRuntimeProject: async () => undefined }),
+    /newer arsi-evaluator.*inspectHarnessRuntime/,
+  );
+});
+
 test('inspection leaves latest offline and retry retains the locked version', async (t) => {
   const { root, expand } = await setup(t);
   const pinned = await expand({
@@ -80,7 +113,9 @@ test('JiuwenSwarm defaults to latest and reuses the pinned release in both Recip
     name,
     config: { runtime: { version: '0.2.11' } },
   });
-  assert.equal(await lockHarnessRuntime(pinned, root), undefined);
+  assert.deepEqual(object((await lockHarnessRuntime(pinned, root))?.identity), {
+    version: '0.2.11',
+  });
   assert.deepEqual(runtime(pinned), { version: '0.2.11' });
   const recipe = await expand(name);
   assert.deepEqual(runtime(recipe), { version: 'latest' });
@@ -89,10 +124,8 @@ test('JiuwenSwarm defaults to latest and reuses the pinned release in both Recip
   assert.ok(binding);
   binding.evaluation.solver = name;
   for (const retry of [recipe, full]) {
-    assert.equal(
-      await lockHarnessRuntime(retry, root, { recipe: pinned }),
-      undefined,
-    );
+    const lock = await lockHarnessRuntime(retry, root, { recipe: pinned });
+    assert.deepEqual(lock?.identity, { version: '0.2.11' });
     assert.deepEqual(runtime(retry), runtime(pinned));
   }
 });
@@ -113,7 +146,7 @@ test('JiuwenSwarm keeps source projects editable and explicit local checkouts fi
     true,
   );
   assert.equal(object(object(project.application).config).root, 'project');
-  assert.equal(await lockHarnessRuntime(project, root), undefined);
+  assert.equal((await lockHarnessRuntime(project, root))?.schemaVersion, 1);
   assert.equal(runtime(project).path, source);
 
   const old = process.env.JIUWENSWARM_CHECKOUT;
@@ -122,7 +155,7 @@ test('JiuwenSwarm keeps source projects editable and explicit local checkouts fi
     else process.env.JIUWENSWARM_CHECKOUT = old;
   });
   process.env.JIUWENSWARM_CHECKOUT = source;
-  const selection: ProgramSelection = {};
+  const selection: RuntimeSelection = {};
   const solver = { name, config: { runtime: { source: 'local' } } };
   const local = await expand(solver, false, selection);
   const program = await lockHarnessRuntime(
@@ -131,13 +164,16 @@ test('JiuwenSwarm keeps source projects editable and explicit local checkouts fi
     undefined,
     undefined,
     root,
-    selection.selector,
+    selection.requested,
   );
-  assert.ok(program?.package);
+  assert.ok(program && object(program.identity).digest);
   assert.notEqual(runtime(local).path, source);
   assert.equal(
     await readFile(
-      join(string(program.path), 'jiuwenswarm/channels/process_cli/main.py'),
+      join(
+        string(object(program.config).path),
+        'jiuwenswarm/channels/process_cli/main.py',
+      ),
       'utf8',
     ),
     '',
@@ -146,7 +182,7 @@ test('JiuwenSwarm keeps source projects editable and explicit local checkouts fi
   assert.deepEqual(runtime(latest), { version: 'latest' });
   assert.equal(
     runtime(await expand(solver, false, { previous: program })).path,
-    program.path,
+    object(program.config).path,
   );
   await assert.rejects(
     expand(name, false, { previous: program }),
@@ -156,7 +192,18 @@ test('JiuwenSwarm keeps source projects editable and explicit local checkouts fi
 
 test('JiuwenSwarm keeps the installed launcher beside Python and replays via local discovery', async (t) => {
   const { root, expand } = await setup(t);
-  const path = join(root, 'jiuwenswarm-process');
+  const win = process.platform === 'win32';
+  const bin = join(root, win ? 'Scripts' : 'bin');
+  const site = join(root, win ? 'Lib' : 'lib/python3.11', 'site-packages');
+  await mkdir(join(site, 'workswarm-0.2.11.dist-info'), { recursive: true });
+  await mkdir(bin);
+  await writeFile(join(bin, win ? 'python.exe' : 'python'), 'python', {
+    mode: 0o755,
+  });
+  const path = join(
+    bin,
+    win ? 'jiuwenswarm-process.exe' : 'jiuwenswarm-process',
+  );
   await writeFile(path, 'launcher', { mode: 0o755 });
   const recipe = await expand({
     name: 'jiuwenswarm',
@@ -178,10 +225,19 @@ test('JiuwenSwarm keeps the installed launcher beside Python and replays via loc
   const yaml = await readFile(join(out, 'evaluator.yaml'), 'utf8');
   assert.match(yaml, /source: local/);
   assert.ok(!yaml.includes('jiuwenswarm-process'));
-  assert.deepEqual(await readdir(out), ['evaluator.yaml']);
+  assert.deepEqual((await readdir(out)).sort(), [
+    'evaluator.yaml',
+    'runtime-requirements.json',
+  ]);
+  const requirements = await readFile(
+    join(out, 'runtime-requirements.json'),
+    'utf8',
+  );
+  assert.match(requirements, /workswarm==0.2.11/);
+  assert.ok(!requirements.includes(root));
   await writeFile(path, 'changed');
   await assert.rejects(
-    lockHarnessRuntime(recipe, root, { recipe, program }),
+    lockHarnessRuntime(recipe, root, { recipe, runtimeLock: program }),
     /digest mismatch/,
   );
 });
@@ -194,16 +250,19 @@ test('executable lock and export isolate the program from its parent and detect 
   const recipe = await expand(solver);
   const program = await lockHarnessRuntime(recipe, root);
   assert.ok(program);
-  assert.equal(string(runtime(recipe).path), program.path);
+  assert.equal(string(runtime(recipe).path), object(program.config).path);
   await writeFile(join(root, 'solver'), 'version two');
   const dest = join(root, 'export');
-  const file = await exportProgram(program, dest);
+  const file = await exportRuntime(recipe, program, dest);
   assert.deepEqual(await readdir(join(dest, 'runtime')), ['solver']);
   assert.equal(await readFile(join(dest, file), 'utf8'), 'version one');
   if (process.platform !== 'win32')
     assert.ok((await stat(join(dest, file))).mode & 0o111);
-  await writeFile(string(program.path), 'changed');
-  await assert.rejects(exportProgram(program, join(root, 'other')), /digest/);
+  await writeFile(string(object(program.config).path), 'changed');
+  await assert.rejects(
+    exportRuntime(recipe, program, join(root, 'other')),
+    /digest/,
+  );
   await assert.rejects(expand(solver, true), /directory/);
   await assert.rejects(expand({ name: 'custom' }), /runtime.path/);
   await assert.rejects(
@@ -211,12 +270,13 @@ test('executable lock and export isolate the program from its parent and detect 
       name: 'codex',
       config: { runtime: { version: 'latest', path: './solver' } },
     }),
-    /Select one/,
+    /exactly one/,
   );
 });
 test('a project is immutable during skill search and editable only with explicit source patterns', async (t) => {
   const { root, expand } = await setup(t);
   await mkdir(join(root, 'project'));
+  await writeFile(join(root, 'project', 'main.py'), 'print(1)');
   const solver = {
     name: 'custom',
     config: {
@@ -231,7 +291,7 @@ test('a project is immutable during skill search and editable only with explicit
     const application = object(object(recipe.application).config);
     assert.equal(application.root, 'project');
     assert.equal(application.editSource, edit);
-    assert.equal(await lockHarnessRuntime(recipe, root), undefined);
+    assert.equal((await lockHarnessRuntime(recipe, root))?.schemaVersion, 1);
     assert.deepEqual(runtime(recipe).entry, solver.config.runtime.entry);
   }
 });
@@ -320,7 +380,10 @@ test('retry uses the saved program and rejects a new selector or changed benchma
   assert.ok(program);
   const retry = await make();
   assert.deepEqual(
-    await lockHarnessRuntime(retry, join(root, 'second'), { recipe, program }),
+    await lockHarnessRuntime(retry, join(root, 'second'), {
+      recipe,
+      runtimeLock: program,
+    }),
     program,
   );
   assert.deepEqual(retry.bindings, recipe.bindings);
@@ -328,7 +391,7 @@ test('retry uses the saved program and rejects a new selector or changed benchma
   assert.deepEqual(
     await lockHarnessRuntime(await make(), join(root, 'third'), {
       recipe,
-      program,
+      runtimeLock: program,
     }),
     program,
   );
@@ -339,12 +402,18 @@ test('retry uses the saved program and rejects a new selector or changed benchma
     config: { runtime: { path: other } },
   });
   await assert.rejects(
-    lockHarnessRuntime(changed, join(root, 'new'), { recipe, program }),
+    lockHarnessRuntime(changed, join(root, 'new'), {
+      recipe,
+      runtimeLock: program,
+    }),
     /selection changed/,
   );
   await writeFile(dataset, 'c,d');
   await assert.rejects(
-    lockHarnessRuntime(await make(), join(root, 'fourth'), { recipe, program }),
+    lockHarnessRuntime(await make(), join(root, 'fourth'), {
+      recipe,
+      runtimeLock: program,
+    }),
     /benchmark input changed/,
   );
 });
@@ -370,14 +439,14 @@ test('Pi SDK entry locks its package and keeps sibling imports', async (t) => {
   assert.equal(app.root, undefined);
   assert.equal(app.baseline, undefined);
   const fixed = await lockHarnessRuntime(recipe, join(root, 'short'));
-  assert.ok(fixed?.package);
+  assert.ok(fixed && object(fixed.identity).digest);
   // Full recipes keep the program outside the editable resource tree.
   object(recipe.application).config = { harness: 'pi', root: 'resources' };
   runtime(recipe).path = join(pkg, 'dist', 'index.js');
   const program = await lockHarnessRuntime(recipe, join(root, 'full'));
-  assert.ok(program?.package);
+  assert.ok(program && object(program.identity).digest);
   const dest = join(root, 'export');
-  const entry = await exportProgram(program, dest);
+  const entry = await exportRuntime(recipe, program, dest);
   assert.equal(
     await readFile(join(dest, entry, 'dist', 'sibling.js'), 'utf8'),
     'export {}',
@@ -386,7 +455,7 @@ test('Pi SDK entry locks its package and keeps sibling imports', async (t) => {
   runtime(recipe).path = join(pkg, 'dist', 'index.js');
   await assert.rejects(
     lockHarnessRuntime(recipe, join(root, 'blocked')),
-    /private state/,
+    /sensitive tracked file/,
   );
 });
 
@@ -539,7 +608,7 @@ test('a pre-lock failure can initialize again, then retries depend only on the l
   await assert.rejects(evaluate(true), /RSI_MISSING_RECOVERY_TEST_VALUE/);
   const readDefinition = () => rt.manager.facts.read('definitions', id);
   const first = await readDefinition();
-  const saved = string(object(first.program).path);
+  const saved = string(object(object(first.runtimeLock).config).path);
   assert.notEqual(saved, path);
   assert.equal(await readFile(saved, 'utf8'), '#!/bin/sh\nexit 1\n');
   await rm(path);
@@ -562,8 +631,193 @@ test('a pre-lock failure can initialize again, then retries depend only on the l
   assert.deepEqual(await readdir(resources), entries);
   assert.deepEqual(await readDefinition(), first);
   await assert.rejects(evaluate(true), /RSI_MISSING_RECOVERY_TEST_VALUE/);
-  assert.deepEqual((await readDefinition()).program, first.program);
+  assert.deepEqual((await readDefinition()).runtimeLock, first.runtimeLock);
   assert.equal(baseline(await readDefinition()), baseline(first));
   await writeFile(saved, 'changed');
   await assert.rejects(evaluate(true), /digest mismatch/);
+});
+
+test('an archived executable survives migration and a second restore without the original path', async (t) => {
+  const { root, expand } = await setup(t);
+  const path = join(root, 'archived-agent');
+  const cli = '#!/bin/sh\ncat\n';
+  await writeFile(path, cli, { mode: 0o755 });
+  const program = {
+    selector: digest({
+      name: 'custom',
+      path: join(root, 'original'),
+      source: null,
+    }),
+    path,
+    sha256: createHash('sha256').update(cli).digest('hex'),
+  };
+  const solver = {
+    name: 'custom',
+    config: { runtime: { path: './original' } },
+  };
+  const selection: RuntimeSelection = { previous: program };
+  const first = await expand(solver, false, selection);
+  const runtimeLock = await lockHarnessRuntime(
+    first,
+    join(root, 'migrated'),
+    { program },
+    undefined,
+    root,
+    selection.requested,
+  );
+  assert.ok(runtimeLock);
+  assert.equal(runtimeLock.schemaVersion, 1);
+  assert.equal(runtime(first).path, path);
+  const retry: RuntimeSelection = { previous: runtimeLock };
+  const second = await expand(solver, false, retry);
+  assert.deepEqual(
+    await lockHarnessRuntime(
+      second,
+      join(root, 'retry'),
+      { recipe: first, runtimeLock },
+      undefined,
+      root,
+      retry.requested,
+    ),
+    runtimeLock,
+  );
+  const out = join(root, 'out');
+  const file = await exportRuntime(second, runtimeLock, out);
+  assert.equal(await readFile(join(out, file), 'utf8'), cli);
+  await assert.rejects(
+    expand(
+      { name: 'custom', config: { runtime: { path: 'changed' } } },
+      false,
+      retry,
+    ),
+    /selection changed/,
+  );
+});
+
+test('an older implicit JiuwenSwarm checkout is restored from its verified package', async (t) => {
+  const { root, expand } = await setup(t);
+  const path = join(root, 'archived');
+  const name = 'jiuwenswarm';
+  const cli = join(path, 'jiuwenswarm/channels/process_cli');
+  await mkdir(cli, { recursive: true });
+  await writeFile(join(cli, 'main.py'), 'print(42)');
+  await writeFile(
+    join(path, 'pyproject.toml'),
+    '[project]\nname = "workswarm"\nversion = "0.2.11"\n',
+  );
+  const program = {
+    selector: digest({ name, path: null, source: 'local' }),
+    path,
+    package: true,
+    sha256: await inputDigest(path),
+  };
+  const selection: RuntimeSelection = { previous: program };
+  const recipe = await expand(name, false, selection);
+  const runtimeLock = await lockHarnessRuntime(
+    recipe,
+    join(root, 'migration'),
+    { program },
+    undefined,
+    root,
+    selection.requested,
+  );
+  assert.ok(runtimeLock);
+  assert.equal(runtime(recipe).path, path);
+  const restored = await expand(name, false, { previous: runtimeLock });
+  assert.equal(runtime(restored).path, path);
+  const exported = join(root, 'export');
+  const relative = await exportRuntime(restored, runtimeLock, exported);
+  assert.equal(
+    await readFile(
+      join(exported, relative, 'jiuwenswarm/channels/process_cli/main.py'),
+      'utf8',
+    ),
+    'print(42)',
+  );
+  await assert.rejects(
+    expand({ name, config: { runtime: { version: 'latest' } } }, false, {
+      previous: runtimeLock,
+    }),
+    /selection changed/,
+  );
+  await writeFile(join(cli, 'main.py'), 'changed');
+  await assert.rejects(expand(name, false, selection), /digest mismatch/);
+});
+
+test('a full Recipe can supply the custom entry from its Application candidate', async (t) => {
+  const { root } = await setup(t);
+  const selection: RuntimeSelection = {};
+  const recipe = await prepareHarnessRecipe(
+    {
+      application: {
+        plugin: 'application.harness',
+        config: {
+          root: 'source',
+          harness: 'custom',
+          baseline: { artifactRef: 'project' },
+        },
+      },
+      bindings: {
+        evaluator: {
+          plugin: 'evaluator.agentbench',
+          config: {
+            environment: 'local',
+            benchmark: { name: 'gpqa' },
+            evaluation: {
+              solver: {
+                name: 'custom',
+                config: {
+                  runtime: {
+                    entry: { executable: 'node', args: ['main.mjs'] },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
+    },
+    join(root, 'recipe.yaml'),
+    selection,
+  );
+  const lock = await lockHarnessRuntime(
+    recipe,
+    join(root, 'locked'),
+    undefined,
+    undefined,
+    root,
+    selection.requested,
+  );
+  assert.ok(lock);
+  const source = join(root, 'candidate');
+  await mkdir(source);
+  await writeFile(join(source, 'README.md'), 'Candidate without an entry');
+  const replay = async (dir: string) => {
+    const binding = harnessBinding(structuredClone(recipe));
+    assert.ok(binding);
+    await mkdir(dir);
+    await exportHarnessReplay(
+      binding,
+      dir,
+      { root: 'source', directory: source },
+      lock,
+    );
+  };
+  await assert.rejects(
+    replay(join(root, 'missing')),
+    /entry|main\.mjs|ENOENT/i,
+  );
+  await writeFile(join(source, 'main.mjs'), 'console.log(42)');
+  const dir = join(root, 'export');
+  await replay(dir);
+  assert.equal(
+    await readFile(join(dir, 'source', 'main.mjs'), 'utf8'),
+    'console.log(42)',
+  );
+  const config = await readYaml(join(dir, 'evaluator.yaml'));
+  assert.equal(
+    object(object(object(object(config.evaluation).solver).config).runtime)
+      .path,
+    './source',
+  );
 });

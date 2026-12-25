@@ -1,0 +1,12 @@
+benchmark:
+  name: gpqa
+  config:
+    localPath: ./questions.csv
+environment: local
+evaluation:
+  solver:
+    name: custom
+    config:
+      runtime:
+        path: ./project
+        entry: { executable: python3, args: [main.py] }

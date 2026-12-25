@@ -187,7 +187,10 @@ test('a runtime directory supplies source independently of fixed or editable res
   const source = join(root, 'source');
   await mkdir(source);
   await writeFile(join(source, 'main.js'), 'original');
-  const runtime = { path: './source' };
+  const runtime = {
+    path: './source',
+    entry: { executable: 'node', args: ['main.js'] },
+  };
   const fixed = await load(
     { root: 'source' },
     { path: './extra' },

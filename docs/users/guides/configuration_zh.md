@@ -4,9 +4,11 @@
 
 ## 官方发布版和源码优化
 
+Harness RSI 需要提供 `inspectHarnessRuntime`、`lockHarnessRuntime` 和 `exportHarnessRuntime` 的 Evaluator。`0.0.9` 还没有这些接口。跨仓联调时，先构建新版 Evaluator，在本地链接到 ARSI 后再运行 Harness 示例。联调期间保留正式依赖和锁文件。
+
 可以从 [Codex Skill 示例](../../../examples/harness/codex-greedy/runtime/recipe.yaml) 开始。在 `evaluator.yaml` 中指定任务、模型、Solver、`runtime`、`capabilities` 和 `resources`。在 `recipe.yaml` 中引用它，选择算法、优化用的 Agent、迭代次数和编辑权限。选择资源格式前，先查阅 [Solver 能力表](solver-matrix_zh.md)。
 
-使用托管发行版时，省略 `evaluation.solver.config.runtime` 或填写 `version: latest`，每个实验只解析一次版本。用 `runtime.version` 固定版本。单文件程序填写 `runtime.path`，恢复实验时沿用锁定的副本。程序依赖配套文件时请提供完整工程。若版本查询失败，恢复网络后可用原实验 ID 加 `--resume` 重试。
+使用托管发行版时，省略 `evaluation.solver.config.runtime` 或填写 `version: latest`，Evaluator 在 ARSI 首次锁定实验时解析版本。回放时请保留自动生成的发行信息。用 `runtime.version` 固定版本。单文件程序填写 `runtime.path`，恢复实验时沿用锁定的副本。程序依赖配套文件时请提供完整工程。若版本查询失败，恢复网络后可用原实验 ID 加 `--resume` 重试。
 
 - 已安装的程序使用 `runtime: { source: local }`。发行版可默认使用最新版或指定版本。普通运行自动从当前用户的原生目录捕获可支持的资源，包括未授权修改的评测输入。只在可信环境运行，插件可能执行代码。指定版本与已识别的本地版本不一致时跳过发现。没有安装资源时从空基线或内置资源开始。
 - 用 `optimization.discovery: false` 关闭简写 Recipe 的本机发现。显式基线、Artifact 或 Evaluator 的 `resources` 优先。指定源码工程时，只使用指定的工程和资源，源码编辑还要求授权并指定 `source.include`。恢复实验沿用锁定的自动捕获快照。

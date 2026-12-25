@@ -12,6 +12,7 @@
 | Codex     | Greedy    | `runtime` | [SWE-bench Pro](#swe-bench-pro)                         | 在 Docker 中用一道 Ansible 任务优化 Codex Skill。                                                 |
 | Qwen Code | Greedy    | `runtime` | [runtime](qwencode-greedy/runtime/recipe.yaml)          | 在副本中修改 verify Skill。检查和运行都加 `--home "$PWD/home"`。                                  |
 | Custom    | Greedy    | `source`  | [source](custom-greedy/source/recipe.yaml)              | 修改 Node.js 算术函数。优化端使用已配置的 Codex CLI。                                             |
+| Custom    | Greedy    | `source`  | [Python](custom-greedy/python/recipe.yaml)              | 修正从标准输入读题的 Python 3 程序，仅允许修改 `main.py`。优化器需要已登录的 Codex CLI。          |
 | Custom    | Greedy    | `joint`   | [joint](custom-greedy/joint/recipe.yaml)                | 同时优化上下文选择和 Skill 路由。用 Node.js 24 构建导出的工程。                                   |
 | DSH       | Greedy    | `joint`   | [joint](dsh-greedy/joint/recipe.yaml)                   | 分页读取部署日志，同时优化读取工具和插件指令。                                                    |
 | DSH       | WikiSkill | `runtime` | [recipe](dsh-wikiskill/README.md)                       | 从 Terminal-Bench 4.0 任务中提炼 Skill。                                                          |

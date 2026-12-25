@@ -19,9 +19,9 @@ For managed runtimes choose the latest release or pin `runtime.version`. Use `ru
 | `custom` | Supply an executable or project with `runtime.path`. The host must consume the resources. |
 | `dify`, `choice-logprobs` | Remote workflow or model scoring respectively. No local Harness to install. |
 
-JiuwenSwarm managed releases and discovery of an installed Python launcher require an Evaluator with those capabilities. Evaluator 0.0.9 supports checkouts only. With that dependency, specify the checkout path or use `runtime.source: local` with `JIUWENSWARM_CHECKOUT`. To resume an experiment that previously defaulted to local discovery, set `runtime.source: local` explicitly.
+Evaluator checks the program for the selected Solver. With `runtime.source: local` a discovered package remains fixed. To edit a project, select the project explicitly and grant source permissions in the Recipe. For JiuwenSwarm, keep the installed launcher and its Python environment together. Evaluator checks the launcher and interpreter digests and the distribution version on retry. A local replay requests discovery on the receiving host. Point `JIUWENSWARM_BIN` at the matching `jiuwenswarm-process`. Use a release or a checkout for Docker.
 
-For a local Python installation, ARSI checks the launcher digest on retry. Keep the Python environment in place. The replay YAML requests local discovery on the replay host. Set `JIUWENSWARM_BIN` to the matching `jiuwenswarm-process` executable there. Use a managed release or a checkout for Docker.
+Harness RSI on this branch requires an Evaluator build exporting `inspectHarnessRuntime`, `lockHarnessRuntime` and `exportHarnessRuntime`. The pinned 0.0.9 package predates these APIs. For cross-repository development, build Evaluator and link its local package into the ARSI test workspace before building ARSI. Keep the package manifest and lockfile unchanged until the SDK release is available.
 
 ## Resources loaded for evaluation
 

@@ -1,3 +1,4 @@
+import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
 import { NativeInputs } from '../loaders/native-inputs.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { dockerAuthConsent } from '../../shared/docker-auth.js';
@@ -569,6 +570,7 @@ export class Manager {
             initialState: object(saved.initialState),
           };
         }
+        const runtimeLock = savedRuntime(locked);
         recipe = await Recipe.fromJSON(
           options.declaration ?? (await readYaml(recipePath)),
           this.options.registry,
@@ -577,9 +579,7 @@ export class Manager {
             rootDirectory: this.rootDirectory,
             runtimeDirectory: this.directory,
             nativeInputs,
-            ...(locked.program
-              ? { lockedProgram: object(locked.program) }
-              : {}),
+            ...(runtimeLock && { runtimeLock }),
             ...lockedEvolution(locked),
           },
         );

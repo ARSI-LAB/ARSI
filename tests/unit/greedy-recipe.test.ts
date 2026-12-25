@@ -97,6 +97,7 @@ test('project binds a separate build tree and native skills and enforces protect
   const root = await mkdtemp(join(tmpdir(), 'arsi-project-'));
   try {
     await mkdir(join(root, 'custom'));
+    await writeFile(join(root, 'custom', 'main.js'), 'export {};');
     await mkdir(join(root, 'native'));
     const evaluation = {
       ...config,

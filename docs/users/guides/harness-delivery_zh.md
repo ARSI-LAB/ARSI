@@ -20,6 +20,14 @@
 - **使用源码工程**时，把 `runtime.path` 指向工程目录，在 `resources` 中显式指定配套资源。ARSI 不扫描本机安装目录。保留原生协议的定制工程继续使用对应 Solver，全新 Agent 可用 `custom`。Evaluator 对支持的工程提供内置构建，显式设置的 `runtime.build` 优先。
 - **提供源码后仍可固定程序**，只优化指定资源。要改源码，还需授权 `source` 并用 `optimization.source.include` 限定文件。资源权限可细化到插件内的文件或配置字段，并按需允许新增、删除、修改、启用或禁用。参见[编辑权限](configuration_zh.md#选择允许优化的资源)。
 
+## 续跑和回放使用同一个程序
+
+Recipe 可以内嵌评测配置，也可以引用独立 YAML。两种写法都遵循 [Solver 的程序选择规则](solver-matrix_zh.md)。加载时离线检查程序，首次锁定实验时解析浮动版本。ARSI 在实验记录中保存锁，续跑时将原来的程序选择和锁交给 Evaluator 校验。程序或解释器变化时，恢复原文件或新建实验。历史实验仍沿用已记录的精确版本或经校验的程序快照。旧版 JiuwenSwarm 实验省略运行时但有匹配的本机程序记录时，续跑仍用原程序。新实验省略运行时会选择最新正式版。
+
+每个候选和最终导出都用同一个回放流程。请移动整个目录，保留其中的 `runtime/` 或 `source/`，并在回放机单独提供所需凭据。若有 `runtime-requirements.json`，先按说明准备本机依赖。ARSI 续跑可以用同一程序发起新的评测。Evaluator 自身的 `--resume` 还要确认单次评测的依赖可以复现，标记为 `limited` 的运行时可能被拒绝。
+
+自研程序可用 `runtime.path` 指向单个可执行文件，或在工程目录上配置 `entry`。[Python 示例](../../../examples/harness/custom-greedy/python/evaluator.yaml) 从标准输入读取题目并输出答案，对应的 [Recipe](../../../examples/harness/custom-greedy/python/recipe.yaml) 只允许修改 `main.py`。指定 Skill 后选择 `editable: [skill]` 即可固定程序，仅优化 Skill。联合优化需要同时授权两个范围。
+
 ## 找到入选结果
 
 按所选示例准备环境，在示例目录用 `arsi run recipe.yaml --id review` 启动。需要指定安装目录时，按下文的 Qwen 示例，给检查和运行传入相同参数。ARSI 捕获基线，在独立快照中修改和评测候选。优化过程不会覆盖用户的安装或源码工程。

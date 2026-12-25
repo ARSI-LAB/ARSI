@@ -178,7 +178,15 @@ test('fixed-source Skill preset can deliver the first Skill and rejects a change
     JSON.stringify({
       benchmark: { name: 'gpqa' },
       evaluation: {
-        solver: { name: 'qwencode', config: { runtime: { path: source } } },
+        solver: {
+          name: 'qwencode',
+          config: {
+            runtime: {
+              path: source,
+              entry: { executable: 'node', args: ['cli.js'] },
+            },
+          },
+        },
       },
     }),
   );

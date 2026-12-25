@@ -30,7 +30,7 @@ import { shorthandIdentity } from './greedy-recipe.js';
 import { readYaml } from '../../shared/yaml.js';
 
 export interface RecipeLoadOptions {
-  lockedProgram?: JsonObject;
+  runtimeLock?: JsonObject;
   nativeInputs?: NativeInputs;
   sourcePath?: string;
   lockedEvolution?: boolean;
@@ -80,7 +80,7 @@ export class Recipe {
   readonly id: string;
   readonly description: string | undefined;
   readonly sourcePath: string;
-  readonly programSelector: string | undefined;
+  readonly requestedRuntime: JsonObject | undefined;
   readonly application: Binding;
   readonly policy: Policy;
   readonly policyConfig: JsonObject;
@@ -96,7 +96,7 @@ export class Recipe {
 
   private constructor(options: {
     evolutionDeclarations: JsonObject;
-    programSelector: string | undefined;
+    requestedRuntime: JsonObject | undefined;
     id: string;
     description?: string;
     sourcePath: string;
@@ -112,7 +112,8 @@ export class Recipe {
     disabledEvolution: RuntimeEvolutionKind[];
   }) {
     this.evolutionDeclarations = freezeSnapshot(options.evolutionDeclarations);
-    this.programSelector = options.programSelector;
+    this.requestedRuntime =
+      options.requestedRuntime && freezeSnapshot(options.requestedRuntime);
     this.id = options.id;
     this.description = options.description;
     this.sourcePath = options.sourcePath;
@@ -151,8 +152,8 @@ export class Recipe {
   ): Promise<Recipe> {
     const sourcePath = resolve(options.sourcePath ?? 'recipe.yaml');
     const raw = object(structuredClone(value), 'recipe');
-    const selection: { previous?: JsonObject; selector?: string } =
-      options.lockedProgram ? { previous: options.lockedProgram } : {};
+    const selection: { previous?: JsonObject; requested?: JsonObject } =
+      options.runtimeLock ? { previous: options.runtimeLock } : {};
     const short = shorthandIdentity(raw);
     if (!short) validate(recipeDeclarationSchema, raw, 'recipe');
     const data =
@@ -279,7 +280,7 @@ export class Recipe {
     if (data.reflection !== undefined)
       evolutionDeclarations.reflection = data.reflection;
     return new Recipe({
-      programSelector: selection.selector,
+      requestedRuntime: selection.requested,
       evolutionDeclarations,
       id: string(data.id, 'recipe.id'),
       ...(data.description === undefined

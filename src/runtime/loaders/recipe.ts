@@ -37,7 +37,10 @@ import {
 } from './strategy.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
-import { prepareHarnessRecipe } from './harness-recipe.js';
+import {
+  inspectHarnessBinding,
+  prepareHarnessRecipe,
+} from './harness-recipe.js';
 import { shorthandIdentity } from './greedy-recipe.js';
 import { readYaml } from '../../shared/yaml.js';
 
@@ -372,8 +375,18 @@ export class Recipe {
     if (
       evaluator &&
       isHarnessEvaluation(application.pluginId, evaluator.pluginId)
-    )
+    ) {
       harnessCredentials(evaluator.config);
+      if (!short && !options.policy && !selection.requested) {
+        const config = await inspectHarnessBinding(
+          { ...applicationData },
+          { ...evaluator.toJSON() },
+          directory,
+          selection,
+        );
+        if (config) bindings.evaluator = evaluator.withConfig(config);
+      }
+    }
     const watchdog = data.watchdog as WatchdogConfig | false;
     if (watchdog && watchdog.agentRef !== undefined)
       selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');

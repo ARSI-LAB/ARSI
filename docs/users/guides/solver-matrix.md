@@ -21,6 +21,10 @@ For managed runtimes choose the latest release or pin `runtime.version`. Use `ru
 
 Evaluator checks the program for the selected Solver. With `runtime.source: local` a discovered package remains fixed. To edit a project, select the project explicitly and grant source permissions in the Recipe. For JiuwenSwarm, keep the installed launcher and its Python environment together. Evaluator checks the launcher and interpreter digests and the distribution version on retry. A local replay requests discovery on the receiving host. Point `JIUWENSWARM_BIN` at the matching `jiuwenswarm-process`. Use a release or a checkout for Docker.
 
+With an explicit Application baseline, ARSI merges Policy defaults and Recipe overrides before asking Evaluator to inspect the runtime. An omitted version inherits the Policy selection. An explicit Recipe version takes precedence. When the Application owns source files, you can declare `runtime.entry` and `runtime.build` without repeating a project path. Evaluator checks the entry when ARSI supplies the candidate.
+
+For a local JiuwenSwarm checkout, set `JIUWENSWARM_CHECKOUT` to the prepared original checkout or `JIUWENSWARM_BIN` to its matching launcher. The source snapshot excludes `.venv`. Keep the environment for retries and follow the exported requirements on the replay host. Preserve any generated `runtime.releaseLock` in TRAE and ZCode exports.
+
 Harness RSI on this branch requires an Evaluator build exporting `inspectHarnessRuntime`, `lockHarnessRuntime` and `exportHarnessRuntime`. The pinned 0.0.9 package predates these APIs. For cross-repository development, build Evaluator and link its local package into the ARSI test workspace before building ARSI. Keep the package manifest and lockfile unchanged until the SDK release is available.
 
 ## Resources loaded for evaluation

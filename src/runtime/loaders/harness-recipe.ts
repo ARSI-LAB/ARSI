@@ -35,16 +35,7 @@ export async function prepareHarnessRecipe(
     app.harness ??= binding.name;
     if (app.resources !== undefined) app.root ??= 'project';
     if (app.baseline !== undefined) {
-      await inspectRuntime(
-        binding.config,
-        binding.name,
-        binding.options,
-        dirname(sourcePath),
-        selection,
-        app.root === 'source' || app.root === 'project',
-      );
-      binding.solver.config = binding.options;
-      binding.evaluation.solver = binding.solver;
+      // Runtime defaults belong to the merged Policy binding. The Application already supplied the baseline.
       inputs?.rememberTarget(binding.name);
       if (
         inputs &&
@@ -147,4 +138,26 @@ async function assembleDeclaredResources(
     fromList,
     artifacts: inputs.artifacts,
   });
+}
+
+// Inspect the effective binding once Policy defaults, Recipe overrides and path origins are known.
+export async function inspectHarnessBinding(
+  application: JsonObject,
+  evaluator: JsonObject,
+  directory: string,
+  selection: RuntimeSelection,
+) {
+  const binding = harnessBinding({ application, bindings: { evaluator } });
+  if (!binding) return;
+  await inspectRuntime(
+    binding.config,
+    binding.name,
+    binding.options,
+    directory,
+    selection,
+    binding.root === 'source' || binding.root === 'project',
+  );
+  binding.solver.config = binding.options;
+  binding.evaluation.solver = binding.solver;
+  return binding.config;
 }

@@ -23,7 +23,10 @@ import {
   runtimeRequest,
   type RuntimeSelection,
 } from '../../src/plugins/shared/evaluator-adapter/runtime-sdk.js';
-import { prepareHarnessRecipe } from '../../src/runtime/loaders/harness-recipe.js';
+import {
+  inspectHarnessBinding,
+  prepareHarnessRecipe,
+} from '../../src/runtime/loaders/harness-recipe.js';
 import {
   lockHarnessRuntime,
   exportHarnessReplay,
@@ -135,10 +138,37 @@ test('JiuwenSwarm defaults to latest and reuses the pinned release in both Recip
   }
 });
 
+async function localCheckout(
+  t: import('node:test').TestContext,
+  source: string,
+) {
+  const win = process.platform === 'win32';
+  const bin = join(source, '.venv', win ? 'Scripts' : 'bin');
+  await mkdir(bin, { recursive: true });
+  const python = join(bin, win ? 'python.exe' : 'python');
+  await writeFile(python, 'python', { mode: 0o755 });
+  await writeFile(
+    join(bin, win ? 'jiuwenswarm-process.exe' : 'jiuwenswarm-process'),
+    'launcher',
+    { mode: 0o755 },
+  );
+  for (const key of ['JIUWENSWARM_BIN', 'JIUWENSWARM_CHECKOUT']) {
+    const old = process.env[key];
+    t.after(() => {
+      if (old === undefined) delete process.env[key];
+      else process.env[key] = old;
+    });
+  }
+  delete process.env.JIUWENSWARM_BIN;
+  process.env.JIUWENSWARM_CHECKOUT = source;
+  return python;
+}
+
 test('JiuwenSwarm keeps source projects editable and explicit local checkouts fixed', async (t) => {
   const { root, expand } = await setup(t);
   const name = 'jiuwenswarm';
   const source = join(root, 'checkout');
+  const python = await localCheckout(t, source);
   const cli = join(source, 'jiuwenswarm/channels/process_cli');
   await mkdir(cli, { recursive: true });
   await writeFile(join(cli, 'main.py'), '');
@@ -154,12 +184,7 @@ test('JiuwenSwarm keeps source projects editable and explicit local checkouts fi
   assert.equal((await lockHarnessRuntime(project, root))?.schemaVersion, 1);
   assert.equal(runtime(project).path, source);
 
-  const old = process.env.JIUWENSWARM_CHECKOUT;
-  t.after(() => {
-    if (old === undefined) delete process.env.JIUWENSWARM_CHECKOUT;
-    else process.env.JIUWENSWARM_CHECKOUT = old;
-  });
-  process.env.JIUWENSWARM_CHECKOUT = source;
+  // Local discovery must keep the same environment after the checkout is copied.
   const selection: RuntimeSelection = {};
   const solver = { name, config: { runtime: { source: 'local' } } };
   const local = await expand(solver, false, selection);
@@ -192,6 +217,12 @@ test('JiuwenSwarm keeps source projects editable and explicit local checkouts fi
   await assert.rejects(
     expand(name, false, { previous: program }),
     /selection changed/,
+  );
+  assert.ok(!(await readdir(string(runtime(local).path))).includes('.venv'));
+  await writeFile(python, 'changed');
+  await assert.rejects(
+    expand(solver, false, { previous: program }),
+    /installation changed/,
   );
 });
 
@@ -702,6 +733,7 @@ test('an archived executable survives migration and a second restore without the
 test('an older implicit JiuwenSwarm checkout is restored from its verified package', async (t) => {
   const { root, expand } = await setup(t);
   const path = join(root, 'archived');
+  await localCheckout(t, join(root, 'environment'));
   const name = 'jiuwenswarm';
   const cli = join(path, 'jiuwenswarm/channels/process_cli');
   await mkdir(cli, { recursive: true });
@@ -749,83 +781,98 @@ test('an older implicit JiuwenSwarm checkout is restored from its verified packa
   await assert.rejects(expand(name, false, selection), /digest mismatch/);
 });
 
-test('a full Recipe can supply the custom entry from its Application candidate', async (t) => {
-  const { root } = await setup(t);
-  const selection: RuntimeSelection = {};
-  const recipe = await prepareHarnessRecipe(
-    {
-      application: {
-        plugin: 'application.harness',
-        config: {
-          root: 'source',
-          harness: 'custom',
-          baseline: { artifactRef: 'project' },
-        },
-      },
-      bindings: {
-        evaluator: {
-          plugin: 'evaluator.agentbench',
-          config: {
-            environment: 'local',
-            benchmark: { name: 'gpqa' },
-            evaluation: {
-              solver: {
-                name: 'custom',
-                config: {
-                  runtime: {
-                    entry: { executable: 'node', args: ['main.mjs'] },
+for (const name of ['custom', 'codex'])
+  test(
+    'a full Recipe can supply the ' +
+      name +
+      ' entry from its Application candidate',
+    async (t) => {
+      const { root } = await setup(t);
+      const selection: RuntimeSelection = {};
+      const recipe = await prepareHarnessRecipe(
+        {
+          application: {
+            plugin: 'application.harness',
+            config: {
+              root: 'source',
+              harness: name,
+              baseline: { artifactRef: 'project' },
+            },
+          },
+          bindings: {
+            evaluator: {
+              plugin: 'evaluator.agentbench',
+              config: {
+                environment: 'local',
+                benchmark: { name: 'gpqa' },
+                evaluation: {
+                  solver: {
+                    name,
+                    config: {
+                      runtime: {
+                        entry: { executable: 'node', args: ['main.mjs'] },
+                      },
+                    },
                   },
                 },
               },
             },
           },
         },
-      },
+        join(root, 'recipe.yaml'),
+        selection,
+      );
+      const evaluator = object(object(recipe.bindings).evaluator);
+      const merged = await inspectHarnessBinding(
+        object(recipe.application),
+        evaluator,
+        root,
+        selection,
+      );
+      assert.ok(merged);
+      evaluator.config = merged;
+      const lock = await lockHarnessRuntime(
+        recipe,
+        join(root, 'locked'),
+        undefined,
+        undefined,
+        root,
+        selection.requested,
+      );
+      assert.ok(lock);
+      const source = join(root, 'candidate');
+      await mkdir(source);
+      await writeFile(join(source, 'README.md'), 'Candidate without an entry');
+      const replay = async (dir: string) => {
+        const binding = harnessBinding(structuredClone(recipe));
+        assert.ok(binding);
+        await mkdir(dir);
+        await exportHarnessReplay(
+          binding,
+          dir,
+          { root: 'source', directory: source },
+          lock,
+        );
+      };
+      await assert.rejects(
+        replay(join(root, 'missing')),
+        /entry|main\.mjs|ENOENT/i,
+      );
+      await writeFile(join(source, 'main.mjs'), 'console.log(42)');
+      const dir = join(root, 'export');
+      await replay(dir);
+      assert.equal(
+        await readFile(join(dir, 'source', 'main.mjs'), 'utf8'),
+        'console.log(42)',
+      );
+      const config = await readYaml(join(dir, 'evaluator.yaml'));
+      assert.equal(
+        object(object(object(object(config.evaluation).solver).config).runtime)
+          .path,
+        './source',
+      );
     },
-    join(root, 'recipe.yaml'),
-    selection,
   );
-  const lock = await lockHarnessRuntime(
-    recipe,
-    join(root, 'locked'),
-    undefined,
-    undefined,
-    root,
-    selection.requested,
-  );
-  assert.ok(lock);
-  const source = join(root, 'candidate');
-  await mkdir(source);
-  await writeFile(join(source, 'README.md'), 'Candidate without an entry');
-  const replay = async (dir: string) => {
-    const binding = harnessBinding(structuredClone(recipe));
-    assert.ok(binding);
-    await mkdir(dir);
-    await exportHarnessReplay(
-      binding,
-      dir,
-      { root: 'source', directory: source },
-      lock,
-    );
-  };
-  await assert.rejects(
-    replay(join(root, 'missing')),
-    /entry|main\.mjs|ENOENT/i,
-  );
-  await writeFile(join(source, 'main.mjs'), 'console.log(42)');
-  const dir = join(root, 'export');
-  await replay(dir);
-  assert.equal(
-    await readFile(join(dir, 'source', 'main.mjs'), 'utf8'),
-    'console.log(42)',
-  );
-  const config = await readYaml(join(dir, 'evaluator.yaml'));
-  assert.equal(
-    object(object(object(object(config.evaluation).solver).config).runtime)
-      .path,
-    './source',
-  );
-});
 
 test('the SDK selects the profile environment and honors both platform forms', async (t) => {
   const { root } = await setup(t);

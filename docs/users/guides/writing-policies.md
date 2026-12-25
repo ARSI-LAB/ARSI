@@ -89,6 +89,10 @@ Use `policy_validate` and `policy_diff` to preview the edit. Before activation t
 
 Keep declarations, checkpoint names, state schema and triggers fixed. The default loop trigger counts checkpoints. To grant only plugin parameter tuning, omit the Policy target. Memory is off by default for TS.
 
+For Reflection and Memory, use a checkpoint name in an `after-step` trigger to choose when to run. Filter calls with `evidence.includeBindings` or `evidence.excludeBindings`. The `includeSteps` and `excludeSteps` filters require YAML step IDs.
+
+The Dashboard lists source changes as `policy.ts` in the revision history. Flow and data graphs are unavailable for TypeScript Policies.
+
 ### Author with your Agent and check the result
 
 Load the [ARSI Skill](../../../skills/arsi/SKILL.md) in your coding Agent. The packaged copy is in `dist/skills/arsi/`. Ask it to read the available plugin contracts, use relevant TS or YAML Policies as examples, write `policy.ts` and select it in the Recipe. You can also write the file yourself. An explicit `rsi.recipe/v1` Recipe must select a Policy. Running it never generates the missing file.

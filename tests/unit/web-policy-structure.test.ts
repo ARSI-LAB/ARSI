@@ -285,6 +285,8 @@ test('Policy structure HTTP distinguishes missing, unsupported and corrupt snaps
   invalidReflection.reflection = { secret: privateValue };
   const missingOutput = structuredClone(original);
   delete object(missingOutput.policy).output;
+  const mixedPolicy = structuredClone(original);
+  object(mixedPolicy.policy).typescript = privateValue;
   const variants: [JsonObject, string][] = [
     [
       relock({ ...original, schemaVersion: 'rsi.definition-lock/future' }),
@@ -299,6 +301,7 @@ test('Policy structure HTTP distinguishes missing, unsupported and corrupt snaps
       'invalid-source',
     ],
     [relock(missingOutput), 'invalid-source'],
+    [relock(mixedPolicy), 'invalid-source'],
   ];
   for (const [lock, category] of variants) {
     await facts.write('definitions', experimentId, lock);

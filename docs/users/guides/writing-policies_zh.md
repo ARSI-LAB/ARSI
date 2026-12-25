@@ -89,6 +89,10 @@ Reflection 直接修改授权的草稿 `candidate/policy/policy.ts`，用户工�
 
 保持声明、检查点名称、状态 Schema 和触发规则不变。默认的 loop 触发器按检查点计数。若只允许优化插件参数，省略 Policy 修改授权。TS 默认关闭 Memory。
 
+配置 Reflection 和 Memory 时，在 `after-step` 触发器中用检查点名称指定运行时机。用 `evidence.includeBindings` 或 `evidence.excludeBindings` 按绑定筛选调用。`includeSteps` 和 `excludeSteps` 只接受 YAML 步骤 ID。
+
+Dashboard 在修订历史中将源码变更标为 `policy.ts`。TS Policy 暂不支持流程图和数据图。
+
 ### 用自己的 Agent 编写并检查
 
 让你的编程 Agent 加载 [ARSI Skill](../../../skills/arsi/SKILL.md)，安装包内的副本位于 `dist/skills/arsi/`。让它读取可用插件契约，参考相关 TS 或 YAML Policy，写出 `policy.ts` 并在 Recipe 中选择该文件。也可以手写。显式的 `rsi.recipe/v1` Recipe 必须指定 Policy，运行时不会自动生成缺失的文件。

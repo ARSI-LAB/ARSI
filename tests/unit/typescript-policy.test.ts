@@ -152,6 +152,7 @@ export default definePolicy({
     JSON.stringify({
       implementation: { config: { agentRef: 'editor' } },
       trigger: { on: 'after-step', step: 'after-propose' },
+      evidence: { includeBindings: ['driver'] },
       targets: { policy: true },
     }),
   );
@@ -174,9 +175,10 @@ export default definePolicy({
     1,
   );
   assert.equal(managed.filter((v) => v.pluginId === 'agent.editor').length, 1);
+  const revisionRef = string(runs[0]!.reflectionRevisionRef);
   const revision = await f.manager
     .records('test')
-    .read('revisions', string(runs[0]!.reflectionRevisionRef));
+    .read('revisions', revisionRef);
   assert.match(
     string(object(object(revision.strategy).body).source),
     /action:'repair'/,
@@ -194,11 +196,17 @@ export default definePolicy({
   );
   assert.deepEqual(result.output, { label: 'C7' });
   assert.equal(calls.length, 3);
+  for (const ref of [undefined, revisionRef]) {
+    const graph = await f.manager.observations.policyStructure('test', ref);
+    assert.equal(graph.source.snapshot, ref ? 'revision' : 'initial');
+    assert.equal(graph.source.policyId, 'policy.example');
+    assert.equal(graph.availability.overall, 'unavailable');
+    assert.equal(graph.diagnostics[0]?.category, 'unsupported-source');
+    assert.match(graph.diagnostics[0]!.message, /TypeScript/);
+    assert.doesNotMatch(JSON.stringify(graph), /definePolicy/);
+  }
   const folder = join(root, 'export');
-  await f.manager.exportStrategy(
-    string(runs[0]!.reflectionRevisionRef),
-    folder,
-  );
+  await f.manager.exportStrategy(revisionRef, folder);
   const imported = await Recipe.fromJSON(
     { ...recipe, policy: { package: folder } },
     f.manager.options.registry,
@@ -312,6 +320,37 @@ for (const scenario of [
     );
   });
 }
+
+test('TS checkpoints can trigger evolution but cannot filter evidence by step', async (t) => {
+  const f = await managerFixture(async () => ({}), {
+    plugins: [editor(async () => {})],
+  });
+  t.after(f.dispose);
+  const root = f.manager.rootDirectory;
+  await writeFile(join(root, 'policy.ts'), source);
+  for (const [kind, prefix] of [
+    ['reflection', 'include'],
+    ['memory', 'exclude'],
+  ] as const) {
+    await writeFile(
+      join(root, 'config.yaml'),
+      JSON.stringify({
+        trigger: { on: 'after-step', step: 'after-propose' },
+        evidence: { [prefix + 'Steps']: ['after-propose'] },
+      }),
+    );
+    await assert.rejects(
+      Recipe.fromJSON(
+        { ...recipe, [kind]: { configFile: './config.yaml' } },
+        f.manager.options.registry,
+        { sourcePath: join(root, 'recipe.yaml') },
+      ),
+      new RegExp(
+        `${kind}\\.evidence\\.${prefix}Steps.*TypeScript.*${prefix}Bindings`,
+      ),
+    );
+  }
+});
 
 test('static checks reject type errors, undeclared calls and incompatible revisions', async (t) => {
   const f = await managerFixture(async () => ({}), {

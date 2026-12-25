@@ -283,6 +283,12 @@ export async function validateRuntimeEvolution(
     includeBindings,
     excludeBindings,
   } = declaration.evidence ?? {};
+  if (policy.isTypescript && (includeSteps?.length || excludeSteps?.length)) {
+    const prefix = includeSteps?.length ? 'include' : 'exclude';
+    throw new Error(
+      `${kind}.evidence.${prefix}Steps is unsupported for TypeScript Policies. Use evidence.${prefix}Bindings to filter calls. Checkpoint names belong in trigger.step with trigger.on set to after-step.`,
+    );
+  }
   const names = Object.keys(bindings);
   const evidenceNames = kind === 'reflection' ? [...names, 'memory'] : names;
   const availableNames = source.memoryEnabled ? evidenceNames : names;

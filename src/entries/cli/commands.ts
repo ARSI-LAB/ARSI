@@ -101,6 +101,36 @@ export async function runCommand(
     );
   const commandOptions = addLogOptions(program, context.defaults);
   registerNativeDelivery(program, runJson, runStandalone);
+  program
+    .command('policy')
+    .description('Check Policy files and Recipe bindings')
+    .command('check <file>')
+    .description('Compile a Policy without starting an experiment')
+    .option(
+      '--recipe <file>',
+      'Check the selected Policy, bindings and configuration',
+    )
+    .action((file: string, options: { recipe?: string }, command: Command) =>
+      runJson(command, async ({ registry, manager }) => {
+        const { Policy } = await import('../../runtime/policy/policy.js');
+        const policy = await Policy.load(resolve(file), registry);
+        if (options.recipe) {
+          const { Recipe } = await import('../../runtime/loaders/recipe.js');
+          const recipe = await Recipe.load(resolve(options.recipe), registry, {
+            rootDirectory: manager.rootDirectory,
+            runtimeDirectory: manager.directory,
+          });
+          if (recipe.policy.digest !== policy.digest)
+            throw new Error('The Recipe selects a different Policy');
+        }
+        return {
+          valid: true,
+          id: policy.id,
+          digest: policy.digest,
+          checkpoints: policy.checkpoints,
+        };
+      }),
+    );
 
   installationOptions(program.command('run <recipe.yaml>'))
     .description('Run or resume an experiment')

@@ -7,7 +7,7 @@ import {
 } from '../loaders/recipe-credentials.js';
 import { shorthandIdentity } from '../loaders/greedy-recipe.js';
 import { mkdir, readFile, mkdtemp } from 'node:fs/promises';
-import { dirname, join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import type {
   JsonObject,
@@ -133,7 +133,9 @@ export async function diagnose(
     ...((locked && lockedCredentials(locked)) ?? []),
   ];
   const short = shorthandIdentity(recipe);
-  const selection = short ? { id: short.policy } : object(recipe.policy);
+  const selection: JsonObject = short
+    ? { id: short.policy }
+    : object(recipe.policy, 'recipe.policy');
   const imported =
     !locked && !selection.id
       ? await loadStrategy(selection, dirname(recipePath), manager.directory)
@@ -143,10 +145,19 @@ export async function diagnose(
         sourcePath: string(locked.policySourcePath),
         contracts: registry,
       })
-    : await Policy.load(
-        registry.policy(string(selection.id ?? imported?.manifest.policyId)),
-        registry,
-      );
+    : imported && typeof object(imported.manifest.body).source === 'string'
+      ? new Policy(
+          { typescript: object(imported.manifest.body).source },
+          { contracts: registry },
+        )
+      : await Policy.load(
+          selection.file !== undefined
+            ? resolve(dirname(recipePath), string(selection.file))
+            : registry.policy(
+                string(selection.id ?? imported?.manifest.policyId),
+              ),
+          registry,
+        );
   const ref = selectAgentRef(policy, config.agentRef, 'watchdog.agentRef');
   // Do not resolve downloads or inspect the failed Solver again during startup diagnosis.
   const declaration = locked

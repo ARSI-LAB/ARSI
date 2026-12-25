@@ -59,7 +59,11 @@ function readDefinitionLock(locked: JsonObject): {
     object(policy.input_schema, 'locked policy.input_schema');
     if (typeof policy.output_schema !== 'boolean')
       object(policy.output_schema, 'locked policy.output_schema');
-    if (!Object.hasOwn(policy, 'output'))
+    if (policy.typescript !== undefined) {
+      string(policy.typescript, 'locked policy.typescript');
+      if (policy.steps !== undefined || Object.hasOwn(policy, 'output'))
+        throw new Error('Saved Policy mixes TypeScript and YAML declarations');
+    } else if (!Object.hasOwn(policy, 'output'))
       throw new Error('Saved Policy output declaration is missing');
     for (const field of [
       'input',
@@ -285,6 +289,19 @@ export async function queryPolicyStructure(
     if (error instanceof DefinitionLockError)
       return unavailablePolicyStructure(id, error.category, error.message);
     throw error;
+  }
+  if (source.policy.typescript !== undefined) {
+    const model = unavailablePolicyStructure(
+      id,
+      'unsupported-source',
+      'Flow and data graphs are unavailable for TypeScript Policies.',
+      {
+        policyId: string(source.policy.id),
+        definitionDigest: source.definitionDigest,
+      },
+    );
+    if (applyRevision) model.source.snapshot = 'revision';
+    return redactStructureStrings(model, secrets);
   }
   if (applyRevision) {
     try {

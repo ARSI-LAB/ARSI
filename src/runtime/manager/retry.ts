@@ -65,6 +65,11 @@ function stepShape(value: JsonValue, requirements: JsonObject): JsonValue {
 }
 
 export function assertRetryShape(locked: JsonObject, policy: Policy): void {
+  if (policy.isTypescript || object(locked.policy).typescript !== undefined) {
+    if (digest(locked.policy) !== digest(policy.toJSON()))
+      throw new Error('Retry requires the locked TS Policy');
+    return;
+  }
   const shape = (declaration: JsonObject): JsonObject => {
     const requirements = object(declaration.require);
     return {

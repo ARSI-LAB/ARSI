@@ -71,6 +71,7 @@ type DispatchOptions = Pick<
   application?: Binding;
   adaptive?: Pick<
     CallExecutorOptions,
+    | 'policyRejections'
     | 'sources'
     | 'repairs'
     | 'protocolDigest'

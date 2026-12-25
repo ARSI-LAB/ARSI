@@ -24,6 +24,9 @@ async function resources(from, to) {
   }
 }
 await resources(join(root, 'src'), join(root, 'dist/src'));
+await cp(join(root, 'skills/arsi'), join(root, 'dist/skills/arsi'), {
+  recursive: true,
+});
 const { packageSources } = await import(
   '../dist/src/runtime/loaders/plugin-sources.js'
 );

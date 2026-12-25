@@ -57,7 +57,7 @@ budget: { timeoutSeconds: 3600 }
 | `targets.exclude` | 否 | 与 `include` 选择器相同的映射 | 排除指定资源字段。用 `'*'` 或 `['*']` 排除整个绑定时，不能同时授权该绑定的参数。 |
 | `targets.config` | 否 | `'*'` 或绑定名到非空 JSON 指针列表的映射 | 允许修改可调标量、对象或数组。指针不能彼此重叠，也不能与 `parameters` 重叠。 |
 | `targets.parameters` | 否 | 绑定名到 JSON 指针和 JSON Schema 约束的映射 | 限制已配置的可调标量。 |
-| `targets.policy` | 否 | `true` | 在 `policy/flow.json` 中修改步骤和最终输出。 |
+| `targets.policy` | 否 | `true` | 在 `policy/flow.json` 中修改 YAML 步骤和最终输出，或在 `policy/policy.ts` 中修改 [TS 代码](writing-policies_zh.md#编写-typescript-policy)。 |
 | `targets.state` | 否 | `true` | 在 `policy/state.json` 增加字段声明和初始化规则。修改写入步骤还需要 `policy` 权限。 |
 | `targets.triggers` | 否 | 由 `reflection` 或 `memory` 组成的非空列表 | 在 `policy/triggers.json` 修改列出的已启用模块的规则。 |
 | `targets.plugins.create` | 否 | `true` | 新增插件并接入流程。需同时启用 `targets.policy`，并在 Recipe 的 `evolutionScope.plugins.create` 中授权。 |

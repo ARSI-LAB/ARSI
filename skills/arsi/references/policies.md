@@ -1,4 +1,6 @@
-# Write a Policy
+# Write a YAML Policy
+
+For a TypeScript algorithm, use [TypeScript Policy authoring](typescript-policy.md).
 
 A Policy defines an algorithm over declared plugin operations. Use [Recipes](recipes.md) to select implementations and task parameters. Read each public contract before constructing a call's `with` input.
 

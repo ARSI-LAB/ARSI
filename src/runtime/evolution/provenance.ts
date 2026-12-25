@@ -64,11 +64,18 @@ export async function restrictDerivedObservations(
   const byPath = new Map<string, string>();
   const byId = new Map<string, JsonObject>();
   const measurements = new Map<string, string>();
+  // A shared input prefix is independent of the named call's output and eligibility.
+  const prefixes = new Map<string, string>();
   const eligible = new Set<string>();
   const dataset = fields(options.dataset);
   for (const record of records) {
     const id = String(record.callId);
     byId.set(id, record);
+    if (typeof record.policySourceBase === 'string')
+      prefixes.set(
+        record.policySourceBase,
+        '@sources/' + record.policySourceBase,
+      );
     if (record.parentCallId === 'root' && typeof record.path === 'string')
       byPath.set(record.path, id);
     const ref = fields(record.outputLinks ?? record.output).measurementRef;
@@ -113,9 +120,18 @@ export async function restrictDerivedObservations(
     const sources = new Set<string>();
     // Training the selected candidate reveals no selection receipt. Only the
     // typed evaluator projection with an independently verified split is separable.
-    if (!eligible.has(id))
+    const prefix =
+      record.parentCallId === 'root' && typeof record.path === 'string'
+        ? prefixes.get(record.path)
+        : undefined;
+    if (!eligible.has(id) || prefix) {
+      if (typeof record.policySourceBase === 'string')
+        sources.add(prefixes.get(record.policySourceBase)!);
       for (const path of strings(record.policySources ?? []))
         sources.add(byPath.get(path) ?? '');
+      if (prefix) dependencies.set(prefix, new Set(sources));
+      if (eligible.has(id)) sources.clear();
+    }
     if (record.policySources !== undefined)
       references(input, measurements, sources);
     if (record.bindingId === '_memory' && options.kind === 'reflection') {
@@ -162,7 +178,7 @@ export async function restrictDerivedObservations(
       const uses = consumers.get(source) ?? new Set<string>();
       uses.add(id);
       consumers.set(source, uses);
-      if (!byId.has(source)) blocked.add(source);
+      if (!byId.has(source) && !dependencies.has(source)) blocked.add(source);
     }
   // A child can deliver copied Memory or evaluator data inside its parent's output.
   for (const [id, record] of byId)
@@ -178,7 +194,7 @@ export async function restrictDerivedObservations(
   const queue = [...blocked];
   for (let i = 0; i < queue.length; i++) {
     for (const id of consumers.get(queue[i]!) ?? []) {
-      excluded.add(id);
+      if (byId.has(id)) excluded.add(id);
       if (!blocked.has(id)) {
         blocked.add(id);
         queue.push(id);

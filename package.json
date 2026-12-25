@@ -16,6 +16,10 @@
       "types": "./dist/src/index.d.ts",
       "import": "./dist/src/index.js"
     },
+    "./policy": {
+      "types": "./dist/src/contracts/typescript-policy.d.ts",
+      "import": "./dist/src/contracts/typescript-policy.js"
+    },
     "./contracts": {
       "types": "./dist/src/contracts/index.d.ts",
       "import": "./dist/src/contracts/index.js"

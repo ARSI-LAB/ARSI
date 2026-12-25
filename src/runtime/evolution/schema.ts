@@ -63,6 +63,7 @@ export type ReflectionConfig = RuntimeEvolutionConfig & {
   authority?: 'default' | 'recipe';
   goal: string;
   goalFile: string;
+  policyGuide?: string;
   evidenceWindow?: ReflectionEvidenceWindow;
   strategy?: StrategyPermissions;
   plugins?: PluginTargets;
@@ -206,6 +207,7 @@ export function parseLockedConfig(
               },
               goal: text,
               goalFile: text,
+              policyGuide: text,
               evidenceWindow: { enum: [...runtimeEvolutionEvidenceWindows] },
               targets: {
                 type: 'object',

@@ -12,13 +12,14 @@ import type { NativeInputs } from './native-inputs.js';
 import { dirname, resolve } from 'node:path';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
+  policyExecutionSchema,
   recipeDeclarationSchema,
   type WatchdogConfig,
   type RecipeDeclaration,
 } from '../../contracts/recipe.js';
 import { applicationContract } from '../../contracts/plugin-types/application.js';
 import { object, string, freezeSnapshot, digest } from '../../shared/json.js';
-import { validate } from '../../shared/schema.js';
+import { parseConfig, validate } from '../../shared/schema.js';
 import { Policy } from '../policy/index.js';
 import { validateTemplate } from '../compiler/scope.js';
 import type { Registry } from '../registry/index.js';
@@ -101,6 +102,7 @@ export class Recipe {
   readonly sourcePath: string;
   readonly programSelector: string | undefined;
   readonly application: Binding;
+  readonly policyExecution?: RecipeDeclaration['policyExecution'];
   readonly policy: Policy;
   readonly policyConfig: JsonObject;
   readonly policyInput: JsonObject;
@@ -136,6 +138,7 @@ export class Recipe {
     description?: string;
     sourcePath: string;
     application: Binding;
+    policyExecution?: RecipeDeclaration['policyExecution'];
     policy: Policy;
     policyConfig: JsonObject;
     policyInput: JsonObject;
@@ -158,6 +161,7 @@ export class Recipe {
     this.description = options.description;
     this.sourcePath = options.sourcePath;
     this.application = options.application;
+    this.policyExecution = freezeSnapshot(options.policyExecution);
     this.policy = options.policy;
     this.policyConfig = freezeSnapshot(options.policyConfig);
     this.policyInput = freezeSnapshot(options.policyInput);
@@ -214,6 +218,13 @@ export class Recipe {
     const runtime =
       options.runtimeDirectory ??
       resolve(options.rootDirectory ?? directory, '.rsi');
+    if (
+      selectedPolicy.file !== undefined &&
+      ['id', 'revision', 'package'].some((k) => selectedPolicy[k] !== undefined)
+    )
+      throw new Error(
+        'policy.file cannot be combined with id, revision or package',
+      );
     const strategySource = await loadStrategy(
       selectedPolicy,
       directory,
@@ -221,19 +232,51 @@ export class Recipe {
       options.lockedStrategy,
     );
     const manifest = strategySource?.manifest;
+    const supplied =
+      options.policy ??
+      (manifest && typeof object(manifest.body).source === 'string'
+        ? new Policy(
+            { typescript: object(manifest.body).source },
+            {
+              contracts: registry,
+              sourcePath: resolve(directory, 'policy.ts'),
+            },
+          )
+        : undefined) ??
+      (selectedPolicy.file !== undefined
+        ? await Policy.load(
+            resolve(directory, string(selectedPolicy.file)),
+            registry,
+          )
+        : undefined);
     const policyId = string(
-      selectedPolicy.id ?? manifest?.policyId,
+      selectedPolicy.id ?? manifest?.policyId ?? supplied?.id,
       'recipe.policy.id',
     );
     const registered =
-      options.policy ??
-      (await Policy.load(registry.policy(policyId), registry));
+      supplied ?? (await Policy.load(registry.policy(policyId), registry));
     const policy = manifest
       ? registered.withBody(
           object(manifest.body),
           object(manifest.plugins ?? {}),
         )
       : registered;
+    const execution =
+      data.policyExecution === undefined
+        ? undefined
+        : parseConfig<NonNullable<RecipeDeclaration['policyExecution']>>(
+            policyExecutionSchema,
+            data.policyExecution,
+            'policyExecution',
+          );
+    if (policy.isTypescript) {
+      if (!execution)
+        throw new Error('TS Policy requires explicit policyExecution trust');
+      if (data.evaluationProtocol || data.pluginRuntime || data.evolutionScope)
+        throw new Error(
+          'TS Policy does not yet support evaluationProtocol or plugin evolution',
+        );
+    }
     if (policy.id !== policyId)
       throw new Error(
         `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
@@ -404,6 +447,16 @@ export class Recipe {
             override: data.reflection,
             memoryEnabled: !!memory,
           }));
+    if (policy.isTypescript && reflection?.strategy) {
+      if (
+        !policy.checkpoints?.length ||
+        reflection.strategy.state ||
+        reflection.strategy.triggers
+      )
+        throw new Error(
+          'TS Policy evolution requires checkpoints and fixed state and triggers',
+        );
+    }
     const agentBinding = memory?.agentBinding ?? reflection?.agentBinding;
     if (agentBinding)
       bindings[evolutionAgentBinding] = Binding.resolve({
@@ -430,6 +483,7 @@ export class Recipe {
     });
     return new Recipe({
       security,
+      policyExecution: execution,
       trust,
       strategySource,
       localRegistry,
@@ -483,6 +537,9 @@ export class Recipe {
       budget: { ...this.budget },
       watchdog: this.watchdog && { ...this.watchdog },
       ...structuredClone(this.evolutionDeclarations),
+      ...(this.policyExecution
+        ? { policyExecution: structuredClone(this.policyExecution) }
+        : {}),
       ...structuredClone(this.security),
     };
   }

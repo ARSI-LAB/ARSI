@@ -620,7 +620,10 @@ async function reviseResources(
     : before;
   const input: JsonObject = {
     ...(workspace ? { draftId: workspace.id } : {}),
-    goal: options.config.goal,
+    goal: options.config.policyGuide
+      ? options.config.goal +
+        '\n\nRead the online Reflection instructions in candidate/policy/typescript-policy.md. Edit candidate/policy/policy.ts directly when warranted. JSON flow instructions apply only to YAML.'
+      : options.config.goal,
     parentRevisionRefs: parents,
     resourceRef: editableRef,
     evidenceRefs: collected.ref ? [collected.ref] : [],

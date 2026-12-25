@@ -201,7 +201,9 @@ export function RevisionEvidence({
       record.kind === 'generated' &&
       !record.strategyChanges.some(
         (change) =>
-          change.path.startsWith('steps/') || change.path === 'output',
+          change.path.startsWith('steps/') ||
+          change.path === 'output' ||
+          change.path === 'policy.ts',
       ) ? (
         <p className="muted">Policy flow unchanged</p>
       ) : null}

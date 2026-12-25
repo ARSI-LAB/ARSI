@@ -1,0 +1,263 @@
+import type { JsonObject, JsonValue } from '../../contracts/json.js';
+import { OperationRejectedError } from '../../contracts/runtime/errors.js';
+import { digest, object, string } from '../../shared/json.js';
+import type { Policy } from './policy.js';
+import type { PolicyRuntime } from './executor.js';
+import { safeIdentifier } from './steps.js';
+
+export interface Invocation {
+  request: JsonObject & { binding: string; input: JsonValue; id?: string };
+  resolve(value: JsonValue): void;
+  reject(name: string, message: string): void;
+}
+
+export function checkRequest(
+  policy: Policy,
+  request: Invocation['request'],
+): Policy['requirements'][string] {
+  if (!Object.hasOwn(policy.requirements, request.binding))
+    throw new Error('Undeclared TS Policy binding ' + request.binding);
+  if (request.id !== undefined && !safeIdentifier.test(request.id))
+    throw new Error('Invalid operation id');
+  return policy.requirements[request.binding]!;
+}
+
+interface Pending {
+  slot: string;
+  key: string;
+  call: Invocation;
+  parallel: boolean;
+  dependencies: string[];
+  sourceBase?: string;
+  prior?: JsonObject;
+}
+
+type Ready = { item: Pending; outcome: JsonObject } | { error: unknown };
+
+function checkOutcome(outcome: JsonObject, key: string, slot: string): void {
+  if (
+    outcome.key !== key ||
+    (outcome.value === undefined) === (outcome.rejection === undefined)
+  )
+    throw new Error('Mismatched TS Policy receipt at ' + slot);
+  if (outcome.rejection !== undefined) {
+    const rejection = object(outcome.rejection);
+    string(rejection.name);
+    if (typeof rejection.message !== 'string')
+      throw new Error('Invalid TS Policy rejection at ' + slot);
+  }
+}
+
+export interface SegmentOperations {
+  readonly size: number;
+  readonly count: number;
+  drain(): Promise<void>;
+  next(calls: Invocation[]): Promise<() => void>;
+  restore(count: number, legacy: boolean): void;
+}
+
+/** One segment owns all its calls. Only delivery transfers control back to JS. */
+export function segmentOperations(
+  host: PolicyRuntime,
+  path: string,
+  sources: { added: string[]; base?: string } | undefined,
+  remaining: Set<string>,
+  saved: (path: string) => JsonObject | undefined,
+  save: (path: string, output: JsonObject) => Promise<void>,
+): SegmentOperations {
+  const { signal, policy } = host;
+  const pending = new Map<string, Pending>();
+  const active = new Set<Promise<void>>();
+  const ready: Ready[] = [];
+  let wake: (() => void) | undefined;
+  let issued = 0;
+  let delivered = 0;
+  let replaying = true;
+
+  async function execute(item: Pending): Promise<JsonObject> {
+    const {
+      slot,
+      key,
+      call: { request },
+      parallel,
+      dependencies,
+      sourceBase,
+    } = item;
+    return host.admit(async () => {
+      let outcome: JsonObject;
+      try {
+        const value = await host.invoke(
+          request.binding,
+          () => request.input,
+          slot,
+          parallel,
+          dependencies,
+          sourceBase,
+        );
+        outcome = { key, value };
+      } catch (error) {
+        signal.throwIfAborted();
+        if (
+          !(error instanceof OperationRejectedError) ||
+          ('status' in error && error.status !== 'failed')
+        )
+          throw error;
+        outcome = {
+          key,
+          rejection: { name: error.name, message: error.message },
+        };
+      }
+      await host.record(
+        slot,
+        { result: { kind: 'completed', output: outcome }, patch: {} },
+        { completed: true },
+      );
+      return outcome;
+    });
+  }
+
+  function enqueue(result: Ready): void {
+    ready.push(result);
+    wake?.();
+    wake = undefined;
+  }
+
+  function launch(item: Pending): void {
+    if (item.prior) {
+      enqueue({ item, outcome: item.prior });
+      return;
+    }
+    const job = execute(item)
+      .then(
+        (outcome) => enqueue({ item, outcome }),
+        (error: unknown) => enqueue({ error }),
+      )
+      .finally(() => active.delete(job));
+    active.add(job);
+  }
+
+  async function submit(calls: Invocation[]): Promise<Pending[]> {
+    const parallel = pending.size + calls.length > 1;
+    const group = digest(calls.map((call) => call.request));
+    const missing: Pending[] = [];
+    const items = calls.map((call) => {
+      const { request } = call;
+      checkRequest(policy, request);
+      const slot = path + '/op-' + issued++;
+      const key = digest({
+        version: policy.digest,
+        slot,
+        group,
+        after: delivered,
+      });
+      const intent = saved(slot + '/intent');
+      const prior = saved(slot);
+      if (intent && (intent.key !== key || missing.length))
+        throw new Error('TS Policy replay diverged at ' + slot);
+      // Share the previous input prefix, never its result. Siblings see the same deliveries.
+      const dependencies = sources?.added ?? [];
+      const sourceBase = sources?.base;
+      if (sources && dependencies.length) {
+        sources.base = slot;
+        sources.added = [];
+      }
+      const item = {
+        slot,
+        key,
+        call,
+        parallel,
+        dependencies,
+        sourceBase,
+        prior,
+      };
+      if (!intent) missing.push(item);
+      if (prior) {
+        if (missing.length)
+          throw new Error('Missing TS Policy intent at ' + slot);
+        checkOutcome(prior, key, slot);
+        host.options.traceSources?.(slot, dependencies, sourceBase);
+      }
+      pending.set(slot, item);
+      return item;
+    });
+    // A crash during submission can leave a prefix of intents, never an effect.
+    if (missing.length && (remaining.size || items.some((item) => item.prior)))
+      throw new Error('TS Policy replay diverged at ' + missing[0]!.slot);
+    for (const { slot, key } of missing) await save(slot + '/intent', { key });
+    return items;
+  }
+
+  return {
+    get size() {
+      return pending.size;
+    },
+    get count() {
+      return issued;
+    },
+    async drain() {
+      await Promise.all(active);
+    },
+    async next(calls: Invocation[]): Promise<() => void> {
+      signal.throwIfAborted();
+      const items = calls.length ? await submit(calls) : [];
+      const delivery = path + '/delivery-' + delivered;
+      const prior = saved(delivery);
+      let result: Ready;
+      if (prior) {
+        const item = pending.get(string(prior.slot));
+        if (!item?.prior || item.key !== prior.key)
+          throw new Error('Invalid TS Policy delivery at ' + delivery);
+        result = { item, outcome: item.prior };
+      } else {
+        // Replay the entire observed prefix before admitting any further effects.
+        if (remaining.size)
+          throw new Error('TS Policy replay omitted a recorded operation');
+        for (const item of replaying ? pending.values() : items) launch(item);
+        replaying = false;
+        if (!ready.length)
+          await new Promise<void>((resolve) => {
+            wake = resolve;
+          });
+        result = ready.shift()!;
+        if ('error' in result) throw result.error;
+        const { slot, key } = result.item;
+        await save(delivery, { slot, key });
+      }
+      const { item, outcome } = result;
+      pending.delete(item.slot);
+      sources?.added.push(item.slot);
+      delivered++;
+      return () => {
+        if (outcome.rejection !== undefined) {
+          const rejection = object(outcome.rejection);
+          item.call.reject(string(rejection.name), String(rejection.message));
+        } else item.call.resolve(structuredClone(outcome.value!));
+      };
+    },
+    restore(count: number, legacy: boolean) {
+      const slots = new Map<string, string>();
+      for (let n = 0; n < count; n++) {
+        const slot = path + '/op-' + n;
+        const intent = saved(slot + '/intent'),
+          prior = saved(slot);
+        if (!intent || !prior)
+          throw new Error('Missing TS Policy receipt at ' + slot);
+        const key = string(intent.key);
+        checkOutcome(prior, key, slot);
+        slots.set(slot, key);
+      }
+      if (legacy) {
+        for (const slot of slots.keys()) sources?.added.push(slot);
+        return;
+      }
+      for (let n = 0; n < count; n++) {
+        const record = saved(path + '/delivery-' + n);
+        if (!record || slots.get(string(record.slot)) !== string(record.key))
+          throw new Error('Invalid TS Policy delivery at ' + path);
+        const slot = string(record.slot);
+        slots.delete(slot);
+        sources?.added.push(slot);
+      }
+    },
+  };
+}

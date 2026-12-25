@@ -223,6 +223,8 @@ OperatorBench 使用 SDK 的 `kernel` benchmark 和 RSI 的 `task.directory`。�
 
 在 `task.json` 中，`contract.output` 可以是单个张量契约，也可以是非空张量契约数组。使用数组时，参考实现和候选都要按声明顺序返回 Python 元组。每个输出均声明 `shape`、`dtype`（`float16`、`bfloat16`、`float32` 或 `int8`）、`contiguous` 和 `independent`。SDK 逐个校验张量，整数值须完全相同。
 
+本工作区通过 pnpm 补丁支持元组输出和 Ascend C 编译诊断。请使用工作区锁文件安装依赖。使用 NGO 启动器时，若编译器将错误定位到生成的核函数源码，候选检查会失败，修复步骤会收到编译诊断。工具链或设备故障仍会中止评测。一次搜索应使用同一个评测器构建版本。若更换了构建版本，请从冻结基线启动新实验，确保所有测量使用同一版本。
+
 ### 选择并配置 Agent 后端
 
 只需配置下面后端中的一种。Pi 直接使用 Recipe 中的模型配置。Codex、Claude Code、DSH、OpenCode 和 TRAE CLI 调用运行 ARSI 的机器上已安装的 CLI。

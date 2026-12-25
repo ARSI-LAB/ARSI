@@ -223,6 +223,8 @@ OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. The b
 
 In `task.json`, `contract.output` accepts one tensor contract or a nonempty array of them. For an array, return a Python tuple in the declared order from both the reference and the candidate. Each output specifies `shape`, `dtype` (`float16`, `bfloat16`, `float32` or `int8`), `contiguous` and `independent`. The SDK checks each tensor and compares integer values exactly.
 
+This workspace uses a pnpm patch for tuple outputs and Ascend C diagnostics. Install from the workspace lockfile to use it. With the NGO launcher, a compiler error located in the generated kernel source fails the candidate check and provides the diagnostic to the repair step. Toolchain and device failures still stop evaluation. Keep the same evaluator build throughout a search. If the build changes, start a new experiment from the frozen baseline so that all measurements use the same build.
+
 ### Choose and configure an Agent backend
 
 Configure one backend below. Pi uses the model settings in your Recipe. Codex, Claude Code, DSH, OpenCode and TRAE CLI use the CLI installed on the computer running ARSI.

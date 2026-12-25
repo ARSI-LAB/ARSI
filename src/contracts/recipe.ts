@@ -14,6 +14,14 @@ import {
   type RuntimeEvolutionDeclaration,
 } from './runtime-evolution.js';
 
+/** TS runs in the Runtime process. This opt-in covers online revisions too. */
+export const policyExecutionSchema: JsonObject = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['trust'],
+  properties: { trust: { const: 'cooperative' } },
+};
+
 /** A declaration may inherit its plugin and individual configuration fields. */
 export interface BindingDeclaration {
   package?: string;
@@ -52,6 +60,7 @@ export const watchdogConfigSchema: JsonSchema = {
 };
 
 export interface RecipeDeclaration {
+  policyExecution?: { trust: 'cooperative' };
   evolutionScope?: EvolutionScope;
   pluginRuntime?: PluginRuntime;
   evaluationProtocol?: EvaluationProtocol;
@@ -60,8 +69,9 @@ export interface RecipeDeclaration {
   description?: string;
   application: { plugin: string; config?: JsonObject };
   policy: (
-    | { id: string; revision?: string; package?: never }
-    | { package: string; id?: string; revision?: never }
+    | { id: string; revision?: string; package?: never; file?: never }
+    | { file: string; id?: never; package?: never; revision?: never }
+    | { package: string; id?: string; revision?: never; file?: never }
   ) & {
     config?: JsonObject;
     input?: JsonObject;
@@ -97,6 +107,7 @@ export const recipeDeclarationSchema: JsonSchema = {
   type: 'object',
   properties: {
     schemaVersion: { const: 'rsi.recipe/v1' },
+    policyExecution: policyExecutionSchema,
     evolutionScope: evolutionScopeSchema,
     pluginRuntime: pluginRuntimeSchema,
     evaluationProtocol: evaluationProtocolSchema,
@@ -109,6 +120,7 @@ export const recipeDeclarationSchema: JsonSchema = {
     policy: {
       type: 'object',
       properties: {
+        file: { type: 'string', minLength: 1 },
         id: { type: 'string', minLength: 1 },
         config: { type: 'object' },
         input: { type: 'object' },
@@ -131,7 +143,11 @@ export const recipeDeclarationSchema: JsonSchema = {
           additionalProperties: false,
         },
       },
-      anyOf: [{ required: ['id'] }, { required: ['package'] }],
+      anyOf: [
+        { required: ['file'] },
+        { required: ['id'] },
+        { required: ['package'] },
+      ],
       additionalProperties: false,
     },
     bindings: {

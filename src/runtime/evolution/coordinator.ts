@@ -121,11 +121,16 @@ export class RuntimeEvolutionCoordinator {
         ) {
           await this.recordPending();
         }
-        if (!completed && !matchesBoundary(trigger, boundary)) return;
+        const match =
+          this.options.recipe.policy.isTypescript && trigger.on === 'loop'
+            ? boundary.boundary === 'step-completed'
+            : matchesBoundary(trigger, boundary);
+        if (!completed && !match) return;
         // Share the final checkpoint across coinciding boundaries, including recovery.
         const final =
           completed ||
           (kind === 'memory' &&
+            !this.options.recipe.policy.isTypescript &&
             boundary.stepPath ===
               'steps/' + this.options.recipe.policy.steps.at(-1)?.id &&
             (boundary.boundary === 'step-completed' ||

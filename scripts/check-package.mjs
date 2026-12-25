@@ -741,6 +741,10 @@ for(const [id,template] of [
  },/configuration.*unsupported/,'installed evaluator delegates validation to its SDK before evaluation');
 }
 assert.equal(runtime.context.traceId,'consumer');
+const authoring = await import('arsi/policy');
+assert.equal(typeof authoring.definePolicy,'function');
+const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},outputSchema:{type:'object'},async run(){return {value:9};}});"});
+assert.deepEqual(await tsPolicy.execute({policyExecution:{trust:'cooperative'},application:{initialCandidate:'C0'},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:9},'installed TypeScript SDK, compiler and Runtime run outside the source checkout');
 const standalonePolicy=new Policy({schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},steps:[],output:{value:7}});
 assert.deepEqual(await standalonePolicy.execute({application:{},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:7},'installed Policy supports direct construction and execution');
 try {
@@ -849,6 +853,9 @@ try {
  assert.match(JSON.stringify(previewFiles),/Top left/);assert.match(JSON.stringify(previewFiles),/Second page/);assert.match(JSON.stringify(previewFiles),/savedResult/);
  const prompt=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/prompt.md',installed)));
  assert.equal(await readFile(prompt,'utf8'),${JSON.stringify(reflectionPrompt)});
+ const skill=new URL('../skills/arsi/',installed);
+ assert.ok((await readFile(new URL('SKILL.md',skill),'utf8')).includes('references/typescript-policy.md'));
+ assert.ok((await readFile(new URL('references/typescript-policy.md',skill),'utf8')).includes('candidate/policy/policy.ts'));
  const reviewer=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/reviewer.md',installed)));
  assert.ok((await readFile(reviewer,'utf8')).trim());
  const {createProjectSubagentTool}=await import(new URL('plugins/agent-pi/subagent.js',installed));

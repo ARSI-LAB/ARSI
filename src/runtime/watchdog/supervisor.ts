@@ -217,9 +217,11 @@ export async function runWithWatchdog(
         watchdog: { ...config },
         policy: shorthand
           ? { id: shorthand.policy }
-          : object(raw.policy).id === undefined
-            ? { package: string(object(raw.policy).package) }
-            : { id: string(object(raw.policy).id) },
+          : object(raw.policy).file !== undefined
+            ? { file: string(object(raw.policy).file) }
+            : object(raw.policy).id === undefined
+              ? { package: string(object(raw.policy).package) }
+              : { id: string(object(raw.policy).id) },
       },
     });
   try {

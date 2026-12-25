@@ -7,6 +7,7 @@ export interface StepLocation {
   parallel: boolean;
 }
 export interface FlowIndex {
+  checkpoints?: readonly string[];
   locations: readonly StepLocation[];
 }
 
@@ -26,6 +27,16 @@ export function compileTrigger(
     throw new Error(
       'trigger.step is required exactly for before-step and after-step',
     );
+  if (index.checkpoints && trigger.step !== undefined) {
+    if (
+      trigger.on !== 'after-step' ||
+      !index.checkpoints.includes(trigger.step)
+    )
+      throw new Error(
+        'Expected after-step with a declared TS checkpoint: ' + trigger.step,
+      );
+    return { on: 'after-step', every: 1, ...trigger };
+  }
   if (trigger.step !== undefined) {
     const matches = stepLocations(index, trigger.step);
     if (matches.length !== 1)

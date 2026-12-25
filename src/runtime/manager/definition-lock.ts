@@ -235,10 +235,24 @@ export async function lockDefinition(
       undefined,
       '/config',
     );
+    if (
+      kind === 'reflection' &&
+      recipe.policy.isTypescript &&
+      recipe.reflection?.strategy?.policy
+    ) {
+      data.policyGuide = await readFile(
+        new URL(
+          '../../../skills/arsi/references/typescript-policy.md',
+          import.meta.url,
+        ),
+        'utf8',
+      );
+    }
     const schema = evolutionResourceSchemas[kind];
     const fields = schema ? await capture('', data, owner, schema) : {};
     data.digest = digest({
       configuration: module.digest,
+      ...(data.policyGuide ? { policyGuide: data.policyGuide } : {}),
       pluginResources: bindingVersions[owner],
       fields,
     });

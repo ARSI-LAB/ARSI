@@ -1,3 +1,8 @@
+import { readFile } from 'node:fs/promises';
+import {
+  compileTypescript,
+  type CompiledProgram,
+} from './typescript-compiler.js';
 import { defineContract } from '../../contracts/contract.js';
 import { dirname, resolve } from 'node:path';
 import type {
@@ -23,6 +28,7 @@ import {
   parseSteps,
   safeIdentifier,
   type Step,
+  type StepBlock,
   type Template,
 } from './steps.js';
 export interface ContractResolver {
@@ -47,6 +53,30 @@ function schema(value: unknown, label: string, objectRoot = false): JsonSchema {
 }
 /** Immutable validated declaration with a fresh execution environment for each run. */
 export class Policy {
+  readonly implementation:
+    | (StepBlock & { readonly kind: 'yaml' })
+    | CompiledProgram;
+
+  /** Existing YAML SDK accessors. Internal dispatch uses the discriminated implementation. */
+  get steps(): readonly Step[] {
+    if (this.implementation.kind !== 'yaml')
+      throw new Error('Only YAML Policies have steps');
+    return this.implementation.steps;
+  }
+  get output(): Template {
+    if (this.implementation.kind !== 'yaml')
+      throw new Error('Only YAML Policies have an output template');
+    return this.implementation.output;
+  }
+  get isTypescript(): boolean {
+    return this.implementation.kind === 'typescript';
+  }
+  get checkpoints(): readonly string[] | undefined {
+    return this.implementation.kind === 'typescript'
+      ? this.implementation.checkpoints
+      : undefined;
+  }
+
   readonly id: string;
   readonly description?: string;
   readonly sourcePath: string;
@@ -61,9 +91,7 @@ export class Policy {
   readonly requirements: Readonly<Record<string, PluginContract>>;
   readonly bindingSchemas: Readonly<Record<string, JsonSchema>>;
   readonly defaults: JsonObject;
-  readonly steps: readonly Step[];
   readonly flowIndex: FlowIndex;
-  readonly output: Template;
   readonly partialOutput?: Readonly<{
     when: Template;
     value: Template;
@@ -72,11 +100,18 @@ export class Policy {
   readonly digest: string;
 
   constructor(value: unknown, options: CompilePolicyOptions = {}) {
-    const policy = object(structuredClone(value), 'policy');
+    let policy = object(structuredClone(value), 'policy');
+    let program: CompiledProgram | undefined;
+    if (policy.typescript !== undefined) {
+      const result = compileTypescript(string(policy.typescript, 'policy.ts'));
+      program = result.program;
+      policy = structuredClone(result.declaration);
+    }
     unknownKeys(
       policy,
       [
         'schemaVersion',
+        'typescript',
         'id',
         'description',
         'input_schema',
@@ -196,10 +231,17 @@ export class Policy {
       if (binding.config !== undefined)
         object(binding.config, `defaults.bindings.${name}.config`);
     }
-    this.steps = parseSteps(policy.steps, 'policy');
-    if (policy.output === undefined)
-      throw new Error('policy.output is required');
-    this.output = freezeSnapshot(policy.output);
+    if (program) this.implementation = program;
+    else {
+      const steps = parseSteps(policy.steps, 'policy');
+      if (policy.output === undefined)
+        throw new Error('policy.output is required');
+      this.implementation = Object.freeze({
+        kind: 'yaml',
+        steps,
+        output: freezeSnapshot(policy.output),
+      });
+    }
     if (policy.partial_output !== undefined) {
       const projection = object(policy.partial_output, 'partial_output');
       unknownKeys(projection, ['when', 'value', 'schema'], 'partial_output');
@@ -211,14 +253,27 @@ export class Policy {
         schema: schema(projection.schema, 'partial_output.schema'),
       });
     }
-    this.flowIndex = compileFlow(this);
+    this.flowIndex = program
+      ? freezeSnapshot({ locations: [], checkpoints: program.checkpoints })
+      : compileFlow(this);
     this.digest = digest({ policy: this.toJSON(), contracts: requirements });
     Object.freeze(this);
   }
 
   static async load(path: string, registry: ContractResolver): Promise<Policy> {
+    if (path.endsWith('.ts'))
+      return new Policy(
+        { typescript: await readFile(path, 'utf8') },
+        { sourcePath: path, contracts: registry },
+      );
     const resourceDirectories = new Map<string, string>();
-    return new Policy(await readPolicyDocument(path, [], resourceDirectories), {
+    const declaration = object(
+      await readPolicyDocument(path, [], resourceDirectories),
+      'policy',
+    );
+    if (declaration.typescript !== undefined)
+      throw new Error('Use a .ts file for a TypeScript Policy');
+    return new Policy(declaration, {
       resourceDirectories,
       sourcePath: path,
       contracts: registry,
@@ -227,6 +282,36 @@ export class Policy {
 
   /** Recompile an editable body against the same declarations and resource origins. */
   withBody(body: JsonObject, plugins: JsonObject = {}): Policy {
+    if (this.implementation.kind === 'typescript') {
+      unknownKeys(body, ['source', 'state_schema'], 'TS Policy body');
+      if (Object.keys(plugins).length)
+        throw new Error('TS Policy cannot change plugin contracts');
+      const revised = new Policy(
+        { typescript: string(body.source) },
+        {
+          sourcePath: this.sourcePath,
+          contracts: {
+            contract: (id) => {
+              const match = Object.values(this.requirements).find(
+                (c) => c.id === id,
+              );
+              if (!match) throw new Error('Unknown Policy dependency ' + id);
+              return match;
+            },
+          },
+        },
+      );
+      const signature = (policy: Policy) =>
+        digest({ ...policy.toJSON(), typescript: policy.checkpoints });
+      if (
+        signature(this) !== signature(revised) ||
+        digest(body.state_schema ?? null) !== digest(this.stateSchema)
+      )
+        throw new Error(
+          'TS Policy revision must preserve declarations and checkpoints',
+        );
+      return revised;
+    }
     unknownKeys(
       body,
       ['steps', 'state', 'state_schema', 'output'],
@@ -298,8 +383,12 @@ export class Policy {
         ]),
       ),
       defaults: this.defaults,
-      steps: this.steps.map((step) => step.toJSON()),
-      output: this.output,
+      ...(this.implementation.kind === 'typescript'
+        ? { typescript: this.implementation.source }
+        : {
+            steps: this.steps.map((step) => step.toJSON()),
+            output: this.output,
+          }),
       ...(this.partialOutput ? { partial_output: this.partialOutput } : {}),
     });
   }

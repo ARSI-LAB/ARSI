@@ -11,6 +11,7 @@ import {
 import { validate } from '../../shared/schema.js';
 import { compileFlow, type ContinuationScope } from '../compiler/flow.js';
 import { evaluateTemplate } from './expression.js';
+import { checkRevisionStart } from './typescript-runner.js';
 import type { Policy } from './policy.js';
 import {
   ForEachStep,
@@ -35,6 +36,7 @@ export interface ExecutionFrame {
 
 interface Position {
   key: string;
+  checkpoint?: string;
   policy: Policy;
   frames: readonly ExecutionFrame[];
   state: JsonObject;
@@ -56,6 +58,11 @@ export interface PolicySwitch {
 }
 
 export function policyBody(policy: Policy): JsonObject {
+  if (policy.implementation.kind === 'typescript')
+    return {
+      source: policy.implementation.source,
+      state_schema: policy.stateSchema,
+    };
   const { steps, output, state_schema, state } = policy.toJSON();
   return {
     steps: steps!,
@@ -161,6 +168,12 @@ export class PolicyContinuation {
     return {
       key,
       policyDigest: policy.digest,
+      ...(this.current.checkpoint
+        ? {
+            checkpoint: this.current.checkpoint,
+            stateDigest: digest(this.current.state),
+          }
+        : {}),
       scopes: frames.map((frame) => ({
         path: frame.path,
         next: frame.next,
@@ -246,6 +259,44 @@ export class PolicyContinuation {
     plugins: JsonObject = {},
   ): PolicySwitch {
     const { key, policy, frames, state, inputs } = this.current;
+    if (policy.isTypescript) {
+      if (key === 'policy-completed')
+        throw new Error('TS Policy can only evolve at a checkpoint');
+      const revised = policy.withBody(raw, plugins);
+      validate(
+        revised.stateSchema,
+        structuredClone(state),
+        'Revised TS Policy state',
+      );
+      // Check new drafts before activation. Previously committed turns are replayed from their journal.
+      if (saved === undefined && revised.digest !== policy.digest) {
+        try {
+          checkRevisionStart(revised, {
+            ...inputs,
+            resume: { name: string(this.current.checkpoint), state },
+          });
+        } catch {
+          // A draft can throw arbitrary values derived from private checkpoint data.
+          throw new Error(
+            'Revised TS Policy failed before its first dispatch at ' +
+              this.current.checkpoint,
+          );
+        }
+      }
+      return {
+        policy: revised,
+        state,
+        hidden: {},
+        stack: [],
+        record: {
+          boundary: this.boundary,
+          body: policyBody(revised),
+          cuts: {},
+          added: {},
+          rollback,
+        },
+      };
+    }
     const body = structuredClone(raw);
     unknownKeys(
       body,

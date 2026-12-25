@@ -6,7 +6,95 @@
 
 **Policy 决定按什么顺序调用插件、如何选择分支，以及何时结束。**
 
-## Policy 文件包含什么
+## 编写 TypeScript Policy
+
+Recipe 仍使用 YAML。可以通过 `policy.id` 选择已注册的 Policy，也可以通过 `policy.file` 指定相对于 Recipe 的 YAML 或单个 TS 文件。参考 [Parameter Agent 示例](../../../examples/artifacts/inference/parameter-agent/policy.ts)，保留示例 Recipe 的应用和插件绑定，替换 Policy 配置即可。
+
+```yaml
+policyExecution: { trust: cooperative }
+policy:
+  file: ./policy.ts
+  config: { maxTrials: 8, candidatesPerRound: 4 }
+```
+
+只对可信代码授予该权限，生成和在线修改的代码也适用。TS Policy 与管理实验的 Runtime 在同一个 Node 进程中执行。Watchdog 仍可监督这个进程。每段执行都会重新加载模块，跨段状态通过检查点传递。JavaScript 上下文不提供安全隔离或内存隔离。TS Policy 拒绝包含 `minimumIsolation`、正式评估协议或插件代码演化的配置。
+
+两次调用之间的本地计算应控制在 1 秒内。Runtime 在循环迭代和收回控制权时检查耗时，等待 `ctx.invoke` 的时间不计入。取消依赖代码协作，阻塞的原生操作仍可能卡住 Runtime。当前环境不提供 Node 或浏览器 API，不能使用 `fetch` 或 `setTimeout`。通过 `ctx.invoke` 把外部操作和耗时工作交给插件。
+
+```ts
+import { definePolicy } from 'arsi/policy';
+
+export default definePolicy({
+  id: 'policy.measure',
+  require: { evaluator: 'contract.inferencebench' },
+  checkpoints: ['measured'],
+  stateSchema: {
+    type: 'object',
+    properties: { ref: { type: 'string' } },
+    required: ['ref'],
+  },
+  outputSchema: { type: 'object', required: ['measurementRef'] },
+  async run(ctx) {
+    if (ctx.resume) return { measurementRef: ctx.resume.state.ref };
+    const result = await ctx.invoke('evaluator', {
+      candidateRef: ctx.application.initialCandidate,
+    });
+    return ctx.checkpoint('measured', { ref: result.measurementRef });
+  },
+});
+```
+
+元数据使用 JSON 字面量，可按需添加 `configSchema`、`inputSchema` 和 `defaults`。仅支持从 `arsi/policy` 导入。SDK 为常用契约提供类型提示，运行时校验每次调用的输入和输出。编排代码可以读取 `ctx.input`、`ctx.config`、`ctx.application.initialCandidate` 和 `ctx.signal`。本地计算应保持确定性，所有外部操作都通过 `ctx.invoke` 调用。第三个参数可传 `{ id: 'baseline' }`，为调用位置增加身份校验。
+
+有先后依赖的调用依次等待。互相独立的调用可以按固定顺序分批并发执行。例如，同时评估一批候选。
+
+```ts
+import type { PolicyContext } from 'arsi/policy';
+
+async function measureBatch(
+  ctx: PolicyContext<{ evaluator: 'contract.inferencebench' }>,
+  batch: string[],
+) {
+  return Promise.all(
+    batch.map((candidateRef) => ctx.invoke('evaluator', { candidateRef })),
+  );
+}
+```
+
+Runtime 先记录调用意图，每个结果持久化后独立交付。原生 `Promise.all` 按输入顺序返回结果。`Promise.race` 可以在首个调用成功或拒绝时立即推进，`Promise.any` 等到首个成功。两者都不会取消其他调用。请保留原始 Promise，在返回或提交检查点之前等待所有调用结束。例如，对非空任务数组执行 `const first = await Promise.race(tasks)`，立即处理 `first`，然后执行 `await Promise.allSettled(tasks)`。
+
+Policy 可以捕获已确认没有遗留副作用的业务拒绝（`OperationRejectedError` 及其子类），读取错误名称和消息。取消、预算耗尽、基础设施错误和结果未知会终止执行，Runtime 会等待已启动的调用结束。恢复时按已记录的顺序重放交付，包括业务拒绝。任务不能跨检查点运行。请保持提交顺序确定，避免依赖时钟和随机数。
+
+Parameter Agent 示例通过 `policy.config.evaluationConcurrency` 控制每批评估数量，选择阶段仍按顺序执行。自带的单服务推理 Recipe 会独占推理资源，请保留默认值 `1`。只有在应用和评估器都支持同时独立测量时才调高该值。
+
+返回 JSON 结果表示完成。需要继续时，直接返回 `ctx.checkpoint(name, state)` 的结果。框架提交完整 JSON 状态，重新调用 `run`，通过 `ctx.resume.name` 和 `ctx.resume.state` 交给下一段。请显式保存待评估候选引用、计数和停止条件。局部变量和调用栈不会保留。恢复使用已锁定的代码，只重放未完成的段，按位置、绑定、输入和版本核对调用。如果进程在调用成功提交后退出，即使还没交付给 Policy，Manager 也能复用回执。如果插件执行中进程退出，且无法确认结果，恢复会停止，避免重复执行外部操作。请先核实插件侧的执行记录。重放发生偏离也会停止。
+
+在线修改需要在 Recipe 中指定 `reflection: { configFile: ./reflection.yaml }`。以 Parameter Agent 为例，保留原来的 Agent 绑定，在该配置文件中填写以下内容。
+
+```yaml
+implementation: { config: { agentRef: agent } }
+trigger: { on: after-step, step: after-propose }
+targets: { policy: true }
+```
+
+Reflection 直接修改授权的草稿 `candidate/policy/policy.ts`，用户工作区的原文件保持不变。该目录中的 `typescript-policy.md` 是随实验锁定的[编写指南](../../../skills/arsi/references/typescript-policy.md)只读副本。`inspect.json` 列出当前检查点和绑定的输入输出 Schema。
+
+`policy_validate` 和 `policy_diff` 可预览修改。激活前，Runtime 从当前检查点的状态副本试运行新代码，直到第一组插件请求、下一个检查点或最终返回。预览不会派发插件调用或提交检查点。校验失败时保留原版本。激活成功后，新版本在同一实验中接手待处理状态。预览无法验证收到插件结果后的逻辑，实际派发后发生错误也不会自动回滚。
+
+保持声明、检查点名称、状态 Schema 和触发规则不变。默认的 loop 触发器按检查点计数。若只允许优化插件参数，省略 Policy 修改授权。TS 默认关闭 Memory。
+
+### 用自己的 Agent 编写并检查
+
+让你的编程 Agent 加载 [ARSI Skill](../../../skills/arsi/SKILL.md)，安装包内的副本位于 `dist/skills/arsi/`。让它读取可用插件契约，参考相关 TS 或 YAML Policy，写出 `policy.ts` 并在 Recipe 中选择该文件。也可以手写。显式的 `rsi.recipe/v1` Recipe 必须指定 Policy，运行时不会自动生成缺失的文件。
+
+```sh
+arsi policy check policy.ts
+arsi policy check policy.ts --recipe recipe.yaml
+```
+
+第一条命令编译并校验源码。第二条还会加载 Recipe，核对所选 Policy 是否与文件一致，并检查绑定、配置和信任声明。两条命令都不会执行 Policy 或调用 Agent。
+
+## YAML Policy 文件包含什么
 
 Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。主要字段如下：
 

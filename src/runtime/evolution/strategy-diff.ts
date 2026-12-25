@@ -31,14 +31,15 @@ function declarations(strategy: JsonObject): Map<string, JsonValue> {
       entries.set(key, { index, ...definition, branches });
     });
   }
-  block(body.steps, 'steps');
-  entries.set('output', body.output!);
+  if (body.source !== undefined) entries.set('policy.ts', body.source);
+  else block(body.steps, 'steps');
+  if (body.output !== undefined) entries.set('output', body.output);
   for (const [name, schema] of Object.entries(
     object(object(body.state_schema).properties ?? {}),
   ))
     entries.set('state.' + name, {
       schema,
-      initializer: object(body.state)[name] ?? null,
+      initializer: object(body.state ?? {})[name] ?? null,
     });
   for (const [name, trigger] of Object.entries(object(strategy.triggers)))
     entries.set(name + ' trigger', trigger);

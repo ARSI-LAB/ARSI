@@ -6,7 +6,95 @@ This guide explains how to define a Policy's fields and execution steps, registe
 
 **A Policy decides the order of plugin calls, which branches to take, and when execution ends.**
 
-## What a Policy file contains
+## Write a TypeScript Policy
+
+Recipes remain YAML. Choose a registered `policy.id` or a relative `policy.file` pointing to YAML or one TypeScript file. See the [Parameter Agent example](../../../examples/artifacts/inference/parameter-agent/policy.ts). To run that example, replace the Policy selection in its Recipe and keep the existing application and bindings.
+
+```yaml
+policyExecution: { trust: cooperative }
+policy:
+  file: ./policy.ts
+  config: { maxTrials: 8, candidatesPerRound: 4 }
+```
+
+Only grant this permission to trusted code, including generated and revised code. TS runs in the same Node process as the Runtime managing the experiment. Watchdog can still supervise that process. Each segment loads a fresh module, so pass state through checkpoints. The JavaScript context provides no security or memory isolation. TS Policies reject `minimumIsolation`, formal evaluation protocols and plugin code evolution.
+
+Keep local computation under one second between calls. The Runtime checks elapsed time on loop iterations and when control returns to it. Time spent waiting for `ctx.invoke` is excluded. Cancellation is cooperative. A blocking native operation can stall the Runtime, so delegate expensive work and external operations to plugins via `ctx.invoke`. Node and browser APIs such as `fetch` and `setTimeout` are unavailable.
+
+```ts
+import { definePolicy } from 'arsi/policy';
+
+export default definePolicy({
+  id: 'policy.measure',
+  require: { evaluator: 'contract.inferencebench' },
+  checkpoints: ['measured'],
+  stateSchema: {
+    type: 'object',
+    properties: { ref: { type: 'string' } },
+    required: ['ref'],
+  },
+  outputSchema: { type: 'object', required: ['measurementRef'] },
+  async run(ctx) {
+    if (ctx.resume) return { measurementRef: ctx.resume.state.ref };
+    const result = await ctx.invoke('evaluator', {
+      candidateRef: ctx.application.initialCandidate,
+    });
+    return ctx.checkpoint('measured', { ref: result.measurementRef });
+  },
+});
+```
+
+Use literal JSON metadata, including `configSchema`, `inputSchema` and `defaults` when needed. The only supported module import is `arsi/policy`. The SDK types common contracts and the Runtime checks every plugin input and output. Read `ctx.input`, `ctx.config`, `ctx.application.initialCandidate` and `ctx.signal`. Keep computation deterministic and route all external effects through `ctx.invoke`. A third argument such as `{ id: 'baseline' }` adds an identity check to the call position.
+
+Await dependent calls in sequence. For independent operations, submit a bounded batch in a stable order. For example, evaluate a batch of candidate references together.
+
+```ts
+import type { PolicyContext } from 'arsi/policy';
+
+async function measureBatch(
+  ctx: PolicyContext<{ evaluator: 'contract.inferencebench' }>,
+  batch: string[],
+) {
+  return Promise.all(
+    batch.map((candidateRef) => ctx.invoke('evaluator', { candidateRef })),
+  );
+}
+```
+
+The Runtime records each intent before dispatch and delivers each durable result independently. Native `Promise.all` preserves input order. With `Promise.race`, the first settlement can start follow-up work immediately. Use `Promise.any` for the first success. Neither cancels the remaining calls. Keep the original promises and await them all before returning or checkpointing. For example, given a nonempty list of tasks, use `const first = await Promise.race(tasks)`, act on `first`, then `await Promise.allSettled(tasks)`.
+
+Only confirmed business rejections (`OperationRejectedError` and subclasses) reach the Policy as rejected promises. Errors carry a name and message. Cancellation, exhausted budgets, infrastructure errors and unknown outcomes stop execution. The Runtime waits for launched calls to settle. Recovery replays recorded deliveries in the same order, including business rejections. Work cannot span a checkpoint. Keep submission order deterministic and avoid the clock and randomness.
+
+The Parameter Agent example uses `policy.config.evaluationConcurrency` to bound the batch and runs selection sequentially. Keep the default `1` with the bundled single-service inference Recipe. Its application takes an exclusive resource lease. Raise the value only with an application and evaluator that support independent simultaneous measurements.
+
+Return a JSON result to finish. To continue, return the token from `ctx.checkpoint(name, state)` immediately. This commits the whole JSON state and starts a fresh invocation with `ctx.resume.name` and `ctx.resume.state`. Save pending candidate references, counters and bounds explicitly. Local variables and the call stack are discarded. Resume uses the locked Policy and replays only the unfinished segment, matching calls by position, binding, input and version. If the process stops after a successful call commits, the Manager can reuse its receipt even when delivery is missing. If the process stops during a plugin operation and the outcome is unconfirmed, recovery stops to avoid repeating external effects. Check the plugin's own records before retrying. A divergent replay also stops execution.
+
+For online changes, set `reflection: { configFile: ./reflection.yaml }` in the Recipe. For the Parameter Agent example, use the following file with the existing Agent binding.
+
+```yaml
+implementation: { config: { agentRef: agent } }
+trigger: { on: after-step, step: after-propose }
+targets: { policy: true }
+```
+
+Reflection edits the authorized draft `candidate/policy/policy.ts` directly. The user's source stays unchanged. The same directory contains a read-only copy of the [authoring guide](../../../skills/arsi/references/typescript-policy.md) locked for this experiment as `typescript-policy.md`. Open `inspect.json` to see the current checkpoint and binding schemas.
+
+Use `policy_validate` and `policy_diff` to preview the edit. Before activation the Runtime runs the revised code on a copy of the current checkpoint state until it requests plugins, checkpoints again or returns a result. The preview dispatches no calls and commits no checkpoints. A failed check leaves the current version active. An accepted revision takes over the pending state in the same experiment. The preview cannot check logic that depends on future plugin results. Failures after dispatch do not trigger automatic rollback.
+
+Keep declarations, checkpoint names, state schema and triggers fixed. The default loop trigger counts checkpoints. To grant only plugin parameter tuning, omit the Policy target. Memory is off by default for TS.
+
+### Author with your Agent and check the result
+
+Load the [ARSI Skill](../../../skills/arsi/SKILL.md) in your coding Agent. The packaged copy is in `dist/skills/arsi/`. Ask it to read the available plugin contracts, use relevant TS or YAML Policies as examples, write `policy.ts` and select it in the Recipe. You can also write the file yourself. An explicit `rsi.recipe/v1` Recipe must select a Policy. Running it never generates the missing file.
+
+```sh
+arsi policy check policy.ts
+arsi policy check policy.ts --recipe recipe.yaml
+```
+
+The first command compiles and checks the source. The second also loads the Recipe and checks that its selected Policy matches the file, including the bindings, configuration and trust setting. Neither command runs the Policy or calls an Agent.
+
+## What a YAML Policy file contains
 
 Policies use `rsi.policy/v1` with `rsi.recipe/v1` Recipes. The main fields are:
 

@@ -61,26 +61,27 @@ export interface StrategyDraft {
 }
 
 function file(path: string, value: JsonValue): FileTreeFile {
+  return textFile(path + '.json', JSON.stringify(value, null, 2) + '\n');
+}
+
+function textFile(path: string, text: string): FileTreeFile {
   return {
-    path: 'policy/' + path + '.json',
+    path: 'policy/' + path,
     mode: process.platform === 'win32' ? 0o666 : 0o644,
-    base64: Buffer.from(JSON.stringify(value, null, 2) + '\n').toString(
-      'base64',
-    ),
+    base64: Buffer.from(text).toString('base64'),
   };
 }
 
-function read(files: Map<string, FileTreeFile>, path: string): JsonObject {
+function readText(files: Map<string, FileTreeFile>, path: string): string {
   const entry = files.get(path);
   if (!entry) throw new Error('Missing Policy file ' + path);
-  return object(
-    JSON.parse(
-      new TextDecoder('utf-8', { fatal: true }).decode(
-        Buffer.from(entry.base64, 'base64'),
-      ),
-    ),
-    path,
+  return new TextDecoder('utf-8', { fatal: true }).decode(
+    Buffer.from(entry.base64, 'base64'),
   );
+}
+
+function read(files: Map<string, FileTreeFile>, path: string): JsonObject {
+  return object(JSON.parse(readText(files, path)), path);
 }
 
 function checkRules(policy: Policy, rules: Rules, raw: JsonObject): Triggers {
@@ -239,7 +240,9 @@ export class StrategyEvolution {
     };
     const id = digest(base);
     const files: FileTreeFile[] = [];
-    if (policy)
+    const ts = typeof draft.source === 'string';
+    if (policy && ts) files.push(textFile('policy.ts', string(draft.source)));
+    else if (policy)
       files.push(file('flow', { steps: draft.steps!, output: draft.output! }));
     if (state)
       files.push(
@@ -259,6 +262,8 @@ export class StrategyEvolution {
       );
     if (history.size) files.push(file('restore', { revisionRef: null }));
     const allowed = files.map((item) => item.path);
+    const guide = policy && ts && this.rules.reflection.policyGuide;
+    if (guide) files.push(textFile('typescript-policy.md', guide));
     files.push(
       file('inspect', {
         ...base,
@@ -271,6 +276,24 @@ export class StrategyEvolution {
             value.id,
           ]),
         ),
+        ...(policy && ts
+          ? {
+              ...(guide
+                ? { guide: 'candidate/policy/typescript-policy.md' }
+                : {}),
+              contracts: Object.fromEntries(
+                Object.entries(this.initial.requirements).map(
+                  ([name, contract]) => [
+                    name,
+                    {
+                      input: contract.input_schema,
+                      output: contract.output_schema,
+                    },
+                  ],
+                ),
+              ),
+            }
+          : {}),
         stateFields: Object.keys(
           object(object(draft.state_schema).properties ?? {}),
         ),
@@ -310,7 +333,9 @@ export class StrategyEvolution {
         }
         const body = structuredClone(draft);
         const proposed: JsonObject = { ...this.triggers };
-        if (policy) {
+        if (policy && ts) {
+          body.source = readText(updated, 'policy/policy.ts');
+        } else if (policy) {
           const flow = read(updated, 'policy/flow.json');
           unknownKeys(flow, ['steps', 'output'], 'flow');
           if (!Object.hasOwn(flow, 'steps') || !Object.hasOwn(flow, 'output'))

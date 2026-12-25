@@ -53,7 +53,13 @@ import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
+export interface CallSources {
+  policySources: string[];
+  policySourceBase?: string;
+}
+
 export interface CallExecutorOptions {
+  policyRejections?: boolean;
   evidenceTime?: () => number;
   records: ExperimentRecords;
   protocolDigest?: string;
@@ -62,7 +68,7 @@ export interface CallExecutorOptions {
   policyRevision?(): string | null;
   repairs?: ReadonlyMap<string, JsonObject>;
   grantedFields?(binding: string): string[];
-  sources?: ReadonlyMap<string, string[]>;
+  sources?: ReadonlyMap<string, CallSources>;
   /** Keep the call's logical identity while leasing the selected live binding. */
   aliases?: ReadonlyMap<string, string>;
   retryCalls?: ReadonlyMap<string, JsonObject>;
@@ -312,6 +318,18 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     };
     const evolutionCall =
       isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
+    const canReject =
+      options.policyRejections &&
+      caller.callId === 'root' &&
+      path?.startsWith('steps/ts-');
+    let handledRejection: OperationRejectedError | undefined;
+    function rejection(name: string, message: string): OperationRejectedError {
+      const error =
+        name === 'AgentDeliveryIncompleteError'
+          ? new AgentDeliveryIncompleteError(message)
+          : new OperationRejectedError(message);
+      return Object.assign(error, { name });
+    }
     const job = (async (): Promise<JsonValue> => {
       let ctx = scopeEvolutionCall(context(bindingId, callId, caller));
       const parentSignal = ctx.signal;
@@ -387,6 +405,17 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           agentInput,
           projectArtifactRef,
         );
+      if (
+        canReject &&
+        sameRequest &&
+        prior?.status === 'failed' &&
+        typeof prior.policyRejection === 'string' &&
+        typeof prior.error === 'string'
+      ) {
+        ctx.signal.throwIfAborted();
+        handledRejection = rejection(prior.policyRejection, prior.error);
+        throw handledRejection;
+      }
       if (sameRequest && prior?.status === 'succeeded') {
         const output = checkedOutput(prior.output);
         if (agentInput?.capture)
@@ -512,9 +541,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(options.protocolDigest
             ? { protocolDigest: options.protocolDigest }
             : {}),
-          ...(path && options.sources?.has(path)
-            ? { policySources: options.sources.get(path)! }
-            : {}),
+          ...(path ? options.sources?.get(path) : undefined),
           pluginId: binding.plugin,
           ...(binding.plugin.startsWith('generated.') &&
           definition.implementationDigest
@@ -722,16 +749,25 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
                     ))
                 ? 'cancelled'
                 : 'failed';
+          const message = records.describeError(error);
+          const rejected =
+            canReject &&
+            status === 'failed' &&
+            error instanceof OperationRejectedError &&
+            (explicit === undefined || explicit === 'failed') &&
+            !parentSignal.aborted;
           if (
             await commit({
               status,
-              error: records.describeError(error),
+              error: message,
+              ...(rejected ? { policyRejection: error.name } : {}),
               measurementRef:
                 error && typeof error === 'object' && 'measurementRef' in error
                   ? String(error.measurementRef)
                   : null,
             })
           ) {
+            if (rejected) handledRejection = rejection(error.name, message);
             const details = {
               ...info,
               label,
@@ -774,6 +810,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               options.diagnose(`rsi/call-${status}`, notificationError);
             }
           }
+          if (handledRejection) throw handledRejection;
           throw error;
         } finally {
           childFailures.delete(callId);
@@ -850,9 +887,11 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     })();
     const supervised = job.catch((error) => {
       const callerCanHandle =
+        (handledRejection !== undefined && error === handledRejection) ||
         (active.has(caller.callId) &&
           error instanceof OperationRejectedError) ||
-        (path?.startsWith('steps/') &&
+        (!canReject &&
+          path?.startsWith('steps/') &&
           error instanceof AgentDeliveryIncompleteError);
       if (!optionalCalls.has(callId) && !callerCanHandle)
         options.onFailure(error, caller);

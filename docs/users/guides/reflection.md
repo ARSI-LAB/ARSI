@@ -57,7 +57,7 @@ budget: { timeoutSeconds: 3600 }
 | `targets.exclude` | No | Map with the same selectors as `include` | Exclude selected resource fields. Excluding a binding with `'*'` or `['*']` conflicts with a parameter grant for that binding. |
 | `targets.config` | No | `'*'` or binding names mapped to nonempty JSON pointer lists | Allow tunable scalars, objects or arrays. Pointers cannot overlap each other or `parameters`. |
 | `targets.parameters` | No | Binding names mapped to pointers and JSON Schema constraints | Restrict configured tunable scalars. |
-| `targets.policy` | No | `true` | Edit steps and final output in `policy/flow.json`. |
+| `targets.policy` | No | `true` | Edit YAML steps and output in `policy/flow.json` or revise [TS code](writing-policies.md#write-a-typescript-policy) in `policy/policy.ts`. |
 | `targets.state` | No | `true` | Add typed fields and initialization rules in `policy/state.json`. Changing a writing step also requires `policy`. |
 | `targets.triggers` | No | Nonempty list of `reflection` or `memory` | Edit only those enabled modules' rules in `policy/triggers.json`. |
 | `targets.plugins.create` | No | `true` | Add a plugin and use it in the flow. Enable `targets.policy` and grant `evolutionScope.plugins.create` in the Recipe. |

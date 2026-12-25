@@ -44,7 +44,7 @@ import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
 import { object, string, digest } from '../../shared/json.js';
 import { readYaml } from '../../shared/yaml.js';
-import { callIdentity, type CallExecutor } from './calls.js';
+import { callIdentity, type CallExecutor, type CallSources } from './calls.js';
 import { ExperimentExecution, waitForExecution } from './execution.js';
 import {
   withSavedExperiment,
@@ -629,6 +629,13 @@ export class Manager {
           };
         }
         const proposed = options.declaration ?? (await readYaml(recipePath));
+        const lockedProgram =
+          object(locked.policy).typescript !== undefined
+            ? new Policy(locked.policy, {
+                sourcePath: string(locked.policySourcePath),
+                contracts: this.options.registry,
+              })
+            : undefined;
         if (locked.trust) {
           const priorBudget = object(object(locked.recipe).budget ?? {});
           const requestedBudget = object(object(proposed).budget ?? {});
@@ -644,6 +651,7 @@ export class Manager {
           }
         }
         recipe = await Recipe.fromJSON(proposed, this.options.registry, {
+          policy: lockedProgram,
           sourcePath: recipePath,
           lockedTrust: object(locked.trust ?? {}),
           rootDirectory: this.rootDirectory,
@@ -716,8 +724,20 @@ export class Manager {
           retrySignal,
           nativeInputs.metadata,
         );
+        if (recipe.policy.isTypescript) {
+          const before = object(locked.recipe),
+            after = object(definition.recipe);
+          for (const k of [
+            'policy',
+            'bindings',
+            'application',
+            'policyExecution',
+          ])
+            if (digest(before[k]) !== digest(after[k]))
+              throw new Error('TS Policy retry cannot change ' + k);
+        }
         if (
-          recipe.reflection?.strategy &&
+          (recipe.reflection?.strategy || recipe.policy.isTypescript) &&
           digest(locked.bindingVersions) !== digest(definition.bindingVersions)
         )
           throw new Error(
@@ -1042,7 +1062,7 @@ export class Manager {
       };
       const sources =
         memory || reflection || limits
-          ? new Map<string, string[]>()
+          ? new Map<string, CallSources>()
           : undefined;
       const {
         calls,
@@ -1053,12 +1073,15 @@ export class Manager {
         evidenceTime,
         bindings: activation.bindings,
         adaptive: {
+          policyRejections: policy.isTypescript,
           sources,
           repairs,
           ...(protocol ? { protocolDigest: digest(protocol) } : {}),
+          ...(reflection || policy.isTypescript
+            ? { policyRevision: () => activation.reflectionRevisionRef }
+            : {}),
           ...(reflection
             ? {
-                policyRevision: () => activation.reflectionRevisionRef,
                 grantedFields: (name) => grantedFields(reflection, name),
               }
             : {}),
@@ -1502,10 +1525,14 @@ export class Manager {
       }
       const result = await businessWait(
         executeControlledPolicy(policy, {
+          policyExecution: recipe.policyExecution,
           continuation: evolution.strategy?.progress,
           traceSources: sources
-            ? (path, paths) => {
-                sources.set(path, paths);
+            ? (path, paths, base) => {
+                sources.set(path, {
+                  policySources: paths,
+                  ...(base ? { policySourceBase: base } : {}),
+                });
               }
             : undefined,
           dispatch,
@@ -1518,7 +1545,12 @@ export class Manager {
           routing: {
             committedOutput(path, binding) {
               // Uncheckpointed Agent receipts require admission and request matching.
-              if (official || reflection || isAgentBinding(binding))
+              if (
+                policy.isTypescript ||
+                official ||
+                reflection ||
+                isAgentBinding(binding)
+              )
                 return undefined;
               const call = retryCalls?.get(path);
               if (call?.status !== 'succeeded' || call.output === undefined)

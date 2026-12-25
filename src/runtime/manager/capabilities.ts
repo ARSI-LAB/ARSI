@@ -81,7 +81,7 @@ export function workerServices(
   return async (
     method: string,
     args: JsonValue[],
-    callback?: (token: string, execution: JsonObject) => Promise<JsonValue>,
+    callback?: (execution: JsonObject) => Promise<void>,
     signal?: AbortSignal,
   ): Promise<JsonValue> => {
     const ctx = signal ? host.extend({ signal }) : host;
@@ -235,10 +235,11 @@ export function workerServices(
       return ctx.readMeasurement(ref);
     }
     if (method === 'withInstance' && callback)
-      return ctx.withInstance(ref, string(args[1]), (execution) =>
-        callback(string(args[2]), execution),
-      );
-    throw new Error('Unsupported Worker capability ' + method);
+      return ctx.withInstance(ref, string(args[1]), async (execution) => {
+        await callback(execution);
+        return null;
+      });
+    throw new Error('Unsupported plugin capability ' + method);
   };
 }
 const authority = Symbol('operation authority');

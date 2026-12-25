@@ -8,15 +8,15 @@ import { object, string } from '../../shared/json.js';
 import { excerpt } from '../../shared/excerpt.js';
 import type { AgentEditingConfig } from './schema.js';
 
-/** The Worker API accepts JSON messages and edits. The host retains the project and commit tools. */
+/** The dynamic plugin API accepts JSON messages and edits. The host retains the project and commit tools. */
 export function createWorkerProposer(
   config: AgentEditingConfig,
   resources: Readonly<Record<string, string>>,
 ): Operation<ProposerInput, ProposerOutput> {
-  const agentRef = string(config.agentRef, 'Worker proposer agentRef');
+  const agentRef = string(config.agentRef, 'Dynamic proposer agentRef');
   if (!Object.hasOwn(resources, config.prompt))
-    throw new Error('Worker proposer needs a sealed prompt resource');
-  const prompt = string(resources[config.prompt], 'Worker proposer prompt');
+    throw new Error('Dynamic proposer needs a sealed prompt resource');
+  const prompt = string(resources[config.prompt], 'Dynamic proposer prompt');
   if (
     config.skills?.length ||
     config.subagents?.length ||
@@ -24,7 +24,7 @@ export function createWorkerProposer(
     config.evidenceView !== 'training-summary'
   )
     throw new Error(
-      'Worker proposer requires training-summary and does not support host skills, subagents or templates',
+      'Dynamic proposer requires training-summary and does not support host skills, subagents or templates',
     );
   return {
     async dispose() {},
@@ -62,7 +62,7 @@ export function createWorkerProposer(
         cwd: ctx.directory,
         message,
       });
-      const proposal = object(JSON.parse(agent.text), 'Worker proposal');
+      const proposal = object(JSON.parse(agent.text), 'Dynamic proposal');
       const rationale = string(proposal.rationale, 'rationale');
       if (!Array.isArray(proposal.edits))
         throw new Error('Expected proposal edits');

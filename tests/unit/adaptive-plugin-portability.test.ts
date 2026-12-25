@@ -97,7 +97,7 @@ test('loads a single plugin in its own experiment without granting permission to
 });
 
 import { pluginExecutor } from '../../src/runtime/services/plugin-execution/executor.js';
-test('I03 E05 reject changed package bytes, grants and immutable aliases before starting a test Worker', async (t) => {
+test('I03 E05 reject changed package bytes, grants and immutable aliases before importing a test instance', async (t) => {
   const f = await wikiFixture({
     plugins: [judge([])],
     patch: {

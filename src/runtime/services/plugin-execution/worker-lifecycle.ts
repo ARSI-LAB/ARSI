@@ -15,7 +15,7 @@ type Job = {
   cancel: () => void;
 };
 type Loaded = (worker: PluginWorker) => Promise<void>;
-/** One scheduler per version. Wait for other calls to settle before replacing an unresponsive process. */
+/** One scheduler per version. Wait for other calls to settle before replacing a cancelled plugin instance. */
 export class ResidentWorker {
   private worker?: PluginWorker;
   private readonly stop = new AbortController();
@@ -41,7 +41,7 @@ export class ResidentWorker {
       grant.maxInFlight ?? Infinity,
     );
     if (!Number.isSafeInteger(limit) || limit <= 0)
-      throw new Error('Invalid Worker concurrency');
+      throw new Error('Invalid plugin concurrency');
     const instance = new ResidentWorker(artifact, scope, limit, loaded);
     instance.worker = await instance.prepare(signal);
     return instance;
@@ -145,7 +145,7 @@ export class ResidentWorker {
   }
   dispose = (): Promise<void> => {
     if (!this.closed) {
-      this.stop.abort(new Error('Worker stopped'));
+      this.stop.abort(new Error('Plugin stopped'));
       this.closed = (async () => {
         await this.replacing;
         await this.worker?.dispose();

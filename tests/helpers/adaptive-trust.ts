@@ -10,7 +10,7 @@ export function processRuntime(): JsonObject {
     maxAddedBindings: 1,
     workerTimeoutSeconds: 20,
     added: { services: [], invoke: [] },
-    execution: { trust: 'cooperative', minimumIsolation: ['separateProcess'] },
+    execution: { trust: 'cooperative', minimumIsolation: [] },
   };
 }
 export async function trustFixture(

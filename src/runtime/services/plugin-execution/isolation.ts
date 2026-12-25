@@ -10,9 +10,10 @@ export function requireIsolation(
   request: IsolationRequest,
   report: IsolationReport,
 ): void {
-  const required = new Set(['separateProcess', ...request.minimumIsolation]);
+  const required = new Set(request.minimumIsolation);
   if (request.trust === 'untrusted')
     for (const guarantee of [
+      'separateProcess',
       'hostileCode',
       'filesystem',
       'network',
@@ -37,10 +38,10 @@ export function requireIsolation(
 }
 export function processIsolation(): IsolationReport {
   return {
-    backend: 'node-ipc',
+    backend: 'in-process',
     version: process.versions.node,
-    supported: ['separateProcess'],
-    effective: ['separateProcess'],
-    configuration: 'minimal-env-v1',
+    supported: [],
+    effective: [],
+    configuration: 'runtime-shared-process-v1',
   };
 }

@@ -146,6 +146,17 @@ The following table lists the top-level Recipe fields. For a complete Recipe exa
 | `pluginRuntime` | No | Configure plugin execution. | Set `execution`, `maxAddedBindings` and `workerTimeoutSeconds`. Use `bindings` to grant `services` and `invoke` per alias, and `added` for new plugins. |
 | `evaluationProtocol` | No | Configure official evaluation. | Specify the evaluator, dataset, splits, scoring, coverage, acceptance and feedback. Leave `stopAtScore` unset for WikiSkill. |
 
+Enable [dynamic plugins](writing-plugins.md#dynamic-plugins-in-the-runtime-process) only for code trusted to run inside the Runtime process. The following example grants no services to new plugins. `workerTimeoutSeconds` bounds asynchronous waits. It cannot stop a blocking loop. Recipes that require `separateProcess` or stronger isolation fail admission. Keep earlier checkpoints with their original executor.
+
+```yaml
+pluginRuntime:
+  execution:
+    trust: cooperative
+    minimumIsolation: []
+  maxAddedBindings: 1
+  workerTimeoutSeconds: 30
+```
+
 - A Recipe's `config` objects configure the selected Application, Policy, or plugin. Each component's configuration Schema defines the fields and their requirements.
   - You can use Schema defaults, and plugin bindings can also inherit the Policy's default configuration.
   - Supply any required parameters still missing after defaults are applied, and adjust other settings as needed.

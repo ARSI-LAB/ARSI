@@ -180,6 +180,7 @@ export function registerArtifact(
             binding,
             digest: worker.digest,
             pid: worker.pid,
+            backend: artifact.isolation.backend,
           });
         },
       );
@@ -189,6 +190,7 @@ export function registerArtifact(
           const result = await worker.execute({
             id: context.callId,
             signal: context.signal,
+            grantedServices: context.grantedServices,
             input,
             service: workerServices(
               context,

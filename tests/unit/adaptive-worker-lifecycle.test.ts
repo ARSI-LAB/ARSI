@@ -3,11 +3,6 @@ import assert from 'node:assert/strict';
 import { ResidentWorker } from '../../src/runtime/services/plugin-execution/worker-lifecycle.js';
 import { buildPlugin } from '../../src/runtime/services/plugin-execution/build.js';
 import { pluginExecutor } from '../../src/runtime/services/plugin-execution/executor.js';
-import {
-  Peer,
-  apiVersion,
-} from '../../src/runtime/services/plugin-execution/ipc.js';
-import type { JsonValue } from '../../src/contracts/index.js';
 const signal = new AbortController().signal;
 const scope = {
   binding: 'plugin',
@@ -20,12 +15,14 @@ test('drains healthy siblings before starting a replacement', async (t) => {
     {
       files: {
         'index.ts': `import type {OperationDefinition} from 'arsi/contracts';
+ import {randomUUID} from 'node:crypto';
+ const instance = randomUUID();
  export default {id:'plugin',contract:{id:'helper',input_schema:true,output_schema:true},configSchema:true,capabilities:{services:['readEvidence'],bindings:{}},concurrency:{maxInFlight:4},
  async create(){return {async execute(input,ctx){
  // Keep A unresponsive even if cancellation interrupts its service request.
  try { await ctx.readEvidence([String(input)]); }
  finally { if(input==='A')await new Promise(()=>{}); }
- return process.pid;
+ return instance;
  },async dispose(){}}}} satisfies OperationDefinition;`,
       },
     },
@@ -75,27 +72,108 @@ test('drains healthy siblings before starting a replacement', async (t) => {
   await assert.rejects(a, /abort/i);
   assert.deepEqual(events, ['A', 'B']);
   unhold();
-  assert.equal(await b, started[0]);
-  assert.notEqual(await c, started[0]);
+  const first = await b;
+  assert.notEqual(await c, first);
   assert.deepEqual(events, ['A', 'B', 'C']);
-  assert.equal(started.length, 2);
+  assert.deepEqual(started, [process.pid, process.pid]);
 });
-test('C07 rejects malformed frames and old callback identities', async () => {
-  const received: JsonValue[] = [];
-  const peer = new Peer(
-    (msg) => received.push(msg),
-    async () => null,
+test('C07 completed calls lose access and cannot mutate host data by reference', async (t) => {
+  const artifact = await buildPlugin(
+    {
+      files: {
+        'index.ts': `import type {OperationDefinition, RuntimeContext} from 'arsi/contracts';
+ let stale:RuntimeContext|undefined;
+ export default {id:'local',contract:{id:'echo',input_schema:true,output_schema:true},configSchema:true,capabilities:{services:['readEvidence'],bindings:{}},
+ async create(){return {async execute(input,c){
+  if(stale) return stale.readEvidence(['old']);
+  stale=c;
+  if (!input || typeof input!=='object'||Array.isArray(input))throw new Error('bad input');
+  input.value='edited';
+  const reply=await c.readEvidence(['current']);
+  if(reply&&typeof reply==='object'&&!Array.isArray(reply))reply.value='edited';
+  return {pid:process.pid,input,reply,privateDirectory:c.directory!==process.cwd()};
+ },async dispose(){}}}} satisfies OperationDefinition;`,
+      },
+    },
+    signal,
   );
-  await assert.rejects(
-    peer.receive({ kind: 'ok', id: 'forged', v: 'old', data: true }),
-    /mismatch/,
-  );
-  await assert.rejects(
-    peer.receive({ kind: 'spoof', id: '1', v: apiVersion, data: 'fake' }),
-    /invalid/i,
-  );
-  assert.deepEqual(received, []);
+  const worker = await pluginExecutor.prepare(artifact, scope, signal);
+  t.after(() => worker.dispose());
+  const input = { value: 'host' };
+  const reply = { value: 'host' };
+  let calls = 0;
+  const run = () =>
+    worker.execute({
+      id: 'reused',
+      signal,
+      input,
+      service: async () => {
+        calls++;
+        return reply;
+      },
+    });
+  assert.deepEqual(await run(), {
+    pid: process.pid,
+    input: { value: 'edited' },
+    reply: { value: 'edited' },
+    privateDirectory: true,
+  });
+  assert.equal(input.value, 'host');
+  assert.equal(reply.value, 'host');
+  await assert.rejects(run(), /abort|expired|denied/i);
+  assert.equal(calls, 1);
 });
+test(
+  'an unresponsive service cannot hold a retired instance open',
+  { timeout: 5000 },
+  async (t) => {
+    const artifact = await buildPlugin(
+      {
+        files: {
+          'index.ts': `import type {OperationDefinition} from 'arsi/contracts';
+ export default {id:'local',contract:{id:'stuck',input_schema:true,output_schema:true},configSchema:true,capabilities:{services:['readEvidence']},async create(){return {async execute(_input,c){return c.readEvidence(['train'])},async dispose(){}}}} satisfies OperationDefinition;`,
+        },
+      },
+      signal,
+    );
+    const instance = await pluginExecutor.prepare(artifact, scope, signal);
+    let release!: () => void;
+    const blocked = new Promise<null>((resolve) => {
+      release = () => resolve(null);
+    });
+    t.after(async () => {
+      release();
+      await instance.dispose();
+    });
+    const cancelled = new AbortController();
+    const running = instance.execute({
+      id: 'call',
+      input: null,
+      signal: cancelled.signal,
+      service: async () => {
+        cancelled.abort();
+        return blocked;
+      },
+    });
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      await assert.rejects(
+        Promise.race([
+          running,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('stalled')), 750);
+          }),
+        ]),
+        /abort/i,
+      );
+      assert.equal(instance.healthy, false);
+    } finally {
+      clearTimeout(timer);
+      release();
+    }
+  },
+);
+
 test('I03 configuration loss blocks worker preparation', async () => {
   const { verifyBackend, cooperative } = await import(
     '../../src/runtime/services/plugin-execution/executor.js'

@@ -55,6 +55,11 @@ branch that reads it.
 
 ## Develop a plugin when authorized
 
+Dynamic plugin code and its tests run in the Runtime process. Use only the
+granted context methods and named plugin resources. Keep state local to the
+instance, respect cancellation and release resources in `dispose`. Avoid
+blocking loops, process-wide changes and direct access to host data.
+
 Choose the operation before calling `plugin_scaffold`.
 
 - **Create** a new binding when `permissions.create` allows the contract. Use a
@@ -92,7 +97,7 @@ for the reported failure.
 For a private copy of `proposer.agent`, supply a named prompt in `resources`,
 set `evidenceView` to `training-summary` and bind `agentRef`. Check the grants
 for `readCandidate`, `applicationMetadata`, `readEvidence`, `invokeAgent` and
-`proposeCandidate`. The Worker uses JSON edits and cannot use host Skills,
+`proposeCandidate`. The copied plugin uses JSON edits and cannot use host Skills,
 subagents or message templates.
 
 ## Use evidence and verify the draft

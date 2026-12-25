@@ -223,7 +223,7 @@ import { processRuntime } from '../helpers/adaptive-trust.js';
 import { readYaml } from '../../src/shared/yaml.js';
 import { stringify } from 'yaml';
 import { object, string } from '../../src/shared/json.js';
-test('a sealed copied proposer uses its private helper in a real Worker request and submits a typed edit', async (t) => {
+test('a sealed copied proposer uses its private helper in a Runtime call and submits a typed edit', async (t) => {
   const snapshot = await resolvePluginSource(id, registry.identity(id));
   const copied = privateSource(snapshot, ['src/shared/excerpt.ts']);
   copied.files['internal/src/shared/excerpt.ts'] =

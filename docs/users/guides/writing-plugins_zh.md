@@ -162,7 +162,11 @@ Runtime 在调用 `execute(input, context)` 前按契约校验输入，调用结
 | `execute(input, context)` | 完成一次业务调用。                           | 必需，异步返回符合公共契约的输出；`input` 是本次调用的数据。 |
 | `dispose()`               | 释放实例持有的进程、连接和监听器等长期资源。 | 必需，异步完成清理；没有资源时可为空实现。                   |
 
-### 子进程插件
+### Runtime 进程内的动态插件
+
+内置 `PluginExecutor` 在 Runtime 进程内导入封存的插件包。预览、测试和正式调用使用同一后端。每个绑定实例加载独立的模块副本，并获得自己的临时目录 `context.directory`。通过 `context.pluginResources` 读取封存资源。进程工作目录保持不变。
+
+仅启用可以信任其访问 Runtime 内存、环境变量和文件系统的代码。授权检查覆盖通过 Runtime API 发起的调用。插件仍然可能直接干扰进程、读取宿主凭据或终止实验。插件和测试都应检查 `context.signal`，避免阻塞事件循环，并在 `dispose` 中清理资源。超时会撤销服务访问并停用实例，无法强制中断同步代码。
 
 在 `index.ts` 中默认导出 `OperationDefinition`，用 `capabilities.services` 声明所需服务，用 `capabilities.bindings` 声明依赖契约。例如，调用 Agent 时需申请 `invokeAgent`，并将 `agentRef` 映射到 `contract.agent`。Recipe 还需授权该服务和目标别名。
 

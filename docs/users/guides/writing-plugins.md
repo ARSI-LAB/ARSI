@@ -162,7 +162,11 @@ Runtime validates the input against the contract before calling `execute(input, 
 | `execute(input, context)` | Perform one business call.                                                                | Required; asynchronously return output matching the public contract. `input` contains the data for this call. |
 | `dispose()`               | Release instance-owned processes, connections, listeners, and other long-lived resources. | Required; complete cleanup asynchronously. May be empty when there are no resources.                          |
 
-### Subprocess plugins
+### Dynamic plugins in the Runtime process
+
+The built-in `PluginExecutor` imports each sealed package into the Runtime process. Preview, tests and live calls use the same backend. Each binding instance loads a fresh module and gets its own temporary `context.directory`. Use `context.pluginResources` for sealed resources. The process working directory stays unchanged.
+
+Only enable code you trust with the Runtime's memory, environment and filesystem access. Grants apply to calls made through the Runtime API. A plugin can still interfere with the process, read host secrets or terminate the experiment directly. Keep code and tests cooperative, check `context.signal`, avoid blocking the event loop and clean up in `dispose`. A timeout revokes service access and retires the instance. It cannot forcibly interrupt synchronous code.
 
 Export an `OperationDefinition` as the default export of `index.ts`. Declare required services in `capabilities.services` and binding contracts in `capabilities.bindings`. For example, to call an Agent, request `invokeAgent` and map `agentRef` to `contract.agent`. The Recipe must also authorize the service and target alias.
 

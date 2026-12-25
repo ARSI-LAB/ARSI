@@ -1,15 +1,14 @@
-import { randomUUID } from 'node:crypto';
-import { fork } from 'node:child_process';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join, dirname } from 'node:path';
 import { tmpdir } from 'node:os';
-import { fileURLToPath } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import type {
   JsonObject,
   JsonValue,
   IsolationRequest,
+  OperationDefinition,
 } from '../../../contracts/index.js';
-import { object, string, strings, digest } from '../../../shared/json.js';
+import { object, strings, digest } from '../../../shared/json.js';
 import { validate, parseConfig } from '../../../shared/schema.js';
 import {
   processIsolation,
@@ -24,7 +23,12 @@ import {
   type PluginArtifact,
   type WorkerCall,
 } from './artifact.js';
-import { Peer } from './ipc.js';
+import {
+  copyData,
+  inPluginScope,
+  interruptible,
+  type PluginEnvironment,
+} from './proxy.js';
 
 export type WorkerScope = {
   binding: string;
@@ -59,7 +63,7 @@ export interface PluginExecutor {
 }
 export const cooperative: IsolationRequest = {
   trust: 'cooperative',
-  minimumIsolation: ['separateProcess'],
+  minimumIsolation: [],
 };
 export async function verifyBackend(
   request: IsolationRequest,
@@ -75,13 +79,37 @@ export async function verifyBackend(
 }
 const source = import.meta.url.endsWith('.ts');
 const extension = source ? 'ts' : 'js';
-async function spawn(
+async function withDeadline<T>(
+  parent: AbortSignal,
+  ms: number,
+  run: (signal: AbortSignal) => Promise<T>,
+): Promise<T> {
+  parent.throwIfAborted();
+  const deadline = new AbortController();
+  const timer = setTimeout(
+    () => deadline.abort(new DOMException('Plugin timeout', 'TimeoutError')),
+    ms,
+  );
+  try {
+    return await run(AbortSignal.any([parent, deadline.signal]));
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+type PluginModule = {
+  definition: OperationDefinition;
+  tests: (() => Promise<{ default: unknown }>)[];
+};
+
+/** A fresh module URL gives each binding its own module state without changing process.cwd(). */
+async function loadInstance(
   bundle: Bundle,
   scope: WorkerScope,
   signal: AbortSignal,
   artifact?: PluginArtifact,
 ) {
-  const dir = await mkdtemp(join(tmpdir(), 'arsi-worker-'));
+  const dir = await mkdtemp(join(tmpdir(), 'arsi-plugin-'));
   try {
     const alias = join(dir, 'node_modules', 'arsi');
     await mkdir(alias, { recursive: true });
@@ -135,153 +163,142 @@ async function spawn(
       bundle.isolation,
     );
     signal.throwIfAborted();
-    const child = fork(
-      fileURLToPath(new URL('./worker.' + extension, import.meta.url)),
-      [],
-      {
-        cwd: dir,
-        stdio: ['ignore', 'ignore', 'ignore', 'ipc'],
-        env: {},
-        execArgv: [
-          '--enable-source-maps',
-          ...(source ? ['--import', import.meta.resolve('tsx')] : []),
-        ],
-      },
+    const environment: PluginEnvironment = {
+      directory: dir,
+      binding: scope.binding,
+      experimentId: scope.experimentId,
+      preview: !artifact,
+      resources: Object.freeze(
+        Object.fromEntries(
+          strings(dependencies.resources).map((name) => [
+            name,
+            bundle.files[name]!,
+          ]),
+        ),
+      ),
+    };
+    const entry = pathToFileURL(join(dir, 'dist', 'plugin.mjs')).href;
+    const { definition, tests }: PluginModule = await withDeadline(
+      signal,
+      scope.timeoutMs,
+      (s) => interruptible(s, () => import(entry)),
     );
-    const calls = new Map<
-      string,
-      WorkerCall & { session: string; pending: Set<Promise<JsonValue>> }
-    >();
-    const peer: Peer = new Peer(
-      (message) => {
-        if (child.connected)
-          child.send(message, (error) => {
-            if (error) peer.close(error);
-          });
-      },
-      async (method, data) => {
-        const { callId, args, session } = object(data);
-        const call = calls.get(string(callId));
-        if (!Array.isArray(args)) throw new Error('Invalid service parameters');
-        if (!artifact && method === 'readEvidence') return [];
-        if (!call?.service || call.session !== session || call.signal.aborted)
-          throw new Error('Denied worker service ' + method);
-        const work = call.service(
-          method,
-          args,
-          (token, execution) =>
-            peer.request('use', { session, token, execution }, call.signal),
-          call.signal,
-        );
-        call.pending.add(work);
-        try {
-          return await work;
-        } finally {
-          call.pending.delete(work);
-        }
-      },
-    );
-    const closed = new Promise<void>((resolve) =>
-      child.once('close', () => {
-        peer.close(new Error('Plugin Worker exited'));
-        resolve();
+    if (
+      !definition ||
+      typeof definition.create !== 'function' ||
+      !Array.isArray(tests)
+    )
+      throw new Error('Missing OperationDefinition');
+    const { id, contract, configSchema, capabilities, concurrency } =
+      definition;
+    const meta = metadata(
+      structuredClone({
+        id,
+        contract,
+        configSchema,
+        capabilities,
+        ...(concurrency ? { concurrency } : {}),
       }),
     );
-    child.on('error', (e) => peer.close(e));
-    child.on('message', (msg) => {
-      void peer.receive(msg).catch((e) => {
-        peer.close(e);
-        child.kill('SIGKILL');
-      });
-    });
-    const timed = (signal: AbortSignal) =>
-      AbortSignal.any([signal, AbortSignal.timeout(scope.timeoutMs)]);
+    if (artifact && digest(artifact.metadata) !== digest(meta))
+      throw new Error('Plugin metadata mismatch');
+    const config = parseConfig(meta.configSchema, scope.config);
+    const operation = await withDeadline(signal, scope.timeoutMs, (s) =>
+      inPluginScope(
+        environment,
+        { id: 'create', signal: s, input: null },
+        async (context) => {
+          const instance = await definition.create(config, context);
+          if (
+            !instance ||
+            typeof instance.execute !== 'function' ||
+            typeof instance.dispose !== 'function'
+          )
+            throw new Error('Invalid plugin operation');
+          if (context.signal.aborted) {
+            await instance.dispose();
+            context.signal.throwIfAborted();
+          }
+          return instance;
+        },
+      ),
+    );
+    const active = new Map<string, Promise<JsonValue>>();
+    const lifetime = new AbortController();
     let cleanup: Promise<void> | undefined;
-    let hung = false;
-    async function close(): Promise<void> {
+    let retired = false;
+    const close = async () => {
+      lifetime.abort(new Error('Plugin disposed'));
       try {
-        if (child.connected)
-          await peer.request(
-            'dispose',
-            { id: 'dispose' },
-            AbortSignal.timeout(Math.min(1000, scope.timeoutMs)),
-          );
-      } catch (error) {
-        if (!hung) throw error;
+        await Promise.allSettled(active.values());
+        await withDeadline(
+          new AbortController().signal,
+          Math.min(1000, scope.timeoutMs),
+          (s) => interruptible(s, () => operation.dispose()),
+        );
       } finally {
-        peer.close(new Error('Worker disposed'));
-        if (child.exitCode === null && child.signalCode === null)
-          child.kill('SIGKILL');
-        await closed;
         await rm(dir, { recursive: true, force: true });
       }
-    }
-    const dispose = () => (cleanup ??= close());
-    try {
-      const meta = metadata(
-        await peer.request(
-          'open',
-          {
-            binding: scope.binding,
-            experimentId: scope.experimentId,
-            resources: Object.fromEntries(
-              strings(dependencies.resources).map((path) => [
-                path,
-                bundle.files[path]!,
-              ]),
-            ),
-          },
-          timed(signal),
-        ),
-      );
-      if (artifact && digest(artifact.metadata) !== digest(meta))
-        throw new Error('Worker metadata mismatch');
-      const config = parseConfig(meta.configSchema, scope.config);
-      await peer.request('create', { id: 'create', config }, timed(signal));
-      const worker: PluginWorker = {
-        get healthy() {
-          return !hung && !cleanup && child.connected;
-        },
-        pid: child.pid!,
-        digest: artifact?.digest ?? bundle.inputDigest,
-        dispose,
-        async execute(call) {
-          const { id, input } = call;
-          validate(meta.contract.input_schema, input, 'plugin input');
-          if (!id || calls.has(id))
-            throw new Error('Invalid or duplicate worker call id');
-          const end = new AbortController();
-          const signal = AbortSignal.any([timed(call.signal), end.signal]);
-          const session = randomUUID(),
-            pending = new Set<Promise<JsonValue>>();
-          calls.set(id, { ...call, session, signal, pending });
+    };
+    const worker: PluginWorker = {
+      get healthy() {
+        return !retired && !lifetime.signal.aborted;
+      },
+      pid: process.pid,
+      digest: artifact?.digest ?? bundle.inputDigest,
+      dispose: () => (cleanup ??= close()),
+      async execute(call) {
+        if (!worker.healthy) throw new Error('Plugin disposed or retired');
+        if (!call.id || active.has(call.id))
+          throw new Error('Invalid or duplicate plugin call id');
+        if (active.size >= 128)
+          throw new Error('Too many pending plugin calls');
+        const input = copyData(call.input);
+        validate(meta.contract.input_schema, input, 'plugin input');
+        const parent = AbortSignal.any([call.signal, lifetime.signal]);
+        const work = withDeadline(parent, scope.timeoutMs, async (signal) => {
           try {
-            const output = await peer.request(
-              'execute',
-              { id, input, session },
-              signal,
-              () => {
-                hung = true;
-              },
+            const output = await inPluginScope(
+              environment,
+              { ...call, signal, input },
+              async (ctx) => copyData(await operation.execute(input, ctx)),
             );
+            signal.throwIfAborted();
             validate(meta.contract.output_schema, output, 'plugin output');
             return output;
           } finally {
-            calls.delete(id);
-            end.abort();
-            await Promise.allSettled(pending);
+            if (signal.aborted) retired = true;
           }
-        },
-      };
-      return {
-        worker,
-        meta,
-        test: () => peer.request('test', { id: 'test' }, timed(signal)),
-      };
-    } catch (error) {
-      await dispose().catch(() => {});
-      throw error;
-    }
+        });
+        active.set(call.id, work);
+        try {
+          return await work;
+        } finally {
+          active.delete(call.id);
+        }
+      },
+    };
+    return {
+      worker,
+      meta,
+      test: () =>
+        withDeadline(signal, scope.timeoutMs, (s) =>
+          inPluginScope(
+            environment,
+            { id: 'test', signal: s, input: null },
+            async (ctx) => {
+              for (const load of tests) {
+                ctx.signal.throwIfAborted();
+                const test = (await load()).default;
+                if (typeof test !== 'function')
+                  throw new Error('Test requires a default function');
+                ctx.signal.throwIfAborted();
+                await test(operation, ctx);
+              }
+            },
+          ),
+        ),
+    };
   } catch (error) {
     await rm(dir, { recursive: true, force: true });
     throw error;
@@ -293,7 +310,7 @@ export const pluginExecutor: PluginExecutor = {
     return processIsolation();
   },
   async test(bundle, scope, signal, samples) {
-    const { worker, meta, test } = await spawn(bundle, scope, signal);
+    const { worker, meta, test } = await loadInstance(bundle, scope, signal);
     try {
       await test();
       for (const [i, sample] of samples.entries()) {
@@ -314,7 +331,9 @@ export const pluginExecutor: PluginExecutor = {
     }
   },
   async prepare(artifact, scope, signal) {
-    verifyPluginArtifact(artifact);
-    return (await spawn(artifact, scope, signal, artifact)).worker;
+    const owned = structuredClone(artifact);
+    verifyPluginArtifact(owned);
+    return (await loadInstance(owned, structuredClone(scope), signal, owned))
+      .worker;
   },
 };

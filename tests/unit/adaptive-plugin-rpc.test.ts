@@ -10,7 +10,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 const signal = new AbortController().signal;
-test('reclaims leases on cancellation and Worker loss, including nested local callback failures', async (t) => {
+test('reclaims leases on cancellation and disposal, including nested local callback failures', async (t) => {
   const artifact = await buildPlugin(
     {
       files: {
@@ -19,7 +19,7 @@ export default {id:'use',contract:{id:'use',input_schema:true,output_schema:true
 async create(){return {async execute(input,c){return c.withInstance('candidate','probe',async execution=>{
 if(input==='cancel')await new Promise(()=>{});
 if(input==='fail')throw new Error('failure in callback');
-if(input==='exit')process.exit(1);
+if(input==='dispose')await new Promise(()=>{});
 return execution.status;
 })},async dispose(){}}}} satisfies OperationDefinition;`,
       },
@@ -65,12 +65,37 @@ return execution.status;
       ),
     });
   assert.equal(await execute('normal', signal), 'completed');
+  const other = await pluginExecutor.prepare(
+    artifact,
+    { binding: 'dispose', config: {}, experimentId: 'test', timeoutMs: 5000 },
+    signal,
+  );
+  t.after(() => other.dispose());
+  const ready = new Promise<void>((resolve) => {
+    acquired = resolve;
+  });
+  const running = other.execute({
+    id: 'closing',
+    input: 'dispose',
+    signal,
+    service: workerServices(
+      ctx,
+      { candidateRef: 'candidate' },
+      { services: ['withInstance'], invoke: [] },
+      { services: ['withInstance'] },
+    ),
+  });
+  const rejected = assert.rejects(running, /dispos|abort/i);
+  await ready;
+  await other.dispose();
+  await rejected;
+  assert.equal(open, 0);
+  acquired = () => {};
+
   await assert.rejects(execute('fail', signal), /failure in callback/);
   const controller = new AbortController();
   acquired = () => controller.abort();
   await assert.rejects(execute('cancel', controller.signal), /aborted/i);
-  assert.equal(open, 0);
-  await assert.rejects(execute('exit', signal), /exit|closed|channel/i);
   assert.equal(open, 0);
   assert.equal(released, 4);
 });

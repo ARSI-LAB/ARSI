@@ -97,6 +97,7 @@ for (const improve of [true, false, null, 'repair'])
  async execute(input,context){
  ${improve === 'repair' && !repair ? "if(process.pid>0)throw new Error('reproducible failure');" : ''}
  if(!input||typeof input!=='object'||Array.isArray(input)||typeof input.measurementRef!=='string')throw new Error('missing evidence');
+ if(!context.grantedServices?.includes('readEvidence')||context.grantedServices.includes('invokeAgent'))throw new Error('Incorrect service view');
  const evidence=await context.readEvidence([input.measurementRef]);
  const marker=JSON.stringify(evidence).match(/failure-([a-f0-9-]+)/)?.[1];
  if(!marker)throw new Error('missing training marker');
@@ -250,7 +251,8 @@ for (const improve of [true, false, null, 'repair'])
         assert.ok(analyze.attemptId);
         assert.equal((await f.manager.facts.list('plugin-repairs')).length, 1);
       }
-      assert.notEqual(load.pid, process.pid);
+      assert.equal(load.pid, process.pid);
+      assert.equal(load.backend, 'in-process');
       assert.equal(analyze.pluginArtifactDigest, load.digest);
       const revision = await f.manager.facts.read(
         'revisions',

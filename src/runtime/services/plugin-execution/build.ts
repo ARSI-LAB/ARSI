@@ -12,7 +12,6 @@ import type {
   IsolationRequest,
 } from '../../../contracts/index.js';
 import { freezeSnapshot, digest } from '../../../shared/json.js';
-import { apiVersion } from './ipc.js';
 import { cooperative, verifyBackend, pluginExecutor } from './executor.js';
 import type { PluginArtifact } from './artifact.js';
 export { verifyPluginArtifact, type PluginArtifact } from './artifact.js';
@@ -35,7 +34,7 @@ const contracts = fileURLToPath(
   ),
 );
 const lock = {
-  apiVersion,
+  apiVersion: 'arsi.plugin/in-process-v1',
   node: process.versions.node,
   platform: process.platform,
   arch: process.arch,

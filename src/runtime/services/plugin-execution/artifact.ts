@@ -1,6 +1,7 @@
 import { defineContract } from '../../../contracts/contract.js';
 import type {
   OperationDefinition,
+  PluginService,
   JsonObject,
   JsonValue,
 } from '../../../contracts/index.js';
@@ -27,16 +28,17 @@ export type WorkerCall = {
   id: string;
   input: JsonValue;
   signal: AbortSignal;
+  grantedServices?: readonly PluginService[];
   service?: (
     method: string,
     args: JsonValue[],
-    callback?: (token: string, execution: JsonObject) => Promise<JsonValue>,
+    callback?: (execution: JsonObject) => Promise<void>,
     signal?: AbortSignal,
   ) => Promise<JsonValue>;
 };
 
 export function parseArtifact(value: unknown): PluginArtifact {
-  const raw = object(value, 'Worker artifact'),
+  const raw = object(value, 'Plugin artifact'),
     report = object(raw.isolation);
   const files: Record<string, string> = {};
   for (const [path, text] of Object.entries(object(raw.files))) {

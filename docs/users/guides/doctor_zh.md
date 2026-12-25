@@ -59,7 +59,7 @@ flowchart TD
 
 1. **加载注册。** CLI 沿用正常 Runtime 注册流程，加载内置组件、`~/.arsi/plugins/<name>/index.mjs` 中的用户扩展，以及 `--plugin-dir` 指定的扩展。
 2. **加载生效 Recipe。** `Recipe.load` 校验 Schema、绑定、契约兼容性、Policy 编译、预算和已启用的 Memory 和 Reflection 资源。
-   - 配置了 `pluginRuntime` 时，doctor 会检查执行后端是否满足隔离要求。内置 Node 后端仅支持协作式插件在独立进程（`separateProcess`）中运行，拒绝 `untrusted` 代码。
+   - 配置了 `pluginRuntime` 时，doctor 会检查执行后端是否满足隔离要求。内置 `in-process` 后端接受 `trust: cooperative` 和 `minimumIsolation: []`。它会在加载动态代码前拒绝 `untrusted` 及任何隔离要求，包括 `separateProcess`。
    - 探测使用合并 Policy 默认配置与 Recipe 覆盖后的配置。
    - 加载失败时输出失败诊断，不再执行组件探测。
 3. **检查已声明的前提。** 对 Application、每个生效绑定及每个已启用的运行时演进模块，检查 Schema 中用 `x-rsi-path` 标记的本地文件或目录是否存在、类型是否正确、是否可读，并检查用 `x-rsi-binding` 标记的字段是否指向实现了指定契约的 Recipe 绑定。

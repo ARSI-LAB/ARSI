@@ -35,7 +35,7 @@ type Incoming = {
   contract: PluginContract;
   added: boolean;
 };
-/** Read all declarations and check the destination graph before any disposable worker starts. */
+/** Read all declarations and check the destination graph before importing any dynamic plugin code. */
 export async function loadPackages(
   provided: JsonObject,
   manifest: JsonObject | undefined,

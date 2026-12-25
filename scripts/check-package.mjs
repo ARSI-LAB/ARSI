@@ -764,8 +764,9 @@ try {
  const generated=await buildPlugin({files:{'index.ts':\`import {defineContract,type OperationDefinition} from 'arsi/contracts';
  export default {id:'consumer.probe',configSchema:true,capabilities:{services:[]},
  contract:defineContract({id:'probe',input_schema:true,output_schema:{type:'number'}}),
- async create(){return {async execute(){return process.pid>0?1:0},async dispose(){}}}} satisfies OperationDefinition;\`},samples:[{input:null,output:1}]},AbortSignal.timeout(20000));
+ async create(){return {async execute(){return process.pid},async dispose(){}}}} satisfies OperationDefinition;\`},samples:[{input:null,output:process.pid}]},AbortSignal.timeout(20000));
  assert.equal(generated.metadata.id,'consumer.probe');
+ assert.equal(generated.isolation.backend,'in-process');
  const {resolvePluginSource,privateSource}=await import(new URL('runtime/loaders/plugin-sources.js',installed));
  const originalProposer=runtime.registry.get('proposer.agent');
  const originalIdentity=runtime.registry.identity(originalProposer.id);

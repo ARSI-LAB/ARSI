@@ -59,7 +59,7 @@ flowchart TD
 
 1. **Load registrations.** The CLI uses the usual Runtime registration to load built-in components, user extensions in `~/.arsi/plugins/<name>/index.mjs` and extensions specified by `--plugin-dir`.
 2. **Load the effective Recipe.** `Recipe.load` validates Schemas, bindings, contract compatibility, Policy compilation, budgets and enabled Memory and Reflection resources.
-   - For Recipes with `pluginRuntime`, doctor checks the requested isolation level. The built-in Node backend supports `separateProcess` for cooperative plugins and rejects `untrusted` code.
+   - For Recipes with `pluginRuntime`, doctor checks the requested isolation level. The built-in `in-process` backend accepts `trust: cooperative` with `minimumIsolation: []`. It rejects `untrusted` and any requested isolation guarantee, including `separateProcess`, before loading dynamic code.
    - Probes use the configuration produced by merging Policy defaults and Recipe overrides.
    - A loading error produces a failed diagnostic and stops component probes.
 3. **Check declared prerequisites.** For the Application, each effective binding and each enabled runtime evolution module, doctor checks local files and directories marked with `x-rsi-path` for existence, type and readability. It checks that fields marked with `x-rsi-binding` name Recipe bindings that implement the declared contracts.

@@ -16,8 +16,7 @@ export default {
  configSchema:{type:'object'},capabilities:{services:[]},
  async create(){return {async execute(input){ if(input==='hang')await new Promise(()=>{}); return process.pid; },async dispose(){}}}
 } satisfies OperationDefinition;`,
-  'tests/load.test.ts':
-    'export default async function test(){ if(process.env.RSI_PRIVATE_MARKER)throw new Error("credential leaked") }',
+  'tests/load.test.ts': `export default async function test(){ if(process.pid!==${process.pid})throw new Error('preview ran outside Runtime') }`,
 };
 const signal = new AbortController().signal;
 const scope = {
@@ -26,11 +25,7 @@ const scope = {
   config: {},
   timeoutMs: 3000,
 };
-test('I04 seals only the tested input and loads outside the host', async (t) => {
-  process.env.RSI_PRIVATE_MARKER = 'host-only';
-  t.after(() => {
-    delete process.env.RSI_PRIVATE_MARKER;
-  });
+test('I04 tests and executes sealed plugins in the Runtime process', async (t) => {
   const artifact = await buildPlugin({ files }, signal);
   assert.equal(artifact.sourceDigest, digest(files));
   assert.ok(artifact.map.length > 0);
@@ -38,8 +33,9 @@ test('I04 seals only the tested input and loads outside the host', async (t) => 
   t.after(() => worker.dispose());
   const pid = await worker.execute({ id: 'a', input: 'pid', signal });
   assert.equal(pid, worker.pid);
-  assert.notEqual(pid, process.pid);
+  assert.equal(pid, process.pid);
   assert.equal(worker.digest, artifact.digest);
+  await assert.rejects(worker.execute({ id: 'b', input: 3, signal }), /input/);
   await assert.rejects(
     worker.execute({
       id: 'timeout',
@@ -60,7 +56,7 @@ test('I04 seals only the tested input and loads outside the host', async (t) => 
     pluginExecutor.prepare(artifact, scope, AbortSignal.abort()),
     /abort/i,
   );
-  await assert.rejects(worker.execute({ id: 'b', input: 3, signal }), /input/);
+  assert.equal(worker.healthy, false);
   assert.throws(
     () => verifyPluginArtifact({ ...artifact, code: artifact.code + ' ' }),
     /digest/,

@@ -170,6 +170,10 @@ test('C03 isolated grants reach only approved model, application and measurement
         proposer.readCandidate(parent),
         /Denied readCandidate/,
       );
+      await assert.rejects(
+        proposer.applicationMetadata(),
+        /Denied applicationMetadata/,
+      );
       const propose = workerServices(
         proposer,
         { parent },
@@ -185,6 +189,10 @@ test('C03 isolated grants reach only approved model, application and measurement
         },
       };
       const result = object(await propose('proposeCandidate', [request]));
+      await assert.rejects(
+        propose('applicationMetadata', []),
+        /Denied plugin capability applicationMetadata/,
+      );
       assert.deepEqual(await propose('proposeCandidate', [request]), result);
       const measure = workerServices(
         ctx,
@@ -233,11 +241,15 @@ test('C03 isolated grants reach only approved model, application and measurement
       ],
       instanceActions: {
         async validate(input, ctx) {
+          const baseline = await ctx.applicationMetadata();
+          assert.equal(baseline.initialCandidateRef, input.parentCandidateRef);
           await ctx.readCandidate(input.parentCandidateRef);
           checks++;
           return { action: 'validate' };
         },
         async commit(input, ctx) {
+          const baseline = await ctx.applicationMetadata();
+          assert.equal(baseline.initialCandidateRef, input.parentCandidateRef);
           commits++;
           const edit = await ctx.workspaces.read(input.editRef);
           const tree = await ctx.artifacts.capture(edit.directory);

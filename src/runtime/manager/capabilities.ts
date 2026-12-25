@@ -268,7 +268,12 @@ export function trainingTasks(dataset: JsonValue | undefined): string[] {
 export function applicationScope(ctx: Scoped): RuntimeContext {
   const parent = ctx[authority];
   if (!parent) return ctx;
-  const services: PluginGrant['services'] = ['readCandidate'];
+  // The Application checks proposed changes and acquired resources against its
+  // own initial candidate. These reads stay local to the Application call.
+  const services: PluginGrant['services'] = [
+    'readCandidate',
+    'applicationMetadata',
+  ];
   if (parent.grant.services.includes('proposeCandidate'))
     services.push('proposeCandidate');
   return ctx.extend({

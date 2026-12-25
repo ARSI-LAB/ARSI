@@ -9,6 +9,7 @@ export default defineConfig({
   esbuild: { jsx: 'automatic' },
   build: {
     outDir: '../dist/src/entries/web/public',
+    license: { fileName: 'third-party-licenses.txt' },
     emptyOutDir: false,
     target: 'es2022',
   },

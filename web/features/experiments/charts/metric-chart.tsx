@@ -9,6 +9,7 @@ import {
   Line,
   LineChart,
   LabelList,
+  Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
@@ -16,7 +17,7 @@ import {
   type MetricRecord,
   type MeasurementSummary,
 } from '../../../api/observation-client';
-import { ChartContainer, ChartTooltip } from '../../../components/ui/chart';
+import { ChartContainer } from '../../../components/ui/chart';
 import {
   Table,
   TableBody,
@@ -625,7 +626,7 @@ export function ScorePlot({
                         width={64}
                         tickFormatter={format}
                       />
-                      <ChartTooltip content={tooltip} />
+                      <Tooltip content={tooltip} />
                       <Bar
                         dataKey="value"
                         fill="var(--color-value)"
@@ -672,7 +673,7 @@ export function ScorePlot({
                         width={64}
                         tickFormatter={format}
                       />
-                      <ChartTooltip content={tooltip} />
+                      <Tooltip content={tooltip} />
                       <Line
                         type="linear"
                         dataKey="value"

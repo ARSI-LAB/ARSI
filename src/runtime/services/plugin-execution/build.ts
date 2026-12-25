@@ -1,5 +1,5 @@
 import { collectDependencies, prepareDependencies } from './dependencies.js';
-import { mkdtemp, rm, mkdir, writeFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, mkdir, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join, relative, dirname, basename } from 'node:path';
@@ -130,7 +130,8 @@ export async function buildPlugin(
   checkSources(files);
   if (!Object.hasOwn(files, entry) || !entry.endsWith('.ts'))
     throw new Error('Missing TypeScript entry');
-  const root = await mkdtemp(join(tmpdir(), 'arsi-build-'));
+  // Give esbuild the same physical base for the generated loader and source files.
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'arsi-build-'));
   try {
     const dependencies = collectDependencies(input);
     const names = dependencies.modules;

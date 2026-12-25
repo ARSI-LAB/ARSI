@@ -159,7 +159,9 @@ test('E06 only verified copies can retain an implementation identity', async () 
   await assert.rejects(draft.capture(tree, signal), /Stale/);
 });
 test('rejects ambiguous source manifests, linked sources and modified source bytes', async (t) => {
-  const directory = await mkdtemp(join(tmpdir(), 'arsi-source-'));
+  const directory = await mkdtemp(
+    join(await realpath(tmpdir()), 'arsi-source-'),
+  );
   t.after(() => rm(directory, { recursive: true, force: true }));
   const identity = registry.identity(id);
   const source = await resolvePluginSource(id, identity);
@@ -186,7 +188,7 @@ test('rejects ambiguous source manifests, linked sources and modified source byt
 });
 
 test('E04 private offline resolution includes the exact transitive dependency bytes', async (t) => {
-  const folder = await mkdtemp(join(tmpdir(), 'arsi-deps-'));
+  const folder = await mkdtemp(join(await realpath(tmpdir()), 'arsi-deps-'));
   t.after(() => rm(folder, { recursive: true, force: true }));
   const lock = collectDependencies({
     files: { 'index.ts': "export {default} from 'ajv';" },
@@ -197,11 +199,12 @@ test('E04 private offline resolution includes the exact transitive dependency by
     /integrity/i,
   );
   await prepareDependencies(folder, lock);
-  const root = await realpath(folder);
-  const resolver = createRequire(join(root, 'plugin.mjs'));
-  const direct = resolver.resolve('ajv');
-  const nested = createRequire(direct).resolve('fast-deep-equal');
-  for (const path of [direct, nested]) assert.ok(path.startsWith(root + sep));
+  const resolver = createRequire(join(folder, 'plugin.mjs'));
+  const direct = await realpath(resolver.resolve('ajv'));
+  const nested = await realpath(
+    createRequire(direct).resolve('fast-deep-equal'),
+  );
+  for (const path of [direct, nested]) assert.ok(path.startsWith(folder + sep));
   assert.equal(typeof resolver('ajv').default, 'function');
   const original = createRequire(import.meta.url).resolve('ajv');
   const before = await readFile(original, 'utf8');

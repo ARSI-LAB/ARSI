@@ -1,5 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { mkdir, mkdtemp, rm, symlink } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   buildPlugin,
   verifyPluginArtifact,
@@ -73,6 +76,26 @@ test('I04 seals only the tested input and loads outside the host', async (t) => 
   await worker.dispose();
   await worker.dispose();
 });
+test('a temporary directory alias does not change a rebuilt plugin digest', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'plugin-build-'));
+  const variable = process.platform === 'win32' ? 'TEMP' : 'TMPDIR';
+  const previous = process.env[variable];
+  t.after(async () => {
+    if (previous === undefined) delete process.env[variable];
+    else process.env[variable] = previous;
+    await rm(root, { recursive: true, force: true });
+  });
+  const directory = join(root, 'build');
+  const alias = join(root, 'alias');
+  await mkdir(directory);
+  await symlink(directory, alias, 'junction');
+  process.env[variable] = directory;
+  const original = await buildPlugin({ files }, signal);
+  process.env[variable] = alias;
+  const rebuilt = await buildPlugin({ files }, signal);
+  assert.equal(rebuilt.digest, original.digest);
+});
+
 test('build rejects invalid paths, type errors, test failures, and aborted calls', async () => {
   await assert.rejects(
     buildPlugin({ files: { ...files, '../escape.ts': 'bad' } }, signal),

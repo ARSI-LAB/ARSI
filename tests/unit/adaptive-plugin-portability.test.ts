@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
+import { mkdtemp, realpath, rm, writeFile, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { buildPlugin } from '../../src/runtime/services/plugin-execution/build.js';
@@ -13,7 +13,7 @@ import {
 import { digest } from '../../src/shared/json.js';
 const signal = new AbortController().signal;
 test('E05 reauthorizes portable code without importing source-run state', async (t) => {
-  const root = await mkdtemp(join(tmpdir(), 'portable-'));
+  const root = await mkdtemp(join(await realpath(tmpdir()), 'portable-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const folder = join(root, 'new');
   const source =

@@ -39,6 +39,8 @@ watchdog:
 
 使用上面的例子时，在 Recipe 旁创建 `watchdog.md`。可以写「评分请求在提交前超时，允许把评分服务的等待时间延长到 120 秒」。这里的 120 秒用于评分请求，YAML 里的 10 分钟用于 Agent 排查故障。如果允许增加实验预算，请在说明中明确授权并写出上限。修复应保留原来的测试集、模型和评分规则。
 
+要让 Watchdog 在生成的插件出错时请求修复，请将 `watchdog.mode` 设为 `repair`，将 `pluginRuntime.maxRepairAttempts` 设为正整数，并授权 [Reflection](reflection_zh.md) 修改该绑定。修复成功后，Runtime 会重试失败的调用。
+
 SDK 使用自定义插件时，通过 `pluginDirectories` 传入插件目录。如果实验依赖只在启动脚本中可用的插件、Policy 或服务，请设置 `watchdog: false`。
 
 ## 查看结果，决定是否接手
@@ -58,7 +60,3 @@ arsi run recipe.yaml --id grading-01 --resume
 ```
 
 要主动停止实验和自动恢复，在运行终端按 Ctrl+C，或在同一工作区执行 `arsi cancel grading-01`。
-
-### 修复失败的生成插件
-
-将 `watchdog.mode` 设为 `repair`，将 `pluginRuntime.maxRepairAttempts` 设为正整数。启用 Reflection 并授予对应实现的编辑权限。对于可复现的故障，Watchdog 可返回 `request-repair`，附失败的 `callId` 和证据，同时保持设置不变。Runtime 将修复限制在这个绑定内，保留原请求和已确认效果，并记录新的尝试。基础模式、结果未知的写入和部分完成的并行工作都会阻止切换实现。额度用完后可激活兼容的已提交祖先。派发状态未知时需先核实。

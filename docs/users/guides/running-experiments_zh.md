@@ -31,9 +31,11 @@
 | `arsi reflection list [experiment-id]` | 列出持久化版本，可按实验筛选。                                                                |
 | `arsi reflection show <revisionID> [--to <directory>]` | 预览修订内容及所选目标的文件变更。 |
 | `arsi reflection apply <revisionID> [--to <directory>]` | 在记录的路径应用修订，或导出到专用目录。参见 [Reflection 指南](reflection_zh.md#将版本应用到后续实验)。 |
+| `arsi reflection evidence <experiment-id>` | 查看插件调用、下游使用情况和正式评测成绩。 |
+| `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | 导出完整策略或单个插件。 |
 | `arsi help [command]`                  | 显示命令列表或指定命令的帮助。                                                                |
 
-写回 Reflection 修订前，先用 `arsi reflection show <revisionID>` 检查目标路径。使用 `proposer: '*'` 的 Agent Policy 可修订你配置的 `prompt`、`skills` 和 `subagents` 资源。如果变更的资源都属于用户，可以原地应用。对内置提示词的修改可用 `arsi reflection apply <revisionID> --to ./exported-resources` 导出。
+写回 Reflection 修订前，先用 `arsi reflection show <revisionID>` 检查目标路径。如果变更的资源都属于用户，可以原地应用。对内置提示词的修改可用 `arsi reflection apply <revisionID> --to ./exported-resources` 导出。
 
 ### 交互式 CLI
 
@@ -96,6 +98,8 @@ arsi show terminal-skills-01
 ## 读取结果与证据
 
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
+
+启用 `evaluationProtocol` 后，只有完整验证集上的平均分严格改善，才会替换当前最佳候选。`official.score` 表示当前最佳候选的验证分数，`official.pendingValidations` 表示待验证数量，`official.testScore` 记录选定最终候选后的测试分数。配置了 `delivery` 时，`finalMeasurement` 显示 `verified` 或 `unmet`。
 
 实验记录和制品保存在 `.rsi/experiments/<experiment-id>/`，请备份整个目录。旧格式实验可用原版本续跑，或换用新 ID 重新运行。
 
@@ -232,21 +236,3 @@ arsi dashboard --port <端口号>
 | 预算耗尽或请求超时                     | 检查操作调用次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
 | 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                           |
 | Memory 或 Reflection 更新被拒绝 | 查看保存的原因。Memory 保留已提交的修改，未完成的调用仍待整理。Reflection 继续使用先前修订。取消或耗尽实验级预算仍会终止实验。 |
-
-### 正式评测
-
-声明 `evaluationProtocol` 后，Manager 将每个已提交候选分配到完整的验证集。为正式评测器使用独立注册身份，接收 `candidateRef` 和 `taskIds` 并返回已记录的 Measurement 引用。每次重复独立调用。宿主核验逐项身份、分数、覆盖范围、调用和内容，重算均分，平分保留原候选。冻结后再派发测试。反馈列表为空时延迟到搜索结束才排名。预算用尽会保留未完成的评测义务。
-
-### G3 Office 验收
-
-在实验所有者确认模型和 DSH 版本、任务 ID、并发、用量、期限、演化范围和信任等级后，才能使用专门的集成入口。协作式 Node 子进程无法隔离恶意代码。将清单、Recipe、目标、训练适配器和原始证据放在 `.rsi/` 下。凭据保存在环境变量中。按获准的部署设置 `MODEL_ENDPOINT`、`MODEL_API_KEY`、`GEPA_WORKBUDDY_SOURCE` 和 `GEPA_WORKBUDDY_CACHE`。
-
-本地 `arsi.g3/v1` 清单固定 `model`、`dshVersion`、`concurrency`、`protocol`、`pluginRuntime`、`evolutionScope` 和 `extension`。用 `bundleDigest`、`targetDigest`、`memoryDigest`、`reflectionDigest` 和 `extensionDigest` 分别锁定原始 Office Bundle、目标、Memory、Reflection 和训练适配器。`directed` 和 `autonomous` 各自声明新的 `id`、相对路径 `recipe`、`recipeDigest`、`goalDigest`、`rounds`、`hours` 和 `tasks`。对解析后的 YAML、捕获的 Bundle 文件以及目标和适配器的 UTF-8 原文计算规范 JSON 摘要。详见[清单检查](../../../tests/helpers/adaptive-office-report.ts)。
-
-先运行一次 `pnpm build`。将 `G3_MANIFEST` 设为已确认的清单路径，执行 `G3_PHASE=directed node --import tsx --test tests/integration/adaptive-office.test.ts`。入口依次调用已构建 CLI 的 `doctor` 和 `run`，每阶段只启动一次。在 `.rsi/reports/g3/<id>/` 查看私有日志和 `report.json`。先定位故障并核对已提交的检查点，再按需设置 `G3_RESUME=1`。恢复保留既有用量和已用时间。
-
-指定任务阶段要求新增插件、下游提案实际使用和独立验证的证据齐全。通过后才以 `G3_PHASE=autonomous` 执行自主阶段，从原始 Bundle 和全新历史开始，允许自主选择不改。分别查看工程结果、已核实的使用和分数。缺失成绩视为未验证。单组 G3 结果无法证明提升的原因。
-
-恢复时，宿主会核对已提交与已发布的候选集合，再根据已核实的回执按顺序复算采纳结果，无需重新派发评测。提交缺失、前任候选错位、平分处理不符或提前出现留出成绩都会阻止恢复。请保留实验目录以便排查。
-
-在清单的 `datasetDigest` 中记录本地 WorkBuddy 源目录的文件树摘要。每次运行保留 `manifest.digest`。恢复和第二阶段都要求清单与批准版本一致。恢复时保留原始预算上限。即使交付指针指向嵌套字段，也必须遵循正式采纳结果。定向验收核对训练读取、同轮 Agent 消息对结果的使用、提案提交、正式回执和任务扣费。

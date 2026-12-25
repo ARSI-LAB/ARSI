@@ -2,18 +2,16 @@
 
 [English](reflection.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-Reflection 可单独调整插件配置参数、修订资源文件，或在同一修订里同时完成两项修改。Runtime 校验提案并用新配置创建插件实例。后续调用会记录实际使用的修订版本。
+Reflection 可在运行中修改插件配置、资源和实现，也可调整 Policy 步骤、State 和触发规则。修订通过 Runtime 校验后生效。
 
-## 在 Policy 和 Recipe 中启用或覆盖 Reflection
+## 启用 Reflection
 
-Reflection 默认**关闭**，由 Recipe 显式开启。Memory 有独立开关。省略 `reflection` 或设为 `false` 时，不调用反思插件，也不生成反思记录。
+Reflection 默认关闭。在 Recipe 中选择一种开启方式。
 
-- 设置 `reflection: true` 即可调整插件可调配置。若 Policy 提供预设，将沿用其中的触发规则、证据过滤、标量限制和预算。预设不能授权编辑文件。
-- 设置 `reflection: { configFile: ./reflection.yaml }` 使用相对于 Recipe 的完整配置文件。该文件替换预设，请保留需要的证据过滤、限制和触发规则。
+- `reflection: true` 允许修改插件标记为可调的配置。若 Policy 提供预设，则沿用其中的触发规则、证据过滤、标量限制和预算。
+- `reflection: { configFile: ./reflection.yaml }` 用指定文件替换预设。修改资源、插件实现或 Policy 时，在该文件中授权。路径相对于 Recipe 所在目录解析。
 
 ### 内置 Policy 默认配置
-
-下列预设仅在开启后生效，均不授权编辑提示词或 Skills。部分示例 Recipe 通过自带配置文件显式开放资源。
 
 | Policy | 预设 |
 | --- | --- |
@@ -26,18 +24,9 @@ Reflection 默认**关闭**，由 Recipe 显式开启。Memory 有独立开关�
 
 ## 配置文件字段说明
 
-省略 `targets` 时只开放标记为 `x-rsi-tunable: true` 的配置。仅配置触发器、证据过滤或预算时也遵守该规则。显式指定 `targets` 会替换默认范围。若希望在授权资源时保留默认可调配置，可加入 `config: '*'`。文件内路径相对于配置文件所在目录解析。详见[运行时演进 Schema](../../../src/contracts/runtime-evolution.ts)。
+省略 `targets` 时，只有标记为 `x-rsi-tunable: true` 的配置可修改。指定 `targets` 会替换默认范围，加入 `config: '*'` 可保留全部可调配置。路径相对于配置文件所在目录解析。详见[配置 Schema](../../../src/contracts/runtime-evolution.ts)。
 
-下例只允许修改修复插件的一个可调数组，每第 3 次进入修复步骤前触发。修订通过后，这一次修复就使用新实例。
-
-```yaml
-trigger: { on: before-step, step: repair, every: 3 }
-targets:
-  config:
-    repairer: [/rules/enabled]
-```
-
-以下 Harness² 风格的配置授权两个 Proposer 各自的本地资源：
+下例允许修改 Harness² 两个 Proposer 的本地资源。
 
 ```yaml
 trigger: { on: loop, every: 2 }
@@ -68,9 +57,11 @@ budget: { timeoutSeconds: 3600 }
 | `targets.exclude` | 否 | 与 `include` 选择器相同的映射 | 排除指定资源字段。用 `'*'` 或 `['*']` 排除整个绑定时，不能同时授权该绑定的参数。 |
 | `targets.config` | 否 | `'*'` 或绑定名到非空 JSON 指针列表的映射 | 允许修改可调标量、对象或数组。指针不能彼此重叠，也不能与 `parameters` 重叠。 |
 | `targets.parameters` | 否 | 绑定名到 JSON 指针和 JSON Schema 约束的映射 | 限制已配置的可调标量。 |
-| `targets.policy` | 否 | `true` | 在 `policy/flow.json` 修改步骤和最终输出。Policy ID、契约、依赖和绑定集合保持不变。 |
+| `targets.policy` | 否 | `true` | 在 `policy/flow.json` 中修改步骤和最终输出。 |
 | `targets.state` | 否 | `true` | 在 `policy/state.json` 增加字段声明和初始化规则。修改写入步骤还需要 `policy` 权限。 |
 | `targets.triggers` | 否 | 由 `reflection` 或 `memory` 组成的非空列表 | 在 `policy/triggers.json` 修改列出的已启用模块的规则。 |
+| `targets.plugins.create` | 否 | `true` | 新增插件并接入流程。需同时启用 `targets.policy`，并在 Recipe 的 `evolutionScope.plugins.create` 中授权。 |
+| `targets.plugins.bindings` | 否 | 绑定名到 `modify`、`replace` 操作列表的映射 | 在 Recipe 的 `evolutionScope.plugins.bindings` 授权范围内修改或替换插件。 |
 
 单个绑定的字段选择语法：
 
@@ -108,10 +99,10 @@ Agent 在 `candidate/parameters/<绑定名>.json` 中修改对应的 JSON 指针
 
 ### 在运行中修订 Policy
 
-在 Recipe 指定的文件中授权联合修订。下例允许修改流程、扩展 State、更新修复提示词和规则列表，以及修改 Reflection 的触发规则。
+下例每调用 3 次 `repair`，就在第 3 次调用前触发 Reflection。修订通过后，当次调用即使用新版本。
 
 ```yaml
-trigger: { on: after-step, step: propose, every: 3 }
+trigger: { on: before-step, step: repair, every: 3 }
 targets:
   config:
     repairer: [/rules/enabled]
@@ -122,15 +113,11 @@ targets:
   triggers: [reflection]
 ```
 
-编辑器从只读的 `policy/inspect.json` 查看活动作用域、依赖、授权和历史版本引用。每个 `boundary` 分隔标记都要留在原来的步骤块中。要在本次执行新增的步骤，将其放在标记右侧。放在左侧的新增步骤等下次进入时执行。已完成的步骤即使从定义中移除也保留提交结果。新增检查不能依赖本次跳过的回顾，即使只有可选分支读取该结果。活动容器、已选分支和触发、证据过滤目标都须保持有效。
+在 `policy/flow.json` 中，插在 `boundary` 之后的步骤本次即可执行，插在之前的步骤下次进入时执行。已完成步骤的结果保留。修改过的触发规则从下个边界重新计数。
 
-Runtime 在提交完整修订前校验最终草稿并准备受影响的插件。自定义 Reflection 插件收到 `draftId` 时须在提案中原样返回，标识父版本、执行边界、授权和证据。发生变化的触发规则从下个边界重新计数。未变规则保留原计数。
+用 `policy_inspect`、`policy_validate` 和 `policy_diff` 检查草稿。修改插件时，先用 `plugin_inspect` 查看权限，用 `plugin_scaffold` 准备源码，再依次运行 `plugin_build`、`plugin_test` 和 `plugin_validate`。最后一次编辑后调用 `plugin_bind`，用 `plugin_diff` 检查变更。
 
-内置编辑器仅获配置授权时也支持回滚。若收到 `policy/restore.json`，编辑器可将 `revisionRef` 设为清单中的祖先版本，不作其他修改，以请求整体回滚。无法唯一确定接续位置时 Runtime 拒绝回滚。已提交的工作、用量、Memory 和最新 State 都保留。活动 Policy 只看到自己声明的字段，重新启用字段后恢复它的值。续跑使用原始 Policy、绑定和已提交的切换记录。仅写回文件无法复现流程、State 或触发规则的修改。
-
-编辑策略草稿时，内置 Reflection Agent 提供三个只读工具，均以 `{}` 调用。`policy_inspect` 列出执行位置、待执行步骤、可用的输出名和授权，`policy_validate` 校验当前草稿，`policy_diff` 预览变更声明、文件、受影响的绑定、新字段和各层后续步骤。预览不会激活修订。Runtime 提交前会再次校验最终捕获的草稿。
-
-续跑时，本地存储从实验历史重建已提交的检查点和激活记录，并核对具体调用尝试和制品。Runtime 可从已提交的快照重建缺失的修订目录。发现意外改动时停止恢复。如果大体积 State 写入的两份副本均丢失，Runtime 会从较早的进度重新计算该纯步骤，核对原始摘要后才能继续，并在历史中记录 `checkpoint.recovered`。缺少必要回执或业务调用结果未知时，先停止恢复，等待核对。已发生的调用和用量继续保留。部分输出使用当前版本的 State 视图，包含已初始化的新字段，排除回滚后隐藏的字段。
+回滚时，将 `policy/restore.json` 的 `revisionRef` 设为 `policy/inspect.json` 列出的祖先版本，不同时提交其他修改。回滚保留已完成的工作、用量和 Memory。重新启用的 State 字段沿用上次的值。
 
 ### `trigger` 字段
 
@@ -153,7 +140,7 @@ Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。
 | `evidence.includeSteps` | 否 | 无重复的 Policy 步骤 ID 数组 | 全部 Policy 步骤 | 仅观察指定步骤内的 Policy 调用（不作用于 Memory 更新回执）。 |
 | `evidence.excludeSteps` | 否 | 无重复的 Policy 步骤 ID 数组 | 无 | 排除指定步骤内的 Policy 调用（例如留出的验证集或测试集步骤）。 |
 
-Runtime 会按 Policy 配置中 `dataset` 的任务划分核对实际 `taskId` 和 `taskIds`，并追踪调用、控制分支、State 字段和测量引用的来源。读取整个 State 时合并所有可见字段的来源。改名步骤不会改变数据权限。独立的训练集评测可以交付，选择依据仍受过滤。
+Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、State 或测量引用得到的派生结果也受相同限制。
 
 **Memory 与留出集隔离**
 
@@ -193,6 +180,8 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 2. 在 Policy 或 Recipe 中设置初值，也可使用 Schema 默认值。Recipe 可通过 `targets.config` 缩小范围，通过 `targets.parameters` 限制标量，通过 `targets.include` 授权文件编辑。
 3. 在 `create(config, context)` 中读取修订后的配置，让后续调用使用新值。
 
+实现 `contract.reflection` 时，若输入含 `draftId`，请在提案中原样返回。
+
 ## 执行结果与持久化
 
 `reflection.agent` 编辑 `candidate/` 中选定的资源。Runtime 在激活修订前校验资源归属和修改后的绑定配置。
@@ -206,19 +195,13 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 实验取消、实验级预算耗尽和关键持久化失败仍会停止实验。版本和运行结果保存在 `.rsi/experiments/<experiment-id>/evolution/`（`revisions/`、`runs/`）下。
 
-在 Dashboard 打开 **Reflection & Memory → Reflection**，按步骤、版本或结果筛选反思记录。每次尝试使用固定标识，显示触发方式、累计次数、耗时、授权来源、证据引用及原因。回滚会保留父版本和恢复来源。激活结果待确认或快照不可用时，不能据此推断策略未使用。
-
-**Show Policy graph** 在父版本和选中版本间切换。流程图自动展开切换时活动的步骤块。公开只读模式隐藏快照写回入口。节点标记新增、修改、删除和下一步。边界列表标出已完成与本轮跳过的步骤。配置和资源差异使用历史快照。**View Reflection call** 打开提出修订的调用。**Execution under this Policy** 中的链接打开具体业务调用尝试，可从 **Call information** 返回当时的 Policy 和绑定版本。
-
-插件在实际读取配置或资源后可调用 `context.reportRevisionUse?.('/historyWindow')`。Runtime 仅保留授权字段。页面区分已记录调用、交付和插件报告的使用。仅凭这些记录无法判断效果是否提升，仍需比较质量和成本。
-
-没有记录时，Dashboard 会区分 Reflection 已关闭和已开启但尚未触发。未记录开关的旧实验会显示状态未知。
+在 Dashboard 的 **Reflection & Memory → Reflection** 中可比较修订，查看各版本下的调用。插件使用配置后可以调用 `context.reportRevisionUse?.('/historyWindow')` 记录用到的字段。用 `arsi reflection evidence <experiment-id>` 查看下游使用情况。
 
 ## 将版本应用到后续实验
 
 ### 从已有策略启动实验
 
-通过 `arsi reflection list <experiment-id>` 选择已激活的版本。以下两种方式都需要注册对应的 Policy 和兼容的插件。Application、任务数据、环境、凭据和预算由新实验的 Recipe 指定。
+用 `arsi reflection list <experiment-id>` 选择已激活的修订。在同一存储中复用时，在新 Recipe 中指定 Policy ID 和修订版本。需要覆盖导入的配置时，使用 `overrides.bindings`。
 
 ```yaml
 policy:
@@ -237,9 +220,7 @@ policy:
   package: ./optimized-strategy
 ```
 
-策略包的 `strategy.json` 带有摘要，包含流程、State 声明和初始化规则、触发规则、绑定身份、选中的可调配置和内嵌资源。请像审查 Recipe 一样审查导入内容。摘要只能校验完整性。不要在提示词和 Skills 中存放凭据。所选资源列表保留原有顺序和空目录。覆盖资源时，相对路径以新 Recipe 所在目录为准。导出时会拒绝检测到的本机路径、实验引用、已知凭据和常见的凭据赋值。
-
-每次启动独立实验都会重新初始化 State，在定义锁中记录来源。候选、测量、进度、Memory 和权限不会继承。请省略有冲突的绑定值，或在 `policy.overrides.bindings` 中显式替换导入字段。普通默认值不会覆盖历史配置。新 Recipe 需显式开启 Reflection。启用的模块会根据新 Policy 校验历史触发器，遇到显式规则冲突会拒绝启动。续跑使用锁定的来源并保留进度。
+如需单独导出插件，追加 `--binding <alias>`，在新 Recipe 中通过 `bindings.<alias>.package` 加载。新实验按策略初始化 State，使用新 Recipe 的权限和预算。
 
 ### 只导出资源文件
 
@@ -263,25 +244,3 @@ policy:
 **需要跨实验持续原地写回时**，建议在编写 Recipe 时就将所有计划演化的资源放入自己项目的专用子目录，并让绑定指向这些副本。启动前运行 `arsi doctor recipe.yaml`，查看 `reflection.targets` 是否提示需要导出内置资源。应用具体修订前，再用 `reflection show` 确认写入路径。
 
 如需恢复基线，请预览并应用初始版本（**Initial version**）。其预览会将所有选中的根与当前目标逐一比较。用 `arsi reflection apply <initialRevisionID> --to ./baseline` 可导出完整基线。项目经验库和共享配置见 [Memory](memory_zh.md)。
-
-## 插件编辑范围
-
-在 Recipe 选定的文件中设置 `targets.plugins.create` 和 `targets.plugins.bindings`。每种操作（`modify` 或 `replace`）均须得到 `evolutionScope.plugins.bindings` 授权。创建还要求 `targets.policy` 和 `evolutionScope.plugins.create`。使用 `evolutionScope.plugins.immutable.bindings` 或 `implementations` 冻结别名或某个实现的全部绑定。Reflection 不能自行增加权限。
-
-### 在草稿中开发插件
-
-显式启用插件目标后，用 `plugin_inspect` 获取 `draftId` 和 `snapshot`，编辑后刷新。将它们与实现 ID 和契约传给 `plugin_scaffold`，再编辑私有文件。对相同插件和配置调用 `plugin_build`、`plugin_test`、`plugin_validate`，每项均要求构建通过测试。用 `plugin_bind` 提交绑定名、插件和配置，通过 `plugin_diff` 检查差异。宿主管理 `plugins/changes.json`，绑定草稿不会改变活动实例。改动源码后需重新绑定。
-
-验证当轮生效时，核对修订、加载的 Worker 和调用回执中的制品摘要，再比对训练引用、新操作输出和后续 Proposer 的实际输入。正式采纳还需要独立的验证决定。
-
-### 限次修复
-
-Runtime 持久化已测试插件的注册信息，在派发 Reflection 前记录修复请求。修复可获得失败步骤、契约、已知的源码位置和输入摘要。修复不能编辑 Policy 流程、State、正式协议或恢复控制。重试原调用前会核对已发布版本和生效版本。前提条件见 [Watchdog 指南](watchdog_zh.md)。
-
-### 导出代码
-
-使用 `arsi reflection export <revisionID> --to <directory>` 导出已提交策略。添加 `--binding <alias>` 可单独写出插件和源码树。含代码策略使用 `rsi.strategy/v2`，每个唯一包在 `plugins/<digest>/` 中保存一份。纯数据策略保留 `rsi.strategy/v1`。文件回写拒绝含生成代码的变更。导出内容包括源码、测试、声明资源和依赖身份。分享前请核查源码中的私有数据。目标实验依据本地权限重新构建并从声明的 State 开始。
-
-`plugin_inspect` 的 `permissions` 列出允许的编辑方式、服务授权、获准依赖的精确版本和绑定数量限制，省略源码目录和凭据。Runtime 仍按原始授权检查实际操作。使用证据要求下游在生产者完成后发出请求。只有相同的状态字段或原样转发的输入时，使用状态仍为未知。
-
-校验草稿时会一起检查之前已生效的插件依赖及其消费者。恢复时，同一逻辑请求复用已确认的服务写入。如果写入结果未确定，或目标版本已失败，自动重试会被阻止。

@@ -59,6 +59,7 @@ flowchart TD
 
 1. **Load registrations.** The CLI uses the usual Runtime registration to load built-in components, user extensions in `~/.arsi/plugins/<name>/index.mjs` and extensions specified by `--plugin-dir`.
 2. **Load the effective Recipe.** `Recipe.load` validates Schemas, bindings, contract compatibility, Policy compilation, budgets and enabled Memory and Reflection resources.
+   - For Recipes with `pluginRuntime`, doctor checks the requested isolation level. The built-in Node backend supports `separateProcess` for cooperative plugins and rejects `untrusted` code.
    - Probes use the configuration produced by merging Policy defaults and Recipe overrides.
    - A loading error produces a failed diagnostic and stops component probes.
 3. **Check declared prerequisites.** For the Application, each effective binding and each enabled runtime evolution module, doctor checks local files and directories marked with `x-rsi-path` for existence, type and readability. It checks that fields marked with `x-rsi-binding` name Recipe bindings that implement the declared contracts.
@@ -248,9 +249,3 @@ Nested limits expire at the first deadline. For Pi, the request's 10 seconds are
 An RSI check timeout produces `failed` because the probe did not finish. The runner waits up to **15 additional seconds** for a cancelled probe to settle. If that wait expires after a timeout, the same check's reason says cleanup could not be confirmed. Final Runtime and temporary-directory cleanup have their own duration.
 
 On Evaluator cancellation, RSI asks the SDK to stop its probes and clean up. The SDK has up to 60 seconds to respond. RSI starts forced process-tree termination when that time expires or when it cannot deliver the cancellation message. Cleanup of Docker daemon resources is unknown after forced termination. The pinned SDK allows 30 seconds to remove probe images. Downloaded base images may stay cached.
-
-## Executor requirements
-
-Recipe loading rejects unmet isolation requirements before initialization. The Node process backend supports `separateProcess`. It provides no hostile-code confinement. A request for `untrusted` execution fails on this backend.
-
-For Recipes with `pluginRuntime`, doctor checks the selected execution backend. A worker launch checks its effective isolation and configuration again before loading code. The built-in backend supports cooperative code in a separate process.

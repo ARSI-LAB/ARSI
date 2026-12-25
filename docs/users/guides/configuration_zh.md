@@ -129,19 +129,22 @@ optimization:
 
 Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getting-started_zh.md#2-编写-recipe-并选择内置-policy)：
 
-| 字段            | 必填 | 职责                                     | 填写方式                                                                                                                                                                     |
-| --------------- | ---- | ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `schemaVersion` | 是   | 指定 Recipe 的格式版本。                 | 填写 Recipe 所使用的协议版本标识，如 `rsi.recipe/v1`（当前仅支持此版本）。                                                                                                   |
-| `id`            | 是   | 为这份实验配置命名。                     | 如 `my-terminal-skills`；某次运行的实验 ID 可通过 CLI 的 `--id` 指定。                                                                                                       |
-| `description`   | 否   | 说明这份配置的用途。                     | 填写一段说明文字。                                                                                                                                                           |
+| 字段            | 必填 | 职责                                     | 填写方式                                                                                                                                                                                                                                    |
+| --------------- | ---- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `schemaVersion` | 是   | 指定 Recipe 的格式版本。                 | 填写 Recipe 所使用的协议版本标识，如 `rsi.recipe/v1`（当前仅支持此版本）。                                                                                                                                                                  |
+| `id`            | 是   | 为这份实验配置命名。                     | 如 `my-terminal-skills`；某次运行的实验 ID 可通过 CLI 的 `--id` 指定。                                                                                                                                                                      |
+| `description`   | 否   | 说明这份配置的用途。                     | 填写一段说明文字。                                                                                                                                                                                                                          |
 | `application`   | 是   | 指定优化对象及其管理方式。               | `plugin` 填 Application ID，如 `application.harness`；`config` 填该实现需要的参数，如 `target`、`baseline`。 详见 [Application](built-in-components_zh.md#application)。                                                                    |
-| `policy`        | 是   | 选择实验流程，并提供流程参数和初始数据。 | `id` 填 Policy ID，如 `policy.wikiskill`；`config` 填Policy规定需要的参数值，如轮数、数据集等；`input` 填Policy规定需要的输入数据，如初始候选等。                            注册 ID 可搭配已提交的 `revision`。独立策略包 `package` 可提供 ID，见 [Reflection](reflection_zh.md)。 |
-| `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                              |
-| `delivery` | 否 | 要求最终候选经过测量。 | 使用 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`，以 JSON Pointer 指向最终输出的字段。Runtime 核对同一实验内的候选、成功且完整的 Measurement 及其调用。修订与续跑均保留此约束。实验记录以 `finalMeasurement` 标记 `verified` 或 `unmet`，部分交付也会标记。 |
-| `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                    |
-| `memory` | 否 | 按边界更新经验。 | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。 |
-| `watchdog` | 否 | 实验出错时自动处理。 | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。 |
-| `reflection` | 否 | 修订获授权的插件配置和资源。 | 省略或设为 `false` 时关闭。设为 `true` 可修改插件可调配置，或用 `{ configFile: ./reflection.yaml }` 指定完整配置并显式授权资源。见 [Reflection](reflection_zh.md)。 |
+| `policy` | 是 | 选择实验流程，提供参数和初始输入。 | 填写 `id`、`config` 和 `input`。复用[已有策略](reflection_zh.md#从已有策略启动实验)时，指定 `id` 和 `revision`，或用 `package` 加载策略包。 |
+| `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                                                                                             |
+| `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。 |
+| `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
+| `memory`        | 否   | 按边界更新经验。                         | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。                                                                                                                                                                   |
+| `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
+| `reflection` | 否 | 启用 [Reflection](reflection_zh.md)。 | 默认关闭。设为 `true` 可修改插件标记为可调的配置，或用 `{ configFile: ./reflection.yaml }` 指定修改范围。 |
+| `evolutionScope` | 否 | 限定插件修改范围。 | 用 `plugins.create` 和 `plugins.bindings` 授权新增和修改，用 `plugins.immutable` 冻结绑定或实现。 |
+| `pluginRuntime` | 否 | 配置插件执行环境。 | 填写 `execution`、`maxAddedBindings` 和 `workerTimeoutSeconds`。在 `bindings` 中按别名授权服务（`services`）和调用目标（`invoke`），用 `added` 指定新增插件的权限。 |
+| `evaluationProtocol` | 否 | 配置正式评测。 | 指定评测器、数据集、数据划分、评分、覆盖、采纳和反馈规则。WikiSkill 需留空 `stopAtScore`。 |
 
 - Recipe 中的 `config` 用来配置所选的 Application、Policy 或插件，具体字段和填写要求由各自的配置 Schema 定义。
   - 填写时可以沿用 Schema 默认值，插件绑定还可继承 Policy 的默认配置；
@@ -149,6 +152,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 
 - `application.plugin`、`policy.id` 和 `bindings.<name>.plugin` 均填写已注册的 ID。
   - 例如，Policy 的评测步骤使用 `use: evaluator`，Recipe 就通过 `bindings.evaluator` 指定该步骤使用的 Evaluator 插件与配置。
+  - 加载插件包时，将 `bindings.<name>.package` 设为相对于 Recipe 的插件目录，省略 `plugin`，在 `pluginRuntime.bindings.<name>` 中授权。
 - Recipe 绑定覆盖 Policy 的 `defaults.bindings`：
   - Policy 已提供默认输入时，可省略对应字段。省略 `plugin` 时继承默认实现。
   - Recipe 和 Policy沿用同一实现时，普通对象递归合并；数组、标量和 null 替换原值。
@@ -391,7 +395,7 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | ----------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | Recipe                                          | `budget.operations`                                | Runtime 操作调用总数上限，包含嵌套调用。                                                                | 无实验级次数上限。                                                                |
 | Recipe                                          | `budget.evaluationRuns`                            | 评测调用总数上限；一次调用可包含多个任务，OperatorBench 的评测和性能分析调用均计入。                    | 无实验级评测次数上限。                                                            |
-| Recipe                                | `budget.evaluationTasks`                           | 启用正式评测协议时，每次调用 AgentBench 训练评测或正式评测前按任务 ID 数量计费。失败的调用也可能消耗额度。 | 无实验级任务次数上限。 |
+| Recipe | `budget.evaluationTasks` | 启用 `evaluationProtocol` 后，AgentBench 训练和正式评测在调用前按任务 ID 数量扣减额度，失败的调用也会计入。 | 无上限。 |
 | Recipe                                          | `budget.elapsedWallMs`                             | 整个实验的经过时间上限，单位毫秒；恢复时包含中断期间，不会重新计时。                                    | 无实验级运行时长上限。                                                            |
 | Recipe                                          | `budget.cleanupReserveMs`                          | 释放实例、关闭插件等清理工作的时长上限，单位毫秒，单独计时。                                            | 无 Runtime 清理期限。                                                             |
 | Pi                                              | `maxTokens`                                        | 单次模型请求的最大输出 Token 数。                                                                       | 不发送输出 Token 上限，由模型服务决定。                                           |
@@ -422,21 +426,3 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedSubtrees`  | 候选编辑最多涉及多少个 Target 条目对应的文件或目录范围。                                                | 不限制这次编辑涉及的 Target 条目数量。                                            |
 
 搜索行为沿用 Codex 原生配置。含专家角色的调用保留父 rollout，供完整上下文的原生委派使用；无角色调用仍使用临时线程。已确认且清理完成的起服失败可被拒绝后继续；SDK 评测失败、取消或清理不明会停止实验。
-
-## 自适应实验权限
-
-Recipe 可用 `evolutionScope.plugins` 限制编辑、`pluginRuntime` 限制执行、`evaluationProtocol` 保留宿主评测权。三个字段独立，省略时保持原有行为。运行协作式插件时，将 `pluginRuntime.execution.trust` 设为 `cooperative`，`minimumIsolation` 设为 `[separateProcess]`。提供非负的 `maxAddedBindings` 和正整数 `workerTimeoutSeconds`。新增绑定默认无特权，只有 `added.services` 和 `added.invoke` 明确授权才开放。已有别名使用同节的 `bindings`。重试时定义锁拒绝权限变化。
-
-在 `invoke` 中列出获准的目标别名。开发时可暂时引用尚未创建的依赖，激活前每条依赖都要与声明的契约匹配。冻结绑定也会冻结它声明的依赖。替换业务 Agent 后，Reflection 仍使用原来的 Agent。
-
-新增或指定绑定的授权项中可用 `maxInFlight` 降低实现的并发上限，插件未声明时默认串行。此队列独立于实验并发。每次调用都有独立取消信号，排队期间也可取消。
-
-### 选择源码与依赖
-
-用相对 Recipe 的 `pluginRuntime.sourceDirectories` 额外提供 `<plugin-id>.json` 快照。每份快照包含 `pluginId`、`implementationDigest`、`entry`、相对路径到 UTF-8 文本的 `files` 映射、`resources`、`readonly` 路径和文件映射的规范摘要 `sourceDigest`。内置和外部快照中应恰有一份匹配。缺少快照时拒绝修改，替换需独立授权。
-
-用 `pluginRuntime.npm` 批准已安装的精确版本，例如 `{"yaml":"2.9.1"}`。编译器仅向临时目录映射获准的包，记录发行包锁文件摘要，不运行安装器或包脚本。依赖缺失时请单独更新受信安装环境。
-
-### 导入插件
-
-将 `bindings.<alias>.package` 设为相对 Recipe 的导出目录，提供本地 `config` 并省略该绑定的 `plugin`。通过 `pluginRuntime.bindings.<alias>` 显式授权运行服务。单插件包必须满足现有 Policy 的要求。整套策略使用 `policy.package` 或 `policy.revision`，两者共用准入检查。新增绑定在没有单独授权时使用目标实验的 `added` 授权。框架核对已安装的执行器、契约、声明依赖和生效关系。后续编辑需另行指定 Reflection 目标。

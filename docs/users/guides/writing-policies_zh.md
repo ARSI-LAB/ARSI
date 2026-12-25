@@ -35,7 +35,7 @@ Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。�
 
 在 `defaults.bindings` 中，插件配置里标有 `x-rsi-path` 的资源路径可以用占据整个值的 `${{ ... }}` 表达式。Recipe 组装时，表达式可通过 `application.plugin` 和 `application.config` 读取已校验的 Application 绑定，并须返回路径字符串。默认相对路径以 Policy 目录为基准。Recipe 显式配置的路径优先，并以 Recipe 目录为基准。对于 `oneOf` 和 `anyOf`，格式等判别字段仍用于选择适用的分支。路径约束（例如 `.json` 后缀）作用于表达式的求值结果。加载器会在解析相对路径前校验完整配置。
 
-Policy 预设可设置证据过滤、触发规则、预算和标量限制。Recipe 可以替换预设，通过 `targets.include` 授权资源，或通过 `targets.config` 选择可调配置。详见 [Reflection 使用指南](reflection_zh.md)。
+Reflection 预设可以指定触发规则、证据过滤、预算和标量限制。Recipe 决定 [Reflection](reflection_zh.md) 可以修改哪些配置和资源。
 
 ## 步骤与数据传递
 
@@ -66,7 +66,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # 当前共享状态
 ```
 
 - 表达式须占据整个字段值，`steps` 只能引用当前区块或外层已完成的步骤。
-- `concat(a, b)` 按顺序拼接两个数组或两个字符串。一个参数是字符串时，另一个也可以是有限数字。例如，当 `state.round` 为 `2` 时，`${{ concat('Proposal round ', state.round) }}` 生成 `Proposal round 2`。数值相加使用 `+`。
+- `concat(a, b)` 可以拼接两个数组、两个字符串，或一个字符串和一个有限数值。
 - 通过 `steps.<id>.status` 判断能否读取步骤输出。`unavailable` 状态会提供 `reason`；`foreach` 的状态为 `partial` 时，可按索引读取成功项。
 - `application.initialCandidate` 标识初始候选，`application.config` 提供已校验的 Application 配置，`loop.index` 表示当前迭代索引。续跑时可以修改 Application 配置，但由该配置决定的 Policy 初始状态值须保持一致。
 
@@ -211,7 +211,3 @@ arsi run my-experiment/recipe.yaml --id baseline-01 --plugin-dir ./my-extension
 ```
 
 更多扩展加载说明见[注册插件](writing-plugins_zh.md#第二步注册插件)。修改未完成实验使用的 Policy 前，先核对[恢复要求](running-experiments_zh.md#取消与恢复)。
-
-受保护实验可请求已授权的训练题。完整验证请求返回不透明投影，测试请求推迟至冻结之后执行。WikiSkill 使用当前候选投影，需留空 `stopAtScore`。Runtime 负责提交正式选择，Policy 可保留自己的搜索偏好。
-
-修订可以在授权边界新增依赖。先调用 `plugin_bind`，再让待执行步骤使用新别名。宿主基于封存契约编译剩余流程，保留已完成步骤的输出，训练步骤无需重跑。可将已有训练步骤的测量引用作为分析器的显式输入。

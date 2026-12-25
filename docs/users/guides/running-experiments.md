@@ -31,9 +31,11 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
 | `arsi reflection show <revisionID> [--to <directory>]` | Preview the revision and changes at the selected destination. |
 | `arsi reflection apply <revisionID> [--to <directory>]` | Apply the revision at its recorded paths or export it to a dedicated directory. See the [Reflection guide](reflection.md#apply-a-revision-to-future-experiments). |
+| `arsi reflection evidence <experiment-id>` | Inspect plugin calls, downstream use and official scores. |
+| `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | Export a strategy or a single plugin. |
 | `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
 
-Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. An Agent Policy using `proposer: '*'` can revise your configured `prompt`, `skills` and `subagents` resources. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
+Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
 
 ### Interactive CLI
 
@@ -96,6 +98,8 @@ arsi show terminal-skills-01
 ## Read results and evidence
 
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.
+
+With `evaluationProtocol`, a candidate must improve the mean score on the full validation split to replace the incumbent. Check `official.score` for the current validation score, `official.pendingValidations` for outstanding evaluations and `official.testScore` for the final test score. If the Recipe requires `delivery`, `finalMeasurement` reports `verified` or `unmet`.
 
 Experiment records and artifacts live in `.rsi/experiments/<experiment-id>/`. Back up the whole directory. For older formats, resume with the original version or start a new run with a different ID.
 
@@ -232,21 +236,3 @@ Metrics that share a display label include their recorded metric names so distin
 | Budget exceeded or request timed out                              | Check the operation and evaluation counts, wall time, individual request time, full Agent time and benchmark time. See [limits](configuration.md#limits-and-budgets). |
 | Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                |
 | Memory or Reflection rejected an update | Check the saved reason. Committed Memory edits survive and unresolved calls remain pending. Reflection keeps the previous revision. Cancellation and experiment-wide budget exhaustion still stop execution. |
-
-### Official evaluation
-
-Declare `evaluationProtocol` to have the Manager assign every submitted candidate to the complete validation split. The evaluator receives `candidateRef` and `taskIds` and returns a recorded Measurement. Give it its own registered identity. Each required repeat is a separate call. The host checks item identities, scores, coverage, call identity and content, recomputes the mean, retains ties, then freezes the incumbent for the test split. An empty feedback list defers ranking until search ends. Budget exhaustion leaves unfinished assignments pending.
-
-### G3 Office acceptance
-
-Use the explicit integration test only after the owner confirms the model and DSH versions, task IDs, concurrency, charges, time limits, edit scope and trust level. A cooperative Node subprocess cannot contain malicious code. Keep the manifest, Recipes, goals, training adapter and raw evidence under `.rsi/`. Keep credentials in the environment. Set `MODEL_ENDPOINT`, `MODEL_API_KEY`, `GEPA_WORKBUDDY_SOURCE` and `GEPA_WORKBUDDY_CACHE` for the approved deployment.
-
-The local `arsi.g3/v1` manifest fixes `model`, `dshVersion`, `concurrency`, `protocol`, `pluginRuntime`, `evolutionScope` and `extension`. Pin the original Office Bundle, target, Memory, Reflection and training adapter using their respective `bundleDigest`, `targetDigest`, `memoryDigest`, `reflectionDigest` and `extensionDigest`. Each of `directed` and `autonomous` specifies a fresh `id`, a relative `recipe`, `recipeDigest`, `goalDigest`, `rounds`, `hours` and `tasks`. Use canonical JSON digests of parsed YAML, captured Bundle files and literal UTF-8 text for each goal and adapter. See [the manifest checks](../../../tests/helpers/adaptive-office-report.ts).
-
-Build once with `pnpm build`. Set `G3_MANIFEST` to the approved manifest path. Run `G3_PHASE=directed node --import tsx --test tests/integration/adaptive-office.test.ts`. The test runs the built CLI's `doctor` and `run` in sequence. Launch it once per stage. Inspect private logs and `report.json` under `.rsi/reports/g3/<id>/`. Resolve failures and verify the last committed checkpoint before setting `G3_RESUME=1`. Existing usage and elapsed time carry over.
-
-The directed run requires a new plugin, a confirmed downstream proposal and independent validation. Repeat with `G3_PHASE=autonomous` only after that run passes. Start with the original Bundle and fresh history. Choosing no edits is allowed. Read engineering success, confirmed use and scores separately. Missing scores are unverified and a single G3 run cannot establish causal improvement.
-
-On recovery the host reconciles the submitted candidate set with the published candidates and replays the ordered decisions from verified receipts without dispatching evaluations. A missing submission, a different prior incumbent, an invalid tie decision or a premature test result blocks recovery. Preserve the experiment directory for diagnosis.
-
-Include `datasetDigest` for the captured local WorkBuddy source tree. Retain `manifest.digest` with each run. Recovery and the second stage require the approved manifest to match. Recovery preserves the original budget ceilings. Delivery follows the official selection even for nested output pointers. Directed acceptance checks a training read, same-round consumption in an Agent message, a submitted proposal, official receipts and task charges.

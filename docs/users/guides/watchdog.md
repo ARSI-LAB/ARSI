@@ -39,6 +39,8 @@ watchdog:
 
 For the example above, create `watchdog.md` beside the Recipe. You might write “If a grading request times out before submission, you may raise the grading service’s request timeout to 120 seconds.” The 120 seconds apply to grading. The 10 minutes in the YAML apply to the Agent’s investigation. If you allow a budget increase, say so explicitly and give an upper limit. Repairs should preserve the test data, model, and grading rules.
 
+To let Watchdog request a repair for a generated plugin, set `watchdog.mode` to `repair`, set `pluginRuntime.maxRepairAttempts` to a positive integer and authorize [Reflection](reflection.md) to edit that binding. After a successful repair, the Runtime retries the failed call.
+
 For custom SDK plugins, pass their directories in `pluginDirectories`. If the experiment depends on plugins, policies, or services available only in the startup script, set `watchdog: false`.
 
 ## Check the outcome and take over if needed
@@ -58,7 +60,3 @@ arsi run recipe.yaml --id grading-01 --resume
 ```
 
 To stop the experiment and automatic recovery yourself, press Ctrl+C in the running terminal or run `arsi cancel grading-01` from the same workspace.
-
-### Repair a failed generated plugin
-
-Set `watchdog.mode` to `repair` and set a positive `pluginRuntime.maxRepairAttempts`. Enable Reflection and grant the affected implementation editing rights. For a reproducible failure, Watchdog can return `request-repair` with the failed `callId` and supporting evidence. It must leave settings unchanged. The Runtime limits the repair to this binding, keeps the request and confirmed effects, and records a new attempt. Basic mode, unknown writes and partially completed parallel work block implementation changes. A compatible committed ancestor can be activated after the allowance is spent. An unresolved dispatch requires reconciliation.

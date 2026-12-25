@@ -35,7 +35,7 @@ Use the optional `require.<name>.binding_schema` to constrain a binding when a P
 
 An inherited resource path in `defaults.bindings` (a plugin configuration field marked `x-rsi-path`) can be a whole-scalar `${{ ... }}` expression. During Recipe assembly, `application.plugin` and `application.config` provide the validated Application binding. The expression must return a path string. Relative defaults resolve from the Policy directory. An explicit Recipe path takes precedence and resolves from the Recipe directory. Within `oneOf` and `anyOf`, fields such as a format discriminator still select the applicable branches. Path constraints such as a `.json` suffix apply to the expression result. The loader validates the complete configuration before resolving relative paths.
 
-The Policy preset can set evidence filters, a trigger, budget and scalar limits. A Recipe can replace it and grant access to resources through `targets.include` or select specific tunable settings through `targets.config`. See the [Reflection guide](reflection.md).
+The Reflection preset can specify a trigger, evidence filters, a budget and scalar limits. The Recipe controls which settings and resources [Reflection](reflection.md) can edit.
 
 ## Steps and data flow
 
@@ -66,7 +66,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # Current shared state
 ```
 
 - Expressions occupy the entire field value. `steps` can reference completed steps in the current or enclosing block.
-- `concat(a, b)` joins two arrays or two strings in order. When one argument is a string, the other can also be a finite number. For example, `${{ concat('Proposal round ', state.round) }}` produces `Proposal round 2` when `state.round` is `2`. Use `+` for numeric addition.
+- `concat(a, b)` joins two arrays or two strings. A string can also be combined with a finite number.
 - Use `steps.<id>.status` to guard access to step output. `unavailable` exposes a `reason`. For a `partial` `foreach`, read successful items by index.
 - `application.initialCandidate` identifies the initial candidate. `application.config` provides the validated Application configuration. `loop.index` is the current iteration index. On resume, Application configuration changes must preserve the initial state values derived from that configuration.
 
@@ -211,7 +211,3 @@ arsi run my-experiment/recipe.yaml --id baseline-01 --plugin-dir ./my-extension
 ```
 
 See [Register the plugin](writing-plugins.md#step-2-register-the-plugin) for more loading details. Before changing a Policy used by an unfinished experiment, check the [recovery requirements](running-experiments.md#cancellation-and-resume).
-
-For a protected run, training requests can use authorized training tasks. Complete validation requests receive opaque projections. Final test requests are deferred until freeze. WikiSkill uses the incumbent projection and requires `stopAtScore` to be unset. Only the Runtime commits official selection. A Policy may keep independent search preferences.
-
-A Revision may add a dependency at an authorized boundary. Use `plugin_bind` before calling the new alias from a pending step. The host compiles the pending flow with the sealed contracts and restores completed outputs without rerunning the training step. Use a training measurement reference from an earlier step as an explicit analyzer input.

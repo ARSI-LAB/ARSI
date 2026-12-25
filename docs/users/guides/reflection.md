@@ -2,18 +2,16 @@
 
 English | [简体中文](reflection_zh.md) · [Getting started](../getting-started.md)
 
-Reflection can tune plugin parameters, edit resource files or do both in a single revision. The Runtime validates proposals and creates plugin instances with the revised configuration. Subsequent calls record the acquired revision.
+Reflection can revise plugin settings, resources and implementations, Policy steps, State and triggers during a run. The Runtime validates each revision before activating it.
 
-## Enable or override Reflection
+## Enable Reflection
 
-Reflection is **off** unless the Recipe opts in. Memory has its own switch. Omitting `reflection` or setting it to `false` creates no Reflection calls or runs.
+Reflection is off by default. Choose one of these settings in the Recipe.
 
-- Set `reflection: true` to edit tunable plugin settings. If present, the Policy preset supplies the trigger, evidence filters, scalar constraints and budget. It cannot authorize file edits.
-- Set `reflection: { configFile: ./reflection.yaml }` to use a complete configuration relative to the Recipe. This replaces the preset. Copy any evidence filters, limits and trigger rules you need.
+- `reflection: true` enables tuning with the Policy’s preset trigger, evidence filters, scalar limits and budget, if provided.
+- `reflection: { configFile: ./reflection.yaml }` replaces the preset. Use this file to authorize edits to resources, plugins or the Policy. The path is relative to the Recipe.
 
 ### Built-in Policy defaults
-
-The following presets apply only after opt-in. No preset grants access to prompts or Skills. Some example Recipes explicitly grant file access in their own configuration.
 
 | Policy | Preset |
 | --- | --- |
@@ -26,18 +24,9 @@ The following presets apply only after opt-in. No preset grants access to prompt
 
 ## Configuration file reference
 
-Omit `targets` to allow only settings marked `x-rsi-tunable: true`. This also applies to files containing only a trigger, evidence filters or budget. Explicit `targets` replaces the default selection. Use `config: '*'` to keep the default settings alongside file grants. Paths in the file resolve relative to its directory. See the [runtime evolution schema](../../../src/contracts/runtime-evolution.ts).
+Omitting `targets` allows edits to settings marked `x-rsi-tunable: true`. Setting `targets` replaces this default. Include `config: '*'` to keep all tunable settings editable. Paths resolve relative to the configuration file. See the [configuration schema](../../../src/contracts/runtime-evolution.ts).
 
-For example, this configuration can change only the repairer's tunable array before every third repair. The revised instance handles that same call if the revision is accepted.
-
-```yaml
-trigger: { on: before-step, step: repair, every: 3 }
-targets:
-  config:
-    repairer: [/rules/enabled]
-```
-
-This Harness²-style configuration grants access to the local resources of its two Proposers:
+This example grants access to the local resources of both Harness² Proposers.
 
 ```yaml
 trigger: { on: loop, every: 2 }
@@ -68,9 +57,11 @@ budget: { timeoutSeconds: 3600 }
 | `targets.exclude` | No | Map with the same selectors as `include` | Exclude selected resource fields. Excluding a binding with `'*'` or `['*']` conflicts with a parameter grant for that binding. |
 | `targets.config` | No | `'*'` or binding names mapped to nonempty JSON pointer lists | Allow tunable scalars, objects or arrays. Pointers cannot overlap each other or `parameters`. |
 | `targets.parameters` | No | Binding names mapped to pointers and JSON Schema constraints | Restrict configured tunable scalars. |
-| `targets.policy` | No | `true` | Edit steps and final output in `policy/flow.json`. Policy ID, contracts, dependencies and binding set stay fixed. |
+| `targets.policy` | No | `true` | Edit steps and final output in `policy/flow.json`. |
 | `targets.state` | No | `true` | Add typed fields and initialization rules in `policy/state.json`. Changing a writing step also requires `policy`. |
 | `targets.triggers` | No | Nonempty list of `reflection` or `memory` | Edit only those enabled modules' rules in `policy/triggers.json`. |
+| `targets.plugins.create` | No | `true` | Add a plugin and use it in the flow. Enable `targets.policy` and grant `evolutionScope.plugins.create` in the Recipe. |
+| `targets.plugins.bindings` | No | Binding names mapped to lists of `modify` or `replace` | Allow edits or replacements within the Recipe’s `evolutionScope.plugins.bindings`. |
 
 Per-binding selector syntax:
 
@@ -108,10 +99,10 @@ The Agent edits JSON pointers in `candidate/parameters/<binding>.json`. Optional
 
 ### Revise a running Policy
 
-Use a Recipe-supplied configuration to authorize a joint edit. This example permits changing the flow, adding State, revising the repair prompt and rule list, and changing the Reflection trigger.
+This configuration runs Reflection before every third call to `repair`. An accepted revision applies to that call.
 
 ```yaml
-trigger: { on: after-step, step: propose, every: 3 }
+trigger: { on: before-step, step: repair, every: 3 }
 targets:
   config:
     repairer: [/rules/enabled]
@@ -122,15 +113,11 @@ targets:
   triggers: [reflection]
 ```
 
-The editor receives a read-only `policy/inspect.json` with the current scopes, dependencies, editable categories and ancestor references. Keep every `boundary` separator in its original block. Insert steps on its right to run them on this visit. Steps inserted on its left first run on the next visit. A deleted completed step stays committed. A new check cannot depend on a skipped review, even in an optional branch. Keep active containers, selected branches and existing trigger and evidence targets valid.
+In `policy/flow.json`, steps inserted after `boundary` can run on the current visit. Steps inserted before it run on the next visit. Completed results are retained. Changed triggers start counting at the next boundary.
 
-The Runtime checks the final draft and each affected plugin before committing the complete revision. Custom Reflection plugins must echo the input `draftId` in the proposal when provided. It identifies the parent, execution boundary, grants and evidence. Changed triggers start counting at the next boundary. Unchanged rules retain their counts.
+Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. For plugin changes, check grants with `plugin_inspect`, prepare the source with `plugin_scaffold`, then run `plugin_build`, `plugin_test` and `plugin_validate`. Call `plugin_bind` after the last edit and inspect `plugin_diff`.
 
-The built-in editor also supports rollback with configuration-only permission. If it receives `policy/restore.json`, it can request an earlier full revision by setting `revisionRef` to a listed ancestor and making no other edits. The Runtime rejects ambiguous continuation points. Rollback keeps committed work, consumption, Memory and the latest State. The active Policy sees only its fields. Reactivating a field restores its value. A retry uses the original Policy and bindings plus committed switches. File-only application cannot reproduce changes to flow, State or triggers.
-
-For a strategy draft, the built-in Reflection Agent offers three read-only tools. Call each with `{}`. `policy_inspect` lists scopes, pending steps, available output names and permissions. `policy_validate` checks the current candidate. `policy_diff` reports changed declarations, files, affected bindings, new fields and the next steps in each active block. These previews do not activate a revision. The Runtime validates the captured final draft again before committing.
-
-On resume, the local store reconstructs committed checkpoints and activations from experiment history. The history pins the exact call attempts and verified artifacts. Missing revision directories are recreated from the committed snapshot. Unexpected edits stop recovery. When both copies of a large State write are lost, the Runtime replays that pure step from earlier progress and requires the original digest before continuing. The history records the repair as `checkpoint.recovered`. A missing required receipt or an unconfirmed business call stops recovery pending reconciliation. Usage and completed external calls stay recorded. Partial output uses the active State view, including newly initialized fields and excluding fields hidden by rollback.
+To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
 
 ### `trigger` fields
 
@@ -153,7 +140,7 @@ Memory runs before Reflection when both match the same boundary.
 | `evidence.includeSteps` | No | Unique `string[]` of Policy step IDs | All Policy steps | Restrict observed Policy calls to the listed steps (does not filter Memory update receipts). |
 | `evidence.excludeSteps` | No | Unique `string[]` of Policy step IDs | None | Exclude Policy calls from the listed steps (for example, validation or test splits). |
 
-Runtime checks actual `taskId` and `taskIds` against the task splits in the Policy configuration’s `dataset`. It tracks dependencies through calls, control flow, State fields and measurement references. Reading all of State combines the sources of every visible field. Renaming a step preserves these restrictions. An independent training evaluation can be shared while its selection rationale stays withheld.
+The Runtime checks `taskId` and `taskIds` against the configured dataset splits. Restrictions also apply to results derived through other steps, State or measurement references.
 
 **Memory and held-out data**
 
@@ -193,6 +180,8 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 2. Set initial values in the Policy or Recipe or supply schema defaults. The Recipe can narrow access with `targets.config`, constrain scalars with `targets.parameters` and grant file edits with `targets.include`.
 3. Read the revised configuration in `create(config, context)` so subsequent calls use the new values.
 
+If you implement `contract.reflection`, return the input `draftId` unchanged whenever it is present.
+
 ## Execution outcomes and persistence
 
 `reflection.agent` edits the selected resources under `candidate/`. The Runtime verifies resource ownership and the revised binding configuration before activation.
@@ -206,19 +195,13 @@ Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Lim
 
 Experiment cancellation, experiment-wide budget exhaustion, and critical persistence errors still stop the experiment. Versions and run results live under `.rsi/experiments/<experiment-id>/evolution/` (`revisions/`, `runs/`).
 
-In the Dashboard, open **Reflection & Memory → Reflection** to filter attempts by step, version or outcome. Each attempt has a stable identity and shows its trigger, cumulative count, duration, permissions, evidence reference and reason when available. A rollback retains its parent and restoration source. Pending activation or missing history leaves use unconfirmed.
-
-**Show Policy graph** switches between the parent and the selected version. The graph opens the blocks active at the switch. Public read-only dashboards hide snapshot application controls. Nodes mark additions, changes, removals and the next step. The boundary lists completed and skipped steps for this visit. Configuration and resource comparisons use historical snapshots. **View Reflection call** opens the proposing call. Links in **Execution under this Policy** open exact business attempts. Return to their Policy and binding versions from **Call information**.
-
-Plugins can call `context.reportRevisionUse?.('/historyWindow')` after consuming a setting or resource. Runtime retains only granted fields. The Dashboard distinguishes recorded calls, delivery and plugin-reported use. Assess improvements separately by comparing quality and cost.
-
-With no records, the Dashboard distinguishes disabled Reflection from an enabled rule that has not fired. Older experiments without a recorded setting show an unknown status.
+In the Dashboard, open **Reflection & Memory → Reflection** to compare revisions and inspect calls under each Policy. Plugins can report that they used a setting with `context.reportRevisionUse?.('/historyWindow')`. Run `arsi reflection evidence <experiment-id>` to check downstream use.
 
 ## Apply a revision to future experiments
 
 ### Start from an earlier strategy
 
-Choose an activated revision with `arsi reflection list <experiment-id>`. Use either source below. Both require the matching registered Policy and compatible plugin identities. Keep the new experiment's Application, dataset, environment, credentials and budget in its Recipe.
+Select an activated revision with `arsi reflection list <experiment-id>`. In the same store, specify the Policy ID and revision in the new Recipe. Use `overrides.bindings` to replace imported settings.
 
 ```yaml
 policy:
@@ -237,9 +220,7 @@ policy:
   package: ./optimized-strategy
 ```
 
-The package contains a digest-checked `strategy.json` with the flow, State declarations and initializers, trigger rules, binding identities, selected tunable settings and embedded resources. Review imported strategy contents as you would a Recipe. A digest checks integrity only. Keep credentials out of prompts and Skills. Selected resource lists retain their order and empty directories. Relative resource overrides resolve from the new Recipe. The exporter rejects detected local paths, experiment references, known credentials and common credential assignments.
-
-Each experiment starts with fresh State and records its source in the definition lock. It inherits no candidates, measurements, progress, Memory or permissions. Omit conflicting binding values or replace imported fields explicitly in `policy.overrides.bindings`. Ordinary defaults cannot replace them. Reflection stays off until enabled in the new Recipe. Enabled modules validate historical triggers against the new Policy and reject conflicting explicit triggers. Resume uses the locked source and preserves progress.
+To export a single plugin, add `--binding <alias>` and load it with `bindings.<alias>.package`. New experiments initialize State from the strategy and use the new Recipe’s permissions and budget.
 
 ### Export resource files only
 
@@ -263,25 +244,3 @@ Use `arsi reflection list <experiment-id>` to find a revision, newest first. A g
 **For repeated in-place updates**, put every resource you intend to evolve in a dedicated subdirectory of your own project when you first write the Recipe. Point the binding at those copies before starting the experiment. Run `arsi doctor recipe.yaml` and check `reflection.targets` for a built-in resource export notice. Use `reflection show` to verify the write destinations for a particular revision.
 
 To restore the baseline, preview and apply the **Initial version**. Its preview compares every selected root with the current destination. Use `arsi reflection apply <initialRevisionID> --to ./baseline` to export the complete baseline. See [Memory](memory.md) for project libraries and sharing.
-
-## Plugin edit scope
-
-Use `targets.plugins.create` and `targets.plugins.bindings` in the Recipe-selected file. Each mode (`modify` or `replace`) must be allowed by `evolutionScope.plugins.bindings`. Creation also requires `targets.policy` and `evolutionScope.plugins.create`. Freeze aliases or all copies of an implementation under `evolutionScope.plugins.immutable.bindings` or `implementations`. Reflection cannot grant itself additional rights.
-
-### Develop a plugin in a draft
-
-With an explicit plugin target, use `plugin_inspect` for the current `draftId` and `snapshot`. Refresh both after editing. Supply them to `plugin_scaffold` with an implementation ID and a contract, then edit the private files. Run `plugin_build`, `plugin_test` and `plugin_validate` with the same plugin and config. Each requires a tested build. Use `plugin_bind` with a binding name, plugin and config, then review `plugin_diff`. The host owns `plugins/changes.json`. Binding alone changes no active operation. Rebind after source edits.
-
-To confirm use in one round, match the Revision's artifact digest to the loaded worker and its call receipt. Check the training reference, the new operation's output and the next Proposer's actual input. Official adoption needs its own validation decision.
-
-### Bounded repair
-
-The Runtime journals tested plugin registrations and records a repair request before dispatching Reflection. A repair receives the failed step, contract, source location when known, and input digest. It cannot edit Policy flow, State, the official protocol or recovery controls. Publication is reconciled with the active revision before retrying the same call. Use the [Watchdog guide](watchdog.md) for prerequisites.
-
-### Export code
-
-Run `arsi reflection export <revisionID> --to <directory>` for a committed strategy. Add `--binding <alias>` to write one plugin and its source tree. Code-bearing strategies use `rsi.strategy/v2` with one copy under `plugins/<digest>/` per unique package. Data-only strategies keep `rsi.strategy/v1`. File application refuses generated code. Exports contain source, tests, declared resources and dependency identities. Review source for private data before sharing. Destination experiments rebuild under local permissions and start from declared State.
-
-The `permissions` result from `plugin_inspect` lists the allowed edit modes and service grants, exact approved dependencies and binding limit. It omits source directories and credentials. The Runtime checks the actual operation against the original grants. Usage evidence requires a downstream request after the producer finished. Matching status fields or a copied input alone leave usage unknown.
-
-Validation checks earlier active plugin dependencies and their consumers together with the draft. Recovery reuses confirmed service writes for the same logical request. An unresolved write or a previously failed version blocks automatic replay.

@@ -162,6 +162,14 @@ Runtime validates the input against the contract before calling `execute(input, 
 | `execute(input, context)` | Perform one business call.                                                                | Required; asynchronously return output matching the public contract. `input` contains the data for this call. |
 | `dispose()`               | Release instance-owned processes, connections, listeners, and other long-lived resources. | Required; complete cleanup asynchronously. May be empty when there are no resources.                          |
 
+### Subprocess plugins
+
+Export an `OperationDefinition` as the default export of `index.ts`. Declare required services in `capabilities.services` and binding contracts in `capabilities.bindings`. For example, to call an Agent, request `invokeAgent` and map `agentRef` to `contract.agent`. The Recipe must also authorize the service and target alias.
+
+Use `context.grantedServices` to check available services and `context.pluginResources` to read named resources. Calls run serially unless the plugin sets `concurrency.maxInFlight`. The Recipe can lower this limit.
+
+Set `pluginRuntime.sourceDirectories` to locate additional source snapshots and `pluginRuntime.npm` to allow exact versions of installed packages. To edit a private copy, pass `source: true` to `plugin_scaffold` and list any shared helpers in `privateHelpers`.
+
 ## Example: Write and use a minimal Proposer
 
 This plugin always keeps the parent candidate to verify registration and calls. It does not need a model.
@@ -504,31 +512,3 @@ Use `runtime.manager.snapshots('memory')` and `runtime.manager.snapshots('reflec
 Registrations in a host only apply to that Runtime. A separately started CLI loads extensions from the default user-level directory, or from directories selected with `--plugin-dir`.
 
 `Recipe.load` assembles and structurally validates the definition without running prerequisite probes. Use `arsi doctor` with the same extension registrations for CLI preflight. Register a `rsi/doctor` handler for component diagnostics. See [Connecting custom components](doctor.md#4-connecting-custom-components) for the public callback and a complete registration example.
-
-## Operation privileges
-
-Declare required `capabilities.services` and config references such as `capabilities.bindings.agentRef` with a contract ID. The host decides which requests are allowed. A declaration alone confers no privileges.
-
-### Build a worker operation
-
-Use a TypeScript `index.ts` with a default export that satisfies `OperationDefinition`. Include `capabilities.services` even when empty. Use local relative imports with `.js` extensions and `arsi/contracts`. A `*.test.ts` module exports a default function taking the operation and the test context. The process provides empty mock evidence. Use samples to check concrete input and output against the contract. Builds use strict NodeNext type checking, ESM bundling and a separate disposable test process. A change in source, tests, config or toolchain invalidates the preview. The running process receives no parent environment variables.
-
-The Reflection scaffold supplies `types.ts`, `schema.ts`, `service.ts`, `index.ts` and a smoke test. A new contract also receives `contract.ts`. Add behavioral tests and request only authorized services. A fresh implementation for an existing binding needs replacement permission and an identical contract.
-
-Declare `capabilities.bindings`, using `{}` for a local operation. For example, `{ agentRef: 'contract.agent' }` resolves the alias from `config.agentRef`. Request `invokeAgent` as well. The approved alias and service must survive every delegation. Cycles, conflicting contracts and unused new bindings block activation.
-
-### Worker services
-
-Worker code uses the scoped context. `withInstance` keeps the callback in the Worker. The host releases the instance on return, cancellation or disconnect. Use `invokeAgent` with an approved alias and a message. The host supplies the project. Custom Agent delivery callbacks, roles and sessions are rejected. For `proposeCandidate` call `context.application({ action: 'proposeCandidate', parentCandidateRef, tree })` with a FileTreeArtifact. The host validates and commits it. Internal measurement writers may create JSON artifacts. Reads require a handle issued to the same call. Unconfirmed writes block replay.
-
-Set `concurrency.maxInFlight` only for a reentrant implementation. Respond to `context.signal` promptly. A Worker that ignores cancellation stops receiving calls while siblings drain. Replacement waits for the prior process to exit. The host checks isolation again before dispatch.
-
-### Modify a private copy
-
-Use `plugin_scaffold` with `source: true`, the current binding, implementation ID and contract. Request helpers such as `src/shared/excerpt.ts` in `privateHelpers` to edit their copies under `internal/`. The original shared modules remain read-only. Update the entry's capability requests and binding references before building. Keep relative imports statically resolvable. Supply every required resource in `resources` when building and binding. Rebind after editing. A matching snapshot grants no runtime privileges.
-
-On a scoped host call, `context.grantedServices` lists the effective services. Use this optional hint to omit optional work, such as reading full metric definitions when only a training summary is authorized. Runtime checks each request independently.
-
-Worker packages receive sealed text by name in `context.pluginResources`. The builder and Worker each use a private copy of the approved offline dependencies and their locked transitive packages. For a copied `proposer.agent`, include the prompt as a named resource, set `evidenceView` to `training-summary` and bind `agentRef`. Request `readCandidate`, `applicationMetadata`, `readEvidence`, `invokeAgent` and `proposeCandidate`. The Worker asks for one JSON proposal with a rationale and complete file edits. It rejects host skills, subagents and message templates. The Application checks the resulting tree.
-
-Scoped evidence reads require training provenance even without an official protocol. Use only artifact handles issued to the call in nested measurement fields. Trusted evaluator adapters can declare `evaluationResources` for scoring inputs in SDK configuration. Runtime checks their identities before and after evaluation.

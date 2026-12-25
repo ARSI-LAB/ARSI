@@ -59,6 +59,7 @@ flowchart TD
 
 1. **加载注册。** CLI 沿用正常 Runtime 注册流程，加载内置组件、`~/.arsi/plugins/<name>/index.mjs` 中的用户扩展，以及 `--plugin-dir` 指定的扩展。
 2. **加载生效 Recipe。** `Recipe.load` 校验 Schema、绑定、契约兼容性、Policy 编译、预算和已启用的 Memory 和 Reflection 资源。
+   - 配置了 `pluginRuntime` 时，doctor 会检查执行后端是否满足隔离要求。内置 Node 后端仅支持协作式插件在独立进程（`separateProcess`）中运行，拒绝 `untrusted` 代码。
    - 探测使用合并 Policy 默认配置与 Recipe 覆盖后的配置。
    - 加载失败时输出失败诊断，不再执行组件探测。
 3. **检查已声明的前提。** 对 Application、每个生效绑定及每个已启用的运行时演进模块，检查 Schema 中用 `x-rsi-path` 标记的本地文件或目录是否存在、类型是否正确、是否可读，并检查用 `x-rsi-binding` 标记的字段是否指向实现了指定契约的 Recipe 绑定。
@@ -248,9 +249,3 @@ doctor 按顺序检查各个绑定。命令总耗时取决于各项检查与清�
 RSI 检查超时会记为 `failed`，表示探测未完成。取消探测后，执行器最多再等待 **15 秒**使其结束。若检查超时且等待结束时探测仍未完成，同一检查项的原因会说明清理无法确认。最后清理 Runtime 和临时目录还需要额外时间。
 
 Evaluator 取消时，RSI 请求 SDK 结束探测并清理资源。SDK 最长有 60 秒响应。超时或取消消息无法送达时，RSI 开始强制终止进程树，此时 Docker daemon 所有资源的清理状态仍为未知。当前固定 SDK 给删除探测镜像的操作 30 秒。下载的基础镜像可能留在缓存中。
-
-## 执行器要求
-
-加载 Recipe 时在初始化前拒绝不满足的隔离要求。Node 子进程后端支持 `separateProcess`，无法提供恶意代码强隔离。该后端拒绝 `untrusted` 执行请求。
-
-配置 `pluginRuntime` 后，doctor 会检查选定的执行后端。启动 Worker 前会再次检查实际隔离能力和配置。内置后端支持在独立进程中运行协作式代码。

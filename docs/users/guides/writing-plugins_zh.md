@@ -162,6 +162,14 @@ Runtime 在调用 `execute(input, context)` 前按契约校验输入，调用结
 | `execute(input, context)` | 完成一次业务调用。                           | 必需，异步返回符合公共契约的输出；`input` 是本次调用的数据。 |
 | `dispose()`               | 释放实例持有的进程、连接和监听器等长期资源。 | 必需，异步完成清理；没有资源时可为空实现。                   |
 
+### 子进程插件
+
+在 `index.ts` 中默认导出 `OperationDefinition`，用 `capabilities.services` 声明所需服务，用 `capabilities.bindings` 声明依赖契约。例如，调用 Agent 时需申请 `invokeAgent`，并将 `agentRef` 映射到 `contract.agent`。Recipe 还需授权该服务和目标别名。
+
+通过 `context.grantedServices` 查看可用服务，通过 `context.pluginResources` 读取命名资源。插件默认串行执行，可用 `concurrency.maxInFlight` 声明并发上限。Recipe 可以进一步降低上限。
+
+用 `pluginRuntime.sourceDirectories` 指定额外的源码快照目录，用 `pluginRuntime.npm` 指定允许使用的已安装依赖及精确版本。编辑私有副本时，向 `plugin_scaffold` 传入 `source: true`，并在 `privateHelpers` 中列出需要复制的共享模块。
+
 ## 示例：编写并使用一个最小 Proposer
 
 这个插件始终保留父候选，用于验证注册和调用流程，不需要模型。
@@ -504,31 +512,3 @@ try {
 宿主中的注册只对该 Runtime 生效。另行启动 CLI 时，将扩展放入默认用户级目录自动加载，或使用 `--plugin-dir` 指定扩展目录。
 
 `Recipe.load` 装配并检查定义的结构，不执行前提探测。需要 CLI 预检时，使用相同的扩展注册运行 `arsi doctor`。注册 `rsi/doctor` 处理器即可提供组件诊断。公开回调和完整注册示例见[自定义组件如何接入 doctor](doctor_zh.md#4-自定义组件如何接入-doctor)。
-
-## Operation 权限
-
-通过 `capabilities.services` 声明所需服务，通过 `capabilities.bindings.agentRef` 等配置引用声明依赖契约 ID。宿主决定允许哪些请求。声明本身不授予权限。
-
-### 构建子进程插件
-
-在 TypeScript `index.ts` 中默认导出满足 `OperationDefinition` 的定义，显式填写 `capabilities.services`，无需服务时填空数组。支持使用带 `.js` 扩展名的本地相对导入和 `arsi/contracts`。`*.test.ts` 默认导出接收操作实例及测试上下文的函数，证据服务返回空的模拟数据。可用样例按契约核验输入输出。构建会执行严格的 NodeNext 类型检查、打包 ESM 并在独立临时进程运行测试。更改源码、测试、配置或工具链会使预览失效。插件进程不继承宿主环境变量。
-
-Reflection 的脚手架包含 `types.ts`、`schema.ts`、`service.ts`、`index.ts` 和冒烟测试。新建契约还会生成 `contract.ts`。补充行为测试，只申请获准服务。为已有绑定从头实现插件时需要替换权限，契约必须完全一致。
-
-插件声明 `capabilities.bindings`，纯本地操作填 `{}`。例如 `{ agentRef: 'contract.agent' }` 从 `config.agentRef` 解析别名，同时要申请 `invokeAgent`。每次转调都要保留相应的别名与服务授权。环形依赖、契约冲突或新增绑定没有消费者时禁止激活。
-
-### Worker 服务
-
-Worker 使用受限上下文。`withInstance` 的回调在 Worker 内执行，返回、取消或断开时宿主释放实例。`invokeAgent` 使用获准别名和消息，项目由宿主提供。不支持自定义 Agent 交付回调、角色和会话。获准 `proposeCandidate` 后，使用 `context.application({ action: 'proposeCandidate', parentCandidateRef, tree })` 提交 FileTreeArtifact，宿主负责校验与提交。内部测量写入方可创建 JSON 制品。读取时需要本次调用签发的句柄。结果未知的写入禁止自动重放。
-
-仅在实现支持重入时设置 `concurrency.maxInFlight`。插件应及时响应 `context.signal`。忽略取消的 Worker 会停止接单，限时等待同实例的其他请求结束。替换前会确认原进程退出，派发前会重新检查隔离条件。
-
-### 修改私有副本
-
-调用 `plugin_scaffold` 时传入 `source: true`、当前绑定、实现 ID 和契约。通过 `privateHelpers` 指定 `src/shared/excerpt.ts` 等辅助模块，在 `internal/` 下编辑私有副本。原共享模块保持只读。构建前更新入口的能力申请和绑定引用，使用可静态解析的相对导入。构建和绑定时用 `resources` 指定所需资源。编辑后重新绑定。匹配到源码不会增加运行权限。
-
-宿主对调用设置权限范围时，`context.grantedServices` 列出有效服务。插件可据此跳过可选工作，例如当只获准读取训练摘要时，省去读取完整指标定义的步骤。Runtime 仍会逐次检查请求。
-
-Worker 通过 `context.pluginResources` 按名称读取封存的文本。构建器和 Worker 各自使用已批准的离线依赖及锁定的传递依赖的私有副本。复制 `proposer.agent` 时，把提示词列为命名资源，设置 `evidenceView` 为 `training-summary`，绑定 `agentRef`，并申请 `readCandidate`、`applicationMetadata`、`readEvidence`、`invokeAgent` 和 `proposeCandidate`。Worker 请求一次 JSON 提案，包含理由和完整文件编辑。它会拒绝宿主技能、子 Agent 和消息模板。Application 校验编辑后的文件树。
-
-即使没有正式协议，受限证据读取也要核对训练来源。测量中的嵌套字段只能引用本次调用获得的制品句柄。可信评测适配器可通过 `evaluationResources` 声明 SDK 配置中的评分资源。Runtime 在评测前后核验其身份。

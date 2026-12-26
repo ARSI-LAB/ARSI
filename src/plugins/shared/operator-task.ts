@@ -46,13 +46,20 @@ export type OperatorCase = {
   validationOnly?: boolean;
 };
 
-const contractSchema = recordSchema({
-  inputs: { type: 'array', minItems: 1, items: tensorSchema },
-  output: {
-    oneOf: [outputTensor, { type: 'array', minItems: 1, items: outputTensor }],
+const contractSchema = recordSchema(
+  {
+    inputs: { type: 'array', minItems: 1, items: tensorSchema },
+    output: {
+      oneOf: [
+        outputTensor,
+        { type: 'array', minItems: 1, items: outputTensor },
+      ],
+    },
+    inputUnmodified: { type: 'boolean' },
+    nonFinite: { const: 'match-reference' },
   },
-  inputUnmodified: { type: 'boolean' },
-});
+  ['inputs', 'output', 'inputUnmodified'],
+);
 const requiredTask = {
   schemaVersion: { const: 'rsi.kernel-task/v1' },
   id: text,

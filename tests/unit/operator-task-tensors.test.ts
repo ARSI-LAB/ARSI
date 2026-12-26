@@ -26,6 +26,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { parseKernelContract } from 'arsi-evaluator';
 import { prepareOperatorCase } from '../../src/plugins/evaluator-operatorbench/kernel-input.js';
 import { parseKernelExecution } from '../../src/plugins/shared/kernel-execution.js';
 import { loadOperatorTask } from '../../src/plugins/shared/operator-task.js';
@@ -39,12 +40,16 @@ async function taskFiles(t: TestContext) {
   t.after(() => rm(directory, { recursive: true, force: true }));
   await writeFile(join(directory, 'problem.py'), '# reference\n');
   await writeFile(join(directory, 'test.py'), '# tests\n');
-  async function load(inputs: unknown[], result: unknown = output) {
+  async function load(
+    inputs: unknown[],
+    result: unknown = output,
+    nonFinite?: unknown,
+  ) {
     const definition = {
       schemaVersion: 'rsi.kernel-task/v1',
       id: 'tensor',
       cases: [selected],
-      contract: { inputs, output: result, inputUnmodified: true },
+      contract: { inputs, output: result, inputUnmodified: true, nonFinite },
     };
     await writeFile(join(directory, 'task.json'), JSON.stringify(definition));
     return loadOperatorTask(directory);
@@ -212,4 +217,21 @@ test('operator task preserves ordered quantized outputs and validates every tens
     load([fp16], [y, { ...scale, dtype: 'float64' }]),
     /operator task/,
   );
+});
+
+test('special tensor values require an explicit match-reference contract', async (t) => {
+  const { load } = await taskFiles(t);
+  const original = await load([fp16]);
+  const special = await load([fp16], output, 'match-reference');
+  assert.notEqual(special.taskDigest, original.taskDigest);
+  const contract = {
+    inputs: [{ ...fp16, contiguous: true }],
+    output,
+    inputUnmodified: true,
+    nonFinite: 'match-reference',
+  };
+  assert.deepEqual(special.definition.contract, contract);
+  const input = { caseId: selected.id, ...contract };
+  assert.deepEqual(parseKernelContract(input), input);
+  await assert.rejects(load([fp16], output, 'ignore'), /nonFinite/);
 });

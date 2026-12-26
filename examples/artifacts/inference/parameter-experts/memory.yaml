@@ -1,0 +1,6 @@
+library: parameter-experts
+trigger: { on: after-step, step: review }
+targets:
+  include: [global, domainA, domainB]
+implementation:
+  config: { agentRef: agent }

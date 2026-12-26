@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -20,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
+  applicationContract,
   RuntimeContext,
   inferencebenchContract,
   type JsonObject,
@@ -45,10 +45,10 @@ test('policy.parameter-agent loads default evolution resources with either Refle
       throw new Error('Loading must not execute plugins');
     },
   };
-  registry.registerApplication({
+  registry.registerOperation({
     ...inactive,
     id: 'custom.application',
-    actions: unusedApplicationActions,
+    contract: applicationContract,
   });
   registry.registerOperation({
     ...inactive,

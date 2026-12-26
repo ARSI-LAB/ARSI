@@ -13,16 +13,14 @@
 // limitations under the License.
 
 import { evaluatorProgress } from '../../../src/plugins/shared/evaluator-adapter/sdk.ts';
+import { applicationContract } from '../../../src/contracts/index.ts';
+import { createEmptyApplication } from '../../helpers/application.ts';
 import assert from 'node:assert/strict';
 import { appendFile, readFile, utimes } from 'node:fs/promises';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { OperationRejectedError } from '../../../src/contracts/runtime/errors.ts';
-import {
-  initializeEmptyApplication,
-  unusedApplicationActions,
-} from '../../helpers/application.ts';
 
 async function evaluate(scenario, ctx, log) {
   if (scenario === 'handled' || scenario === 'operations') {
@@ -65,13 +63,11 @@ async function evaluate(scenario, ctx, log) {
 }
 
 export function register(registry) {
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'test.watchdog-app',
     configSchema: { type: 'object' },
-    actions: {
-      ...unusedApplicationActions,
-      initialize: initializeEmptyApplication,
-    },
+    contract: applicationContract,
+    create: createEmptyApplication,
   });
   registry.registerOperation({
     id: 'test.watchdog-step',

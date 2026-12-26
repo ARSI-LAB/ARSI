@@ -21,7 +21,6 @@ import type {
   AgentOutput,
   AgentbenchInput,
   AgentbenchOutput,
-  ApplicationActions,
   ApplicationInput,
   ApplicationOutput,
   RuntimeContext,
@@ -53,7 +52,6 @@ import type {
 } from '../../src/contracts/index.js';
 import * as contracts from '../../src/contracts/plugin-types/index.js';
 import { validate } from '../../src/shared/schema.js';
-import { Registry } from '../../src/runtime/registry/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { harnessDefinition } from '../../src/plugins/application-harness/index.js';
 import { inferenceDefinition } from '../../src/plugins/application-inference/index.js';
@@ -81,10 +79,6 @@ type IO<D extends OperationDefinition> =
   }
     ? [I, O]
     : never;
-type ApplicationIO<D extends { actions: ApplicationActions<never> }> = [
-  Parameters<D['actions'][keyof ApplicationActions]>[0],
-  Awaited<ReturnType<D['actions'][keyof ApplicationActions]>>,
-];
 type Config<D> = D extends { create(config: infer C, context: never): unknown }
   ? C
   : never;
@@ -338,7 +332,7 @@ export type ConcreteOperationChecks = [
   Check<Equal<IO<typeof piDefinition>, [AgentInput, AgentOutput]>>,
   Check<
     Equal<
-      ApplicationIO<typeof kernelApplicationDefinition>,
+      IO<typeof kernelApplicationDefinition>,
       [ApplicationInput, ApplicationOutput]
     >
   >,
@@ -356,16 +350,10 @@ export type ConcreteOperationChecks = [
   >,
   Check<Equal<MetricSelectorOutput['candidateValue'], number | null>>,
   Check<
-    Equal<
-      ApplicationIO<typeof harnessDefinition>,
-      [ApplicationInput, ApplicationOutput]
-    >
+    Equal<IO<typeof harnessDefinition>, [ApplicationInput, ApplicationOutput]>
   >,
   Check<
-    Equal<
-      ApplicationIO<typeof inferenceDefinition>,
-      [ApplicationInput, ApplicationOutput]
-    >
+    Equal<IO<typeof inferenceDefinition>, [ApplicationInput, ApplicationOutput]>
   >,
   Check<
     Equal<IO<typeof agentbenchDefinition>, [AgentbenchInput, AgentbenchOutput]>
@@ -445,15 +433,11 @@ export type ConcreteOperationChecks = [
   >,
 ];
 
-test('operator plugin definitions use their public contracts', (t) => {
-  const registry = new Registry();
-  t.after(() => registry.dispose());
-  registry.registerApplication(kernelApplicationDefinition);
-  assert.deepEqual(
-    registry.get(kernelApplicationDefinition.id).contract,
-    contracts.applicationContract,
-  );
+test('operator plugin definitions use their public contracts', () => {
   for (const [definition, contract] of [
+    [kernelApplicationDefinition, contracts.applicationContract],
+    [harnessDefinition, contracts.applicationContract],
+    [inferenceDefinition, contracts.applicationContract],
     [operatorbenchDefinition, contracts.operatorbenchContract],
     [operatorProposerDefinition, contracts.operatorProposerContract],
     [operatorSummarizerDefinition, contracts.operatorSummarizerContract],

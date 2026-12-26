@@ -49,18 +49,21 @@ async function fixture(): Promise<string> {
     join(root, 'extension/index.mjs'),
     `
 import { fileURLToPath } from 'node:url';
-const unexpected = async () => { throw Error('Unexpected Application action'); };
 export async function register(registry) {
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'external.application',
+    contract: registry.contract('contract.application'),
     configSchema: { type: 'object', additionalProperties: false },
-    actions: {
-      async initialize(input, context) {
-        const artifact = await context.artifacts.putJson({ kind: 'file-tree', files: [] });
-        return { action: input.action, capabilities: [], target: {},
-          initialCandidateRef: await context.recordCandidate(artifact, null) };
-      },
-      validate: unexpected, commit: unexpected, acquire: unexpected, release: unexpected
+    async create() {
+      return {
+        async execute(input, context) {
+          if (input.action !== 'initialize') throw Error('Unexpected Application action');
+          const artifact = await context.artifacts.putJson({ kind: 'file-tree', files: [] });
+          return { action: input.action, capabilities: [], target: {},
+            initialCandidateRef: await context.recordCandidate(artifact, null) };
+        },
+        async dispose() {},
+      };
     },
   });
   registry.registerPolicy('external.policy', fileURLToPath(new URL('./policy.yaml', import.meta.url)));
@@ -172,7 +175,7 @@ test('a CLI-only workspace can export an offline starter and inspect its measure
   );
 });
 
-test('CLI reports a missing Application action while loading an external plugin', async (t) => {
+test('CLI reports a missing operation factory while loading an external plugin', async (t) => {
   const directory = await mkdtemp(
     join(tmpdir(), 'rsi-incomplete-application-'),
   );
@@ -181,17 +184,15 @@ test('CLI reports a missing Application action while loading an external plugin'
     join(directory, 'index.mjs'),
     `
 export function register(registry) {
-  const unexpected = async () => { throw Error('Unexpected instance creation'); };
-  registry.registerApplication({
-    id: 'external.incomplete', configSchema: {}, create: unexpected,
-    actions: { initialize: unexpected, commit: unexpected, acquire: unexpected, release: unexpected }
+  registry.registerOperation({
+    id: 'external.incomplete', contract: registry.contract('contract.application'), configSchema: {}
   });
 }
 `,
   );
   await assert.rejects(
     runCli(directory, 'catalog', '--plugin-dir', directory),
-    /external\.incomplete.*missing handler for validate/,
+    /external\.incomplete.*create must be a function/,
   );
 });
 

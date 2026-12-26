@@ -15,9 +15,7 @@
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseDocument } from 'yaml';
-import { applicationOperation } from '../../../contracts/plugin-types/application.js';
 import type {
-  ApplicationActions,
   ApplicationInput,
   ApplicationOutput,
   RuntimeContext,
@@ -117,7 +115,7 @@ export async function readTarget(
   } else raw = object(setting, 'target.schema');
   return { raw, target: parseTarget(raw) };
 }
-export interface FileApplicationState {
+interface FileApplicationState {
   services: RuntimeContext;
   baseline: FileApplicationConfig['baseline'];
   target: Target;
@@ -125,8 +123,9 @@ export interface FileApplicationState {
   backend: ApplicationBackend;
   active: Map<string, RuntimeContext>;
 }
-export type FileApplication = FileApplicationState &
-  Operation<ApplicationInput, ApplicationOutput>;
+export type FileApplication = Operation<ApplicationInput, ApplicationOutput> & {
+  readonly target: Target;
+};
 
 async function releaseInstance(
   state: FileApplicationState,
@@ -201,13 +200,16 @@ async function validateSnapshot(
   }
 }
 
-export const fileApplicationActions: ApplicationActions<FileApplicationState> =
-  {
-    async initialize(
-      _input,
-      context,
-      { services, backend, baseline, raw, target },
-    ) {
+async function executeFileApplication(
+  input: ApplicationInput,
+  context: RuntimeContext,
+  state: FileApplicationState,
+): Promise<ApplicationOutput> {
+  context.signal?.throwIfAborted();
+  const { action } = input;
+  switch (action) {
+    case 'initialize': {
+      const { services, backend, baseline, raw, target } = state;
       let artifactRef: string;
       if ('artifactRef' in baseline) artifactRef = baseline.artifactRef;
       else {
@@ -245,8 +247,8 @@ export const fileApplicationActions: ApplicationActions<FileApplicationState> =
       } finally {
         await services.workspaces.release(workspace.ref);
       }
-    },
-    async validate(input, context, state) {
+    }
+    case 'validate': {
       const parent = await context.readCandidate(input.parentCandidateRef);
       await validateSnapshot(
         input,
@@ -256,8 +258,8 @@ export const fileApplicationActions: ApplicationActions<FileApplicationState> =
         state,
       );
       return { action: 'validate' };
-    },
-    async commit(input, context, state) {
+    }
+    case 'commit': {
       const { services } = state;
       const { parentCandidateRef, editRef } = input;
       const parent = await context.readCandidate(parentCandidateRef);
@@ -290,8 +292,8 @@ export const fileApplicationActions: ApplicationActions<FileApplicationState> =
         changes,
       });
       return { action: 'commit', status: 'created', candidateRef, diffRef };
-    },
-    async acquire(input, context, state) {
+    }
+    case 'acquire': {
       const { services, backend, active } = state;
       const instanceId = string(input.instanceId);
       if (input.capability !== backend.capability)
@@ -385,13 +387,15 @@ export const fileApplicationActions: ApplicationActions<FileApplicationState> =
         }
         throw error;
       }
-    },
-    release(input, context, state) {
+    }
+    case 'release':
       return releaseInstance(state, input.instanceId, context);
-    },
-  };
+    default:
+      throw new Error(`Unsupported application action ${String(action)}`);
+  }
+}
 
-export async function disposeFileApplication(
+async function disposeFileApplication(
   state: FileApplicationState,
 ): Promise<void> {
   const { active, backend } = state;
@@ -423,8 +427,9 @@ export async function createFileApplication(
     backend,
     active: new Map(),
   };
-  return Object.assign(
-    state,
-    applicationOperation(fileApplicationActions, state, disposeFileApplication),
-  );
+  return {
+    target,
+    execute: (input, context) => executeFileApplication(input, context, state),
+    dispose: () => disposeFileApplication(state),
+  };
 }

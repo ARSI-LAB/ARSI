@@ -15,11 +15,7 @@
 import { createIsolatedInstance } from '../manager/instances.js';
 import { managedAgentOperation } from '../services/agent-execution/task.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
-import {
-  applicationContract,
-  type ApplicationDefinition,
-} from '../../contracts/plugin-types/application.js';
-import { applicationPlugin } from './application.js';
+import { applicationContract } from '../../contracts/plugin-types/application.js';
 import { Context } from '@deepseek-ai/cordis';
 import type {
   JsonObject,
@@ -33,7 +29,7 @@ import {
   type PluginContract,
 } from '../../contracts/contract.js';
 import { parseConfig, validate } from '../../shared/schema.js';
-import { json, digest } from '../../shared/json.js';
+import { json, digest, object } from '../../shared/json.js';
 import {
   agentExecutionTimeoutMs,
   withAgentExecutionTimeout,
@@ -108,22 +104,6 @@ export class Registry {
     O extends JsonValue,
     C extends JsonObject,
   >(definition: OperationDefinition<I, O, C>): () => void {
-    if (definition.contract.id === applicationContract.id)
-      throw new Error(
-        `Application ${definition.id}: use registerApplication with all five action handlers`,
-      );
-    return this.register(definition);
-  }
-  registerApplication<C extends JsonObject = JsonObject, State = void>(
-    definition: ApplicationDefinition<C, State>,
-  ): () => void {
-    return this.register(applicationPlugin(definition));
-  }
-  private register<
-    I extends JsonValue,
-    O extends JsonValue,
-    C extends JsonObject,
-  >(definition: OperationDefinition<I, O, C>): () => void {
     const unknown = Object.keys(definition).find(
       (key) =>
         ![
@@ -139,6 +119,8 @@ export class Registry {
         ].includes(key),
     );
     if (unknown) throw new Error(`Plugin definition: unknown field ${unknown}`);
+    if (typeof definition.create !== 'function')
+      throw new Error(`Plugin ${definition.id}: create must be a function`);
     if (
       this.registrations.has(definition.id) ||
       this.policyFiles.has(definition.id)
@@ -185,9 +167,16 @@ export class Registry {
           async execute(input, context) {
             json(input);
             validate(contract.input_schema, input, 'plugin input');
+            if (contract.id === applicationContract.id)
+              context.signal?.throwIfAborted();
             const output = await operation.execute(input as I, context);
             json(output);
             validate(contract.output_schema, output, 'plugin output');
+            if (
+              contract.id === applicationContract.id &&
+              object(output).action !== object(input).action
+            )
+              throw new Error('Application returned wrong action');
             return output;
           },
           dispose: () => operation.dispose(),

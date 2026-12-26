@@ -12,16 +12,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  unusedApplicationActions,
-  initializeEmptyApplication,
-} from '../helpers/application.js';
+import { createEmptyApplication } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  applicationContract,
   defineContract,
   reflectionContract,
   type Operation,
@@ -68,13 +66,11 @@ async function verifyRevisionEvents(t: test.TestContext) {
   let oldChain: Promise<undefined> | undefined;
   let executions = 0;
   let proposals = 0;
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'revision.application',
     configSchema: { type: 'object' },
-    actions: {
-      ...unusedApplicationActions,
-      initialize: initializeEmptyApplication,
-    },
+    contract: applicationContract,
+    create: createEmptyApplication,
   });
   const observer: OperationDefinition = {
     id: 'revision.observer',

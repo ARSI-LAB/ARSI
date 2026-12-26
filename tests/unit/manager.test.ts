@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  unusedApplicationActions,
-  initializeEmptyApplication,
-} from '../helpers/application.js';
+import { createEmptyApplication } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, writeFile, mkdir, rm } from 'node:fs/promises';
@@ -23,6 +20,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
 import {
+  applicationContract,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type Operation,
   defineContract,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
@@ -38,13 +39,11 @@ test('Manager locks startup resources and resumes completed or interrupted runs 
   const manager = new Manager({ registry, rootDirectory: root });
   let reads = 0;
   let interruption: AbortController | undefined;
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'test.application',
     configSchema: { type: 'object', additionalProperties: false },
-    actions: {
-      ...unusedApplicationActions,
-      initialize: initializeEmptyApplication,
-    },
+    contract: applicationContract,
+    create: createEmptyApplication,
   });
   const reader: OperationDefinition = {
     id: 'test.reader',
@@ -198,15 +197,16 @@ test('Manager persists receipts and completed resume does not repeat calls or sp
       };
     },
   };
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'test.application',
     configSchema: counter.configSchema,
-    async create(_config, services) {
+    contract: applicationContract,
+    async create(
+      _config,
+      services,
+    ): Promise<Operation<ApplicationInput, ApplicationOutput>> {
       assert.equal(services.dataDirectory, dataDirectory);
-    },
-    actions: {
-      ...unusedApplicationActions,
-      initialize: initializeEmptyApplication,
+      return createEmptyApplication();
     },
   });
   registry.registerOperation(counter);

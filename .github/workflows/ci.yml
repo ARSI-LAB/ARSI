@@ -25,10 +25,6 @@ on:
 permissions:
   contents: read
 
-env:
-  # Building the Evaluator under node_modules changes the AISBench bundle and its package digest.
-  PNPM_CONFIG_STORE_DIR: ~/.cache/pnpm/store
-
 concurrency:
   group: quality-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
@@ -89,6 +85,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
+      # Building the Evaluator under node_modules changes the AISBench bundle and its package digest.
+      PNPM_CONFIG_STORE_DIR: ~/.cache/pnpm/store
       RSI_CI_BASE_SHA: ${{ needs.scope.outputs.base_sha }}
       RSI_CI_HEAD_SHA: ${{ needs.scope.outputs.head_sha }}
     steps:
@@ -118,6 +116,8 @@ jobs:
     needs: scope
     runs-on: ubuntu-latest
     timeout-minutes: 35
+    env:
+      PNPM_CONFIG_STORE_DIR: ~/.cache/pnpm/store
     steps:
       - name: Report path decision
         if: needs.scope.outputs.package != 'true'

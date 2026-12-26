@@ -13,7 +13,8 @@
 // limitations under the License.
 
 import { HarnessResults } from './harness-results';
-import { useRoundLabels, useExperimentView } from './experiment-view';
+import { ResultReferences } from './result-references';
+import { useExperimentView } from './experiment-view';
 import React from 'react';
 import { type ExperimentDetails } from '../../api/observation-client';
 import { route } from '../../app/routing';
@@ -26,7 +27,7 @@ import { inferenceSummary } from './inference-summary';
 import { Measurements } from './measurements';
 import {
   metricValue,
-  primaryMetric,
+  deliveryScores,
 } from '../../../src/shared/observation/measurement-score.js';
 
 export function DegradedResult({
@@ -58,48 +59,32 @@ export function Results({
   id: string;
   status: string;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
   const {
+    labels,
     page: { details, candidates, measurements, generated, delivery: final },
   } = useExperimentView();
   const references = details?.resultReferences ?? [];
-  const byRef = new Map(measurements.map((m) => [m.ref, m]));
-  const scores = final.measurementRefs.flatMap((ref) => byRef.get(ref) ?? []);
-  const metricKey = (metric: { name: string; unit: string }): string =>
-    JSON.stringify([metric.name, metric.unit]);
-  const preferred = primaryMetric(
-    scores.flatMap((measurement) => measurement.metrics),
+  const { scores, metric: preferred } = deliveryScores(
+    measurements,
+    final.measurementRefs,
   );
-  const activeMetric = preferred ? metricKey(preferred) : undefined;
   const degraded =
     status === 'degraded' && details ? <DegradedResult {...details} /> : null;
-  if (!labels.isHarness && inferenceSummary(measurements, candidates))
-    return (
-      <div className="section-stack">
-        {degraded}
-        <InferenceReport
-          id={id}
-          measurements={measurements}
-          candidates={candidates}
-          resultReferences={references}
-        />
-      </div>
-    );
-  if (labels.isHarness)
-    return (
-      <div className="section-stack">
-        {degraded}
-        {details ? (
-          <HarnessResults
-            id={id}
-            measurements={measurements}
-            deliveries={final}
-          />
-        ) : null}
-      </div>
-    );
+  // Harness already shows each selected task in its Delivered column.
+  const summaries = labels.isHarness ? [] : scores;
+  const report = labels.isHarness ? (
+    <HarnessResults id={id} measurements={measurements} deliveries={final} />
+  ) : inferenceSummary(measurements, candidates) ? (
+    <InferenceReport
+      id={id}
+      measurements={measurements}
+      candidates={candidates}
+    />
+  ) : null;
   return (
     <div className="section-stack policy-results">
+      {degraded}
+      {report}
       <div className="results-heading">
         <div>
           <h2>Saved results</h2>
@@ -109,14 +94,13 @@ export function Results({
 
       {details ? (
         !details.result ? (
-          (degraded ?? (
+          !degraded && (
             <p className="empty-state">
               {['succeeded', 'degraded', 'failed', 'cancelled'].includes(status)
                 ? 'No final result was recorded.'
-                : 'No final result is recorded yet.'}{' '}
-              Recorded evaluations are shown below.
+                : 'No final result is recorded yet.'}
             </p>
-          ))
+          )
         ) : (
           <>
             <Card>
@@ -140,7 +124,13 @@ export function Results({
                           : 'Final candidate'}
                     </span>
                     {final.candidates.map((candidate) => (
-                      <span key={candidate}>{labels.candidate(candidate)}</span>
+                      <a
+                        key={candidate}
+                        className="text-link"
+                        href={route(id, 'candidates', candidate)}
+                      >
+                        {labels.candidate(candidate)}
+                      </a>
                     ))}
                   </div>
                 </div>
@@ -158,9 +148,11 @@ export function Results({
             <Card>
               <CardContent className="section-stack">
                 <div className="result-stats">
-                  {scores.map((measurement) => {
+                  {summaries.map((measurement) => {
                     const metric = measurement.metrics.find(
-                      (item) => metricKey(item) === activeMetric,
+                      (item) =>
+                        item.name === preferred?.name &&
+                        item.unit === preferred.unit,
                     );
                     const baseline = metric
                       ? comparableBaseline(
@@ -286,6 +278,7 @@ export function Results({
                     View ranked candidate replay
                   </a>
                 ) : null}
+                <ResultReferences id={id} references={references} />
                 <details>
                   <summary>Recorded output</summary>
                   <Preview label="Policy output" value={details.result} />
@@ -301,7 +294,7 @@ export function Results({
           </>
         )
       ) : null}
-      <Measurements id={id} />
+      {report ? null : <Measurements id={id} />}
     </div>
   );
 }

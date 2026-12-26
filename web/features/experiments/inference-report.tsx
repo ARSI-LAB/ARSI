@@ -29,6 +29,7 @@ import {
   TableHeader,
   TableRow,
 } from '../../components/ui/table';
+import { ResultReferences } from './result-references';
 import { useExperimentView } from './experiment-view';
 import {
   compareThroughput,
@@ -287,10 +288,7 @@ export function InferenceReport({
                           : 'inference-dot'
                       }
                     >
-                      <title>
-                        {labels.evaluation(point.measurementRef)}:{' '}
-                        {number(point.value)} {group.unit}
-                      </title>
+                      <title>{`${labels.evaluation(point.measurementRef)} · ${number(point.value)} ${group.unit}`}</title>
                     </circle>
                     {index % Math.max(1, Math.ceil(points.length / 9)) === 0 ||
                     index === points.length - 1 ? (
@@ -334,53 +332,27 @@ export function InferenceReport({
                 <dd>{failed}</dd>
               </div>
             </dl>
-            <div className="inference-delivery">
-              <h3>Saved result</h3>
-              {resultReferences ? (
-                <>
-                  {resultReferences
-                    .filter(
-                      (reference) =>
-                        reference.kind === 'candidate' &&
-                        reference.path === '/candidateRef',
-                    )
-                    .map((reference) => (
-                      <a
-                        key={reference.path}
-                        href={route(id, 'candidates', reference.ref)}
-                      >
-                        Returned candidate: {labels.candidate(reference.ref)}
-                      </a>
-                    ))}
-                  <details className="inference-output-references">
-                    <summary>
-                      {resultReferences.length} output references
-                    </summary>
-                    <div>
-                      {resultReferences.map((reference) => (
-                        <a
-                          key={`${reference.path}:${reference.ref}`}
-                          href={
-                            reference.kind === 'candidate'
-                              ? route(id, 'candidates', reference.ref)
-                              : detail(reference.ref)
-                          }
-                        >
-                          <span>
-                            {reference.kind === 'candidate'
-                              ? labels.candidate(reference.ref)
-                              : labels.evaluation(reference.ref)}
-                          </span>
-                          <code>{reference.path}</code>
-                        </a>
-                      ))}
-                    </div>
-                  </details>
-                </>
-              ) : (
+            {resultReferences ? (
+              <div className="inference-delivery">
+                <h3>Saved result</h3>
+                {resultReferences
+                  .filter(
+                    (reference) =>
+                      reference.kind === 'candidate' &&
+                      reference.path === '/candidateRef',
+                  )
+                  .map((reference) => (
+                    <a
+                      key={reference.path}
+                      href={route(id, 'candidates', reference.ref)}
+                    >
+                      Returned candidate: {labels.candidate(reference.ref)}
+                    </a>
+                  ))}
+                <ResultReferences id={id} references={resultReferences} />
                 <a href={route(id, 'results')}>View saved result</a>
-              )}
-            </div>
+              </div>
+            ) : null}
             <a className="text-link" href={route(id, 'candidates')}>
               Inspect candidate changes
             </a>

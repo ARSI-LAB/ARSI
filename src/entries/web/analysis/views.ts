@@ -281,16 +281,7 @@ export function projectView(
   if (filters.candidate) candidates.add(filters.candidate);
   const scores =
     view === 'candidates' && !labels.isHarness
-      ? candidateScores(
-          all,
-          new Set(
-            all
-              .filter(
-                (m) => labels.stage(m.ref, policyRef) === 'Validation set',
-              )
-              .map((m) => m.ref),
-          ),
-        )
+      ? candidateScores(all, (ref) => labels.stage(ref, policyRef), final)
       : null;
   if (scores?.group) {
     const { name, unit, comparable } = scores.group;
@@ -301,6 +292,7 @@ export function projectView(
     name: labels.candidate(ref),
     harness: labels.candidateStage(ref),
     score: scores?.scores.get(ref)?.value ?? null,
+    scoreRef: scores?.scores.get(ref)?.measurementRef,
   }));
   result.evaluationNames = result.measurements.map(
     ({ ref }: MeasurementSummary) => ({

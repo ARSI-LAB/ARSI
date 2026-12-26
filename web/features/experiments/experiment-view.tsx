@@ -18,11 +18,7 @@ import type {
   ViewPage,
 } from '../../../src/contracts/dashboard.js';
 import { evaluationGroup } from '../../../src/shared/observation/round-label-model.js';
-import {
-  parseView,
-  readObservation,
-  type Page,
-} from '../../api/observation-client';
+import { parseView, readObservation } from '../../api/observation-client';
 import { useRoute } from '../../app/use-route';
 import { viewRequest } from '../../app/routing';
 import { Feedback } from '../../components/observation-feedback';
@@ -54,21 +50,15 @@ function useView(id: string, view: DashboardView, finished: boolean) {
     (signal: AbortSignal) => readObservation(path!, parseView, signal),
     [path],
   );
-  const state = usePolling(
+  return usePolling(
     request?.key ?? null,
     load,
     finished ? null : 4000,
     null,
     0,
   );
-  const { data } = state;
-  const records = useMemo(
-    () => (data ? { page: data, labels: displayNames(data) } : null),
-    [data],
-  );
-  return { state, records };
 }
-type Records = NonNullable<ReturnType<typeof useView>['records']>;
+type Records = { page: ViewPage; labels: ReturnType<typeof displayNames> };
 const Context = createContext<Records | null>(null);
 export function useExperimentView(): Records {
   const value = useContext(Context);
@@ -77,6 +67,17 @@ export function useExperimentView(): Records {
 }
 export function useRoundLabels(): Records['labels'] {
   return useExperimentView().labels;
+}
+
+export function ExperimentViewProvider({
+  page,
+  children,
+}: {
+  page: ViewPage;
+  children: React.ReactNode;
+}): React.JSX.Element {
+  const records = useMemo(() => ({ page, labels: displayNames(page) }), [page]);
+  return <Context.Provider value={records}>{children}</Context.Provider>;
 }
 
 export function ExperimentView({
@@ -90,22 +91,23 @@ export function ExperimentView({
   finished: boolean;
   children: React.ReactNode;
 }): React.JSX.Element {
-  const { state, records } = useView(id, view, finished);
-  if (!records) return <Feedback {...state} />;
+  const state = useView(id, view, finished);
+  const page = state.data;
+  if (!page) return <Feedback {...state} />;
   const error = [
     state.error,
-    records.page.warning,
-    records.page.candidateError,
-    records.page.measurementError,
+    page.warning,
+    page.candidateError,
+    page.measurementError,
   ]
     .filter(Boolean)
     .join('\n');
   return (
-    <Context.Provider value={records}>
+    <ExperimentViewProvider page={page}>
       {error && (
         <Feedback error={error} loading={false} refresh={state.refresh} />
       )}
       <div aria-busy={state.loading}>{children}</div>
-    </Context.Provider>
+    </ExperimentViewProvider>
   );
 }

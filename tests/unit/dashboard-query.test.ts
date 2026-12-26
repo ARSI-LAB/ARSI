@@ -341,6 +341,63 @@ async function workspace(t: test.TestContext) {
   }
   return { directory, files, source, record };
 }
+test('candidate scores follow the delivered evaluation even after a later measurement', async (t) => {
+  const { files, source } = await workspace(t);
+  const artifactRef = await files.artifacts.putJson({ name: 'trial' });
+  await files.write('candidates', 'trial', {
+    ref: 'trial',
+    experimentId: 'run',
+    parentRef: 'base',
+    artifactRef,
+  });
+  const definitionRef = await files.artifacts.putJson({
+    unit: 'points',
+    description: 'score',
+  });
+  for (const [ref, candidateRef, value] of [
+    ['initial', 'base', 0.4],
+    ['selected', 'trial', 0.9],
+    ['subsequent', 'trial', 0.3],
+  ] as const) {
+    await files.recordMeasurement(
+      {
+        ref,
+        candidateRef,
+        experimentId: 'run',
+        callId: 'work',
+        status: 'succeeded',
+        comparisonKey: 'same',
+        coverage: 'complete',
+        metrics: {
+          score: {
+            definitionRef,
+            status: 'available',
+            value: { kind: 'scalar', value },
+          },
+        },
+      },
+      0,
+    );
+  }
+  await files.write('experiments', 'run', {
+    ...experiment,
+    status: 'succeeded',
+    output: { candidateRef: 'trial', measurementRef: 'selected' },
+  });
+  const analysis = new ExperimentAnalysis(source);
+  const candidates = parseView(await analysis.view('run', 'candidates', {}));
+  const results = parseView(await analysis.view('run', 'results', {}));
+  const trial = candidates.candidateNames.find((row) => row.ref === 'trial')!;
+  assert.deepEqual(results.delivery.measurementRefs, ['selected']);
+  assert.equal(trial.score, 0.9);
+  assert.equal(trial.scoreRef, results.delivery.measurementRefs[0]);
+  assert.equal(
+    candidates.candidateNames.find((row) => row.ref === 'base')?.score,
+    0.4,
+  );
+  assert.ok(results.measurements.some((row) => row.ref === 'subsequent'));
+});
+
 test('public views redact paths beyond the preview and isolate a corrupt result from metadata, configuration and evidence', async (t) => {
   const { directory, files, record } = await workspace(t);
   await record('score', 1);

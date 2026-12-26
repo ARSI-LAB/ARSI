@@ -43,6 +43,18 @@ export function primaryMetric(
   );
 }
 
+export function deliveryScores(
+  measurements: readonly MeasurementSummary[],
+  refs: readonly string[],
+): { scores: MeasurementSummary[]; metric: MetricObservation | undefined } {
+  const byRef = new Map(measurements.map((item) => [item.ref, item]));
+  const scores = refs.flatMap((ref) => byRef.get(ref) ?? []);
+  return {
+    scores,
+    metric: primaryMetric(scores.flatMap((item) => item.metrics)),
+  };
+}
+
 export function metricLabel(
   metric: Pick<MetricObservation, 'name' | 'unit'>,
 ): string {

@@ -971,6 +971,7 @@ export function parseView(raw: unknown): ViewPage {
         ref: text(row.ref),
         name: text(row.name),
         score: row.score === null ? null : number(row.score),
+        scoreRef: row.scoreRef === undefined ? undefined : text(row.scoreRef),
         harness: parseStage(row.harness),
       };
     }),

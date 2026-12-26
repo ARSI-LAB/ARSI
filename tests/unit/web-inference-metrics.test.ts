@@ -15,6 +15,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { MeasurementSummary } from '../../web/api/observation-client.js';
+import { finalResults } from '../../src/entries/web/analysis/final-results.js';
 import { candidateScores } from '../../src/entries/web/analysis/candidate-scores.js';
 import {
   primaryMetric,
@@ -69,7 +70,8 @@ test('inference candidate scores include optimization rounds even when only base
   const trial = measurement('trial', 6028.1922);
   const { group, scores } = candidateScores(
     [baseline, trial],
-    new Set(['baseline']),
+    (ref) => (ref === 'baseline' ? 'Validation set' : 'Other'),
+    finalResults([], []),
   );
   assert.equal(group?.name, 'outputThroughput');
   assert.equal(scores.get('candidate-baseline')?.value, 3523.724);
@@ -77,9 +79,11 @@ test('inference candidate scores include optimization rounds even when only base
   const other = measurement('other', 9999);
   other.comparisonKey = 'another-workload';
   assert.equal(
-    candidateScores([baseline, trial, other], new Set()).scores.has(
-      'candidate-other',
-    ),
+    candidateScores(
+      [baseline, trial, other],
+      () => 'Other',
+      finalResults([], []),
+    ).scores.has('candidate-other'),
     false,
   );
 });
@@ -114,4 +118,55 @@ test('throughput columns preserve zero and missing or failed metrics never subst
     ),
     null,
   );
+});
+
+test('the delivered workload determines comparable scores and preserves a returned zero', () => {
+  const earlier = measurement('baseline', 999);
+  const baseline = {
+    ...earlier,
+    ref: 'matching',
+    comparisonKey: 'target',
+    metrics: measurement('matching', 10).metrics,
+  };
+  const trial = { ...measurement('trial', 0), comparisonKey: 'target' };
+  const other = {
+    ...measurement('trial-test', 98),
+    candidateRef: trial.candidateRef,
+    comparisonKey: 'target',
+  };
+  const rows = [earlier, baseline, trial, other];
+  const delivery = finalResults(
+    [
+      { kind: 'candidate', path: '/candidateRef', ref: trial.candidateRef },
+      { kind: 'measurement', path: '/measurementRef', ref: trial.ref },
+      { kind: 'measurement', path: '/testMeasurementRef', ref: other.ref },
+    ],
+    rows,
+  );
+  const { group, scores } = candidateScores(rows, () => 'Other', delivery);
+  assert.equal(group?.comparisonKey, 'target');
+  assert.equal(scores.get(trial.candidateRef)?.value, 0);
+  assert.equal(scores.get(baseline.candidateRef)?.value, 10);
+});
+
+test('an unverified or failed delivery cannot borrow a successful score from the same candidate', () => {
+  const trial = measurement('trial', 93);
+  const failed = {
+    ...measurement('failure', 85),
+    status: 'failed',
+    candidateRef: trial.candidateRef,
+  };
+  const baseline = measurement('baseline', 70);
+  const rows = [trial, failed, baseline];
+  for (const ref of ['missing', baseline.ref, failed.ref]) {
+    const delivery = finalResults(
+      [
+        { kind: 'candidate', path: '/candidateRef', ref: trial.candidateRef },
+        { kind: 'measurement', path: '/measurementRef', ref },
+      ],
+      rows,
+    );
+    const { scores } = candidateScores(rows, () => 'Other', delivery);
+    assert.equal(scores.get(trial.candidateRef)?.value ?? null, null);
+  }
 });

@@ -113,3 +113,28 @@
     padding: 16px;
   }
 }
+
+.output-references {
+  min-width: 0;
+}
+.output-references summary {
+  padding-block: 8px;
+}
+.output-references > div {
+  display: grid;
+  gap: 12px;
+  max-height: 240px;
+  overflow: auto;
+  margin-top: 10px;
+}
+.output-references a {
+  display: grid;
+  gap: 2px;
+  color: var(--primary);
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.output-references code {
+  font-size: 10px;
+  color: var(--muted-foreground);
+}

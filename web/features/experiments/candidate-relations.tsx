@@ -43,9 +43,7 @@ export function CandidateRelations({
   const { page } = useExperimentView();
   const { scoreGroup: group, total, offset: pageOffset } = page;
   const primaryName = group?.name;
-  const scores = new Map(
-    page.candidateNames.map((item) => [item.ref, item.score]),
-  );
+  const scores = new Map(page.candidateNames.map((item) => [item.ref, item]));
   const delivered = new Set(page.delivery.candidates);
   const candidateByRef = new Map(
     candidates.map((candidate) => [candidate.ref, candidate]),
@@ -80,9 +78,10 @@ export function CandidateRelations({
         </TableHeader>
         <TableBody>
           {visible.map((item) => {
-            const value = scores.get(item.ref);
+            const row = scores.get(item.ref);
+            const value = row?.score;
             const parentValue = item.parentRef
-              ? scores.get(item.parentRef)
+              ? scores.get(item.parentRef)?.score
               : null;
             const delta =
               group?.comparable && value != null && parentValue != null
@@ -140,7 +139,21 @@ export function CandidateRelations({
                     '—'
                   )}
                 </TableCell>
-                <TableCell>{value == null ? '—' : scoreLabel(value)}</TableCell>
+                <TableCell>
+                  {value == null || !row?.scoreRef ? (
+                    '—'
+                  ) : (
+                    <a
+                      className="text-link"
+                      href={route(id, 'measurements', undefined, undefined, {
+                        measurement: row.scoreRef,
+                      })}
+                      title="View source evaluation"
+                    >
+                      {scoreLabel(value)}
+                    </a>
+                  )}
+                </TableCell>
                 <TableCell>
                   {delta === null
                     ? '—'
@@ -153,7 +166,10 @@ export function CandidateRelations({
       </Table>
       {!total ? <p className="empty-state">No matching versions.</p> : null}
       <p className="muted">
-        From: parent version · Δ: change from parent.
+        Δ shows the change from the parent.
+        {group && delivered.size > 0
+          ? ' Final scores use the evaluation returned by the Policy. Other scores use the latest evaluation in this group.'
+          : ''}
         {group ? ` Metric: ${metricLabel(group)}.` : ''}
       </p>
       <Pagination

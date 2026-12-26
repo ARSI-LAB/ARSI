@@ -71,6 +71,7 @@ export interface ViewPage extends ExperimentUpdates {
     name: string;
     harness: HarnessStage | null;
     score: number | null;
+    scoreRef?: string;
   }[];
   evaluationNames: {
     ref: string;

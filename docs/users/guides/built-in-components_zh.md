@@ -26,7 +26,7 @@
 | `policy.parameter-grid`                                        | 逐一尝试预设参数组合，选择更好的推理服务配置。       | [README](../../../examples/artifacts/inference/parameter-grid/README.md)    |
 | `policy.parameter-optuna`                                      | 利用评测反馈搜索参数，在有限预算内优化推理服务性能。 | [README](../../../examples/artifacts/inference/parameter-tpe/README.md)     |
 | `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 和 Ascend C 算子。  | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) |
-| `policy.gym-rsi`                                               | 运行 Gym 训练搜索，并用 Gym 锁定 holdout 门禁冻结候选。 | [README](../../../examples/harness/dsh-gym-gaia/README.md)                  |
+| `policy.gym-rsi` | 满足约束且验证分数持平的候选可以晋级。Gym 在保密集上要求候选相对原版的提升严格大于 `minDelta`。 | [README](../../../examples/harness/dsh-gym-gaia/README.md) |
 
 Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供能正常启动的配置，并为基线预留一次 evaluation run。基线评测失败时，实验停止。
 

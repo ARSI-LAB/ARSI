@@ -284,12 +284,14 @@ Runtime finds plugins by registered ID. Creating a file or adding an ID to a Rec
    }
    ```
 
-3. At startup, the CLI automatically scans the immediate subdirectories of `~/.arsi/plugins/` in directory-name order, loads each directory's `index.mjs`, and calls `register(registry)`.
+3. At startup, the CLI automatically scans the immediate subdirectories of `~/.arsi/plugins/` in directory-name order, loads each directory's `index.mjs`, and calls `register(registry, contracts)`.
    - Extensions placed here need no extra arguments. One entrypoint can register multiple plugins and Policies; if one already exists, add the code to its existing `register` function.
 
    - You can also keep an extension in your project or another location and load it explicitly with `--plugin-dir ./my-extension`.
      - Point the option at the extension directory containing `index.mjs`; relative paths resolve against the command's working directory.
      - The CLI loads user-level extensions first, then explicit directories in argument order.
+
+The loader also supplies the public `arsi/contracts` exports as the second argument to `register(registry, contracts)`. Extensions that only take the registry still work. For a CLI-only project, pass `contracts.proposerContract` or `contracts.typedArtifact` into local factories instead of resolving an ARSI package from the project. See the [offline extension](../../../skills/arsi/assets/minimal/extension/index.mjs). Supply any additional dependencies separately. Only load trusted directories because registration executes code.
 
 #### When you need a new contract
 

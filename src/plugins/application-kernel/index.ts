@@ -27,6 +27,8 @@ export type { KernelApplicationConfig } from './schema.js';
 
 export const kernelApplicationDefinition = {
   id: 'application.kernel',
+  description:
+    'Validate Triton-Ascend or Ascend C source edits and provide kernel-source instances for operator evaluation.',
   configSchema,
   create: createApplicationKernel,
   actions: fileApplicationActions,

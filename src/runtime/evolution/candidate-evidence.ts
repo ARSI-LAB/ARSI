@@ -23,6 +23,8 @@ import { canonical, object, string } from '../../shared/json.js';
 import { secretValues, redactText } from '../../shared/secrets.js';
 import { excerpt } from '../../shared/excerpt.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
+import { evidenceReadLimit } from '../services/facts/evidence.js';
+import { ArtifactSizeError } from '../storage/index.js';
 
 const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
 /** A single exact hunk per changed region; avoids a runtime dependency on Git or quadratic LCS. */
@@ -163,17 +165,38 @@ async function artifactDecision(
   };
 }
 
+type CandidateEvidence =
+  | Snapshot
+  | { candidate: Candidate; omission: JsonObject };
 function candidateReader(
   context: RuntimeContext,
-): (ref: string) => Promise<Snapshot> {
-  const snapshots = new Map<string, Snapshot>();
-  async function snapshot(ref: string): Promise<Snapshot> {
+): (ref: string) => Promise<CandidateEvidence> {
+  const snapshots = new Map<string, CandidateEvidence>();
+  async function snapshot(ref: string): Promise<CandidateEvidence> {
     const cached = snapshots.get(ref);
     if (cached) return cached;
     const candidate = await context.readCandidate(ref);
     if (candidate.experimentId !== context.experimentId)
       throw new Error('Observed candidate belongs to another experiment');
-    const artifact = await context.artifacts.readJson(candidate.artifactRef);
+    let artifact;
+    try {
+      artifact = await context.artifacts.readJson(
+        candidate.artifactRef,
+        evidenceReadLimit,
+      );
+    } catch (error) {
+      if (!(error instanceof ArtifactSizeError)) throw error;
+      const value = {
+        candidate,
+        omission: {
+          candidateRef: ref,
+          artifactRef: candidate.artifactRef,
+          omitted: 'candidate archive exceeds evidence read limit',
+        },
+      };
+      snapshots.set(ref, value);
+      return value;
+    }
     const files =
       artifact &&
       typeof artifact === 'object' &&
@@ -202,12 +225,14 @@ function candidateReader(
 export async function candidatePatch(
   context: RuntimeContext,
   ref: string,
-): Promise<string | undefined> {
+): Promise<string | JsonObject | undefined> {
   const read = candidateReader(context);
   const after = await read(ref);
+  if ('omission' in after) return after.omission;
   const parent = after.candidate.parentRef;
   if (!parent) return undefined;
-  return diffTrees(await read(parent), after);
+  const before = await read(parent);
+  return 'omission' in before ? before.omission : diffTrees(before, after);
 }
 
 /** Project only candidates referenced by selected calls and their explicit diff anchors. */
@@ -279,12 +304,18 @@ export async function projectCandidateEvidence(
     const current = await snapshot(ref);
     const { artifactRef, parentRef } = current.candidate;
     const diffs: JsonObject[] = [];
+    if ('omission' in current) {
+      candidates.push({ ...current.omission, parentRef, diffs });
+      continue;
+    }
     for (const against of new Set([parentRef, baseline])) {
       if (typeof against !== 'string' || against === ref) continue;
-      const delta = redactText(
-        diffTrees(await snapshot(against), current),
-        secrets,
-      );
+      const previous = await snapshot(against);
+      if ('omission' in previous) {
+        diffs.push({ against, ...previous.omission });
+        continue;
+      }
+      const delta = redactText(diffTrees(previous, current), secrets);
       const path =
         Buffer.byteLength(delta) > inlineLimit
           ? `context/evolution/diffs/${difference++}.diff`

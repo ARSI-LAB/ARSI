@@ -180,7 +180,7 @@ export async function collectEvolutionEvidence(
         ),
       )
     : 0;
-  const detailLimit = limit - indexReserve;
+  let detailLimit = limit - indexReserve;
   const store = (
     path: string,
     content: string,
@@ -864,6 +864,16 @@ export async function collectEvolutionEvidence(
   };
   const comparisons =
     options.kind === 'reflection' ? await collectRevisionComparisons() : [];
+  // Protect the measurement index from call files and execution bodies.
+  const evaluationReserve =
+    measurements.length && includeExecutionDetails
+      ? Math.min(
+          detailLimit - bytes,
+          Math.max(256, Math.floor((detailLimit - bytes) / 4)),
+          65536,
+        )
+      : 0;
+  detailLimit -= evaluationReserve;
   if (measurements.length && includeTrainingFeedback) {
     const quota = Math.min(
       detailLimit,
@@ -912,21 +922,21 @@ export async function collectEvolutionEvidence(
       directory: 'context/evolution/evidence',
       projectionBudget: { remaining: Math.max(0, detailLimit - bytes) },
     });
-    if (options.kind === 'memory') {
-      const packets = executionEvidencePackets(
-        projected,
-        'context/evolution/packets',
-      );
-      for (const [path, text] of Object.entries(packets.files))
-        store(path, string(text));
-      store('context/evolution/packets/index.json', safeText(packets.evidence));
-    }
+    const packets =
+      options.kind === 'memory'
+        ? executionEvidencePackets(projected, 'context/evolution/packets')
+        : undefined;
+    const omitted = new Set<string>();
     for (const rawMeasurement of projected.measurements as JsonValue[]) {
       const measurement = object(rawMeasurement);
       measurement.sourceMeasurement = measurement.measurementRef ?? null;
       for (const rawEntry of measurement.entries as JsonValue[]) {
         const entry = object(rawEntry);
-        if (entry.truncated) note('virtual-file-truncated');
+        if (entry.truncated) {
+          note('virtual-file-truncated');
+          if (typeof entry.artifactRef === 'string')
+            omitted.add(entry.artifactRef);
+        }
         entry.sourceItem = entry.itemId ?? null;
         entry.sourceAttempt = entry.attemptId ?? null;
         for (const rawFile of entry.files as JsonValue[]) {
@@ -990,10 +1000,33 @@ export async function collectEvolutionEvidence(
         }
       }
     }
-    store(
-      'context/evolution/evaluation-index.json',
-      safeText({ ...projected, files: {} }),
-    );
+    detailLimit += evaluationReserve;
+    const available = detailLimit - bytes;
+    let indexText = safeText({ ...projected, files: {} });
+    if (Buffer.byteLength(indexText) > available) {
+      note('virtual-file-truncated');
+      const refs = [...omitted];
+      do {
+        indexText = safeText({ truncated: true, omittedArtifactRefs: refs });
+        if (Buffer.byteLength(indexText) <= available) break;
+        refs.length = Math.floor(refs.length / 2);
+      } while (refs.length);
+    }
+    if (available >= 2)
+      storeDocument(
+        'context/evolution/evaluation-index.json',
+        indexText,
+        available,
+      );
+    if (packets) {
+      storeDocument(
+        'context/evolution/packets/index.json',
+        safeText(packets.evidence),
+        detailLimit - bytes,
+      );
+      for (const [path, text] of Object.entries(packets.files))
+        store(path, string(text));
+    }
   }
   const index = object(
     JSON.parse(

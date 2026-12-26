@@ -51,7 +51,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | Evaluator   | `evaluator.gym`（`mode: promote`）              | 在 Gym 锁定 holdout 上比较冻结候选与 incumbent。                     | 在搜索结束后执行严格提升的发布门禁。         |
 | Selector    | `selector.metric`                               | 按指定指标及约束比较候选。                                            | 依据成功率、吞吐量或延迟等数值选择更优版本。 |
 | Selector    | `selector.inference`                            | 先改善约束违反程度，再在目标范围内优化主指标。                        | 优化推理性能，并保留逐步接近延迟目标的有效进展。 |
-| Selector    | `selector.artifact`                             | 让模型按评审标准比较匿名展示的报告等交付内容。                        | 用 `select` 提交胜出标签，在最终回复中说明理由。                         |
+| Selector    | `selector.artifact`                             | 让模型按评审标准比较匿名展示的报告等交付内容。                        | 用 `select` 提交胜出标签，在最终回复中说明理由。存储的交付物归档超过 64 MiB 时，预览提取前就会报错并中止比较，即使报告本身符合预览预算。                         |
 | Agent 后端  | [`agent.pi`](configuration_zh.md#pi-后端)       | 通过 Pi 执行提案生成、内容评审和经验总结等任务。                      | 使用自选模型服务驱动优化流程。               |
 | Agent 后端  | [`agent.codex`](configuration_zh.md#原生-cli-后端) | 通过本机 Codex 执行提案生成、内容评审和经验总结等任务。               | 复用已有的 Codex 登录和配置。                |
 | Agent 后端  | [`agent.claudecode`](configuration_zh.md#原生-cli-后端) | 通过本机 Claude Code CLI 执行 Agent 任务。                            | 用原生 Skills 和子 Agent 执行编辑任务。 |

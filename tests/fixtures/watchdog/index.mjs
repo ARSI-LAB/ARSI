@@ -86,6 +86,7 @@ export function register(registry) {
         async execute({ name }, ctx) {
           const log = join(ctx.rootDirectory, 'business.log');
           await appendFile(log, name + '\n');
+          if (name === 'reflect') throw new Error('Reflection unavailable');
           if (name === 'optional')
             throw new OperationRejectedError('Optional result unavailable');
           if (name === 'evaluate') await evaluate(scenario, ctx, log);
@@ -116,7 +117,21 @@ export function register(registry) {
       };
     },
   });
+  registry.registerOperation({
+    id: 'test.watchdog-reflection',
+    contract: registry.get('reflection.agent').contract,
+    configSchema: { type: 'object' },
+    async create() {
+      return {
+        async execute(input, ctx) {
+          return ctx.invoke('step', { name: 'reflect' });
+        },
+        async dispose() {},
+      };
+    },
+  });
   for (const [id, file] of [
+    ['policy.watchdog-loop', 'loop.yaml'],
     ['policy.watchdog-test', 'policy.yaml'],
     ['policy.watchdog-live', 'live-policy.yaml'],
   ]) {

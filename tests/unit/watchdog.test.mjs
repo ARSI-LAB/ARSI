@@ -214,14 +214,14 @@ test('A crash during a call restarts from the checkpoint and confirms the interr
   );
 });
 
-async function memoryFixture(t, config = {}) {
+async function memoryFixture(t, config = {}, triggerStep = 'second') {
   const fixture = await watchdogFixture(t, {
     memory: { configFile: './memory.yaml' },
   });
   await writeFile(
     join(fixture.root, 'memory.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'second' },
+      trigger: { on: 'after-step', step: triggerStep },
       recommendation: false,
       evidence: { view: 'execution' },
       implementation: { ref: 'test.watchdog-memory', config },
@@ -248,23 +248,32 @@ test('A rejected Memory proposal is persisted without invoking the Watchdog Agen
   });
 });
 
-test('A failed Memory call triggers diagnosis once and its rejection stays checkpointed on retry', async (t) => {
+test('A single failed Memory call stays checkpointed without diagnosis', async (t) => {
   const { root, run, manager } = await memoryFixture(t, { failCall: true });
   assert.equal((await run()).status, 'succeeded');
   const updates = await manager.facts.list('evolution-runs');
   assert.equal(updates.length, 1);
   assert.equal(updates[0].status, 'rejected');
-  const incident = await onlyIncident(manager);
-  assert.equal(incident.trigger, 'call-failed');
-  assert.equal(incident.decision, 'retry');
-  assert.deepEqual(incident.interruptedCalls, [updates[0].callId]);
-  assert.equal(
-    await readFile(join(root, 'diagnosis.log'), 'utf8'),
-    'call-failed\n',
-  );
+  assert.deepEqual(await manager.facts.list('watchdog'), []);
   assert.equal(
     await readFile(join(root, 'business.log'), 'utf8'),
     'prepare\nevaluate\nmemory\n',
+  );
+});
+
+test('Two handled Memory call failures trigger only evolution diagnosis', async (t) => {
+  const { root, run, manager } = await memoryFixture(
+    t,
+    { failCall: true },
+    'first',
+  );
+  assert.equal((await run()).status, 'succeeded');
+  const incident = await onlyIncident(manager);
+  assert.equal(incident.trigger, 'evolution-failed');
+  assert.deepEqual(incident.interruptedCalls, []);
+  assert.equal(
+    await readFile(join(root, 'diagnosis.log'), 'utf8'),
+    'evolution-failed\n',
   );
 });
 
@@ -314,3 +323,40 @@ test('Dangerous changes require retry instead of continuing a stale worker', asy
   await assert.rejects(run(), /restart after external changes/);
   assert.equal((await onlyIncident(manager)).outcome, 'blocked');
 });
+
+for (const repeated of [false, true]) {
+  test(
+    'Handled Reflection child failures allow independent work and diagnose only a streak, repeated=' +
+      repeated,
+    async (t) => {
+      const { manager, root, run } = await watchdogFixture(t, {
+        ...(repeated ? { policy: { id: 'policy.watchdog-loop' } } : {}),
+        reflection: { configFile: './reflection.yaml' },
+      });
+      await writeFile(join(root, 'goal.md'), 'Improve the trigger.');
+      await writeFile(
+        join(root, 'reflection.yaml'),
+        JSON.stringify({
+          trigger: repeated
+            ? { on: 'loop' }
+            : { on: 'after-step', step: 'first' },
+          evidence: { includeBindings: ['step'] },
+          targets: { triggers: ['reflection'] },
+          goal: './goal.md',
+          implementation: { ref: 'test.watchdog-reflection', config: {} },
+        }),
+      );
+      assert.equal((await run()).status, 'succeeded');
+      assert.equal(
+        await readFile(join(root, 'business.log'), 'utf8'),
+        'prepare\nreflect\n'.repeat(repeated ? 2 : 1) + 'evaluate\n',
+      );
+      if (!repeated) assert.deepEqual(await manager.facts.list('watchdog'), []);
+      else {
+        const incident = await onlyIncident(manager);
+        assert.equal(incident.trigger, 'evolution-failed');
+        assert.deepEqual(incident.interruptedCalls, []);
+      }
+    },
+  );
+}

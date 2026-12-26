@@ -720,7 +720,7 @@ test('Memory catalogs share a file budget across measurements and preserve overs
     new Map([['c', source]]),
   ).list('test', 'c');
   const indexes = materials.filter((row) =>
-    row.material.name.includes('oversized files omitted'),
+    row.material.name.includes('files omitted by evidence budget'),
   );
   assert.equal(indexes.length, 2);
   assert.ok(indexes[0]?.material.text.includes(large));

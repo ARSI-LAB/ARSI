@@ -14,6 +14,9 @@
 
 import { AsyncLocalStorage } from 'node:async_hooks';
 
+// Include nested managed calls, but keep parallel invocations separate.
+export const evolutionFailures = new AsyncLocalStorage<Set<string>>();
+
 export type EvolutionOutcome = {
   kind: 'memory' | 'reflection';
   evolutionId: string;
@@ -21,5 +24,5 @@ export type EvolutionOutcome = {
 };
 // Only new, committed outcomes count. Checkpoint replay never advances a streak.
 export const evolutionObserver = new AsyncLocalStorage<
-  (outcome: EvolutionOutcome) => void
+  (outcome: EvolutionOutcome, handled?: ReadonlySet<string>) => void
 >();

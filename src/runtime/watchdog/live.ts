@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import {
+  evolutionFailures,
   evolutionObserver,
   type EvolutionOutcome,
 } from '../evolution/health.js';
@@ -125,6 +126,8 @@ export class WatchdogDispatch {
   }
 
   observe(event: ProblemEvent): void {
+    if (event.status === 'failed')
+      evolutionFailures.getStore()?.add(event.callId);
     this.pending.set(event.callId, event);
   }
 
@@ -162,7 +165,7 @@ export class WatchdogDispatch {
   }
 
   independent<T>(notify: () => T): T {
-    return this.owner.exit(notify);
+    return evolutionFailures.exit(() => this.owner.exit(notify));
   }
 
   async run<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
@@ -179,8 +182,12 @@ export class WatchdogDispatch {
     this.active++;
     try {
       return await evolutionObserver.run(
-        (outcome) => {
+        (outcome, handled) => {
           if (!owner.active) return;
+          // Leave escaping errors and unknown receipts pending for ordinary recovery.
+          for (const id of handled ?? [])
+            if (this.pending.get(id)?.status === 'failed')
+              this.pending.delete(id);
           if (!outcome.failed) this.precedingFailure.delete(outcome.kind);
           else if (this.precedingFailure.has(outcome.kind)) {
             this.failures.push(outcome);

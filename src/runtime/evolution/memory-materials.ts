@@ -186,7 +186,7 @@ async function measurementMaterials(
     add(
       'execution evidence index ' +
         ref +
-        (omitted ? ' (oversized files omitted)' : ''),
+        (omitted ? ' (files omitted by evidence budget)' : ''),
       'execution',
       evidence.measurements,
     );

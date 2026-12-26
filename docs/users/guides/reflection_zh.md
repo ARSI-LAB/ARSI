@@ -191,6 +191,8 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 
 Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效，见[限制与预算](configuration_zh.md#限制与预算)。
 
+Reflection 逐个处理已授权的执行文件。默认的 `training` 视图保留预算内的文件，并在证据索引中记录省略项。`training-summary` 视图的预览、反馈和索引共享投影预算，可用 `budget.evidenceBytes` 调低 64 MiB 上限。续跑同一次调用时直接复用已保存的快照。后续调用根据历史快照确定已经观察过的调用记录。
+
 ## 自定义插件如何接入 Reflection
 
 1. 在插件的 [`configSchema`](writing-plugins_zh.md#configschema) 中给非敏感配置添加 `'x-rsi-tunable': true`，例如 `enabled: { type: 'boolean', 'x-rsi-tunable': true }`。为可编辑的文件和目录声明 `x-rsi-path`。

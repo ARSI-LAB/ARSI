@@ -595,6 +595,43 @@ test('Harness² execution is verifier-blind while training views include authori
   assert.equal(delivered.includes('scoring input marker'), false);
 });
 
+test('Reflection uses the shared evidence budget for summary previews and preserves its snapshot on retry', async (t) => {
+  const f = await fixture(t);
+  const text = 'x'.repeat(9 * 1024 * 1024);
+  const artifactRef = await f.artifacts.putJson({ text });
+  const evidenceIndexRef = await f.artifacts.putJson({
+    entries: [{ kind: 'final-text', access: 'execution', artifactRef }],
+  });
+  await f.facts.write('measurements', 'measurement', {
+    schemaVersion: 'rsi.measurement/v1',
+    ref: 'measurement',
+    experimentId: 'experiment',
+    evidenceIndexRef,
+  });
+  await f.call('observe', 'proposer', 1, {
+    output: { measurementRef: 'measurement' },
+  });
+  const collect = (id: string, maxBytes?: number) =>
+    f.collect(id, 2, {
+      view: 'training-summary',
+      window: 'cumulative',
+      ...(maxBytes && { maxBytes }),
+    });
+  const preview = (snapshot: JsonObject) =>
+    JSON.parse(
+      string(object(snapshot.files)['context/evolution/training-summary.json']),
+    ).measurements[0].evidence[0].preview;
+  const first = await collect('default');
+  assert.equal(preview(first.snapshot).text.length, text.length);
+  const bounded = await collect('bounded', 8192);
+  const excerpt = preview(bounded.snapshot);
+  assert.ok(excerpt.text.length > 0 && excerpt.text.length < 8192);
+  assert.equal(excerpt.truncated, true);
+  const read = t.mock.method(f.artifacts, 'readJson');
+  assert.deepEqual((await collect('default')).result, first.result);
+  assert.equal(read.mock.callCount(), 0);
+});
+
 test('default training reserves access to comparisons, metrics and the window index under a tight evidence budget', async (t) => {
   const f = await fixture(t);
   const trace = JSON.stringify({

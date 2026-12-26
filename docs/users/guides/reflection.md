@@ -191,6 +191,8 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 
 Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Limits and budgets](configuration.md#limits-and-budgets).
 
+Reflection processes authorized execution files one at a time. The default `training` view includes files that fit and records omissions in the evidence index. In `training-summary`, previews share the projection budget with feedback and the index. Use `budget.evidenceBytes` to lower the 64 MiB ceiling. On resume, Reflection reuses the saved snapshot for the same invocation. Later invocations use earlier snapshots to identify calls already observed.
+
 ## Integrate a custom plugin with Reflection
 
 1. In the plugin’s [`configSchema`](writing-plugins.md#configschema), mark non-sensitive settings such as `enabled: { type: 'boolean', 'x-rsi-tunable': true }`. Use `x-rsi-path` for editable files and directories.

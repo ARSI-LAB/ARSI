@@ -12,17 +12,13 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  unusedApplicationActions,
-  initializeEmptyApplication,
-} from './application.js';
+import { initializeEmptyApplication } from './application.js';
 import { object } from '../../src/shared/json.js';
 import { mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { stringify } from 'yaml';
 import type {
-  ApplicationActions,
   Binding,
   RuntimeContext,
   JsonObject,
@@ -31,27 +27,51 @@ import type {
   EventPipeline,
 } from '../../src/contracts/index.js';
 import { typedArtifact } from '../../src/contracts/models/measurement.js';
-import { defineContract } from '../../src/contracts/index.js';
+import {
+  applicationContract,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type Operation,
+  defineContract,
+} from '../../src/contracts/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
+
+type InstanceActions = {
+  [A in Exclude<ApplicationInput['action'], 'initialize'>]?: (
+    input: Extract<ApplicationInput, { action: A }>,
+    context: RuntimeContext,
+  ) => Promise<Extract<ApplicationOutput, { action: A }>>;
+};
 
 export function registerManagerApplication(
   registry: Registry,
   onInitialize?: (context: RuntimeContext) => Promise<void>,
-  instanceActions?: Partial<
-    Pick<ApplicationActions, 'acquire' | 'release' | 'validate' | 'commit'>
-  >,
+  instanceActions?: InstanceActions,
 ): void {
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'test.application',
     configSchema: { type: 'object' },
-    actions: {
-      ...unusedApplicationActions,
-      ...instanceActions,
-      async initialize(input, context) {
-        await onInitialize?.(context);
-        return initializeEmptyApplication(input, context);
-      },
+    contract: applicationContract,
+    async create(): Promise<Operation<ApplicationInput, ApplicationOutput>> {
+      return {
+        async execute(input, context) {
+          if (input.action === 'initialize') {
+            await onInitialize?.(context);
+            return initializeEmptyApplication(input, context);
+          }
+          if (input.action === 'validate' && instanceActions?.validate)
+            return instanceActions.validate(input, context);
+          if (input.action === 'commit' && instanceActions?.commit)
+            return instanceActions.commit(input, context);
+          if (input.action === 'acquire' && instanceActions?.acquire)
+            return instanceActions.acquire(input, context);
+          if (input.action === 'release' && instanceActions?.release)
+            return instanceActions.release(input, context);
+          throw new Error('Unexpected Application action');
+        },
+        async dispose() {},
+      };
     },
   });
 }
@@ -67,9 +87,7 @@ export async function managerFixture(
     context?: RuntimeContext;
     policy?: JsonObject;
     reflection?: boolean | { configFile: string };
-    instanceActions?: Partial<
-      Pick<ApplicationActions, 'acquire' | 'release' | 'validate' | 'commit'>
-    >;
+    instanceActions?: InstanceActions;
     initialize?(context: RuntimeContext): Promise<void>;
     disposeDriver?(): Promise<void>;
     driverEvents?(

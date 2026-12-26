@@ -16,7 +16,10 @@ import type { OptunaConfig } from '../../src/plugins/proposer-optuna/schema.js';
 import { optunaProposerDefinition } from '../../src/plugins/proposer-optuna/index.js';
 import { createOptunaProposer } from '../../src/plugins/proposer-optuna/service.js';
 import test from 'node:test';
-import { RuntimeContext } from '../../src/contracts/index.js';
+import {
+  applicationContract,
+  RuntimeContext,
+} from '../../src/contracts/index.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -36,8 +39,6 @@ import {
 import { gridProposerDefinition } from '../../src/plugins/proposer-grid/index.js';
 import {
   createFileApplication,
-  disposeFileApplication,
-  fileApplicationActions,
   type FileApplicationConfig,
 } from '../../src/plugins/shared/file-application/files.js';
 import { metricSelectorDefinition } from '../../src/plugins/selector-metrics/index.js';
@@ -196,11 +197,10 @@ for (const strategy of ['grid', 'optuna'] as const) {
         })),
     });
     registry.registerOperation(metricSelectorDefinition);
-    registry.registerApplication({
+    registry.registerOperation({
       id: 'test.application',
-      actions: fileApplicationActions,
-      dispose: disposeFileApplication,
       configSchema: { type: 'object' },
+      contract: applicationContract,
       create: (config: FileApplicationConfig, services) =>
         createFileApplication(config, services, {
           capability: 'inference-endpoint',

@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { unusedApplicationActions } from '../helpers/application.js';
+import { applicationContract } from '../../src/contracts/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -93,9 +93,8 @@ async function fixture(): Promise<{
     rootDirectory: root,
     registry,
   });
-  const removeApplication = runtime.registry.registerApplication({
+  runtime.registry.registerOperation({
     id: 'test.application',
-    actions: unusedApplicationActions,
     configSchema: {
       type: 'object',
       properties: {
@@ -113,8 +112,16 @@ async function fixture(): Promise<{
         },
       },
     },
+    contract: applicationContract,
+    async create() {
+      return {
+        async execute() {
+          return assert.fail('doctor cannot run the Application');
+        },
+        async dispose() {},
+      };
+    },
   });
-  registrations.set('test.application', removeApplication);
   const policy = join(root, 'policy.yaml');
   await writeFile(
     policy,
@@ -165,22 +172,6 @@ async function fixture(): Promise<{
       for (const [id, doctor] of Object.entries(overrides)) {
         const definition = registry.get(id);
         registrations.get(id)!();
-        if (id === 'test.application') {
-          const remove = registry.registerApplication({
-            id,
-            configSchema: definition.configSchema,
-            actions: unusedApplicationActions,
-            async create(_config, ctx) {
-              ctx.event.on('rsi/doctor', doctor);
-              return ctx.bindingId;
-            },
-            async dispose(bindingId: string) {
-              onDispose?.(bindingId);
-            },
-          });
-          registrations.set(id, remove);
-          continue;
-        }
         registry.registerOperation({
           ...definition,
           async create(_config, ctx) {
@@ -290,10 +281,10 @@ test('a rejected Target path skips the Application factory and still probes othe
   else await promisify(execFile)('mkfifo', [target]);
 
   let creations = 0;
-  f.runtime.registry.registerApplication({
+  f.runtime.registry.registerOperation({
     id: 'test.file-application',
     configSchema: f.runtime.registry.get('application.harness').configSchema,
-    actions: unusedApplicationActions,
+    contract: applicationContract,
     async create() {
       creations++;
       throw new Error('Invalid Target reached the factory');

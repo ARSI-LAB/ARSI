@@ -26,7 +26,7 @@
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | 按网格搜索顺序生成参数候选。                 | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | 管理有状态搜索、请求工作并接收反馈。         | `iterativeProposerContract` |
 
-每个插件实现一个公共契约。Application 通过 `registry.registerApplication(definition)` 注册，其他插件通过 `registry.registerOperation(definition)` 注册。
+每个插件实现一个公共契约。所有插件统一通过 `registry.registerOperation(definition)` 注册。
 
 - 输入、输出类型及 Schema 见表中的定义文件，插件只需声明自己的配置 Schema。
 
@@ -34,24 +34,27 @@ Policy 的 `require` 指定所需契约，绑定时需要选择满足该契约�
 
 ## 注册 Application
 
-Application 在 `actions` 中提供全部五个处理函数。每个函数接收对应动作的输入、当前调用的 RuntimeContext 和该 Application 实例的状态，并返回包含对应 `action` 字段的输出。Registry 自动关联 `contract.application`。
+Application 使用 `OperationDefinition<ApplicationInput, ApplicationOutput, Config>` 定义，并显式指定 `contract: applicationContract`。在 `create` 中初始化实例状态，在返回的实例上实现 `execute` 和 `dispose`。
 
-需要实例状态时，用 `create(config, services)` 为每个实例初始化一次状态，用 `dispose(state)` 释放实例持有的资源。无状态的 Application 可以省略两者。`ApplicationDefinition<Config, State>` 和 `ApplicationActions<State>` 都可以从 `arsi` 或 `arsi/contracts` 导入。
+`execute(input, ctx)` 根据 `input.action` 选择行为，返回结果中的 `action` 必须与输入一致。只支持部分动作的插件在收到其他请求时应明确报错，注册时无需提供占位函数。
 
 下面的扩展将基线目录保存为不可变制品，拒绝编辑，供请求 `artifact` 能力的 Evaluator 读取。
 
 ```ts
 import type { Registry } from 'arsi';
-import { OperationRejectedError, type ApplicationDefinition } from 'arsi/contracts';
+import {
+  applicationContract,
+  OperationRejectedError,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type OperationDefinition,
+} from 'arsi/contracts';
 
 type Config = { baseline: string };
 
-async function rejectEdit(): Promise<never> {
-  throw new OperationRejectedError('This Application accepts only its baseline.');
-}
-
-const application: ApplicationDefinition<Config, string> = {
+const application: OperationDefinition<ApplicationInput, ApplicationOutput, Config> = {
   id: 'application.baseline',
+  contract: applicationContract,
   configSchema: {
     type: 'object',
     properties: { baseline: { type: 'string', 'x-rsi-path': 'local-directory' } },
@@ -59,29 +62,34 @@ const application: ApplicationDefinition<Config, string> = {
     additionalProperties: false,
   },
   async create(config) {
-    return config.baseline;
-  },
-  actions: {
-    async initialize({ action }, ctx, directory) {
-      const ref = await ctx.artifacts.capture(directory);
-      const initialCandidateRef = await ctx.recordCandidate(ref, null);
-      return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
-    },
-    validate: rejectEdit,
-    commit: rejectEdit,
-    async acquire({ action, candidateRef, instanceId, capability }, ctx) {
-      if (capability !== 'artifact') throw new Error('Expected artifact capability.');
-      const { artifactRef } = await ctx.readCandidate(candidateRef);
-      return { action, instanceId, execution: { artifactRef } };
-    },
-    async release({ action, instanceId }) {
-      return { action, instanceId, status: 'released' };
-    },
+    return {
+      async execute(input, ctx) {
+        const { action } = input;
+        switch (action) {
+          case 'initialize': {
+            const ref = await ctx.artifacts.capture(config.baseline);
+            const initialCandidateRef = await ctx.recordCandidate(ref, null);
+            return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
+          }
+          case 'validate':
+          case 'commit':
+            throw new OperationRejectedError('This Application accepts only its baseline.');
+          case 'acquire': {
+            if (input.capability !== 'artifact') throw new Error('Expected artifact capability.');
+            const { artifactRef } = await ctx.readCandidate(input.candidateRef);
+            return { action, instanceId: input.instanceId, execution: { artifactRef } };
+          }
+          case 'release':
+            return { action, instanceId: input.instanceId, status: 'released' };
+        }
+      },
+      async dispose() {},
+    };
   },
 };
 
 export function register(registry: Registry): void {
-  registry.registerApplication(application);
+  registry.registerOperation(application);
 }
 ```
 
@@ -89,7 +97,7 @@ export function register(registry: Registry): void {
 
 ## 插件定义包含什么
 
-其他插件用 `OperationDefinition<I, O, C>` 描述操作，三个类型参数分别是输入、输出和配置，详见[接口定义](../../../src/contracts/operation.ts)。
+所有插件用 `OperationDefinition<I, O, C>` 描述操作，三个类型参数分别是输入、输出和配置，详见[接口定义](../../../src/contracts/operation.ts)。
 
 | 字段                   | 含义                            | 填写方式                                                                             |
 | ---------------------- | ------------------------------- | ------------------------------------------------------------------------------------ |
@@ -368,7 +376,7 @@ arsi run my-experiment/recipe.yaml --id custom-run --plugin-dir ./my-extension
 
 ## 使用 RuntimeContext
 
-Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数和其他插件的 `execute`。插件通过它读取候选、保存结果、调用其他插件和响应取消，完整接口见[上下文字段](../../../src/contracts/runtime/execution.ts)与[服务接口](../../../src/contracts/runtime/services.ts)。
+Runtime 将 `context` 传给插件的 `create` 和每次调用的 `execute`。插件通过它读取候选、保存结果、调用其他插件和响应取消，完整接口见[上下文字段](../../../src/contracts/runtime/execution.ts)与[服务接口](../../../src/contracts/runtime/services.ts)。
 
 | 需要做什么         | 使用的字段或方法                                         | 作用                                                                     |
 | ------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -468,7 +476,7 @@ const choice = await invokeAgentWithResult(
 
 ### 调用与资源清理
 
-- 加载 Recipe 时只装配定义。运行时，Runtime 创建实例、校验调用的输入输出，并调用对应的 Application 动作处理函数或其他插件的 `execute`。
+- 加载 Recipe 时只装配定义。运行时，Runtime 创建实例、校验调用的输入输出，并调用插件实例的 `execute`。
 - 同一实例可服务多次调用，也可能被并行调用。每次调用的数据和临时资源放在本次调用内，使用当前处理函数收到的上下文。`create` 收到的上下文用于实例资源。
 - 将取消信号传给外部请求和耗时操作。调用创建的工作区、文件及临时进程在 `finally` 中释放；长期资源在 `dispose` 中释放。`create` 返回前失败时，自行清理已经创建的资源。
 

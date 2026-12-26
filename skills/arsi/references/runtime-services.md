@@ -1,6 +1,6 @@
 # Public plugin services
 
-Use the current `context` supplied to an Application action handler or an operation's `execute` for experiment-scoped calls. `create(config, services)` receives host services but does not establish an active experiment. Do not call recordCandidate on `runtime.context` outside Manager execution, manually forge a scope, or destructure methods that require `this`.
+Use the current `context` supplied to a plugin's `execute` for experiment-scoped calls. `create(config, services)` receives host services but does not establish an active experiment. Do not call recordCandidate on `runtime.context` outside Manager execution, manually forge a scope, or destructure methods that require `this`.
 
 | Call                                                                | Result / ownership                                                                                    |
 | ------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |

@@ -61,9 +61,9 @@ export async function registerWorkerWatchdog(
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.context.provide('rsiSummaryEvidence', operatorSummaryEvidence);
-  registry.registerApplication(harnessDefinition);
-  registry.registerApplication(inferenceDefinition);
-  registry.registerApplication(kernelApplicationDefinition);
+  registry.registerOperation(harnessDefinition);
+  registry.registerOperation(inferenceDefinition);
+  registry.registerOperation(kernelApplicationDefinition);
   for (const [, definition] of builtinSourceDefinitions())
     registry.registerOperation(definition);
   registry.registerOperation(reflectionDefinition);

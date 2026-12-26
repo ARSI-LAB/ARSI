@@ -12,16 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  unusedApplicationActions,
-  initializeEmptyApplication,
-} from '../helpers/application.js';
+import { initializeEmptyApplication } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, realpath, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  applicationContract,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type Operation,
   defineContract,
   reflectionContract,
   type JsonObject,
@@ -47,10 +48,14 @@ test('Reflection preserves root overrides and resumes from locked definitions wi
   let initializations = 0;
   let interruption: AbortController | undefined;
   const generations: { binding: string; goal: string }[] = [];
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'scoped.application',
     configSchema: { type: 'object' },
-    async create(_config, services) {
+    contract: applicationContract,
+    async create(
+      _config,
+      services,
+    ): Promise<Operation<ApplicationInput, ApplicationOutput>> {
       services.event.on('rsi/policy-step-completed', (event) => {
         if (
           event.policyScopeId === 'root' &&
@@ -64,13 +69,16 @@ test('Reflection preserves root overrides and resumes from locked definitions wi
           );
         }
       });
-    },
-    actions: {
-      ...unusedApplicationActions,
-      async initialize(input, context) {
-        initializations++;
-        return initializeEmptyApplication(input, context);
-      },
+      return {
+        async execute(input, context) {
+          if (input.action === 'initialize') {
+            initializations++;
+            return initializeEmptyApplication(input, context);
+          }
+          throw Error('Unexpected Application action');
+        },
+        async dispose() {},
+      };
     },
   });
   const worker: OperationDefinition = {

@@ -12,10 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  unusedApplicationActions,
-  initializeEmptyApplication,
-} from '../helpers/application.js';
+import { createEmptyApplication } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -26,7 +23,10 @@ import type {
   JsonObject,
   OperationDefinition,
 } from '../../src/contracts/index.js';
-import { defineContract } from '../../src/contracts/index.js';
+import {
+  applicationContract,
+  defineContract,
+} from '../../src/contracts/index.js';
 import { typedArtifact } from '../../src/contracts/models/measurement.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
@@ -152,13 +152,11 @@ for (const consumer of ['Manager', 'Reflection'] as const) {
       },
     };
     registry.registerOperation(driver);
-    registry.registerApplication({
+    registry.registerOperation({
       id: 'test.application',
       configSchema: driver.configSchema,
-      actions: {
-        ...unusedApplicationActions,
-        initialize: initializeEmptyApplication,
-      },
+      contract: applicationContract,
+      create: createEmptyApplication,
     });
     try {
       await mkdir(join(root, 'baseline'));

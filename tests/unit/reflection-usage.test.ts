@@ -12,16 +12,17 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  unusedApplicationActions,
-  initializeEmptyApplication,
-} from '../helpers/application.js';
+import { initializeEmptyApplication } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
+  applicationContract,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type Operation,
   agentContract,
   defineContract,
   type JsonObject,
@@ -40,23 +41,31 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
   await writeFile(join(directory, 'propose.md'), 'Propose carefully.');
   let generated = 0;
   const prompts: string[] = [];
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'usage.application',
     configSchema: { type: 'object' },
-    actions: {
-      ...unusedApplicationActions,
-      initialize: initializeEmptyApplication,
-      async validate() {
-        return { action: 'validate' };
-      },
-      async commit(input) {
-        return {
-          action: 'commit',
-          status: 'no-change',
-          candidateRef: input.parentCandidateRef,
-          diffRef: null,
-        };
-      },
+    contract: applicationContract,
+    async create(): Promise<Operation<ApplicationInput, ApplicationOutput>> {
+      return {
+        async execute(input, context) {
+          if (input.action === 'initialize') {
+            return initializeEmptyApplication(input, context);
+          }
+          if (input.action === 'validate') {
+            return { action: 'validate' };
+          }
+          if (input.action === 'commit') {
+            return {
+              action: 'commit',
+              status: 'no-change',
+              candidateRef: input.parentCandidateRef,
+              diffRef: null,
+            };
+          }
+          throw Error('Unexpected Application action');
+        },
+        async dispose() {},
+      };
     },
   });
   const observationContract = defineContract({
@@ -250,47 +259,53 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
     'Use the current evidence to propose a concrete edit.',
   );
   await writeFile(join(directory, 'goal.md'), 'Inspect proposer changes');
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'comparison.application',
     configSchema: { type: 'object' },
-    actions: {
-      ...unusedApplicationActions,
-      async initialize(_input, context) {
-        const ref = await context.artifacts.putJson({
-          kind: 'file-tree',
-          files: [
-            {
-              path: 'asset.md',
-              mode: 0o644,
-              base64: Buffer.from('baseline').toString('base64'),
-            },
-          ],
-        });
-        return {
-          action: 'initialize',
-          target: {},
-          capabilities: [],
-          initialCandidateRef: await context.recordCandidate(ref, null),
-        };
-      },
-      async validate() {
-        return { action: 'validate' };
-      },
-      async commit(input, context) {
-        const workspace = await context.workspaces.read(input.editRef);
-        const ref = await context.artifacts.capture(workspace.directory);
-        return {
-          action: 'commit',
-          status: 'created',
-          candidateRef: await context.recordCandidate(
-            ref,
-            input.parentCandidateRef,
-          ),
-          diffRef: await context.artifacts.putJson({
-            text: `actual candidate patch: ${await readFile(join(workspace.directory, 'asset.md'), 'utf8')}`,
-          }),
-        };
-      },
+    contract: applicationContract,
+    async create(): Promise<Operation<ApplicationInput, ApplicationOutput>> {
+      return {
+        async execute(input, context) {
+          if (input.action === 'initialize') {
+            const ref = await context.artifacts.putJson({
+              kind: 'file-tree',
+              files: [
+                {
+                  path: 'asset.md',
+                  mode: 0o644,
+                  base64: Buffer.from('baseline').toString('base64'),
+                },
+              ],
+            });
+            return {
+              action: 'initialize',
+              target: {},
+              capabilities: [],
+              initialCandidateRef: await context.recordCandidate(ref, null),
+            };
+          }
+          if (input.action === 'validate') {
+            return { action: 'validate' };
+          }
+          if (input.action === 'commit') {
+            const workspace = await context.workspaces.read(input.editRef);
+            const ref = await context.artifacts.capture(workspace.directory);
+            return {
+              action: 'commit',
+              status: 'created',
+              candidateRef: await context.recordCandidate(
+                ref,
+                input.parentCandidateRef,
+              ),
+              diffRef: await context.artifacts.putJson({
+                text: `actual candidate patch: ${await readFile(join(workspace.directory, 'asset.md'), 'utf8')}`,
+              }),
+            };
+          }
+          throw Error('Unexpected Application action');
+        },
+        async dispose() {},
+      };
     },
   });
   let proposals = 0,

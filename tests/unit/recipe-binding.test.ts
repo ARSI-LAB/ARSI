@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join, resolve } from 'node:path';
@@ -26,6 +25,7 @@ import { readYaml } from '../../src/shared/yaml.js';
 import { object } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
 import {
+  applicationContract,
   iterativeProposerContract,
   type JsonSchema,
   type OperationDefinition,
@@ -249,13 +249,13 @@ async function recipeFixture(t: test.TestContext): Promise<{
     await registry.dispose();
     await rm(directory, { recursive: true, force: true });
   });
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'application.test',
-    actions: unusedApplicationActions,
     configSchema: {
       type: 'object',
       properties: { source: { type: 'string', 'x-rsi-path': 'file' } },
     },
+    contract: applicationContract,
     async create() {
       throw new Error('Recipe loading created Application');
     },
@@ -667,7 +667,7 @@ test('bundled Recipes preserve time budgets and optional token limits', async (t
 test('Gym GAIA Recipe separates train_full search from holdout promotion', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
-  registry.registerApplication(harnessDefinition);
+  registry.registerOperation(harnessDefinition);
   registry.registerOperation(piDefinition);
   registry.registerOperation(proposerDefinition);
   registerMemory(registry);

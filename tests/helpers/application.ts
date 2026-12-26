@@ -13,26 +13,16 @@
 // limitations under the License.
 
 import type {
-  ApplicationActions,
+  ApplicationInput,
+  ApplicationOutput,
+  Operation,
   RuntimeContext,
 } from '../../src/contracts/index.js';
 
-async function unused(): Promise<never> {
-  throw new Error('Unexpected Application action');
-}
-
-export const unusedApplicationActions = {
-  initialize: unused,
-  validate: unused,
-  commit: unused,
-  acquire: unused,
-  release: unused,
-} satisfies ApplicationActions<void>;
-
 export async function initializeEmptyApplication(
-  _input: Parameters<ApplicationActions['initialize']>[0],
+  _input: Extract<ApplicationInput, { action: 'initialize' }>,
   context: RuntimeContext,
-): ReturnType<ApplicationActions['initialize']> {
+): Promise<Extract<ApplicationOutput, { action: 'initialize' }>> {
   const artifact = await context.artifacts.putJson({
     kind: 'file-tree',
     files: [],
@@ -42,5 +32,18 @@ export async function initializeEmptyApplication(
     target: {},
     capabilities: [],
     initialCandidateRef: await context.recordCandidate(artifact, null),
+  };
+}
+
+export async function createEmptyApplication(): Promise<
+  Operation<ApplicationInput, ApplicationOutput>
+> {
+  return {
+    async execute(input, context) {
+      if (input.action !== 'initialize')
+        throw Error('Unexpected Application action');
+      return initializeEmptyApplication(input, context);
+    },
+    async dispose() {},
   };
 }

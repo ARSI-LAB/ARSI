@@ -25,6 +25,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
 import {
+  applicationContract,
   agentContract,
   inferencebenchContract,
   type JsonObject,
@@ -32,8 +33,6 @@ import {
 import { createRuntime } from '../../src/runtime/context.js';
 import {
   createFileApplication,
-  disposeFileApplication,
-  fileApplicationActions,
   type FileApplicationConfig,
 } from '../../src/plugins/shared/file-application/files.js';
 import { object, string } from '../../src/shared/json.js';
@@ -67,11 +66,10 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
     let proposals = 0;
     let memories = 0;
     let reflections = 0;
-    runtime.registry.registerApplication({
+    runtime.registry.registerOperation({
       id: 'evolution.application',
-      actions: fileApplicationActions,
-      dispose: disposeFileApplication,
       configSchema: { type: 'object' },
+      contract: applicationContract,
       create: (config: FileApplicationConfig, services) =>
         createFileApplication(config, services, {
           capability: 'inference-endpoint',

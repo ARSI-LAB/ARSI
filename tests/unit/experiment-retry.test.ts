@@ -12,16 +12,20 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  unusedApplicationActions,
-  initializeEmptyApplication,
-} from '../helpers/application.js';
+import { initializeEmptyApplication } from '../helpers/application.js';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
-import { defineContract, type JsonObject } from '../../src/contracts/index.js';
+import {
+  applicationContract,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type Operation,
+  defineContract,
+  type JsonObject,
+} from '../../src/contracts/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { registerMemory } from '../helpers/memory-agent.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
@@ -45,31 +49,39 @@ for (const priorStatus of ['unknown', 'running'])
     function setup(plugin: string, outputSchema: JsonObject = schema) {
       const registry = new Registry();
       registry.registerPolicy('test.policy', policyPath);
-      registry.registerApplication({
+      registry.registerOperation({
         id: 'test.application',
         configSchema: schema,
-        actions: {
-          ...unusedApplicationActions,
-          async initialize(input, ctx) {
-            visits.push('initialize');
-            return initializeEmptyApplication(input, ctx);
-          },
-          async acquire(input) {
-            visits.push(['acquire', input.instanceId]);
-            return {
-              action: 'acquire',
-              execution: { capability: input.capability },
-              instanceId: input.instanceId,
-            };
-          },
-          async release(input) {
-            visits.push(['release', input.instanceId]);
-            return {
-              action: 'release',
-              instanceId: input.instanceId,
-              status: 'released',
-            };
-          },
+        contract: applicationContract,
+        async create(): Promise<
+          Operation<ApplicationInput, ApplicationOutput>
+        > {
+          return {
+            async execute(input, context) {
+              if (input.action === 'initialize') {
+                visits.push('initialize');
+                return initializeEmptyApplication(input, context);
+              }
+              if (input.action === 'acquire') {
+                visits.push(['acquire', input.instanceId]);
+                return {
+                  action: 'acquire',
+                  execution: { capability: input.capability },
+                  instanceId: input.instanceId,
+                };
+              }
+              if (input.action === 'release') {
+                visits.push(['release', input.instanceId]);
+                return {
+                  action: 'release',
+                  instanceId: input.instanceId,
+                  status: 'released',
+                };
+              }
+              throw Error('Unexpected Application action');
+            },
+            async dispose() {},
+          };
         },
       });
       registry.registerOperation({

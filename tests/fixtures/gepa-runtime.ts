@@ -26,12 +26,14 @@ import type {
   AgentInput,
   AgentbenchInput,
   AgentbenchOutput,
-  ApplicationDefinition,
+  ApplicationInput,
+  ApplicationOutput,
   RuntimeContext,
   JsonObject,
   OperationDefinition,
 } from '../../src/contracts/index.js';
 import {
+  applicationContract,
   agentContract,
   agentbenchContract,
   parseFileTree,
@@ -127,75 +129,93 @@ async function createGepaApplication(
   };
 }
 
-const fakeApplication: ApplicationDefinition<
-  JsonObject,
-  Awaited<ReturnType<typeof createGepaApplication>>
+const fakeApplication: OperationDefinition<
+  ApplicationInput,
+  ApplicationOutput
 > = {
   id: 'test.gepa-application',
   configSchema: { type: 'object' },
-  create: createGepaApplication,
-  actions: {
-    async initialize(_input, context, { baseline, rawTarget }) {
-      const artifactRef = await context.artifacts.putJson(
-        fileTree(
-          Object.fromEntries(
-            Object.entries(baseline).map(([path, value]) => [
-              path,
-              string(value),
-            ]),
-          ),
-        ),
-      );
-      return {
-        action: 'initialize',
-        initialCandidateRef: await context.recordCandidate(artifactRef, null),
-        target: rawTarget,
-        capabilities: [],
-      };
-    },
-    async validate(input, context, state) {
-      const parent = await context.readCandidate(input.parentCandidateRef);
-      await state.changes(
-        parent.artifactRef,
-        input.artifactRef,
-        input.editConstraints,
-      );
-      return { action: 'validate' };
-    },
-    async commit(input, context, state) {
-      const parent = await context.readCandidate(input.parentCandidateRef);
-      const artifactRef = await context.artifacts.capture(
-        (await context.workspaces.read(input.editRef)).directory,
-      );
-      const changes = await state.changes(
-        parent.artifactRef,
-        artifactRef,
-        input.editConstraints,
-      );
-      if (!changes.length)
-        return {
-          action: 'commit',
-          status: 'no-change',
-          candidateRef: parent.ref,
-          diffRef: null,
-        };
-      return {
-        action: 'commit',
-        status: 'created',
-        candidateRef: await context.recordCandidate(artifactRef, parent.ref),
-        diffRef: await context.artifacts.putJson({ changed: true }),
-      };
-    },
-    async acquire(input) {
-      return { action: 'acquire', instanceId: input.instanceId, execution: {} };
-    },
-    async release(input) {
-      return {
-        action: 'release',
-        instanceId: input.instanceId,
-        status: 'released',
-      };
-    },
+  contract: applicationContract,
+  async create(config, services) {
+    const state = await createGepaApplication(config, services);
+    const { baseline, rawTarget } = state;
+    return {
+      async execute(input, context) {
+        if (input.action === 'initialize') {
+          const artifactRef = await context.artifacts.putJson(
+            fileTree(
+              Object.fromEntries(
+                Object.entries(baseline).map(([path, value]) => [
+                  path,
+                  string(value),
+                ]),
+              ),
+            ),
+          );
+          return {
+            action: 'initialize',
+            initialCandidateRef: await context.recordCandidate(
+              artifactRef,
+              null,
+            ),
+            target: rawTarget,
+            capabilities: [],
+          };
+        }
+        if (input.action === 'validate') {
+          const parent = await context.readCandidate(input.parentCandidateRef);
+          await state.changes(
+            parent.artifactRef,
+            input.artifactRef,
+            input.editConstraints,
+          );
+          return { action: 'validate' };
+        }
+        if (input.action === 'commit') {
+          const parent = await context.readCandidate(input.parentCandidateRef);
+          const artifactRef = await context.artifacts.capture(
+            (await context.workspaces.read(input.editRef)).directory,
+          );
+          const changes = await state.changes(
+            parent.artifactRef,
+            artifactRef,
+            input.editConstraints,
+          );
+          if (!changes.length)
+            return {
+              action: 'commit',
+              status: 'no-change',
+              candidateRef: parent.ref,
+              diffRef: null,
+            };
+          return {
+            action: 'commit',
+            status: 'created',
+            candidateRef: await context.recordCandidate(
+              artifactRef,
+              parent.ref,
+            ),
+            diffRef: await context.artifacts.putJson({ changed: true }),
+          };
+        }
+        if (input.action === 'acquire') {
+          return {
+            action: 'acquire',
+            instanceId: input.instanceId,
+            execution: {},
+          };
+        }
+        if (input.action === 'release') {
+          return {
+            action: 'release',
+            instanceId: input.instanceId,
+            status: 'released',
+          };
+        }
+        throw Error('Unexpected Application action');
+      },
+      async dispose() {},
+    };
   },
 };
 
@@ -623,7 +643,7 @@ export async function runGepa(options: {
     { id: 'a', path: 'a.md' },
     { id: 'b', path: 'b.md' },
   ];
-  registry.registerApplication(fakeApplication);
+  registry.registerOperation(fakeApplication);
   registry.registerOperation(
     fakeMeasurementPlugin(
       evaluationCalls,

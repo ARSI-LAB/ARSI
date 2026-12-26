@@ -223,6 +223,10 @@ OperatorBench 使用 SDK 的 `kernel` benchmark 和 RSI 的 `task.directory`。�
 
 在 `task.json` 中，`contract.output` 可以是单个张量契约，也可以是非空张量契约数组。使用数组时，参考实现和候选都要按声明顺序返回 Python 元组。每个输出均声明 `shape`、`dtype`（`float16`、`bfloat16`、`float32` 或 `int8`）、`contiguous` 和 `independent`。SDK 逐个校验张量，整数值须完全相同。
 
+在 `policy.config.caseIds` 中按顺序列出 `task.json` 中的用例 ID，不能重复。每个用例使用自己的 `seed` 独立运行。用例可用完整的 `contract` 覆盖任务默认契约，并用 `group` 标注性能分析和耗时反馈的分组。请确保 `problem.py` 能根据每个种子生成对应输入，`replay.py` 支持相应的用例和种子。多用例评测时，提议器可从 `context/task/case-metrics.json` 读取逐例耗时。每轮完成性能评测后，搜索历史会在 `experience.evidence.caseGroups` 中分组保存当前最佳版本与候选的耗时和精度判定，包含未采纳的候选。RSI 在复用历史前会根据原始测量核对这些数据。
+
+所有选中的用例都必须通过精度检查。多用例的 `latencyMeanMs` 取各计分用例 SDK 平均耗时的几何平均值。设置 `validationOnly: true` 可让该用例退出搜索排名，至少保留一个计分用例。若要报告 `speedupVsBenchmark`，请为所有计分用例设置正数 `benchmarkUs`，单位为微秒。该指标先将每个用例的固定参考耗时除以相同单位的实测耗时，再取几何平均。`speedupVsReference` 使用 SDK 的参考实现。交付检查的完整调用耗时取所有选中用例平均耗时的几何平均值，包含验证用例。
+
 本工作区通过 pnpm 补丁支持元组输出和 Ascend C 编译诊断。请使用工作区锁文件安装依赖。使用 NGO 启动器时，若编译器将错误定位到生成的核函数源码，候选检查会失败，修复步骤会收到编译诊断。工具链或设备故障仍会中止评测。一次搜索应使用同一个评测器构建版本。若更换了构建版本，请从冻结基线启动新实验，确保所有测量使用同一版本。
 
 ### 选择并配置 Agent 后端

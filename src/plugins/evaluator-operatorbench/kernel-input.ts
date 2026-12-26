@@ -19,7 +19,10 @@ import { parseKernelContract, type KernelContract } from 'arsi-evaluator';
 import type { JsonObject } from '../../contracts/index.js';
 import type { OperatorbenchInput } from '../../contracts/plugin-types/operatorbench.js';
 import type { KernelExecution } from '../shared/kernel-execution.js';
-import { requireOperatorReplay } from '../shared/operator-task.js';
+import {
+  requireOperatorReplay,
+  type OperatorCase,
+} from '../shared/operator-task.js';
 import { object, string } from '../../shared/json.js';
 
 export type PreparedOperatorCase = {
@@ -48,7 +51,7 @@ export async function prepareOperatorCase({
   assessedHotspots,
 }: {
   task: { definition: JsonObject; reference: Uint8Array; replay?: Uint8Array };
-  selected: { id: string; seed: number };
+  selected: OperatorCase;
   execution: KernelExecution;
   manifest: string;
   operation: OperatorbenchInput['action'];
@@ -57,7 +60,7 @@ export async function prepareOperatorCase({
 }): Promise<PreparedOperatorCase> {
   const data = dirname(manifest);
   const contract = parseKernelContract({
-    ...object(task.definition.contract),
+    ...(selected.contract ?? object(task.definition.contract)),
     caseId: selected.id,
   });
   const replay =

@@ -17,7 +17,7 @@ import { lstat, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
 import { recordSchema } from '../../contracts/models/measurement.js';
-import { digest, object, string } from '../../shared/json.js';
+import { digest, object } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 
 const text: JsonObject = { type: 'string', minLength: 1 };
@@ -37,24 +37,41 @@ const outputTensor = recordSchema({
   contiguous: { type: 'boolean' },
   independent: { type: 'boolean' },
 });
+export type OperatorCase = {
+  id: string;
+  seed: number;
+  group?: string;
+  contract?: JsonObject;
+  benchmarkUs?: number;
+  validationOnly?: boolean;
+};
+
+const contractSchema = recordSchema({
+  inputs: { type: 'array', minItems: 1, items: tensorSchema },
+  output: {
+    oneOf: [outputTensor, { type: 'array', minItems: 1, items: outputTensor }],
+  },
+  inputUnmodified: { type: 'boolean' },
+});
 const requiredTask = {
   schemaVersion: { const: 'rsi.kernel-task/v1' },
   id: text,
   cases: {
     type: 'array',
     minItems: 1,
-    items: recordSchema({ id: text, seed: { type: 'integer', minimum: 0 } }),
+    items: recordSchema(
+      {
+        id: text,
+        seed: { type: 'integer', minimum: 0 },
+        group: text,
+        contract: contractSchema,
+        benchmarkUs: { type: 'number', exclusiveMinimum: 0 },
+        validationOnly: { type: 'boolean' },
+      },
+      ['id', 'seed'],
+    ),
   },
-  contract: recordSchema({
-    inputs: { type: 'array', minItems: 1, items: tensorSchema },
-    output: {
-      oneOf: [
-        outputTensor,
-        { type: 'array', minItems: 1, items: outputTensor },
-      ],
-    },
-    inputUnmodified: { type: 'boolean' },
-  }),
+  contract: contractSchema,
 };
 const taskSchema = recordSchema(
   { ...requiredTask, replay: { const: 'replay.py' } },
@@ -86,16 +103,13 @@ export async function loadOperatorTask(
   reference: Buffer;
   replay?: Buffer;
   taskDigest: string;
-  cases: { id: string; seed: number }[];
+  cases: OperatorCase[];
 }> {
   const definition = object(
     JSON.parse((await readTaskFile(directory, 'task.json')).toString('utf8')),
   );
   validate(taskSchema, definition, 'operator task');
-  const cases = (definition.cases as JsonObject[]).map((c) => ({
-    id: string(c.id),
-    seed: Number(c.seed),
-  }));
+  const cases = definition.cases as OperatorCase[];
   if (new Set(cases.map((c) => c.id)).size !== cases.length)
     throw new Error('Operator task case IDs must be unique');
   const reference = await readTaskFile(directory, 'problem.py');
@@ -116,4 +130,24 @@ export async function loadOperatorTask(
     ...(replay && { replay }),
     taskDigest: digest({ definition, files }),
   };
+}
+
+export function selectOperatorCases(
+  cases: OperatorCase[],
+  ids: string[],
+): OperatorCase[] {
+  if (!ids.length || new Set(ids).size !== ids.length)
+    throw new Error('caseIds must be nonempty and unique');
+  const selected = ids.map((id) => {
+    const item = cases.find((c) => c.id === id);
+    if (!item) throw new Error(`Unknown SDK operator case ${id}`);
+    return item;
+  });
+  const scoring = selected.filter((c) => !c.validationOnly);
+  if (!scoring.length)
+    throw new Error('At least one case must have validationOnly disabled');
+  const references = scoring.filter((c) => c.benchmarkUs !== undefined);
+  if (references.length && references.length !== scoring.length)
+    throw new Error('Set benchmarkUs on all scoring cases or none');
+  return selected;
 }

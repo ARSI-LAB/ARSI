@@ -24,7 +24,13 @@ import type {
   JsonValue,
 } from '../../../contracts/index.js';
 import { parseFileTree } from '../../../contracts/index.js';
-import { object, string } from '../../../shared/json.js';
+import { object, string, strings } from '../../../shared/json.js';
+import {
+  previousTrainingMeasurement,
+  selectTrainingItems,
+  type SummarySelection,
+  type TrainingItem,
+} from './training-summary.js';
 import { evaluationFeedbackSchema } from '../../../contracts/models/measurement.js';
 import { validate } from '../../../shared/schema.js';
 import {
@@ -44,6 +50,7 @@ export interface EvidenceProjectionOptions {
   artifacts: ArtifactStore;
   view: EvidenceView;
   maxBytes?: number;
+  itemIds?: string[];
   /** Skip execution previews when the caller supplies the full files alongside training feedback. */
   includeExecutionPreviews?: boolean;
 }
@@ -53,6 +60,7 @@ export async function projectMeasurementTrainingFeedback(
   artifacts: ArtifactStore,
   budget: number,
   secrets: string[],
+  selection?: SummarySelection,
 ): Promise<JsonObject> {
   const output: JsonObject = {
     metrics: redactJsonSecrets(measurement.metrics ?? {}, secrets),
@@ -89,8 +97,9 @@ export async function projectMeasurementTrainingFeedback(
   if (!Array.isArray(catalog.items))
     throw new Error('Invalid Measurement items');
   const projected = output.items as JsonObject[];
-  for (let index = 0; index < catalog.items.length; index++) {
-    const item = object(catalog.items[index]);
+  const items: TrainingItem[] = [];
+  for (const raw of catalog.items) {
+    const item = object(raw);
     const evaluation =
       item.evaluation === null || item.evaluation === undefined
         ? null
@@ -109,6 +118,7 @@ export async function projectMeasurementTrainingFeedback(
     if (feedback?.truncated === true) output.itemsTruncated = true;
     const value: JsonObject = {
       id: redactJsonSecrets(item.id ?? null, secrets),
+      ...(selection && { status: item.status ?? null }),
       subject: redactJsonSecrets(item.subject ?? null, secrets),
       metrics: redactJsonSecrets(item.metrics ?? {}, secrets),
       evaluation: feedback,
@@ -116,16 +126,35 @@ export async function projectMeasurementTrainingFeedback(
       omittedChecks: 0,
       omittedDiagnostics: 0,
     };
+    items.push({ detail: value, feedback, comparisonKey: item.comparisonKey });
+  }
+  const { ordered, limit, itemLimit } = selection
+    ? await selectTrainingItems(items, output, artifacts, budget, selection)
+    : { ordered: items, limit: budget, itemLimit: Infinity };
+  for (const { detail: value, feedback } of ordered) {
     const priorDefinitions = object(output.metricDefinitions);
     output.metricDefinitions = {
       ...priorDefinitions,
-      ...(await metricDefinitions(item.metrics ?? {})),
+      ...(await metricDefinitions(value.metrics!)),
     };
     projected.push(value);
+    const exceedsShare = () =>
+      (Number.isFinite(itemLimit) && size(value) > itemLimit) ||
+      (Number.isFinite(limit) && size(output) > limit);
+    if (
+      feedback &&
+      selection &&
+      exceedsShare() &&
+      Array.isArray(feedback.checks)
+    ) {
+      const failed = (check: JsonValue) =>
+        ['fail', 'failed'].includes(String(object(check).status));
+      feedback.checks.sort((a, b) => Number(failed(b)) - Number(failed(a)));
+    }
     while (
       feedback &&
       (feedback.diagnostics as JsonValue[]).length &&
-      exceedsBudget()
+      exceedsShare()
     ) {
       (feedback.diagnostics as JsonValue[]).pop();
       value.omittedDiagnostics = Number(value.omittedDiagnostics) + 1;
@@ -135,21 +164,22 @@ export async function projectMeasurementTrainingFeedback(
     while (
       feedback &&
       (feedback.checks as JsonValue[]).length &&
-      exceedsBudget()
+      exceedsShare()
     ) {
       (feedback.checks as JsonValue[]).pop();
       value.omittedChecks = Number(value.omittedChecks) + 1;
       feedback.truncated = true;
       output.itemsTruncated = true;
     }
-    if (exceedsBudget()) {
+    if (exceedsShare()) {
       projected.pop();
       output.metricDefinitions = priorDefinitions;
-      output.omittedItems = catalog.items.length - index;
       output.itemsTruncated = true;
-      break;
+      if (!selection) break;
     }
   }
+  output.omittedItems = items.length - projected.length;
+  if (output.omittedItems) output.itemsTruncated = true;
   return output;
 }
 const size = (value: unknown): number =>
@@ -376,6 +406,19 @@ export async function projectEvidence(
   const maxBytes = options.maxBytes ?? Number.POSITIVE_INFINITY;
   if (![...runtimeEvolutionEvidenceViews, 'delivery'].includes(view))
     throw new Error('Unknown evidence view');
+  const itemIds =
+    options.itemIds === undefined
+      ? undefined
+      : strings(options.itemIds, 'readEvidence.itemIds');
+  if (
+    itemIds &&
+    (view !== 'training-summary' ||
+      measurements.length !== 1 ||
+      !itemIds.length)
+  )
+    throw new Error(
+      'readEvidence.itemIds requires one training-summary measurement and nonempty IDs',
+    );
   if (
     options.maxBytes !== undefined &&
     (!Number.isSafeInteger(maxBytes) || maxBytes <= 0)
@@ -428,22 +471,6 @@ export async function projectEvidence(
       result.status = measurement.status ?? 'unknown';
       result.coverage = measurement.coverage ?? 'unknown';
     }
-    if (view === 'training' || view === 'training-summary') {
-      const training = await projectMeasurementTrainingFeedback(
-        measurement,
-        artifacts,
-        Math.max(
-          0,
-          Math.floor(
-            options.includeExecutionPreviews === false ? quota : quota * 0.65,
-          ) - size(result),
-        ),
-        secrets,
-      );
-      Object.assign(result, training);
-      if (training.itemsTruncated || training.metricsOmitted)
-        result.truncated = true;
-    }
     const catalog =
       options.includeExecutionPreviews === false
         ? { entries: [] }
@@ -460,8 +487,39 @@ export async function projectEvidence(
           ['trajectory', 'final-text', 'delivery'].includes(
             String(entry.kind),
           ) &&
-          (view !== 'delivery' || entry.kind === 'delivery'),
+          (view !== 'delivery' || entry.kind === 'delivery') &&
+          (!itemIds ||
+            (typeof entry.itemId === 'string' &&
+              itemIds.includes(entry.itemId))),
       );
+    if (view === 'training' || view === 'training-summary') {
+      const summary = view === 'training-summary';
+      const preferredBytes = Math.max(
+        0,
+        Math.floor(entries.length ? quota * (summary ? 0.7 : 0.65) : quota) -
+          size(result),
+      );
+      const training = await projectMeasurementTrainingFeedback(
+        measurement,
+        artifacts,
+        summary ? Math.max(0, quota - size(result)) : preferredBytes,
+        secrets,
+        summary
+          ? {
+              preferredBytes,
+              itemIds,
+              previous: previousTrainingMeasurement(measurements, measurement),
+            }
+          : undefined,
+      );
+      Object.assign(result, training);
+      if (
+        training.itemsTruncated ||
+        training.metricsOmitted ||
+        training.metricDefinitionsOmitted
+      )
+        result.truncated = true;
+    }
     const evidence = result.evidence as JsonValue[];
     for (let ordinal = 0; ordinal < entries.length; ordinal++) {
       const available = quota - size(result) - 100;

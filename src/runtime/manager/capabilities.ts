@@ -133,8 +133,13 @@ export function workerServices(
         throw new Error('Denied evidence file view');
       if (options.view !== undefined && options.view !== grant.evidence)
         throw new Error('Denied evidence view');
+      const itemIds =
+        options.itemIds === undefined
+          ? undefined
+          : strings(options.itemIds, 'readEvidence.itemIds');
       const projected = await ctx.readEvidence(refs, {
         view: grant.evidence,
+        ...(itemIds && { itemIds }),
         ...(typeof options.maxBytes === 'number'
           ? { maxBytes: Math.min(60000, options.maxBytes) }
           : {}),
@@ -145,6 +150,7 @@ export function workerServices(
         attempt: ctx.idempotencyKey,
         refs,
         view: grant.evidence,
+        ...(itemIds && { itemIds }),
       };
       await ctx.facts.write('plugin-reads', digest(receipt), receipt);
       return projected;

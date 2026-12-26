@@ -387,6 +387,10 @@ Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数
 
 `context.readEvidence(refs)` 默认以 JSON 模式使用 `view: 'execution'`（返回有界预览）。传入 `{ format: 'files', view: 'training' }` 可同时读取完整脱敏执行文件、已授权的指标和逐项判题反馈；`format: 'files'` 仅支持 `'execution'` 和 `'training'`。JSON 模式下，`'training-summary'`（以及 `'training'`）返回带已授权反馈的有界预览，`'delivery'` 返回匿名交付物预览。Memory 和 Reflection 默认使用 `training`，对评判结果盲测的 Policy 必须显式设置 `evidence: { view: execution }`。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
 
+读取 `training-summary` 时，JSON 默认每次最多 60,000 字节。每条测量的 `itemSummaries` 简表给出任务 ID、状态、可用分数，并在空间允许时附上已报告的检查统计。通过 `totalItems`、`omittedSummaries` 和 `omittedItems` 区分任务总数、简表省略数和明细省略数。原始反馈若已截断，检查统计可能只覆盖部分检查。未知分数保留为 null。
+
+Runtime 原则上为概览、详细反馈和执行预览分别分配约 20%、50% 和 30% 的空间。优先保证简表覆盖，各层可以借用空余空间。明细优先覆盖低分、退化和不同类型的失败检查。仅当同一次授权请求中有更早、比较键匹配且评分指标定义相同的测量时，才提供 `scoreDelta`。按题补读可调用 `await context.readEvidence([ref], { view: 'training-summary', itemIds: [id] })`。筛选只影响这条测量的明细和预览，不扩大可读取的测量或私有文件范围。
+
 在 `execute` 中，使用 `arsi` 导出的 `prepareAgentProject` 创建受 Runtime 管理的工作目录。第二个参数传指令，第三个参数传授权的文本文件，最后两个参数分别传 Skill 目录和角色定义。每次独立调用都应准备工作目录。同一次插件执行内，如果多个 Agent 调用需要隔离本地修改，需提供不同的项目内容。
 
 ```ts

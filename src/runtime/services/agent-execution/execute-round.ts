@@ -80,6 +80,12 @@ export async function executeAgentRound(
       if (!validate) return unknownTool();
       const data = object(raw, 'Agent tool input');
       validate(data);
+      const query = agentDelivery?.query;
+      if (query?.tool.name === name) {
+        const result = await query.execute(data, signal);
+        signal.throwIfAborted();
+        return result;
+      }
       const development = agentDelivery?.development;
       if (development?.tools.some((t) => t.name === name)) {
         if (request.capture?.length !== 1 || request.capture[0] !== 'candidate')

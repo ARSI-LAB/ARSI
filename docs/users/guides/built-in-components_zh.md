@@ -61,6 +61,8 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 
 `proposer.agent` 默认使用 `evidenceView: execution`。设置 `evidenceView: training` 后，可从 `context/runs/` 读取脱敏轨迹，从 `context/measurements.json` 读取反馈及轨迹路径，从 `context/metrics.json` 读取指标值和单位。`training-summary` 保留反馈和指标，并提供有界执行预览。Memory 和 Reflection 默认使用 `training`，Harness² 显式选择 `execution` 以保持对评判结果盲测。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
 
+文件编辑型 Proposer 收到被截断的 JSON 训练摘要时，提供只读工具 `training_detail`。先查看 `itemSummaries` 的覆盖范围，再用原有的 `measurementRef` 和 `itemId` 查询单题明细。查询沿用训练授权和字节上限，不能提交提案。
+
 `selector.inference` 与 `selector.metric` 使用相同的 `contract.selector-metrics` 接口和配置字段。尚有约束未满足时，只要所有约束的违反程度都不增加，且至少一项减小，就可以接受候选。违反程度完全相同时，主指标必须改善并超过配置的门槛。已满足的约束必须保持满足；全部达标后，在保持达标的前提下优化主指标，不再退回未达标候选。标记 `prerequisite: true` 的约束始终是硬性要求，并在目标值比较前执行。只有完整、可比较且包含所需指标的测量才能用于选择。
 
 `summarizer.operator` 通过 `register_insight` 记录去重后的经验，并从最终回复中读取总结。

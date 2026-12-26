@@ -101,6 +101,41 @@ export const createProposerAgent: OperationDefinition<
         evidenceContext.input.metricEvidenceInstruction =
           'Read actual metric values, units and evaluator-provided environment summaries here before researching options. Missing metrics or environment fields are unknown; resource verification does not prove flag activation.';
       }
+      const delivery = candidateEditDelivery(
+        context,
+        parent,
+        input.editConstraints,
+      );
+      if (
+        view === 'training-summary' &&
+        refs.length &&
+        object(evidenceContext.evidence).truncated === true
+      ) {
+        delivery.query = {
+          tool: {
+            name: 'training_detail',
+            description:
+              'Focus a bounded training summary on one task. Use its measurementRef and item ID from context/measurements.json.',
+            inputSchema: {
+              type: 'object',
+              properties: {
+                measurementRef: { type: 'string', enum: refs },
+                itemId: { type: 'string', minLength: 1 },
+              },
+              required: ['measurementRef', 'itemId'],
+              additionalProperties: false,
+            },
+          },
+          execute(data, signal) {
+            const ref = string(data.measurementRef);
+            if (!refs.includes(ref))
+              throw new Error('Training detail outside proposal evidence');
+            return context
+              .extend({ signal })
+              .readEvidence([ref], { view, itemIds: [string(data.itemId)] });
+          },
+        };
+      }
       const snapshot = await requestFileEdit(
         config,
         { ...input, target: metadata.target },
@@ -119,7 +154,7 @@ export const createProposerAgent: OperationDefinition<
         ),
         evidenceContext,
         config.subagents ?? [],
-        candidateEditDelivery(context, parent, input.editConstraints),
+        delivery,
       );
       const candidates: Extract<
         ProposerOutput,

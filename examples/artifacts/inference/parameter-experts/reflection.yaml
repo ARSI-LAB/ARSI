@@ -1,0 +1,9 @@
+goal: ./prompts/reflection.md
+trigger: { on: after-step, step: review }
+targets:
+  include:
+    global: [prompt]
+    domainA: [prompt]
+    domainB: [prompt]
+implementation:
+  config: { agentRef: agent }

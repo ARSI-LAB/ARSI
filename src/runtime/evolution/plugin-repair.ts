@@ -191,6 +191,7 @@ import { object } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { CoordinatorOptions } from './coordinator.js';
 import { PluginDraft, type PluginChange } from './plugin-tools.js';
+import { reflectionPermissions } from './reflection-permissions.js';
 import { consumers } from './plugin-bindings.js';
 import { pluginSnapshot } from './plugin-revision.js';
 import { strategyRevisionRef } from './strategy.js';
@@ -410,7 +411,12 @@ export async function repairFailedCall(
                 kind: 'file-tree',
                 files: [],
               }),
-              editConstraints: { allowedPaths: ['plugins/**/*'] },
+              editConstraints: {
+                allowedPaths: ['plugins/**/*'],
+                evolutionPermissions: reflectionPermissions(
+                  draft.permissions(),
+                ),
+              },
             },
             'evolution/' + id,
             scope,

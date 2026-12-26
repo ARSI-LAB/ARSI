@@ -120,6 +120,43 @@ export class PluginDraft {
   private readonly artifacts = new Map<string, PluginArtifact>();
   private readonly manifests = new Map<string, PluginChange[]>();
   constructor(private readonly options: Options) {}
+  private remainingSlots(changes: PluginChange[]): number {
+    const added = new Set(
+      Object.entries(this.options.parentPlugins ?? {})
+        .filter(([, row]) => object(row).action === 'add')
+        .map(([name]) => name),
+    );
+    for (const { binding, action } of changes)
+      if (action === 'add') added.add(binding);
+    return Math.max(0, this.options.runtime.maxAddedBindings - added.size);
+  }
+
+  permissions(tree?: FileTreeArtifact): JsonObject {
+    const { runtime, scope, grants } = this.options;
+    const create = grants.edits.create ? (scope.plugins.create ?? null) : null;
+    const remainingSlots = create
+      ? this.remainingSlots(tree ? this.current(tree) : [])
+      : 0;
+    const empty = { services: [], invoke: [] };
+    return structuredClone({
+      create,
+      canAddBinding:
+        remainingSlots > 0 &&
+        !!(create?.allowNewContracts || create?.contracts?.length),
+      remainingSlots,
+      added: create ? (runtime.added ?? empty) : null,
+      bindings: Object.fromEntries(
+        Object.entries(grants.edits.bindings ?? {}).map(([alias, modes]) => [
+          alias,
+          { modes, grant: runtime.bindings?.[alias] ?? empty },
+        ]),
+      ),
+      immutableBindings: grants.immutable,
+      maxAddedBindings: runtime.maxAddedBindings,
+      npm: runtime.npm ?? {},
+    });
+  }
+
   private authorize(
     binding: string | undefined,
     contract: PluginContract,
@@ -342,30 +379,7 @@ export class PluginDraft {
         result: {
           ...view,
           workspaces: [...this.sources.keys()],
-          permissions: structuredClone({
-            create: this.options.grants.edits.create
-              ? (this.options.scope.plugins.create ?? null)
-              : null,
-            added: this.options.grants.edits.create
-              ? (runtime.added ?? { services: [], invoke: [] })
-              : null,
-            bindings: Object.fromEntries(
-              Object.entries(this.options.grants.edits.bindings ?? {}).map(
-                ([alias, modes]) => [
-                  alias,
-                  {
-                    modes,
-                    grant: runtime.bindings?.[alias] ?? {
-                      services: [],
-                      invoke: [],
-                    },
-                  },
-                ],
-              ),
-            ),
-            maxAddedBindings: runtime.maxAddedBindings,
-            npm: runtime.npm ?? {},
-          }),
+          permissions: this.permissions(tree),
           definitions: bindingNames
             .filter(
               (k) =>
@@ -457,8 +471,7 @@ export class PluginDraft {
     if (
       action === 'add' &&
       name === 'plugin_bind' &&
-      pending.filter((c) => c.action === 'add').length >=
-        runtime.maxAddedBindings
+      !this.remainingSlots(pending)
     )
       throw new Error('maxAddedBindings exceeded');
     const files = sourceFiles(tree, plugin);

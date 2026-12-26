@@ -115,7 +115,9 @@ targets:
 
 在 `policy/flow.json` 中，插在 `boundary` 之后的步骤本次即可执行，插在之前的步骤下次进入时执行。已完成步骤的结果保留。修改过的触发规则从下个边界重新计数。
 
-用 `policy_inspect`、`policy_validate` 和 `policy_diff` 检查草稿。修改插件时，先用 `plugin_inspect` 查看权限，用 `plugin_scaffold` 准备源码，再依次运行 `plugin_build`、`plugin_test` 和 `plugin_validate`。最后一次编辑后调用 `plugin_bind`，用 `plugin_diff` 检查变更。
+Runtime 在每次 Reflection 输入中提供初始权限 `editConstraints.evolutionPermissions`，内置 Agent 也会在任务消息和 `context/input.json` 中收到。分别查看资源操作、Policy、State、触发器、回退和插件权限。`candidate/manifest.json` 仅描述资源与配置。正式评测始终不可修改。
+
+用 `policy_inspect`、`policy_validate` 和 `policy_diff` 检查草稿。`plugins` 为 null 时禁用插件开发。可用时，`plugin_inspect` 会列出允许的契约、各绑定的编辑模式、服务和证据权限、不可变绑定以及扣除已保留和草稿新增绑定后的 `remainingSlots`。查看 `canAddBinding`，每次调用 `plugin_scaffold` 和 `plugin_bind` 前都要刷新草稿 ID 和快照。绑定前对源码运行 `plugin_build`、`plugin_test` 和 `plugin_validate`。绑定后查看 `plugin_diff`。提交时 Runtime 再次校验实际变更和授权。
 
 回滚时，将 `policy/restore.json` 的 `revisionRef` 设为 `policy/inspect.json` 列出的祖先版本，不同时提交其他修改。回滚保留已完成的工作、用量和 Memory。重新启用的 State 字段沿用上次的值。
 

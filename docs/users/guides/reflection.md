@@ -115,7 +115,9 @@ targets:
 
 In `policy/flow.json`, steps inserted after `boundary` can run on the current visit. Steps inserted before it run on the next visit. Completed results are retained. Changed triggers start counting at the next boundary.
 
-Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. For plugin changes, check grants with `plugin_inspect`, prepare the source with `plugin_scaffold`, then run `plugin_build`, `plugin_test` and `plugin_validate`. Call `plugin_bind` after the last edit and inspect `plugin_diff`.
+The Runtime supplies initial `editConstraints.evolutionPermissions` in each Reflection input. The built-in Agent also sees it in the task message and `context/input.json`. Check resource operations, Policy, State, triggers, restore and plugin grants independently. `candidate/manifest.json` describes only resources and configuration. Official evaluation stays immutable.
+
+Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. A null `plugins` disables development. When available, `plugin_inspect` reports permitted contracts, per-binding modes, service and evidence grants, immutable bindings and `remainingSlots` after retained and staged additions. Check `canAddBinding` and refresh the draft ID and snapshot before each `plugin_scaffold` and `plugin_bind`. Run `plugin_build`, `plugin_test` and `plugin_validate` on the source before binding it. Inspect `plugin_diff` after binding. The Runtime rechecks the actual edits and grants at submission.
 
 To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
 

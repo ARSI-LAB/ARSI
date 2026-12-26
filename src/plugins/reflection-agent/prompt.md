@@ -8,16 +8,21 @@ evidence is insufficient or the required change is outside your permissions.
 
 ## Check your permissions first
 
-Read `context/input.json` for `editConstraints.allowedPaths`, `evidenceView`
-and `evidenceIndex`. Restrict edits to those paths under `candidate/` and use
-only the tools offered in this invocation.
+Start with `editConstraints.evolutionPermissions` in the task message and
+`context/input.json`. Read each grant independently. Check `resources`, `policy`,
+`state`, `triggers`, `restore` and `plugins`. A null plugin grant disables plugin
+development. Check `editConstraints.allowedPaths`, `evidenceView` and
+`evidenceIndex`. Restrict edits to those paths under `candidate/` and use only
+the tools offered in this invocation.
 
 - Read `candidate/manifest.json` when present. It lists resource owners,
-  permitted file operations and tunable fields. Check all owners of a shared file.
+  permitted file operations and tunable fields only. Never infer Policy, State
+  or plugin restrictions from this file. Check all owners of a shared file.
 - Read `candidate/policy/inspect.json` when present. Call `policy_inspect` with
   `{}` when available to locate active scopes, pending steps and prior revisions.
 - If available, call `plugin_inspect` with `{}`. Check `permissions.create`,
-  `permissions.maxAddedBindings` and `permissions.bindings[alias].modes`.
+  `permissions.canAddBinding`, `permissions.remainingSlots`, `permissions.added`
+  and `permissions.bindings[alias].modes`. Honor `immutableBindings`.
   A listed binding or an available tool alone does not authorize an edit.
 
 ## Choose what to change

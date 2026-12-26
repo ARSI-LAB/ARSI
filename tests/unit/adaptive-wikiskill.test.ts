@@ -80,6 +80,37 @@ for (const improve of [true, false, null, 'repair'])
                 );
                 return { text: 'Improved skill' };
               }
+              const metadata = object(
+                JSON.parse(
+                  await readFile(join(cwd, '../context/input.json'), 'utf8'),
+                ),
+              );
+              const effective = object(
+                object(metadata.editConstraints).evolutionPermissions,
+              );
+              assert.equal(effective.policy, !repair);
+              assert.equal(effective.state, false);
+              assert.equal(effective.officialEvaluation, 'immutable');
+              const initial = object(effective.plugins);
+              assert.equal(initial.canAddBinding, !repair);
+              assert.deepEqual(
+                initial,
+                (await tool('plugin_inspect')).permissions,
+              );
+              assert.match(string(request.message), /evolutionPermissions/);
+              if (!repair) {
+                assert.deepEqual(initial.create, { allowNewContracts: true });
+                assert.equal(initial.remainingSlots, 1);
+                if (improve !== null)
+                  assert.equal(
+                    object(initial.added).evidence,
+                    'training-summary',
+                  );
+                assert.deepEqual(
+                  (await tool('policy_inspect')).evolutionPermissions,
+                  effective,
+                );
+              }
               const inspect = async () => {
                 const { draftId, snapshot } = await tool('plugin_inspect');
                 return { draftId, snapshot };

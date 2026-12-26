@@ -13,6 +13,7 @@
 // limitations under the License.
 
 import { consumers } from './plugin-bindings.js';
+import { reflectionPermissions } from './reflection-permissions.js';
 import { pluginSnapshot, type PluginInstaller } from './plugin-revision.js';
 import { PluginDraft, type PluginEnvironment } from './plugin-tools.js';
 import { strategyChanges } from './strategy-diff.js';
@@ -632,6 +633,12 @@ async function reviseResources(
         files: [...oldFiles.values(), ...workspace.files],
       })
     : before;
+  const evolutionPermissions = reflectionPermissions(
+    development?.permissions() ?? null,
+    manifestFor(roots, parameters),
+    workspace ? options.config.strategy : undefined,
+    !!workspace && history.size > 0,
+  );
   const input: JsonObject = {
     ...(workspace ? { draftId: workspace.id } : {}),
     goal: options.config.policyGuide
@@ -642,6 +649,7 @@ async function reviseResources(
     resourceRef: editableRef,
     evidenceRefs: collected.ref ? [collected.ref] : [],
     editConstraints: {
+      evolutionPermissions,
       allowedPaths: [
         ...roots.map((root) =>
           root.kind === 'file'
@@ -822,6 +830,10 @@ async function reviseResources(
                   boundary: options.strategy!.progress.boundary,
                   scopes: options.strategy!.progress.inspectScopes(),
                   allowedPaths: object(input.editConstraints).allowedPaths!,
+                  evolutionPermissions: {
+                    ...evolutionPermissions,
+                    plugins: development?.permissions(tree) ?? null,
+                  },
                   history: [...history.keys()],
                 };
               if (name !== 'policy_validate' && name !== 'policy_diff')

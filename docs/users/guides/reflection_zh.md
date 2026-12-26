@@ -115,9 +115,22 @@ targets:
 
 在 `policy/flow.json` 中，插在 `boundary` 之后的步骤本次即可执行，插在之前的步骤下次进入时执行。已完成步骤的结果保留。修改过的触发规则从下个边界重新计数。
 
-用 `policy_inspect`、`policy_validate` 和 `policy_diff` 检查草稿。修改插件时，先用 `plugin_inspect` 查看权限，用 `plugin_scaffold` 准备源码，再依次运行 `plugin_build`、`plugin_test` 和 `plugin_validate`。最后一次编辑后调用 `plugin_bind`，用 `plugin_diff` 检查变更。
+Runtime 在每次 Reflection 输入中提供初始权限 `editConstraints.evolutionPermissions`，内置 Agent 也会在任务消息和 `context/input.json` 中收到。分别查看资源操作、Policy、State、触发器、回退和插件权限。`candidate/manifest.json` 仅描述资源与配置。正式评测始终不可修改。
+
+用 `policy_inspect`、`policy_validate` 和 `policy_diff` 检查草稿。`plugins` 为 null 时禁用插件开发。可用时，`plugin_inspect` 会列出允许的契约、各绑定的编辑模式、服务和证据权限、不可变绑定以及扣除已保留和草稿新增绑定后的 `remainingSlots`。查看 `canAddBinding`，每次调用 `plugin_scaffold` 和 `plugin_bind` 前都要刷新草稿 ID 和快照。绑定前对源码运行 `plugin_build`、`plugin_test` 和 `plugin_validate`。绑定后查看 `plugin_diff`。提交时 Runtime 再次校验实际变更和授权。
 
 回滚时，将 `policy/restore.json` 的 `revisionRef` 设为 `policy/inspect.json` 列出的祖先版本，不同时提交其他修改。回滚保留已完成的工作、用量和 Memory。重新启用的 State 字段沿用上次的值。
+
+### 向 Proposer 传递训练分析
+
+内置 Reflection 提示词要求 Agent 检查之前的变更是否影响了后续行为，并比较调整提示词、修改 Policy、增加 State、开发插件和保持不变这几种方案。是否创建插件由 Agent 自主决定。
+
+Policy 调用 `contract.proposer` 时，可传入 `observations.trainingAnalysis`。其中必须包含 `evidenceRefs`，并从 `failureClusters`、`severeRegressions`、`recurringFailures`、`previousAttempts` 和 `recommendedDirections` 中提供至少一个非空字符串列表。整个对象的 UTF-8 JSON 上限为 8192 字节。每个引用必须属于当前实验，指向本次提案父候选的成功训练测量，并出现在提案自己的 `evidenceRefs` 中。Runtime 校验训练集划分和接收方的证据权限。观察结果不会授予额外访问权限。
+
+- 单次分析时，拥有流程编辑权限的 Reflection 可在 `policy/flow.json` 的 `with.observations.trainingAnalysis` 中直接填写对象，原样引用本轮 Reflection 训练摘要中可见的测量。Runtime 校验当前生效的修订。如果后续提案不再使用其中任何测量，Runtime 会移除这份分析，保留其他观察结果。
+- 重复分析时，动态插件可读取引用的证据并返回 `{ trainingAnalysis: { sourceCallId: context.callId, evidenceRefs, failureClusters } }`。若步骤名为 `diagnose`，可通过 `${{ steps.diagnose.output.trainingAnalysis }}` 传递完整对象。Runtime 会校验上游调用、Policy 修订、原始输出及该次尝试的授权读取回执。
+
+文件编辑型 Agent 从 `context/input.json` 读取分析，并应结合训练证据复核结论。Reflection 的最终答复保留在修订记录中。导出策略时会移除直接填写的本实验分析，保留能重新计算分析的表达式。Runtime 校验来源与权限，无法判断分析结论是否正确。
 
 ### `trigger` 字段
 

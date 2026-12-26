@@ -61,6 +61,8 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 
 `proposer.agent` defaults to `evidenceView: execution`. With `evidenceView: training`, it provides redacted traces in `context/runs/`, feedback and trace paths in `context/measurements.json`, and metric values and units in `context/metrics.json`. `training-summary` keeps the feedback and metrics with bounded execution previews. Memory and Reflection default to `training`; Harness² explicitly selects `execution` for verifier-blind evolution. See [Evidence](../concepts/architecture.md#evidence).
 
+For a truncated JSON training summary, the file-editing Proposer offers `training_detail` to read one listed task by `measurementRef` and `itemId`. Check `itemSummaries` for coverage before relying on the selected details. This read-only tool respects the original training grants and byte limit. It cannot submit a proposal.
+
 `selector.inference` uses the same `contract.selector-metrics` interface and configuration fields as `selector.metric`. While constraints remain unmet, it accepts a candidate if no constraint violation increases and at least one decreases. Equal violations require improvement in the primary metric beyond the configured threshold. A satisfied constraint must remain satisfied; once all constraints are met, selection optimizes the primary metric without returning to an infeasible candidate. Constraints marked `prerequisite: true` remain hard requirements and run before the objective comparison. Only complete, comparable measurements with the required metrics can be selected.
 
 `summarizer.operator` records distinct insights submitted through `register_insight` and reads the summary from the final reply.

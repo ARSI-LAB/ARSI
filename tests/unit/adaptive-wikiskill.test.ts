@@ -44,7 +44,10 @@ const contract = {
   output_schema: {
     type: 'object',
     required: ['goal'],
-    properties: { goal: { type: 'string', minLength: 1, maxLength: 2000 } },
+    properties: {
+      goal: { type: 'string', minLength: 1, maxLength: 2000 },
+      trainingAnalysis: { type: 'object' },
+    },
   },
 };
 function steps(block: JsonObject): JsonObject[] {
@@ -58,6 +61,7 @@ for (const improve of [true, false, null, 'repair'])
       improve,
     async (t) => {
       const prompts: string[] = [];
+      const delivered: JsonObject[] = [];
       let repair = false;
       const agent: OperationDefinition = {
         id: 'wiki.agent',
@@ -74,11 +78,74 @@ for (const improve of [true, false, null, 'repair'])
                 !JSON.stringify(request.tools ?? []).includes('plugin_scaffold')
               ) {
                 prompts.push(string(request.message));
+                const metadata = object(
+                  JSON.parse(
+                    await readFile(join(cwd, '../context/input.json'), 'utf8'),
+                  ),
+                );
+                if (metadata.observations)
+                  delivered.push(
+                    object(object(metadata.observations).trainingAnalysis),
+                  );
                 await writeFile(
                   join(cwd, 'SKILL.md'),
                   '# Revised spreadsheet instructions',
                 );
                 return { text: 'Improved skill' };
+              }
+              const metadata = object(
+                JSON.parse(
+                  await readFile(join(cwd, '../context/input.json'), 'utf8'),
+                ),
+              );
+              const effective = object(
+                object(metadata.editConstraints).evolutionPermissions,
+              );
+              assert.equal(effective.policy, !repair);
+              assert.equal(effective.state, improve === true);
+              assert.equal(effective.officialEvaluation, 'immutable');
+              const initial = object(effective.plugins);
+              assert.equal(initial.canAddBinding, !repair);
+              assert.deepEqual(
+                initial,
+                (await tool('plugin_inspect')).permissions,
+              );
+              assert.match(string(request.message), /evolutionPermissions/);
+              if (!repair) {
+                assert.deepEqual(initial.create, { allowNewContracts: true });
+                assert.equal(initial.remainingSlots, improve === true ? 3 : 1);
+                if (improve === true) {
+                  const manifest = object(
+                    JSON.parse(
+                      await readFile(join(cwd, 'manifest.json'), 'utf8'),
+                    ),
+                  );
+                  assert.deepEqual(Object.keys(manifest), [
+                    'resources/proposer/prompt',
+                  ]);
+                  assert.ok(Array.isArray(effective.resources));
+                  assert.deepEqual(
+                    effective.resources.map((v) => object(v).path),
+                    Object.keys(manifest),
+                  );
+                  const proposer = object(object(initial.bindings).proposer);
+                  assert.deepEqual(proposer.modes, ['modify', 'replace']);
+                  assert.deepEqual(object(initial.added).services, [
+                    'readEvidence',
+                  ]);
+                  assert.ok(Array.isArray(initial.immutableBindings));
+                  for (const key of ['agent', 'evaluator', 'selector'])
+                    assert.ok(initial.immutableBindings.includes(key));
+                }
+                if (improve !== null)
+                  assert.equal(
+                    object(initial.added).evidence,
+                    'training-summary',
+                  );
+                assert.deepEqual(
+                  (await tool('policy_inspect')).evolutionPermissions,
+                  effective,
+                );
               }
               const inspect = async () => {
                 const { draftId, snapshot } = await tool('plugin_inspect');
@@ -115,7 +182,9 @@ for (const improve of [true, false, null, 'repair'])
  const evidence=await context.readEvidence([input.measurementRef]);
  const marker=JSON.stringify(evidence).match(/failure-([a-f0-9-]+)/)?.[1];
  if(!marker)throw new Error('missing training marker');
- return {goal:String(input.goal)+' Fix '+marker};
+ return {goal:String(input.goal)+' Fix '+marker, trainingAnalysis: {
+   sourceCallId: context.callId, evidenceRefs:[input.measurementRef], failureClusters:[marker]
+ }};
  },async dispose(){}
  });`,
               );
@@ -142,6 +211,11 @@ for (const improve of [true, false, null, 'repair'])
                 },
               });
               propose.goal = '${{ steps.diagnose.output.goal }}';
+              if (improve !== null)
+                propose.observations = {
+                  trainingAnalysis:
+                    '${{ steps.diagnose.output.trainingAnalysis }}',
+                };
               search.steps = tasks;
               await writeFile(path, JSON.stringify(flow));
               const valid = await tool('policy_validate');
@@ -172,6 +246,7 @@ for (const improve of [true, false, null, 'repair'])
             maxRepairAttempts: 1,
             ...(improve === true
               ? {
+                  maxAddedBindings: 3,
                   bindings: {
                     proposer: {
                       services: [
@@ -196,7 +271,17 @@ for (const improve of [true, false, null, 'repair'])
                     evidence: 'training-summary',
                   },
           },
-          evolutionScope: { plugins: { create: { allowNewContracts: true } } },
+          evolutionScope: {
+            plugins: {
+              create: { allowNewContracts: true },
+              ...(improve === true
+                ? {
+                    bindings: { proposer: ['modify', 'replace'] },
+                    immutable: { bindings: ['agent', 'evaluator', 'selector'] },
+                  }
+                : {}),
+            },
+          },
           evaluationProtocol: protocol(),
         },
       });
@@ -206,7 +291,18 @@ for (const improve of [true, false, null, 'repair'])
         JSON.stringify({
           implementation: { config: { agentRef: 'agent' } },
           trigger: { on: 'before-step', step: 'propose', every: 1 },
-          targets: { policy: true, plugins: { create: true } },
+          targets: {
+            policy: true,
+            ...(improve === true
+              ? { state: true, include: { proposer: ['prompt'] } }
+              : {}),
+            plugins: {
+              create: true,
+              ...(improve === true
+                ? { bindings: { proposer: ['modify', 'replace'] } }
+                : {}),
+            },
+          },
         }),
       );
       const supervised = async (resume: boolean) => {
@@ -282,6 +378,18 @@ for (const improve of [true, false, null, 'repair'])
         object(train.output).measurementRef,
       );
       assert.equal(object(proposal.input).goal, object(analyze.output).goal);
+      assert.deepEqual(
+        delivered,
+        improve === null
+          ? []
+          : [
+              {
+                sourceCallId: analyze.callId,
+                evidenceRefs: [object(train.output).measurementRef],
+                failureClusters: [f.marker],
+              },
+            ],
+      );
       assert.equal(analyze.policyRevisionRef, proposal.policyRevisionRef);
       assert.notEqual(train.policyRevisionRef, analyze.policyRevisionRef);
       assert.deepEqual(f.calls, ['t1']);
@@ -370,6 +478,14 @@ for (const improve of [true, false, null, 'repair'])
           );
           assert.equal(object(call?.output).goal, object(analyze.output).goal);
           assert.notEqual(call?.callId, analyze.callId);
+          if (improve === true) {
+            const fresh: JsonObject = delivered.at(-1)!;
+            assert.equal(fresh.sourceCallId, call?.callId);
+            assert.deepEqual(fresh.evidenceRefs, [
+              object(call?.input).measurementRef,
+            ]);
+            assert.notDeepEqual(fresh.evidenceRefs, delivered[0]!.evidenceRefs);
+          }
         }
       }
     },

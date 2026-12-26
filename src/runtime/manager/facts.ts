@@ -156,6 +156,8 @@ export class ExperimentFacts {
     )
       throw new Error('readEvidence.maxBytes must be a positive safe integer');
     const fileMode = options?.format === 'files';
+    if (fileMode && options.itemIds !== undefined)
+      throw new Error('readEvidence.itemIds requires a JSON training summary');
     const evidenceLimit = Math.min(
       requestedBytes ?? Number.POSITIVE_INFINITY,
       ctx.scope?.limits.evidenceBytes ?? Number.POSITIVE_INFINITY,
@@ -208,6 +210,7 @@ export class ExperimentFacts {
       measurements,
       artifacts: this.artifacts,
       view,
+      itemIds: options?.itemIds,
       maxBytes: summaries.length
         ? Math.max(1, Math.floor(maxBytes * 0.7))
         : maxBytes,

@@ -31,6 +31,7 @@ import { digest, object, string, strings } from '../../shared/json.js';
 import { payloadSecrets, secretValues } from '../../shared/secrets.js';
 import { parseCoveringRoots, memberPath } from './resources.js';
 import { parameterPath } from './parameters.js';
+import { portableAnalysisBody } from './training-analysis.js';
 
 export const strategyFormat = 'rsi.strategy/v1';
 
@@ -124,7 +125,13 @@ export async function portableRevision(
     strategy.body,
     payloadSecrets(lock, secretValues()),
   );
-  portableValue(object(strategy.body), secrets);
+  const retained = object(object(revision.transition ?? {}).plugins ?? {});
+  const body = portableAnalysisBody(
+    object(strategy.body),
+    object(policy.require ?? {}),
+    retained,
+  );
+  portableValue(body, secrets);
   const resources = files.filter(
     (f) => f.path !== 'manifest.json' && !f.path.startsWith('parameters/'),
   );
@@ -171,9 +178,7 @@ export async function portableRevision(
       };
   const plugins: JsonObject = {},
     packages: JsonObject = {};
-  for (const [name, value] of Object.entries(
-    object(object(revision.transition ?? {}).plugins ?? {}),
-  )) {
+  for (const [name, value] of Object.entries(retained)) {
     const entry = object(value);
     const artifact = parseArtifact(
       await artifactsFor(id).readJson(string(entry.ref)),
@@ -202,7 +207,7 @@ export async function portableRevision(
     revision: ref,
     policyId: string(policy.id),
     interface: policyInterface(policy),
-    body: object(strategy.body),
+    body,
     triggers: object(strategy.triggers),
     bindings,
     tree: { kind: 'file-tree', files: resources },

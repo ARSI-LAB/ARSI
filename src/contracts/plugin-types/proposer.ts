@@ -17,12 +17,48 @@ import { defineContract } from '../contract.js';
 
 const maxProposalBatchSize = 6;
 
+const findingFields = [
+  'failureClusters',
+  'severeRegressions',
+  'recurringFailures',
+  'previousAttempts',
+  'recommendedDirections',
+] as const;
+const findings = {
+  type: 'array',
+  items: { type: 'string', minLength: 1, pattern: '\\S' },
+  minItems: 1,
+};
+
+/** A literal Reflection finding or the exact output of an authorized analyzer call. */
+export const trainingAnalysisSchema = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['evidenceRefs'],
+  properties: {
+    sourceCallId: { type: 'string', pattern: '^call-[a-f0-9]{32}$' },
+    evidenceRefs: {
+      type: 'array',
+      uniqueItems: true,
+      minItems: 1,
+      items: { type: 'string', pattern: '^measurement-[a-f0-9]{64}$' },
+    },
+    ...Object.fromEntries(findingFields.map((key) => [key, findings])),
+  },
+  anyOf: findingFields.map((key) => ({ required: [key] })),
+};
+
+export type TrainingAnalysis = {
+  evidenceRefs: string[];
+  sourceCallId?: string;
+} & Partial<Record<(typeof findingFields)[number], string[]>>;
+
 export type ProposerInput = {
   parent: string;
   goal: string;
   evidenceRefs: string[];
   sources?: { candidateRef: string; measurementRef?: string }[];
-  observations?: JsonObject;
+  observations?: JsonObject & { trainingAnalysis?: TrainingAnalysis };
   editConstraints?: JsonObject;
   maxCandidates?: number;
 };
@@ -129,7 +165,10 @@ export const proposerContract = defineContract({
         minimum: 1,
         maximum: maxProposalBatchSize,
       },
-      observations: { type: 'object' },
+      observations: {
+        type: 'object',
+        properties: { trainingAnalysis: trainingAnalysisSchema },
+      },
     },
   },
   output_schema: {

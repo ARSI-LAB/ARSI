@@ -121,6 +121,17 @@ Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. A
 
 To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
 
+### Share training analysis with a Proposer
+
+The built-in Reflection prompt asks the Agent to check whether earlier edits changed later behavior and compare prompts, Policy, State, plugins and leaving the draft unchanged. Creating a plugin is optional.
+
+For a Policy call to `contract.proposer`, the optional `observations.trainingAnalysis` object accepts `evidenceRefs` and at least one nonempty list of strings from `failureClusters`, `severeRegressions`, `recurringFailures`, `previousAttempts` and `recommendedDirections`. The whole object has an 8192-byte UTF-8 JSON limit. Every reference must identify a successful training measurement of the proposal parent, belong to the experiment and occur in the proposal's own `evidenceRefs`. The Runtime checks the training split and recipient's evidence permissions. Observations grant no new access.
+
+- For one proposal, Reflection with flow access can set the literal object in `policy/flow.json` under `with.observations.trainingAnalysis`. Copy exact references visible in the current Reflection training summary. The Runtime checks the active revision and drops the literal when none of its references apply to a later proposal. Other observations remain available.
+- For repeated analysis, a dynamic plugin can read the cited evidence and return `{ trainingAnalysis: { sourceCallId: context.callId, evidenceRefs, failureClusters } }`. Pass the entire value through `${{ steps.diagnose.output.trainingAnalysis }}` if the step is named `diagnose`. The Runtime checks the upstream call, Policy revision, exact output and authorized read receipts for that attempt.
+
+The file-editing Agent reads the object in `context/input.json`. It should verify findings against training evidence. Reflection's private reasoning and final reply are never automatically forwarded. The Runtime verifies provenance and access. It cannot establish that an interpretation is correct.
+
 ### `trigger` fields
 
 | Field | Required | Allowed values | Default | Behavior |

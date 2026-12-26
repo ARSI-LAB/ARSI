@@ -44,7 +44,10 @@ const contract = {
   output_schema: {
     type: 'object',
     required: ['goal'],
-    properties: { goal: { type: 'string', minLength: 1, maxLength: 2000 } },
+    properties: {
+      goal: { type: 'string', minLength: 1, maxLength: 2000 },
+      trainingAnalysis: { type: 'object' },
+    },
   },
 };
 function steps(block: JsonObject): JsonObject[] {
@@ -58,6 +61,7 @@ for (const improve of [true, false, null, 'repair'])
       improve,
     async (t) => {
       const prompts: string[] = [];
+      const delivered: JsonObject[] = [];
       let repair = false;
       const agent: OperationDefinition = {
         id: 'wiki.agent',
@@ -74,6 +78,15 @@ for (const improve of [true, false, null, 'repair'])
                 !JSON.stringify(request.tools ?? []).includes('plugin_scaffold')
               ) {
                 prompts.push(string(request.message));
+                const metadata = object(
+                  JSON.parse(
+                    await readFile(join(cwd, '../context/input.json'), 'utf8'),
+                  ),
+                );
+                if (metadata.observations)
+                  delivered.push(
+                    object(object(metadata.observations).trainingAnalysis),
+                  );
                 await writeFile(
                   join(cwd, 'SKILL.md'),
                   '# Revised spreadsheet instructions',
@@ -146,7 +159,9 @@ for (const improve of [true, false, null, 'repair'])
  const evidence=await context.readEvidence([input.measurementRef]);
  const marker=JSON.stringify(evidence).match(/failure-([a-f0-9-]+)/)?.[1];
  if(!marker)throw new Error('missing training marker');
- return {goal:String(input.goal)+' Fix '+marker};
+ return {goal:String(input.goal)+' Fix '+marker, trainingAnalysis: {
+   sourceCallId: context.callId, evidenceRefs:[input.measurementRef], failureClusters:[marker]
+ }};
  },async dispose(){}
  });`,
               );
@@ -173,6 +188,11 @@ for (const improve of [true, false, null, 'repair'])
                 },
               });
               propose.goal = '${{ steps.diagnose.output.goal }}';
+              if (improve !== null)
+                propose.observations = {
+                  trainingAnalysis:
+                    '${{ steps.diagnose.output.trainingAnalysis }}',
+                };
               search.steps = tasks;
               await writeFile(path, JSON.stringify(flow));
               const valid = await tool('policy_validate');
@@ -313,6 +333,18 @@ for (const improve of [true, false, null, 'repair'])
         object(train.output).measurementRef,
       );
       assert.equal(object(proposal.input).goal, object(analyze.output).goal);
+      assert.deepEqual(
+        delivered,
+        improve === null
+          ? []
+          : [
+              {
+                sourceCallId: analyze.callId,
+                evidenceRefs: [object(train.output).measurementRef],
+                failureClusters: [f.marker],
+              },
+            ],
+      );
       assert.equal(analyze.policyRevisionRef, proposal.policyRevisionRef);
       assert.notEqual(train.policyRevisionRef, analyze.policyRevisionRef);
       assert.deepEqual(f.calls, ['t1']);

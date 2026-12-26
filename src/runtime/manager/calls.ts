@@ -60,6 +60,11 @@ import type { Registry } from '../registry/index.js';
 import { matchesRepair } from '../evolution/plugin-repair.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
+  currentAnalysis,
+  verifyTrainingAnalysis,
+  type TrainingScope,
+} from './training-analysis.js';
+import {
   agentDeliveryKey,
   sealedAgentReplay,
 } from '../services/agent-execution/delivery-key.js';
@@ -77,6 +82,7 @@ export interface CallExecutorOptions {
   evidenceTime?: () => number;
   records: ExperimentRecords;
   protocolDigest?: string;
+  trainingScope?: TrainingScope;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
@@ -247,6 +253,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       throw new Error('Call belongs to another experiment');
     let definition: OperationDefinition;
     let agentInput: JsonObject | undefined;
+    let analysis: JsonObject | undefined;
     let project: string | undefined;
     const instanceId = options.aliases?.get(bindingId) ?? bindingId;
     try {
@@ -257,6 +264,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       input = structuredClone(input);
       if (metadata !== undefined) metadata = structuredClone(metadata);
       validate(definition.contract.input_schema, input, `${bindingId} input`);
+      if (definition.contract.id === 'contract.proposer')
+        analysis = currentAnalysis(object(input));
       if (
         optionalCalls.has(caller.callId) &&
         definition.contract.id === 'contract.application' &&
@@ -510,6 +519,22 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
       try {
+        if (analysis) {
+          if (!options.trainingScope || caller.callId !== 'root' || !path)
+            throw new Error(
+              'trainingAnalysis requires an authorized Policy call',
+            );
+          await verifyTrainingAnalysis(
+            ctx,
+            options.trainingScope,
+            binding,
+            object(input).parent!,
+            analysis,
+            policyRevisionRef,
+            options.sources?.get(path)?.policySources ?? [],
+          );
+          ctx.signal.throwIfAborted();
+        }
         // A preflight runs inside its caller's budget and may repeat after a rejected delivery.
         if (
           bindingId === '_application' &&

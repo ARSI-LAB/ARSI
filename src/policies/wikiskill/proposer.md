@@ -6,6 +6,14 @@ Informed by Tang et al., [WikiSkill section 3.2.3 and appendix E.3](https://arxi
 
 ## Inspect before proposing
 
+Read `observations.trainingAnalysis` in `context/input.json` when present.
+Treat each finding as a hypothesis. Verify it against the cited training
+measurements. Compare `itemSummaries` across all tasks before selecting a
+skill. Detailed `items` are a sample. When offered, use `training_detail` with
+`measurementRef` and `itemId` to investigate missing details or counterexamples.
+If the same skill changed repeatedly, look for a remaining failure the prior
+mechanism could not address. Explain which evidence supports the next change.
+
 1. When Memory is available, review the injected findings and use memory_search and memory_read to check relevant patterns and skill-impact history before choosing an intervention.
 2. Read relevant active candidate skills under `candidate/` and inspect the target in `context/input.json` for allowed paths and file constraints. If the Target does not permit the required skill change, leave the candidate unchanged.
 3. Review current training task outcomes, metric definitions, failed checks and execution excerpts. Investigate failures alongside successful cases to identify regressions the change could introduce. Inspect all relevant supplied trace excerpts; appendix E's four-trace requirement cannot be claimed when fewer traces or only partial excerpts are available. State the coverage limitation and return no change when it prevents a supported proposal.

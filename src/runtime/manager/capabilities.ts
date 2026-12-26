@@ -52,7 +52,8 @@ export async function assertTraining(
   ctx: Scoped,
   ref: string,
   protocol: EvaluationProtocol | undefined,
-): Promise<void> {
+  training?: readonly string[],
+): Promise<JsonObject> {
   if (!ref.startsWith('measurement-'))
     throw new Error('Evidence requires a measurement reference');
   const measurement = await ctx.facts.read('measurements', ref);
@@ -67,10 +68,11 @@ export async function assertTraining(
     object(call.output).measurementRef !== ref
   )
     throw new Error('Evidence source denied');
-  const train = protocol?.splits.train ?? ctx[authority]?.training;
+  const train = protocol?.splits.train ?? ctx[authority]?.training ?? training;
   const ids = strings(object(call.input).taskIds ?? []);
   if (!train || !ids.length || !ids.every((id) => train.includes(id)))
     throw new Error('Denied evidence from a protected split');
+  return measurement;
 }
 function assertOwned(value: JsonValue, owned: Set<string>): void {
   if (
@@ -92,6 +94,12 @@ export function workerServices(
   owned = new Set<string>(),
   contract?: string,
 ) {
+  // Observations are descriptive data. They cannot grant access to another handle.
+  let references = input;
+  if (contract === 'contract.proposer') {
+    const { parent, evidenceRefs, sources } = object(input);
+    references = [parent ?? null, evidenceRefs ?? [], sources ?? []];
+  }
   return async (
     method: string,
     args: JsonValue[],
@@ -122,7 +130,7 @@ export function workerServices(
       if (
         !grant.evidence ||
         !refs.length ||
-        !refs.every((ref) => containsRef(input, ref))
+        !refs.every((ref) => containsRef(references, ref))
       )
         throw new Error('Denied evidence outside call inputs');
       if (ctx.bindingId === '_memory')
@@ -243,7 +251,7 @@ export function workerServices(
       );
     }
     const ref = string(args[0]);
-    if (!containsRef(input, ref))
+    if (!containsRef(references, ref))
       throw new Error('Denied reference outside invocation');
     if (method === 'readCandidate') {
       const candidate = await ctx.readCandidate(ref);

@@ -14,6 +14,7 @@
 
 import { consumers } from './plugin-bindings.js';
 import { reflectionPermissions } from './reflection-permissions.js';
+import { validateLiteralAnalyses } from './training-analysis.js';
 import { pluginSnapshot, type PluginInstaller } from './plugin-revision.js';
 import { PluginDraft, type PluginEnvironment } from './plugin-tools.js';
 import { strategyChanges } from './strategy-diff.js';
@@ -692,16 +693,25 @@ async function reviseResources(
     if (development)
       for (const path of files.keys())
         if (path.startsWith('plugins/')) files.delete(path);
-    const prepared = (() => {
-      try {
-        return workspace?.check(files, pluginSnapshot(parent!, pluginChanges));
-      } catch (cause) {
-        throw new OperationRejectedError(
-          'Invalid Policy draft: ' + errorText(cause),
-          { cause },
+    let prepared: PreparedStrategy | undefined;
+    try {
+      prepared = workspace?.check(
+        files,
+        pluginSnapshot(parent!, pluginChanges),
+      );
+      if (prepared?.changed && !prepared.rollback)
+        await validateLiteralAnalyses(
+          options.context,
+          object(prepared.change.record.body),
+          object(object(parent!.strategy).body),
+          collected.ref,
         );
-      }
-    })();
+    } catch (cause) {
+      throw new OperationRejectedError(
+        'Invalid Policy draft: ' + errorText(cause),
+        { cause },
+      );
+    }
     if (prepared && development) {
       await development.graph(
         pluginChanges,

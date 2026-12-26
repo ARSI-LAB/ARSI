@@ -2,18 +2,20 @@
 
 ## Environment and copy
 
-Use Node 24.22.1 or later in the 24.x line and the supplied `arsi` CLI. Start from a clean working directory. Neither an ARSI checkout nor a local Node project is required for the CLI steps. Export the starter into a new directory. Alternatively, copy the entire `assets/minimal/` directory from this skill to `.rsi/skill-demo/`.
+Use Node 24.22.1 or later in the 24.x line and the supplied `arsi` CLI. Start from a clean working directory. Neither an ARSI checkout nor a local Node project is required for the CLI steps. Export the starter into a new directory. It includes a TypeScript example and a separate registered YAML demo. Review the Policy and extension before running this synthetic comparison. Alternatively, copy the entire `assets/minimal/` directory from this skill to `.rsi/skill-demo/`.
 
 ```sh
 mkdir -p .rsi
 arsi recipe export recipe.skill-search --to .rsi/skill-demo
-arsi doctor .rsi/skill-demo/recipe.yaml --plugin-dir .rsi/skill-demo/extension --json
-arsi run .rsi/skill-demo/recipe.yaml --plugin-dir .rsi/skill-demo/extension --id skill-demo-01
+arsi policy check .rsi/skill-demo/policy.ts --recipe .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension
+arsi recipe inspect .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension
+arsi doctor .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension --json
+arsi run .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension --id skill-demo-01
 arsi show skill-demo-01 --summary
 arsi measurements skill-demo-01
 ```
 
-CLI records live in the working directory's `.rsi/`. Use a fresh ID for each new experiment. Only the optional SDK check `node .rsi/skill-demo/run.mjs` requires an installed package resolvable from the script. It uses independent storage inside the copied starter.
+CLI records live in the working directory's `.rsi/`. Use a fresh ID for each new experiment. Only the optional SDK check `node .rsi/skill-demo/run.mjs` requires an installed package resolvable from the script. It uses the YAML variant and independent storage inside the copied starter.
 
 Doctor checks Recipe assembly and dispatches `rsi/doctor` to the handlers registered by the bound plugins. The starter's custom proposer and evaluator have no handlers, so their plugin-specific checks are `unchecked`. The report still covers registration and configuration. Review every failed or unchecked result before interpreting the report.
 
@@ -27,7 +29,7 @@ The evaluator reads `plugins/instructions/prompt.md` and checks for the exact ph
 
 - Change allowed files in Target and include them in baseline. Preserve bundle integrity.
 - Change deterministic behavior in `extension/operations.mjs`, preserving its contract inputs/outputs and cleanup.
-- Change orchestration in `policy.yaml`, retaining a valid zero-round baseline result and the selected candidate/measurement pair.
+- Write the business rules in [policy.ts](typescript-policy.md), retaining a valid zero-round baseline result and the selected candidate/measurement pair.
 - Replace the proposer with `proposer.agent` and configure an Agent binding for real model editing; see [advanced](advanced.md).
 - Replace the demonstration evaluator with a real evaluator before making quality/performance claims; see [SDK evaluators](sdk-evaluators.md).
 

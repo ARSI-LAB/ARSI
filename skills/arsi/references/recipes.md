@@ -1,6 +1,6 @@
 # Recipes, Target and baseline
 
-Use the complete [recipe](../assets/minimal/recipe.yaml), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json). All referenced resources are included in this skill.
+For a new comparison pair the [Recipe](../assets/minimal/recipe-ts.yaml) with a [local TS Policy](typescript-policy.md). See the example [Policy](../assets/minimal/policy.ts), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json). All referenced resources are included in this skill.
 
 | Recipe field       | Shape                                                                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

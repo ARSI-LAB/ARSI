@@ -12,21 +12,22 @@
 
 助手在确实需要另一位 Agent 参与时，用 `arsi list plugins` 查看支持的 `contract.agent` 插件，再用自己的工具检查执行环境。找到可执行文件只说明程序存在。助手会说明可选方案、数据去向、费用和仍需核实的条件。你可以选择工具或委托助手推荐。能够直接在本机比较的方案可以省去额外的模型调用。
 
-助手据此准备 Recipe，按需编写 Policy 和[本地插件](writing-plugins_zh.md)。启动前可以核对实际配置，包括原做法和备选方案、数据划分、验收规则、执行方式、模型、时间和用量上限、并发数、影响范围和仍未验证的事项。修改条件后可以重新核对方案。启动和定时巡检分别确认。以上对话由 Skill 引导，直接执行 CLI 命令不会弹出确认提示。
+新实验默认由你的 Agent 编写两份文件。[TypeScript Policy](../../../skills/arsi/references/typescript-policy.md)（`policy.ts`）定义先测什么、哪些结果应淘汰、何时停止和如何选出最终方案。`recipe.yaml` 通过 `policy.file` 引用它，指定数据、插件和预算。启动前可以核对实际配置，包括原做法和备选方案、数据划分、验收规则、执行方式、模型、时间和用量上限、并发数、影响范围和仍未验证的事项。修改条件后可以重新核对方案。启动和定时巡检分别确认。以上对话由 Skill 引导，直接执行 CLI 命令不会弹出确认提示。
 
-助手会从已安装的插件和可信团队扩展中[选择组件](../../../skills/arsi/references/plugin-selection.md)，先检查能否通过 Recipe 配置现有 Policy 满足需求。如果只需要改变执行顺序，可以只编写 Policy。如果只缺业务评分逻辑，可以保留已有的编辑、搜索和选择插件，只补充评测插件。
+助手会从已安装的插件和可信团队扩展中[选择组件](../../../skills/arsi/references/plugin-selection.md)。即使内置 Policy 能处理同类任务，助手也会把这次约定的规则写进本地 TS 文件。如果缺少业务评分能力，只补充相应的[本地插件](writing-plugins_zh.md)。如果你明确要求使用指定 Policy、复现模板、只调配置或续跑，助手会保留指定流程。
 
 ### 试跑离线模板
 
-在新的工作目录中查看已安装的能力，将模板导出到新目录。此例无需模型或网络。
+在新的工作目录中查看已安装的能力，将模板导出到新目录。此例无需模型或网络。导出目录中同时包含 YAML 示例和 TS 示例。以下命令选择 `recipe-ts.yaml`。TS 和扩展代码在 ARSI 进程内执行，只加载已审阅、可信的文件。
 
 ```sh
 arsi list recipes
 arsi recipe schema
 arsi recipe export recipe.skill-search --to demo
-arsi recipe inspect demo/recipe.yaml --plugin-dir demo/extension
-arsi doctor demo/recipe.yaml --plugin-dir demo/extension --json
-arsi run demo/recipe.yaml --plugin-dir demo/extension --id demo-01
+arsi policy check demo/policy.ts --recipe demo/recipe-ts.yaml --plugin-dir demo/extension
+arsi recipe inspect demo/recipe-ts.yaml --plugin-dir demo/extension
+arsi doctor demo/recipe-ts.yaml --plugin-dir demo/extension --json
+arsi run demo/recipe-ts.yaml --plugin-dir demo/extension --id demo-01
 arsi show demo-01 --summary
 arsi measurements demo-01
 ```

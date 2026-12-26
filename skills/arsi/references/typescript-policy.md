@@ -2,16 +2,40 @@
 
 ## Initial authoring in the user's workspace
 
-When a custom Policy is needed, write a single `policy.ts` and wire it into the user's YAML Recipe before running ARSI. The user's Agent does this work. The Runtime requires a Policy selection and does not call a model to create one.
+For a new comparison write a single `policy.ts` alongside `recipe.yaml`. The user's Agent authors it before launch. The CLI loads and checks TypeScript directly. There is no need for a local Node project, package installation or separate transpilation.
 
-- Inspect `arsi list plugins` and `arsi list policies` in the executing installation. Include the same global `--plugin-dir` options used by the Recipe. Use available TS or YAML Policies supplied by the user as examples. Match binding names and contract IDs to the actual installation. Keep credentials in the Recipe's environment references.
-- Use the Recipe's `policy.file` relative to its directory. Preserve its application, bindings, budgets and other user settings. Include supporting bindings such as the Reflection Agent in `require` when declared in the Recipe. Only use `policyExecution: { trust: cooperative }` for trusted code, including online revisions. TS executes in the Runtime process without a security sandbox.
-- Check the file with `arsi policy check policy.ts` and its wiring with `arsi policy check policy.ts --recipe recipe.yaml`. Resolve diagnostics before an authorized run. Static checks do not establish that a plugin or model can run. Do not start an experiment just to generate the file.
+1. Translate the request into a decision rule. State the baseline, which alternatives are worth measuring, what disqualifies one, and when to stop. Encode these choices in `run`. An exported YAML starter or an unused TypeScript file leaves the job unfinished.
+2. Inspect `arsi list plugins` with the intended trusted extensions. Declare `require` as a map from your binding names to **contract IDs**. Map the same names in Recipe `bindings` to **plugin IDs** and settings. Include supporting Agent bindings when needed. A local Policy inherits no defaults from a registered Policy of a similar name. Supply required prompts and other resources explicitly.
+3. Start with the [working TypeScript example](../assets/minimal/policy.ts) and [matching Recipe](../assets/minimal/recipe-ts.yaml) for syntax. Replace the example's task, predicate, limits and stop rule. For the demo itself follow [Quickstart](quickstart.md). Use the following top-level fields in the actual Recipe. Remove any previous `policy.id`. Keep secrets in environment references. Review the Policy and all executable extensions before trusting them. Cooperative execution runs inside ARSI without security isolation.
 
 ```yaml
 policy: { file: ./policy.ts }
 policyExecution: { trust: cooperative }
 ```
+
+4. Run `arsi policy check policy.ts --recipe recipe.yaml` and `arsi recipe inspect recipe.yaml` in the same workspace. Repeat each `--plugin-dir` on both commands and on launch. Compare `digest` and `policyDigest`. For compiler diagnostics alone run `arsi policy check policy.ts`. Static checks do not execute the decision branches or establish service readiness. Correct errors in the saved files and recheck after edits.
+
+## Compose the calls
+
+Inspect the chosen operation's `input_schema` and `output_schema`. Pass only the declared fields. Configuration belongs in the Recipe. The Policy can invoke bindings and work with their returned data. It cannot read files, use the Manager or invoke another registered Policy.
+
+- Measure `ctx.application.initialCandidate` first. `contract.agentbench` needs a `candidateRef` and `taskIds`. `contract.inferencebench` needs a `candidateRef`. Both return a `measurementRef`. Use comparable workloads and keep each candidate paired with its measurement.
+- For fixed JSON settings use `proposer.grid` with `contract.proposer-grid`. Start with `{ parent: ctx.application.initialCandidate, cursor: 0 }`, advance to `nextCursor`, stop at `exhausted` or the agreed cap. Reuse an identical baseline reference on the same workload. The SDK may type a result as `JsonValue`. Narrow it before reading fields, for example:
+
+```ts
+const point = await ctx.invoke('grid', { parent, cursor });
+if (!point || typeof point !== 'object' || Array.isArray(point))
+  throw new Error('Expected a grid result');
+if (point.status === 'exhausted') break;
+if (point.status !== 'candidate' || typeof point.candidateRef !== 'string' ||
+    typeof point.nextCursor !== 'number' || point.nextCursor <= cursor)
+  throw new Error('Invalid grid candidate');
+cursor = point.nextCursor;
+```
+
+- For edits via `contract.proposer`, supply `parent`, `goal` and `evidenceRefs`. Handle `created`, `no-change` and any requested `batch`. Bound the number of evaluations including every candidate in a batch.
+- With `selector.metric`, pass `incumbentMeasurementRef` and `candidateMeasurementRef`. For hard constraints compare the baseline to itself to check `candidateFeasible`. If it fails, keep the best feasible pair empty. The first feasible candidate can win even if its objective trails an infeasible baseline. Thereafter require `accepted`. If none qualify, return an explicit outcome with null winning references. Keep rollback to a known baseline separate from recommending it.
+- For held-out confirmation, freeze the finalist, measure it and the original on the same reserved set, then apply the agreed release rule. Keep development and confirmation scores separate. Return top-level `candidateRef` and `measurementRef` for the actual winner, the baseline references and a useful decision reason. Retain the measurement matching the returned candidate even after a veto or tie.
 
 ## Authoring rules
 

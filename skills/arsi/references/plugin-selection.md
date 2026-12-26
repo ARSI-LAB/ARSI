@@ -34,9 +34,9 @@ arsi list plugins | node -e '
 | Throughput or latency of a managed inference endpoint | `application.inference` owns the `inference-endpoint` using local start or remote lifecycle settings. `evaluator.inferencebench` supports AgentX or AISBench. Configure the workload, load and concurrency. The Application supplies model and endpoint. Check the [inference guide](inference-experiments.md) and SDK configuration even when the catalog schema accepts any object. |
 | Kernel correctness and performance | `application.kernel` provides `kernel-source` with Target, baseline, `format` (`ascendc` or `triton-ascend`) and `entryFile`. Bind `evaluator.operatorbench` with the operator task directory and kernel benchmark settings. Check case, format, replay inputs and device availability. |
 
-## Choose an existing Policy
+## Learn from registered Policies
 
-Pick the closest matching **sequence**, then check its exact contracts and defaults in the CLI. The following are stock combinations. Compatible installed alternatives can fill the same slots when their behavior matches.
+Use these combinations to find suitable plugins and understand their requirements. For a new experiment, [write the TypeScript orchestration](typescript-policy.md) from the agreed rules, even when one row covers the whole workflow. A registered Policy is useful as a reference or when the user specifically wants to run it.
 
 | User's need | Policy, bindings and key settings |
 | --- | --- |
@@ -60,35 +60,31 @@ Pick the closest matching **sequence**, then check its exact contracts and defau
 
 ## Assemble and check
 
-1. Put the Application at top-level `application`, the registered Policy ID and algorithm settings in `policy.id` and `policy.config`. Check `input_schema.required` against `defaultedInputs`. For example, Harness² and GEPA need `policy.input.candidateRef` set to `${{ application.initialCandidate }}`, while parameter-grid supplies it. Do not invent a candidate ID.
-2. For every `require` key, check `defaults.bindings` before setting `bindings.<key>`. Use the exact slot name. Configuration-only overrides keep the default implementation and merge objects. Changing plugins drops the old settings. Check inherited constraints even when changing only the objective.
-3. `require.<key>.plugins` and `compatiblePolicies` show contract matches. Check any `binding_schema` on the resolved **whole binding** and `config_schema` on the plugin's **config**. For instance, operator delivery requires `selector.metric` even though both metric selectors match the contract. Operation `input_schema` and `output_schema` describe Policy calls. Never paste call arguments into plugin config.
-4. Run `arsi recipe inspect` on the saved file, check the resolved components and [review the run](experiment-workflow.md#review-the-prepared-experiment-with-the-user). A successful load cannot verify runtime metrics, dynamic inputs, instance types or external services.
+1. Put the Application at top-level `application`. Put your local file under `policy.file` and its algorithm parameters under `policy.config`. For each TS `require` key, set the matching `bindings.<key>.plugin` explicitly and check its `config_schema`. Use `input_schema` and `output_schema` for arguments to and returns from `ctx.invoke`.
+2. If the user chose a registered Policy, use `policy.id`. Check `input_schema.required` against `defaultedInputs` and inspect `defaults.bindings`. Configuration-only overrides merge with the default implementation. Changing plugins drops its old settings. Contract matches in `require.<key>.plugins` and `compatiblePolicies` can still be restricted by `binding_schema` on the whole binding.
+3. [Check the saved Policy and Recipe](typescript-policy.md#initial-authoring-in-the-users-workspace), then [review the run](experiment-workflow.md#review-the-prepared-experiment-with-the-user). A successful load cannot verify runtime metrics, dynamic inputs, instance types or external services.
 
 ### Example of reusing a grid
 
-With a matching inference evaluator, this Recipe fragment tries four points. Supply the Application, actual evaluator binding and budget separately. The example assumes a scalar throughput and a latency distribution in milliseconds at the same scope.
+Declare `grid: 'contract.proposer-grid'` and `select: 'contract.selector-metrics'` in the TS Policy's `require` map. The corresponding Recipe fragment below supplies four points and a latency constraint. Supply the Application, evaluator contract and binding, and budget separately. Adjust the metric names and statistic to match the evaluator.
 
 ```yaml
-policy:
-  id: policy.parameter-grid
-  config: { maxCandidates: 4 }
+policy: { file: ./policy.ts }
+policyExecution: { trust: cooperative }
 bindings:
-  proposer:
+  grid:
+    plugin: proposer.grid
     config:
       path: tuning.json
       searchSpace:
         - { name: batch, values: [4, 8] }
         - { name: workers, values: [1, 2] }
-  selector:
+  select:
+    plugin: selector.metric
     config:
       metric: requestThroughput
       direction: maximize
       constraints: [{ metric: requestLatency, statistic: p99, max: 800 }]
 ```
 
-Allow up to five evaluations including the baseline. Check what the evaluator actually emits. Replace inherited constraints with `[]` only if the user has no constraints. The grid skips re-evaluating the same baseline reference. The selected parameters can be null when the baseline wins.
-
-### When only part fits
-
-Suppose an installed local scorer requires `taskIds` under `contract.agentbench` and the user wants a fixed grid. The stock grid Policy requires `contract.inferencebench`. Keep the scorer, Application, `proposer.grid` and metric selector. Write just a [small Policy](typescript-policy.md) to measure the baseline, advance the cursor, evaluate changed candidates on the same tasks and retain the selected candidate and measurement together. Add a separate held-out comparison only when required. If instead a compatible evaluator can fill the existing grid slot and the workflow fits, keep the registered Policy too.
+Allow up to five measurements including the baseline. Follow the [grid and feasibility rules](typescript-policy.md#compose-the-calls). For a scorer under `contract.agentbench`, include the same `taskIds` on each comparable evaluation. The TS Policy can combine this evaluator with the grid even though the registered grid Policy requires `contract.inferencebench`.

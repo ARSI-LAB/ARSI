@@ -15,6 +15,7 @@
 import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
 import { compareFilePaths } from '../../shared/paths.js';
 import { digest, object, string } from '../../shared/json.js';
+import type { OperatorCase } from '../shared/operator-task.js';
 import type { SdkOperatorResult } from './result.js';
 import type { PreparedOperatorCase } from './kernel-input.js';
 
@@ -64,11 +65,10 @@ export async function readProfileAssessment(
     taskDigest: string;
     sdkBuildDigest: string;
     adapterDigest: string;
-    caseId: string;
-    seed: number;
+    selection: OperatorCase[];
   },
   context: RuntimeContext,
-): Promise<ProfileAssessment> {
+): Promise<ProfileAssessment[]> {
   const measurement = await context.readMeasurement(ref);
   if (
     measurement.experimentId !== context.experimentId ||
@@ -99,30 +99,47 @@ export async function readProfileAssessment(
     throw new Error(
       'Diagnostic assessment task, build or cleanup identity mismatch',
     );
-  const evaluation = object(conditions.evaluation);
-  if (
-    object(evaluation.contract).caseId !== identity.caseId ||
-    digest(object(evaluation.protocol).seeds) !== digest([identity.seed])
-  )
-    throw new Error('Diagnostic assessment case or seed mismatch');
-  if (evaluation.operation === 'profile')
-    throw new Error('Diagnostic cannot certify another diagnostic');
-  return {
-    ref,
-    ...(evaluation.format === 'ascendc' && {
-      hotspots: object(
-        object(
-          await context.artifacts.readJson(
-            string(object(measurement.profile).artifactRef),
-          ),
-        ).hotspots,
+  const group = object(conditions.evaluation);
+  const evaluations = Array.isArray(group.cases)
+    ? group.cases.map((c) => object(object(c).evaluation))
+    : [group];
+  if (evaluations.length !== identity.selection.length)
+    throw new Error('Diagnostic assessment case coverage mismatch');
+  const items =
+    group.format === 'ascendc'
+      ? object(await context.artifacts.readJson(string(measurement.itemsRef)))
+          .items
+      : null;
+  const assessments: ProfileAssessment[] = [];
+  for (const [index, evaluation] of evaluations.entries()) {
+    const selected = identity.selection[index]!;
+    if (evaluation.operation === 'profile')
+      throw new Error('Diagnostic cannot certify another diagnostic');
+    if (
+      object(evaluation.contract).caseId !== selected.id ||
+      digest(object(evaluation.protocol).seeds) !== digest([selected.seed])
+    )
+      throw new Error('Diagnostic assessment case or seed mismatch');
+    let hotspots: JsonObject | undefined;
+    if (evaluation.format === 'ascendc') {
+      if (!Array.isArray(items) || object(items[index]).id !== selected.id)
+        throw new Error('Diagnostic assessment item identity mismatch');
+      const details = object(object(items[index]).details);
+      hotspots = object(
+        object(await context.artifacts.readJson(string(details.artifactRef)))
+          .hotspots,
         'assessment hotspots',
-      ),
-    }),
-    conditions: evaluation,
-    sourceBundleDigest: string(provenance.sourceBundleDigest),
-    comparisonKey: string(measurement.comparisonKey),
-  };
+      );
+    }
+    assessments.push({
+      ref,
+      ...(hotspots && { hotspots }),
+      conditions: evaluation,
+      sourceBundleDigest: string(provenance.sourceBundleDigest),
+      comparisonKey: string(measurement.comparisonKey),
+    });
+  }
+  return assessments;
 }
 
 export function profileConditions(

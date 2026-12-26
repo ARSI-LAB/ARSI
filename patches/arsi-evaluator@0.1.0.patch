@@ -1,0 +1,289 @@
+diff --git a/dist/domains/operator/benchmarks/kernel/runtime/precision.py b/dist/domains/operator/benchmarks/kernel/runtime/precision.py
+index cd9920e4cc776aac1309f730c9d8f4bd6aaeb9ee..7327112f8a94306475407c1660f158f6a4f51ccf 100644
+--- a/dist/domains/operator/benchmarks/kernel/runtime/precision.py
++++ b/dist/domains/operator/benchmarks/kernel/runtime/precision.py
+@@ -111,12 +111,12 @@
+-def compare_tree(expected, actual, torch, rtol, atol):
+-    """Compare all outputs and their structure; reject nonfinite floating-point values."""
++def compare_tree(expected, actual, torch, rtol, atol, match_nonfinite=False):
++    """Strict tensor contracts may require matching NaNs and signed infinities."""
+     if isinstance(expected, torch.Tensor):
+         if not isinstance(actual, torch.Tensor):
+             raise AssertionError("Expected tensor output")
+-        if not bool(torch.isfinite(expected).all()) or not bool(torch.isfinite(actual).all()):
++        if not match_nonfinite and (not bool(torch.isfinite(expected).all()) or not bool(torch.isfinite(actual).all())):
+             raise AssertionError("Non-finite tensor output")
+         floating = expected.is_floating_point() or expected.is_complex()
+-        torch.testing.assert_close(actual, expected, rtol=rtol if floating else 0, atol=atol if floating else 0, equal_nan=False)
++        torch.testing.assert_close(actual, expected, rtol=rtol if floating else 0, atol=atol if floating else 0, equal_nan=match_nonfinite)
+         return
+     if type(expected) is not type(actual):
+         raise AssertionError("Output structure/type mismatch")
+@@ -126,11 +126,11 @@
+         if len(expected) != len(actual):
+             raise AssertionError("Output length mismatch")
+         for left, right in zip(expected, actual):
+-            compare_tree(left, right, torch, rtol, atol)
++            compare_tree(left, right, torch, rtol, atol, match_nonfinite)
+     elif isinstance(expected, dict):
+         if expected.keys() != actual.keys():
+             raise AssertionError("Output keys mismatch")
+         for key in expected:
+-            compare_tree(expected[key], actual[key], torch, rtol, atol)
++            compare_tree(expected[key], actual[key], torch, rtol, atol, match_nonfinite)
+     elif expected != actual:
+         raise AssertionError("Scalar output mismatch")
+diff --git a/dist/domains/operator/benchmarks/kernel/runtime/strict.py b/dist/domains/operator/benchmarks/kernel/runtime/strict.py
+index cfdf3d6af3d0d4f0a4e4abe28d2237c3543c748d..1be8500e1a6f5327731f096a148bcf3433d1bfb4 100644
+--- a/dist/domains/operator/benchmarks/kernel/runtime/strict.py
++++ b/dist/domains/operator/benchmarks/kernel/runtime/strict.py
+@@ -3,5 +3,7 @@
+ import os
+ import platform
+ import random
++import re
+ import sys
++import traceback
+ from pathlib import Path
+@@ -13,3 +15,22 @@
++def ascendc_source_error(exc):
++    # AscendCOp.launch wraps both compiler and environment failures in the same exception.
++    # Only a source diagnostic from the failing launch can distinguish the two.
++    runtime = sys.modules.get('triton_kernel_agent.backends.ascendc.runtime')
++    if not isinstance(exc, getattr(runtime, 'AscendCUnavailableError', ())):
++        return None
++    for frame, _ in traceback.walk_tb(exc.__traceback__):
++        if frame.f_code is not runtime.AscendCOp.launch.__code__:
++            continue
++        op = frame.f_locals['self']
++        result = op.build_result
++        if result is None or result.ok or not result.reason.startswith('compile-error '):
++            return None
++        source = re.escape(op.name + '_kernel.cpp')
++        match = re.search(rf'^(?:[^\n]*/)?{source}:\d+:\d+: error: ', result.log, re.MULTILINE)
++        return result.log[match.start():].strip() if match else None
++    return None
++
++
+ def error_owner(exc):
+     # Arbitrary runtime/device/resource exceptions have no safe candidate attribution.
+     if isinstance(exc, (SyntaxError, NameError, AttributeError, TypeError)): return 'candidate'
+@@ -40,5 +61,12 @@
+ def output_checks(actual, inputs, contract, torch):
+     failed = {}
++    if isinstance(contract, list):
++        if not isinstance(actual, tuple) or len(actual) != len(contract):
++            return {'shape': f'Expected a tuple of {len(contract)} tensor outputs'}
++        for i, (value, spec) in enumerate(zip(actual, contract)):
++            for name, error in output_checks(value, inputs, spec, torch).items():
++                failed.setdefault(name, f'Output {i}: {error}')
++        return failed
+     if not isinstance(actual, torch.Tensor):
+         return {key: 'Expected a tensor output' for key in ('shape', 'dtype', 'device', 'layout', 'independent-output')}
+     if list(actual.shape) != contract['shape']: failed['shape'] = 'Output shape differs from contract'
+@@ -96,11 +124,16 @@
++    def report_entry_failure(exc):
++        diagnostic = ascendc_source_error(exc)
++        if diagnostic is not None or error_owner(exc) == 'candidate':
++            message = diagnostic or str(exc)
++            mark('entry', f'{type(exc).__name__}: {message}')
++            assessment['errorOwnership'] = 'candidate'
++            raise api['CandidateError'](message) from exc
++
+     def invoke(function, inputs, synchronize=True):
+         try:
+             value = function(*inputs)
+             if synchronize: torch.npu.synchronize()
+             return value
+         except Exception as exc:
+-            if error_owner(exc) == 'candidate':
+-                mark('entry', f'{type(exc).__name__}: {exc}')
+-                assessment['errorOwnership'] = 'candidate'
+-                raise api['CandidateError'](str(exc)) from exc
++            report_entry_failure(exc)
+             raise
+@@ -110,10 +143,7 @@
+         candidate = api['load_task_module'](request['candidate'], candidate_root).kernel_function
+         if not callable(candidate): raise TypeError('kernel_function must be callable')
+     except Exception as exc:
+-        if error_owner(exc) == 'candidate':
+-            mark('entry', f'{type(exc).__name__}: {exc}')
+-            assessment['errorOwnership'] = 'candidate'
+-            raise api['CandidateError'](str(exc)) from exc
++        report_entry_failure(exc)
+         raise
+     with torch.inference_mode():
+         for seed_index, seed in enumerate(request['seeds']):
+@@ -129,12 +159,22 @@
+             ref_inputs = api['clone_tree'](inputs, torch)
+             expected = api['clone_tree'](reference(*ref_inputs), torch)
+             torch.npu.synchronize()
+-            api['validate_reference'](expected, torch)
++            match_nonfinite = contract.get('nonFinite') == 'match-reference'
++            if not match_nonfinite:
++                api['validate_reference'](expected, torch)
+             output_contract = contract['output']
+-            if not isinstance(expected, torch.Tensor) or list(expected.shape) != output_contract['shape'] or str(expected.dtype) != 'torch.' + output_contract['dtype'] or str(expected.device) != f'npu:{device}':
+-                raise ValueError('Reference output metadata differs from contract')
++            if isinstance(output_contract, list):
++                if not isinstance(expected, tuple) or len(expected) != len(output_contract):
++                    raise ValueError('Reference output tuple differs from contract')
++                reference_outputs = zip(expected, output_contract)
++            else:
++                reference_outputs = [(expected, output_contract)]
++            for value, spec in reference_outputs:
++                if (not isinstance(value, torch.Tensor) or list(value.shape) != spec['shape']
++                        or str(value.dtype) != 'torch.' + spec['dtype'] or str(value.device) != f'npu:{device}'):
++                    raise ValueError('Reference output metadata differs from contract')
+             if contract['inputUnmodified']:
+-                api['compare_tree'](inputs, ref_inputs, torch, 0, 0)
++                api['compare_tree'](inputs, ref_inputs, torch, 0, 0, match_nonfinite)
+             for call in range(2):
+                 check_offset = (seed_index * 2 + call) * len(CHECKS)
+                 trial = api['clone_tree'](inputs, torch)
+@@ -145,13 +185,13 @@
+                 for name in ('shape', 'dtype', 'device', 'layout', 'independent-output'): mark(name, failed.get(name, ''))
+                 try:
+                     if contract['inputUnmodified']:
+-                        api['compare_tree'](inputs, trial, torch, 0, 0)
++                        api['compare_tree'](inputs, trial, torch, 0, 0, match_nonfinite)
+                         if original_metadata != [input_identity(value) for value in trial]:
+                             raise AssertionError('Input storage or metadata changed')
+                     mark('input-unmodified')
+                 except (AssertionError, ValueError) as exc: mark('input-unmodified', str(exc))
+                 try:
+-                    api['compare_tree'](expected, actual, torch, request['rtol'], request['atol'])
++                    api['compare_tree'](expected, actual, torch, request['rtol'], request['atol'], match_nonfinite)
+                     mark('numerical')
+                 except (AssertionError, ValueError) as exc: mark('numerical', str(exc))
+                 if call_failed:
+diff --git a/dist/domains/operator/benchmarks/kernel/strict.d.ts b/dist/domains/operator/benchmarks/kernel/strict.d.ts
+index eda18535af61d58db8952e48bf384948265e5820..e6c469616880250f5280d653b8460ab8b69ece13 100644
+--- a/dist/domains/operator/benchmarks/kernel/strict.d.ts
++++ b/dist/domains/operator/benchmarks/kernel/strict.d.ts
+@@ -1,19 +1,21 @@
+ export declare const KERNEL_CHECK_IDS: readonly ["entry", "shape", "dtype", "device", "layout", "independent-output", "input-unmodified", "numerical"];
+ export type KernelCheckId = typeof KERNEL_CHECK_IDS[number];
+-export declare const KERNEL_TENSOR_DTYPES: readonly ["float16", "bfloat16", "float32", "int64", "int32"];
++export declare const KERNEL_TENSOR_DTYPES: readonly ["float16", "bfloat16", "float32", "int64", "int32", "int8"];
+ export type KernelTensorDtype = typeof KERNEL_TENSOR_DTYPES[number];
+ type TensorContract = {
+     shape: number[];
+     dtype: KernelTensorDtype;
+     contiguous: boolean;
+ };
++type OutputTensor = TensorContract & {
++    independent: boolean;
++};
+ export type KernelContract = {
+     caseId: string;
+     inputs: TensorContract[];
+-    output: TensorContract & {
+-        independent: boolean;
+-    };
++    output: OutputTensor | OutputTensor[];
+     inputUnmodified: boolean;
++    nonFinite?: "match-reference";
+ };
+ export type KernelCheck = {
+     id: KernelCheckId;
+diff --git a/dist/domains/operator/benchmarks/kernel/strict.d.ts.map b/dist/domains/operator/benchmarks/kernel/strict.d.ts.map
+index 1c86fc9b68004546216420005f6b3555a59fe561..05ffee71c557c11c8106f50dd01142b0a5e0035c 100644
+--- a/dist/domains/operator/benchmarks/kernel/strict.d.ts.map
++++ b/dist/domains/operator/benchmarks/kernel/strict.d.ts.map
+@@ -1 +1 @@
+-{"version":3,"file":"strict.d.ts","sourceRoot":"","sources":["../../../../../src/domains/operator/benchmarks/kernel/strict.ts"],"names":[],"mappings":"AAIA,eAAO,MAAM,gBAAgB,YAAI,OAAO,EAAE,OAAO,EAAE,OAAO,EAAE,QAAQ,EAAE,QAAQ,EAAE,oBAAoB,EAAE,kBAAkB,EAAE,WAAW,CAAU,CAAC;AAChJ,MAAM,MAAM,aAAa,GAAG,OAAO,gBAAgB,CAAC,MAAM,CAAC,CAAC;AAC5D,eAAO,MAAM,oBAAoB,YAAI,SAAS,EAAE,UAAU,EAAE,SAAS,EAAE,OAAO,EAAE,OAAO,CAAU,CAAC;AAClG,MAAM,MAAM,iBAAiB,GAAG,OAAO,oBAAoB,CAAC,MAAM,CAAC,CAAC;AACpE,KAAK,cAAc,GAAG;IAAE,KAAK,EAAE,MAAM,EAAE,CAAC;IAAC,KAAK,EAAE,iBAAiB,CAAC;IAAC,UAAU,EAAE,OAAO,CAAA;CAAE,CAAC;AACzF,MAAM,MAAM,cAAc,GAAG;IAAE,MAAM,EAAE,MAAM,CAAC;IAAC,MAAM,EAAE,cAAc,EAAE,CAAC;IACtE,MAAM,EAAE,cAAc,GAAG;QAAE,WAAW,EAAE,OAAO,CAAA;KAAE,CAAC;IAAC,eAAe,EAAE,OAAO,CAAA;CAAE,CAAC;AAChF,MAAM,MAAM,WAAW,GAAG;IAAE,EAAE,EAAE,aAAa,CAAC;IAAC,IAAI,EAAE,MAAM,CAAC;IAAC,IAAI,EAAE,MAAM,CAAC;IACxE,MAAM,EAAE,QAAQ,GAAG,QAAQ,GAAG,SAAS,CAAC;IAAC,OAAO,EAAE,MAAM,CAAA;CAAE,CAAC;AAC7D,MAAM,MAAM,uBAAuB,GAAG;IAAE,KAAK,EAAE,MAAM,EAAE,CAAC;IAAC,IAAI,EAAE,MAAM,CAAC;IAAC,IAAI,EAAE,MAAM,CAAC;IAAC,MAAM,EAAE,MAAM,CAAC;IAAC,MAAM,EAAE,MAAM,CAAC;IAClH,WAAW,EAAE,oBAAoB,CAAC;IAAC,WAAW,EAAE,gBAAgB,CAAC;IAAC,UAAU,EAAE,MAAM,CAAA;CAAE,CAAC;AACzF,eAAO,MAAM,yBAAyB,YAAI,QAAQ,EAAE,OAAO,EAAE,UAAU,EAAE,QAAQ,EAAE,MAAM,EAAE,QAAQ,EAAE,QAAQ,EAAE,gBAAgB,CAAU,CAAC;AAC1I,MAAM,MAAM,iBAAiB,GAAG,MAAM,CAAC,OAAO,yBAAyB,CAAC,MAAM,CAAC,EAAE,MAAM,GAAG,IAAI,CAAC,CAAC;AAChG,MAAM,MAAM,gBAAgB,GAAG;IAAE,cAAc,EAAE,MAAM,CAAC;IAAC,MAAM,EAAE,WAAW,EAAE,CAAC;IAC7E,iBAAiB,EAAE,uBAAuB,CAAC;IAAC,WAAW,EAAE,iBAAiB,CAAC;IAAC,cAAc,EAAE,WAAW,GAAG,YAAY,GAAG,IAAI,CAAA;CAAE,CAAC;AAclI,wBAAgB,mBAAmB,CAAC,KAAK,EAAE,OAAO,GAAG,cAAc,CAOlE;AACD,wBAAgB,oBAAoB,CAAC,QAAQ,EAAE,cAAc,GAAG,MAAM,CAErE;AACD,wBAAgB,qBAAqB,CAAC,KAAK,EAAE,OAAO,EAAE,QAAQ,EAAE,cAAc,EAAE,KAAK,EAAE,MAAM,EAAE,GAAG,gBAAgB,CAiCjH"}
+\ No newline at end of file
++{"version":3,"file":"strict.d.ts","sourceRoot":"","sources":["../../../../../src/domains/operator/benchmarks/kernel/strict.ts"],"names":[],"mappings":"AAIA,eAAO,MAAM,gBAAgB,YAAI,OAAO,EAAE,OAAO,EAAE,OAAO,EAAE,QAAQ,EAAE,QAAQ,EAAE,oBAAoB,EAAE,kBAAkB,EAAE,WAAW,CAAU,CAAC;AAChJ,MAAM,MAAM,aAAa,GAAG,OAAO,gBAAgB,CAAC,MAAM,CAAC,CAAC;AAC5D,eAAO,MAAM,oBAAoB,YAAI,SAAS,EAAE,UAAU,EAAE,SAAS,EAAE,OAAO,EAAE,OAAO,EAAE,MAAM,CAAU,CAAC;AAC1G,MAAM,MAAM,iBAAiB,GAAG,OAAO,oBAAoB,CAAC,MAAM,CAAC,CAAC;AACpE,KAAK,cAAc,GAAG;IAAE,KAAK,EAAE,MAAM,EAAE,CAAC;IAAC,KAAK,EAAE,iBAAiB,CAAC;IAAC,UAAU,EAAE,OAAO,CAAA;CAAE,CAAC;AACzF,KAAK,YAAY,GAAG,cAAc,GAAG;IAAE,WAAW,EAAE,OAAO,CAAA;CAAE,CAAC;AAC9D,MAAM,MAAM,cAAc,GAAG;IAAE,MAAM,EAAE,MAAM,CAAC;IAAC,MAAM,EAAE,cAAc,EAAE,CAAC;IACtE,MAAM,EAAE,YAAY,GAAG,YAAY,EAAE,CAAC;IAAC,eAAe,EAAE,OAAO,CAAC;IAAC,SAAS,CAAC,EAAE,iBAAiB,CAAA;CAAE,CAAC;AACnG,MAAM,MAAM,WAAW,GAAG;IAAE,EAAE,EAAE,aAAa,CAAC;IAAC,IAAI,EAAE,MAAM,CAAC;IAAC,IAAI,EAAE,MAAM,CAAC;IACxE,MAAM,EAAE,QAAQ,GAAG,QAAQ,GAAG,SAAS,CAAC;IAAC,OAAO,EAAE,MAAM,CAAA;CAAE,CAAC;AAC7D,MAAM,MAAM,uBAAuB,GAAG;IAAE,KAAK,EAAE,MAAM,EAAE,CAAC;IAAC,IAAI,EAAE,MAAM,CAAC;IAAC,IAAI,EAAE,MAAM,CAAC;IAAC,MAAM,EAAE,MAAM,CAAC;IAAC,MAAM,EAAE,MAAM,CAAC;IAClH,WAAW,EAAE,oBAAoB,CAAC;IAAC,WAAW,EAAE,gBAAgB,CAAC;IAAC,UAAU,EAAE,MAAM,CAAA;CAAE,CAAC;AACzF,eAAO,MAAM,yBAAyB,YAAI,QAAQ,EAAE,OAAO,EAAE,UAAU,EAAE,QAAQ,EAAE,MAAM,EAAE,QAAQ,EAAE,QAAQ,EAAE,gBAAgB,CAAU,CAAC;AAC1I,MAAM,MAAM,iBAAiB,GAAG,MAAM,CAAC,OAAO,yBAAyB,CAAC,MAAM,CAAC,EAAE,MAAM,GAAG,IAAI,CAAC,CAAC;AAChG,MAAM,MAAM,gBAAgB,GAAG;IAAE,cAAc,EAAE,MAAM,CAAC;IAAC,MAAM,EAAE,WAAW,EAAE,CAAC;IAC7E,iBAAiB,EAAE,uBAAuB,CAAC;IAAC,WAAW,EAAE,iBAAiB,CAAC;IAAC,cAAc,EAAE,WAAW,GAAG,YAAY,GAAG,IAAI,CAAA;CAAE,CAAC;AAkBlI,wBAAgB,mBAAmB,CAAC,KAAK,EAAE,OAAO,GAAG,cAAc,CASlE;AACD,wBAAgB,oBAAoB,CAAC,QAAQ,EAAE,cAAc,GAAG,MAAM,CAErE;AACD,wBAAgB,qBAAqB,CAAC,KAAK,EAAE,OAAO,EAAE,QAAQ,EAAE,cAAc,EAAE,KAAK,EAAE,MAAM,EAAE,GAAG,gBAAgB,CAiCjH"}
+\ No newline at end of file
+diff --git a/dist/domains/operator/benchmarks/kernel/strict.js b/dist/domains/operator/benchmarks/kernel/strict.js
+index 9b34adc58186fda8c8a423ff34b4c573c39e3b43..3b5703b6027cbfd6837b1314bc6c6381c906b607 100644
+--- a/dist/domains/operator/benchmarks/kernel/strict.js
++++ b/dist/domains/operator/benchmarks/kernel/strict.js
+@@ -2,7 +2,7 @@
+ import { createHash } from "node:crypto";
+ import { expectRecord, expectNonEmptyString, rejectUnknown } from "../../../../core/validation/input.js";
+ export const KERNEL_CHECK_IDS = ["entry", "shape", "dtype", "device", "layout", "independent-output", "input-unmodified", "numerical"];
+-export const KERNEL_TENSOR_DTYPES = ["float16", "bfloat16", "float32", "int64", "int32"];
++export const KERNEL_TENSOR_DTYPES = ["float16", "bfloat16", "float32", "int64", "int32", "int8"];
+ export const KERNEL_ENVIRONMENT_FIELDS = ["python", "torch", "torchNpu", "triton", "cann", "driver", "device", "visibleDevices"];
+ const isKernelTensorDtype = (value) => typeof value === "string" && KERNEL_TENSOR_DTYPES.includes(value);
+ function tensor(value, output = false) {
+@@ -17,14 +17,22 @@
+     return { shape: r.shape, dtype: r.dtype, contiguous: r.contiguous,
+         ...(output ? { independent: r.independent } : {}) };
+ }
++function outputTensor(value) {
++    const parsed = tensor(value, true);
++    return { ...parsed, independent: parsed.independent === true };
++}
+ export function parseKernelContract(value) {
+     const r = expectRecord(value, "kernel contract");
+-    rejectUnknown(r, ["caseId", "inputs", "output", "inputUnmodified"], "kernel contract");
++    rejectUnknown(r, ["caseId", "inputs", "output", "inputUnmodified", "nonFinite"], "kernel contract");
++    if (r.nonFinite !== undefined && r.nonFinite !== "match-reference")
++        throw new TypeError("contract.nonFinite must be match-reference");
+     if (!Array.isArray(r.inputs) || !r.inputs.length || typeof r.inputUnmodified !== "boolean")
+         throw new TypeError("Invalid kernel contract");
+-    const output = tensor(r.output, true);
++    if (Array.isArray(r.output) && !r.output.length)
++        throw new TypeError("Empty kernel output tuple");
++    const output = Array.isArray(r.output) ? r.output.map(outputTensor) : outputTensor(r.output);
+     return { caseId: expectNonEmptyString(r.caseId, "contract.caseId"), inputs: r.inputs.map(v => tensor(v)),
+-        output: { ...output, independent: output.independent === true }, inputUnmodified: r.inputUnmodified };
++        output, inputUnmodified: r.inputUnmodified, ...(r.nonFinite === undefined ? {} : { nonFinite: r.nonFinite }) };
+ }
+ export function kernelContractDigest(contract) {
+     return createHash("sha256").update(JSON.stringify(parseKernelContract(contract))).digest("hex");
+diff --git a/dist/domains/operator/benchmarks/kernel/strict.js.map b/dist/domains/operator/benchmarks/kernel/strict.js.map
+index d0205af735eec71857949ee4358f6f48f947326e..3100994b5772b6a619310192b28bb986202013c6 100644
+--- a/dist/domains/operator/benchmarks/kernel/strict.js.map
++++ b/dist/domains/operator/benchmarks/kernel/strict.js.map
+@@ -1 +1 @@
+-{"version":3,"file":"strict.js","sourceRoot":"","sources":["../../../../../src/domains/operator/benchmarks/kernel/strict.ts"],"names":[],"mappings":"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"}
+\ No newline at end of file
++{"version":3,"file":"strict.js","sourceRoot":"","sources":["../../../../../src/domains/operator/benchmarks/kernel/strict.ts"],"names":[],"mappings":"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"}
+\ No newline at end of file
+diff --git a/dist/package-provenance.json b/dist/package-provenance.json
+index 1449bc0aff18452f079df1969d8203d44f6ec09f..6a13034a3a5808813a0534d92497f734a57187bb 100644
+--- a/dist/package-provenance.json
++++ b/dist/package-provenance.json
+@@ -376,15 +376,15 @@
+     "domains/operator/benchmarks/kernel/runtime/execution.js": "sha256:542500b01f96eecaad15229fa464eaae0ce0b9454e90119046e3c4add331f659",
+     "domains/operator/benchmarks/kernel/runtime/msprof_replay.py": "sha256:7b0e8c0f99266421efa20dd933ea30381f39f8709b874713a6ac4a8e9865e5ac",
+     "domains/operator/benchmarks/kernel/runtime/npu.js": "sha256:0c6fdd0b14cb8f987607d284c10f4cd4e9a05ad888b69c7f2440da2118652417",
+-    "domains/operator/benchmarks/kernel/runtime/precision.py": "sha256:e45e596ab27d680564fac4b4c73413e10d67604bbd5ea28b72b7ce5707bfa0e0",
++    "domains/operator/benchmarks/kernel/runtime/precision.py": "sha256:37123ceca005487e2fa6afef92b21b4a67337a5f0c0f876cd75fee15d237d5f7",
+     "domains/operator/benchmarks/kernel/runtime/profile.js": "sha256:c80cf1364e206dcb180112649d3ab02c12458e51306f1dddf041a299b1926eb4",
+     "domains/operator/benchmarks/kernel/runtime/replay_contract.py": "sha256:279fce2b84c9a6120ec1edbc5c3c25086190a48d89eb9c85955eb721a994b93f",
+     "domains/operator/benchmarks/kernel/runtime/request.js": "sha256:4bf84c83718b300abdaf091fcb6ea68fe10ff8b235f1fe616d2784c2e8590a46",
+     "domains/operator/benchmarks/kernel/runtime/seeds.js": "sha256:fd7d13cb0d77f5855e64cb380873e896098ce7e0075197ffc758ee0647455ca6",
+-    "domains/operator/benchmarks/kernel/runtime/strict.py": "sha256:e8b4536a5b1c89be85b74078fced82e8f8f2bdb9b874ea9ead82ce1aa7be9c3e",
++    "domains/operator/benchmarks/kernel/runtime/strict.py": "sha256:794555f7fb2218a2a7844e71b755ca922ee5ed7d3fee2b5567b29efbc734b199",
+     "domains/operator/benchmarks/kernel/runtime/timing.py": "sha256:ea54f77b651fea6a25c7023eeae98568b81f0edd8eca4448a4bb781a63bec344",
+     "domains/operator/benchmarks/kernel/runtime/timing_evidence.py": "sha256:69bf603343b11bb010b950004036f1e7431188e38e58782ae0aa50616b914445",
+-    "domains/operator/benchmarks/kernel/strict.js": "sha256:bef54f517e09c6736459dcfbb3674fe6662c895379955a3fab4ffc1521331f4b",
++    "domains/operator/benchmarks/kernel/strict.js": "sha256:1e47c94f7a45dfb7ce4df76b2a1b24e15139f8bab9b9262ff35186b8cd656bfd",
+     "domains/operator/benchmarks/kernel/timing-flow.js": "sha256:d3515246e3d4741dea4e143ae7bf4e6e3bf581541ad27c9493a372105ebbc05d",
+     "domains/operator/benchmarks/kernel/timing.js": "sha256:c3fc0b7f9f86d1f600991abbc6688aac1d44d53d594c1546aead634e606252ad",
+     "domains/operator/benchmarks/profiles/kernel.yaml": "sha256:3a9ae88ec24f065a1eb0b1f508ceda25ddeccc036a2b80374aa16fc5ff603376",
+@@ -859,7 +859,7 @@
+     "runtimes/zcode/assets/source-lock.json": "sha256:c5f4cf81364178ea5e0891ff55de547c3fd080eea9dfd349f6bbad4508e77cf3",
+     "runtimes/zcode/protocol.js": "sha256:5714eaab13bc9e56f3a76c5369dbe37fbbca1a109f8d281536bd8168a75cb3ee",
+     "runtimes/zcode/runtime.js": "sha256:03fb65868e045f358c0e632233530f2a675e622053d74b888d0e15fb84a4000e",
+-    "source-provenance.json": "sha256:a7d464d4ae67e5d75ac0f4b6f5e30d7e7ac7503e259cc94368fedfaef21399db"
++    "source-provenance.json": "sha256:3c6b6e2f3a891a824d681678ad31ed32dc1ca8df203616a289ebc26d78798d2d"
+   },
+-  "digest": "sha256:1e0508630d2bb9744e4d74539bf5d6daa4c154202d277a1be96963fcb53e8aeb"
++  "digest": "sha256:a7ff7461f6fdb2ebd967676795284286080c728e445df426489978d99ef60bcd"
+ }
+diff --git a/dist/source-provenance.json b/dist/source-provenance.json
+index d9c6d03c9bc069d716620c5ad32d5e9a8f79ae94..308e7274be90e0852437697896a8fbc2e7c111bb 100644
+--- a/dist/source-provenance.json
++++ b/dist/source-provenance.json
+@@ -1,4 +1,4 @@
+ {
+   "schemaVersion": 1,
+-  "digest": "sha256:ffcce5166e0d29919567a3c7b3da59bea992be287d068d7f2b98129e1f7ca459"
++  "digest": "sha256:77fc5b94b078a7b2958c0c52e4f607ddc98d3a5073c6c5b29c2f0967c7feadb5"
+ }

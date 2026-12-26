@@ -46,6 +46,7 @@ import {
   type MetricsAnalysis,
   type MetricsSummary,
   type MetricsExperience,
+  type CaseGroup,
   type OperatorActionReport,
   operatorActionReportSchema,
   type MetricsHistory,
@@ -188,6 +189,18 @@ export async function readOperatorArtifact(
   );
 }
 
+export async function readCaseMetrics(
+  measurement: JsonObject,
+  context: RuntimeContext,
+): Promise<JsonValue[] | null> {
+  if (object(measurement.profile).schemaId !== 'rsi.operator-case-summary/v1')
+    return null;
+  const summary = await readOperatorArtifact(measurement, 'profile', context);
+  if (summary.operation !== 'evaluate' || !Array.isArray(summary.cases))
+    throw new Error('Expected per-case operator assessment timings');
+  return summary.cases;
+}
+
 /** A completed assessment can report candidate invalidity, but cannot have unknown cleanup. */
 export async function readAssessment(
   ref: string,
@@ -247,6 +260,12 @@ export function assertOperatorConditions(
       throw new Error(
         'Operator assessment condition, task or build identity mismatch',
       );
+  const ids = (conditions: JsonObject) => {
+    const cases = object(conditions.evaluation).cases;
+    return Array.isArray(cases) ? cases.map((c) => object(c).id) : null;
+  };
+  if (canonical(ids(before)) !== canonical(ids(after)))
+    throw new Error('Operator assessment case selection mismatch');
 }
 
 /** Derive facts for both new summaries and persisted histories from their owned evidence. */
@@ -801,11 +820,59 @@ export function describeAttemptActions(
     .join('\n');
 }
 
-export function operatorExperience(
+// Derive the shape-specific history from recorded evaluations, including
+// rejected proposals. Agent explanations never supply measurement values.
+async function measuredCaseGroups(
+  baseline: JsonObject,
+  measurementRef: string | undefined,
+  context: RuntimeContext,
+): Promise<CaseGroup[] | null> {
+  const before = await readCaseMetrics(baseline, context);
+  if (!before || !measurementRef) return null;
+  const after = await readCaseMetrics(
+    await readOperatorMeasurement(measurementRef, context),
+    context,
+  );
+  if (!after || before.length !== after.length)
+    throw new Error('Operator experience case coverage mismatch');
+  const groups = new Map<string | null, CaseGroup>();
+  for (const [index, entry] of before.entries()) {
+    const a = object(entry);
+    const b = object(after[index]);
+    if (
+      a.id !== b.id ||
+      a.group !== b.group ||
+      a.validationOnly !== b.validationOnly ||
+      typeof a.candidateMs !== 'number' ||
+      typeof b.valid !== 'boolean' ||
+      (b.candidateMs !== null && typeof b.candidateMs !== 'number')
+    )
+      throw new Error('Operator experience case or timing mismatch');
+    const group = a.group === null ? null : string(a.group);
+    const row: CaseGroup = groups.get(group) ?? { group, cases: [] };
+    row.cases.push({
+      id: string(a.id),
+      validationOnly: a.validationOnly === true,
+      incumbentMs: a.candidateMs,
+      candidateMs: b.candidateMs,
+      passed: b.valid,
+    });
+    groups.set(group, row);
+  }
+  return [...groups.values()];
+}
+
+export async function operatorExperience(
   summary: MetricsSummary,
   baseline: JsonObject,
   diagnosticMeasurementRef: string,
-): MetricsExperience {
+  context: RuntimeContext,
+): Promise<MetricsExperience> {
+  const caseGroups = await measuredCaseGroups(
+    baseline,
+    summary.measurementRefs.at(-1),
+    context,
+  );
   return {
     condition: {
       comparisonKey: string(
@@ -823,6 +890,7 @@ export function operatorExperience(
     },
     result: summary.facts,
     evidence: {
+      ...(caseGroups && { caseGroups }),
       measurementRefs: summary.measurementRefs,
       decisionRef: summary.decisionRef,
     },
@@ -897,10 +965,11 @@ export async function priorHistory(
       stored.experience !== undefined &&
       canonical(stored.experience) !==
         canonical(
-          operatorExperience(
+          await operatorExperience(
             stored,
             baseline,
             analysis.diagnosticMeasurementRef,
+            context,
           ),
         )
     )

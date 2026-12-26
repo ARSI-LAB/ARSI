@@ -118,6 +118,7 @@ async function setup(
     input: JsonObject;
     source: string;
     instructions: string;
+    caseMetrics?: unknown;
   }[] = [];
   let generated = 0;
   const agent: OperationDefinition<AgentInput, AgentOutput, JsonObject> = {
@@ -132,7 +133,18 @@ async function setup(
               await readFile(join(request.cwd, 'context/input.json'), 'utf8'),
             ),
           );
+          const metricsPath = join(
+            request.cwd,
+            'context/task/case-metrics.json',
+          );
           requests.push({
+            ...(await readFile(metricsPath, 'utf8').then(
+              (text) => ({ caseMetrics: JSON.parse(text) }),
+              (error) => {
+                if (error.code === 'ENOENT') return {};
+                throw error;
+              },
+            )),
             input,
             instructions: await readFile(
               join(request.cwd, 'AGENTS.md'),
@@ -1496,3 +1508,93 @@ for (const format of ['ascendc', 'triton-ascend'] as const) {
     assert.deepEqual(await f.manager.facts.list('measurements'), []);
   });
 }
+
+test('mixed case profiles and timings reach the search and summary agents', async (t) => {
+  let round = 0;
+  const f = await setup(t, {
+    noIssues: true,
+    format: 'ascendc',
+    markers: ['fixture:latency=8'],
+    budget: { evaluationRuns: 24 },
+    async diagnoseMetrics(context, input) {
+      const kernels = object(input.profile).kernels;
+      assert.ok(Array.isArray(kernels));
+      assert.match(String(object(kernels[0]).name), /wide \/ fixed/);
+      assert.match(String(object(kernels.at(-1)).name), /tail \/ odd/);
+      await context.callAgentTool(
+        'submit_diagnosis',
+        ++round === 1
+          ? {
+              status: 'hypothesis',
+              category: 'vector',
+              summary: 'Vector load across two shapes',
+              reasoning: 'Measured activity warrants a controlled change',
+              rootCause: 'Speculative vector overhead',
+              recommendedFix: 'Hoist the invariant load',
+              evidence: [object(object(input.evidenceGuide).example)],
+            }
+          : { status: 'no-new-hypothesis', reason: 'All fixtures checked.' },
+      );
+      return { text: '' };
+    },
+  });
+  const taskPath = join(f.root, 'example/task/task.json');
+  const task = object(JSON.parse(await readFile(taskPath, 'utf8')));
+  task.cases = [
+    { id: 'fixed', seed: 42, group: 'wide' },
+    { id: 'odd', seed: 99, group: 'tail' },
+  ];
+  await writeFile(taskPath, JSON.stringify(task));
+  const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
+  object(object(recipe.policy).config).caseIds = ['fixed', 'odd'];
+  await writeFile(f.recipePath, stringify(recipe));
+  const result = await f.manager.run(f.recipePath, { id: 'mixed' });
+  assert.equal(result.status, 'succeeded');
+  assert.equal(object(result.output).finalValidity, 'valid');
+  assert.equal(round, 2);
+  const next = f.requests.filter(
+    (r) => r.input.stage === 'diagnose-metrics',
+  )[1]!.input;
+  assert.ok(Array.isArray(next.history));
+  const evidence = object(object(object(next.history[0]).experience).evidence);
+  assert.deepEqual(evidence.caseGroups, [
+    {
+      group: 'wide',
+      cases: [
+        {
+          id: 'fixed',
+          validationOnly: false,
+          incumbentMs: 10,
+          candidateMs: 8,
+          passed: true,
+        },
+      ],
+    },
+    {
+      group: 'tail',
+      cases: [
+        {
+          id: 'odd',
+          validationOnly: false,
+          incumbentMs: 10,
+          candidateMs: 8,
+          passed: true,
+        },
+      ],
+    },
+  ]);
+  const generate = f.requests.find((r) => r.input.stage === 'generate')!;
+  const summary = f.requests.find((r) => r.input.stage === 'summarize')!;
+  assert.ok(Array.isArray(generate.caseMetrics));
+  assert.deepEqual(
+    generate.caseMetrics.map((v) => object(v).id),
+    ['fixed', 'odd'],
+  );
+  const cases = object(summary.input.caseMetrics);
+  assert.deepEqual(cases.incumbent, generate.caseMetrics);
+  assert.ok(Array.isArray(cases.candidate));
+  assert.deepEqual(
+    cases.candidate.map((v) => object(v).candidateMs),
+    [8, 8],
+  );
+});

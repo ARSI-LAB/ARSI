@@ -27,7 +27,12 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { parse } from 'yaml';
 
-const { jobs, on, concurrency } = parse(
+const {
+  jobs,
+  on,
+  concurrency,
+  env: workflowEnv,
+} = parse(
   readFileSync(
     new URL('../../.github/workflows/ci.yml', import.meta.url),
     'utf8',
@@ -233,6 +238,12 @@ test('Linux checks, packaging and Windows shards depend only on path detection a
     assert.ok(pnpm >= 0 && pnpm < node && node < install, job.name);
     assert.equal(job.steps[node].with.cache, 'pnpm');
     assert.equal(job.steps[node].with['node-version'], 24);
+    const { PNPM_CONFIG_STORE_DIR: store } = { ...workflowEnv, ...job.env };
+    if (job === shard) assert.equal(store, undefined, job.name);
+    else {
+      assert.ok(store, job.name);
+      assert.doesNotMatch(store, /node_modules/, job.name);
+    }
   }
   assert.equal(shard.name, 'CI / Test (Windows ${{ matrix.shard }}/3)');
   assert.equal(shard['runs-on'], 'windows-latest');

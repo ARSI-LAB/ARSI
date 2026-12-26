@@ -236,7 +236,11 @@ export async function resolveHarnessResources(
   name: string,
   config: JsonObject,
   base: string,
-) {
+): Promise<{
+  resolved: Awaited<ReturnType<typeof resolveSolverResources>> | undefined;
+  path: string | undefined;
+  fromList: boolean;
+}> {
   harnessCredentials(config);
   if (config.agentMcpServers !== undefined)
     throw new Error(

@@ -18,6 +18,20 @@ export const deliverySupplement = Symbol('Agent delivery supplement');
 /** Project-relative tools either accompany a task or require an independent session. */
 export const agentToolProject = Symbol('Agent tool project');
 
+/** A scoped reader may close between model requests. Its host still enforces admission. */
+export const agentToolAvailable = Symbol('Agent tool availability');
+
+export function availableAgentTools<T extends { name: string }>(
+  context: object,
+  tools: T[],
+): T[] {
+  if (!(agentToolAvailable in context)) return tools;
+  const available = context[agentToolAvailable];
+  return typeof available === 'function'
+    ? tools.filter((tool) => available(tool.name))
+    : tools;
+}
+
 /** Only callers that declare a terminal delivery can recover before the backend returns text. */
 export const terminalAgentTool = Symbol('Terminal Agent tool');
 

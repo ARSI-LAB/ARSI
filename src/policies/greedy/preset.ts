@@ -68,6 +68,12 @@ export function proposalBindings(
     proposer: {
       config: {
         delivery: authored ? 'authored' : filesMode ? 'files' : 'skill',
+        ...(optimization.harnessEvidence !== undefined
+          ? { harnessEvidence: optimization.harnessEvidence }
+          : {}),
+        ...(optimization.evidenceFocus !== undefined
+          ? { evidenceFocus: optimization.evidenceFocus }
+          : {}),
         ...(!filesMode
           ? { prompt: fileURLToPath(new URL('./skill.md', import.meta.url)) }
           : {}),

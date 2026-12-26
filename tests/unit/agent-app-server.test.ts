@@ -17,8 +17,83 @@ import assert from 'node:assert/strict';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { createAgentCodex } from '../../src/plugins/agent-codex/service.js';
 import { createAgentTrae } from '../../src/plugins/agent-trae/service.js';
+import {
+  runtimeTools,
+  type RuntimeTools,
+} from '../../src/runtime/services/agent-execution/runtime-tools.js';
 import { object } from '../../src/shared/json.js';
 import { agentFixture } from '../fixtures/agent-execution.js';
+
+test('Codex excludes a closed reader when a lost session needs a new thread', async (t) => {
+  const tools = ['harness_evidence', 'submit'].map((name) => ({
+    name,
+    description: name,
+    inputSchema: { type: 'object' },
+  }));
+  const starts: JsonObject[] = [];
+  let open = true;
+  const reader: RuntimeTools = {
+    handles: (name) => name === 'harness_evidence',
+    available: (name) => name !== 'harness_evidence' || open,
+    async execute() {
+      open = false;
+      return { stop: true };
+    },
+  };
+  const f = await agentFixture(async (_spec, consume) => {
+    const emit = (value: JsonObject) =>
+      consume(JSON.stringify(value), (msg) => {
+        if (object(msg).id === 2) starts.push(object(msg));
+      });
+    await emit({ id: 1, result: {} });
+    if (starts.length === 2) {
+      await emit({
+        id: 2,
+        error: { code: -32600, message: 'no rollout found for thread id s1' },
+      });
+      return;
+    }
+    const threadId = starts.length === 1 ? 's1' : 's2';
+    await emit({ id: 2, result: { thread: { id: threadId } } });
+    await emit({
+      id: 'call',
+      method: 'item/tool/call',
+      params: {
+        threadId,
+        tool: open ? 'harness_evidence' : 'submit',
+        arguments: {},
+      },
+    });
+    await emit({
+      method: 'turn/completed',
+      params: { threadId, turn: { status: 'completed' } },
+    });
+  });
+  t.after(f.close);
+  const agent = await createAgentCodex(
+    { executable: process.execPath },
+    f.context,
+  );
+  await f.execute(
+    agent,
+    { ...f.request, tools },
+    f.context.extend({
+      [runtimeTools]: reader,
+      agentDelivery: {
+        missingDelivery: (calls) =>
+          calls.length ? undefined : 'Submit a result.',
+      },
+    }),
+  );
+  assert.deepEqual(
+    starts.map((start) => start.method),
+    ['thread/start', 'thread/resume', 'thread/start'],
+  );
+  const wire = tools.map((tool) => ({ type: 'function', ...tool }));
+  assert.deepEqual(object(starts[0].params).dynamicTools, wire);
+  assert.equal(object(starts[1].params).dynamicTools, undefined);
+  assert.deepEqual(object(starts[2].params).dynamicTools, wire.slice(1));
+});
 
 for (const [name, create] of [
   ['Codex', createAgentCodex],

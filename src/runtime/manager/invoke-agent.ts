@@ -32,6 +32,10 @@ import {
 } from '../services/agent-execution/runtime-tools.js';
 import { assertCallAdmitted, type CallExecutor } from './calls.js';
 import { agentReplayKey } from './retry.js';
+import {
+  composeEvidenceReader,
+  evidenceReader,
+} from '../services/agent-execution/evidence-tool.js';
 import { withEventSignal } from '../services/events.js';
 
 export interface AgentPreparation {
@@ -78,6 +82,7 @@ export function createAgentInvoker(
     const request = structuredClone(input);
     signal.throwIfAborted();
     // Preserve caller order even when concurrent admission hooks settle in reverse.
+    const reader = evidenceReader(this, agentRef, request);
     const key =
       policyPath ??
       agentReplayKey(
@@ -85,7 +90,7 @@ export function createAgentInvoker(
         this.callId,
         request,
         'artifact:' + basename(dirname(request.cwd)),
-        activeTools(this)?.replayKey,
+        reader?.key ?? activeTools(this)?.replayKey,
       );
     const owner = policyPath ?? this.callId;
     if (unconfirmed.has(owner)) throw unconfirmed.get(owner);
@@ -121,11 +126,16 @@ export function createAgentInvoker(
       deadlineAt,
     );
     signal.throwIfAborted();
+    const prepared = composeEvidenceReader(
+      attached?.context ?? this,
+      attached?.input ?? admitted,
+      reader,
+    );
     const output = await calls
       .invoke(
         agentRef,
-        attached?.input ?? admitted,
-        (attached?.context ?? this).extend({ agentDelivery: options }),
+        prepared.input,
+        prepared.context.extend({ agentDelivery: options }),
         path,
         {
           metadata: attached

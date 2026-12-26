@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { watchdogAccess } from '../../shared/agent-delivery.js';
+import {
+  availableAgentTools,
+  watchdogAccess,
+} from '../../shared/agent-delivery.js';
 import { memoryInstructions } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { observeNative } from '../shared/native-agent/observe.js';
@@ -340,7 +343,25 @@ export async function createPiSession(
           };
           requestSignal.addEventListener('abort', release, { once: true });
           try {
-            const stream = await original(m, c, {
+            // Pi keeps declarations in the transcript. Filter the request copy
+            // without modifying the retained session or earlier tool results.
+            const transcript = request.tools?.length
+              ? {
+                  ...c,
+                  messages: c.messages.map((entry) =>
+                    entry.role === 'system' && entry.toolsAdded
+                      ? {
+                          ...entry,
+                          toolsAdded: availableAgentTools(
+                            context,
+                            entry.toolsAdded,
+                          ),
+                        }
+                      : entry,
+                  ),
+                }
+              : c;
+            const stream = await original(m, transcript, {
               ...o,
               signal: requestSignal,
               apiKey,

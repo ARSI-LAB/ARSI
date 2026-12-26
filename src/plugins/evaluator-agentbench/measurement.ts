@@ -42,6 +42,7 @@ import {
 } from '../shared/evaluator-adapter/measurement.js';
 import { conditionsSchema } from '../shared/evaluator-adapter/schemas/index.js';
 import { conditions } from './conditions.js';
+import { indexHarnessEvidence } from '../shared/evaluator-adapter/evidence-index.js';
 import { meanReward, successRate } from './metrics.js';
 import {
   aggregateTrainingMetrics,
@@ -275,7 +276,16 @@ export async function normalizeEvaluation(
     evidenceIndexRef,
     profile,
     diagnosticsRef: failure ? await context.artifacts.putJson(failure) : null,
-    extensions: [],
+    extensions: failure
+      ? []
+      : await indexHarnessEvidence(
+          context,
+          result,
+          run,
+          string(input.candidateRef),
+          taskIds,
+          records,
+        ),
   };
   return context.recordMeasurement(measurement);
 }

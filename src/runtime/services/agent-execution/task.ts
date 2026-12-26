@@ -34,7 +34,9 @@ function observedRounds(
   let launches = 0;
   return async (input, context) => {
     const round = ++launches;
-    const metrics = activeTools(context)?.deliveryMetrics;
+    const tools = activeTools(context);
+    const metrics = tools?.deliveryMetrics;
+    tools?.beginTurn?.();
     const started = performance.now();
     const launch: DeliveryMetrics['rounds'][number] | undefined = metrics && {
       callId: context.callId,
@@ -76,6 +78,15 @@ function observedRounds(
         }
         if (launch && observation.event.type === 'usage.reported')
           launch.usageReports++;
+        // Pi emits an assistant message before its tool calls. The app server
+        // can report session usage without text on a tool-only response.
+        const { event } = observation;
+        if (
+          observation.runId === 'main' &&
+          ((event.type === 'message.completed' && event.role === 'assistant') ||
+            (event.type === 'usage.reported' && event.scope === 'session'))
+        )
+          tools?.beginTurn?.();
         record(observation, round);
         if (!context.signal.aborted) {
           try {

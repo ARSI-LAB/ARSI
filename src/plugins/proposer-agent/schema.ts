@@ -24,6 +24,8 @@ import {
 
 export type AgentEditingConfig = SharedConfig & {
   delivery?: 'skill' | 'files' | 'authored';
+  harnessEvidence?: 'legacy' | 'compact' | 'query';
+  evidenceFocus?: 'quality' | 'resources' | 'tools' | 'latency' | 'usage';
   research?: { endpoint: string; query: string };
   subagents?: AgentRole[];
 };
@@ -33,6 +35,10 @@ export const configSchema: JsonSchema = {
   properties: {
     ...agentConfigSchema.properties,
     delivery: { enum: ['skill', 'files', 'authored'] },
+    harnessEvidence: { enum: ['legacy', 'compact', 'query'] },
+    evidenceFocus: {
+      enum: ['quality', 'resources', 'tools', 'latency', 'usage'],
+    },
     research: {
       type: 'object',
       additionalProperties: false,

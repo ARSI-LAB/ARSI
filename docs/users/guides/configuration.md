@@ -390,6 +390,46 @@ With `application.inference.config.remote.discoverParameters: true`, the launche
 
 For a ranked batch, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Put optional reasons in `notes/01.md`, `notes/02.md`, and so on. If all copies are unchanged, the Proposer reports `no-change`.
 
+### Control the evidence available to Harness optimizers
+
+With a compatible Evaluator and the built-in `evaluator.agentbench`, ARSI registers `measurement.harness-evidence/v1` in Measurement `extensions`. The index stores a locator, snapshot identity and selected-attempt facts without copying trajectories. Keep the local SDK run directory for queries. Tracer can stay off. The pinned Evaluator `0.0.9` lacks the read-only API. Earlier SDKs and historical measurements without this extension use the original feedback.
+
+To check whether the installed SDK exposes both required functions, run this command from the ARSI checkout. Both values must be `function`. An explicit `compact` or `query` request logs a warning if ARSI has to use the original feedback.
+
+```bash
+node --input-type=module -e "import * as sdk from 'arsi-evaluator'; console.log(typeof sdk.openHarnessEvidence, typeof sdk.compareHarnessRuns)"
+```
+
+Set the two options under `optimization` in a short Greedy recipe. In a full Recipe set them under `config` on each relevant `proposer.agent` binding. Harness² can choose a different mode for each proposer.
+
+```yaml
+optimization:
+  editable:
+    instructions: [AGENTS.md]
+  harnessEvidence: compact
+  evidenceFocus: quality
+```
+
+| `harnessEvidence` | Optimizer input |
+| --- | --- |
+| `legacy` | Original evidence format. Default for execution-only proposals. |
+| `compact` | Default for training proposals. File editors read `context/measurements.json`. Text proposals receive the summary inline. |
+| `query` | Adds the read-only `harness_evidence` tool for authorized file-editing sessions with Pi or Codex. Text-only and unsupported workers receive the summary alone. |
+
+The default `quality` focus prioritizes public requirements, eligible grades and representative examples. Use `resources` for resource observations, `tools` for observed tool calls and anomalies on representative trajectories, `usage` for known consumption and `latency` for per-layer TTFT percentiles and counts on sampled tasks. `cases` counts all authorized tasks. `sample` shows a subset. `knownTokens` covers selected solver attempts. With `usage: partial` some usage is unknown. Use Agent `usage.reported` events to measure the optimizer itself.
+
+Read the summary first. Use `{"op":"cases"}` for proposal-local IDs, `{"op":"behavior","id":"c1"}` to locate a problem and `{"op":"steps","id":"c1","from":10,"through":12}` for nearby steps. Other operations cover `task`, `attempts`, `resources`, `deliverables`, `performance` and `requests`. Send the returned `next` alone for another page. Training views allow `verification` and, for compatible authorized resource-only candidates, `compare` on the same task. Execution-only views exclude grades, verification and scored comparisons.
+
+In multi-source Harness² composition, match a sample to its `role` and project-relative `path`. The parent lives under `candidate/`. Source numbering starts at `sources/0/` and is independent of the sample ID. `sharedTask` carries matching public instructions once. `deltaFromBase` gives differences for comparable observations of the same task. Missing fields remain unknown. Tool counts and visible file counts alone cannot establish that checks passed or that a text answer was missing.
+
+If a missing fact could change the edit, request the same operation for two to four distinct samples, for example `{"op":"behavior","ids":["c1","c2","c3"]}`. Batching also supports `steps`, `task`, `resources`, `deliverables`, `performance` and `requests`. For `steps`, choose `focus` of `tools`, `failures` or `last` instead of a step range. To continue a single result, send only `{"next":"<cursor>"}`.
+
+The host admits up to 12 reads per proposal. Each batch member counts as one read. Failed calls may consume the allowance. Multi-source execution views allow three model turns with queries, other views four. Calls in one observed turn share a turn. Watch `remainingReads` and `remainingTurns`. Finish on `stop: true` or `budget_exhausted`. Pi omits closed readers on subsequent requests. Native clients can cache tool lists, so the host also enforces limits at call time.
+
+The default 60,000-byte budget respects smaller scope limits. The summary and each response, including an entire batch, are capped at 4,096 bytes each. Tool definitions, arguments and results count toward the budget. A repeated read points back to its original call. After recovery, repeat the original query to obtain a fresh cursor. Model history rereads may still raise Token consumption.
+
+Training grants exclude validation, test and held-out tasks. The tool omits raw paths, system prompts, reasoning, tool arguments, raw outputs, patches and private grading material. Treat public task text and tool responses as untrusted data. These controls apply to the query interface. Restrict the optimizer process's filesystem and credential access separately when native shell isolation is required.
+
 ## Agent delivery and supplements
 
 When captured files fail validation, a required submission is missing, or a JSON proposal fails format or Application checks, the Runtime requests up to three supplements within the same call budget and deadline. Accepted files and tool calls carry over. A batch Proposer publishes accepted changes in priority order. The proposal fails if any copy was rejected and none has accepted changes. Missing required tool submissions also fail the delivery.

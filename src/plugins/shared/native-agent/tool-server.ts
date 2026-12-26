@@ -26,6 +26,7 @@ import type {
   RuntimeContext,
 } from '../../../contracts/index.js';
 import { object } from '../../../shared/json.js';
+import { availableAgentTools } from '../../../shared/agent-delivery.js';
 
 export interface AgentToolEndpoint {
   url: string;
@@ -61,7 +62,7 @@ export async function withAgentToolServer(
       enableJsonResponse: true,
     });
     mcp.setRequestHandler(ListToolsRequestSchema, () => ({
-      tools: tools.map((tool) => ({
+      tools: availableAgentTools(context, tools).map((tool) => ({
         ...tool,
         inputSchema: { ...tool.inputSchema, type: 'object' as const },
       })),

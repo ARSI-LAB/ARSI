@@ -81,6 +81,8 @@ export async function planHarnessTarget(
     [
       'discovery',
       'editable',
+      'harnessEvidence',
+      'evidenceFocus',
       'protected',
       'goal',
       'source',

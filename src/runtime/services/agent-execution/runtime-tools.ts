@@ -63,6 +63,8 @@ export interface RuntimeTools {
   readonly replayKey?: string;
   /** Optional per-invocation diagnostics, independent of call and tool budgets. */
   readonly deliveryMetrics?: DeliveryMetrics;
+  /** Persist the tool allowance even when files are the only delivery. */
+  readonly checkpointOnFileDelivery?: boolean;
   /** State needed when a delivery resumes before a call receipt has been published. */
   checkpoint?(confirmed?: JsonObject): JsonObject | undefined;
   restoreReceipt?(metadata: JsonObject): void;
@@ -70,6 +72,10 @@ export interface RuntimeTools {
     bindingId: string,
     input: JsonObject,
   ): JsonObject | undefined;
+  /** Marks a model response. Tools charge a turn only on first use. */
+  beginTurn?(): void;
+  /** Whether the backend should offer this tool on its next request. */
+  available?(name: string): boolean;
   handles(name: string): boolean;
   execute(
     name: string,

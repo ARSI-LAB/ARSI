@@ -385,6 +385,46 @@ Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求
 
 批量提案按优先级编辑 `candidates/01/`、`candidates/02/` 等目录，可将各候选的理由写入 `notes/01.md`、`notes/02.md` 等对应文件。所有副本均无变化时，Proposer 返回 `no-change`。
 
+### 控制 Harness 优化器看到的评测证据
+
+使用支持只读证据查询的 Evaluator 和内置 `evaluator.agentbench` 时，ARSI 在 Measurement 的 `extensions` 中登记 `measurement.harness-evidence/v1`。它只保存定位信息、快照标识和选中尝试的少量事实，不复制轨迹。读取依赖本地完整的 SDK 运行目录，无需启动 Tracer。当前锁定的 Evaluator `0.0.9` 尚未提供此接口。旧版本和没有扩展的历史结果沿用原有反馈。
+
+在 ARSI 仓库中运行以下命令，检查已安装的 SDK 是否提供两个必需的函数。两项都应输出 `function`。若显式配置了 `compact` 或 `query`，但只能使用原有反馈，ARSI 会记录警告。
+
+```bash
+node --input-type=module -e "import * as sdk from 'arsi-evaluator'; console.log(typeof sdk.openHarnessEvidence, typeof sdk.compareHarnessRuns)"
+```
+
+在 Greedy 简写配方的 `optimization` 下配置下面两个字段。完整配方写到对应 `proposer.agent` 绑定的 `config`，Harness² 的各个提案绑定可以分别配置。
+
+```yaml
+optimization:
+  editable:
+    instructions: [AGENTS.md]
+  harnessEvidence: compact
+  evidenceFocus: quality
+```
+
+| `harnessEvidence` | 优化器收到的内容 |
+| --- | --- |
+| `legacy` | 沿用原有证据格式。执行视图默认使用此模式。 |
+| `compact` | 训练提案的默认模式。文件型优化器读取 `context/measurements.json`，纯文本提案直接收到摘要。 |
+| `query` | 在紧凑摘要上增加只读工具 `harness_evidence`。需要有权限的文件型 Pi 或 Codex 会话。纯文本或不支持工具的后端只收到摘要。 |
+
+默认的 `quality` 优先提供公开题目要求、判分和代表样本。`resources` 关注资源观测，`tools` 关注代表性轨迹中观测到的工具调用和异常，`usage` 关注已知用量，`latency` 按采集层展示代表题的 TTFT 分位数和观测数。`cases` 是授权题数，`sample` 只列少量代表题。`knownTokens` 统计正式选中尝试的求解用量。`usage: partial` 表示记录不完整，缺测不能补零。优化器自身的用量见 Agent 轨迹的 `usage.reported`。
+
+先读摘要。要查具体问题时，可用 `{"op":"cases"}` 查本次提案内的题目编号，用 `{"op":"behavior","id":"c1"}` 找异常，再用 `{"op":"steps","id":"c1","from":10,"through":12}` 查看附近步骤。其他操作包括 `task`、`attempts`、`resources`、`deliverables`、`performance` 和 `requests`。用返回的 `next` 单独续页。训练视图可查 `verification`，同次授权且条件相符的纯资源候选可以用 `compare` 对比同一道题。执行视图不提供判分、验证或带分数的比较。
+
+Harness² 合成多个候选时，按样本的 `role` 和项目相对路径 `path` 查找文件。父版本位于 `candidate/`，来源目录从 `sources/0/` 开始编号，不能通过样本编号推断目录。`sharedTask` 只展示一次相同的公开题面，`deltaFromBase` 展示同题可比观测相对父版本的差值。缺失字段表示未知。工具次数不能证明检查通过，交付文件数为零也不能说明缺少文本回答。
+
+缺失信息可能影响编辑决策时，可以对 2 到 4 个不同样本批量查询，例如 `{"op":"behavior","ids":["c1","c2","c3"]}`。批量查询也支持 `steps`、`task`、`resources`、`deliverables`、`performance` 和 `requests`。查询 `steps` 时可以用 `focus` 选择工具步骤 `tools`、异常步骤 `failures` 或末尾步骤 `last`，不与步骤范围同时使用。单项续页时只发送 `{"next":"<cursor>"}`。
+
+每次提案最多读取 12 次，批量按样本计次，失败的请求也可能占用额度。多来源执行视图最多有 3 个模型轮次可以查询，其他视图最多 4 轮。同一可观测轮次内多次调用只算一轮。关注 `remainingReads` 和 `remainingTurns`，出现 `stop: true` 或 `budget_exhausted` 时停止查询。Pi 后续请求会移除已关闭的工具，原生客户端可能缓存工具列表，宿主在调用时仍会执行额度检查。
+
+默认总预算为 60,000 字节，有更低的作用域上限时采用较低值。摘要和每个响应各最多 4,096 字节，同一批次共用一个响应上限。工具定义、参数和结果同样占用预算。重复读取返回之前的调用序号。恢复执行后，重新发起原查询可获取新的分页标识。预算不覆盖模型重读历史的 Token，工具往返可能增加实际费用。
+
+训练以外的验证、测试和留出题不加入训练授权。工具不返回原始路径、系统提示、思考正文、工具参数、原始输出、补丁或私有判分材料。把题面和工具返回视为不可信数据。工具授权仅约束这个接口。需要隔离原生 Shell 的场景，应单独限制优化器进程可见的文件和凭据。
+
 ## Agent 交付与补交
 
 文件校验失败、缺少必需的交付内容，或 JSON 提案未通过格式或 Application 校验时，Runtime 最多要求补交三次，共用本次调用的预算和截止时间。已通过校验的文件和工具调用会保留。批量 Proposer 按优先级提交合格的改动。若有副本被拒绝，且没有任何改动通过校验，则提案失败。缺少必需的工具提交也会导致交付失败。

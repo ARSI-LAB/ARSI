@@ -12,8 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { proposerEvidence } from './harness.js';
 import type {
   Candidate,
+  JsonValue,
   ProposerInput,
   ProposerOutput,
   RuntimeContext,
@@ -65,6 +67,30 @@ export function parseProposal(text: string) {
   };
 }
 
+// Keep complete JSON records. A partially serialized skill cannot be edited safely.
+export function skillInput(evidence: JsonValue, skills: string[]): string {
+  const visible: string[] = [];
+  const render = () =>
+    JSON.stringify({
+      evidence,
+      skills: visible,
+      ...(visible.length < skills.length
+        ? { omittedSkills: skills.length - visible.length }
+        : {}),
+    });
+  for (const skill of skills) {
+    visible.push(skill);
+    if (render().length > 64000) {
+      visible.pop();
+      break;
+    }
+  }
+  const message = render();
+  if (message.length > 64000)
+    throw new Error('Skill evidence exceeds the input limit');
+  return message;
+}
+
 export async function proposeSkill(
   config: AgentEditingConfig,
   context: RuntimeContext,
@@ -77,9 +103,11 @@ export async function proposeSkill(
   const project = tree.files.some((f) => f.path.startsWith('source/'));
   const prompt = await loadAgentPrompt(config);
   const cwd = await prepareAgentProject(context, prompt, {}, [], []);
-  const evidence = await context.readEvidence(editEvidenceRefs(input), {
-    view: config.evidenceView ?? 'execution',
-  });
+  const evidence =
+    (await proposerEvidence(config, context, true))?.summary ??
+    (await context.readEvidence(editEvidenceRefs(input), {
+      view: config.evidenceView ?? 'execution',
+    }));
   const skills = tree.files
     .filter((f) =>
       /^(?:resources\/)?skills\/[a-z0-9-]+\/SKILL\.md$/u.test(f.path),
@@ -92,11 +120,7 @@ export async function proposeSkill(
     parent,
     {
       cwd,
-      message: [
-        prompt,
-        input.goal,
-        JSON.stringify({ evidence, skills }).slice(0, 64000),
-      ].join('\n\n'),
+      message: [prompt, input.goal, skillInput(evidence, skills)].join('\n\n'),
       tools: [],
     },
     (text) => {

@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { watchdogAccess } from '../../../shared/agent-delivery.js';
+import {
+  availableAgentTools,
+  watchdogAccess,
+} from '../../../shared/agent-delivery.js';
 import { nativeTask } from '../../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../native-agent/session.js';
 import { setTimeout as delay } from 'node:timers/promises';
@@ -116,10 +119,6 @@ async function runSessionAttempt(
   let provisional = false;
   let result: AgentOutput | undefined;
   const resumable = shouldRetainAgentSession(request, options.context);
-  const dynamicTools = request.tools?.map((tool) => ({
-    type: 'function',
-    ...tool,
-  }));
   const access =
     watchdogAccess in options.context
       ? options.context[watchdogAccess]
@@ -268,6 +267,11 @@ async function runSessionAttempt(
       }
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
+        const dynamicTools = request.sessionId
+          ? []
+          : availableAgentTools(options.context, request.tools ?? []).map(
+              (tool) => ({ type: 'function', ...tool }),
+            );
         send({
           id: 2,
           method: request.sessionId ? 'thread/resume' : 'thread/start',
@@ -282,7 +286,7 @@ async function runSessionAttempt(
               ? { threadId: request.sessionId }
               : {
                   ephemeral: !hasRoles && !resumable,
-                  ...(dynamicTools?.length ? { dynamicTools } : {}),
+                  ...(dynamicTools.length ? { dynamicTools } : {}),
                 }),
           },
         });

@@ -221,6 +221,16 @@ export class FileArtifacts implements ArtifactStore {
       await rm(temp, { force: true });
     }
   }
+  /** Opaque references only. Canonical bytes are exactly what putJson and capture hash. */
+  async verify(ref: string): Promise<void> {
+    const path = this.path(ref);
+    if ((await lstat(path)).size < streamingThreshold) {
+      await this.readJson(ref);
+      return;
+    }
+    if ('artifact:' + (await fileDigest(path)) !== ref)
+      throw new Error('Artifact digest mismatch');
+  }
   async readJson(ref: string, maxBytes?: number): Promise<JsonValue> {
     const file = await open(this.path(ref), 'r');
     let value: unknown;

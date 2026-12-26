@@ -193,6 +193,24 @@ test('Dreaming sends each role its own prompt, task data and authorized tools', 
   );
   const write = validator(analyzer, 'memory_write');
   const organize = validator(organizer, 'memory_write');
+  const update = { op: 'update_observation', observationId: 'a' };
+  for (const validate of [write, organize]) {
+    for (const empty of [
+      {},
+      { set: {} },
+      { addEvidence: [], removeEvidence: [] },
+    ]) {
+      assert.throws(
+        () => validate({ id: 'topic', changes: [{ ...update, ...empty }] }),
+        SchemaValidationError,
+      );
+    }
+    validate({ id: 'topic', changes: [{ ...update, set: { advice: null } }] });
+    validate({
+      id: 'topic',
+      changes: [{ ...update, removeEvidence: ['ref'] }],
+    });
+  }
   const link = { op: 'upsert_relation', to: 'other', reason: 'related' };
   organize({ id: 'topic', changes: [link] });
   assert.throws(

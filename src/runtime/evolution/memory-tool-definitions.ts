@@ -111,24 +111,33 @@ function writeTool(organizer: boolean): AgentTool {
           },
         },
       }),
-      operation(
-        'update_observation',
-        {
-          observationId,
-          set: {
-            type: 'object',
-            additionalProperties: false,
-            properties: {
-              finding: text,
-              conditions: { type: ['object', 'null'] },
-              advice: { type: ['string', 'null'] },
+      {
+        ...operation(
+          'update_observation',
+          {
+            observationId,
+            set: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                finding: text,
+                conditions: { type: ['object', 'null'] },
+                advice: { type: ['string', 'null'] },
+              },
             },
+            addEvidence: list,
+            removeEvidence: list,
           },
-          addEvidence: list,
-          removeEvidence: list,
-        },
-        ['observationId'],
-      ),
+          ['observationId'],
+        ),
+        anyOf: [
+          { required: ['set'], properties: { set: { minProperties: 1 } } },
+          ...['addEvidence', 'removeEvidence'].map((key) => ({
+            required: [key],
+            properties: { [key]: { minItems: 1 } },
+          })),
+        ],
+      },
       operation('remove_observation', { observationId }),
       ...(organizer
         ? [

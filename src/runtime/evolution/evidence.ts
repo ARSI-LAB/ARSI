@@ -908,6 +908,7 @@ export async function collectEvolutionEvidence(
         else store(path, content, detailLimit - bytes - comparisonReserve);
       },
       withheldSelections,
+      detailLimit - bytes,
     );
   }
   for (const [call, entry] of callFiles) await writeCallFiles(call, entry);
@@ -1006,11 +1007,20 @@ export async function collectEvolutionEvidence(
     if (Buffer.byteLength(indexText) > available) {
       note('virtual-file-truncated');
       const refs = [...omitted];
-      do {
-        indexText = safeText({ truncated: true, omittedArtifactRefs: refs });
-        if (Buffer.byteLength(indexText) <= available) break;
-        refs.length = Math.floor(refs.length / 2);
-      } while (refs.length);
+      const compact = (count: number) =>
+        safeText({
+          truncated: true,
+          omittedArtifactRefs: refs.slice(0, count),
+          remainingRefs: refs.length - count,
+        });
+      let low = 0,
+        high = refs.length;
+      while (low < high) {
+        const count = Math.ceil((low + high) / 2);
+        if (Buffer.byteLength(compact(count)) <= available) low = count;
+        else high = count - 1;
+      }
+      indexText = compact(low);
     }
     if (available >= 2)
       storeDocument(

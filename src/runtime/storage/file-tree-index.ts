@@ -20,7 +20,7 @@ import { object } from '../../shared/json.js';
 // FileArtifacts writes canonical JSON (sorted keys). Offsets are bytes into the
 // unchanged artifact, so an index never duplicates an archived report.
 
-const memberPrefix = '{"base64":"';
+const memberPrefix = '"base64":"';
 export interface FileTreeMember {
   path: string;
   offset: number;
@@ -76,7 +76,21 @@ export async function scanFileTree(
       start = 0;
     let memberHash: ReturnType<typeof createHash> | undefined;
     let carry = Buffer.alloc(0);
+    // Track JSON containers only in metadata. The encoded bodies can span
+    // hundreds of MiB and are hashed directly without walking individual bytes.
+    let depth = 0,
+      quoted = false,
+      escaped = false;
     function keep(bytes: Buffer): void {
+      for (const byte of bytes) {
+        if (escaped) escaped = false;
+        else if (quoted && byte === 92) escaped = true;
+        else if (byte === 34) quoted = !quoted;
+        else if (!quoted) {
+          if (byte === 123 || byte === 91) depth++;
+          if (byte === 125 || byte === 93) depth--;
+        }
+      }
       metadataBytes += bytes.length;
       if (!restoring && metadataBytes > 1024 * 1024)
         throw new Error('Archive metadata exceeds the dashboard size limit');
@@ -121,8 +135,15 @@ export async function scanFileTree(
           }
           keep(data.subarray(cursor, next));
           cursor = next + prefix.length;
-          // The original JSON remains parseable with an empty base64 string.
+          // Only file-level fields can supply a member. Ignore nested extension
+          // values, which can contain arbitrary escaped JSON strings.
+          if (depth !== 3 || quoted) {
+            keep(data.subarray(next, cursor));
+            continue;
+          }
+          // Tag the value so parsing the root files array selects the right offset.
           keep(data.subarray(next, cursor));
+          keep(Buffer.from(String(members.length)));
           start = base + cursor;
           memberHash = createHash('sha256');
         }
@@ -131,16 +152,24 @@ export async function scanFileTree(
     keep(carry);
     if (memberHash || 'artifact:' + hash.digest('hex') !== treeRef)
       throw new Error('Archive digest mismatch');
-    const tree = parseFileTree(
-      JSON.parse(Buffer.concat(metadata).toString('utf8')),
-    );
-    if (tree.files.length !== members.length)
-      throw new Error('Invalid archive');
-    return tree.files.map((file, i) => {
-      if (file.base64 !== '' || members[i]!.length % 4)
+    const tree = object(JSON.parse(Buffer.concat(metadata).toString('utf8')));
+    if (!Array.isArray(tree.files)) throw new Error('Invalid archive');
+    const selected = tree.files.map((entry) => {
+      const file = object(entry);
+      const member =
+        typeof file.base64 === 'string'
+          ? members[Number(file.base64)]
+          : undefined;
+      if (!member || member.length % 4)
         throw new Error('Invalid archived member');
-      return { path: file.path, mode: file.mode, ...members[i]! };
+      file.base64 = '';
+      return member;
     });
+    return parseFileTree(tree).files.map(({ path, mode }, i) => ({
+      path,
+      mode,
+      ...selected[i]!,
+    }));
   } finally {
     await file.close();
   }

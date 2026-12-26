@@ -415,3 +415,29 @@ test('streamed trees preserve canonical bytes, indexes and integrity across chun
   );
   await assert.rejects(store.capture(input), /collision/);
 });
+
+test('File-tree extensions before base64 preserve member bytes and mode on both restore paths', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'tree-extension-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new FileArtifacts(join(root, 'store'));
+  for (const size of [3, 7 * 1024 * 1024]) {
+    const bytes = Buffer.alloc(size, 0xab);
+    const ref = await store.putJson({
+      kind: 'file-tree',
+      files: [
+        {
+          attribute: { base64: 'extra "quoted" metadata' },
+          base64: bytes.toString('base64'),
+          mode: 0o700,
+          path: 'file',
+        },
+      ],
+    });
+    const directory = join(root, String(size));
+    await store.materialize(ref, directory);
+    const path = join(directory, 'file');
+    assert.deepEqual(await readFile(path), bytes);
+    if (process.platform !== 'win32')
+      assert.equal((await fs.promises.stat(path)).mode & 0o777, 0o700);
+  }
+});

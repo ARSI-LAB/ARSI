@@ -248,7 +248,7 @@ async function attemptMaterials(
       });
     }
     for (const ref of candidates) {
-      const diff = await candidatePatch(ctx, ref);
+      const diff = await candidatePatch(ctx, ref, projectionBudget);
       if (diff !== undefined) add('candidate diff ' + ref, 'execution', diff);
     }
     if (attempt.trace) {

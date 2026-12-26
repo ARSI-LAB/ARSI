@@ -170,6 +170,7 @@ type CandidateEvidence =
   | { candidate: Candidate; omission: JsonObject };
 function candidateReader(
   context: RuntimeContext,
+  budget: { remaining: number },
 ): (ref: string) => Promise<CandidateEvidence> {
   const snapshots = new Map<string, CandidateEvidence>();
   async function snapshot(ref: string): Promise<CandidateEvidence> {
@@ -182,7 +183,7 @@ function candidateReader(
     try {
       artifact = await context.artifacts.readJson(
         candidate.artifactRef,
-        evidenceReadLimit,
+        Math.max(0, budget.remaining),
       );
     } catch (error) {
       if (!(error instanceof ArtifactSizeError)) throw error;
@@ -210,6 +211,13 @@ function candidateReader(
               base64: Buffer.from(canonical(artifact)).toString('base64'),
             },
           ];
+    // Charge the normalized snapshot retained by this reader, including file
+    // metadata, without serializing a second copy of the encoded contents.
+    for (const { base64, path, mode } of files)
+      budget.remaining -=
+        base64.length +
+        Buffer.byteLength(canonical({ base64: '', path, mode })) +
+        1;
     const value = {
       candidate,
       files: new Map(files.map((file) => [file.path, file])),
@@ -225,8 +233,9 @@ function candidateReader(
 export async function candidatePatch(
   context: RuntimeContext,
   ref: string,
+  budget = { remaining: evidenceReadLimit },
 ): Promise<string | JsonObject | undefined> {
-  const read = candidateReader(context);
+  const read = candidateReader(context, budget);
   const after = await read(ref);
   if ('omission' in after) return after.omission;
   const parent = after.candidate.parentRef;
@@ -242,6 +251,7 @@ export async function projectCandidateEvidence(
   includeBaseline: boolean,
   store: (path: string, content: string) => void,
   withheldSelections: ReadonlySet<string> = new Set(),
+  maxBytes = evidenceReadLimit,
 ): Promise<void> {
   const refs = new Set<string>();
   const evaluations: JsonObject[] = [];
@@ -295,7 +305,9 @@ export async function projectCandidateEvidence(
       ? (await context.applicationMetadata()).initialCandidateRef
       : null;
   if (typeof baseline === 'string') refs.add(baseline);
-  const snapshot = candidateReader(context);
+  const snapshot = candidateReader(context, {
+    remaining: Math.min(evidenceReadLimit, maxBytes),
+  });
   const candidates: JsonObject[] = [];
   let difference = 0;
   const inlineLimit = Math.max(512, Math.floor(24000 / Math.max(1, refs.size)));

@@ -27,6 +27,8 @@ export const operatorProposerDefinition: OperationDefinition<
   OperatorProposerConfig
 > = {
   id: 'proposer.operator',
+  description:
+    'Diagnose, generate and repair kernel candidates using an Agent, task evidence and configured knowledge retrieval.',
   contract: operatorProposerContract,
   configSchema,
   create: createOperatorProposer,

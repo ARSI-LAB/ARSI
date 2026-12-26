@@ -4,12 +4,44 @@
 
 本指南按使用对象，介绍编程助手、被评测的 Agent 和优化插件的三种接入方式。
 
-## 为 编程Agent 接入 RSI Skill
+## 为编程 Agent 接入 ARSI Skill
 
-RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
+安装 `arsi` CLI，将完整的 [ARSI Skill 目录](../../../skills/arsi/SKILL.md)放到 Agent 支持的 Skill 目录中。保留 `SKILL.md`、`references/` 和 `assets/`。项目中无需 ARSI 源码。建议使用同一次构建的 CLI 和 Skill。
 
-1. 将完整的 [RSI Skill 目录](../../../skills/arsi/SKILL.md)放到 Agent 支持的 Skill 目录中，保留 `SKILL.md` 及同级的 `references/`、`assets/`。
-2. 让 Agent 读取该 Skill，再提出具体任务，例如“为当前项目编写 Recipe 并执行校验”。也可以直接向助手提供 `SKILL.md` 的路径。
+可以直接描述痛点，例如“客服同事经常要重新分派工单，能拿上周的单子试试有没有更好的办法吗？”助手可以查看获准使用的样例，追问是派错了组，还是系统没能自动派单。双方确定目标、不能接受的退化和可修改的副本。
+
+助手在确实需要另一位 Agent 参与时，用 `arsi list plugins` 查看支持的 `contract.agent` 插件，再用自己的工具检查执行环境。找到可执行文件只说明程序存在。助手会说明可选方案、数据去向、费用和仍需核实的条件。你可以选择工具或委托助手推荐。能够直接在本机比较的方案可以省去额外的模型调用。
+
+助手据此准备 Recipe，按需编写 Policy 和[本地插件](writing-plugins_zh.md)。启动前可以核对实际配置，包括原做法和备选方案、数据划分、验收规则、执行方式、模型、时间和用量上限、并发数、影响范围和仍未验证的事项。修改条件后可以重新核对方案。启动和定时巡检分别确认。以上对话由 Skill 引导，直接执行 CLI 命令不会弹出确认提示。
+
+助手会从已安装的插件和可信团队扩展中[选择组件](../../../skills/arsi/references/plugin-selection.md)，先检查能否通过 Recipe 配置现有 Policy 满足需求。如果只需要改变执行顺序，可以只编写 Policy。如果只缺业务评分逻辑，可以保留已有的编辑、搜索和选择插件，只补充评测插件。
+
+### 试跑离线模板
+
+在新的工作目录中查看已安装的能力，将模板导出到新目录。此例无需模型或网络。
+
+```sh
+arsi list recipes
+arsi recipe schema
+arsi recipe export recipe.skill-search --to demo
+arsi recipe inspect demo/recipe.yaml --plugin-dir demo/extension
+arsi doctor demo/recipe.yaml --plugin-dir demo/extension --json
+arsi run demo/recipe.yaml --plugin-dir demo/extension --id demo-01
+arsi show demo-01 --summary
+arsi measurements demo-01
+```
+
+目录会列出各模板的用途、Policy 输入输出 Schema、预算和插件目录。其他模板使用导出结果中的 Recipe 路径，每个插件目录分别传一次 `--plugin-dir`。留意未检查的诊断项。离线示例中的文本匹配得分从 0 变为 1，只能说明执行流程有效。
+
+`arsi recipe inspect` 加载并校验 Recipe，显示实际绑定、Policy 标识和摘要值、预算、Watchdog 模式以及启用的演化模块。它省略插件配置和输入数据。具体模型、数据范围和并发仍需结合本地文件核对。该命令不运行诊断或评测，但加载扩展本身可执行代码。只加载可信扩展。完整的 `doctor` 可能启动原生工具、探测网络或准备镜像，需先确认这些操作在授权范围内。
+
+### 通过对话查询进度
+
+保留启动目录和实验 ID。Agent 可以通过 `arsi show <id> --summary` 查询当前状态、预算和用量。已记录为运行中但没有有效执行锁的实验可能显示为 `unconfirmed`，重试前先核对执行进程。使用 `arsi measurements <id> --offset 0 --limit 50` 对比指标和覆盖情况，用 `nextOffset` 继续翻页，直到它为 null。
+
+用 `arsi show <id>` 核对 Policy 的最终选择。按需用 `arsi measurements <id> --items <measurement-ref>` 分页读取已记录的逐项指标。在 Harness 实验中，用 `arsi export-harness <id> <directory>` 将选中版本导出到新目录。助手可据此制作业务报告，无需解析内部存储文件。
+
+对持续运行的实验，Agent 可以询问是否通过宿主调度器定时只读巡检。启动实验和配置巡检分开授权。确认频率、通知位置和停止条件后，Agent 应核对已创建的任务、返回任务 ID，并在实验结束时停止巡检。如果宿主没有调度器，可以随时让 Agent 手动查询。前台的 `arsi run` 需要单独保持运行。
 
 ## 为被评测的 Agent 添加 Skill
 

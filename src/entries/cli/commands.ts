@@ -111,10 +111,46 @@ export async function runCommand(
     )
     .addHelpText(
       'after',
-      '\nRun facts are saved in .rsi/ under the current directory.\nExtensions load from ~/.arsi/plugins/<name>/index.mjs by default.\nEach plugin directory must contain index.mjs exporting register(registry).',
+      '\nRun facts are saved in .rsi/ under the current directory.\nExtensions load from ~/.arsi/plugins/<name>/index.mjs by default.\nEach plugin directory must contain index.mjs exporting register(registry, contracts).',
     );
   const commandOptions = addLogOptions(program, context.defaults);
   registerNativeDelivery(program, runJson, runStandalone);
+  const recipeCommands = program
+    .command('recipe')
+    .description('Inspect Recipes and export bundled starters');
+  recipeCommands
+    .command('schema')
+    .description('Show the standard Recipe declaration schema')
+    .action((_options: unknown, command: Command) =>
+      runStandalone(
+        command,
+        async () =>
+          (await import('../../contracts/recipe.js')).recipeDeclarationSchema,
+      ),
+    );
+  recipeCommands
+    .command('inspect <recipe.yaml>')
+    .description(
+      'Validate a Recipe and show resolved bindings and limits without running doctor',
+    )
+    .action((file: string, _options: unknown, command: Command) =>
+      runJson(command, (runtime) => inspectRecipe(file, runtime)),
+    );
+  recipeCommands
+    .command('export <id>')
+    .description(
+      'Copy a bundled Recipe and its resources without starting a run',
+    )
+    .requiredOption(
+      '--to <directory>',
+      'New directory under an existing parent',
+    )
+    .action((id: string, options: { to: string }, command: Command) =>
+      runStandalone(command, async () => {
+        const { exportRecipe } = await import('./recipes.js');
+        return exportRecipe(id, options.to);
+      }),
+    );
   program
     .command('policy')
     .description('Check Policy files and Recipe bindings')
@@ -125,16 +161,12 @@ export async function runCommand(
       'Check the selected Policy, bindings and configuration',
     )
     .action((file: string, options: { recipe?: string }, command: Command) =>
-      runJson(command, async ({ registry, manager }) => {
+      runJson(command, async (runtime) => {
         const { Policy } = await import('../../runtime/policy/policy.js');
-        const policy = await Policy.load(resolve(file), registry);
+        const policy = await Policy.load(resolve(file), runtime.registry);
         if (options.recipe) {
-          const { Recipe } = await import('../../runtime/loaders/recipe.js');
-          const recipe = await Recipe.load(resolve(options.recipe), registry, {
-            rootDirectory: manager.rootDirectory,
-            runtimeDirectory: manager.directory,
-          });
-          if (recipe.policy.digest !== policy.digest)
+          const recipe = await inspectRecipe(options.recipe, runtime);
+          if (recipe.policyDigest !== policy.digest)
             throw new Error('The Recipe selects a different Policy');
         }
         return {
@@ -165,13 +197,15 @@ export async function runCommand(
     .action(runDoctorCommand);
   program
     .command('list')
-    .description('List experiments, plugins, or policies')
+    .description('List experiments, bundled recipes, plugins, or policies')
     .addArgument(
       new Argument('[kind]').choices([
         'plugin',
         'plugins',
         'policy',
         'policies',
+        'recipe',
+        'recipes',
       ]),
     )
     .action(list);
@@ -213,11 +247,45 @@ export async function runCommand(
   program
     .command('show <experiment-id>')
     .description('Show an experiment')
+    .addOption(
+      new Option(
+        '--summary',
+        'Show observed status, usage, limits and a result preview',
+      ).conflicts('checkpoint'),
+    )
     .option(
       '--checkpoint',
       'Read committed partial output if the process did not save a terminal result',
     )
     .action(showExperiment);
+  program
+    .command('measurements <experiment-id>')
+    .description('Read recorded candidate metrics and coverage')
+    .option(
+      '--items <measurement-ref>',
+      'Read item metrics for one measurement',
+    )
+    .option('--offset <count>', 'Number of measurements to skip', '0')
+    .option('--limit <count>', 'Page size (1–100)', '50')
+    .action(
+      (
+        id: string,
+        options: { offset: string; limit: string; items?: string },
+        command: Command,
+      ) =>
+        runJson(command, ({ manager }) => {
+          const offset = Number(options.offset);
+          const limit = Number(options.limit);
+          return options.items === undefined
+            ? manager.observations.measurements(id, offset, limit)
+            : manager.observations.metricRecords(
+                id,
+                offset,
+                limit,
+                options.items,
+              );
+        }),
+    );
   program
     .command('history <experiment-id>')
     .description('Read committed experiment events after a sequence number')
@@ -558,11 +626,44 @@ export async function runCommand(
     });
   }
 
+  async function inspectRecipe(file: string, { registry, manager }: Runtime) {
+    const { Recipe } = await import('../../runtime/loaders/recipe.js');
+    const recipe = await Recipe.load(resolve(file), registry, {
+      rootDirectory: manager.rootDirectory,
+      runtimeDirectory: manager.directory,
+    });
+    try {
+      // Plugin settings and Policy inputs can contain private data.
+      return {
+        id: recipe.id,
+        application: recipe.application.pluginId,
+        policy: recipe.policy.id,
+        policyDigest: recipe.policy.digest,
+        bindings: Object.fromEntries(
+          Object.entries(recipe.bindings).map(([name, binding]) => [
+            name,
+            binding.pluginId,
+          ]),
+        ),
+        budget: recipe.budget,
+        watchdog: recipe.watchdog && recipe.watchdog.mode,
+        memory: Boolean(recipe.memory),
+        reflection: Boolean(recipe.reflection),
+      };
+    } finally {
+      await recipe.localRegistry?.dispose();
+    }
+  }
+
   function list(
     kind: string | undefined,
     _options: unknown,
     command: Command,
   ): Promise<void> {
+    if (kind === 'recipe' || kind === 'recipes')
+      return runStandalone(command, async () =>
+        (await import('./recipes.js')).listRecipes(),
+      );
     return runJson(command, async ({ manager, registry }) => {
       if (!kind) {
         const { includeWatchdogStartups } = await import(
@@ -580,13 +681,14 @@ export async function runCommand(
 
   function showExperiment(
     id: string,
-    options: { checkpoint?: boolean },
+    options: { checkpoint?: boolean; summary?: boolean },
     command: Command,
   ): Promise<void> {
     return runJson(command, async ({ manager }) => {
       if (
-        (await optionalFact(manager.facts, 'watchdog-startups', id)) &&
-        !(await optionalFact(manager.facts, 'experiments', id))
+        options.summary ||
+        ((await optionalFact(manager.facts, 'watchdog-startups', id)) &&
+          !(await optionalFact(manager.facts, 'experiments', id)))
       ) {
         return manager.observations.overview(id);
       }

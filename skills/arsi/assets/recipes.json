@@ -1,0 +1,28 @@
+[
+  { "pack": "minimal", "file": "recipe.yaml", "policyFile": "policy.yaml" },
+  {
+    "pack": "evolution",
+    "file": "model-recipe.yaml",
+    "policyFile": "model-policy.yaml"
+  },
+  {
+    "pack": "evolution",
+    "file": "memory-recipe.yaml",
+    "policyFile": "memory-policy.yaml"
+  },
+  {
+    "pack": "evolution",
+    "file": "reflection-recipe.yaml",
+    "policyFile": "reflection-policy.yaml"
+  },
+  {
+    "pack": "evolution",
+    "file": "evolution-recipe.yaml",
+    "policyFile": "evolution.yaml"
+  },
+  {
+    "pack": "terminalbench",
+    "file": "terminalbench-recipe.yaml",
+    "policyFile": "terminalbench-policy.yaml"
+  }
+]

@@ -35,6 +35,8 @@
 | `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | 导出完整策略或单个插件。 |
 | `arsi help [command]`                  | 显示命令列表或指定命令的帮助。                                                                |
 
+组装 Recipe 时，用 `arsi list policies` 对照 `input_schema.required` 和 `defaultedInputs`。后者列出省略时由 Policy 自动提供的输入名。例如，`policy.parameter-grid` 会提供 `candidateRef`，而 `policy.harness2` 要求在 Recipe 中提供。通过 `require.<绑定名>.plugins` 找到契约匹配的插件。如果同一绑定下还有 `binding_schema`，它会进一步限制最终的插件和配置。保存后用 `arsi recipe inspect <recipe.yaml>` 校验。
+
 写回 Reflection 修订前，先用 `arsi reflection show <revisionID>` 检查目标路径。如果变更的资源都属于用户，可以原地应用。对内置提示词的修改可用 `arsi reflection apply <revisionID> --to ./exported-resources` 导出。
 
 ### 交互式 CLI

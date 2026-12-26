@@ -1,62 +1,58 @@
 ---
 name: arsi
-description: Use when asked to author or revise an ARSI TypeScript Policy (policy.ts), or to optimize or iteratively improve a measurable target with arsi, including inference engines on local or remote machines, agent harnesses, skill discovery and invocation efficiency, project AGENTS.md instructions, prompts, or tunable configurations. Supports defining objectives, correctness gates and budgets; researching relevant industry work and papers; discovering installed plugins and Policies with their contracts and Schemas; composing and running Recipes; inspecting progress, measurements and failures; implementing missing compatible plugins; and comparing candidates against a baseline. Also use for requests to improve a project from conversation or commit evidence, or prepare recurring optimization through an available host scheduler. Assumes the local arsi CLI is installed.
+description: Use when someone wants to try a better way of working and measure the difference, including cutting waste, costs, mistakes or delays by comparing alternatives on past records. They may describe only a business problem, without naming ARSI, a metric or a solution. Also use for improving tools, Agents, skills, prompts, inference and kernels, authoring ARSI Recipes, Policies or plugins, and launching, monitoring or diagnosing experiments. Requires the arsi CLI for execution.
 ---
 
-# RSI — make everything rsi-able
+# Run an ARSI experiment from a conversation
 
-Turn an optimization requirement into a bounded, measured experiment. Prefer an existing Recipe, then configuration/binding changes, then a Policy composed from existing operations, then an implementation of an existing contract.
+Act as the user's experiment designer and operator. Speak their language. They can start with a symptom. They do not need to know ARSI concepts, provide a benchmark or have a source checkout.
 
-## Start here
+Respect a narrower request. For inspection, use [CLI](references/cli.md) without starting a run. For Policy authoring alone, follow [TypeScript Policy](references/typescript-policy.md) or [YAML Policy](references/policies.md) and stop after validation. For a new experiment, follow the steps below.
 
-Assume the local `arsi` CLI is installed. Discover current capabilities with `arsi --help`, `arsi list plugins`, and `arsi list policies`. These commands expose descriptions, contracts and input/output/config Schemas. For older installations inspect `arsi catalog` and identify gaps before adapting. Normal use does not require a source checkout. Source development uses Node 24.x and pnpm 11.22.0.
+## Discover the problem together
 
-## Author a Policy
+- Start with one concrete failure or expensive task. Inspect the authorized project and start with a small development sample. Reserve untouched examples before reading all labels when feasible. Ask only for decisions or missing evidence that change the experiment. Group related questions, wait for answers, and use them in the next step. Never invent the user's replies or turn a complaint into permission to run.
+- If the goal is vague, explain the observed pattern and propose an editable target, a measurable outcome, and a regression that would disqualify a change. Ask whether that matches the user's pain before building around a proxy. Use the [conversation guide](references/conversation.md) for an example, evidence gaps and tradeoffs.
+- Establish the environment, resource and time limits, allowed changes, external access and rollback. Reuse known answers. Keep experiments separate from live files. Research relevant approaches when useful and permitted. Keep source links and test hypotheses on the actual workload.
 
-For a new TypeScript Policy or a revision, read [TypeScript Policy authoring](references/typescript-policy.md). Write the source directly, select it with `policy.file` and check it against the Recipe. When asked only to author a Policy, stop after validation. For a YAML flow, follow [YAML Policies](references/policies.md).
+## Choose the method with the user
 
-## Harness + skills + CLI workflow
+You own host discovery and testing. Use your normal project, shell and environment tools on the machine that will run the experiment. Learn which plugins ARSI supports from `arsi list plugins`. Follow [execution choices](references/conversation.md#choose-how-to-run) when another Agent would help. Check relevant tools yourself. Distinguish installed, configured and actually verified. Never infer login or quota from a command name.
 
-1. **Clarify the requirement:** target machine/project, allowed edits, representative workloads, correctness constraints, success metric, baseline, execution environment, budget and rollback. Ask only for consequential missing inputs.
-2. **Research existing work:** search current industry implementations and primary research relevant to the bottleneck. Record source links and testable hypotheses. Existing campaign evidence may guide continued work; research alone does not prove improvement.
-3. **Discover and reuse:** inspect `arsi list plugins` and `arsi list policies`. Match Schemas, required contracts and default bindings. For SDK-backed benchmarks, start from the installed Evaluator's supported configuration and native data/runtime preparation; follow [SDK configuration reuse](references/sdk-evaluators.md#start-from-the-installed-evaluator-configuration). `compatiblePolicies` lists contract-compatible binding slots, not proven suitability. Prefer existing components, then configuration/bindings, then new orchestration.
-4. **Implement concrete gaps:** follow [plugins](references/plugins.md) using an existing public contract when possible. Put compiled extensions in `~/.arsi/plugins/<name>/index.mjs` exporting `register(registry)`; additional directories use `--plugin-dir`. See [extension loading](references/external-plugins.md). Keep schemas in `schema.ts`, business logic/lifecycles in `service.ts`, and assembly in `index.ts`. For component diagnostics, subscribe to `rsi/doctor` through `ctx.event.on` inside `create(config, ctx)`. Package the handler with the component and verify both working and broken prerequisites.
-5. **Validate and size the configuration:** assemble a `rsi.recipe/v1` Recipe and compare its effective configuration with the user's objective, workload, baseline and constraints. Load it with `Recipe.load` using the intended plugin registrations, inspect the declared local inputs, and use the installed SDK's configuration loader where applicable. Then derive separate execution and preparation concurrency limits from Policy batches and parallel calls, SDK limits and execution-host capacity. Report the supported upper bounds, selected values and any unverified capacity; revalidate changed settings. Follow [experiment preparation](references/experiment-workflow.md#validate-the-written-configuration).
-6. **Diagnose and review:** run full `arsi doctor <recipe.yaml>` on the intended execution host within the authorized preparation scope, using the same plugin directories, credentials, network and cache configuration as the run. Report failed and unchecked findings, exit status and checks not performed. Full SDK diagnostics can download probe resources, acquire images and run Docker build probes. After preparation, present the final configuration, concurrency rationale, budgets and readiness evidence, and ask the user to confirm the configuration and next execution step. Preserve existing approval for the same configuration and scope; do not ask again merely to resume authorized work. See [the readiness review](references/experiment-workflow.md#review-the-prepared-experiment-with-the-user).
-7. **Run and observe:** after the configuration and execution scope are confirmed, measure a baseline and run the bounded experiment. Pass the run record's top-level `id` to `arsi show <experiment-id>` to inspect that experiment. Use `arsi list` and `arsi dashboard` to inspect progress, measurements and failures. Keep the execution process alive; CLI runs do not detach.
-8. **Deliver evidence:** when the Policy selects a candidate, use the candidate reference in its output to [retrieve the selected artifact](references/programmatic.md#stage-handoff). Compare the best correct candidate with the baseline under comparable conditions. Include regressions, usage, reproduction and rollback instructions. Report no improvement when measurements do not support one.
+Recommend the simplest viable method. Explain what an extra Agent would do, data it could send, cost, time and feasible alternatives. Offer the detected choices when relevant and wait for a preference or delegation. If the constraints already decide it, say why and proceed to preparation. Skip unrelated tool inventories. Keep model calls, installation, external access and launch separately authorized.
 
-## Example request routing
+## Prepare a reproducible comparison
 
-- **Optimize an inference engine on a machine:** establish access, hardware, engine version and workloads; measure throughput/latency under correctness and memory constraints. Follow [inference experiments](references/inference-experiments.md). A local surrogate does not establish remote hardware gains.
-- **Optimize local skills for efficient invocation:** inventory discovery metadata and overlap, construct representative routing/task cases, measure selection accuracy and task success alongside tool calls, tokens and latency. Evaluate isolated candidate copies before activation and preserve user content.
-- **Optimize project AGENTS.md from daily work:** use authorized project conversations and commits as evidence, derive representative task cases, keep a held-out regression set and preserve mandatory project rules. Evaluate an isolated copy and deliver a reviewable diff with measurements. Missing conversation access is an explicit evidence gap.
-- **Optimize daily at midnight:** establish timezone, evidence access, budgets, overlap handling and whether changes are proposed or applied. Use an available host scheduler with an explicit project working directory and one bounded experiment per day. RSI has no built-in scheduling command. Confirm scheduler creation before reporting a schedule as active.
+1. Prepare the experiment even when the user never asks for files. First [select and connect existing plugins](references/plugin-selection.md). Check `arsi list recipes`, `arsi list policies` and `arsi list plugins` including trusted installed extensions. Start from the real evaluation and its required instance, then match the Policy, proposal method, selection rules and any Agent. Verify defaults, slot restrictions and the actual metrics. Filter the large JSON locally.
+2. Follow [experiment preparation](references/experiment-workflow.md). Prefer a suitable starter or a [Recipe](references/recipes.md) with a registered Policy. Reconfigure or swap a compatible binding before writing code. If only the sequence is missing, write a small [Policy](references/typescript-policy.md) over existing operations. If an operation is missing, identify the precise gap and add only that [local plugin](references/plugins.md). Keep the other components. Explain consequential choices in the user's terms. Save scoring the actual workload for the approved run.
+3. Verify custom scoring with synthetic positive and negative cases. Design [item metrics](references/runtime-services.md#measurement-and-evidence) for the breakdown the user wants. Keep scoring and held-out inputs outside the editable target. Review executable extensions before loading. Check the saved files with `arsi recipe inspect recipe.yaml` using the planned plugin directories. This loads and checks the selected Policy too. Use `arsi policy check` for separate compiler diagnostics.
+4. Run `arsi doctor recipe.yaml --json` with the same directories when its effects are authorized. For offline or preparation-only work with native Agents, skip native probes and full doctor. They can launch programs, contact services, download files or build images. Report failures and unchecked prerequisites. Fix problems within scope and repeat affected checks.
+5. Show a [launch review](references/experiment-workflow.md#review-the-prepared-experiment-with-the-user) using the user's terms. Cross-check resolved bindings and limits against the saved files. Count evaluations inside each operation, including both sides of any final comparison. Cover the baseline, alternatives, sample split, win and rejection rules, Agent/model or none, data access, rounds, concurrency, time/cost bounds, side effects, checks and deliverables. If the user changes a condition, update the files, revalidate and show what changed before approval.
 
-For inspection or diagnosis, use the relevant reference without creating an experiment. For a new installation or uncertain wiring, use the credential-free [quickstart](references/quickstart.md). Reuse established campaign resources. Run doctor in the executing host and distinguish schema validity, prerequisite readiness, actual execution, cleanup and measured improvement.
+## Ask for two separate decisions
 
-| Task                                             | Reference                                                                              |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| Ownership, facts, lifecycle                      | [Core concepts](references/core-concepts.md)                                           |
-| Recipe, Target, baseline, model settings         | [Recipes](references/recipes.md)                                                       |
-| Preparation, concurrency and user review         | [Experiment workflow](references/experiment-workflow.md)                               |
-| Terminal commands and recovery                   | [CLI](references/cli.md)                                                               |
-| Web observation and control API                  | [Web](references/web.md)                                                               |
-| Algorithm, typed steps, loops and state          | [Policies](references/policies.md)                                                     |
-| Custom plugin and public service calls           | [Plugins](references/plugins.md), [service signatures](references/runtime-services.md) |
-| Startup registration                             | [External extensions](references/external-plugins.md)                                  |
-| Embedding and candidate handoff                  | [Programmatic integration](references/programmatic.md)                                 |
-| Model, Memory, current Reflection                | [Advanced capabilities](references/advanced.md)                                        |
-| Stock SDK benchmarks and evaluator configuration | [SDK evaluators](references/sdk-evaluators.md)                                         |
-| Inference/hardware campaigns                     | [Inference experiments](references/inference-experiments.md)                           |
-| Errors and evidence standards                    | [Troubleshooting](references/validation-and-troubleshooting.md)                        |
+When ready to request launch, end the review with both questions, even for a short run. Translate them and omit only decisions the user already made.
 
-## Preserve ownership
+1. Shall I start with these settings?
+2. Would you like scheduled, read-only progress checks until it finishes, or just the final result?
 
-Use `rsi.recipe/v1` for Recipes. Select a TS file or a `rsi.policy/v1` YAML Policy. Register plugins and any Policies selected by ID in the executing host. A Recipe `ref` does not import code. Contracts own input/output Schemas. Implementations own their configuration. Applications provide named action handlers through `registerApplication`. Other plugins provide `execute` and `dispose` through `registerOperation`. Applications own targets and instances; Evaluators measure instances; Manager services own facts, budgets and leases; Policies orchestrate.
+For short runs recommend the final result alongside the choice. Wait for launch approval. Monitoring is opt-in and never blocks an approved launch.
 
-Keep generated state in `.rsi/`. Preserve resource origins and credentials as environment references. Do not mutate Manager facts to force recovery. Real model/hardware execution needs the user's task authorization and an explicit budget. This skill does not authorize commits, publication or production deployment.
+## Launch, observe and hand back
 
-## Deliver evidence
+- Run the approved Recipe with an explicit unique ID, the same directories and the agreed budget. Measure the baseline before comparing candidates. Preserve the owner process for long runs. Verify the stored ID and status with `arsi show <id> --summary`. An exit code alone cannot establish success.
+- If a run continues and monitoring hasn't been discussed, offer read-only checks once. A user's “start” approves only the run. Follow [progress checks](references/conversation.md#optional-progress-checks) for consent, scheduler verification, stopping and handling unavailable schedulers. Never create a monitor for a completed run.
+- Use [public CLI results](references/cli.md#report-from-public-results) to compare the selection with its baseline. Build the business report yourself. Never parse private runtime files or depend on the layout of `.rsi/experiments`. Report regressions, usage, uncertainty, artifact paths and how to inspect or resume. Keep adoption, cleanup, recurring experiments and publication separate from launching. For a recurring experiment agree on the time zone, evidence access, budget per run and overlap handling, then verify the host schedule. Never claim improvement from a proxy alone.
 
-Report tested package revision, commands, resulting experiment ID, selected candidate/measurement, usage, cleanup and unresolved limits. Distinguish schema validity, startup acceptance, successful execution and measured improvement. The starter's text-predicate score verifies wiring only; it is not benchmark quality or model improvement. Online evolution requires later execution within the same unfinished task, with evidence of writing, loading, delivery and actual use.
+## Further references
+
+| Need                                         | Reference                                                       |
+| -------------------------------------------- | --------------------------------------------------------------- |
+| Offline first run                            | [Quickstart](references/quickstart.md)                          |
+| Lifecycle, facts and ownership               | [Core concepts](references/core-concepts.md)                    |
+| Model, Memory and Reflection settings        | [Advanced capabilities](references/advanced.md)                 |
+| SDK benchmarks and native configuration      | [Evaluators](references/sdk-evaluators.md)                      |
+| Inference and hardware campaigns             | [Inference](references/inference-experiments.md)                |
+| Dashboard and observation API                | [Web](references/web.md)                                        |
+| Optional Node embedding and artifact handoff | [Programmatic integration](references/programmatic.md)          |
+| Errors and evidence standards                | [Troubleshooting](references/validation-and-troubleshooting.md) |

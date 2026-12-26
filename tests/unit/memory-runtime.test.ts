@@ -97,7 +97,11 @@ test('Dreaming writes evidence, a later call receives original findings and can 
         delivered.push(request.memory);
         const prompt = nativeTask(request);
         assert.match(prompt, /Memory summarizes past experience/);
-        assert.match(prompt, /\bmay verify\b/i);
+        assert.match(prompt, /Treat each finding as a hypothesis/);
+        assert.match(
+          prompt,
+          /Before deciding whether to use it, inspect its cited evidence with material_path/,
+        );
         assert.doesNotMatch(prompt, /\b(?:un)?trusted\b/i);
         ctx.event.emit('rsi/agent-observation', {
           runId: 'main',
@@ -427,7 +431,7 @@ test('Recommendations can read and deliver findings after six tool calls by defa
   assert.equal(delivery.toolCalls, 8);
 });
 
-test('Callers get optional read-only lookups without recommendation diagnostics', async (t) => {
+test('Callers get verification guidance and read-only tools without recommendation diagnostics', async (t) => {
   const guidance = new Set<string>();
   for (const mode of [
     'off',
@@ -488,7 +492,10 @@ test('Callers get optional read-only lookups without recommendation diagnostics'
               assert.ok(request.memory);
               const text = request.memory.guidance;
               guidance.add(text);
-              assert.match(text, /lookups are optional/i);
+              assert.match(
+                text,
+                /If evidence is missing, inaccessible or inconsistent, keep the finding unverified and test it locally/,
+              );
               assert.deepEqual(request.memory, {
                 guidance: text,
                 findings: [],

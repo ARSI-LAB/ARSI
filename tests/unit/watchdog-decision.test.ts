@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { readDecision } from '../../src/plugins/watchdog-agent/service.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseDecision } from '../../src/plugins/watchdog-agent/schema.js';
@@ -55,4 +56,27 @@ test('Watchdog rejects ambiguous, incomplete and invalid recovery decisions', ()
       ),
     /requires replay evidence/,
   );
+});
+
+test('Watchdog permits one syntax correction and forbids decision changes', async () => {
+  const malformed = json.replace('["worker.log"]', '["worker.log",]');
+  let calls = 0;
+  const format = async () => {
+    calls++;
+    return json;
+  };
+  assert.deepEqual(await readDecision(malformed, format), report);
+  await assert.rejects(
+    readDecision(malformed, async () => malformed),
+    SyntaxError,
+  );
+  await assert.rejects(
+    readDecision(malformed, async () => json.replace('retry', 'continue')),
+    /changed decision/,
+  );
+  await assert.rejects(
+    readDecision(json.replace('retry', 'unknown'), format),
+    /Invalid Watchdog/,
+  );
+  assert.equal(calls, 1);
 });

@@ -254,3 +254,36 @@ test('evidence projection is bounded, anonymous for delivery, and never leaks pr
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test('evolution skips oversized evidence while keeping subsequent files and provenance', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-omission-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const artifacts = new FileArtifacts(root);
+  const large = await artifacts.putJson('oversized');
+  const small = await artifacts.putJson('ok');
+  const evidenceIndexRef = await artifacts.putJson({
+    entries: [large, small].map((artifactRef) => ({
+      kind: 'final-text',
+      access: 'execution',
+      artifactRef,
+    })),
+  });
+  const request = {
+    artifacts,
+    measurements: [
+      { schemaVersion: 'rsi.measurement/v1', ref: 'm', evidenceIndexRef },
+    ],
+    view: 'execution' as const,
+  };
+  const snapshot = await projectEvidenceFiles({
+    ...request,
+    projectionBytes: 4,
+  });
+  assert.deepEqual(Object.values(object(snapshot.files)), ['ok']);
+  assert.match(JSON.stringify(snapshot), /uninspected/);
+  assert.ok(JSON.stringify(snapshot).includes(large));
+  await assert.rejects(
+    projectEvidenceFiles({ ...request, maxBytes: 4 }),
+    /exceeds/,
+  );
+});

@@ -380,3 +380,38 @@ for (const sameInput of [true, false]) {
     assert.deepEqual(await readdir(join(root, 'workspaces')), ['same']);
   });
 }
+
+test('streamed trees preserve canonical bytes, indexes and integrity across chunk boundaries', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-stream-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const store = new FileArtifacts(join(root, 'store'));
+  const input = join(root, 'in');
+  await mkdir(input);
+  const bytes = Buffer.alloc(8 * 1024 * 1024 + 2, 0xaf);
+  await writeFile(join(input, 'a中'), bytes);
+  await writeFile(join(input, 'b'), 'end');
+  const ref = await store.capture(input);
+  const indexed = await store.captureIndexed(input);
+  assert.equal(indexed.treeRef, ref);
+  const tree = await store.readJson(ref);
+  assert.equal(await store.putJson(tree), ref);
+  const members = await store.scanFileTree(ref, () => {});
+  assert.equal(
+    (await store.readFileTreeMember(ref, members[1]!, 3)).toString(),
+    'end',
+  );
+  await store.materialize(ref, join(root, 'out'));
+  assert.deepEqual(await readFile(join(root, 'out/a中')), bytes);
+  const archive = join(root, 'store', ref.slice(9) + '.json');
+  const file = await fs.promises.open(archive, 'r+');
+  try {
+    await file.write(Buffer.from('x'), 0, 1, 128);
+  } finally {
+    await file.close();
+  }
+  await assert.rejects(
+    store.materialize(ref, join(root, 'changed')),
+    /digest mismatch/,
+  );
+  await assert.rejects(store.capture(input), /collision/);
+});

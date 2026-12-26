@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { evolutionObserver } from './health.js';
 import { grantedFields } from './schema.js';
 import { persistFact, PersistenceError } from '../storage/persistence-error.js';
 import type {
@@ -237,6 +238,14 @@ export async function runEvolutionCycle(
       reason: result.reason,
       finishedAt: new Date().toISOString(),
     });
+    if (status !== 'skipped')
+      evolutionObserver.getStore()?.({
+        kind,
+        evolutionId: identity,
+        failed:
+          status === 'rejected' &&
+          (typeof data.error === 'string' || kind === 'memory'),
+      });
     return result;
   };
   const elapsed = now() - Date.parse(startedAt);

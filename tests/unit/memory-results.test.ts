@@ -193,6 +193,12 @@ test('Dreaming sends each role its own prompt, task data and authorized tools', 
   );
   const write = validator(analyzer, 'memory_write');
   const organize = validator(organizer, 'memory_write');
+  const link = { op: 'upsert_relation', to: 'other', reason: 'related' };
+  organize({ id: 'topic', changes: [link] });
+  assert.throws(
+    () => organize({ id: 'topic', changes: [{ ...link, fromId: 'topic' }] }),
+    SchemaValidationError,
+  );
   const conflict = { conflictRef: 'conflict' };
   write({ ...conflict, resolution: 'local' });
   write({

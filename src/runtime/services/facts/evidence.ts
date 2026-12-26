@@ -37,6 +37,9 @@ import {
   type RuntimeEvolutionEvidenceView,
 } from '../../../contracts/runtime-evolution.js';
 
+import { ArtifactSizeError } from '../../storage/index.js';
+export const evidenceReadLimit = 64 * 1024 * 1024;
+
 export type EvidenceView = RuntimeEvolutionEvidenceView | 'delivery';
 export interface EvidenceProjectionOptions {
   /** The caller has already resolved and authorized these Measurement records. */
@@ -253,8 +256,15 @@ async function projectEntry(
     return { ...projected, inspection: 'unavailable' };
   let raw: JsonValue;
   try {
-    raw = await artifacts.readJson(artifactRef);
+    raw = await artifacts.readJson(artifactRef, evidenceReadLimit);
   } catch (error) {
+    if (error instanceof ArtifactSizeError)
+      return {
+        ...projected,
+        inspection: 'uninspected',
+        omitted: true,
+        truncated: true,
+      };
     if (
       error &&
       typeof error === 'object' &&

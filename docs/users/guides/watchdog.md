@@ -4,6 +4,8 @@ English | [简体中文](watchdog_zh.md) · [Getting started](../getting-started
 
 Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of a request is unknown, or the experiment process exits unexpectedly, Watchdog asks an Agent to check the available results and decide whether the experiment can continue, should retry, or needs your help. Even when the Evaluator call succeeds, invalid or unsupported tasks and infrastructure timeouts trigger diagnosis after active calls finish. A valid zero score or an Agent timeout alone does not.
 
+Two consecutive Reflection errors or two rejected Memory runs in one worker trigger a check for that module. Skipped runs and checkpoint replays do not count. The local parser accepts trailing commas without another Agent call. Duplicate fields or other malformed JSON block recovery.
+
 ## Choose a recovery mode
 
 Set `watchdog` at the top level of the Recipe.

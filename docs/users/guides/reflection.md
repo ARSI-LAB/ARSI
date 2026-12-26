@@ -170,7 +170,7 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
 | `budget.timeoutSeconds` | No | Integer `1`–`2147483` | No local cap | Maximum wall time in seconds for one Reflection invocation. |
-| `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. |
+| `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. The runtime limits projected files to 64 MiB and omits oversized artifacts from inline previews. Smaller configured limits take precedence. Original artifacts remain stored. |
 
 Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Limits and budgets](configuration.md#limits-and-budgets).
 

@@ -86,6 +86,8 @@ The Analyzer must list materials for each assigned call and obtain at least one 
 
 Use `ref` for evidence. Paths expire at the end of the current Agent round, before ARSI saves a delivery checkpoint. If ARSI asks the Agent to complete a delivery in a later round, call `material_path` again. ARSI resolves evidence from the original record even if a native tool modifies a copy. A `readOnly` flag in the catalog means the material exceeds the storage limit and can only be inspected.
 
+Execution files listed by one `memory_read` share a 64 MiB budget across measurements and attempts, subject to smaller configured evidence limits. The index retains references to omitted archives.
+
 **The Agent retains its native tools and permissions.** The copies limit what Memory supplies. Shell access outside the project depends on the Agent and its host. Run the Agent in an appropriate sandbox when the original records need isolation. See [Agent permissions](configuration.md#agent-permissions).
 
 ## Configure Memory

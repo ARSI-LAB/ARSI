@@ -35,9 +35,12 @@ import {
   string,
   strings,
 } from '../../shared/json.js';
-import { projectEvidence } from '../services/facts/evidence.js';
+import {
+  projectEvidence,
+  evidenceReadLimit,
+} from '../services/facts/evidence.js';
 import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
-import { safeId } from '../storage/index.js';
+import { safeId, ArtifactSizeError } from '../storage/index.js';
 import type {
   EvidenceCall,
   SummaryEvidence,
@@ -96,8 +99,12 @@ async function readSummary(
     return;
   let value: JsonValue;
   try {
-    value = await context.artifacts.readJson(output.summaryRef);
+    value = await context.artifacts.readJson(
+      output.summaryRef,
+      evidenceReadLimit,
+    );
   } catch (error) {
+    if (error instanceof ArtifactSizeError) return;
     if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
       return;
     throw error;
@@ -152,7 +159,8 @@ export async function collectEvolutionEvidence(
   const seenMeasurements = new Set<string>();
   const measurements: JsonObject[] = [];
   let bytes = 0;
-  const limit = options.maxBytes ?? Number.POSITIVE_INFINITY;
+  // Keep the JSON fact, escaped text and the Agent's base64 project below V8's string ceiling.
+  const limit = Math.min(options.maxBytes ?? Infinity, evidenceReadLimit);
   const truncatedDocument = canonical({ truncated: true });
   // Adding another property to the single-ref object replaces its closing brace with a comma.
   const wrapperBytes =
@@ -172,7 +180,7 @@ export async function collectEvolutionEvidence(
         ),
       )
     : 0;
-  const detailLimit = limit - indexReserve;
+  let detailLimit = limit - indexReserve;
   const store = (
     path: string,
     content: string,
@@ -264,7 +272,7 @@ export async function collectEvolutionEvidence(
   ): Promise<void> => {
     if (!ref.startsWith('artifact:')) return;
     try {
-      const value = await context.artifacts.readJson(ref);
+      const value = await context.artifacts.readJson(ref, evidenceReadLimit);
       const record = asObject(value);
       if (record.access === 'private' || record.visibility === 'private') {
         note('private-artifact-excluded', source.callId);
@@ -320,7 +328,13 @@ export async function collectEvolutionEvidence(
         store(`${path}/index.json`, safeText(index));
       } else store(path, safeText(value));
     } catch (error) {
-      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+      if (error instanceof ArtifactSizeError)
+        note('referenced-artifact-too-large', source.callId);
+      else if (
+        error instanceof Error &&
+        'code' in error &&
+        error.code === 'ENOENT'
+      )
         note('referenced-artifact-unavailable', source.callId);
       else throw error;
     }
@@ -850,6 +864,16 @@ export async function collectEvolutionEvidence(
   };
   const comparisons =
     options.kind === 'reflection' ? await collectRevisionComparisons() : [];
+  // Protect the measurement index from call files and execution bodies.
+  const evaluationReserve =
+    measurements.length && includeExecutionDetails
+      ? Math.min(
+          detailLimit - bytes,
+          Math.max(256, Math.floor((detailLimit - bytes) / 4)),
+          65536,
+        )
+      : 0;
+  detailLimit -= evaluationReserve;
   if (measurements.length && includeTrainingFeedback) {
     const quota = Math.min(
       detailLimit,
@@ -884,6 +908,7 @@ export async function collectEvolutionEvidence(
         else store(path, content, detailLimit - bytes - comparisonReserve);
       },
       withheldSelections,
+      detailLimit - bytes,
     );
   }
   for (const [call, entry] of callFiles) await writeCallFiles(call, entry);
@@ -896,21 +921,23 @@ export async function collectEvolutionEvidence(
       artifacts: context.artifacts,
       view: 'execution',
       directory: 'context/evolution/evidence',
+      projectionBudget: { remaining: Math.max(0, detailLimit - bytes) },
     });
-    if (options.kind === 'memory') {
-      const packets = executionEvidencePackets(
-        projected,
-        'context/evolution/packets',
-      );
-      for (const [path, text] of Object.entries(packets.files))
-        store(path, string(text));
-      store('context/evolution/packets/index.json', safeText(packets.evidence));
-    }
+    const packets =
+      options.kind === 'memory'
+        ? executionEvidencePackets(projected, 'context/evolution/packets')
+        : undefined;
+    const omitted = new Set<string>();
     for (const rawMeasurement of projected.measurements as JsonValue[]) {
       const measurement = object(rawMeasurement);
       measurement.sourceMeasurement = measurement.measurementRef ?? null;
       for (const rawEntry of measurement.entries as JsonValue[]) {
         const entry = object(rawEntry);
+        if (entry.truncated) {
+          note('virtual-file-truncated');
+          if (typeof entry.artifactRef === 'string')
+            omitted.add(entry.artifactRef);
+        }
         entry.sourceItem = entry.itemId ?? null;
         entry.sourceAttempt = entry.attemptId ?? null;
         for (const rawFile of entry.files as JsonValue[]) {
@@ -974,10 +1001,42 @@ export async function collectEvolutionEvidence(
         }
       }
     }
-    store(
-      'context/evolution/evaluation-index.json',
-      safeText({ ...projected, files: {} }),
-    );
+    detailLimit += evaluationReserve;
+    const available = detailLimit - bytes;
+    let indexText = safeText({ ...projected, files: {} });
+    if (Buffer.byteLength(indexText) > available) {
+      note('virtual-file-truncated');
+      const refs = [...omitted];
+      const compact = (count: number) =>
+        safeText({
+          truncated: true,
+          omittedArtifactRefs: refs.slice(0, count),
+          remainingRefs: refs.length - count,
+        });
+      let low = 0,
+        high = refs.length;
+      while (low < high) {
+        const count = Math.ceil((low + high) / 2);
+        if (Buffer.byteLength(compact(count)) <= available) low = count;
+        else high = count - 1;
+      }
+      indexText = compact(low);
+    }
+    if (available >= 2)
+      storeDocument(
+        'context/evolution/evaluation-index.json',
+        indexText,
+        available,
+      );
+    if (packets) {
+      storeDocument(
+        'context/evolution/packets/index.json',
+        safeText(packets.evidence),
+        detailLimit - bytes,
+      );
+      for (const [path, text] of Object.entries(packets.files))
+        store(path, string(text));
+    }
   }
   const index = object(
     JSON.parse(

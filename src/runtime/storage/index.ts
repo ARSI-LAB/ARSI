@@ -24,8 +24,9 @@ import {
   rm,
   link,
 } from 'node:fs/promises';
+import { createReadStream } from 'node:fs';
 import { join, resolve, relative, dirname, isAbsolute, sep } from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type {
   ArtifactStore,
   FactStore,
@@ -39,8 +40,8 @@ import { parseFileTree } from '../../contracts/index.js';
 import { validateFileTreePath } from '../../contracts/models/file-tree.js';
 import { canonical, digest, object, string, json } from '../../shared/json.js';
 import {
-  fileTreeIndex,
   readMember,
+  restoreMember,
   scanFileTree,
   type FileTreeMember,
 } from './file-tree-index.js';
@@ -120,10 +121,13 @@ export async function artifactSourceError(
   return error;
 }
 
-export async function readArtifactFiles(
-  directory: string,
-): Promise<FileTreeFile[]> {
-  const files: FileTreeFile[] = [];
+interface Entry {
+  path: string;
+  mode: number;
+  size: number;
+}
+async function listFiles(directory: string): Promise<Entry[]> {
+  const files: Entry[] = [];
   const walk = async (root: string): Promise<void> => {
     const names = await readdir(root);
     names.sort();
@@ -140,7 +144,7 @@ export async function readArtifactFiles(
         files.push({
           path: relative(directory, path).split(sep).join('/'),
           mode: stat.mode & 0o777,
-          base64: (await readFile(path)).toString('base64'),
+          size: stat.size,
         });
       } else
         throw new ArtifactEntryError(
@@ -151,6 +155,34 @@ export async function readArtifactFiles(
   await walk(directory);
   return files;
 }
+
+async function loadFiles(
+  directory: string,
+  entries: Entry[],
+): Promise<FileTreeFile[]> {
+  const files: FileTreeFile[] = [];
+  for (const { path, mode } of entries)
+    files.push({
+      path,
+      mode,
+      base64: (await readFile(join(directory, path))).toString('base64'),
+    });
+  return files;
+}
+export async function readArtifactFiles(
+  directory: string,
+): Promise<FileTreeFile[]> {
+  return loadFiles(directory, await listFiles(directory));
+}
+
+const streamingThreshold = 8 * 1024 * 1024;
+async function fileDigest(path: string): Promise<string> {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(path)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+export class ArtifactSizeError extends Error {}
 
 export class FileArtifacts implements ArtifactStore {
   constructor(
@@ -189,12 +221,24 @@ export class FileArtifacts implements ArtifactStore {
       await rm(temp, { force: true });
     }
   }
+  /** Opaque references only. Canonical bytes are exactly what putJson and capture hash. */
+  async verify(ref: string): Promise<void> {
+    const path = this.path(ref);
+    if ((await lstat(path)).size < streamingThreshold) {
+      await this.readJson(ref);
+      return;
+    }
+    if ('artifact:' + (await fileDigest(path)) !== ref)
+      throw new Error('Artifact digest mismatch');
+  }
   async readJson(ref: string, maxBytes?: number): Promise<JsonValue> {
     const file = await open(this.path(ref), 'r');
     let value: unknown;
     try {
       if (maxBytes !== undefined && (await file.stat()).size > maxBytes)
-        throw new Error('Artifact exceeds the dashboard size limit');
+        throw new ArtifactSizeError(
+          'Artifact exceeds the dashboard size limit',
+        );
       value = JSON.parse(await file.readFile('utf8'));
     } finally {
       await file.close();
@@ -204,10 +248,78 @@ export class FileArtifacts implements ArtifactStore {
       throw new Error('Artifact digest mismatch');
     return value;
   }
-  async capture(directory: string): Promise<string> {
-    const files = await readArtifactFiles(directory);
+  private async streamTree(
+    directory: string,
+    entries: Entry[],
+  ): Promise<{ treeRef: string; entries: FileTreeMember[] }> {
+    await mkdir(this.directory, { recursive: true });
+    const temp = join(this.directory, `.${randomUUID()}.tmp`);
+    const file = await open(temp, 'wx', 0o600);
+    const hash = createHash('sha256');
+    const members: FileTreeMember[] = [];
+    let offset = 0;
+    const write = async (text: string): Promise<void> => {
+      await file.writeFile(text);
+      hash.update(text);
+      offset += Buffer.byteLength(text);
+    };
     try {
-      this.admitFiles?.(files);
+      try {
+        await write('{"files":[');
+        for (const { path, mode } of entries) {
+          if (members.length) await write(',');
+          await write('{"base64":"');
+          const start = offset;
+          const member = createHash('sha256');
+          // StringDecoder carries incomplete triples across short reads.
+          for await (const chunk of createReadStream(join(directory, path), {
+            encoding: 'base64',
+            highWaterMark: 192 * 1024,
+          })) {
+            member.update(chunk);
+            await write(chunk);
+          }
+          members.push({
+            path,
+            offset: start,
+            length: offset - start,
+            sha256: member.digest('hex'),
+          });
+          await write('","mode":' + mode + ',"path":' + canonical(path) + '}');
+        }
+        await write('],"kind":"file-tree"}');
+      } finally {
+        await file.close();
+      }
+      const digest = hash.digest('hex');
+      const treeRef = 'artifact:' + digest;
+      const target = this.path(treeRef);
+      try {
+        await link(temp, target);
+      } catch (error) {
+        if (
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'EEXIST'
+          )
+        )
+          throw error;
+        if ((await fileDigest(target)) !== digest)
+          throw new Error('Artifact collision');
+      }
+      return { treeRef, entries: members };
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+  async capture(directory: string): Promise<string> {
+    const entries = await listFiles(directory);
+    const files = this.admitFiles
+      ? await loadFiles(directory, entries)
+      : undefined;
+    try {
+      if (files) this.admitFiles?.(files);
     } catch (cause) {
       throw new ArtifactAdmissionError(
         cause instanceof Error ? cause.message : 'Rejected artifact',
@@ -216,21 +328,28 @@ export class FileArtifacts implements ArtifactStore {
     }
     const seen = new Set<string>();
     try {
-      for (const { path } of files) validateFileTreePath(path, seen);
+      for (const { path } of files ?? entries) validateFileTreePath(path, seen);
     } catch (error) {
       if (!(error instanceof Error)) throw error;
       throw new ArtifactEntryError(error.message, { cause: error });
     }
-    return this.putJson({ kind: 'file-tree', files });
+    if (
+      !files &&
+      entries.reduce((sum, f) => sum + f.size, 0) >= streamingThreshold
+    )
+      return (await this.streamTree(directory, entries)).treeRef;
+    return this.putJson({
+      kind: 'file-tree',
+      files: files ?? (await loadFiles(directory, entries)),
+    });
   }
   async captureIndexed(
     directory: string,
   ): Promise<{ treeRef: string; indexRef: string }> {
-    const files = await readArtifactFiles(directory);
-    const treeRef = await this.putJson({ kind: 'file-tree', files });
+    const index = await this.streamTree(directory, await listFiles(directory));
     return {
-      treeRef,
-      indexRef: await this.putJson(fileTreeIndex(treeRef, files)),
+      treeRef: index.treeRef,
+      indexRef: await this.putJson({ kind: 'file-tree-index', ...index }),
     };
   }
   private readonly legacyTreeIndexes = new Map<string, FileTreeMember[]>();
@@ -267,7 +386,11 @@ export class FileArtifacts implements ArtifactStore {
     }
   }
   async materialize(ref: string, directory: string): Promise<void> {
-    const tree = parseFileTree(await this.readJson(ref));
+    const archive = this.path(ref);
+    const large = (await lstat(archive)).size >= streamingThreshold;
+    const files = large
+      ? await scanFileTree(archive, ref, () => {}, true)
+      : parseFileTree(await this.readJson(ref)).files;
     await mkdir(directory, { recursive: true });
     const stat = await lstat(directory);
     if (
@@ -276,13 +399,17 @@ export class FileArtifacts implements ArtifactStore {
       (await readdir(directory)).length
     )
       throw new Error('Artifact target must be an empty real directory');
-    for (const file of tree.files) {
+    for (const file of files) {
       const path = inside(directory, file.path);
       await mkdir(dirname(path), { recursive: true });
-      await writeFile(path, Buffer.from(file.base64, 'base64'), {
-        flag: 'wx',
-        mode: file.mode,
-      });
+      if ('base64' in file) {
+        await writeFile(path, Buffer.from(file.base64, 'base64'), {
+          flag: 'wx',
+          mode: file.mode,
+        });
+      } else {
+        await restoreMember(archive, path, file);
+      }
       await chmod(path, file.mode);
     }
   }

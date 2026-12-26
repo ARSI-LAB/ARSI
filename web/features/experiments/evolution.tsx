@@ -15,6 +15,7 @@
 import { RevisionEvidence, outcome, duration } from './revision-evidence';
 import React, { useRef, useState } from 'react';
 import {
+  completedEvolution,
   parseEvolution,
   parseApplication,
   applySnapshot,
@@ -647,6 +648,11 @@ export function Evolution({
     finished ? null : 10000,
   );
   const all = records.data ?? [];
+  const completed = all.filter(completedEvolution);
+  const rejected = completed.filter((item) => item.status === 'rejected');
+  const applied = completed.filter(
+    (item) => item.status === 'activated' || item.status === 'updated',
+  ).length;
   const [filter, setFilter] = useState('');
   const [status, setStatus] = useState('');
   const items = memory
@@ -717,6 +723,19 @@ export function Evolution({
         </div>
       </div>
       <Feedback {...records} />
+      {completed.length > 0 && (
+        <div role="status" className="card">
+          <strong>{memory ? 'Memory' : 'Reflection'}</strong> ·{' '}
+          {completed.length} completed · {applied} applied (
+          {Math.round((100 * applied) / completed.length)}%) · {rejected.length}{' '}
+          rejected
+          {rejected.length > 0 && (
+            <p>
+              Rejection reason · {rejected[0]?.reason || 'No reason recorded'}
+            </p>
+          )}
+        </div>
+      )}
       {!memory && all.length ? (
         <div className="actions">
           <label className="evolution-field">

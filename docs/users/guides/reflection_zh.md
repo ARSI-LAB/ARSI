@@ -130,7 +130,7 @@ Policy 调用 `contract.proposer` 时，可传入 `observations.trainingAnalysis
 - 单次分析时，拥有流程编辑权限的 Reflection 可在 `policy/flow.json` 的 `with.observations.trainingAnalysis` 中直接填写对象，原样引用本轮 Reflection 训练摘要中可见的测量。Runtime 校验当前生效的修订。如果后续提案不再使用其中任何测量，Runtime 会移除这份分析，保留其他观察结果。
 - 重复分析时，动态插件可读取引用的证据并返回 `{ trainingAnalysis: { sourceCallId: context.callId, evidenceRefs, failureClusters } }`。若步骤名为 `diagnose`，可通过 `${{ steps.diagnose.output.trainingAnalysis }}` 传递完整对象。Runtime 会校验上游调用、Policy 修订、原始输出及该次尝试的授权读取回执。
 
-文件编辑型 Agent 从 `context/input.json` 读取分析，并应结合训练证据复核结论。Reflection 的内部推理和最终答复不会自动转发。Runtime 校验来源与权限，无法判断分析结论是否正确。
+文件编辑型 Agent 从 `context/input.json` 读取分析，并应结合训练证据复核结论。Reflection 的最终答复保留在修订记录中。导出策略时会移除直接填写的本实验分析，保留能重新计算分析的表达式。Runtime 校验来源与权限，无法判断分析结论是否正确。
 
 ### `trigger` 字段
 

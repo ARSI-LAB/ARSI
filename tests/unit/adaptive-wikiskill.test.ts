@@ -102,7 +102,7 @@ for (const improve of [true, false, null, 'repair'])
                 object(metadata.editConstraints).evolutionPermissions,
               );
               assert.equal(effective.policy, !repair);
-              assert.equal(effective.state, false);
+              assert.equal(effective.state, improve === true);
               assert.equal(effective.officialEvaluation, 'immutable');
               const initial = object(effective.plugins);
               assert.equal(initial.canAddBinding, !repair);
@@ -113,7 +113,30 @@ for (const improve of [true, false, null, 'repair'])
               assert.match(string(request.message), /evolutionPermissions/);
               if (!repair) {
                 assert.deepEqual(initial.create, { allowNewContracts: true });
-                assert.equal(initial.remainingSlots, 1);
+                assert.equal(initial.remainingSlots, improve === true ? 3 : 1);
+                if (improve === true) {
+                  const manifest = object(
+                    JSON.parse(
+                      await readFile(join(cwd, 'manifest.json'), 'utf8'),
+                    ),
+                  );
+                  assert.deepEqual(Object.keys(manifest), [
+                    'resources/proposer/prompt',
+                  ]);
+                  assert.ok(Array.isArray(effective.resources));
+                  assert.deepEqual(
+                    effective.resources.map((v) => object(v).path),
+                    Object.keys(manifest),
+                  );
+                  const proposer = object(object(initial.bindings).proposer);
+                  assert.deepEqual(proposer.modes, ['modify', 'replace']);
+                  assert.deepEqual(object(initial.added).services, [
+                    'readEvidence',
+                  ]);
+                  assert.ok(Array.isArray(initial.immutableBindings));
+                  for (const key of ['agent', 'evaluator', 'selector'])
+                    assert.ok(initial.immutableBindings.includes(key));
+                }
                 if (improve !== null)
                   assert.equal(
                     object(initial.added).evidence,
@@ -223,6 +246,7 @@ for (const improve of [true, false, null, 'repair'])
             maxRepairAttempts: 1,
             ...(improve === true
               ? {
+                  maxAddedBindings: 3,
                   bindings: {
                     proposer: {
                       services: [
@@ -247,7 +271,17 @@ for (const improve of [true, false, null, 'repair'])
                     evidence: 'training-summary',
                   },
           },
-          evolutionScope: { plugins: { create: { allowNewContracts: true } } },
+          evolutionScope: {
+            plugins: {
+              create: { allowNewContracts: true },
+              ...(improve === true
+                ? {
+                    bindings: { proposer: ['modify', 'replace'] },
+                    immutable: { bindings: ['agent', 'evaluator', 'selector'] },
+                  }
+                : {}),
+            },
+          },
           evaluationProtocol: protocol(),
         },
       });
@@ -257,7 +291,18 @@ for (const improve of [true, false, null, 'repair'])
         JSON.stringify({
           implementation: { config: { agentRef: 'agent' } },
           trigger: { on: 'before-step', step: 'propose', every: 1 },
-          targets: { policy: true, plugins: { create: true } },
+          targets: {
+            policy: true,
+            ...(improve === true
+              ? { state: true, include: { proposer: ['prompt'] } }
+              : {}),
+            plugins: {
+              create: true,
+              ...(improve === true
+                ? { bindings: { proposer: ['modify', 'replace'] } }
+                : {}),
+            },
+          },
         }),
       );
       const supervised = async (resume: boolean) => {
@@ -433,6 +478,14 @@ for (const improve of [true, false, null, 'repair'])
           );
           assert.equal(object(call?.output).goal, object(analyze.output).goal);
           assert.notEqual(call?.callId, analyze.callId);
+          if (improve === true) {
+            const fresh: JsonObject = delivered.at(-1)!;
+            assert.equal(fresh.sourceCallId, call?.callId);
+            assert.deepEqual(fresh.evidenceRefs, [
+              object(call?.input).measurementRef,
+            ]);
+            assert.notDeepEqual(fresh.evidenceRefs, delivered[0]!.evidenceRefs);
+          }
         }
       }
     },

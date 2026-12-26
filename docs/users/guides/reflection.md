@@ -130,7 +130,7 @@ For a Policy call to `contract.proposer`, the optional `observations.trainingAna
 - For one proposal, Reflection with flow access can set the literal object in `policy/flow.json` under `with.observations.trainingAnalysis`. Copy exact references visible in the current Reflection training summary. The Runtime checks the active revision and drops the literal when none of its references apply to a later proposal. Other observations remain available.
 - For repeated analysis, a dynamic plugin can read the cited evidence and return `{ trainingAnalysis: { sourceCallId: context.callId, evidenceRefs, failureClusters } }`. Pass the entire value through `${{ steps.diagnose.output.trainingAnalysis }}` if the step is named `diagnose`. The Runtime checks the upstream call, Policy revision, exact output and authorized read receipts for that attempt.
 
-The file-editing Agent reads the object in `context/input.json`. It should verify findings against training evidence. Reflection's private reasoning and final reply are never automatically forwarded. The Runtime verifies provenance and access. It cannot establish that an interpretation is correct.
+The file-editing Agent reads the object in `context/input.json`. It should verify findings against training evidence. Reflection's final reply stays in the revision record. Strategy export removes experiment-specific literal findings and preserves expressions that compute fresh analysis. The Runtime verifies provenance and access. It cannot establish that an interpretation is correct.
 
 ### `trigger` fields
 

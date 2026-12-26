@@ -24,6 +24,7 @@ import {
 import { object, string } from '../../src/shared/json.js';
 import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
+import { portableRevision } from '../../src/runtime/evolution/portable.js';
 import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
 import { judge, protocol } from '../helpers/official-evaluation.js';
 
@@ -77,6 +78,24 @@ test('Reflection can deliver a finding to the pending proposal without creating 
           const proposal = object(
             findStep(findStep(flow, 'search'), 'propose').with,
           );
+          const invalidFindings: JsonObject[] = [
+            { evidenceRefs: ['measurement-' + 'f'.repeat(64)] },
+            { evidenceRefs: ['artifact:' + 'a'.repeat(64)] },
+            { sourceCallId: 'call-' + '1'.repeat(32) },
+            { expectedAnswers: ['hidden'] },
+            { official: { score: 1, accepted: true } },
+            { previousAttempts: ['甲'.repeat(3000)] },
+          ];
+          for (const override of invalidFindings) {
+            proposal.observations = {
+              trainingAnalysis: { ...analysis, ...override },
+            };
+            await writeFile(path, JSON.stringify(flow));
+            const invalid = object(
+              await ctx.callAgentTool('policy_validate', {}),
+            );
+            assert.equal(invalid.valid, false);
+          }
           proposal.observations = {
             other: 'preserve',
             trainingAnalysis: analysis,
@@ -138,4 +157,21 @@ test('Reflection can deliver a finding to the pending proposal without creating 
     1,
   );
   assert.deepEqual(grades, [['v1', 'v2'], ['h1']]);
+  const active = proposals.find(
+    (c) => object(object(c.input).observations).trainingAnalysis,
+  )!;
+  const exported = await portableRevision(
+    f.manager.facts,
+    f.manager.artifactsFor,
+    string(active.policyRevisionRef),
+  );
+  const proposal = findStep(
+    findStep(object(exported.body), 'search'),
+    'propose',
+  );
+  assert.deepEqual(object(proposal.with).observations, { other: 'preserve' });
+  assert.doesNotMatch(
+    JSON.stringify(exported),
+    /Check ordering instead|measurement-[0-9a-f]{64}/,
+  );
 });

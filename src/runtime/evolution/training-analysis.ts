@@ -54,6 +54,31 @@ function literals(body: JsonObject): Map<string, JsonObject> {
   return result;
 }
 
+/** Only the analysis procedure is reusable across experiments. Preserve step expressions. */
+export function portableAnalysisBody(
+  body: JsonObject,
+  requirements: JsonObject,
+  plugins: JsonObject,
+): JsonObject {
+  const copy = structuredClone(body);
+  forEachInvocation(copy, (binding, step) => {
+    const contract =
+      field(field(plugins[binding], 'contract'), 'id') ??
+      field(requirements[binding], 'contract');
+    if (contract !== 'contract.proposer') return;
+    const observations = field(step.with, 'observations');
+    if (
+      !observations ||
+      typeof observations !== 'object' ||
+      Array.isArray(observations)
+    )
+      return;
+    if (typeof observations.trainingAnalysis === 'object')
+      delete observations.trainingAnalysis;
+  });
+  return copy;
+}
+
 async function visibleMeasurements(
   ctx: RuntimeContext,
   ref: string,

@@ -26,7 +26,7 @@ const findingFields = [
 ] as const;
 const findings = {
   type: 'array',
-  items: { type: 'string', minLength: 1, pattern: '\\S' },
+  items: { type: 'string', minLength: 1, pattern: '[^\\s]' },
   minItems: 1,
 };
 

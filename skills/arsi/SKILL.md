@@ -1,6 +1,6 @@
 ---
 name: arsi
-description: Use when asked to optimize or iteratively improve a measurable target with arsi, including inference engines on local or remote machines, agent harnesses, skill discovery and invocation efficiency, project AGENTS.md instructions, prompts, or tunable configurations. Supports defining objectives, correctness gates and budgets; researching relevant industry work and papers; discovering installed plugins and Policies with their contracts and Schemas; composing and running Recipes; inspecting progress, measurements and failures; implementing missing compatible plugins; and comparing candidates against a baseline. Also use for requests to improve a project from conversation or commit evidence, or prepare recurring optimization through an available host scheduler. Assumes the local arsi CLI is installed.
+description: Use when asked to author or revise an ARSI TypeScript Policy (policy.ts), or to optimize or iteratively improve a measurable target with arsi, including inference engines on local or remote machines, agent harnesses, skill discovery and invocation efficiency, project AGENTS.md instructions, prompts, or tunable configurations. Supports defining objectives, correctness gates and budgets; researching relevant industry work and papers; discovering installed plugins and Policies with their contracts and Schemas; composing and running Recipes; inspecting progress, measurements and failures; implementing missing compatible plugins; and comparing candidates against a baseline. Also use for requests to improve a project from conversation or commit evidence, or prepare recurring optimization through an available host scheduler. Assumes the local arsi CLI is installed.
 ---
 
 # RSI — make everything rsi-able
@@ -10,6 +10,10 @@ Turn an optimization requirement into a bounded, measured experiment. Prefer an 
 ## Start here
 
 Assume the local `arsi` CLI is installed. Discover current capabilities with `arsi --help`, `arsi list plugins`, and `arsi list policies`. These commands expose descriptions, contracts and input/output/config Schemas. For older installations inspect `arsi catalog` and identify gaps before adapting. Normal use does not require a source checkout. Source development uses Node 24.x and pnpm 11.22.0.
+
+## Author a Policy
+
+For a new TypeScript Policy or a revision, read [TypeScript Policy authoring](references/typescript-policy.md). Write the source directly, select it with `policy.file` and check it against the Recipe. When asked only to author a Policy, stop after validation. For a YAML flow, follow [YAML Policies](references/policies.md).
 
 ## Harness + skills + CLI workflow
 
@@ -49,7 +53,7 @@ For inspection or diagnosis, use the relevant reference without creating an expe
 
 ## Preserve ownership
 
-Use only `rsi.recipe/v1` and `rsi.policy/v1`. Register plugins and Policies explicitly in the executing host. A Recipe `ref` does not import code. Contracts own input/output Schemas. Implementations own their configuration. Applications provide named action handlers through `registerApplication`. Other plugins provide `execute` and `dispose` through `registerOperation`. Applications own targets and instances; Evaluators measure instances; Manager services own facts, budgets and leases; Policies orchestrate.
+Use `rsi.recipe/v1` for Recipes. Select a TS file or a `rsi.policy/v1` YAML Policy. Register plugins and any Policies selected by ID in the executing host. A Recipe `ref` does not import code. Contracts own input/output Schemas. Implementations own their configuration. Applications provide named action handlers through `registerApplication`. Other plugins provide `execute` and `dispose` through `registerOperation`. Applications own targets and instances; Evaluators measure instances; Manager services own facts, budgets and leases; Policies orchestrate.
 
 Keep generated state in `.rsi/`. Preserve resource origins and credentials as environment references. Do not mutate Manager facts to force recovery. Real model/hardware execution needs the user's task authorization and an explicit budget. This skill does not authorize commits, publication or production deployment.
 

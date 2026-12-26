@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -5,7 +19,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import { mkdtemp } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
@@ -320,14 +334,20 @@ function harness(): {
       capability: string,
       use: (execution: JsonObject) => Promise<T>,
     ): Promise<T> => {
-      assert.equal(capability, 'agentbundle');
+      assert.equal(capability, 'harness');
       instances.push({ ref });
-      const directory = await mkdtemp(join(tmpdir(), 'release-bundle-'));
-      return use({
-        directory,
-        bundleDigest: digestFor(ref),
-        bundleKind: 'dsh-agent-bundle',
-      });
+      const directory = await mkdtemp(join(tmpdir(), 'release-resources-'));
+      try {
+        await mkdir(join(directory, 'plugins', 'fixture'), { recursive: true });
+        return await use({
+          directory,
+          root: 'resources',
+          harness: 'dsh',
+          artifactDigest: digestFor(ref).replace('sha256:', 'artifact:'),
+        });
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
     },
   });
   return { context, artifacts, charges, instances };

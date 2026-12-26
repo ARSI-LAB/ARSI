@@ -1,4 +1,19 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { scopeFacts } from '../storage/experiments.js';
+import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import { lstat, readdir, readFile } from 'node:fs/promises';
 import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import type {
@@ -277,7 +292,21 @@ class SnapshotApplication {
                 .artifactsFor(string(record.experimentId))
                 .readJson(string(root.resourceRef)),
             ).files;
+      if (
+        Object.keys(object(object(record.transition ?? {}).plugins ?? {}))
+          .length
+      )
+        throw new Error(
+          'File-only application cannot apply plugin code. Export the revision.',
+        );
       if (initial) {
+        if (
+          canonical(root.strategy ?? null) !==
+          canonical(record.strategy ?? null)
+        )
+          throw new Error(
+            'This revision changes Policy. File-only application cannot apply the whole revision.',
+          );
         for (const path of revisionParameterPaths(root)) {
           const before = initial.find((file) => file.path === path);
           const after = snapshot.find((file) => file.path === path);
@@ -719,4 +748,13 @@ export class MemoryApplication extends SnapshotApplication {
   constructor(options: ApplicationOptions) {
     super(options, 'memory-revisions');
   }
+}
+
+export function openSnapshots(
+  kind: RuntimeEvolutionKind,
+  options: ApplicationOptions,
+): MemoryApplication | RevisionApplication {
+  if (kind === 'memory') return new MemoryApplication(options);
+  if (kind === 'reflection') return new RevisionApplication(options);
+  throw new Error('Unknown snapshot kind: ' + kind);
 }

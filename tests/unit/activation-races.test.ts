@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
@@ -11,7 +25,7 @@ import {
 } from '../../src/contracts/index.js';
 import { CleanupLifecycle } from '../../src/runtime/manager/cleanup.js';
 import { Instances } from '../../src/runtime/manager/instances.js';
-import { RuntimeEvolutionActivation } from '../../src/runtime/manager/activation.js';
+import { RuntimeEvolutionActivation } from '../../src/runtime/evolution/activation.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { ManagedEvents } from '../../src/runtime/services/events.js';
 import { FileFacts } from '../../src/runtime/storage/index.js';
@@ -451,57 +465,7 @@ for (const failure of ['prepare', 'commit'] as const) {
   });
 }
 
-test('initializing and restoring Memory are silent; a learned version notifies listeners after activation', async (t) => {
-  const f = await fixture(t);
-  const observer = f.events.prepare('observer');
-  const notifications: string[] = [];
-  observer.event.on('rsi/memory-activated', (event) => {
-    notifications.push(event.memoryVersionRef);
-  });
-  f.events.activate(observer);
-  f.commit.release();
-  const seed = { ref: 'seed', rootRef: 'seed', artifactRef: 'artifact:seed' };
-  await f.activation.initializeMemory(seed);
-  assert.deepEqual(f.activation.memory, seed);
-  assert.deepEqual(
-    (await f.facts.read('activations', 'activation-race')).memory,
-    seed,
-  );
-  await f.restore();
-  assert.deepEqual(notifications, []);
-
-  const learned = { ...seed, ref: 'learned', artifactRef: 'artifact:learned' };
-  await f.activation.saveMemory(learned, 'evolution-update');
-  await f.restore();
-  assert.deepEqual(f.activation.memory, learned);
-  assert.deepEqual(notifications, [learned.ref]);
-});
-
-test('simultaneous Memory and revision saves preserve both active pointers without restarting Memory consumers', async (t) => {
-  const f = await fixture(t);
-  const lease = await f.instances.acquire('worker', f.bindings.worker!);
-  try {
-    const memory = {
-      ref: 'memory-first',
-      artifactRef: 'artifact:immutable',
-      rootRef: 'memory-first',
-    };
-    const saving = f.activation.saveMemory(memory, 'evolution-memory-first');
-    await f.writing.promise;
-    assert.equal(f.activation.memory, null);
-    const revising = f.save();
-    f.commit.release();
-    await Promise.all([saving, revising]);
-    assert.deepEqual(f.created, [1, 2]);
-    const saved = await f.facts.read('activations', 'activation-race');
-    assert.deepEqual(saved.memory, memory);
-    assert.deepEqual(saved.revisions, { worker: 'revision-new' });
-  } finally {
-    lease.release();
-  }
-});
-
-test('a lost acknowledgement after durable activation publishes both pointers to live readers', async (t) => {
+test('a lost acknowledgement after durable activation publishes the revision to live readers', async (t) => {
   const f = await fixture(t);
   f.commit.release();
   const write = f.facts.write.bind(f.facts);
@@ -509,18 +473,11 @@ test('a lost acknowledgement after durable activation publishes both pointers to
     await write(kind, id, data);
     if (kind === 'activations') throw new Error('lost acknowledgement');
   };
-  const memory = {
-    ref: 'memory-first',
-    artifactRef: 'artifact:immutable',
-    rootRef: 'memory-first',
-  };
-  await f.activation.saveMemory(memory, 'evolution-memory-first');
   await f.save();
-  assert.equal(f.activation.memory?.ref, memory.ref);
   assert.equal(f.activation.revisionRefs.worker, 'revision-new');
   assert.equal(f.activation.bindings.worker!.config.version, 2);
   assert.deepEqual(
-    (await f.facts.read('activations', 'activation-race')).memory,
-    memory,
+    (await f.facts.read('activations', 'activation-race')).revisions,
+    { worker: 'revision-new' },
   );
 });

@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import { json } from '../../shared/json.js';
 import {
@@ -40,16 +54,19 @@ function pathValue(
 export function evaluateExpression(
   source: string,
   environment: JsonObject,
+  read?: (parts: readonly string[]) => void,
 ): JsonValue {
   return evaluateExpressionAst(
     compileExpression(source, Object.keys(environment)),
     environment,
+    read,
   );
 }
 
 export function evaluateExpressionAst(
   ast: ExpressionAst,
   environment: JsonObject,
+  read?: (parts: readonly string[]) => void,
 ): JsonValue {
   const numeric = (value: JsonValue): number => {
     if (typeof value !== 'number' || !Number.isFinite(value))
@@ -69,7 +86,10 @@ export function evaluateExpressionAst(
   };
   const visit = (ast: ExpressionAst): JsonValue => {
     if (ast.kind === 'literal') return ast.value;
-    if (ast.kind === 'path') return pathValue(ast.parts, environment);
+    if (ast.kind === 'path') {
+      read?.(ast.parts);
+      return pathValue(ast.parts, environment);
+    }
     if (ast.kind === 'access') {
       const object = visit(ast.object);
       const key = visit(ast.key);
@@ -145,21 +165,30 @@ export function evaluateExpressionAst(
 export function evaluateTemplate(
   value: JsonValue,
   environment: JsonObject,
+  read?: (parts: readonly string[], field?: string) => void,
+  field?: string,
 ): JsonValue {
   if (typeof value === 'string') {
     const match = /^\$\{\{([\s\S]*)\}\}$/.exec(value.trim());
-    if (match) return evaluateExpression(match[1]!.trim(), environment);
+    if (match)
+      return evaluateExpression(
+        match[1]!.trim(),
+        environment,
+        read ? (parts) => read(parts, field) : undefined,
+      );
     if (value.includes('${{'))
       throw new Error('Expression must occupy the complete scalar');
     return value;
   }
   if (Array.isArray(value))
-    return value.map((item) => evaluateTemplate(item, environment));
+    return value.map((item) =>
+      evaluateTemplate(item, environment, read, field),
+    );
   if (value && typeof value === 'object')
     return Object.fromEntries(
       Object.entries(value).map(([key, child]) => [
         key,
-        evaluateTemplate(child, environment),
+        evaluateTemplate(child, environment, read, field ?? key),
       ]),
     );
   return value;

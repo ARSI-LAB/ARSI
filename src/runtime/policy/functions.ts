@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type { JsonValue, JsonObject } from '../../contracts/index.js';
 class ProtocolError extends Error {
   constructor(path: string, message: string) {
@@ -57,7 +71,18 @@ export function evaluateDataFunction(
     case 'append':
       return [...array(first!), second!];
     case 'concat':
-      return [...array(first!), ...array(second!)];
+      if (Array.isArray(first) && Array.isArray(second))
+        return [...first, ...second];
+      if (
+        (typeof first === 'string' &&
+          (typeof second === 'string' || Number.isFinite(second))) ||
+        (typeof second === 'string' && Number.isFinite(first))
+      )
+        return `${first}${second}`;
+      throw new ProtocolError(
+        'expression.concat',
+        'requires two arrays, two strings, or a string and a finite number',
+      );
     case 'pluck':
       return array(first!).map((value) => property(value, second!, null));
     case 'some':

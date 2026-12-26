@@ -1,5 +1,22 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import React, { createContext, useContext, useMemo, useCallback } from 'react';
-import type { ViewPage } from '../../../src/contracts/dashboard.js';
+import type {
+  DashboardView,
+  ViewPage,
+} from '../../../src/contracts/dashboard.js';
 import { evaluationGroup } from '../../../src/shared/observation/round-label-model.js';
 import {
   parseView,
@@ -7,6 +24,7 @@ import {
   type Page,
 } from '../../api/observation-client';
 import { useRoute } from '../../app/use-route';
+import { viewRequest } from '../../app/routing';
 import { Feedback } from '../../components/observation-feedback';
 import { usePolling } from '../../hooks/use-polling';
 
@@ -29,30 +47,20 @@ function displayNames(data: ViewPage) {
     evaluationGroup: (refs: string[]) => evaluationGroup(refs, harness, task),
   };
 }
-function useView(id: string, finished: boolean) {
-  const route = useRoute();
-  const query = new URLSearchParams();
-  for (const key of [
-    'offset',
-    'call',
-    'candidate',
-    'search',
-    'round',
-    'stage',
-    'components',
-    'status',
-  ] as const) {
-    const value = route[key];
-    if (value !== undefined) query.set(key, String(value));
-  }
-  const path = `/${encodeURIComponent(id)}/views/${route.view}?${query}`;
+function useView(id: string, view: DashboardView, finished: boolean) {
+  const request = viewRequest(id, view, useRoute());
+  const path = request?.path;
   const load = useCallback(
-    (signal: AbortSignal) => readObservation(path, parseView, signal),
+    (signal: AbortSignal) => readObservation(path!, parseView, signal),
     [path],
   );
-  // Filtering changes the loader while keeping the form and keyboard focus mounted.
-  const key = JSON.stringify([id, route.view, route.call, route.candidate]);
-  const state = usePolling(key, load, finished ? null : 4000, null, 0);
+  const state = usePolling(
+    request?.key ?? null,
+    load,
+    finished ? null : 4000,
+    null,
+    0,
+  );
   const { data } = state;
   const records = useMemo(
     () => (data ? { page: data, labels: displayNames(data) } : null),
@@ -73,14 +81,16 @@ export function useRoundLabels(): Records['labels'] {
 
 export function ExperimentView({
   id,
+  view,
   finished,
   children,
 }: {
   id: string;
+  view: DashboardView;
   finished: boolean;
   children: React.ReactNode;
 }): React.JSX.Element {
-  const { state, records } = useView(id, finished);
+  const { state, records } = useView(id, view, finished);
   if (!records) return <Feedback {...state} />;
   const error = [
     state.error,

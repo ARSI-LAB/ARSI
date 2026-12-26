@@ -1,19 +1,30 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import React from 'react';
 import {
   Bar,
   BarChart,
   CartesianGrid,
   LabelList,
+  Tooltip,
   XAxis,
   YAxis,
 } from 'recharts';
 import type { MeasurementSummary } from '../../../api/observation-client';
-import {
-  ChartContainer,
-  ChartTooltip,
-  ChartTooltipContent,
-} from '../../../components/ui/chart';
-import { useRoundLabels } from '../experiment-view';
+import { ChartContainer } from '../../../components/ui/chart';
+import type { HarnessStage } from '../../../../src/contracts/dashboard.js';
 import {
   primaryMetric,
   primaryScore,
@@ -23,14 +34,15 @@ import { scoreLabel } from '../../../../src/shared/observation/record-identifier
 
 export function HarnessAverage({
   evaluations,
+  stageFor,
 }: {
   evaluations: MeasurementSummary[];
+  stageFor: (ref: string) => HarnessStage | null;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
   const rounds = [
     ...new Set(
       evaluations.flatMap((item) => {
-        const stage = labels.harness(item.ref);
+        const stage = stageFor(item.ref);
         return stage ? [stage.round] : [];
       }),
     ),
@@ -39,7 +51,7 @@ export function HarnessAverage({
   const points = ['Base', 'Invariant', 'Domain', 'Composed'].map((variant) => {
     const groups = rounds.map((round) =>
       evaluations.filter((item) => {
-        const stage = labels.harness(item.ref);
+        const stage = stageFor(item.ref);
         return stage?.round === round && stage.variant === variant;
       }),
     );
@@ -80,14 +92,17 @@ export function HarnessAverage({
             tickLine={false}
             axisLine={false}
           />
-          <ChartTooltip
-            content={
-              <ChartTooltipContent
-                formatter={(value) =>
-                  typeof value === 'number' ? scoreLabel(value) : String(value)
-                }
-              />
-            }
+          <Tooltip
+            content={({ active, label, payload }) => {
+              const value = payload[0]?.value;
+              if (!active || typeof value !== 'number') return null;
+              return (
+                <div className="observation-tooltip">
+                  <strong>{label}</strong>
+                  <p>{scoreLabel(value)}</p>
+                </div>
+              );
+            }}
           />
           <Bar
             dataKey="value"

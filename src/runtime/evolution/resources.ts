@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { realpath } from 'node:fs/promises';
 import {
   basename,
@@ -347,7 +361,7 @@ export function pointerValue(value: JsonObject, pointer: string): JsonValue {
 export function assignPointer(
   value: JsonObject,
   pointer: string,
-  entry: JsonValue,
+  entry: JsonValue | undefined,
 ): void {
   const parts = configurationKeys(pointer),
     last = parts.pop()!;
@@ -356,8 +370,11 @@ export function assignPointer(
   if (Array.isArray(result)) {
     if (!/^(?:0|[1-9][0-9]*)$/.test(last) || Number(last) >= result.length)
       throw new Error(`Configuration pointer missing ${pointer}`);
+    if (entry === undefined)
+      throw new Error('Cannot delete an array element: ' + pointer);
     result[Number(last)] = entry;
-  } else object(result)[last] = entry;
+  } else if (entry === undefined) delete object(result)[last];
+  else object(result)[last] = entry;
 }
 export function resourcePath(binding: string, pointer: string): string {
   return `bindings/${safeId(binding)}/resources/${segments(pointer).join('/')}`;

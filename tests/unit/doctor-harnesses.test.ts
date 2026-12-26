@@ -1,8 +1,21 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   access,
-  chmod,
   mkdir,
   mkdtemp,
   readFile,
@@ -97,6 +110,9 @@ async function fixture(
     runtime.registry,
   );
   const data = recipe.toJSON();
+  object(data.reflection).configFile = resolve(
+    `examples/harness/${name}/reflection.yaml`,
+  );
   const ids = [...new Set(selectedTasks(recipe.policyConfig))];
   assert.ok(ids.length > 0);
   const dataset = join(root, 'dataset');
@@ -207,7 +223,7 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
     );
     for (const id of [
       'application.baseline',
-      'application.verify-bundle',
+      'application.verify-harness',
       'application.acquire-instance',
       'agent.model-config',
       'agent.model-access',
@@ -216,7 +232,8 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
       'evaluator.sdk.coverage',
       'evaluator.sdk.network',
       'memory.binding.agentRef',
-      'memory.prepare-project',
+      'memory.prompts',
+      'memory.library',
       'reflection.binding.agentRef',
       'reflection.prepare-project',
       independentChecks[name],
@@ -246,7 +263,7 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
     assert.deepEqual(await f.runtime.context.facts.list('measurements'), []);
     await assert.rejects(access(join(f.root, '.rsi')));
     assert.equal(f.calls.length, 1);
-    assert.deepEqual(object(f.calls[0].config.run).taskIds, [
+    assert.deepEqual(object(f.calls[0].config.run).unitIds, [
       ...new Set(selectedTasks(f.recipe.policyConfig)),
     ]);
     assert.equal(
@@ -281,10 +298,10 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
           ...object(await f.runner(options)),
           checks: [
             {
-              name: 'AgentBundle path',
+              name: 'Solver resources',
               status: 'failed',
               detail:
-                'The SDK could not access the configured AgentBundle path.',
+                'The SDK could not access the configured Solver resources.',
             },
           ],
         }));
@@ -323,7 +340,7 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
         assert.equal(sdkFailure?.status, 'failed');
         assert.match(
           JSON.stringify(sdkFailure.details),
-          /The SDK could not access the configured AgentBundle path/,
+          /The SDK could not access the configured Solver resources/,
         );
         assert.equal(
           report.checks.find((check) => check.id === 'evaluator.sdk.network')
@@ -478,19 +495,19 @@ test('identical scripted Recipe checks stay deterministic across two conversatio
   verifyReport(reduceLatency);
 });
 
-test('Doctor checks Memory seed contents, permits a future directory, and reports built-in Reflection destinations', async (t) => {
+test('Doctor checks a named Memory library without creating it and reports built-in Reflection destinations', async (t) => {
   const f = await fixture(t, 'dsh-harness2');
   delete object(f.data.bindings).domainProposer;
   f.data.reflection = true;
-  f.data.memory = { configFile: './memory-directory.yaml' };
+  f.data.memory = { configFile: './memory-library.yaml' };
   await writeFile(
-    join(dirname(f.path), 'memory-directory.yaml'),
-    JSON.stringify({ directory: './new-memory' }),
+    join(dirname(f.path), 'memory-library.yaml'),
+    JSON.stringify({ library: 'team' }),
   );
   await writeFile(f.path, JSON.stringify(f.data));
   const report = await doctorRecipe(f.runtime, f.path);
   assert.equal(
-    report.checks.find((check) => check.id === 'memory.directory')?.status,
+    report.checks.find((check) => check.id === 'memory.library')?.status,
     'passed',
     JSON.stringify(report.checks),
   );
@@ -498,34 +515,18 @@ test('Doctor checks Memory seed contents, permits a future directory, and report
     report.checks.find((check) => check.id === 'reflection.targets')?.status,
     'passed',
   );
-  const directory = join(dirname(f.path), 'new-memory');
-  const path = join(directory, 'lesson.md');
-  await mkdir(directory);
-  const seedChecks = async () => {
-    const { checks } = await doctorRecipe(f.runtime, f.path);
-    return new Map(checks.map((check) => [check.id, check]));
-  };
-  await writeFile(path, 'Learned from training.');
-  assert.equal((await seedChecks()).get('memory.directory')?.status, 'passed');
-  for (const [bytes, reason] of [
-    [Buffer.from([0]), /Binary Memory resource: lesson\.md/],
-    [Buffer.from([0xff]), /Invalid UTF-8 Memory resource: lesson\.md/],
-  ] as const) {
-    await writeFile(path, bytes);
-    const checks = await seedChecks();
-    const check = checks.get('memory.directory');
-    assert.equal(check?.status, 'failed');
-    assert.match(check.reason ?? '', reason);
-    assert.equal(checks.get('memory.plugin')?.status, 'unchecked');
-    assert.equal(checks.has('memory.prepare-project'), false);
-    assert.equal(checks.get('reflection.prepare-project')?.status, 'passed');
-  }
-  if (process.platform !== 'win32') {
-    await writeFile(path, 'executable text');
-    await chmod(path, 0o755);
-    const checks = await seedChecks();
-    const check = checks.get('memory.directory');
-    assert.equal(check?.status, 'failed');
-    assert.match(check.reason ?? '', /Executable Memory file: lesson\.md/);
-  }
+  const path = join(f.runtime.manager.directory, 'memory', 'team');
+  await assert.rejects(access(path), { code: 'ENOENT' });
+  await mkdir(path, { recursive: true });
+  await writeFile(join(path, 'memory.sqlite'), 'invalid database');
+  const failure = await doctorRecipe(f.runtime, f.path);
+  assert.equal(
+    failure.checks.find((check) => check.id === 'memory.library')?.status,
+    'failed',
+  );
+  assert.equal(
+    failure.checks.find((check) => check.id === 'reflection.prepare-project')
+      ?.status,
+    'passed',
+  );
 });

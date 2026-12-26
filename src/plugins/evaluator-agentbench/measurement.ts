@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type { SdkEvaluatorConfig } from '../shared/evaluator-adapter/configuration.js';
 import type {
   RuntimeContext,
@@ -46,9 +60,24 @@ export async function normalizeEvaluation(
   const result = object(redact(resultValue ?? {}));
   const snapshot = await snapshotOf(result);
   const run = snapshot ? plain(snapshot.run) : {};
+  if (snapshot && Array.isArray(run.units)) {
+    const reported = plain(run.runtimeProvenance).solverResourceContent ?? null;
+    if (
+      !failure &&
+      (execution.root === 'resources' || execution.root === 'project') &&
+      reported !== execution.resourceDigest
+    )
+      throw new Error(
+        'Evaluator resource identity does not match the candidate',
+      );
+  }
   const metricsEnvelope = await readMetrics(result, snapshot);
   const nativeMetrics = metricsEnvelope ? plain(metricsEnvelope.metrics) : {};
-  const summary = nullableObject(nativeMetrics['success-rate']);
+  const summary = structuredClone(
+    nullableObject(nativeMetrics['success-rate']),
+  );
+  if (summary)
+    for (const name of ['included', 'failed', 'value']) delete summary[name];
   if (snapshot) validateSnapshot(snapshot);
   const nativeResultRef = await context.artifacts.putJson({
     result,
@@ -64,8 +93,9 @@ export async function normalizeEvaluation(
   const records = Array.isArray(snapshot?.records)
     ? snapshot.records.map((v) => object(v))
     : [];
-  const taskIds = strings(input.taskIds);
+  const requested = strings(input.taskIds);
   const actualTaskIds = Array.isArray(run.taskIds) ? strings(run.taskIds) : [];
+  const taskIds = requested.length ? requested : actualTaskIds;
   if (
     actualTaskIds.length &&
     digest([...actualTaskIds].sort()) !== digest([...taskIds].sort())

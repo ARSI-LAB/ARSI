@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { registerMemory } from '../helpers/memory-agent.js';
 import { unusedApplicationActions } from '../helpers/application.js';
 import assert from 'node:assert/strict';
 import {
@@ -24,13 +39,9 @@ import { Registry } from '../../src/runtime/registry/index.js';
 import { configSchema as agentPiSchema } from '../../src/plugins/agent-pi/schema.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
-import {
-  lockDefinition,
-  parseLockedMemory,
-  parseLockedReflection,
-  readResourceOrigins,
-} from '../../src/runtime/manager/definition-lock.js';
-import { object, string } from '../../src/shared/json.js';
+import { lockDefinition } from '../../src/runtime/manager/definition-lock.js';
+import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
+import { object } from '../../src/shared/json.js';
 import {
   resourcePath,
   assignPointer,
@@ -62,16 +73,12 @@ async function fixture(t: TestContext, agents = ['backend']) {
     await rm(root, { recursive: true, force: true });
   });
   const policyDir = join(root, 'policy');
-  // Relative Memory seeds in the Recipe are writable destinations and require an unlinked path.
   const recipeDir = join(await realpath(root), 'recipe');
   await mkdir(policyDir);
   await mkdir(recipeDir);
   await mkdir(join(policyDir, 'instructions'));
-  await mkdir(join(recipeDir, 'seed'));
-  await writeFile(join(recipeDir, 'seed', 'notes.md'), 'seed');
   await writeFile(join(policyDir, 'inherited.md'), 'policy prompt');
   await writeFile(join(recipeDir, 'override.md'), 'recipe prompt');
-  await writeFile(join(policyDir, 'goal.md'), 'policy goal');
   await writeFile(
     join(policyDir, 'reflection.yaml'),
     JSON.stringify({ targets: proposerTargets }),
@@ -107,7 +114,7 @@ async function fixture(t: TestContext, agents = ['backend']) {
     mode: { type: 'string', enum: ['fast', 'precise'], 'x-rsi-tunable': true },
   });
   register('memory.test', memoryContract, {
-    goalFile: file,
+    guide: file,
     resources: { type: 'object', properties: { a: file, b: file } },
   });
   registry.registerOperation({
@@ -123,10 +130,7 @@ async function fixture(t: TestContext, agents = ['backend']) {
     prompt: file,
   });
   register('reflection.test', reflectionContract);
-  register('memory.agent', memoryContract, {
-    agentRef: { type: 'string' },
-    prompt: file,
-  });
+  registerMemory(registry);
   const policy: JsonObject = {
     schemaVersion: 'rsi.policy/v1',
     id: 'evolution',
@@ -233,25 +237,28 @@ test('shared roots have a separate namespace from a binding named shared and kee
   );
 });
 
-test('a custom Policy enables Memory by default and only enables Reflection with a target declaration', async (t) => {
+test('a custom Policy enables Memory by default and leaves Reflection off until the Recipe opts in', async (t) => {
   const f = await fixture(t);
   const unconfigured = await f.load({});
   assert.deepEqual(unconfigured.disabledEvolution, ['reflection']);
   assert.equal(unconfigured.reflection, undefined);
   assert.equal(unconfigured.memory?.config.agentRef, 'backend');
   object(f.policy.defaults).reflection = reflectionFile;
-  const recipe = await f.load({});
+  assert.equal((await f.load({})).reflection, undefined);
+  const recipe = await f.load({ reflection: true });
   assert.equal(recipe.memory?.evidenceView, 'training');
   assert.equal(recipe.reflection?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'backend');
   assert.equal(recipe.reflection?.config.agentRef, 'backend');
   assert.equal(recipe.bindings._evolutionAgent, undefined);
-  assert.deepEqual(recipe.memory?.trigger, { on: 'loop-iteration', every: 1 });
-  assert.deepEqual(recipe.reflection?.targets, {
-    proposer: { resources: ['/instructions'] },
-  });
+  assert.deepEqual(recipe.memory?.trigger, { on: 'loop', every: 1 });
+  assert.deepEqual(recipe.reflection?.targets, {});
   assert.deepEqual(recipe.memory?.consumers, ['proposer', 'backend']);
-  assert.equal(recipe.memory?.goalFile.endsWith('goal.md'), true);
+  assert.ok(recipe.memory);
+  assert.ok(recipe.memory.recommendation);
+  assert.equal(recipe.memory.recommendation.agentRef, 'backend');
+  assert.equal('goal' in recipe.memory, false);
+  assert.equal('goalFile' in recipe.memory, false);
 });
 
 for (const agents of [[], ['first', 'second']]) {
@@ -261,7 +268,7 @@ for (const agents of [[], ['first', 'second']]) {
     assert.equal(disabled.reflection, undefined);
     assert.equal(disabled.bindings._evolutionAgent, undefined);
     object(f.policy.defaults).reflection = reflectionFile;
-    const recipe = await f.load({});
+    const recipe = await f.load({ reflection: true });
     assert.equal(recipe.memory?.config.agentRef, '_evolutionAgent');
     assert.equal(recipe.reflection?.config.agentRef, '_evolutionAgent');
     const agent = recipe.bindings._evolutionAgent;
@@ -276,7 +283,7 @@ for (const agents of [[], ['first', 'second']]) {
   });
 }
 
-test('Recipe Reflection declarations disable, inherit or replace the Policy target file', async (t) => {
+test('only explicit Recipe files grant resource edits, regardless of the Policy preset', async (t) => {
   const f = await fixture(t);
   await writeFile(
     join(f.recipeDir, 'reflection.yaml'),
@@ -290,21 +297,14 @@ test('Recipe Reflection declarations disable, inherit or replace the Policy targ
       const loaded = f.load(
         override === undefined ? {} : { reflection: override },
       );
-      if (override === false || (override === undefined && !fallback)) {
+      if (override === false || override === undefined) {
         assert.equal((await loaded).reflection, undefined);
       } else if (override === reflectionFile) {
         assert.deepEqual((await loaded).reflection?.targets, {
           proposer: { resources: ['/prompt'] },
         });
-      } else if (fallback === reflectionFile) {
-        assert.deepEqual((await loaded).reflection?.targets, {
-          proposer: { resources: ['/instructions'] },
-        });
       } else {
-        await assert.rejects(
-          loaded,
-          /reflection requires a configFile declaring targets\.include/,
-        );
+        assert.deepEqual((await loaded).reflection?.targets, {});
       }
     }
   }
@@ -314,7 +314,9 @@ test('Reflection requires a resource or parameter after exclusions', async (t) =
   const f = await fixture(t);
   const file = join(f.recipeDir, reflectionFile.configFile);
   for (const [declaration, reason] of [
-    [{}, /required property 'targets'/],
+    [{ targets: { config: {} } }, /fewer than 1 properties/],
+    [{ targets: { config: { proposer: ['/prompt'] } } }, /tunable|protected/],
+    [{ targets: { config: { absent: ['/foo'] } } }, /unknown binding/],
     [{ targets: {} }, /required property 'include'/],
     [
       { targets: { exclude: { proposer: '*' } } },
@@ -329,7 +331,7 @@ test('Reflection requires a resource or parameter after exclusions', async (t) =
     ],
     [
       { targets: { parameters: { proposer: { '/prompt': {} } } } },
-      /Resource paths/,
+      /unprotected x-rsi-tunable/,
     ],
     [
       { targets: { parameters: { proposer: { '/prompt': { minimun: 0 } } } } },
@@ -407,10 +409,13 @@ test('Reflection locks independent file and parameter permissions for different 
     new FileArtifacts(join(f.root, 'artifacts')),
     join(f.root, 'lock'),
   );
-  assert.deepEqual(parseLockedReflection(locked.reflection!).targets, {
-    proposer: { resources: ['/prompt'] },
-    backend: { resources: [], parameters },
-  });
+  assert.deepEqual(
+    parseLockedConfig('reflection', locked.reflection!).targets,
+    {
+      proposer: { resources: ['/prompt'] },
+      backend: { resources: [], parameters },
+    },
+  );
 });
 
 test('Reflection rejects explicitly included URLs and binding wildcards only select local paths', async (t) => {
@@ -465,7 +470,9 @@ test('explicit evolution Agent references select among multiple declared Agents'
       join(f.recipeDir, kind + '.yaml'),
       JSON.stringify({
         implementation: { config: { agentRef } },
-        ...(kind === 'reflection' ? { targets: proposerTargets } : {}),
+        ...(kind === 'reflection'
+          ? { targets: proposerTargets }
+          : { recommendation: { agentRef: 'second' } }),
       }),
     );
   }
@@ -474,6 +481,8 @@ test('explicit evolution Agent references select among multiple declared Agents'
     reflection: { configFile: './reflection.yaml' },
   });
   assert.equal(recipe.memory?.config.agentRef, 'first');
+  assert.ok(recipe.memory?.recommendation);
+  assert.equal(recipe.memory.recommendation.agentRef, 'second');
   assert.equal(recipe.reflection?.config.agentRef, 'second');
   assert.equal(recipe.bindings._evolutionAgent, undefined);
 });
@@ -491,7 +500,7 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
     }),
   );
   for (const memory of [true, false]) {
-    const recipe = await f.load({ memory });
+    const recipe = await f.load({ reflection: true, memory });
     assert.deepEqual(recipe.reflection?.observe.excludeBindings, ['memory']);
     assert.equal(
       recipe.reflection?.observe.bindings?.includes('memory'),
@@ -506,7 +515,7 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
     }),
   );
   await assert.rejects(
-    f.load({ memory: false }),
+    f.load({ reflection: true, memory: false }),
     /includeBindings: unknown binding memory/,
   );
   await writeFile(
@@ -517,7 +526,7 @@ test('a shared Reflection exclusion accepts Memory even when the Recipe disables
     }),
   );
   await assert.rejects(
-    f.load({ memory: false }),
+    f.load({ reflection: true, memory: false }),
     /excludeBindings: unknown binding typo/,
   );
 });
@@ -529,7 +538,7 @@ test('Recipe toggles preserve or replace a Policy file and skip disabled configu
   await writeFile(
     join(f.policyDir, 'memory.yaml'),
     JSON.stringify({
-      goal: './goal.md',
+      library: 'policy-library',
       trigger: { on: 'after-step', step: 'propose', every: 2 },
       evidence: {
         view: 'training-summary',
@@ -541,7 +550,7 @@ test('Recipe toggles preserve or replace a Policy file and skip disabled configu
     }),
   );
   const inherited = await f.load({ memory: true });
-  assert.equal(inherited.memory?.goal, 'policy goal');
+  assert.equal(inherited.memory?.library, 'policy-library');
   assert.equal(inherited.memory?.config.agentRef, 'backend');
   assert.deepEqual(inherited.memory?.consumers, ['proposer']);
   assert.deepEqual(inherited.memory?.trigger, {
@@ -556,21 +565,18 @@ test('Recipe toggles preserve or replace a Policy file and skip disabled configu
     JSON.stringify({
       implementation: {
         ref: 'memory.test',
-        config: { goalFile: './override.md' },
+        config: { guide: './override.md' },
       },
-      directory: './missing',
+      library: 'team',
     }),
   );
   const override = await f.load({
     memory: { configFile: './memory.yaml' },
   });
-  assert.equal(override.memory?.seed?.directory, join(f.recipeDir, 'missing'));
-  assert.equal(
-    override.memory?.config.goalFile,
-    join(f.recipeDir, 'override.md'),
-  );
+  assert.equal(override.memory?.library, 'team');
+  assert.equal(override.memory?.config.guide, join(f.recipeDir, 'override.md'));
   assert.deepEqual(override.memory?.trigger, {
-    on: 'loop-iteration',
+    on: 'loop',
     every: 1,
   });
   assert.equal(override.memory?.config.agentRef, undefined);
@@ -579,12 +585,35 @@ test('Recipe toggles preserve or replace a Policy file and skip disabled configu
   assert.equal((await f.load({ memory: false })).memory, undefined);
 });
 
-test('definition locks preserve evolution configurations, source directories, seed artifacts and Agent settings across recovery', async (t) => {
+test('only changing the effective shared branch changes the Memory configuration digest', async (t) => {
+  const f = await fixture(t, []);
+  const load = async (sharedBranch?: string) => {
+    await writeFile(
+      join(f.recipeDir, 'memory.yaml'),
+      JSON.stringify({
+        shared: 'git@github.com:example/experience.git',
+        sharedBranch,
+      }),
+    );
+    return (await f.load({ memory: { configFile: './memory.yaml' } })).memory!;
+  };
+  const implicit = await load();
+  assert.equal(implicit.sharedBranch, undefined);
+  assert.equal((await load('arsi-memory')).digest, implicit.digest);
+  assert.notEqual((await load('team/other')).digest, implicit.digest);
+});
+
+test('definition locks preserve evolution configurations, the library, Dreaming Policy and Agent settings across recovery', async (t) => {
   const f = await fixture(t, []);
   object(f.policy.defaults).reflection = reflectionFile;
   await writeFile(
     join(f.recipeDir, 'memory.yaml'),
-    JSON.stringify({ directory: './seed' }),
+    JSON.stringify({
+      library: 'team',
+      shared: 'git@github.com:example/experience.git',
+      sharedBranch: 'team/findings',
+      recommendation: { limit: 7, maxToolCalls: 9 },
+    }),
   );
   await writeFile(
     join(f.policyDir, 'reflection.yaml'),
@@ -593,36 +622,44 @@ test('definition locks preserve evolution configurations, source directories, se
       evidence: { window: 'cumulative' },
     }),
   );
-  const recipe = await f.load({ memory: { configFile: './memory.yaml' } });
+  const recipe = await f.load({
+    reflection: true,
+    memory: { configFile: './memory.yaml' },
+  });
   const store = new FileArtifacts(join(f.root, 'artifacts'));
   const dir = join(f.root, 'lock');
   const locked = await lockDefinition(recipe, f.registry, store, dir);
-  const memory = parseLockedMemory(locked.memory!),
-    reflection = parseLockedReflection(locked.reflection!);
+  const memory = parseLockedConfig('memory', locked.memory!),
+    reflection = parseLockedConfig('reflection', locked.reflection!);
+  assert.equal(memory.sharedBranch, 'team/findings');
+  assert.throws(
+    () => parseLockedConfig('memory', { ...memory, sharedBranch: 'bad:ref' }),
+    /sharedBranch/,
+  );
   // Earlier definition locks can contain an empty target set.
   assert.deepEqual(
-    parseLockedReflection({ ...object(locked.reflection!), targets: {} })
-      .targets,
+    parseLockedConfig('reflection', {
+      ...object(locked.reflection!),
+      targets: {},
+    }).targets,
     {},
   );
   assert.equal(memory.evidenceView, 'training');
   assert.equal(reflection.evidenceView, 'training');
   assert.equal(reflection.evidenceWindow, 'cumulative');
-  assert.equal(
-    readResourceOrigins(locked)._memory!['/directory'],
-    join(f.recipeDir, 'seed'),
-  );
+  assert.equal(memory.library, 'team');
+  assert.equal(memory.policy?.id, 'policy.memory.dreaming');
+  assert.deepEqual(memory.recommendation, {
+    agentRef: '_evolutionAgent',
+    limit: 7,
+    timeoutSeconds: 600,
+    maxToolCalls: 9,
+  });
   assert.equal(
     object(locked.plugins)['agent.pi'],
     f.registry.identity('agent.pi'),
   );
-  const tree = object(await store.readJson(memory.seedArtifactRef!));
-  assert.ok(
-    Array.isArray(tree.files) &&
-      tree.files.some((x) => object(x).path === 'notes.md'),
-  );
   await rm(join(f.recipeDir, 'memory.yaml'));
-  await rm(join(f.recipeDir, 'seed'), { recursive: true });
   const recovered = await Recipe.fromJSON(locked.recipe, f.registry, {
     sourcePath: recipe.sourcePath,
     policy: recipe.policy,
@@ -646,7 +683,9 @@ test('definition locks preserve evolution configurations, source directories, se
     recovered.bindings._evolutionAgent!.config.model,
     '${MODEL_NAME}',
   );
-  assert.equal(await readFile(memory.goalFile, 'utf8'), memory.goal);
+  assert.equal('goal' in memory, false);
+  assert.equal('goalFile' in memory, false);
+  assert.equal(await readFile(reflection.goalFile, 'utf8'), reflection.goal);
   const empty = await f.load({});
   const emptyLock = await lockDefinition(
     empty,
@@ -654,16 +693,21 @@ test('definition locks preserve evolution configurations, source directories, se
     store,
     join(f.root, 'empty-lock'),
   );
-  assert.deepEqual(
-    await store.readJson(string(object(emptyLock.memory).seedArtifactRef)),
-    { kind: 'file-tree', files: [] },
-  );
+  const defaults = parseLockedConfig('memory', emptyLock.memory!);
+  assert.equal(defaults.library, 'default');
+  assert.equal(defaults.maxMaterialBytes, 262144);
+  assert.deepEqual(defaults.recommendation, {
+    agentRef: '_evolutionAgent',
+    limit: 12,
+    timeoutSeconds: 600,
+  });
 });
 
 test('invalid evolution declarations, resources, filters and parallel triggers reject before execution', async (t) => {
   const f = await fixture(t);
   const steps = f.policy.steps;
   assert.ok(Array.isArray(steps));
+  steps.push({ id: 'propose', type: 'invoke', use: 'proposer' });
   steps.push({
     id: 'fanout',
     type: 'foreach',
@@ -684,12 +728,22 @@ test('invalid evolution declarations, resources, filters and parallel triggers r
       { trigger: { on: 'after-step', step: 'inside' } },
       /parallel foreach/,
     ],
+    ['memory', { trigger: { on: 'loop', step: 'search' } }, /trigger/],
+    ['memory', { trigger: { every: 0 } }, /every/],
+    ['memory', { trigger: { on: 'before-step' } }, /step/],
     [
       'memory',
       { trigger: { on: 'loop-end', step: 'search' } },
-      /step|required/,
+      /on|step|required/,
     ],
-    ['memory', { trigger: { every: 0 } }, /every/],
+    [
+      'memory',
+      { trigger: { on: 'after-step', step: 'propose' } },
+      /ambiguous/i,
+    ],
+    ['memory', { trigger: { on: 'loop-end' } }, /trigger/],
+    ['memory', { trigger: { on: 'loop-iteration' } }, /trigger/],
+    ['memory', { trigger: { on: 'experiment-end' } }, /trigger/],
     ['memory', { evidence: { window: 'cumulative' } }, /window/],
     [
       'reflection',
@@ -703,7 +757,21 @@ test('invalid evolution declarations, resources, filters and parallel triggers r
     ],
     ['memory', { targets: { include: ['absent'] } }, /unknown binding/],
     ['memory', { directory: './override.md' }, /directory/],
-    ['memory', { directory: './.rsi/private' }, /Protected/],
+    ['memory', { goal: './override.md' }, /goal/],
+    ['memory', { library: '../private' }, /library/i],
+    ['memory', { recommendation: { maxToolCalls: 0 } }, /maxToolCalls/],
+    [
+      'memory',
+      { recommendation: { config: { mode: 'foo' } } },
+      /additional properties.*config/,
+    ],
+    [
+      'memory',
+      { recommendation: { agentRef: 'absent' } },
+      /recommendation.agentRef/,
+    ],
+    ['memory', { recommendation: { agentRef: 'proposer' } }, /contract.agent/],
+    ['memory', { evidence: { maxMaterialBytes: 0 } }, /maxMaterialBytes/],
     [
       'reflection',
       { targets: { ...proposerTargets, exclude: { proposer: ['absent'] } } },

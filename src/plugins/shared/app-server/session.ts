@@ -1,3 +1,19 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { watchdogAccess } from '../../../shared/agent-delivery.js';
+import { nativeTask } from '../../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../native-agent/session.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeNative } from '../native-agent/observe.js';
@@ -12,12 +28,10 @@ import type {
   AgentOutput,
   AgentProcessLauncher,
   RuntimeContext,
-  JsonObject,
   JsonValue,
 } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
-import { writableAgentProject } from '../../../shared/agent-delivery.js';
 import { runAppServerProcess } from './process.js';
 
 const backendNames = { 'agent.codex': 'Codex', 'agent.trae': 'TRAE CLI' };
@@ -106,38 +120,13 @@ async function runSessionAttempt(
     type: 'function',
     ...tool,
   }));
-  const writable =
-    writableAgentProject in options.context &&
-    options.context[writableAgentProject] === true;
-  const checkWindowsSandbox =
-    !trae && process.platform === 'win32' && !writable;
+  const access =
+    watchdogAccess in options.context
+      ? options.context[watchdogAccess]
+      : undefined;
   const launchConfig = [
-    'approval_policy="never"',
     `project_root_markers=[${JSON.stringify(projectMarker)}]`,
   ];
-  // Set the default before explicit CLI options, scoped to this app-server.
-  if (!trae && writable) launchConfig.push('sandbox_mode="workspace-write"');
-  else if (checkWindowsSandbox)
-    launchConfig.push('sandbox_workspace_write.network_access=true');
-  const startThread = (
-    send: (message: JsonValue) => void,
-    policy: JsonObject,
-  ): void => {
-    send({
-      id: 2,
-      method: request.sessionId ? 'thread/resume' : 'thread/start',
-      params: {
-        cwd: options.directory,
-        ...(request.sessionId
-          ? { threadId: request.sessionId }
-          : {
-              ephemeral: !hasRoles && !resumable,
-              ...(dynamicTools?.length ? { dynamicTools } : {}),
-            }),
-        ...policy,
-      },
-    });
-  };
   const agentsDir = join(
     options.directory,
     trae ? '.trae' : '.codex',
@@ -279,50 +268,24 @@ async function runSessionAttempt(
       }
       if (message.method === undefined && message.id === 1) {
         send({ method: 'initialized' });
-        if (trae) {
-          startThread(send, {
-            approvalPolicy: 'never',
-            sandbox:
-              writable || request.capture?.length
-                ? 'workspace-write'
-                : 'read-only',
-          });
-        } else if (checkWindowsSandbox) {
-          send({
-            id: 4,
-            method: 'config/read',
-            params: { cwd: options.directory },
-          });
-        } else {
-          startThread(send, {});
-        }
-      } else if (
-        checkWindowsSandbox &&
-        message.method === undefined &&
-        message.id === 4
-      ) {
-        const configRead = object(message.result, 'Codex config/read');
-        const config = object(configRead.config, 'Codex config');
-        const origins = object(configRead.origins, 'Codex config origins');
-        const windows =
-          config.windows == null
-            ? {}
-            : object(config.windows, 'Codex Windows config');
-        if (
-          windows.sandbox === 'elevated' ||
-          windows.sandbox === 'unelevated'
-        ) {
-          startThread(send, { sandbox: 'workspace-write' });
-        } else if (
-          windows.sandbox == null &&
-          !Object.hasOwn(origins, 'windows.sandbox')
-        ) {
-          startThread(send, { sandbox: 'danger-full-access' });
-        } else {
-          throw new Error(
-            'Cannot determine the configured Windows Codex sandbox',
-          );
-        }
+        send({
+          id: 2,
+          method: request.sessionId ? 'thread/resume' : 'thread/start',
+          params: {
+            cwd: options.directory,
+            ...(access === 'inspect' && { sandbox: 'read-only' }),
+            ...(access === 'dangerous' && {
+              approvalPolicy: 'never',
+              sandbox: 'danger-full-access',
+            }),
+            ...(request.sessionId
+              ? { threadId: request.sessionId }
+              : {
+                  ephemeral: !hasRoles && !resumable,
+                  ...(dynamicTools?.length ? { dynamicTools } : {}),
+                }),
+          },
+        });
       } else if (message.method === undefined && message.id === 2) {
         const configuration = object(message.result);
         threadId = string(object(configuration.thread).id);
@@ -343,7 +306,7 @@ async function runSessionAttempt(
           native: { sessionId: threadId },
           event: {
             type: 'task.submitted',
-            text: request.message,
+            text: nativeTask(request),
           },
         });
         send({
@@ -351,7 +314,7 @@ async function runSessionAttempt(
           method: 'turn/start',
           params: {
             threadId,
-            input: [{ type: 'text', text: request.message }],
+            input: [{ type: 'text', text: nativeTask(request) }],
             cwd: options.directory,
           },
         });

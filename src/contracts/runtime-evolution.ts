@@ -1,9 +1,26 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { type PluginTargets, pluginTargetsSchema } from './plugin-evolution.js';
 import type { JsonObject } from './json.js';
 
-export type RuntimeEvolutionKind = 'memory' | 'reflection';
+export const runtimeEvolutionKinds = ['memory', 'reflection'] as const;
+export type RuntimeEvolutionKind = (typeof runtimeEvolutionKinds)[number];
 export type RuntimeEvolutionDeclaration = boolean | { configFile: string };
+const stepTriggers = ['before-step', 'after-step'] as const;
 export type RuntimeEvolutionTrigger = {
-  on: 'loop-iteration' | 'loop-end' | 'experiment-end' | 'after-step';
+  on: 'loop' | (typeof stepTriggers)[number];
   every: number;
   step?: string;
 };
@@ -38,11 +55,25 @@ type RuntimeEvolutionFile = {
   trigger?: Partial<RuntimeEvolutionTrigger>;
   evidence?: EvidenceDeclaration;
   implementation?: { contract?: string; ref?: string; config?: JsonObject };
-  goal?: string;
   budget?: RuntimeEvolutionBudget;
 };
-export type MemoryConfiguration = RuntimeEvolutionFile & {
-  directory?: string;
+export type MemoryRecommendation = {
+  agentRef?: string;
+  limit?: number;
+  timeoutSeconds?: number;
+  maxToolCalls?: number;
+};
+export type MemoryConfiguration = Omit<
+  RuntimeEvolutionFile,
+  'trigger' | 'budget'
+> & {
+  library?: string;
+  shared?: string;
+  sharedBranch?: string;
+  recommendation?: boolean | MemoryRecommendation;
+  trigger?: { on?: 'loop' | 'after-step'; every?: number; step?: string };
+  budget?: { timeoutSeconds?: number };
+  evidence?: EvidenceDeclaration & { maxMaterialBytes?: number };
   targets?: { include?: string[]; exclude?: string[] };
 };
 export type ResourceSelection = Record<string, string[] | '*'>;
@@ -73,12 +104,38 @@ export const reflectionParameterRulesSchema = {
   },
 };
 type ParameterSelection = Record<string, ReflectionParameterRules>;
+export type StrategyPermissions = {
+  policy?: true;
+  state?: true;
+  triggers?: RuntimeEvolutionKind[];
+};
+export const strategyPermissionFields = {
+  policy: { const: true },
+  state: { const: true },
+  triggers: {
+    type: 'array',
+    minItems: 1,
+    uniqueItems: true,
+    items: { enum: ['memory', 'reflection'] },
+  },
+};
 export type ReflectionConfiguration = RuntimeEvolutionFile & {
+  goal?: string;
   evidence?: EvidenceDeclaration & { window?: ReflectionEvidenceWindow };
-  targets: { exclude?: ResourceSelection } & (
-    | { include: ResourceSelection; parameters?: ParameterSelection }
-    | { include?: ResourceSelection; parameters: ParameterSelection }
-  );
+  targets?: StrategyPermissions & {
+    plugins?: PluginTargets;
+    config?: '*' | Record<string, string[]>;
+    include?: ResourceSelection;
+    exclude?: ResourceSelection;
+    parameters?: ParameterSelection;
+  };
+};
+
+export const reflectionConfigPathsSchema = {
+  type: 'array',
+  minItems: 1,
+  uniqueItems: true,
+  items: { type: 'string', pattern: '^/' },
 };
 
 const name = { type: 'string', minLength: 1, pattern: '\\S' };
@@ -96,11 +153,14 @@ export const runtimeEvolutionTriggerSchema = {
   type: 'object',
   properties: {
     on: {
-      enum: ['loop-iteration', 'loop-end', 'experiment-end', 'after-step'],
+      enum: ['loop', ...stepTriggers],
     },
     every: positive,
     step: name,
   },
+  if: { required: ['on'], properties: { on: { enum: [...stepTriggers] } } },
+  then: { required: ['step'] },
+  else: { not: { required: ['step'] } },
   additionalProperties: false,
 };
 export const runtimeEvolutionDeclarationSchema: JsonObject = {
@@ -116,7 +176,6 @@ export const runtimeEvolutionDeclarationSchema: JsonObject = {
 };
 const common = {
   trigger: runtimeEvolutionTriggerSchema,
-  goal: name,
   budget: {
     type: 'object',
     properties: {
@@ -146,9 +205,46 @@ export function runtimeEvolutionFileSchema(
   return {
     type: 'object',
     additionalProperties: false,
-    ...(kind === 'reflection' ? { required: ['targets'] } : {}),
+    ...(kind === 'memory'
+      ? { dependencies: { sharedBranch: ['shared'] } }
+      : {}),
     properties: {
       ...common,
+      ...(kind === 'memory'
+        ? {
+            library: name,
+            shared: name,
+            sharedBranch: name,
+            trigger: {
+              ...runtimeEvolutionTriggerSchema,
+              properties: {
+                ...runtimeEvolutionTriggerSchema.properties,
+                on: { enum: ['loop', 'after-step'] },
+              },
+            },
+            budget: {
+              ...common.budget,
+              properties: {
+                timeoutSeconds: common.budget.properties.timeoutSeconds,
+              },
+            },
+            recommendation: {
+              oneOf: [
+                { type: 'boolean' },
+                {
+                  type: 'object',
+                  additionalProperties: false,
+                  properties: {
+                    agentRef: name,
+                    limit: positive,
+                    maxToolCalls: positive,
+                    timeoutSeconds: common.budget.properties.timeoutSeconds,
+                  },
+                },
+              ],
+            },
+          }
+        : { goal: name }),
       evidence: {
         type: 'object',
         additionalProperties: false,
@@ -156,7 +252,7 @@ export function runtimeEvolutionFileSchema(
           view: { enum: [...runtimeEvolutionEvidenceViews] },
           ...(kind === 'reflection'
             ? { window: { enum: [...runtimeEvolutionEvidenceWindows] } }
-            : {}),
+            : { maxMaterialBytes: positive }),
           includeBindings: runtimeEvolutionNames,
           excludeBindings: runtimeEvolutionNames,
           includeSteps: runtimeEvolutionNames,
@@ -172,7 +268,6 @@ export function runtimeEvolutionFileSchema(
         },
         additionalProperties: false,
       },
-      ...(kind === 'memory' ? { directory: name } : {}),
       targets: {
         type: 'object',
         additionalProperties: false,
@@ -184,8 +279,28 @@ export function runtimeEvolutionFileSchema(
               },
             }
           : {
-              anyOf: [{ required: ['include'] }, { required: ['parameters'] }],
+              anyOf: [
+                { required: ['include'] },
+                { required: ['plugins'] },
+                { required: ['parameters'] },
+                { required: ['config'] },
+                ...Object.keys(strategyPermissionFields).map((key) => ({
+                  required: [key],
+                })),
+              ],
               properties: {
+                ...strategyPermissionFields,
+                plugins: pluginTargetsSchema,
+                config: {
+                  oneOf: [
+                    { const: '*' },
+                    {
+                      type: 'object',
+                      minProperties: 1,
+                      additionalProperties: reflectionConfigPathsSchema,
+                    },
+                  ],
+                },
                 include: { ...resources, minProperties: 1 },
                 exclude: resources,
                 parameters: {

@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { gymTransport } from '../transport.js';
 import { getLogger } from '@logtape/logtape';
 import type {
   AgentbenchInput,
@@ -50,37 +65,15 @@ export async function createGym(
       const startedAt = new Date().toISOString();
       return context.withInstance(
         candidateRef,
-        'agentbundle',
+        'harness',
         async (execution): Promise<AgentbenchOutput> => {
           context.signal.throwIfAborted();
-          const bundleDigest =
-            typeof execution.bundleDigest === 'string' &&
-            execution.bundleDigest.length > 0
-              ? execution.bundleDigest
-              : null;
-          if (bundleDigest === null)
-            throw new Error(
-              'gym evaluation requires a ready AgentBundle instance with bundleDigest',
-            );
-          const directory =
-            typeof execution.directory === 'string' &&
-            execution.directory.length > 0
-              ? execution.directory
-              : null;
-          const bundleKind =
-            typeof execution.bundleKind === 'string' &&
-            execution.bundleKind.length > 0
-              ? execution.bundleKind
-              : null;
-          if (directory === null || bundleKind === null)
-            throw new Error(
-              'gym evaluation requires the acquired bundle directory and kind so the Gym adapter can install the candidate',
-            );
-
+          await using transfer = await gymTransport(execution);
+          const { directory, candidateKind, candidateDigest } = transfer;
           const key = submissionKey(candidateRef, settings, taskIds);
           const saved = await readGymSubmission(context.facts, key);
           const existing =
-            saved?.candidateDigest === bundleDigest ? saved : null;
+            saved?.candidateDigest === candidateDigest ? saved : null;
 
           let outcome: GymEvalOutcome | null = null;
           let failure: JsonObject | null = null;
@@ -122,7 +115,7 @@ export async function createGym(
                 record(
                   key,
                   candidateRef,
-                  bundleDigest,
+                  candidateDigest,
                   settings.baseUrl,
                   'prepared',
                   null,
@@ -135,10 +128,16 @@ export async function createGym(
                 `submitting ${taskIds.length} tasks to gym`,
               );
               outcome = await client.evaluate(
-                nativeRequest(candidateRef, bundleDigest, taskIds, settings, {
-                  directory,
-                  kind: bundleKind,
-                }),
+                nativeRequest(
+                  candidateRef,
+                  candidateDigest,
+                  taskIds,
+                  settings,
+                  {
+                    directory,
+                    kind: candidateKind,
+                  },
+                ),
                 context.signal,
                 {
                   onPending,
@@ -153,7 +152,7 @@ export async function createGym(
                       record(
                         key,
                         candidateRef,
-                        bundleDigest,
+                        candidateDigest,
                         settings.baseUrl,
                         'submitted',
                         evalId,
@@ -166,11 +165,11 @@ export async function createGym(
             }
             if (
               outcome.candidateDigest !== null &&
-              outcome.candidateDigest !== bundleDigest
+              outcome.candidateDigest !== candidateDigest
             )
               failure = {
                 name: 'GymResultMismatch',
-                message: `Gym returned candidate digest ${outcome.candidateDigest}, expected ${bundleDigest}`,
+                message: `Gym returned candidate digest ${outcome.candidateDigest}, expected ${candidateDigest}`,
                 phase: 'result',
                 evalId: outcome.evalId,
                 submitted: true,
@@ -181,7 +180,7 @@ export async function createGym(
               record(
                 key,
                 candidateRef,
-                bundleDigest,
+                candidateDigest,
                 settings.baseUrl,
                 'completed',
                 outcome.evalId,
@@ -196,7 +195,7 @@ export async function createGym(
                 record(
                   key,
                   candidateRef,
-                  bundleDigest,
+                  candidateDigest,
                   settings.baseUrl,
                   error.details.outcomeUnknown ? 'unknown' : 'rejected',
                   error.details.evalId,
@@ -207,7 +206,7 @@ export async function createGym(
 
           const result = await recordGymMeasurement(context, {
             candidateRef,
-            bundleDigest,
+            candidateDigest,
             baseUrl: settings.baseUrl,
             config: settings,
             taskIds,
@@ -234,7 +233,7 @@ export async function createGym(
 
 function nativeRequest(
   candidateRef: string,
-  bundleDigest: string,
+  candidateDigest: string,
   taskIds: string[],
   settings: GymConfig,
   candidate: { directory: string; kind: string },
@@ -242,7 +241,7 @@ function nativeRequest(
   const defaults = settings.requestDefaults;
   return {
     candidateId: candidateRef,
-    candidateDigest: bundleDigest,
+    candidateDigest,
     candidateDir: candidate.directory,
     candidateKind: candidate.kind,
     adapter: defaults.adapter,

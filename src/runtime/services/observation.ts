@@ -1,3 +1,23 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { strategyChanges } from '../evolution/strategy-diff.js';
+import {
+  historicalSource,
+  executionTrace,
+  pluginEvidence,
+} from './revision-observation.js';
 import {
   ExperimentReader,
   compareCalls,
@@ -73,6 +93,7 @@ import { safeId } from '../storage/index.js';
 import type { PolicyStructure } from '../../shared/observation/policy-structure.js';
 import { queryPolicyStructure } from './policy-structure-query.js';
 import { isExecutionActive } from '../manager/execution-lock.js';
+import { revisionParameterPaths } from '../evolution/parameters.js';
 import { isEvolutionInProgress, revisionDepths } from '../evolution/records.js';
 
 function restrictedFile(path: string): boolean {
@@ -187,6 +208,23 @@ export async function includeWatchdogStartups(
 }
 
 /** Reads recorded facts without interpreting Policy outputs. */
+function officialScores(
+  source: JsonObject,
+): NonNullable<ExperimentOverview['official']> {
+  const { score, testScore, adoptionCount, pendingValidations } = source;
+  if (
+    typeof score !== 'number' ||
+    typeof adoptionCount !== 'number' ||
+    typeof pendingValidations !== 'number'
+  )
+    throw new Error('Invalid official summary');
+  return {
+    score,
+    testScore: typeof testScore === 'number' ? testScore : null,
+    adoptionCount,
+    pendingValidations,
+  };
+}
 export class ObservationQueries {
   private readonly artifactsFor: (id: string) => ReportArtifacts;
   constructor(
@@ -236,13 +274,32 @@ export class ObservationQueries {
     return { directory: this.directory ? resolve(this.directory) : null };
   }
 
-  /** The saved declaration only: no source files, artifact reads or resource restoration. */
-  async policyStructure(id: string): Promise<PolicyStructure> {
+  /** Read only committed definitions and the selected experiment’s immutable revision. */
+  async policyStructure(
+    id: string,
+    revisionRef?: string,
+  ): Promise<PolicyStructure> {
     await this.experiment(id);
+    let revision: JsonObject | undefined;
+    if (revisionRef !== undefined) {
+      await this.assertRevision(id, revisionRef);
+      revision = await this.records(id).read('revisions', revisionRef);
+      if (revision.ref !== revisionRef)
+        throw new Error('Revision identity mismatch');
+    }
     return queryPolicyStructure(id, {
+      ...(revision
+        ? {
+            applyRevision: (source) =>
+              historicalSource(source, revision!, this.artifactsFor(id)),
+          }
+        : {}),
       readDefinition: () => this.records(id).read('definitions', id),
       collectSecrets: async (locked) =>
-        payloadSecrets(locked, await this.secrets(id)),
+        payloadSecrets(
+          locked,
+          payloadSecrets(revision, await this.secrets(id)),
+        ),
       clean: (value, secrets, redactKeys) =>
         this.clean(value, secrets, redactKeys),
       isSecretField: (field) => secretField.test(field),
@@ -378,6 +435,34 @@ export class ObservationQueries {
     return paths;
   }
 
+  private async revisionSnapshots(id: string): Promise<JsonObject[]> {
+    const journal = this.records(id).journal;
+    if (!journal) return this.owned('revisions', id);
+    const index = await journal.index();
+    const snapshots: JsonObject[] = [];
+    for (const ref of index.objects.get('revisions')?.keys() ?? []) {
+      try {
+        snapshots.push(await journal.published(index, 'revisions', ref));
+      } catch (error) {
+        if (
+          !(
+            error instanceof SyntaxError ||
+            (error instanceof Error &&
+              error.message.startsWith('Missing committed revisions record'))
+          )
+        )
+          throw error;
+        snapshots.push({
+          ref,
+          kind: 'unavailable',
+          status: 'unknown',
+          reason: 'Historical revision snapshot unavailable',
+        });
+      }
+    }
+    return snapshots;
+  }
+
   async evolution(
     id: string,
     collection: 'revisions' | 'memories',
@@ -385,10 +470,9 @@ export class ObservationQueries {
     const [secrets, runs, snapshots] = await Promise.all([
       this.secrets(id),
       this.owned('evolution-runs', id),
-      this.owned(
-        collection === 'memories' ? 'memory-revisions' : collection,
-        id,
-      ),
+      collection === 'memories'
+        ? this.owned('memory-revisions', id)
+        : this.revisionSnapshots(id),
     ]);
     const memory = collection === 'memories';
     const depths = memory ? undefined : revisionDepths(snapshots);
@@ -403,11 +487,84 @@ export class ObservationQueries {
         snapshot.artifactRef ?? snapshot.resourceRef,
       ]),
     );
+    const byRef = new Map(snapshots.map((s) => [s.ref, s]));
+    const traces = new Map<string, JsonObject[]>();
+    const firstCalls = new Map<string, Map<string, JsonObject>>();
+    if (!memory && snapshots.length) {
+      const journal = this.records(id).journal;
+      const calls = journal
+        ? [...(await journal.index()).attempts.values()]
+        : await this.ownedReceipts(id);
+      const initial = snapshots.find((r) => r.kind === 'initial')?.ref;
+      for (const call of calls.sort(compareCalls)) {
+        const policyRef = call.policyRevisionRef ?? call.revisionRef ?? initial;
+        if (
+          typeof policyRef === 'string' &&
+          artifacts.has(policyRef) &&
+          call.parentCallId === 'root' &&
+          String(call.path).startsWith('steps/')
+        ) {
+          const trace = traces.get(policyRef) ?? [];
+          trace.push(executionTrace(call));
+          traces.set(policyRef, trace);
+        }
+        const { revisionRef, bindingId } = call;
+        if (
+          typeof revisionRef !== 'string' ||
+          typeof bindingId !== 'string' ||
+          !artifacts.has(revisionRef)
+        )
+          continue;
+        const byBinding =
+          firstCalls.get(revisionRef) ?? new Map<string, JsonObject>();
+        const previous = byBinding.get(bindingId);
+        if (!previous || compareCalls(call, previous) < 0)
+          byBinding.set(bindingId, call);
+        firstCalls.set(revisionRef, byBinding);
+      }
+    }
+    const details = (run: JsonObject | undefined): JsonObject => ({
+      evolutionId: run?.evolutionId ?? null,
+      finishedAt: optionalText(run?.finishedAt),
+      evidenceViewRef: optionalText(run?.evidenceViewRef),
+      evidenceView: optionalText(run?.evidenceView),
+      authority: optionalText(run?.authority),
+      grants: run?.grants ?? [],
+      triggerOn: optionalText(run?.triggerOn),
+      triggerCount:
+        typeof run?.triggerCount === 'number' ? run.triggerCount : null,
+      triggerEvery:
+        typeof run?.triggerEvery === 'number' ? run.triggerEvery : null,
+      inProgress: isEvolutionInProgress(run?.status),
+    });
+    const plugins = new Map<JsonValue | undefined, JsonObject[]>();
+    if (
+      !memory &&
+      snapshots.some(
+        (entry) => entry.transition && object(entry.transition).plugins,
+      )
+    ) {
+      const [calls, loads, repairs] = await Promise.all([
+        this.ownedReceipts(id),
+        this.owned('plugin-loads', id),
+        this.owned('plugin-repairs', id),
+      ]);
+      for (const entry of snapshots)
+        if (entry.transition)
+          plugins.set(entry.ref, pluginEvidence(entry, calls, loads, repairs));
+    }
     const records: JsonObject[] = snapshots.map((entry) => {
-      const run = attempts.get(entry.evolutionId);
-      if (memory) attempts.delete(entry.evolutionId);
+      const run =
+        attempts.get(entry.evolutionId) ??
+        (entry.kind === 'unavailable'
+          ? [...attempts.values()].find(
+              (r) => r.reflectionRevisionRef === entry.ref,
+            )
+          : undefined);
+      if (run) attempts.delete(run.evolutionId);
       return {
         id: entry.ref ?? null,
+        ...details(run),
         ...(memory
           ? { binding: 'memory' }
           : {
@@ -418,44 +575,113 @@ export class ObservationQueries {
                   }
                 : { binding: entry.binding ?? null }),
               depth: depths!.get(String(entry.ref)) ?? 0,
+              hasStrategy: !!entry.strategy,
+              configChanges: entry.configChanges ?? [],
+              strategyChanges: strategyChanges(
+                entry,
+                byRef.get(entry.parentRef),
+              ),
+              continuation: entry.continuation ?? [],
+              restoredFrom: entry.restoredFrom ?? null,
+              executions: traces.get(String(entry.ref)) ?? [],
+              ...(plugins.has(entry.ref)
+                ? { plugins: plugins.get(entry.ref)! }
+                : {}),
+              snapshotMissing: entry.kind === 'unavailable',
+              firstCalls: [
+                ...(firstCalls.get(String(entry.ref))?.values() ?? []),
+              ]
+                .filter(
+                  (call) =>
+                    Array.isArray(entry.changedBindings) &&
+                    entry.changedBindings.includes(string(call.bindingId)),
+                )
+                .map((call) => ({
+                  bindingId: string(call.bindingId),
+                  callId: string(call.callId),
+                  path: optionalText(call.path),
+                })),
+              hasConfiguration: revisionParameterPaths(entry).length > 0,
+              hasResources:
+                !Array.isArray(entry.sourceRoots) ||
+                entry.sourceRoots.length > 0,
             }),
         kind: entry.kind ?? 'legacy',
         parentRef: entry.parentRef ?? null,
         parentArtifactRef:
           entry.parentArtifactRef ?? artifacts.get(entry.parentRef) ?? null,
         resourceRef: entry.artifactRef ?? entry.resourceRef ?? null,
-        reason: entry.reason ?? run?.reason ?? null,
+        reason: run?.reason ?? entry.reason ?? null,
         status: run?.status ?? entry.status ?? 'unknown',
         path: run?.triggerPath ?? entry.triggerPath ?? null,
         startedAt: run?.startedAt ?? entry.startedAt ?? null,
         callId: run?.callId ?? entry.callId ?? null,
       };
     });
-    if (memory)
-      for (const run of attempts.values())
-        records.push({
-          id: run.evolutionId ?? null,
-          binding: 'memory',
-          kind: 'attempt',
-          inProgress: isEvolutionInProgress(run.status),
-          parentRef: run.parentRef ?? null,
-          parentArtifactRef: run.parentArtifactRef ?? null,
-          resourceRef: null,
-          reason: run.reason ?? null,
-          status: run.status ?? 'unknown',
-          path: run.triggerPath ?? null,
-          callId: run.callId ?? null,
-          startedAt: run.startedAt ?? null,
-        });
+    for (const run of attempts.values())
+      records.push({
+        id: run.evolutionId ?? null,
+        binding: memory ? 'memory' : null,
+        kind: 'attempt',
+        ...(typeof run.library === 'string'
+          ? {
+              library: run.library,
+              trigger: run.trigger ?? null,
+              warnings: run.warnings ?? [],
+              results: Array.isArray(run.results)
+                ? run.results.map((entry) => {
+                    const { origin, callId, status, reason } = object(entry);
+                    return { origin, callId, status, reason };
+                  })
+                : [],
+            }
+          : {}),
+        ...details(run),
+        parentRef: run.parentRef ?? null,
+        parentArtifactRef: run.parentArtifactRef ?? null,
+        resourceRef: null,
+        reason: run.reason ?? null,
+        status: run.status ?? 'unknown',
+        path: run.triggerPath ?? null,
+        callId: run.callId ?? null,
+        startedAt: run.startedAt ?? null,
+      });
     records.sort(
       (a, b) =>
-        Number(b.depth ?? 0) - Number(a.depth ?? 0) ||
         String(b.startedAt ?? '').localeCompare(String(a.startedAt ?? '')) ||
+        Number(b.depth ?? 0) - Number(a.depth ?? 0) ||
         String(a.id).localeCompare(String(b.id)),
     );
     return records.map((record) => object(this.clean(record, secrets)));
   }
 
+  async adaptive(id: string): Promise<JsonObject> {
+    const experiment = await this.experiment(id, true);
+    const revisions = await this.evolution(id, 'revisions');
+    const official = object(experiment.official ?? {});
+    const usage = object(experiment.usage ?? {});
+    return {
+      experimentId: id,
+      status: experiment.status ?? 'unknown',
+      revisions,
+      official:
+        typeof official.score === 'number'
+          ? {
+              score: official.score,
+              testScore: official.testScore ?? null,
+              incumbentRef: official.incumbentRef ?? null,
+              adoptionCount: official.adoptionCount ?? 0,
+              pendingValidations: official.pendingValidations ?? null,
+              receipts: official.receipts ?? [],
+              testReceipts: official.testReceipts ?? [],
+            }
+          : null,
+      usage: Object.fromEntries(
+        Object.entries(usage).filter(([, v]) => typeof v === 'number'),
+      ),
+      knownTokens: typeof usage.tokens === 'number' ? usage.tokens : null,
+    };
+  }
   async assertRevision(id: string, ref: string): Promise<void> {
     await this.assertSnapshot('revisions', id, ref);
   }
@@ -790,7 +1016,14 @@ export class ObservationQueries {
           attemptId: string(object(record.failedCall).attemptId),
         },
       }),
+      ...(typeof record.reflectionEnabled === 'boolean' && {
+        reflectionEnabled: record.reflectionEnabled,
+      }),
       observedAt: new Date().toISOString(),
+      ...(record.evolution &&
+      typeof object(record.evolution).memoryLibrary === 'string'
+        ? { memoryLibrary: string(object(record.evolution).memoryLibrary) }
+        : {}),
       ...(declaration === false && { watchdogConfig: false as const }),
       ...(config && {
         watchdogConfig: {
@@ -824,6 +1057,9 @@ export class ObservationQueries {
           }
         : {}),
       usage,
+      ...(record.official && typeof object(record.official).score === 'number'
+        ? { official: officialScores(object(record.official)) }
+        : {}),
       limits: numbers(record.recipe ? object(record.recipe).budget : undefined),
     };
   }
@@ -855,6 +1091,7 @@ export class ObservationQueries {
           'bindingId',
           'memoryRef',
           'revisionRef',
+          'policyRevisionRef',
           'pluginId',
           'contractId',
           'path',
@@ -866,6 +1103,13 @@ export class ObservationQueries {
         ])
           if (entry[key] !== undefined) compact[key] = entry[key];
         const metadata = entry.metadata;
+        if (
+          metadata &&
+          typeof metadata === 'object' &&
+          !Array.isArray(metadata) &&
+          metadata.memory
+        )
+          compact.metadata = { memory: metadata.memory };
         if (
           metadata &&
           typeof metadata === 'object' &&
@@ -887,6 +1131,11 @@ export class ObservationQueries {
     return pendingScan;
   }
 
+  private async ownedReceipts(id: string): Promise<JsonObject[]> {
+    const records: JsonObject[] = [];
+    for await (const entry of this.scanOwned('calls', id)) records.push(entry);
+    return records;
+  }
   private async owned(kind: string, id: string): Promise<JsonObject[]> {
     if (kind === 'calls') return this.compactCalls(id);
     const records: JsonObject[] = [];
@@ -899,8 +1148,33 @@ export class ObservationQueries {
     paths = new Map<string, string>(),
   ): CallSummary {
     const error = record.error ?? record.errorPreview;
+    const metadata = record.metadata;
+    const memory =
+      metadata && typeof metadata === 'object' && !Array.isArray(metadata)
+        ? metadata.memory
+        : undefined;
     return {
       callId: string(record.callId),
+      ...(memory &&
+      typeof memory === 'object' &&
+      !Array.isArray(memory) &&
+      typeof memory.library === 'string' &&
+      typeof memory.status === 'string' &&
+      typeof memory.reason === 'string' &&
+      typeof memory.durationMs === 'number' &&
+      typeof memory.toolCalls === 'number' &&
+      typeof memory.injected === 'number'
+        ? {
+            memory: {
+              library: memory.library,
+              status: memory.status,
+              reason: redactText(memory.reason, secrets),
+              durationMs: memory.durationMs,
+              toolCalls: memory.toolCalls,
+              injected: memory.injected,
+            },
+          }
+        : {}),
       ...(this.facts.forExperiment ? { attemptId: attemptKey(record) } : {}),
       parentCallId: optionalText(record.parentCallId),
       bindingId: string(record.bindingId),
@@ -908,6 +1182,9 @@ export class ObservationQueries {
       contractId: optionalText(record.contractId),
       path: optionalText(record.path),
       revisionRef: optionalText(record.revisionRef),
+      ...(typeof record.policyRevisionRef === 'string'
+        ? { policyRevisionRef: record.policyRevisionRef }
+        : {}),
       memoryRef: optionalText(
         record.memoryRef ??
           record.memoryVersion ??
@@ -1239,8 +1516,44 @@ export class ObservationQueries {
       record.input ?? null,
       await this.secrets(id),
     );
+    const summary = this.call(record, secrets, await this.evolutionPaths(id));
+    const memory: Pick<CallDetail, 'memoryFindings' | 'memoryQueries'> = {};
+    if (summary.memory || record.bindingId === '_recommender') {
+      const input = object(record.input ?? {});
+      const findings = object(input.memory ?? {}).findings;
+      if (Array.isArray(findings))
+        memory.memoryFindings = findings.map((raw) => {
+          const item = object(this.clean(raw, secrets));
+          return {
+            id: string(item.id),
+            experienceId: string(item.experienceId),
+            topic: string(item.topic),
+            finding: string(item.finding),
+            updatedAt: string(item.updatedAt),
+            conditions: item.conditions
+              ? JSON.stringify(item.conditions, null, 2)
+              : null,
+            advice: optionalText(item.advice),
+            ...(typeof item.total === 'number' &&
+            typeof item.injected === 'number'
+              ? { injected: item.injected, total: item.total }
+              : {}),
+          };
+        });
+      const queries = object(record.metadata ?? {}).memoryQueries;
+      if (Array.isArray(queries))
+        memory.memoryQueries = queries.map((raw) => {
+          const query = object(raw);
+          return {
+            name: string(query.name),
+            status: string(query.status),
+            input: JSON.stringify(this.clean(query.input ?? {}, secrets)),
+          };
+        });
+    }
     return {
-      ...this.call(record, secrets, await this.evolutionPaths(id)),
+      ...summary,
+      ...memory,
       input: this.preview(record.input, secrets),
       output: this.preview(record.output, secrets),
     };

@@ -1,3 +1,17 @@
+# Copyright 2026 Huawei Technologies Co., Ltd.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 """Run with a CPU PyTorch interpreter; the recorded-call adapter needs no NPU here."""
 
 from pathlib import Path
@@ -12,7 +26,7 @@ import torch
 
 root = Path(__file__).resolve().parents[2]
 # The installed SDK places this module next to its evaluator worker.
-runtime = root / "node_modules/arsi-evaluator/dist/plugins/benchmarks/operator/kernel/runtime"
+runtime = root / "node_modules/arsi-evaluator/dist/domains/operator/benchmarks/kernel/runtime"
 sys.path.insert(0, str(runtime))
 prepare_calls = runpy.run_path(
     str(root / "examples/artifacts/kernel/bias-gelu-ascendc/replay.py")

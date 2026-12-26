@@ -1,8 +1,27 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type {
   ExperimentRecords,
   OperationCharge,
   CallOutcome,
 } from '../storage/experiment-records.js';
+import { activeTools } from '../services/agent-execution/runtime-tools.js';
+import {
+  isEvolutionBinding,
+  scopeEvolutionCall,
+} from '../evolution/bindings.js';
 import { persistFact } from '../storage/persistence-error.js';
 import {
   AgentDeliveryIncompleteError,
@@ -15,8 +34,6 @@ import { agentContract } from '../../contracts/index.js';
 import { artifactSelectorContract } from '../../contracts/plugin-types/selector-artifacts.js';
 import { metricSelectorContract } from '../../contracts/plugin-types/selector-metrics.js';
 import { assertOwnedAgentProject } from '../../shared/agent-project.js';
-import { pinnedMemory } from '../evolution/memory-delivery.js';
-import type { ActiveMemory } from '../evolution/memory.js';
 import type {
   Binding,
   RuntimeContext,
@@ -40,6 +57,7 @@ import {
   selectionLogDetails,
 } from '../../shared/call-log.js';
 import type { Registry } from '../registry/index.js';
+import { matchesRepair } from '../evolution/plugin-repair.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
   agentDeliveryKey,
@@ -49,11 +67,24 @@ import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js
 
 const logger = getLogger(['arsi', 'runtime', 'manager']);
 
-interface CallExecutorOptions {
+export interface CallSources {
+  policySources: string[];
+  policySourceBase?: string;
+}
+
+export interface CallExecutorOptions {
+  policyRejections?: boolean;
+  evidenceTime?: () => number;
   records: ExperimentRecords;
+  protocolDigest?: string;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
-  memoryForBinding?(bindingId: string): ActiveMemory | null;
+  policyRevision?(): string | null;
+  repairs?: ReadonlyMap<string, JsonObject>;
+  grantedFields?(binding: string): string[];
+  sources?: ReadonlyMap<string, CallSources>;
+  /** Keep the call's logical identity while leasing the selected live binding. */
+  aliases?: ReadonlyMap<string, string>;
   retryCalls?: ReadonlyMap<string, JsonObject>;
   retryRef?: string;
   onReusedCall?(receipt: JsonObject): void;
@@ -85,7 +116,7 @@ export interface CallExecutor {
   readonly pending: number;
   close(): void;
   idle(): Promise<void>;
-  unconfirmed(): Promise<void>;
+  unconfirmed(): Promise<string[]>;
 }
 
 interface AgentCallOptions {
@@ -221,8 +252,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     let definition: OperationDefinition;
     let agentInput: JsonObject | undefined;
     let project: string | undefined;
+    const instanceId = options.aliases?.get(bindingId) ?? bindingId;
     try {
-      const selected = options.binding(bindingId);
+      const selected = options.binding(instanceId);
       if (!selected) throw new Error(`Unknown binding ${bindingId}`);
       definition = options.registry.get(selected.plugin);
       json(input);
@@ -303,17 +335,22 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       return output;
     };
     const evolutionCall =
-      bindingId === '_memory' ||
-      bindingId === '_reflection' ||
-      optionalCalls.has(caller.callId);
-    const memory = evolutionCall
-      ? null
-      : (options.memoryForBinding?.(bindingId) ?? null);
+      isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
+    const canReject =
+      options.policyRejections &&
+      caller.callId === 'root' &&
+      path?.startsWith('steps/ts-');
+    let handledRejection: OperationRejectedError | undefined;
+    function rejection(name: string, message: string): OperationRejectedError {
+      const error =
+        name === 'AgentDeliveryIncompleteError'
+          ? new AgentDeliveryIncompleteError(message)
+          : new OperationRejectedError(message);
+      return Object.assign(error, { name });
+    }
     let failedReceipt: { callId: string; attemptId: string } | undefined;
     const job = (async (): Promise<JsonValue> => {
-      let ctx: RuntimeContext = context(bindingId, callId, caller).extend({
-        [pinnedMemory]: memory,
-      });
+      let ctx = scopeEvolutionCall(context(bindingId, callId, caller));
       const parentSignal = ctx.signal;
       if (deadlineSignal)
         ctx = ctx.extend({ signal: deadlineSignal, [timedAgentCall]: callId });
@@ -335,9 +372,46 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ? options.onReusedCall
           : undefined;
       // Read the active binding after the receipt lookup, in the same turn as lease acquisition.
-      const binding = options.binding(bindingId);
+      const binding = options.binding(instanceId);
       if (!binding) throw new Error(`Unknown binding ${bindingId}`);
-      const revisionRef = options.revisionRefs[bindingId];
+      const revisionRef = options.revisionRefs[instanceId];
+      const policyRevisionRef = options.policyRevision?.();
+      const bindingConfigDigest =
+        policyRevisionRef !== undefined ? digest(binding.config) : undefined;
+      const repair = options.repairs?.get(callId);
+      const repaired =
+        prior && matchesRepair(repair, prior, policyRevisionRef, input);
+      if (
+        prior &&
+        policyRevisionRef !== undefined &&
+        !agentInput &&
+        path?.startsWith('steps/') &&
+        (prior.path !== path ||
+          prior.bindingId !== bindingId ||
+          prior.contractId !== definition.contract.id ||
+          (!repaired &&
+            (prior.pluginId !== binding.plugin ||
+              prior.policyRevisionRef !== policyRevisionRef ||
+              prior.bindingConfigDigest !== bindingConfigDigest ||
+              prior.revisionRef !== (revisionRef ?? null))) ||
+          digest(prior.input) !== digest(input))
+      )
+        throw new Error(
+          'Saved call does not match the active Policy at ' + path,
+        );
+      if (
+        prior &&
+        policyRevisionRef !== undefined &&
+        !agentInput &&
+        (prior.status === 'unknown' || prior.status === 'running')
+      )
+        throw Object.assign(
+          new Error(
+            'Cannot repeat a call with an unconfirmed outcome: ' +
+              (path ?? callId),
+          ),
+          { status: 'unknown' },
+        );
       const sameRequest =
         !prior ||
         !options.retryRef ||
@@ -350,10 +424,23 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           agentInput,
           projectArtifactRef,
         );
+      if (
+        canReject &&
+        sameRequest &&
+        prior?.status === 'failed' &&
+        typeof prior.policyRejection === 'string' &&
+        typeof prior.error === 'string'
+      ) {
+        ctx.signal.throwIfAborted();
+        handledRejection = rejection(prior.policyRejection, prior.error);
+        throw handledRejection;
+      }
       if (sameRequest && prior?.status === 'succeeded') {
         const output = checkedOutput(prior.output);
         if (agentInput?.capture)
           await verifyEditSnapshot(ctx, string(object(output).snapshotRef));
+        if (agentInput)
+          activeTools(ctx)?.restoreReceipt?.(object(prior.metadata ?? {}));
         if (agentInput && caller.callId !== 'root')
           await records.reuseAgent(prior, caller.idempotencyKey);
         reportReuse?.(prior);
@@ -423,7 +510,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           },
         });
       }
-      const lease = await options.operation(bindingId, binding);
+      const lease = await options.operation(instanceId, binding);
       ctx = ctx.extend({ event: lease.event });
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
@@ -465,16 +552,31 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             directory: join(ctx.directory, 'attempts', attemptId),
           });
         }
+        // Keep the scoped identity even when the process stops before tool
+        // metadata can be published with the final receipt.
+        const toolKey = agentInput && activeTools(ctx)?.replayKey;
         const receipt: JsonObject = {
           ...info,
+          ...(options.protocolDigest
+            ? { protocolDigest: options.protocolDigest }
+            : {}),
+          ...(path ? options.sources?.get(path) : undefined),
           pluginId: binding.plugin,
+          ...(binding.plugin.startsWith('generated.') &&
+          definition.implementationDigest
+            ? { pluginArtifactDigest: definition.implementationDigest }
+            : {}),
           contractId: definition.contract.id,
           status: 'running',
+          ...(policyRevisionRef !== undefined
+            ? { policyRevisionRef, bindingConfigDigest: bindingConfigDigest! }
+            : {}),
           input,
           ...(deliveryKey
             ? {
                 agentBindingDigest: digest(binding.config),
                 agentDeliveryKey: deliveryKey,
+                ...(toolKey ? { agentToolKey: toolKey } : {}),
                 ...(traceAttemptId ? { traceAttemptId } : {}),
               }
             : {}),
@@ -484,17 +586,14 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             : {
                 agentProjectArtifactRef: projectArtifactRef,
               }),
-          startedAt: new Date().toISOString(),
+          startedAt: new Date(
+            options.evidenceTime?.() ?? Date.now(),
+          ).toISOString(),
           ...(recoveredFrom ? { recoveredFrom } : {}),
           ...(options.retryRef ? { retryRef: options.retryRef } : {}),
           ...(attemptId ? { attemptId } : {}),
+          ...(repaired ? { repairId: repair!.id! } : {}),
         };
-        const startAttempt = async (operation?: OperationCharge) => {
-          await mkdir(ctx.directory, { recursive: true });
-          await records.startCall(receipt, operation, prior ?? undefined);
-        };
-        if (traceAttemptId) await startAttempt();
-        else await admit(ctx, startAttempt);
         const applicationAction =
           bindingId === '_application' ? object(input).action : undefined;
         const label = callLabel(
@@ -513,18 +612,43 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           const durationMs = performance.now() - start;
           return { durationMs, duration: formatDuration(durationMs) };
         };
-        logger.debug('Running {label}', { ...info, label, activeTask });
         let committed = false;
+        const reported = new Set<string>();
+        const granted =
+          revisionRef && !evolutionCall
+            ? options.grantedFields?.(bindingId)
+            : undefined;
+        ctx = ctx.extend({
+          reportRevisionUse(...pointers: string[]) {
+            for (const pointer of pointers)
+              if (granted?.includes(pointer)) reported.add(pointer);
+          },
+        });
         // Serialize final receipts with any late settlement after a cleanup timeout.
         let writes = Promise.resolve();
         const commit = (value: CallOutcome): Promise<boolean> => {
           const write = writes.then(async () => {
             if (committed) return false;
+            const toolMetadata =
+              agentInput &&
+              activeTools(ctx)?.receiptMetadata?.(bindingId, agentInput);
             await records.finishCall(receipt, {
               ...value,
-              finishedAt: new Date().toISOString(),
+              ...(reported.size ? { usedRevisionFields: [...reported] } : {}),
+              ...(toolMetadata
+                ? {
+                    metadata: {
+                      ...object(receipt.metadata ?? {}),
+                      ...toolMetadata,
+                    },
+                  }
+                : {}),
+              finishedAt: new Date(
+                options.evidenceTime?.() ?? Date.now(),
+              ).toISOString(),
             });
             committed = true;
+            uncertain.delete(callId);
             return true;
           });
           writes = write.then(
@@ -533,7 +657,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           );
           return write;
         };
-        uncertain.set(callId, async () => {
+        const markUnknown = async (): Promise<void> => {
           if (
             await commit({
               status: 'unknown',
@@ -558,7 +682,28 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               options.diagnose('rsi/call-unknown', error);
             }
           }
-        });
+        };
+        const startAttempt = async (operation?: OperationCharge) => {
+          await mkdir(ctx.directory, { recursive: true });
+          if (!accepting)
+            throw new Error('Experiment no longer accepts business calls');
+          const opening = records.startCall(
+            receipt,
+            operation,
+            prior ?? undefined,
+          );
+          // A terminal receipt must follow its start, even if cancellation came first.
+          uncertain.set(callId, () => opening.then(markUnknown));
+          try {
+            await opening;
+          } catch (error) {
+            uncertain.delete(callId);
+            throw error;
+          }
+        };
+        if (traceAttemptId) await startAttempt();
+        else await admit(ctx, startAttempt);
+        logger.debug('Running {label}', { ...info, label, activeTask });
         let output: JsonValue;
         try {
           const decision = await ctx.event.waterfall(
@@ -586,6 +731,17 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             );
             await write;
           }
+          if (revisionRef && !evolutionCall) {
+            await records.confirmRevisionDelivery(receipt);
+          }
+          if (
+            options.protocolDigest &&
+            definition.contract.id === 'contract.agentbench'
+          ) {
+            const tasks = object(input).taskIds;
+            if (Array.isArray(tasks))
+              await ctx.charge('evaluationTasks', tasks.length);
+          }
           const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);
           if (ctx.scope) ctx.signal.throwIfAborted();
@@ -612,17 +768,26 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
                     ))
                 ? 'cancelled'
                 : 'failed';
+          const message = records.describeError(error);
+          const rejected =
+            canReject &&
+            status === 'failed' &&
+            error instanceof OperationRejectedError &&
+            (explicit === undefined || explicit === 'failed') &&
+            !parentSignal.aborted;
           if (
             await commit({
               status,
-              error: records.describeError(error),
+              error: message,
+              ...(rejected ? { policyRejection: error.name } : {}),
               measurementRef:
                 error && typeof error === 'object' && 'measurementRef' in error
                   ? String(error.measurementRef)
                   : null,
             })
           ) {
-            if (status !== 'cancelled')
+            if (rejected) handledRejection = rejection(error.name, message);
+            else if (status !== 'cancelled')
               failedReceipt = { callId, attemptId: recoveredFrom ?? callId };
             const details = {
               ...info,
@@ -666,10 +831,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               options.diagnose(`rsi/call-${status}`, notificationError);
             }
           }
+          if (handledRejection) throw handledRejection;
           throw error;
         } finally {
           childFailures.delete(callId);
-          uncertain.delete(callId);
           logger.trace('Settled {label}', {
             ...info,
             label,
@@ -743,9 +908,11 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     })();
     const supervised = job.catch((error) => {
       const callerCanHandle =
+        (handledRejection !== undefined && error === handledRejection) ||
         (active.has(caller.callId) &&
           error instanceof OperationRejectedError) ||
-        (path?.startsWith('steps/') &&
+        (!canReject &&
+          path?.startsWith('steps/') &&
           error instanceof AgentDeliveryIncompleteError);
       if (!optionalCalls.has(callId) && !callerCanHandle)
         options.onFailure(error, caller, failedReceipt);
@@ -772,6 +939,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     },
     async unconfirmed() {
       await Promise.allSettled([...uncertain.values()].map((mark) => mark()));
+      return [...uncertain.keys()];
     },
   };
 }

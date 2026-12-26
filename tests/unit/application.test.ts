@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -146,7 +160,7 @@ import {
 } from '../../src/runtime/storage/index.js';
 import { createFileApplication } from '../../src/plugins/shared/file-application/files.js';
 import { inferenceDefinition } from '../../src/plugins/application-inference/index.js';
-import { validateSkills } from '../../src/plugins/application-agentbundle/skills.js';
+import { validateSkills } from '../../src/plugins/shared/harness-inventory.js';
 import { digest } from '../../src/shared/json.js';
 
 function fixtureServices(root: string): RuntimeContext {
@@ -229,7 +243,7 @@ const tinyTarget: JsonObject = {
   ],
 };
 
-test('AgentBundle validates Skill metadata and content', async () => {
+test('Harness validates Skill metadata and content', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-bundle-skills-'));
   const directory = join(root, '.agents/skills/example');
   const skill = join(directory, 'SKILL.md');

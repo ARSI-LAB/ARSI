@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -28,15 +42,27 @@ async function normalizeTask(
     'attempt',
   );
   const record: JsonObject = {
-    key: { runId: 'native', taskId: 'task/a', attemptId: 'attempt' },
+    key: { runId: 'native', unitId: 'task/a', attemptId: 'attempt' },
     executionStatus: 'completed',
-    scoreStatus: 'valid',
+    assessment: { status: 'valid' },
     cleanupStatus: 'cleaned',
-    task,
-    solve: { finalText: 'PUBLIC_OBSERVABLE_OUTPUT', usage: {} },
-    verdict: { passed: false, score: 0.5, details: {} },
+    result: {
+      schema: 'harness.result',
+      version: 1,
+      payload: {
+        task,
+        solve: { finalText: 'PUBLIC_OBSERVABLE_OUTPUT', usage: {} },
+        verdict: { passed: false, score: 0.5, details: {} },
+      },
+    },
     errors: [],
-    collection: { trajectory: 'complete', artifacts: 'not-produced' },
+    collection: {
+      status: 'complete',
+      groups: {
+        trajectory: { status: 'complete' },
+        artifacts: { status: 'not-produced' },
+      },
+    },
   };
   for (const directory of ['agent', 'verifier'])
     await mkdir(join(attemptDirectory, directory), { recursive: true });
@@ -55,8 +81,8 @@ async function normalizeTask(
   return normalizeEvaluation(
     {
       services: { default: { model: 'fixture', base_url: 'http://fixture' } },
-      benchmark: { name: 'workbuddy', solver: { name: 'agentbundle' } },
-      run: { includeTaskAnswer: true },
+      benchmark: { name: 'workbuddy' },
+      evaluation: { solver: { name: 'codex' }, includeTaskAnswer: true },
     },
     { candidateRef: 'candidate-test', taskIds: ['task/a'] },
     {},
@@ -70,7 +96,8 @@ async function normalizeTask(
           runId: 'native',
           evaluationKind: 'quality',
           status: 'completed',
-          taskIds: ['task/a'],
+          protocol: { root: 'tasks' },
+          units: [{ id: 'task/a', directory: 'task', dimensions: null }],
           source: {
             source: 'fixture',
             revision: 'fixed',
@@ -87,7 +114,7 @@ async function normalizeTask(
           finishedAt: '2026-11-06T00:00:01.000Z',
         },
         records: [record],
-        pendingTaskIds: [],
+        pendingUnitIds: [],
       },
     },
     context,
@@ -144,7 +171,10 @@ test('public execution evidence exposes the task prompt while preserving private
         string(object(details.selected).recordRef),
       ),
     );
-    assert.equal(object(original.task).answer, answerMarker);
+    assert.equal(
+      object(object(object(original.result).payload).task).answer,
+      answerMarker,
+    );
     return {};
   });
   try {

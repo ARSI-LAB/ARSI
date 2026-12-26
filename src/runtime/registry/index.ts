@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { createIsolatedInstance } from '../manager/instances.js';
 import { managedAgentOperation } from '../services/agent-execution/task.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
@@ -48,6 +62,17 @@ export class Registry {
     if (previous) return previous;
     this.contracts.set(contract.id, contract);
     return contract;
+  }
+  /** Copy trusted registrations once before applying experiment-local revisions. */
+  experimentView(): Registry {
+    const view = new Registry();
+    for (const [k, v] of this.registrations) view.registrations.set(k, v);
+    for (const [k, v] of this.contracts) view.contracts.set(k, v);
+    for (const [k, v] of this.policyFiles) view.policyFiles.set(k, v);
+    return view;
+  }
+  findContract(id: string): PluginContract | undefined {
+    return this.contracts.get(id);
   }
   contract(id: string): PluginContract {
     const contract = this.contracts.get(id);
@@ -107,6 +132,9 @@ export class Registry {
           'contract',
           'configSchema',
           'implementationDigest',
+          'capabilities',
+          'evaluationResources',
+          'concurrency',
           'create',
         ].includes(key),
     );
@@ -173,6 +201,9 @@ export class Registry {
         definition.implementationDigest ??
         digest({
           factory: definition.create.toString(),
+          ...(definition.evaluationResources
+            ? { evaluationResources: definition.evaluationResources.toString() }
+            : {}),
           contract,
           config: definition.configSchema,
         }),

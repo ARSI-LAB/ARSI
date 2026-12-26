@@ -1,7 +1,29 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import {
+  type PluginTargets,
+  pluginTargetsSchema,
+} from '../../contracts/plugin-evolution.js';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
+import type { JsonSchema } from '../../contracts/index.js';
 import {
   runtimeEvolutionNames,
+  type StrategyPermissions,
+  strategyPermissionFields,
   reflectionParameterRulesSchema,
+  reflectionConfigPathsSchema,
   type ReflectionParameterRules,
   runtimeEvolutionEvidenceViews,
   runtimeEvolutionEvidenceWindows,
@@ -12,6 +34,7 @@ import {
   type RuntimeEvolutionTrigger,
 } from '../../contracts/runtime-evolution.js';
 import { validate } from '../../shared/schema.js';
+import { checkSharedBranch } from '../storage/memory-git.js';
 
 export type RuntimeEvolutionObserve = {
   bindings?: string[];
@@ -23,8 +46,6 @@ export type RuntimeEvolutionObserve = {
 };
 type RuntimeEvolutionConfig = {
   digest: string;
-  goal: string;
-  goalFile: string;
   plugin: string;
   config: JsonObject;
   agentBinding?: { plugin: string; config: JsonObject };
@@ -38,18 +59,66 @@ type RuntimeEvolutionConfig = {
 };
 export type MemoryConfig = RuntimeEvolutionConfig & {
   consumers: string[];
-  seed?: { directory: string };
-  seedArtifactRef?: string;
+  library: string;
+  shared?: string;
+  sharedBranch?: string;
+  maxMaterialBytes: number;
+  recommendation:
+    | false
+    | {
+        agentRef: string;
+        limit: number;
+        timeoutSeconds: number;
+        maxToolCalls?: number;
+      };
+  policy?: JsonObject;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
+  authority?: 'default' | 'recipe';
+  goal: string;
+  goalFile: string;
+  policyGuide?: string;
   evidenceWindow?: ReflectionEvidenceWindow;
+  strategy?: StrategyPermissions;
+  plugins?: PluginTargets;
   targets: Record<
     string,
-    { resources: string[]; parameters?: ReflectionParameterRules }
+    {
+      resources: string[];
+      config?: string[];
+      parameters?: ReflectionParameterRules;
+    }
   >;
 };
 const text = { type: 'string', minLength: 1 };
 const number = { type: 'integer', minimum: 1 };
+
+/** File resources owned by a module outside its plugin configuration. */
+export const evolutionResourceSchemas: Partial<
+  Record<RuntimeEvolutionKind, JsonSchema>
+> = {
+  reflection: {
+    type: 'object',
+    properties: { goalFile: { type: 'string', 'x-rsi-path': 'file' } },
+  },
+};
+
+export function lockedEvolution(definition: JsonObject): {
+  lockedEvolution: true;
+  memory?: MemoryConfig;
+  reflection?: ReflectionConfig;
+} {
+  return {
+    lockedEvolution: true,
+    ...(definition.memory
+      ? { memory: parseLockedConfig('memory', definition.memory) }
+      : {}),
+    ...(definition.reflection
+      ? { reflection: parseLockedConfig('reflection', definition.reflection) }
+      : {}),
+  };
+}
+
 export function parseLockedConfig(kind: 'memory', raw: JsonValue): MemoryConfig;
 export function parseLockedConfig(
   kind: 'reflection',
@@ -63,23 +132,24 @@ export function parseLockedConfig(
     {
       type: 'object',
       additionalProperties: false,
+      ...(kind === 'memory'
+        ? { dependencies: { sharedBranch: ['shared'] } }
+        : {}),
       required: [
         'digest',
         'plugin',
-        'goal',
-        'goalFile',
         'config',
         'trigger',
         'observe',
         'evidenceView',
         'budget',
-        kind === 'memory' ? 'consumers' : 'targets',
+        ...(kind === 'memory'
+          ? ['consumers', 'library', 'maxMaterialBytes', 'recommendation']
+          : ['targets', 'goal', 'goalFile']),
       ],
       properties: {
         digest: text,
         plugin: text,
-        goal: text,
-        goalFile: text,
         config: { type: 'object' },
         agentBinding: {
           type: 'object',
@@ -118,15 +188,40 @@ export function parseLockedConfig(
         ...(kind === 'memory'
           ? {
               consumers: runtimeEvolutionNames,
-              seed: {
-                type: 'object',
-                properties: { directory: text },
-                required: ['directory'],
-                additionalProperties: false,
+              library: text,
+              shared: text,
+              sharedBranch: text,
+              maxMaterialBytes: number,
+              policy: { type: 'object' },
+              recommendation: {
+                oneOf: [
+                  { const: false },
+                  {
+                    type: 'object',
+                    additionalProperties: false,
+                    required: ['agentRef', 'limit', 'timeoutSeconds'],
+                    properties: {
+                      agentRef: text,
+                      limit: number,
+                      timeoutSeconds: number,
+                      maxToolCalls: number,
+                    },
+                  },
+                ],
               },
-              seedArtifactRef: text,
             }
           : {
+              plugins: pluginTargetsSchema,
+              authority: { enum: ['default', 'recipe'] },
+              strategy: {
+                type: 'object',
+                minProperties: 1,
+                properties: strategyPermissionFields,
+                additionalProperties: false,
+              },
+              goal: text,
+              goalFile: text,
+              policyGuide: text,
               evidenceWindow: { enum: [...runtimeEvolutionEvidenceWindows] },
               targets: {
                 type: 'object',
@@ -134,6 +229,7 @@ export function parseLockedConfig(
                   type: 'object',
                   properties: {
                     resources: runtimeEvolutionNames,
+                    config: reflectionConfigPathsSchema,
                     parameters: reflectionParameterRulesSchema,
                   },
                   required: ['resources'],
@@ -146,5 +242,25 @@ export function parseLockedConfig(
     raw,
     'locked ' + kind,
   );
-  return raw as MemoryConfig | ReflectionConfig;
+  if (kind === 'memory') {
+    const memory = raw as MemoryConfig;
+    if (memory.sharedBranch !== undefined)
+      checkSharedBranch(memory.sharedBranch);
+    return memory;
+  }
+  return raw as ReflectionConfig;
+}
+
+export function grantedFields(
+  config: ReflectionConfig,
+  name: string,
+): string[] {
+  const target = config.targets[name];
+  return target
+    ? [
+        ...(target.config ?? []),
+        ...Object.keys(target.parameters ?? {}),
+        ...target.resources,
+      ]
+    : [];
 }

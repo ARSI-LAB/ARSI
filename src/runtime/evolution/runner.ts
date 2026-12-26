@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { grantedFields } from './schema.js';
 import { persistFact, PersistenceError } from '../storage/persistence-error.js';
 import type {
   Binding,
@@ -6,6 +21,7 @@ import type {
   JsonValue,
   OperationDefinition,
   RuntimeContext,
+  MemoryRuntime,
 } from '../../contracts/index.js';
 import type { SummaryEvidence } from '../../contracts/models/summary-evidence.js';
 import { digest, string } from '../../shared/json.js';
@@ -26,6 +42,7 @@ import {
 import type { MemoryConfig, ReflectionConfig } from './validation.js';
 
 export interface CycleOptions {
+  evidenceTime?: () => number;
   config: MemoryConfig | ReflectionConfig;
   invocation: {
     policyScopeId: string;
@@ -33,10 +50,13 @@ export interface CycleOptions {
     triggerPath: string;
     attempt?: string;
   };
+  triggerCount?: number;
+  activeRevision?: string | null;
   priorAttempts?: readonly JsonObject[];
   context: RuntimeContext;
   directory: string;
   summaryEvidence?: SummaryEvidence;
+  dataset?: JsonValue;
   revisionRefs: Readonly<JsonObject>;
   bindings: Readonly<Record<string, Binding>>;
   getDefinition(id: string): OperationDefinition;
@@ -47,10 +67,36 @@ export interface CycleOptions {
     key: string,
     scope: BudgetScope,
     validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
+    memory?: MemoryRuntime,
   ): Promise<JsonValue>;
 }
+/** Apply the same edit and evidence scope to online and standalone evolution calls. */
+export function cycleInvoker(
+  root: RuntimeContext,
+  invoke: (
+    binding: string,
+    input: JsonValue,
+    context: RuntimeContext,
+    path: string,
+  ) => Promise<JsonValue>,
+): CycleOptions['invoke'] {
+  return (binding, input, path, scope, validateResourceEdit, memory) =>
+    invoke(
+      binding,
+      input,
+      root.extend({
+        scope,
+        signal: scope.signal,
+        validateResourceEdit,
+        memory,
+      }),
+      path,
+    );
+}
+
 export interface EvolutionCycle {
   identity: string;
+  signal: AbortSignal;
   prior: JsonObject | null;
   assertScope(): void;
   save(status: RuntimeEvolutionStatus, data?: JsonObject): Promise<void>;
@@ -62,6 +108,7 @@ export interface EvolutionCycle {
   invoke(
     input: JsonObject,
     validateResourceEdit: NonNullable<RuntimeContext['validateResourceEdit']>,
+    memory?: MemoryRuntime,
   ): Promise<JsonValue>;
 }
 interface EvolutionHandler {
@@ -116,7 +163,10 @@ export async function runEvolutionCycle(
     ? string(replay.evolutionId)
     : 'evolution-' + kind + '-' + digest({ experimentId, kind, ...invocation });
   const prior = await optionalFact(facts, 'evolution-runs', identity);
-  const startedAt = prior ? string(prior.startedAt) : new Date().toISOString();
+  const now = options.evidenceTime ?? Date.now;
+  const startedAt = prior
+    ? string(prior.startedAt)
+    : new Date(now()).toISOString();
   if (prior) {
     const record = readEvolutionRecord(prior);
     if (
@@ -144,6 +194,28 @@ export async function runEvolutionCycle(
     policyScopeId: invocation.policyScopeId,
     stepPath: invocation.stepPath,
     triggerPath: invocation.triggerPath,
+    ...('targets' in config
+      ? {
+          parentRef: options.activeRevision ?? null,
+          authority: config.authority ?? 'default',
+          grants: [
+            ...Object.keys(config.targets).flatMap((name) =>
+              grantedFields(config, name).map((pointer) => name + pointer),
+            ),
+            ...(config.strategy?.policy ? ['Policy flow'] : []),
+            ...(config.strategy?.state ? ['State additions'] : []),
+            ...(config.strategy?.triggers ?? []).map(
+              (name) => name + ' trigger',
+            ),
+          ],
+          evidenceView: config.evidenceView,
+        }
+      : {}),
+    triggerOn: config.trigger.on,
+    triggerEvery: config.trigger.every,
+    ...(options.triggerCount === undefined
+      ? {}
+      : { triggerCount: options.triggerCount }),
     configDigest: config.digest,
   };
   const save: EvolutionCycle['save'] = async (status, data = {}) => {
@@ -159,10 +231,15 @@ export async function runEvolutionCycle(
       revisionRefs: status === 'activated' ? (data.revisions ?? {}) : {},
       memoryRef: data.memoryRef ?? null,
     });
-    await save(status, { ...data, result, reason: result.reason });
+    await save(status, {
+      ...data,
+      result,
+      reason: result.reason,
+      finishedAt: new Date().toISOString(),
+    });
     return result;
   };
-  const elapsed = Date.now() - Date.parse(startedAt);
+  const elapsed = now() - Date.parse(startedAt);
   if (!Number.isFinite(elapsed))
     throw new Error('Invalid persisted runtime evolution start time');
   const wall = config.budget.elapsedWallMs;
@@ -176,6 +253,7 @@ export async function runEvolutionCycle(
   );
   const scope: BudgetScope = {
     id: identity,
+    ...(wall === undefined ? {} : { deadlineAt: Date.parse(startedAt) + wall }),
     signal: timeout
       ? AbortSignal.any([context.signal, timeout])
       : context.signal,
@@ -186,12 +264,13 @@ export async function runEvolutionCycle(
   };
   const assertScope = (): void => {
     context.signal.throwIfAborted();
-    if (wall !== undefined && Date.now() - Date.parse(startedAt) >= wall)
+    if (wall !== undefined && now() - Date.parse(startedAt) >= wall)
       throw new Error('Runtime evolution local wall budget exhausted');
     scope.signal.throwIfAborted();
   };
   const cycle: EvolutionCycle = {
     identity,
+    signal: scope.signal,
     prior,
     assertScope,
     save,
@@ -215,6 +294,7 @@ export async function runEvolutionCycle(
         directory: options.directory,
         currentRevisionRefs: options.revisionRefs,
         summaryEvidence: options.summaryEvidence,
+        dataset: options.dataset,
         view: config.evidenceView,
         window: 'evidenceWindow' in config ? config.evidenceWindow : undefined,
         isAgentBinding: (name) => {
@@ -233,7 +313,7 @@ export async function runEvolutionCycle(
         });
       return evidence;
     },
-    async invoke(input, validateResourceEdit) {
+    async invoke(input, validateResourceEdit, memory) {
       assertScope();
       const key = 'evolution/' + identity,
         binding = '_' + kind;
@@ -245,6 +325,7 @@ export async function runEvolutionCycle(
         key,
         scope,
         validateResourceEdit,
+        memory,
       );
       assertScope();
       return output;

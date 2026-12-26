@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { randomUUID } from 'node:crypto';
 import { constants } from 'node:fs';
 import { access, readFile } from 'node:fs/promises';
@@ -27,12 +41,15 @@ export async function readBaselineDirectory(
   context: DoctorContext,
   entryFile: string | undefined,
   signal: AbortSignal,
+  prepared?: FileApplicationConfig,
 ): Promise<string> {
-  const config = parseConfig<FileApplicationConfig>(
-    context.binding.definition.configSchema,
-    context.binding.config,
-    `${context.binding.name}.config`,
-  );
+  const config =
+    prepared ??
+    parseConfig<FileApplicationConfig>(
+      context.binding.definition.configSchema,
+      context.binding.config,
+      `${context.binding.name}.config`,
+    );
   const { target } = await readTarget(config, context.runtime.rootDirectory);
   let directory: string;
   if ('directory' in config.baseline) {
@@ -61,7 +78,7 @@ export async function readBaselineDirectory(
     }
   }
   for (const entry of target.entries)
-    if (entry.kind === 'file')
+    if (entry.kind === 'file' && !entry.changes.includes('create'))
       await requireReadablePath(
         join(directory, entry.path),
         `target.entries.${entry.path}`,
@@ -84,18 +101,25 @@ export function fileApplicationDoctorRules(
     verification,
     capability,
     entryFile,
-  }: { verification: string; capability: string; entryFile: string },
+    prepared,
+  }: {
+    verification: string;
+    capability: string;
+    entryFile?: string;
+    prepared?: FileApplicationConfig;
+  },
 ): DoctorRule[] {
   const runtime = createApplicationProbeRuntime(context);
-  let candidateRef: string;
+  let metadata: Awaited<ReturnType<typeof initializeApplication>>;
 
   async function isBaselineAvailable(signal: AbortSignal): Promise<boolean> {
-    await readBaselineDirectory(context, entryFile, signal);
+    if (prepared || context.binding.config.baseline !== undefined || entryFile)
+      await readBaselineDirectory(context, entryFile, signal, prepared);
     return true;
   }
 
   async function verifyInitialization(signal: AbortSignal): Promise<boolean> {
-    candidateRef = await initializeApplication(
+    metadata = await initializeApplication(
       application,
       runtime.extend({ signal }),
     );
@@ -105,8 +129,13 @@ export function fileApplicationDoctorRules(
   async function verifyInstance(signal: AbortSignal): Promise<boolean> {
     await verifyApplicationInstance(
       application,
-      runtime.extend({ signal }),
-      candidateRef,
+      runtime.extend({
+        signal,
+        async applicationMetadata() {
+          return metadata;
+        },
+      }),
+      metadata.initialCandidateRef,
       capability,
       entryFile,
     );
@@ -162,7 +191,7 @@ function createApplicationProbeRuntime(context: DoctorContext): RuntimeContext {
 async function initializeApplication(
   application: Operation,
   runtime: RuntimeContext,
-): Promise<string> {
+) {
   const result = object(
     await application.execute({ action: 'initialize' }, runtime),
   );
@@ -170,7 +199,13 @@ async function initializeApplication(
     throw new Error(
       'Application returned no initialization result. Check the Application implementation.',
     );
-  return string(result.initialCandidateRef, 'initialCandidateRef');
+  return {
+    ...result,
+    initialCandidateRef: string(
+      result.initialCandidateRef,
+      'initialCandidateRef',
+    ),
+  };
 }
 
 async function verifyApplicationInstance(
@@ -178,7 +213,7 @@ async function verifyApplicationInstance(
   runtime: RuntimeContext,
   candidateRef: string,
   capability: string,
-  entryFile: string,
+  entryFile: string | undefined,
 ): Promise<void> {
   const instanceId = `doctor-instance-${randomUUID()}`;
   let acquired = false;
@@ -212,9 +247,10 @@ async function verifyApplicationInstance(
   const execution = object(result.execution, 'execution');
   const directory = string(execution.directory, 'execution.directory');
   await access(directory, constants.R_OK);
-  await readFile(join(directory, entryFile), {
-    encoding: 'utf8',
-    signal: runtime.signal,
-  });
+  if (entryFile)
+    await readFile(join(directory, entryFile), {
+      encoding: 'utf8',
+      signal: runtime.signal,
+    });
   runtime.signal.throwIfAborted();
 }

@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type { HarnessStage, ViewPage } from '../../src/contracts/dashboard.js';
 import type {
   AisbenchObservation,
@@ -125,6 +139,8 @@ export function parseExperiment(raw: unknown): ExperimentSummary {
 }
 export function parseOverview(raw: unknown): ExperimentOverview {
   const data = record(raw);
+  const official =
+    data.official === undefined ? undefined : record(data.official);
   const config = data.watchdogConfig;
   const settings =
     config === undefined || config === false ? config : record(config);
@@ -138,6 +154,28 @@ export function parseOverview(raw: unknown): ExperimentOverview {
             attemptId: text(record(data.failedCall).attemptId),
           },
         }),
+    ...(official &&
+    typeof official.score === 'number' &&
+    typeof official.adoptionCount === 'number' &&
+    typeof official.pendingValidations === 'number'
+      ? {
+          official: {
+            score: official.score,
+            testScore:
+              typeof official.testScore === 'number'
+                ? official.testScore
+                : null,
+            adoptionCount: official.adoptionCount,
+            pendingValidations: official.pendingValidations,
+          },
+        }
+      : {}),
+    ...(typeof data.reflectionEnabled === 'boolean' && {
+      reflectionEnabled: data.reflectionEnabled,
+    }),
+    ...(data.memoryLibrary == null
+      ? {}
+      : { memoryLibrary: text(data.memoryLibrary) }),
     ...(settings === false && { watchdogConfig: false as const }),
     ...(settings && {
       watchdogConfig: {
@@ -175,7 +213,20 @@ export function parseOverview(raw: unknown): ExperimentOverview {
 }
 function parseCall(raw: unknown): CallSummary {
   const data = record(raw);
+  const memory = data.memory == null ? undefined : record(data.memory);
   return {
+    ...(memory
+      ? {
+          memory: {
+            library: text(memory.library),
+            status: text(memory.status),
+            reason: text(memory.reason),
+            durationMs: number(memory.durationMs),
+            toolCalls: number(memory.toolCalls),
+            injected: number(memory.injected),
+          },
+        }
+      : {}),
     callId: text(data.callId),
     ...(data.attemptId === undefined
       ? {}
@@ -183,6 +234,9 @@ function parseCall(raw: unknown): CallSummary {
     parentCallId: nullable(data.parentCallId),
     bindingId: text(data.bindingId),
     memoryRef: data.memoryRef == null ? null : text(data.memoryRef),
+    ...(data.policyRevisionRef == null
+      ? {}
+      : { policyRevisionRef: text(data.policyRevisionRef) }),
     revisionRef: data.revisionRef == null ? null : text(data.revisionRef),
     triggerPath: data.triggerPath == null ? null : text(data.triggerPath),
     pluginId: text(data.pluginId),
@@ -213,6 +267,37 @@ export function parseCallDetail(raw: unknown): CallDetail {
   const data = record(raw);
   return {
     ...parseCall(data),
+    ...(data.memoryFindings
+      ? {
+          memoryFindings: array(data.memoryFindings, (raw) => {
+            const item = record(raw);
+            return {
+              id: text(item.id),
+              experienceId: text(item.experienceId),
+              topic: text(item.topic),
+              finding: text(item.finding),
+              updatedAt: text(item.updatedAt),
+              conditions: nullable(item.conditions),
+              advice: nullable(item.advice),
+              ...(item.total !== undefined
+                ? { total: number(item.total), injected: number(item.injected) }
+                : {}),
+            };
+          }),
+        }
+      : {}),
+    ...(data.memoryQueries
+      ? {
+          memoryQueries: array(data.memoryQueries, (raw) => {
+            const query = record(raw);
+            return {
+              name: text(query.name),
+              status: text(query.status),
+              input: text(query.input),
+            };
+          }),
+        }
+      : {}),
     input: preview(data.input),
     output: preview(data.output),
   };
@@ -360,7 +445,7 @@ export async function readObservationSource(
     signal,
   );
 }
-async function readProjection<T>(
+export async function readProjection<T>(
   url: string,
   parse: (raw: unknown) => T,
   signal?: AbortSignal,
@@ -552,7 +637,7 @@ export function parsePolicyStructure(raw: unknown): PolicyStructure {
       experimentId: text(source.experimentId),
       policyId: nullable(source.policyId),
       definitionDigest: nullable(source.definitionDigest),
-      snapshot: choice(source.snapshot, ['initial']),
+      snapshot: choice(source.snapshot, ['initial', 'revision']),
     },
     availability: {
       overall: choice(availability.overall, states),

@@ -1,3 +1,17 @@
+# Copyright 2026 Huawei Technologies Co., Ltd.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
 name: Quality
 run-name: >-
   ${{ github.event_name == 'pull_request' && format('L1 PR #{0} {1}', github.event.pull_request.number, github.event.pull_request.head.sha) || 'L1 merge group' }}
@@ -56,7 +70,7 @@ jobs:
               *.md) ;;
               *) docs=false ;;
             esac
-            case "$path" in src/*|web/*|scripts/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|.github/workflows/ci.yml) package=true ;; esac
+            case "$path" in src/*|web/*|scripts/*|tests/fixtures/operator-sdk/*|package.json|pnpm-lock.yaml|pnpm-workspace.yaml|tsconfig*.json|.github/workflows/ci.yml) package=true ;; esac
             case "$path" in .github/workflows/bridge/*|.github/workflows/bridge.yml|.github/workflows/ci.yml) bridge=true ;; esac
           done < "$RUNNER_TEMP/quality-paths"
           echo "docs=$docs" >> "$GITHUB_OUTPUT"

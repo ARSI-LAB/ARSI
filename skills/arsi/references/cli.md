@@ -16,12 +16,12 @@ arsi run .rsi/skill-demo/recipe.yaml --id demo-01 --resume --plugin-dir .rsi/ski
 arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 ```
 
-Use the ID from the corresponding list to preview and apply a snapshot.
+Preview pending calls with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
 
 ```sh
-arsi memory list [experiment-id]
-arsi memory show <versionID> [--to <directory>]
-arsi memory apply <versionID> [--to <directory>]
+arsi memory backfill <experiment-id> [--config <file>] [--call <id>] [--dry-run]
+arsi memory export <file> [--library <name>]
+arsi memory import <file> [--library <name>] [--replace]
 arsi reflection list [experiment-id]
 arsi reflection show <revisionID> [--to <directory>]
 arsi reflection apply <revisionID> [--to <directory>]
@@ -29,7 +29,9 @@ arsi reflection apply <revisionID> [--to <directory>]
 
 `arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and compatible Policy binding slots. `arsi list policies` (alias `list policy`) returns descriptions, Schemas, required contracts, compatible plugins and defaults. Compatibility is structural, not proof of suitability. Bare `arsi list` lists experiments; `arsi catalog` retains compact ID lists.
 
-Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. There are no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
+Use `arsi policy check policy.ts` for a static check. Add `--recipe recipe.yaml` to verify selection, bindings, configuration and trust before running the experiment. See [TypeScript Policy authoring](typescript-policy.md).
+
+Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. `arsi run` accepts the Recipe as a positional argument. It has no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
 
 New runs and resumes use Watchdog in `basic` mode by default. Set `watchdog: false` in the Recipe to disable it. The [SDK entrypoint](programmatic.md) also supports supervised runs.
 
@@ -45,9 +47,9 @@ After a failed or cancelled run, inspect `arsi show <experiment-id>` in the run 
 
 ## Resume an existing experiment
 
-Use `--resume --id <experiment-id>` with the current Recipe from the original working directory. Runtime compares the ordered Policy step IDs, types, nesting, and required contract IDs. A compatible Recipe can replace plugin implementations, model endpoints, configuration, and code. Runtime reuses completed-step outputs and committed calls, then executes unfinished steps with the supplied configuration.
+Use `--resume --id <experiment-id>` with the current Recipe from the original working directory. TS resumes the locked source and replays recorded deliveries. Preserve the original bindings and execution trust. For YAML, Runtime compares the ordered Policy step IDs, types, nesting, and required contract IDs. A compatible Recipe can replace plugin implementations, model endpoints, configuration, and code. Runtime reuses completed-step outputs and committed calls, then executes unfinished steps with the supplied configuration.
 
-Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. Resume can retry calls with unknown outcomes and archives unresolved cleanup from the previous attempt. External operations with unknown outcomes may run again.
+Failed, cancelled, and interrupted experiments use the same resume entrypoint. A succeeded experiment returns its existing record without executing again, as verified by `run.mjs`. Keep the persisted store and required resources. TS Policy replay stops if the outcome of a recorded operation is unknown. Investigate the operation before retrying. Other resume paths can retry calls with unknown outcomes and archive unresolved cleanup from the previous attempt.
 
 After abrupt process death, the experiment lock may remain temporarily. The Runtime refreshes it every 10 seconds and considers it stale after 60 seconds. Confirm the previous owner has exited, allow the stale interval to pass with a small margin, then retry. A lock error before execution may leave the persisted experiment status as `running`. Inspect the error and new execution evidence.
 

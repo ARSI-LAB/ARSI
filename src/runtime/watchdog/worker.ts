@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { randomUUID } from 'node:crypto';
 import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
@@ -8,8 +22,12 @@ import { workerAttempt } from '../manager/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { string } from '../../shared/json.js';
-import { readYaml } from '../loaders/yaml.js';
-import { interruptedCalls, saveIncident } from './records.js';
+import { readYaml } from '../../shared/yaml.js';
+import {
+  interruptedAttempts,
+  interruptedCalls,
+  saveIncident,
+} from './records.js';
 import { WatchdogDispatch } from './live.js';
 import { ExperimentBudgetExceeded } from '../manager/budget.js';
 import { diagnose, loadEnvironment } from './recovery.js';
@@ -82,7 +100,7 @@ process.once('message', async (request: WorkerRequest) => {
       });
     }
     let settings = request.settings;
-    const environment = await loadEnvironment(settings);
+    const environment = await loadEnvironment(settings, request);
     Object.assign(process.env, environment);
     redact = redactConfiguration({
       recipe: await readYaml(join(settings, 'recipe.yaml')),
@@ -116,18 +134,45 @@ process.once('message', async (request: WorkerRequest) => {
         addRedactor(
           redactConfiguration({
             recipe: await readYaml(join(next, 'recipe.yaml')),
-            env: await loadEnvironment(next),
+            env: await loadEnvironment(next, request),
           }),
         );
       }
-      const decision = string(report.decision);
-      if (decision === 'continue' && incident.canContinue !== true)
-        throw new Error('Watchdog cannot continue a failed experiment');
+      if (report.decision === 'request-repair') {
+        if (
+          request.config.mode !== 'repair' ||
+          incident.trigger !== 'experiment-failed' ||
+          !Array.isArray(incident.interruptedCalls) ||
+          !incident.interruptedCalls.includes(report.callId!)
+        )
+          throw new Error('Repair must reference a failed experiment call');
+        report.repairCallId = string(report.callId);
+      }
+      const decision =
+        report.decision === 'request-repair'
+          ? 'retry'
+          : string(report.decision);
       report.reason = redact(string(report.reason));
       for (const key of ['actions', 'evidence']) {
         if (Array.isArray(report[key]))
           report[key] = report[key].map((value) => redact(string(value)));
       }
+      if (decision === 'retry') {
+        if (incident.trigger === 'task-failed') {
+          Object.assign(incident, report);
+          throw new Error(
+            'Cannot retry a committed task result. Continue or block recovery.',
+          );
+        }
+        incident.interruptedAttempts = await interruptedAttempts(
+          runtime.manager.records(request.id),
+          Array.isArray(incident.interruptedCalls)
+            ? incident.interruptedCalls.map((id) => string(id))
+            : [],
+        );
+      }
+      if (decision === 'continue' && incident.canContinue !== true)
+        throw new Error('Watchdog cannot continue a failed experiment');
       signal.throwIfAborted();
       Object.assign(incident, report, {
         outcome:
@@ -202,6 +247,8 @@ process.once('message', async (request: WorkerRequest) => {
     try {
       await registerWorkerWatchdog(runtime.registry);
       result = await runtime.manager.run(request.recipePath, {
+        ...(request.native ? { native: request.native } : {}),
+        allowNativeAuthInDocker: request.allowNativeAuthInDocker === true,
         id: request.id,
         resume: request.resume,
         signal: controller.signal,
@@ -221,14 +268,15 @@ process.once('message', async (request: WorkerRequest) => {
                 throw new Error(
                   'Watchdog blocked: ' + string(request.incident.reason),
                 );
-              // An extension may capture process.env during module registration.
+              // Reload external code as well as environment captured at registration.
               if (
-                Array.isArray(request.incident.changedFields) &&
-                request.incident.changedFields.some(
-                  (field) =>
-                    typeof field === 'string' &&
-                    field.startsWith('environment.'),
-                )
+                request.config.mode === 'dangerous' ||
+                (Array.isArray(request.incident.changedFields) &&
+                  request.incident.changedFields.some(
+                    (field) =>
+                      typeof field === 'string' &&
+                      field.startsWith('environment.'),
+                  ))
               )
                 throw new Retry(
                   string(request.incident.id),

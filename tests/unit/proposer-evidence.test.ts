@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { environmentSummary } from '../../src/plugins/evaluator-inferencebench/conditions.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -402,6 +416,8 @@ test('training Proposer receives complete runs, authorized feedback and metric e
         config: {
           benchmark: {
             name: 'aisbench',
+          },
+          evaluation: {
             concurrency: [330],
             workload: { inputTokens: 4096, token: 'PRIVATE' },
             solver: { password: 'PRIVATE' },

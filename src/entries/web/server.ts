@@ -1,6 +1,21 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { ExperimentStore } from '../../runtime/storage/experiments.js';
 import { ObservationQueries } from '../../runtime/services/observation.js';
 import { registerEvolutionRoutes } from './evolution.js';
+import { registerMemoryRoutes } from './memory.js';
 import { registerObservationRoutes } from './observation.js';
 import Fastify, { type FastifyInstance } from 'fastify';
 import fastifyStatic from '@fastify/static';
@@ -11,13 +26,7 @@ import type { Registry } from '../../runtime/registry/index.js';
 export interface ServerRuntime {
   manager: Pick<
     Manager,
-    | 'list'
-    | 'get'
-    | 'cancel'
-    | 'facts'
-    | 'artifactsFor'
-    | 'reflection'
-    | 'memory'
+    'list' | 'get' | 'cancel' | 'facts' | 'artifactsFor' | 'snapshots'
   > & { readonly directory?: string };
   registry: Pick<Registry, 'catalog'> & Partial<Pick<Registry, 'get'>>;
 }
@@ -108,6 +117,9 @@ export async function createServer(
     queries,
     publicReadOnly,
   );
+  const directory =
+    'manager' in source ? source.manager.directory : source.directory;
+  if (directory) registerMemoryRoutes(app, directory, publicReadOnly);
   app.get('/api/catalog', async () => (await runtime()).registry.catalog());
   app.get('/api/experiments', async () => (await runtime()).manager.list());
   app.get<{ Params: { id: string } }>(

@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
@@ -5,7 +19,7 @@ import path from 'node:path';
 import { test } from 'node:test';
 import { checkArchitecture } from '../../scripts/check-architecture.mjs';
 
-test('architecture checks module boundaries, public layout, and the exact shrinking exception set', (t) => {
+test('architecture checks module boundaries, public layout, and both former Runtime dependencies', (t) => {
   const root = mkdtempSync(path.join(os.tmpdir(), 'arsi-architecture-'));
   t.after(() => rmSync(root, { recursive: true, force: true }));
   function write(file, text = 'export {};\n') {
@@ -50,14 +64,14 @@ test('architecture checks module boundaries, public layout, and the exact shrink
   write('src/runtime/services/facts/evidence-packets.ts');
   write(
     'src/plugins/proposer-agent/execution-context.ts',
-    "import '../../runtime/services/facts/evidence-packets.js';",
+    "import '../../shared/standard.js';",
   );
   write('src/plugins/shared/agent-editing/index.ts');
   write(
     'src/plugins/shared/agent-editing/project.ts',
     [
       "import '../../../shared/agent-project.js';",
-      "import '../../../runtime/storage/index.js';",
+      "import '../../../shared/standard.js';",
     ].join('\n'),
   );
   write(
@@ -122,11 +136,38 @@ test('architecture checks module boundaries, public layout, and the exact shrink
   );
   write(
     'src/plugins/shared/agent-editing/project.ts',
-    "import '../../../shared/agent-project.js';",
+    "import '../../../runtime/storage/index.js';",
   );
   mkdirSync(path.join(root, 'src/plugins/incomplete'));
+  const native = 'src/plugins/application-harness/native/';
+  for (const name of ['index', 'schema', 'service'])
+    write('src/plugins/application-harness/' + name + '.ts');
+  write(native + 'example/config.ts');
+  write(native + 'registry.ts', "import './example/config.js';");
+  write(native + 'inventory.ts', "import './example/config.js';");
+  write('src/plugins/shared/evaluator-adapter/harness-template.ts');
+  write(
+    'src/runtime/loaders/alternate.ts',
+    "import '../../plugins/shared/evaluator-adapter/harness-template.js';",
+  );
   const errors = checkArchitecture(root);
   const expected = [
+    [
+      'src/plugins/proposer-agent/execution-context.ts',
+      1,
+      'src/runtime/services/facts/evidence-packets.ts',
+    ],
+    [
+      'src/plugins/shared/agent-editing/project.ts',
+      1,
+      'src/runtime/storage/index.ts',
+    ],
+    [native + 'inventory.ts', 1, native + 'example/config.ts'],
+    [
+      'src/runtime/loaders/alternate.ts',
+      1,
+      'src/plugins/shared/evaluator-adapter/harness-template.ts',
+    ],
     ['src/contracts/model.ts', 1, 'src/runtime/storage/index.ts'],
     ['src/contracts/model.ts', 2, 'src/plugins/proposer-agent/index.ts'],
     ['src/contracts/model.ts', 3, 'src/entries/cli.ts'],
@@ -163,12 +204,5 @@ test('architecture checks module boundaries, public layout, and the exact shrink
       ),
     );
   }
-  assert.ok(
-    errors.some(
-      (message) =>
-        message.startsWith('src/plugins/shared/agent-editing/project.ts:1:') &&
-        message.includes('Delete this stale edge'),
-    ),
-  );
-  assert.equal(errors.length, expected.length + 4);
+  assert.equal(errors.length, expected.length + 3);
 });

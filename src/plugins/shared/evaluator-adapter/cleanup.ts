@@ -1,6 +1,20 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
-import { isAbsolute, join, resolve } from 'node:path';
+import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { getLogger } from '@logtape/logtape';
 import { Evaluator, loadConfig, type CleanupOptions } from 'arsi-evaluator';
 import type {
@@ -22,7 +36,7 @@ type CleanupContext = Pick<
   'experimentId' | 'dataDirectory' | 'facts' | 'signal'
 >;
 export type EvaluatorCleanupRegistration =
-  | { kind: 'agentbundle'; workspaceRef: JsonValue | undefined }
+  | { kind: 'harness'; workspaceRef: JsonValue | undefined }
   | { kind: 'kernel' };
 type EvaluatorCleanupSource = {
   context: RuntimeContext;
@@ -124,7 +138,7 @@ export async function recordCleanupInput(
     );
     if (
       object(object(definition.recipe).application).plugin ===
-      'application.agentbundle'
+      'application.harness'
     )
       ownerPath = join(
         context.dataDirectory,
@@ -291,15 +305,30 @@ export async function runEvaluatorCleanup(
         );
       const { experiment } = loaded;
       // These absolute paths participate in the SDK ownership fingerprint. A
-      // custom/shared bundle cannot establish exclusive ownership for this experiment.
+      // shared resource directory cannot establish exclusive ownership for this experiment.
+      const options =
+        experiment.components[experiment.runtimeSlot ?? 'solver']?.config ?? {};
+      const runtime =
+        typeof options.runtime === 'object' && options.runtime
+          ? object(options.runtime)
+          : {};
       const scope =
         entry.kind === 'kernel'
           ? experiment.benchmark.config.manifest
-          : experiment.solver.config.path;
+          : (object(options.resources ?? {}).path ?? runtime.path);
       if (
         typeof scope !== 'string' ||
         !isAbsolute(scope) ||
-        scope !== entry.ownerPath
+        (scope !== entry.ownerPath &&
+          !(
+            entry.kind === 'harness' &&
+            typeof entry.ownerPath === 'string' &&
+            [
+              join(entry.ownerPath, 'resources'),
+              join(entry.ownerPath, 'source'),
+              join(dirname(path), 'resources'),
+            ].includes(scope)
+          ))
       )
         throw new Error(
           'Exclusive ownership of the Evaluator input could not be established',

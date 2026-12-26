@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import {
   mkdir,
@@ -54,7 +68,12 @@ import {
   measurementFixture,
 } from '../helpers/manager-fixture.js';
 
-const envKeys = ['ARSI_LOG_LEVEL', 'ARSI_LOG_LEVELS', 'ARSI_LOG_TEST_TOKEN'];
+const envKeys = [
+  'ARSI_LOG_LEVEL',
+  'ARSI_LOG_LEVELS',
+  'ARSI_LOG_TEST_TOKEN',
+  'ARSI_LOG_FIXTURE',
+];
 const originalEnvironment = envKeys.map(
   (key) => [key, process.env[key]] as const,
 );
@@ -312,7 +331,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   const workspace = fixture.manager.rootDirectory;
   await writeFile(
     join(workspace, 'memory.yaml'),
-    'trigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
+    'recommendation: false\ntrigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
   );
   const run = (...flags: string[]) =>
     fixtureCommand(fixture, logging)(
@@ -351,7 +370,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   const output = terminal.join('');
   assert.equal(resumed.exitCode, 0, output);
   assert.equal(evaluations, 4);
-  assert.equal(memories, 1);
+  assert.equal(memories, 2);
   assert.match(output, /Failed _memory/);
   assert.match(
     output,
@@ -379,7 +398,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   terminal.length = 0;
   assert.equal((await run('--resume')).exitCode, 0);
   assert.equal(evaluations, 4);
-  assert.equal(memories, 1);
+  assert.equal(memories, 2);
   const replay = terminal.join('');
   assert.match(replay, /Reused Round 1 · driver \(train\)/);
   assert.doesNotMatch(replay, /Missing items artifact|score=0\.2500/);
@@ -533,12 +552,13 @@ test('committed calls log only their own available mean reward to the file', asy
 
 test('run failures log the original stack once and turn repeated causes into a single summary', async (t) => {
   const token = 'secret-cli-logging-fixture';
-  const literal = 'literal-recipe-credential-fixture';
+  const configured = 'referenced-recipe-credential-fixture';
   process.env.ARSI_LOG_TEST_TOKEN = token;
+  process.env.ARSI_LOG_FIXTURE = configured;
   const nested = new AggregateError(
     [
       new Error(`Denied with ${token}`),
-      new Error(`Configured credential ${literal}`),
+      new Error(`Configured credential ${configured}`),
     ],
     'service refused the request',
   );
@@ -548,7 +568,7 @@ test('run failures log the original stack once and turn repeated causes into a s
     async () => {
       throw failure;
     },
-    { config: { api_key: literal } },
+    { config: { api_key: '${ARSI_LOG_FIXTURE}' } },
   );
   t.after(() => fixture.dispose());
   const terminal: string[] = [];
@@ -573,7 +593,7 @@ test('run failures log the original stack once and turn repeated causes into a s
     /Finished failed-run failed in [\s\S]*Log \.rsi\/logs\/failed-run\.log/,
   );
   assert.doesNotMatch(output, /\n +at |Exit 1|secret-cli-logging-fixture/);
-  assert.ok(!output.includes(literal));
+  assert.ok(!output.includes(configured));
   assert.match(output, /Configured credential \[redacted\]/i);
   const saved = await readFile(
     join(workspace, '.rsi', 'logs', 'failed-run.log'),
@@ -586,7 +606,7 @@ test('run failures log the original stack once and turn repeated causes into a s
   );
   assert.match(saved, /Caused by: Error: Denied with \[REDACTED\]/);
   assert.match(saved, /Caused by: Error: Configured credential \[redacted\]/i);
-  assert.ok(!saved.includes(literal));
+  assert.ok(!saved.includes(configured));
   assert.match(saved, /Caused by: \[circular error\]/);
   assert.doesNotMatch(saved, /secret-cli-logging-fixture|\x1b/);
   assert.doesNotMatch(formatErrorStack(failure), /secret-cli-logging-fixture/);
@@ -984,19 +1004,19 @@ test('SDK progress uses live counters and logs each phase and task outcome once'
   });
   const first = {
     phase: 'solve',
-    taskId: 'task-a',
+    unitId: 'task-a',
     attemptId: 'a',
-    taskTotal: 5,
+    unitTotal: 5,
   };
   const completion = {
-    phase: 'task',
-    taskId: 'task-c',
+    phase: 'unit',
+    unitId: 'task-c',
     attemptId: 'c',
     message: 'Finished: completed; score=0.8; progress 3/5',
   };
   const retry = {
     phase: 'retry',
-    taskId: 'task-b',
+    unitId: 'task-b',
     attemptId: 'b',
     warning: true,
     message: 'Retrying the task',
@@ -1020,13 +1040,13 @@ test('SDK progress uses live counters and logs each phase and task outcome once'
     },
     {
       phase: 'solve',
-      taskId: 'task-b',
+      unitId: 'task-b',
       attemptId: 'b',
       message: 'Solving second task',
     },
     {
       phase: 'verify',
-      taskId: 'task-c',
+      unitId: 'task-c',
       attemptId: 'c',
       message: 'Verifying third task',
       summary: { total: 5, prepared: 4, completed: 2 },

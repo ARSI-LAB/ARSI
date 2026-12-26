@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   unusedApplicationActions,
   initializeEmptyApplication,
@@ -88,7 +102,11 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
                 await readFile(join(string(request.cwd), 'AGENTS.md'), 'utf8')
               ).trim(),
             );
-            assert.equal(request.tools, undefined);
+            assert.ok(Array.isArray(request.tools));
+            assert.deepEqual(
+              request.tools.map((tool) => object(tool).name).sort(),
+              ['policy_diff', 'policy_inspect', 'policy_validate'],
+            );
             await writeFile(
               join(string(request.cwd), 'candidate/resources/proposer/prompt'),
               'Verify applicability first.',
@@ -116,7 +134,6 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     },
     defaults: {
       memory: false,
-      reflection: { configFile: './reflection.yaml' },
       bindings: {
         observer: { plugin: 'usage.observer', config: {} },
         proposer: {
@@ -170,6 +187,7 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
     recipePath,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       id: 'usage.recipe',
       watchdog: false,
       application: { plugin: 'usage.application', config: {} },
@@ -268,7 +286,11 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
         if (string(request.message).includes('Inspect proposer changes')) {
           reflections++;
           reflectionCalls.push(context.callId);
-          assert.equal(request.tools, undefined);
+          assert.ok(Array.isArray(request.tools));
+          assert.deepEqual(
+            request.tools.map((tool) => object(tool).name).sort(),
+            ['policy_diff', 'policy_inspect', 'policy_validate'],
+          );
           if (reflections === 1)
             await writeFile(
               join(string(request.cwd), 'candidate/resources/proposer/prompt'),
@@ -311,7 +333,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
   await writeFile(
     join(directory, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'loop-iteration' },
+      trigger: { on: 'loop' },
       evidence: { includeBindings: ['proposer'] },
       targets: { include: { proposer: ['prompt'] } },
       goal: './goal.md',
@@ -340,7 +362,6 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
       },
       defaults: {
         memory: false,
-        reflection: { configFile: './reflection.yaml' },
         bindings: {
           proposer: {
             plugin: 'proposer.agent',
@@ -368,6 +389,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
     join(directory, 'recipe.yaml'),
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       id: 'comparison',
       watchdog: false,
       application: { plugin: 'comparison.application', config: {} },

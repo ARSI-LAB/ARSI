@@ -1,7 +1,22 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { FileWorkspaces } from '../../src/runtime/storage/index.js';
 import assert from 'node:assert/strict';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
-import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
+import { registerMemory, reviewMeasurements } from '../helpers/memory-agent.js';
+import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -458,6 +473,12 @@ function fakeAgentPlugin(
     async create() {
       return {
         async execute(input, context) {
+          const review = await reviewMeasurements(
+            input,
+            context,
+            'Inspect the training examples before proposing changes.',
+          );
+          if (review) return review;
           const projectFiles = decodeTree(
             object(
               await context.artifacts.readJson(
@@ -470,13 +491,7 @@ function fakeAgentPlugin(
           );
           if (metadata.evidenceIndex === 'context/evolution/index.json') {
             assert.deepEqual(input.capture, ['candidate']);
-            if (!Object.hasOwn(projectFiles, 'candidate/manifest.json')) {
-              await writeFile(
-                join(input.cwd, 'candidate', 'lesson.md'),
-                'Inspect the training examples before proposing changes.',
-              );
-              return { text: 'Record a training lesson' };
-            }
+            assert.ok(input.memory);
             return { text: 'No evolution edit for this window' };
           }
           const evidence = object(
@@ -554,7 +569,7 @@ export async function runGepa(options: {
   modules?: { id: string; path: string }[];
   bindingNames?: { evaluator: string; proposer: string; agent: string };
   realAgentEndpoint?: string;
-  evolution?: 'custom' | 'policy-defaults';
+  evolution?: 'custom' | 'builtin-agents';
   resumeAfterEvaluation?: number;
   editWorkspaceFailures?: number;
   restartOnResume?: boolean;
@@ -640,8 +655,15 @@ export async function runGepa(options: {
     );
   registry.registerOperation(paretoEvolutionProposerDefinition);
   registry.registerOperation(proposerDefinition);
-  if (options.evolution === 'policy-defaults') {
-    registry.registerOperation(memoryDefinition);
+  if (options.evolution === 'builtin-agents') {
+    await writeFile(
+      join(root, 'reflection.yaml'),
+      stringify({
+        evidence: { includeSteps: ['proposal', 'proposal_evaluation'] },
+        targets: { include: { proposer: '*' } },
+      }),
+    );
+    registerMemory(registry);
     registry.registerOperation(reflectionDefinition);
   }
   if (options.evolution === 'custom') {
@@ -657,7 +679,7 @@ export async function runGepa(options: {
       join(root, 'reflection.yaml'),
       stringify({
         implementation: { ref: 'test.gepa-reflection' },
-        trigger: { on: 'experiment-end' },
+        trigger: { on: 'after-step', step: 'optimize' },
         targets: { include: { proposer: ['prompt'] } },
       }),
     );
@@ -667,17 +689,18 @@ export async function runGepa(options: {
       configSchema: { type: 'object' },
       async create() {
         return {
-          async execute(_input, context) {
-            const resourceRef = await context.artifacts.putJson(
-              fileTree({ 'lesson.md': 'Compare observed outcomes.' }),
-            );
-            const changeRef = await context.artifacts.putJson({
-              after: resourceRef,
+          async execute(input, context) {
+            const { library, origin, callIds } = object(input);
+            assert.ok(Array.isArray(callIds));
+            editLibrary(context.dataDirectory, {
+              op: 'create',
+              topic: 'Evaluation',
+              library,
+              first: { finding: 'Compare observed outcomes.' },
             });
             return {
               status: 'updated',
-              resourceRef,
-              changeRef,
+              processedRefs: callIds.map((callId) => ({ origin, callId })),
               reason: 'Record a measured procedure',
             };
           },
@@ -774,7 +797,7 @@ export async function runGepa(options: {
           }
         : options.evolution === undefined
           ? { memory: false, reflection: false }
-          : {}),
+          : { reflection: { configFile: './reflection.yaml' } }),
       policy: {
         id: policyId,
         input: { candidateRef: '${{ application.initialCandidate }}' },

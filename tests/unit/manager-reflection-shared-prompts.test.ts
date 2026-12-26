@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import {
   mkdir,
@@ -153,6 +167,7 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
   ];
   const fixture = await managerFixture(async () => ({}), {
     plugins: [reader, reviser],
+    reflection: { configFile: reflection },
     initialize: () =>
       writeFile(join(prompts, 'diagnose.md'), 'source edited after locking'),
     bindings: {
@@ -163,7 +178,6 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
       summarizer: { plugin: reader.id, config: { promptFile: summary } },
     },
     policy: {
-      defaults: { reflection: { configFile: reflection } },
       steps: [
         { type: 'loop', id: 'search', maxIterations: 2, steps: readBoth },
         ...structuredClone(readBoth),
@@ -199,7 +213,7 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
     new Set(proposerInstances.map((config) => config.taskDirectory)).size,
     1,
   );
-  const revisions = await fixture.manager.reflection().list('test');
+  const revisions = await fixture.manager.snapshots('reflection').list('test');
   assert.equal(revisions.length, 3);
   assert.deepEqual(
     revisions.map((revision) => revision.changedBindings),
@@ -207,7 +221,7 @@ async function exerciseSharedPrompts(t: TestContext, linked: boolean) {
   );
   assert.equal(await readFile(summary, 'utf8'), 'original summary');
   const id = string(revisions[0]!.revisionID);
-  const app = fixture.manager.reflection();
+  const app = fixture.manager.snapshots('reflection');
   const destination = linked ? join(directory, 'export') : prompts;
   if (linked) {
     const preview = await app.show(id);

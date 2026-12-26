@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, readFile, cp, rename, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -126,6 +140,81 @@ test('an offline Dashboard filters before pagination, keeps selected context and
     assert.equal(list.total, total);
     assert.ok(list.items.every((entry) => entry.status === term));
   }
+});
+
+test('offline views keep official validation separate from Policy delivery and retain revision and Memory evidence', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'arsi-dashboard-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const files = new ExperimentStore(directory).forExperiment('run');
+  const validation = {
+    score: 0.8,
+    testScore: null,
+    adoptionCount: 2,
+    pendingValidations: 1,
+  };
+  const memory = {
+    library: 'training',
+    status: 'succeeded',
+    reason: 'matched',
+    durationMs: 12,
+    toolCalls: 1,
+    injected: 2,
+  };
+  await files.write('experiments', 'run', {
+    ...experiment,
+    reflectionEnabled: true,
+    evolution: { memoryLibrary: memory.library },
+    official: { ...validation, incumbentRef: 'adopted' },
+  });
+  await files.write('candidates', 'adopted', {
+    experimentId: 'run',
+    ref: 'adopted',
+  });
+  await files.write('calls', 'work', {
+    ...call,
+    revisionRef: 'active',
+    policyRevisionRef: 'started',
+    metadata: { memory },
+  });
+  const server = await createServer(
+    {
+      directory,
+      openRuntime: async () => {
+        throw new Error('Unexpected Runtime activation');
+      },
+    },
+    { publicReadOnly: true },
+  );
+  t.after(() => server.close());
+  const root = '/api/observation/experiments/run';
+  const get = async (url: string) => {
+    const response = await server.inject(url);
+    assert.equal(response.statusCode, 200, response.body);
+    return response.json();
+  };
+  const overview = parseOverview(await get(root));
+  assert.deepEqual(overview.official, validation);
+  assert.equal(overview.reflectionEnabled, true);
+  assert.equal(overview.memoryLibrary, memory.library);
+  assert.equal(
+    (await get(root + '/adaptive')).official.incumbentRef,
+    'adopted',
+  );
+  assert.deepEqual(
+    parseView(await get(root + '/views/results')).delivery.candidates,
+    [],
+  );
+  const [row] = parseView(await get(root + '/views/calls')).calls;
+  assert.equal(row?.revisionRef, 'active');
+  assert.equal(row?.policyRevisionRef, 'started');
+  assert.deepEqual(row?.memory, memory);
+  const library = await get('/api/memory?library=training');
+  assert.equal(library.library, memory.library);
+  assert.equal(library.writable, false);
+  assert.equal(
+    (await server.inject({ method: 'POST', url: '/api/memory' })).statusCode,
+    405,
+  );
 });
 
 test('analysis uses committed deltas, reloads a restored journal and retries missing results', async (t) => {

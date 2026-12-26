@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
 import { prepareFixtureProfiler } from '../fixtures/operator-sdk/setup.js';
 import assert from 'node:assert/strict';
@@ -194,15 +208,24 @@ async function setup(
   return { ...fixture, ...runtime, requests };
 }
 
-test('operator search shares its benchmark task and scopes default Reflection edits to prompts and two numeric fields', async (t) => {
+test('operator search shares its benchmark task and limits opt-in Reflection to two tunable fields', async (t) => {
   const f = await setup(t);
   const declaration = object(parse(await readFile(f.recipePath, 'utf8')));
   delete declaration.memory;
   delete declaration.reflection;
+  assert.equal(
+    (
+      await Recipe.fromJSON(declaration, f.registry, {
+        sourcePath: f.recipePath,
+      })
+    ).reflection,
+    undefined,
+  );
+  declaration.reflection = true;
   const recipe = await Recipe.fromJSON(declaration, f.registry, {
     sourcePath: f.recipePath,
   });
-  assert.equal(recipe.memory?.trigger.on, 'loop-iteration');
+  assert.equal(recipe.memory?.trigger.on, 'loop');
   assert.equal(recipe.memory?.evidenceView, 'training');
   assert.equal(recipe.reflection?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');
@@ -211,13 +234,12 @@ test('operator search shares its benchmark task and scopes default Reflection ed
   assert.equal(recipe.reflection?.evidenceWindow, 'cumulative');
   assert.deepEqual(recipe.reflection?.targets, {
     proposer: {
-      resources: ['/promptsDirectory'],
+      resources: [],
       parameters: {
         '/historyWindow': { minimum: 0, maximum: Number.MAX_SAFE_INTEGER },
         '/embedding/similarityThreshold': { minimum: 0, maximum: 1 },
       },
     },
-    summarizer: { resources: ['/promptFile'] },
   });
   assert.equal(
     object(recipe.bindings.evaluator!.config.task).directory,
@@ -231,16 +253,8 @@ test('operator search shares its benchmark task and scopes default Reflection ed
   );
   const experiment = await f.manager.get('default-evolution');
   assert.ok(object(experiment.application).initialCandidateRef);
-  const activation = await f.manager.facts.read(
-    'activations',
-    'default-evolution',
-  );
-  const initial = await f.manager.facts.read(
-    'memory-revisions',
-    string(object(activation.memory).ref),
-  );
-  assert.equal(initial.kind, 'initial');
-  assert.equal(initial.sourceDirectory, null);
+  assert.equal(object(experiment.evolution).memoryLibrary, 'default');
+  assert.deepEqual(await f.manager.facts.list('memory-revisions'), []);
 });
 test('operator search inherits policy prompt paths while resolving recipe overrides from the recipe', async (t) => {
   const f = await setup(t);

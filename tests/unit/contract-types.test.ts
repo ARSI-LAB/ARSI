@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { Context, Events } from '@deepseek-ai/cordis';
@@ -41,7 +55,7 @@ import * as contracts from '../../src/contracts/plugin-types/index.js';
 import { validate } from '../../src/shared/schema.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
-import { agentbundleDefinition } from '../../src/plugins/application-agentbundle/index.js';
+import { harnessDefinition } from '../../src/plugins/application-harness/index.js';
 import { inferenceDefinition } from '../../src/plugins/application-inference/index.js';
 import { agentbenchDefinition } from '../../src/plugins/evaluator-agentbench/index.js';
 import { inferencebenchDefinition } from '../../src/plugins/evaluator-inferencebench/index.js';
@@ -95,7 +109,7 @@ export type ConcreteConfigChecks = [
   >,
   Check<
     Equal<
-      Config<typeof agentbundleDefinition>['target'],
+      Config<typeof harnessDefinition>['target'],
       { schema: string | JsonObject }
     >
   >,
@@ -168,7 +182,7 @@ export type ConcreteConfigChecks = [
       : false
   >,
   Check<Equal<Config<typeof proposerDefinition>['prompt'], string>>,
-  Check<Equal<Config<typeof memoryDefinition>['prompt'], string>>,
+  Check<Equal<Config<typeof memoryDefinition>['policyRef'], string>>,
   Check<Equal<Config<typeof reflectionDefinition>['prompt'], string>>,
   Check<Equal<Config<typeof artifactSelectorDefinition>['prompt'], string>>,
   Check<
@@ -187,7 +201,7 @@ export type ConcreteConfigChecks = [
     Equal<
       HasOpenConfig<
         | typeof piDefinition
-        | typeof agentbundleDefinition
+        | typeof harnessDefinition
         | typeof inferenceDefinition
         | typeof agentbenchDefinition
         | typeof inferencebenchDefinition
@@ -343,7 +357,7 @@ export type ConcreteOperationChecks = [
   Check<Equal<MetricSelectorOutput['candidateValue'], number | null>>,
   Check<
     Equal<
-      ApplicationIO<typeof agentbundleDefinition>,
+      ApplicationIO<typeof harnessDefinition>,
       [ApplicationInput, ApplicationOutput]
     >
   >,
@@ -583,16 +597,16 @@ test('typed inputs and outputs satisfy public contract Schemas', () => {
     {
       contract: contracts.memoryContract,
       input: {
-        parentVersionRef: null,
-        resourceRef: null,
-        goal: 'Learn',
-        evidenceRefs: [],
-        editConstraints: {},
+        origin: 'experiment',
+        library: 'default',
+        trigger: 'loop',
+        constraints: {},
       } satisfies MemoryInput,
       output: {
         status: 'no-change',
-        resourceRef: null,
-        changeRef: null,
+        processedRefs: [],
+        results: [],
+        warnings: [],
         reason: '',
       } satisfies MemoryOutput,
     },
@@ -784,7 +798,7 @@ test('contract Schemas retain required fields, discriminated branches and collec
     assert.throws(() => validate(schema, value));
 });
 
-test('Memory exposes immutable proposal schemas', () => {
+test('Memory exposes immutable consolidation schemas', () => {
   assert.equal(Object.isFrozen(contracts.memoryContract.input_schema), true);
   assert.equal(Object.isFrozen(contracts.memoryContract.output_schema), true);
 });

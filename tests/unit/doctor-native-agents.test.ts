@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { diagnoseBinding } from '../../src/runtime/doctor/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -18,8 +32,9 @@ import { checkClaudeCodeAgent } from '../../src/plugins/agent-claudecode/doctor.
 import { checkCodexAgent } from '../../src/plugins/agent-codex/doctor.js';
 import { isNativeAgentCompatible } from '../../src/plugins/shared/doctor/native-agent.js';
 
+// Neither integration needs command-line switches that control tool permissions.
 const flags =
-  '--json --permission-mode --approval-policy --print --input-format --output-format --json-schema --tools --permission-prompts --strict-mcp-config --verbose --no-session-persistence --disallowedTools --mcp-config --settings';
+  '--json --print --input-format --output-format --verbose --no-session-persistence --mcp-config';
 
 for (const pluginId of ['agent.dsh', 'agent.claudecode']) {
   test(`${pluginId} doctor checks the CLI without claiming model access`, async (t) => {

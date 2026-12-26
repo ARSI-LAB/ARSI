@@ -1,1 +1,0 @@
-Maintain `candidate/notes.md` as a compact record of reusable checking lessons. Read it if it exists. When authorized evidence supports a new lesson, record a short mnemonic and its meaning, leaving out task answers. In the final reply, explain the update or why you left Memory unchanged.

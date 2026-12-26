@@ -1,6 +1,2 @@
 evidence: { view: execution }
-targets:
-  include:
-    invariantProposer: '*'
-    domainProposer: '*'
 budget: { timeoutSeconds: 3600 }

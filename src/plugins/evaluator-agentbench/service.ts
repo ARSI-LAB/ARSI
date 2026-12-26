@@ -1,14 +1,30 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { prepareEvaluationConfig } from '../shared/evaluator-adapter/harness-config.js';
+import { writeReplay } from '../shared/evaluator-adapter/harness-replay.js';
+import { dockerAuthConsent } from '../../shared/docker-auth.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   AgentbenchInput,
   AgentbenchOutput,
-  JsonObject,
   Operation,
   RuntimeContext,
 } from '../../contracts/index.js';
-import { object, string } from '../../shared/json.js';
-import { plain, redact } from '../shared/evaluator-adapter/data.js';
+import { object } from '../../shared/json.js';
+import { redact } from '../shared/evaluator-adapter/data.js';
 import {
   sdkRunner,
   type EvaluatorRunner,
@@ -16,10 +32,6 @@ import {
 import { evaluationStatus } from '../shared/evaluator-adapter/measurement.js';
 import { normalizeEvaluation } from './measurement.js';
 import type { AgentbenchConfig } from './schema.js';
-import {
-  parseEvaluatorConfig,
-  type SdkEvaluatorConfig,
-} from '../shared/evaluator-adapter/configuration.js';
 import { isFinalizedVerifierTimeout } from './finalized-timeout.js';
 import { cleanupEvaluatorBinding } from '../shared/evaluator-adapter/cleanup.js';
 import { agentbenchDoctor } from './doctor.js';
@@ -30,7 +42,7 @@ export async function createAgentbench(
 ): Promise<Operation<AgentbenchInput, AgentbenchOutput>> {
   ctx.event?.on('rsi/doctor', agentbenchDoctor);
   ctx.event?.on('rsi/cleanup', (request) =>
-    cleanupEvaluatorBinding(request, 'agentbundle'),
+    cleanupEvaluatorBinding(request, 'harness'),
   );
   return {
     async execute(input, context): Promise<AgentbenchOutput> {
@@ -38,7 +50,7 @@ export async function createAgentbench(
       context.signal.throwIfAborted();
       return context.withInstance(
         candidateRef,
-        'agentbundle',
+        'harness',
         async (execution) => {
           context.signal.throwIfAborted();
           await mkdir(context.directory, { recursive: true });
@@ -47,6 +59,26 @@ export async function createAgentbench(
             execution,
             directory: context.directory,
           });
+          // The SDK uses the original locked dataset and workspace identities for
+          // comparisons and Docker cleanup. Persist an independent, relocatable
+          // view of exactly this input before releasing the instance.
+          await writeReplay(evaluationConfig, context.directory, {
+            source: execution.root === 'source' || execution.root === 'project',
+            candidateRef,
+            execution,
+            signal: context.signal,
+          });
+          // Activation may select files from a shared SDK cache. The replay
+          // already contains an exclusive copy owned by this evaluation call.
+          if (execution.activeResources && execution.resourceDigest) {
+            const solver = object(
+              object(object(evaluationConfig).evaluation).solver,
+            );
+            object(object(solver.config).resources).path = join(
+              context.directory,
+              'resources',
+            );
+          }
           const configPath = join(context.directory, 'evaluator.json');
           await writeFile(configPath, JSON.stringify(evaluationConfig), {
             mode: 0o600,
@@ -57,15 +89,24 @@ export async function createAgentbench(
             result = await runner(
               {
                 configPath,
+                ...(dockerAuthConsent.getStore() === true
+                  ? { allowNativeAuthInDocker: true }
+                  : {}),
                 signal: context.signal,
                 env: process.env,
               },
               {
                 context,
-                cleanup: {
-                  kind: 'agentbundle',
-                  workspaceRef: execution.workspaceRef,
-                },
+                ...(execution.resourceDigest ||
+                execution.root === 'source' ||
+                execution.root === 'project'
+                  ? {
+                      cleanup: {
+                        kind: 'harness',
+                        workspaceRef: execution.workspaceRef,
+                      },
+                    }
+                  : {}),
               },
             );
           } catch (error) {
@@ -131,54 +172,4 @@ export async function createAgentbench(
     },
     async dispose() {},
   };
-}
-
-export function prepareEvaluationConfig(
-  rawConfig: unknown,
-  {
-    taskIds,
-    execution,
-    directory,
-  }: {
-    taskIds: string[];
-    execution: JsonObject;
-    directory: string;
-  },
-): SdkEvaluatorConfig {
-  const config = object(rawConfig, 'evaluator config');
-  const prepared = object(structuredClone(config));
-  const benchmark: JsonObject =
-    typeof prepared.benchmark === 'string'
-      ? { name: prepared.benchmark }
-      : object(prepared.benchmark, 'benchmark');
-  const solver: JsonObject =
-    typeof benchmark.solver === 'string'
-      ? { name: benchmark.solver }
-      : plain(benchmark.solver);
-  benchmark.solver = {
-    ...solver,
-    name: 'agentbundle',
-    config: {
-      ...plain(solver.config),
-      path: string(execution.directory, 'Bundle directory'),
-    },
-  };
-  prepared.benchmark = benchmark;
-  const run = plain(prepared.run);
-  delete run.sampling;
-  delete run.offset;
-  prepared.run = { ...run, maxTasks: null, taskIds };
-  prepared.output = {
-    ...plain(prepared.output),
-    directory: join(directory, 'sdk'),
-  };
-  const parsed = parseEvaluatorConfig(prepared);
-  // The original solver and template still expose conflicts overwritten above.
-  if (solver.name !== undefined && solver.name !== 'agentbundle')
-    throw new Error('benchmark.solver must be agentbundle');
-  if (plain(solver.config).path !== undefined)
-    throw new Error('benchmark.solver.config.path is owned by RSI');
-  if (plain(config.output).directory !== undefined)
-    throw new Error('output.directory is owned by RSI');
-  return parsed;
 }

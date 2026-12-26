@@ -42,7 +42,7 @@ The Policy defaults to ngo-agent’s Triton-Ascend guidance for this operator. I
 `bindings.proposer.config.promptsDirectory` and a separate summary prompt
 through `bindings.summarizer.config.promptFile`. The Recipe selects the local
 [prompts directory](./prompts-triton) and its [summary prompt](./prompts-triton/summarize.md).
-Relative paths resolve from the Recipe directory. The proposer and evaluator share the same benchmark task directory. Memory and Reflection reuse the Recipe’s `agent` binding and `training` evidence view. Memory runs after each static search iteration and each metrics round. When search enters metrics round 2 or later, Reflection reviews the cumulative evidence before the proposer runs. It can revise the proposer and summarizer prompts and the proposer’s `historyWindow` and `embedding.similarityThreshold` for that round. See the [Reflection defaults](../../../../src/policies/operator-search/reflection.yaml).
+Relative paths resolve from the Recipe directory. The proposer and evaluator share the same benchmark task directory. Memory and Reflection reuse the Recipe’s `agent` binding and `training` evidence view. Memory runs after each static search iteration and each metrics round. When search enters metrics round 2 or later, Reflection reviews the cumulative evidence before the proposer runs. The Recipe sets `reflection: true` so it can revise the proposer’s `historyWindow` and `embedding.similarityThreshold` for that round. See the [Reflection defaults](../../../../src/policies/operator-search/reflection.yaml).
 
 A custom proposer directory must contain `diagnose.md`, `diagnose-metrics.md`,
 `generate.md`, `generate-metrics.md`, and `repair.md`. Keep `prompts-triton/` alongside the Recipe when copying or

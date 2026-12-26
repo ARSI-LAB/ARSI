@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type {
   AgentObservation,
   EventPipeline,
@@ -8,6 +22,8 @@ import { agentContract } from '../../../contracts/plugin-types/agent.js';
 import { agentObservationSchema } from '../../../contracts/models/agent-record.js';
 import { parseConfig } from '../../../shared/schema.js';
 import { FileAgentRecorder } from '../../storage/agent-records.js';
+import { deliverySupplement } from '../../../shared/agent-delivery.js';
+import { activeTools, type DeliveryMetrics } from './runtime-tools.js';
 import { agentProgress } from './progress.js';
 import { deliverAgentTask, type AdmittedAgentInput } from './delivery.js';
 
@@ -18,6 +34,20 @@ function observedRounds(
   let launches = 0;
   return async (input, context) => {
     const round = ++launches;
+    const metrics = activeTools(context)?.deliveryMetrics;
+    const started = performance.now();
+    const launch: DeliveryMetrics['rounds'][number] | undefined = metrics && {
+      callId: context.callId,
+      round,
+      supplement:
+        deliverySupplement in context && context[deliverySupplement] === true,
+      resumedSession: Boolean(
+        input && typeof input === 'object' && 'sessionId' in input,
+      ),
+      returnedSession: false,
+      usageReports: 0,
+    };
+    if (launch) metrics?.rounds.push(launch);
     let reportProgress = agentProgress(context);
     const emit = ((
       ...args: Parameters<EventPipeline['emit']>
@@ -44,6 +74,8 @@ function observedRounds(
           );
           return;
         }
+        if (launch && observation.event.type === 'usage.reported')
+          launch.usageReports++;
         record(observation, round);
         if (!context.signal.aborted) {
           try {
@@ -58,11 +90,20 @@ function observedRounds(
       return Reflect.apply(context.event.emit, context.event, args);
     }) as EventPipeline['emit'];
     try {
-      return await operation.execute(
+      const reply = await operation.execute(
         input,
         context.extend({ event: { ...context.event, emit } }),
       );
+      if (launch)
+        launch.returnedSession = Boolean(
+          reply &&
+            typeof reply === 'object' &&
+            'sessionId' in reply &&
+            reply.sessionId,
+        );
+      return reply;
     } finally {
+      if (launch) launch.durationMs = performance.now() - started;
       reportProgress = undefined;
     }
   };

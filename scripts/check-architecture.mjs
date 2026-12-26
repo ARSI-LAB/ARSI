@@ -1,21 +1,38 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { dirname, join, relative, resolve, sep } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import ts from 'typescript';
 
-// Reduce these edges as their callers migrate to public contracts.
-const legacy = [
-  [
-    'src/plugins/proposer-agent/execution-context.ts',
-    'src/runtime/services/facts/evidence-packets.ts',
-  ],
-  [
-    'src/plugins/shared/agent-editing/project.ts',
-    'src/runtime/storage/index.ts',
-  ],
-];
-
 function boundaryViolation(source, target) {
+  const native = 'src/plugins/application-harness/native/';
+  if (
+    source.startsWith(native) &&
+    !source.slice(native.length).includes('/') &&
+    !['registry.ts', 'index.ts'].includes(source.slice(native.length)) &&
+    target.startsWith(native) &&
+    target.slice(native.length).includes('/')
+  )
+    return 'Register installation-specific behavior through the native registry.';
+  if (
+    source.startsWith('src/runtime/') &&
+    target.endsWith('/harness-template.ts') &&
+    source !== 'src/runtime/loaders/harness-recipe.ts'
+  )
+    return 'Use the common Harness recipe preparation path.';
   if (target.startsWith('examples/'))
     return 'Source and web modules cannot depend on examples. Move reusable code into its owning source module.';
   if (
@@ -60,7 +77,6 @@ function moduleLiteral(node) {
 
 export function checkArchitecture(root) {
   const errors = [];
-  const observedLegacy = new Set();
   const portable = (file) => relative(root, file).split(sep).join('/');
   const plugins = join(root, 'src/plugins');
   if (existsSync(plugins)) {
@@ -111,6 +127,14 @@ export function checkArchitecture(root) {
         const literal = moduleLiteral(node);
         if (literal && ts.isStringLiteralLike(literal)) {
           const specifier = literal.text;
+          if (
+            specifier === 'arsi-evaluator' &&
+            (source.startsWith('src/shared/') ||
+              source.startsWith('src/runtime/'))
+          )
+            errors.push(
+              source + ': Keep Evaluator SDK calls in plugin adapters.',
+            );
           const result = ts.resolveModuleName(
             specifier,
             path,
@@ -125,30 +149,17 @@ export function checkArchitecture(root) {
               : undefined);
           if (targetPath) {
             const target = portable(targetPath);
-            const edge = legacy.find(
-              ([caller, dependency]) =>
-                source === caller && target === dependency,
-            );
-            if (edge) observedLegacy.add(edge);
-            else {
-              const message = boundaryViolation(source, target);
-              if (message)
-                errors.push(
-                  `${source}:${ast.getLineAndCharacterOfPosition(literal.getStart(ast)).line + 1}: ${target}: ${message}`,
-                );
-            }
+            const message = boundaryViolation(source, target);
+            if (message)
+              errors.push(
+                `${source}:${ast.getLineAndCharacterOfPosition(literal.getStart(ast)).line + 1}: ${target}: ${message}`,
+              );
           }
         }
         ts.forEachChild(node, visit);
       }
       visit(ast);
     }
-  }
-  for (const edge of legacy) {
-    if (!observedLegacy.has(edge))
-      errors.push(
-        `${edge[0]}:1: The dependency on ${edge[1]} has been removed. Delete this stale edge from the allowlist in scripts/check-architecture.mjs.`,
-      );
   }
   return errors;
 }

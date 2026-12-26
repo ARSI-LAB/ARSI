@@ -1,3 +1,22 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { consumers } from './plugin-bindings.js';
+import { pluginSnapshot, type PluginInstaller } from './plugin-revision.js';
+import { PluginDraft, type PluginEnvironment } from './plugin-tools.js';
+import { strategyChanges } from './strategy-diff.js';
+import type { PreparedStrategy } from './strategy.js';
 import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import {
@@ -5,7 +24,9 @@ import {
   OperationRejectedError,
   type Binding,
   type FileTreeFile,
+  type FileTreeArtifact,
   type JsonObject,
+  type JsonSchema,
   type JsonValue,
 } from '../../contracts/index.js';
 import { canonical, digest, object, string } from '../../shared/json.js';
@@ -15,8 +36,11 @@ import {
   selectParameters,
   type SelectedParameters,
 } from './parameters.js';
+import { changedFilePaths } from '../../shared/file-tree-diff.js';
+import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { validate } from '../../shared/schema.js';
 import { optionalFact } from '../../shared/optional-fact.js';
+import { readArtifactFiles, safeId } from '../storage/index.js';
 import { persistFact } from '../storage/persistence-error.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { validateSnapshotFile } from './snapshot-paths.js';
@@ -36,10 +60,17 @@ import {
   type CycleOptions,
   type EvolutionCycle,
 } from './runner.js';
+import { strategyRevisionRef, type StrategyEvolution } from './strategy.js';
 import type { ReflectionConfig } from './validation.js';
 
 export interface ReflectionOptions extends CycleOptions {
+  checkDelivery?(output: JsonValue): Promise<void>;
   config: ReflectionConfig;
+  strategy?: StrategyEvolution;
+  plugins?: PluginEnvironment;
+  installPlugins?: PluginInstaller;
+  initialStrategy?(): JsonObject;
+  bindingSchemas?: Readonly<Record<string, JsonSchema>>;
   reflectionRevisionRef: string | null;
   sourceResources?: Readonly<Record<string, Readonly<Record<string, string>>>>;
   initialize(parents: JsonObject, reflectionRevisionRef: string): Promise<void>;
@@ -86,11 +117,12 @@ function manifestFor(
         };
     }
   }
-  for (const [path, { binding, fields }] of parameters)
+  for (const [path, { binding, fields, scalarPaths }] of parameters)
     manifest[path] = {
       kind: 'parameters',
       owners: [{ binding }],
       fields,
+      required: scalarPaths,
       changes: ['modify'],
     };
   return manifest;
@@ -105,7 +137,11 @@ function selectTargets(
   for (const key of bindings) {
     const { plugin, config } = options.bindings[key]!;
     const schema = options.getDefinition(plugin).configSchema;
-    const { resources, parameters: rules } = options.config.targets[key]!;
+    const {
+      resources,
+      parameters: rules,
+      config: paths,
+    } = options.config.targets[key]!;
     const fields = selectedResourceFields(schema, config, resources);
     for (const { pointer, kind, reference } of fields)
       entries.push({
@@ -114,10 +150,10 @@ function selectTargets(
         kind,
         path: options.sourceResources?.[key]?.[pointer] ?? string(reference),
       });
-    if (rules)
+    if (rules || paths)
       parameters.set(parameterPath(key), {
         binding: key,
-        ...selectParameters(schema, config, rules),
+        ...selectParameters(schema, config, rules ?? {}, paths),
       });
   }
   return { entries, parameters };
@@ -184,12 +220,14 @@ async function initialSnapshot(
   const resourceRef = await artifacts.putJson(tree);
   const experimentId = options.context.experimentId,
     policyScopeId = options.invocation.policyScopeId;
+  const strategy = options.initialStrategy?.();
   const ref =
     'revision-' +
     digest({
       experimentId,
       policyScopeId,
       roots,
+      ...(strategy ? { strategy } : {}),
       resourceRef,
       bindings: bindings.map((key) => options.bindings[key]),
     });
@@ -198,6 +236,7 @@ async function initialSnapshot(
     parentRef: null,
     rootRef: ref,
     kind: 'initial',
+    ...(strategy ? { strategy } : {}),
     experimentId,
     policyScopeId,
     bindings,
@@ -293,12 +332,16 @@ function checkMembers(
             );
     }
 }
+function byPath(a: FileTreeFile, b: FileTreeFile): number {
+  return a.path.localeCompare(b.path);
+}
 function changedConfigs(
   options: ReflectionOptions,
   roots: CoveringRoot[],
   parameters: ParameterFiles,
   oldFiles: Map<string, FileTreeFile>,
   newFiles: Map<string, FileTreeFile>,
+  rollback = false,
 ): Map<string, JsonObject> {
   const configs = new Map<string, JsonObject>();
   const draft = (key: string) =>
@@ -318,6 +361,12 @@ function changedConfigs(
       throw new OperationRejectedError(
         'Reflection edit outside authorized resource: ' + path,
       );
+    if (!after && rollback && root?.kind === 'directory') {
+      for (const member of root.members)
+        if (covers(root, member, path))
+          configs.set(member.binding, draft(member.binding));
+      continue;
+    }
     if (!after)
       throw new OperationRejectedError('Reflection delete denied: ' + path);
     if (root?.kind === 'directory')
@@ -339,7 +388,7 @@ function changedConfigs(
     }
     if (parameter) {
       const config = draft(parameter.binding);
-      if (applyParameterEdits(content, parameter, config))
+      if (applyParameterEdits(content, parameter, config, parameter.binding))
         configs.set(parameter.binding, config);
     } else if (root) {
       for (const member of root.members)
@@ -352,7 +401,7 @@ function changedConfigs(
 
 /** Publish only complete projection directories so interruption cannot strand a partial revision. */
 async function materializeRevision(
-  options: ReflectionOptions,
+  options: Pick<ReflectionOptions, 'context' | 'directory'>,
   ref: string,
   after: string,
   roots: CoveringRoot[],
@@ -362,7 +411,7 @@ async function materializeRevision(
     'experiments',
     options.context.experimentId,
     'revisions',
-    ref,
+    safeId(ref),
     'resources',
   );
   const exists = await lstat(permanent).catch((error: unknown) => {
@@ -373,6 +422,25 @@ async function materializeRevision(
   if (exists) {
     if (!exists.isDirectory())
       throw new Error('Invalid Reflection revision directory');
+    const expected = parseFileTree(
+      await options.context.artifacts.readJson(after),
+    );
+    const actual = await readArtifactFiles(permanent);
+    if (
+      canonical(actual.sort(byPath)) !== canonical(expected.files.sort(byPath))
+    )
+      throw new Error(
+        'Reflection revision files differ from the committed snapshot: ' + ref,
+      );
+    for (const root of roots)
+      for (const member of root.members)
+        if (
+          member.kind === 'directory' &&
+          !(
+            await lstat(join(permanent, memberPath(root, member)))
+          ).isDirectory()
+        )
+          throw new Error('Missing Reflection revision directory');
     return permanent;
   }
   await mkdir(dirname(permanent), { recursive: true });
@@ -391,6 +459,42 @@ async function materializeRevision(
     await rm(staging, { recursive: true, force: true });
   }
   return permanent;
+}
+
+// The active binding for an unchanged plugin can still refer to an older projection.
+export async function restoreRevisionResources(
+  options: Pick<ReflectionOptions, 'context' | 'directory'>,
+  revisions: JsonObject,
+  bindings: Readonly<Record<string, Binding>>,
+): Promise<void> {
+  for (const ref of new Set(Object.values(revisions))) {
+    const revision = await options.context.facts.read('revisions', string(ref));
+    if (
+      revision.ref !== ref ||
+      revision.experimentId !== options.context.experimentId
+    )
+      throw new Error('Invalid Reflection binding revision owner');
+    if (revision.kind !== 'generated') continue;
+    const roots = parseCoveringRoots(revision.sourceRoots);
+    if (!roots.length) continue;
+    const directory = await materializeRevision(
+      options,
+      string(ref),
+      string(revision.resourceRef),
+      roots,
+    );
+    for (const root of roots)
+      for (const member of root.members)
+        if (
+          revisions[member.binding] === ref &&
+          pointerValue(bindings[member.binding]!.config, member.pointer) !==
+            join(directory, memberPath(root, member))
+        )
+          throw new Error(
+            'Active Reflection binding does not match its revision: ' +
+              member.binding,
+          );
+  }
 }
 
 async function reviseResources(
@@ -418,6 +522,19 @@ async function reviseResources(
           ];
         }),
       );
+      const ref = string(prior.reflectionRevisionRef);
+      const savedRevision = await options.context.facts.read('revisions', ref);
+      await options.installPlugins?.(
+        object(object(savedRevision.transition ?? {}).plugins ?? {}),
+      );
+      await restoreRevisionResources(options, object(prior.revisions), changes);
+      const prepared =
+        options.strategy &&
+        options.strategy.prepareSaved(
+          await options.context.facts.read('revisions', ref),
+        );
+      if (prepared?.change.finalOutput !== undefined)
+        await options.checkDelivery?.(prepared.change.finalOutput);
       await options.save(
         changes,
         object(prior.revisions),
@@ -425,13 +542,20 @@ async function reviseResources(
         string(prior.reflectionRevisionRef),
         assertScope,
       );
+      if (prepared)
+        options.strategy!.schedule(
+          ref,
+          prepared.change.record,
+          prepared.triggers,
+          prepared.change,
+        );
     }
     return finish('activated', prior);
   }
-  const collected = await cycle.evidence();
   const bindings = Object.keys(options.config.targets).sort();
-  if (!bindings.length)
-    return finish('skipped', { reason: 'no editable resources or parameters' });
+  if (!bindings.length && !options.strategy)
+    return finish('skipped', { reason: 'no editable configuration' });
+  const collected = await cycle.evidence();
   const existingHead = options.reflectionRevisionRef;
   let parent = existingHead
     ? await options.context.facts.read('revisions', existingHead)
@@ -463,10 +587,59 @@ async function reviseResources(
       parents,
       reason: 'no usable observations in this evidence window',
     });
+  const artifacts = options.context.artifacts;
+  const oldFiles = parseFiles(await artifacts.readJson(before));
+  const history = new Map<string, JsonObject>();
+  if (options.strategy) {
+    let previous = parent.parentRef;
+    while (typeof previous === 'string') {
+      if (history.has(previous)) throw new Error('Cyclic Policy history');
+      const item = await options.context.facts.read('revisions', previous);
+      if (
+        item.experimentId !== options.context.experimentId ||
+        item.rootRef !== parent.rootRef ||
+        item.ref !== previous
+      )
+        throw new Error('Invalid historical Policy owner');
+      history.set(previous, item);
+      previous = item.parentRef;
+    }
+  }
+  const workspace = options.strategy?.workspace(parent, history, collected.ref);
+  const development =
+    workspace && options.plugins
+      ? new PluginDraft({
+          ...options.plugins,
+          journal: options.context,
+          parentPlugins: object(object(parent?.transition ?? {}).plugins ?? {}),
+          readSource: async (ref: string) => artifacts.readJson(ref),
+          id: workspace.id,
+          bindings: {
+            ...options.bindings,
+            ...(options.bindings._memory
+              ? { memory: options.bindings._memory }
+              : {}),
+          },
+          contractFor: (name) =>
+            options.getDefinition(
+              options.bindings[name === 'memory' ? '_memory' : name]!.plugin,
+            ).contract,
+        })
+      : undefined;
+  const editableRef = workspace
+    ? await artifacts.putJson({
+        kind: 'file-tree',
+        files: [...oldFiles.values(), ...workspace.files],
+      })
+    : before;
   const input: JsonObject = {
-    goal: options.config.goal,
+    ...(workspace ? { draftId: workspace.id } : {}),
+    goal: options.config.policyGuide
+      ? options.config.goal +
+        '\n\nRead the online Reflection instructions in candidate/policy/typescript-policy.md. Edit candidate/policy/policy.ts directly when warranted. JSON flow instructions apply only to YAML.'
+      : options.config.goal,
     parentRevisionRefs: parents,
-    resourceRef: before,
+    resourceRef: editableRef,
     evidenceRefs: collected.ref ? [collected.ref] : [],
     editConstraints: {
       allowedPaths: [
@@ -476,6 +649,8 @@ async function reviseResources(
             : root.artifactPath + '/**/*',
         ),
         ...parameters.keys(),
+        ...(workspace?.allowed ?? []),
+        ...(development ? ['plugins/**/*'] : []),
       ],
     },
   };
@@ -493,20 +668,134 @@ async function reviseResources(
       parentRef,
       resourceRef: before,
       input,
+      ...(workspace ? { boundary: options.strategy!.progress.boundary } : {}),
       callIds: collected.callIds,
       evidenceViewRef: collected.ref,
     });
   assertScope();
-  const artifacts = options.context.artifacts;
-  const oldFiles = parseFiles(await artifacts.readJson(before));
-  async function readChanges(artifactRef: string) {
-    return changedConfigs(
-      options,
-      roots,
-      parameters,
-      oldFiles,
-      parseFiles(await artifacts.readJson(artifactRef)),
-    );
+  async function readChanges(artifactRef: string, tree?: FileTreeArtifact) {
+    const files = parseFiles(tree ?? (await artifacts.readJson(artifactRef)));
+    const pluginChanges = development
+      ? await development.capture(
+          { kind: 'file-tree', files: [...files.values()] },
+          options.context.signal,
+        )
+      : [];
+    if (development)
+      for (const path of files.keys())
+        if (path.startsWith('plugins/')) files.delete(path);
+    const prepared = (() => {
+      try {
+        return workspace?.check(files, pluginSnapshot(parent!, pluginChanges));
+      } catch (cause) {
+        throw new OperationRejectedError(
+          'Invalid Policy draft: ' + errorText(cause),
+          { cause },
+        );
+      }
+    })();
+    if (prepared && development) {
+      await development.graph(
+        pluginChanges,
+        'final',
+        consumers(object(prepared.change.record.body)),
+        object(prepared.change.record.plugins ?? {}),
+      );
+      const staged = Object.values(
+        object(prepared.change.record.plugins ?? {}),
+      );
+      if (
+        staged.filter((v) => object(v).action === 'add').length >
+        options.plugins!.runtime.maxAddedBindings
+      )
+        throw new Error('maxAddedBindings exceeded');
+      for (const c of pluginChanges) {
+        const schema = options.bindingSchemas?.[c.binding];
+        if (schema !== undefined)
+          validate(
+            schema,
+            { plugin: c.plugin, config: structuredClone(c.config) },
+            'revised plugin ' + c.binding,
+          );
+      }
+    }
+    if (prepared?.change.finalOutput !== undefined)
+      await options.checkDelivery?.(prepared.change.finalOutput);
+    for (const file of workspace?.files ?? []) files.delete(file.path);
+    let configs = changedConfigs(options, roots, parameters, oldFiles, files);
+    let after = artifactRef;
+    if (prepared?.rollback) {
+      if (
+        pluginChanges.length ||
+        configs.size ||
+        canonical([...files.values()].sort(byPath)) !==
+          canonical([...oldFiles.values()].sort(byPath))
+      )
+        throw new Error('Rollback cannot include resource edits');
+      after = string(prepared.rollback.resourceRef);
+      configs = changedConfigs(
+        options,
+        roots,
+        parameters,
+        oldFiles,
+        parseFiles(await artifacts.readJson(after)),
+        true,
+      );
+    } else if (workspace && !tree) {
+      after = await artifacts.putJson({
+        kind: 'file-tree',
+        files: [...files.values()].sort(byPath),
+      });
+    }
+    for (const [name, config] of configs) {
+      const schema = options.bindingSchemas?.[name];
+      if (schema !== undefined)
+        validate(
+          schema,
+          {
+            plugin: options.bindings[name]!.plugin,
+            config: structuredClone(config),
+          },
+          'Revised binding ' + name,
+        );
+    }
+    return { configs, after, prepared, pluginChanges };
+  }
+  function configChanges(configs: Map<string, JsonObject>): JsonObject[] {
+    const edits: JsonObject[] = [];
+    for (const {
+      binding,
+      values,
+      fields,
+      configSchema,
+    } of parameters.values()) {
+      const config = configs.get(binding);
+      if (!config) continue;
+      const current = selectParameters(
+        configSchema,
+        config,
+        {},
+        Object.keys(fields),
+      ).values;
+      for (const pointer of Object.keys(fields)) {
+        const before = values[pointer],
+          after = current[pointer];
+        if (before === undefined && after === undefined) continue;
+        if (
+          before !== undefined &&
+          after !== undefined &&
+          canonical(before) === canonical(after)
+        )
+          continue;
+        edits.push({
+          binding,
+          pointer,
+          ...(before === undefined ? {} : { before }),
+          ...(after === undefined ? {} : { after }),
+        });
+      }
+    }
+    return edits;
   }
   const selectedConstraints = canonical(input.editConstraints);
   const directories = roots
@@ -517,6 +806,75 @@ async function reviseResources(
       await readChanges(artifactRef);
     },
     {
+      ...(development ? { development } : {}),
+      ...(workspace
+        ? {
+            async preview(
+              name: string,
+              tree: FileTreeArtifact,
+              signal: AbortSignal,
+            ): Promise<JsonObject> {
+              assertScope();
+              signal.throwIfAborted();
+              if (name === 'policy_inspect')
+                return {
+                  parentRef,
+                  boundary: options.strategy!.progress.boundary,
+                  scopes: options.strategy!.progress.inspectScopes(),
+                  allowedPaths: object(input.editConstraints).allowedPaths!,
+                  history: [...history.keys()],
+                };
+              if (name !== 'policy_validate' && name !== 'policy_diff')
+                throw new Error('Unknown Policy query');
+              try {
+                const { prepared, configs, pluginChanges } = await readChanges(
+                  before,
+                  tree,
+                );
+                if (!prepared) throw new Error('Missing strategy preview');
+                const pending = pluginChanges.map(
+                  ({ binding, plugin, artifact }) => ({
+                    binding,
+                    plugin,
+                    contract: artifact.metadata.contract.id,
+                    digest: artifact.digest,
+                  }),
+                );
+                if (name === 'policy_validate')
+                  return {
+                    valid: true,
+                    ...(pending.length ? { pending } : {}),
+                  };
+                const prior = new Map(oldFiles);
+                for (const item of workspace.files) prior.set(item.path, item);
+                return {
+                  valid: true,
+                  ...(pending.length ? { pending } : {}),
+                  changedFiles: [...changedFilePaths(prior, parseFiles(tree))],
+                  changedBindings: [...configs.keys()],
+                  strategyChanges: strategyChanges(
+                    {
+                      strategy: {
+                        body: prepared.change.record.body!,
+                        triggers: prepared.triggers,
+                      },
+                    },
+                    parent ?? undefined,
+                  ),
+                  configChanges: configChanges(configs),
+                  addedFields: Object.keys(
+                    object(prepared.change.record.added),
+                  ),
+                  restoredFrom: prepared.rollback?.ref ?? null,
+                  scopes: continuationSummary(prepared),
+                };
+              } catch (error) {
+                const redact = redactConfiguration(object(options.bindings));
+                return { valid: false, reason: redact(errorText(error)) };
+              }
+            },
+          }
+        : {}),
       directoryRootsFor(constraints: JsonObject) {
         return canonical(constraints) === selectedConstraints
           ? directories
@@ -533,13 +891,32 @@ async function reviseResources(
   if (result.status !== 'proposed')
     throw new Error('Invalid reflection proposal status');
   const proposal = object(result.proposal);
+  if (proposal.draftId !== input.draftId)
+    throw new Error(
+      'Reflection draft does not match the current parent, evidence and boundary',
+    );
   if (canonical(proposal.parentRevisionRefs) !== canonical(parents))
     throw new Error('Reflection parent revisions differ');
-  const after = string(proposal.resourceRef);
-  const configs = await readChanges(after);
-  if (!configs.size) return finish('no-change', { parents, reason });
-  const revision =
-    'revision-' + digest({ parentRef, after, evolutionId: identity });
+  const {
+    configs,
+    after,
+    prepared: strategy,
+    pluginChanges,
+  } = await readChanges(string(proposal.resourceRef));
+  const nextPlugins = object(strategy?.change.record.plugins ?? {});
+  const priorPlugins = object(object(parent.transition ?? {}).plugins ?? {});
+  const pluginsChanged = digest(nextPlugins) !== digest(priorPlugins);
+  if (!configs.size && !strategy?.changed && !pluginsChanged)
+    return finish('no-change', { parents, reason });
+  const revision = strategy
+    ? strategyRevisionRef(
+        parentRef,
+        after,
+        identity,
+        strategy.change.record,
+        strategy.triggers,
+      )
+    : 'revision-' + digest({ parentRef, after, evolutionId: identity });
   const permanent = await materializeRevision(options, revision, after, roots);
   for (const root of roots)
     for (const member of root.members) {
@@ -561,7 +938,28 @@ async function reviseResources(
       config,
       'Revision config',
     );
+    const bindingSchema = options.bindingSchemas?.[key];
+    if (bindingSchema !== undefined)
+      validate(
+        bindingSchema,
+        { plugin: binding.plugin, config: structuredClone(config) },
+        'Revised binding ' + key,
+      );
     changes[key] = { ...binding, config };
+  }
+  if (pluginsChanged) {
+    if (!options.installPlugins)
+      throw new Error('No authorized plugin installer');
+    for (const change of pluginChanges)
+      await artifacts.putJson(change.artifact);
+    const staged = await options.installPlugins(nextPlugins);
+    for (const [key, binding] of Object.entries(staged)) {
+      if (digest(binding) === digest(options.bindings[key] ?? null)) continue;
+      if (configs.has(key))
+        throw new Error('Conflicting plugin and resource edits ' + key);
+      changes[key] = binding;
+      changedBindings.push(key);
+    }
   }
   const generationReason =
     typeof result.reason === 'string'
@@ -572,11 +970,28 @@ async function reviseResources(
     parentRef,
     rootRef: string(parent.rootRef),
     kind: 'generated',
+    ...(strategy
+      ? {
+          strategy: {
+            body: strategy.change.record.body!,
+            triggers: strategy.triggers,
+          },
+          transition: strategy.change.record,
+          continuation: continuationSummary(strategy),
+          ...(strategy.rollback
+            ? { restoredFrom: strategy.rollback.ref! }
+            : {}),
+        }
+      : parent.strategy
+        ? { strategy: parent.strategy }
+        : {}),
+    evidenceViewRef: collected.ref,
     experimentId: options.context.experimentId,
     policyScopeId: parent.policyScopeId!,
     generationPolicyScopeId: options.invocation.policyScopeId,
     bindings,
     changedBindings,
+    configChanges: configChanges(configs),
     sourceRoots: roots,
     ...(targetRules ? { targetRules } : {}),
     resourceRef: after,
@@ -595,9 +1010,30 @@ async function reviseResources(
     revisions,
     reflectionRevisionRef: revision,
     reason: generationReason,
+    ...(strategy?.rollback ? { restoredFrom: strategy.rollback.ref! } : {}),
   };
   await save('validated', prepared);
   assertScope();
   await options.save(changes, revisions, identity, revision, assertScope);
+  if (strategy)
+    options.strategy!.schedule(
+      revision,
+      strategy.change.record,
+      strategy.triggers,
+      strategy.change,
+    );
   return finish('activated', prepared);
+}
+
+function continuationSummary(prepared: PreparedStrategy): JsonObject[] {
+  return prepared.change.stack.map(({ frame, block, next, active }) => ({
+    path: frame.path,
+    active: active?.id ?? null,
+    nextStep: frame.control ?? block.steps[next]?.id ?? null,
+    preserved: [...frame.visited],
+    skipped: block.steps
+      .slice(0, next)
+      .filter((step) => !frame.visited.has(step.id) && step !== active)
+      .map((step) => step.id),
+  }));
 }

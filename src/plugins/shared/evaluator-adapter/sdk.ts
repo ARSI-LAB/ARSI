@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { getLogger } from '@logtape/logtape';
 import type {
   EvaluatorRunOptions,
@@ -5,6 +19,7 @@ import type {
   ProgressListener,
 } from 'arsi-evaluator';
 import type { RuntimeContext } from '../../../contracts/index.js';
+import { taskFailureObserver } from '../../../shared/task-failure.js';
 import { reportTaskProgress } from '../../../shared/task-progress.js';
 import {
   recordCleanupInput,
@@ -34,7 +49,11 @@ export async function sdkRunner(
       options.env ?? process.env,
     );
   const evaluator = new sdk.Evaluator();
-  if (!run || !logger.isEnabledFor('error')) return evaluator.run(options);
+  if (
+    !run ||
+    (!taskFailureObserver.getStore() && !logger.isEnabledFor('error'))
+  )
+    return evaluator.run(options);
   const reportProgress = evaluatorProgress(run.context);
   return evaluator.run({
     ...options,
@@ -53,11 +72,12 @@ interface ActivePhase {
 const taskFinish =
   /^Finished:\s*([^;]+)(?:;\s*score=([^;]+))?(?:;\s*progress\s+(\d+)\/(\d+))?/;
 
-function evaluatorProgress({
+export function evaluatorProgress({
   experimentId,
   bindingId,
   callId,
 }: RuntimeContext): ProgressListener {
+  const observe = taskFailureObserver.getStore();
   const active = new Map<string, ActivePhase>();
   const prepared = new Set<string>();
   const completed = new Set<string>();
@@ -70,7 +90,7 @@ function evaluatorProgress({
 
   return (event) => {
     const {
-      taskId: caseId,
+      unitId: caseId,
       attemptId,
       phase,
       live,
@@ -81,13 +101,13 @@ function evaluatorProgress({
     const attempt = JSON.stringify([caseId, attemptId]);
     const diagnostic = event.error || event.warning;
     const finished =
-      !transient && phase === 'task' && caseId
+      !transient && phase === 'unit' && caseId
         ? taskFinish.exec(message)
         : null;
     if (finished && seenOutcomes.has(attempt)) return;
     total =
       summary?.total ??
-      event.taskTotal ??
+      event.unitTotal ??
       (finished?.[4] ? Number(finished[4]) : total);
 
     if (caseId) {
@@ -95,6 +115,19 @@ function evaluatorProgress({
         prepared.add(caseId);
       if (finished) {
         seenOutcomes.add(attempt);
+        const status = finished[1]!.trim();
+        if (
+          /^(?:invalid(?: \(infrastructure\))?|unsupported|timeout \(infrastructure\))$/.test(
+            status,
+          )
+        )
+          observe?.({
+            callId,
+            bindingId,
+            unitId: caseId,
+            ...(attemptId && { attemptId }),
+            status,
+          });
         completed.add(caseId);
         active.delete(caseId);
       } else if (

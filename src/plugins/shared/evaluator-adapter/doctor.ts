@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { lstat, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
@@ -69,11 +83,11 @@ export function sdkDoctorRules(
         const failures =
           report?.checks.filter((check) => check.status === 'failed') ?? [];
         return (
+          (failures.some((c) => c.name === 'Solver resources')
+            ? 'Check the native resource files or correct application.config.baseline.directory. '
+            : '') +
           `Check ${context.binding.name}.config, the installed SDK and its prerequisites. ` +
-          failures.map((check) => `${check.name}: ${check.detail}`).join(' ') +
-          (failures.some((check) => check.name === 'AgentBundle path')
-            ? ' Restore the AgentBundle or correct application.config.baseline.directory.'
-            : '')
+          failures.map((check) => `${check.name}: ${check.detail}`).join(' ')
         );
       },
       get details() {

@@ -1,9 +1,32 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { mkdtemp, mkdir, rm, writeFile, symlink, open } from 'node:fs/promises';
+import {
+  mkdtemp,
+  mkdir,
+  rm,
+  writeFile,
+  symlink,
+  open,
+  rename,
+  unlink,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { parseAisbench } from '../../web/api/observation-client.js';
@@ -248,12 +271,32 @@ test('native observations use the measurement’s own run, preserve zero and exp
   );
   await facts.write('measurements', 'm', measurement);
   await writeFile(join(dir, report + '.json'), '{}');
-  await rm(join(dir, report + '.csv'));
-  await symlink(join(dir, 'files.json'), join(dir, report + '.csv'));
   const changed = (await query.aisbench('mine', 'm'))![0]!;
   assert.deepEqual(changed.totals, {});
-  assert.deepEqual(changed.distribution.rows, []);
-  assert.equal(changed.notes.length, 2);
+  assert.deepEqual(changed.distribution, detail.distribution);
+  assert.deepEqual(changed.notes, [
+    report + '.json could not be verified or read.',
+  ]);
+
+  // Keep the original CSV and checksum so only the linked path can invalidate it.
+  // Windows directory junctions work without file symlink privileges.
+  const csv = join(dir, report + '.csv');
+  const link = process.platform === 'win32' ? dirname(csv) : csv;
+  const original = join(root, 'original-report');
+  await rename(link, original);
+  await symlink(
+    original,
+    link,
+    process.platform === 'win32' ? 'junction' : 'file',
+  );
+  const linked = (await query.aisbench('mine', 'm'))![0]!;
+  assert.deepEqual(linked.distribution.rows, []);
+  assert.deepEqual(linked.notes, [
+    ...changed.notes,
+    report + '.csv could not be verified or read.',
+  ]);
+  await unlink(link);
+  await rename(original, link);
   await writeFile(
     join(dir, 'files.json'),
     JSON.stringify({
@@ -270,7 +313,7 @@ test('native observations use the measurement’s own run, preserve zero and exp
     join(dir, report + '.json'),
     JSON.stringify({ 'Total Token Throughput': { total: '8 token/s' } }),
   );
-  await rm(join(dir, report + '.csv'));
+  await rm(csv);
   const archive = await artifacts.capture(join(dir, 'performance'));
   const m = await facts.read('measurements', 'm');
   await facts.write('measurements', 'm', {

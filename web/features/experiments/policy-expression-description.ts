@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   compileExpression,
   expressions,
@@ -37,9 +51,9 @@ function formatPath(parts: string[]): string {
 
 const listFormat = new Intl.ListFormat('en');
 
-function concatenatedLists(value: ExpressionAst): ExpressionAst[] {
+function concatenatedValues(value: ExpressionAst): ExpressionAst[] {
   return value.kind === 'call' && value.name === 'concat'
-    ? value.args.flatMap(concatenatedLists)
+    ? value.args.flatMap(concatenatedValues)
     : [value];
 }
 
@@ -55,10 +69,10 @@ function formatCall(
       return `Add ${item} to the end of ${list}`;
     }
     case 'concat': {
-      const lists = concatenatedLists(call).map((list, index) =>
-        operand(list, `List ${index + 1}`, `list ${index + 1} below`),
+      const values = concatenatedValues(call).map((value, index) =>
+        operand(value, `Value ${index + 1}`, `value ${index + 1} below`),
       );
-      return `Join ${listFormat.format(lists)} in order`;
+      return `Join ${listFormat.format(values)} in order`;
     }
     case 'range': {
       const start = operand(first!, 'Start', 'the start value below');

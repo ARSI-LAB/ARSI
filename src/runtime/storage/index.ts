@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   open,
   mkdir,
@@ -32,11 +46,7 @@ import {
 } from './file-tree-index.js';
 import { renameFileWithRetry } from './rename-file.js';
 
-export const excludedArtifactEntries: readonly string[] = [
-  'node_modules',
-  '.git',
-  '__pycache__',
-];
+import { excludedArtifactEntries } from '../../shared/artifact-entries.js';
 
 export function safeId(id: string): string {
   if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id))
@@ -67,6 +77,8 @@ export async function atomic(path: string, value: unknown): Promise<void> {
 export { removePrivateTree } from '../../shared/remove-private-tree.js';
 
 export class ArtifactEntryError extends Error {}
+/** The supplied content cannot be kept as a retryable Agent checkpoint. */
+export class ArtifactAdmissionError extends Error {}
 
 /** Classify an OS read failure only when an entry in the Agent's own work tree explains it. */
 export async function artifactSourceError(
@@ -108,8 +120,43 @@ export async function artifactSourceError(
   return error;
 }
 
+export async function readArtifactFiles(
+  directory: string,
+): Promise<FileTreeFile[]> {
+  const files: FileTreeFile[] = [];
+  const walk = async (root: string): Promise<void> => {
+    const names = await readdir(root);
+    names.sort();
+    for (const name of names) {
+      if (excludedArtifactEntries.includes(name)) continue;
+      const path = join(root, name);
+      const stat = await lstat(path);
+      if (stat.isSymbolicLink())
+        throw new ArtifactEntryError(
+          `Symbolic link rejected: ${relative(directory, path)}`,
+        );
+      if (stat.isDirectory()) await walk(path);
+      else if (stat.isFile()) {
+        files.push({
+          path: relative(directory, path).split(sep).join('/'),
+          mode: stat.mode & 0o777,
+          base64: (await readFile(path)).toString('base64'),
+        });
+      } else
+        throw new ArtifactEntryError(
+          `Special file rejected: ${relative(directory, path)}`,
+        );
+    }
+  };
+  await walk(directory);
+  return files;
+}
+
 export class FileArtifacts implements ArtifactStore {
-  constructor(readonly directory: string) {}
+  constructor(
+    readonly directory: string,
+    private readonly admitFiles?: (files: FileTreeFile[]) => void,
+  ) {}
   private path(ref: string): string {
     if (!/^artifact:[a-f0-9]{64}$/.test(ref))
       throw new Error('Invalid artifact reference');
@@ -157,37 +204,16 @@ export class FileArtifacts implements ArtifactStore {
       throw new Error('Artifact digest mismatch');
     return value;
   }
-  private async captureFiles(directory: string): Promise<FileTreeFile[]> {
-    const files: FileTreeFile[] = [];
-    const walk = async (root: string): Promise<void> => {
-      const names = await readdir(root);
-      names.sort();
-      for (const name of names) {
-        if (excludedArtifactEntries.includes(name)) continue;
-        const path = join(root, name);
-        const stat = await lstat(path);
-        if (stat.isSymbolicLink())
-          throw new ArtifactEntryError(
-            `Symbolic link rejected: ${relative(directory, path)}`,
-          );
-        if (stat.isDirectory()) await walk(path);
-        else if (stat.isFile()) {
-          files.push({
-            path: relative(directory, path).split(sep).join('/'),
-            mode: stat.mode & 0o777,
-            base64: (await readFile(path)).toString('base64'),
-          });
-        } else
-          throw new ArtifactEntryError(
-            `Special file rejected: ${relative(directory, path)}`,
-          );
-      }
-    };
-    await walk(directory);
-    return files;
-  }
   async capture(directory: string): Promise<string> {
-    const files = await this.captureFiles(directory);
+    const files = await readArtifactFiles(directory);
+    try {
+      this.admitFiles?.(files);
+    } catch (cause) {
+      throw new ArtifactAdmissionError(
+        cause instanceof Error ? cause.message : 'Rejected artifact',
+        { cause },
+      );
+    }
     const seen = new Set<string>();
     try {
       for (const { path } of files) validateFileTreePath(path, seen);
@@ -200,7 +226,7 @@ export class FileArtifacts implements ArtifactStore {
   async captureIndexed(
     directory: string,
   ): Promise<{ treeRef: string; indexRef: string }> {
-    const files = await this.captureFiles(directory);
+    const files = await readArtifactFiles(directory);
     const treeRef = await this.putJson({ kind: 'file-tree', files });
     return {
       treeRef,

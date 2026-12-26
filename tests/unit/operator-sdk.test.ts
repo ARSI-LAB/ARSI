@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
 import { prepareNodeFixture } from '../fixtures/operator-sdk/executable.js';
 import test from 'node:test';
@@ -184,7 +198,7 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
   assert.equal(saved.benchmark.config.outputLimitBytes, 8 * 1024 * 1024);
   assert.equal(saved.benchmark.config.cleanupGraceMs, 200);
   assert.equal(saved.benchmark.config.cleanupTimeoutMs, 4000);
-  assert.deepEqual(saved.run.taskIds, ['fixed']);
+  assert.deepEqual(saved.run.unitIds, ['fixed']);
   assert.deepEqual(saved.benchmark.config.seeds, [42]);
   assert.equal(saved.task, undefined);
   assert.equal(config.benchmark.config.profiling.enabled, false);
@@ -214,9 +228,13 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
   assert.equal(result.exitCode, 0, JSON.stringify(result.snapshot.records));
   assert.equal(result.snapshot.records.length, 1);
   assert.equal(result.snapshot.records[0]?.cleanupStatus, 'cleaned');
-  assert.equal(result.snapshot.records[0]?.verdict?.passed, true);
   assert.equal(
-    object(result.snapshot.records[0]?.verdict?.details).candidateMs,
+    object(result.snapshot.records[0]?.result?.payload)?.passed,
+    true,
+  );
+  assert.equal(
+    object(object(result.snapshot.records[0]?.result?.payload)?.details)
+      .candidateMs,
     8,
   );
   const adapted = adaptSdkResult(result, prepared);
@@ -263,7 +281,7 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
     'completed',
   );
   const diagnostic = JSON.parse(JSON.stringify(result));
-  diagnostic.snapshot.records[0].verdict = {
+  diagnostic.snapshot.records[0].result.payload = {
     passed: null,
     details: {
       protocol: 'kernel-profile/v1',
@@ -301,7 +319,10 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
       },
     },
   };
-  diagnostic.snapshot.records[0].scoreStatus = 'not-applicable';
+  diagnostic.snapshot.records[0].assessment = {
+    status: 'unavailable',
+    reason: 'Profile only',
+  };
   if (
     !diagnostic.snapshot.run.source.files.some(
       (file: { path: string }) => file.path === 'runtime/msprof_replay.py',
@@ -340,17 +361,18 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
     rejectReference();
   }
   const unavailable = structuredClone(diagnostic);
-  unavailable.snapshot.records[0].verdict.details.status = 'unavailable';
-  unavailable.snapshot.records[0].verdict.details.profiling.status = 'failed';
+  unavailable.snapshot.records[0].result.payload.details.status = 'unavailable';
+  unavailable.snapshot.records[0].result.payload.details.profiling.status =
+    'failed';
   assert.equal(
     adaptSdkResult(unavailable, profilePrepared).status,
     'completed',
   );
   const raw = JSON.parse(JSON.stringify(result));
-  raw.snapshot.records[0].verdict.details.assessment.checks.pop();
+  raw.snapshot.records[0].result.payload.details.assessment.checks.pop();
   assert.throws(() => adaptSdkResult(raw, prepared), /checks/);
   const wrongCandidate = JSON.parse(JSON.stringify(result));
-  wrongCandidate.snapshot.records[0].verdict.details.candidateSha256 =
+  wrongCandidate.snapshot.records[0].result.payload.details.candidateSha256 =
     'b'.repeat(64);
   assert.throws(() => adaptSdkResult(wrongCandidate, prepared), /identity/);
   const unconfirmed = JSON.parse(JSON.stringify(result));
@@ -360,7 +382,7 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
   cancelled.snapshot.records[0].executionStatus = 'cancelled';
   assert.equal(adaptSdkResult(cancelled, prepared).status, 'cancelled');
   const profiled = JSON.parse(JSON.stringify(result));
-  profiled.snapshot.records[0].verdict.details.profiling = {
+  profiled.snapshot.records[0].result.payload.details.profiling = {
     status: 'failed',
     error: 'Fixture profiling failed',
     kernels: [],
@@ -458,13 +480,11 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
     const deadline = Date.now() + 10000;
     let started = false;
     while (!started && Date.now() < deadline) {
-      const files = await readdir(cancelDirectory, { recursive: true }).catch(
-        (error) => {
-          if (error.code === 'ENOENT') return [];
-          throw error;
-        },
-      );
-      started = files.some((file) => file.endsWith('.started'));
+      const files = await readdir(directory).catch((error) => {
+        if (error.code === 'ENOENT') return [];
+        throw error;
+      });
+      started = files.some((file) => file === 'worker.started');
       if (!started) await delay(10);
     }
     assert.ok(
@@ -604,7 +624,7 @@ setInterval(() => {}, 1000);
   const alternate = JSON.parse(
     await readFile(join(alternateDirectory, 'sdk-config.json'), 'utf8'),
   );
-  assert.deepEqual(alternate.run.taskIds, ['alternate']);
+  assert.deepEqual(alternate.run.unitIds, ['alternate']);
   assert.deepEqual(alternate.benchmark.config.seeds, [7]);
   assert.equal(
     alternate.benchmark.config.manifest,

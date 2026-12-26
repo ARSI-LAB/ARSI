@@ -1,9 +1,49 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ItemResults } from '../../web/features/experiments/item-results.tsx';
 import { MeasurementMetrics } from '../../web/features/experiments/measurement-metrics.tsx';
+import {
+  FindingFields,
+  findingFromForm,
+} from '../../web/features/memory/finding-fields.tsx';
+
+test('Editing advice preserves multiline text conditions and their original line endings', () => {
+  const item = {
+    finding: 'Review',
+    conditions: { scope: 'First\r\nSecond\rThird' },
+  };
+  const html = renderToStaticMarkup(
+    React.createElement(FindingFields, { item, onChange() {} }),
+  );
+  assert.match(html, /<textarea[^>]*name="conditionValue"/);
+  const form = new FormData();
+  form.set('finding', item.finding);
+  form.set('advice', 'Check the latest result.');
+  form.set('conditionName', 'scope');
+  form.set('conditionType', 'Text');
+  form.set('conditionValue', 'First\nSecond\nThird');
+  assert.deepEqual(findingFromForm(form, item).conditions, item.conditions);
+  form.set('conditionValue', 'Changed\ncondition');
+  assert.deepEqual(findingFromForm(form, item).conditions, {
+    scope: 'Changed\ncondition',
+  });
+});
 
 function item(status, coverage, value) {
   return {

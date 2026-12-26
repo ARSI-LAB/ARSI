@@ -1,8 +1,23 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { rm } from 'node:fs/promises';
 import type { JsonObject } from '../../src/contracts/index.js';
-import { ObservationQueries } from '../../src/runtime/services/observation.js';
+import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
+import { snapshotLibrary } from '../../src/runtime/services/memory-transfer.js';
 import { object, string } from '../../src/shared/json.js';
 import { runGepa, decodeTree } from '../fixtures/gepa-runtime.js';
 
@@ -810,24 +825,16 @@ test('GEPA attaches custom Memory and Reflection from its Recipe and delivers th
     await run.manager.dispose();
     await rm(run.root, { recursive: true, force: true });
   });
-  const query = new ObservationQueries(
-    run.manager.facts,
-    run.manager.artifactsFor,
-  );
-  const snapshots = await query.evolution('gepa-runtime', 'memories');
-  const generated = snapshots.find((row) => row.kind === 'generated');
-  assert.ok(generated);
-  assert.equal(
-    run.agentCalls[0]!.projectFiles['context/memory/lesson.md'],
-    'Compare observed outcomes.',
-  );
+  const memory = run.agentCalls[0]!.request.memory;
+  assert.equal(memory?.findings[0]?.finding, 'Compare observed outcomes.');
   const calls = await run.manager.facts.list('calls');
-  assert.equal(
-    object(
-      calls.find((row) => row.contractId === 'contract.agent' && row.metadata)!
-        .metadata,
-    ).memoryVersionRef,
-    generated.id,
+  assert.ok(
+    calls.some(
+      (call) =>
+        call.metadata &&
+        object(call.metadata).memory &&
+        object(object(call.metadata).memory).status === 'delivered',
+    ),
   );
   assert.equal(
     calls.find((row) => row.bindingId === '_memory')!.pluginId,
@@ -839,9 +846,9 @@ test('GEPA attaches custom Memory and Reflection from its Recipe and delivers th
   );
 });
 
-test('default GEPA evolution Agents receive only training evidence after held-out selection', async (t) => {
+test('built-in GEPA evolution Agents with authorized prompt access receive only training evidence after held-out selection', async (t) => {
   const run = await runGepa({
-    evolution: 'policy-defaults',
+    evolution: 'builtin-agents',
     seed: 11,
     maxRounds: 1,
     maxRollouts: 20,
@@ -876,16 +883,25 @@ test('default GEPA evolution Agents receive only training evidence after held-ou
   assert.equal(memory.status, 'succeeded', String(memory.error ?? ''));
   const memoryOutput = object(memory.output);
   assert.equal(memoryOutput.status, 'updated');
-  const memoryFiles = decodeTree(
-    object(
-      await run.manager
-        .artifactsFor('gepa-runtime')
-        .readJson(string(memoryOutput.resourceRef)),
-    ),
+  const library = snapshotLibrary(new ExperienceLibrary(run.manager.directory));
+  const lesson = library.experiences[0].observations[0];
+  assert.equal(
+    lesson.finding,
+    'Inspect the training examples before proposing changes.',
   );
-  const lesson = string(memoryFiles['lesson.md']);
-  for (const binding of ['_memory', '_reflection']) {
-    const evolutionCall = calls.find((call) => call.bindingId === binding);
+  const sources = JSON.stringify(library.materials);
+  assert.match(sources, /train-example/);
+  assert.doesNotMatch(sources, /held-out-example/);
+  for (const call of heldOut) {
+    assert.ok(
+      !JSON.stringify(memoryOutput.processedRefs).includes(string(call.callId)),
+    );
+    assert.ok(!sources.includes(string(object(call.output).measurementRef)));
+  }
+  {
+    const evolutionCall = calls.find(
+      (call) => call.bindingId === '_reflection',
+    );
     assert.equal(evolutionCall?.status, 'succeeded');
     const agent = calls.find(
       (call) =>
@@ -910,7 +926,7 @@ test('default GEPA evolution Agents receive only training evidence after held-ou
     );
     assert.match(evidence, /train-example/);
     assert.doesNotMatch(evidence, /held-out-example/);
-    if (binding === '_reflection') {
+    {
       const receiptPath = `context/evolution/calls/${memory.callId}.json`;
       assert.ok(
         Object.hasOwn(project, receiptPath),
@@ -920,15 +936,9 @@ test('default GEPA evolution Agents receive only training evidence after held-ou
       assert.equal(receipt.callId, memory.callId);
       assert.equal(receipt.bindingId, '_memory');
       assert.equal(receipt.status, 'succeeded');
-      assert.ok(
-        Object.entries(project).some(
-          ([path, text]) =>
-            path.startsWith(
-              `context/evolution/calls/${memory.callId}-memory/`,
-            ) && text === lesson,
-        ),
-        'training Reflection receives the selected Memory snapshot',
-      );
+      const delivered = object(object(agent!.input).memory).findings;
+      assert.ok(Array.isArray(delivered));
+      assert.equal(object(delivered[0]).id, lesson.id);
     }
     for (const call of heldOut) {
       assert.ok(!evidence.includes(string(call.callId)));

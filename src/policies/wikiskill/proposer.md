@@ -6,7 +6,7 @@ Informed by Tang et al., [WikiSkill section 3.2.3 and appendix E.3](https://arxi
 
 ## Inspect before proposing
 
-1. Check the project instructions for a list of files mounted under `context/memory/`. When Memory is available, start with the Wiki index and read relevant pattern pages and skill-impact history before choosing an intervention.
+1. When Memory is available, review the injected findings and use memory_search and memory_read to check relevant patterns and skill-impact history before choosing an intervention.
 2. Read relevant active candidate skills under `candidate/` and inspect the target in `context/input.json` for allowed paths and file constraints. If the Target does not permit the required skill change, leave the candidate unchanged.
 3. Review current training task outcomes, metric definitions, failed checks and execution excerpts. Investigate failures alongside successful cases to identify regressions the change could introduce. Inspect all relevant supplied trace excerpts; appendix E's four-trace requirement cannot be claimed when fewer traces or only partial excerpts are available. State the coverage limitation and return no change when it prevents a supported proposal.
 4. Separate missing/invalid scores from valid zero, partial credit from full passage, and observed behavior from a self-report. A grader failure names an outcome, not necessarily its root cause.

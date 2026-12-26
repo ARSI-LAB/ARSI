@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -46,7 +60,9 @@ test('Manager refuses cleanup reconciliation while disposal has not settled', as
   });
   let disposals = 0;
   const fixture = await managerFixture(async () => ({}), {
-    budget: { cleanupReserveMs: 20 },
+    // The gate forces the pending state. After release, the same budget must
+    // also cover real storage writes and lock removal on a busy CI runner.
+    budget: { cleanupReserveMs: 500 },
     async disposeDriver() {
       disposals++;
       await gate;
@@ -65,6 +81,7 @@ test('Manager refuses cleanup reconciliation while disposal has not settled', as
         ),
     );
     await assert.rejects(fixture.manager.reconcileCleanup('test'), /pending/);
+    assert.equal(disposals, 1);
     release();
     await fixture.manager.dispose();
     assert.equal(disposals, 1);

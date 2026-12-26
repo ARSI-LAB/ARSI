@@ -13,7 +13,7 @@ The RSI skill guides a coding Agent through writing Recipes, validating configur
 
 ## Add a skill to the evaluated Agent
 
-These skills are provided with the Baseline Agent Bundle and read by its Agent plugin to guide the evaluated Agent's task execution.
+Select a skill in the public Evaluator configuration. The Solver makes the selected files available to the evaluated Harness. A custom program chooses when to read them.
 
 1. Prepare a directory containing `SKILL.md`. Its `name` identifies the skill, `description` explains its purpose, and the body contains the instructions. For example:
 
@@ -26,8 +26,8 @@ These skills are provided with the Baseline Agent Bundle and read by its Agent p
    Before finishing, verify that the requested files exist and report any missing outputs.
    ```
 
-2. Place the directory where the Agent plugin expects it within the Baseline. The plugin reads the file and adds its contents to the Agent's prompt or context; custom Agent plugins must implement this logic.
-3. To let the optimization flow create or edit these skills, include their paths in the permitted [Target](../getting-started.md#target) scope.
+2. Save it as `output-checks/SKILL.md` beside `evaluator.yaml`. Set `evaluation.solver.config.resources.skills: [./output-checks]`. For a complete resource tree, put it in `skills/output-checks/` under `resources.path` instead.
+3. To allow edits to this file, use `optimization.editable.skills: [{ name: output-checks, include: [SKILL.md] }]` in `recipe.yaml`. See the [configuration guide](configuration.md#select-editable-resources). Check the actual skill read or a distinctive action in the [replay](running-experiments.md#replay-a-harness-evaluation).
 
 ## Configure skills for optimization plugins
 
@@ -51,7 +51,7 @@ The [MMOE Ascend C example](../../../examples/artifacts/kernel/mmoe-950dt/README
 
 ### Configure specialist agents
 
-Set `subagents` in the same `proposer.agent` binding. RSI locks role prompts and skills with the Recipe. Parent and child sessions share the project directory. Pi delegates through the RSI `subagent` tool. Codex and TRAE CLI use native delegation with role files generated in `.codex/agents/` and `.trae/agents/` respectively. ARSI configures one level of delegation for TRAE roles. The Pi workspace `bash` tool uses `sandbox-exec` on macOS and requires `bubblewrap` on Linux.
+Set `subagents` in the same `proposer.agent` binding. RSI locks role prompts and skills with the Recipe. Parent and child sessions share the project directory. Pi delegates through the RSI `subagent` tool. Codex and TRAE CLI use native delegation with role files generated in `.codex/agents/` and `.trae/agents/` respectively. ARSI configures one level of delegation for TRAE roles. Review [Agent permissions](configuration.md#agent-permissions) before using tools that access local files.
 
 ```yaml
 subagents:

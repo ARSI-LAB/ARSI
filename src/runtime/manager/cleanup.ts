@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { scopeFacts } from '../storage/experiments.js';
 import { tmpdir } from 'node:os';
 import { mkdtempDisposable } from 'node:fs/promises';
@@ -19,7 +33,7 @@ import {
   acquireResourceGate,
   type ResourceGate,
 } from '../evolution/exclusion.js';
-import { evolutionAgentBinding } from '../evolution/validation.js';
+import { savedEvolutionBindings } from '../evolution/bindings.js';
 import type { Registry } from '../registry/index.js';
 import type { ManagedEvents } from '../services/events.js';
 import { safeId } from '../storage/index.js';
@@ -38,6 +52,8 @@ import {
 } from './records.js';
 
 const logger = getLogger(['arsi', 'runtime', 'cleanup']);
+
+export class CleanupDeadlineExceeded extends Error {}
 
 type CleanupState = 'idle' | 'pending' | 'failed' | 'released';
 
@@ -84,10 +100,13 @@ export class CleanupLifecycle {
   async within<T>(job: Promise<T>): Promise<T> {
     if (this.reserveMs === undefined) return job;
     this.deadline ??= Date.now() + this.reserveMs;
-    return this.bounded(job, Math.max(0, this.deadline - Date.now()));
+    return CleanupLifecycle.bounded(
+      job,
+      Math.max(0, this.deadline - Date.now()),
+    );
   }
 
-  private async bounded<T>(
+  static async bounded<T>(
     job: Promise<T>,
     milliseconds: number | undefined,
   ): Promise<T> {
@@ -100,7 +119,7 @@ export class CleanupLifecycle {
           timer = setTimeout(
             () =>
               reject(
-                new Error(
+                new CleanupDeadlineExceeded(
                   'Cleanup deadline exceeded; cleanup is still pending',
                 ),
               ),
@@ -241,7 +260,7 @@ export class CleanupLifecycle {
         this.reserveMs === undefined ? undefined : Date.now() + this.reserveMs;
       job = this.attempt(this.retryPreparation);
     }
-    await this.bounded(job, this.reserveMs);
+    await CleanupLifecycle.bounded(job, this.reserveMs);
   }
 
   /** Caller confirms all failed external disposals have been reconciled outside Runtime. */
@@ -478,21 +497,11 @@ async function readCleanupBindings({
     signal.throwIfAborted();
     assertDefinitionDigest(definition);
     addRecipe(object(definition.recipe));
-    if (definition.schemaVersion === definitionLockVersion) {
-      for (const kind of ['memory', 'reflection'] as const) {
-        if (!definition[kind]) continue;
-        const module = object(definition[kind]);
-        addBinding('_' + kind, module);
-        if (module.agentBinding)
-          addBinding(evolutionAgentBinding, module.agentBinding);
-      }
-    } else if (definition.reflection) {
-      // Earlier locks kept the Reflection plugin under implementation.ref.
-      const implementation = object(
-        object(definition.reflection).implementation,
-      );
-      add('_reflection', implementation.ref, implementation.config);
-    }
+    for (const [name, binding] of savedEvolutionBindings(
+      definition,
+      definition.schemaVersion === definitionLockVersion,
+    ))
+      addBinding(name, binding);
     if (definition.retry === undefined) break;
     const ref = string(
       object(definition.retry).previousDefinition,

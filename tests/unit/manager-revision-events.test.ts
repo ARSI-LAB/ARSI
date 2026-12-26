@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   unusedApplicationActions,
   initializeEmptyApplication,
@@ -26,7 +40,15 @@ declare module '@deepseek-ai/cordis' {
   }
 }
 
-test('Manager activates committed revisions before notifying, retains the old chain, and resumes without replay', async (t) => {
+// Bound the test independently of the experiment clock. Activation and recovery
+// wait on explicit gates and persisted events, including on slow filesystems.
+test(
+  'Manager activates committed revisions before notifying, retains the old chain, and resumes without replay',
+  { timeout: 120_000 },
+  verifyRevisionEvents,
+);
+
+async function verifyRevisionEvents(t: test.TestContext) {
   const root = await mkdtemp(join(tmpdir(), 'rsi-revision-events-'));
   const registry = new Registry();
   const manager = new Manager({ registry, rootDirectory: root });
@@ -190,7 +212,6 @@ test('Manager activates committed revisions before notifying, retains the old ch
       targets: { include: { worker: ['prompt'], unused: ['prompt'] } },
       goal: './reflection-goal.md',
       implementation: { ref: 'revision.reflector', config: {} },
-      budget: { timeoutSeconds: 5 },
     }),
   );
   await writeFile(
@@ -207,7 +228,6 @@ test('Manager activates committed revisions before notifying, retains the old ch
       },
       defaults: {
         memory: false,
-        reflection: { configFile: './reflection.yaml' },
       },
       state_schema: {
         type: 'object',
@@ -259,6 +279,7 @@ test('Manager activates committed revisions before notifying, retains the old ch
     recipePath,
     JSON.stringify({
       schemaVersion: 'rsi.recipe/v1',
+      reflection: { configFile: './reflection.yaml' },
       watchdog: false,
       id: 'revision-events',
       application: { plugin: 'revision.application', config: {} },
@@ -271,7 +292,7 @@ test('Manager activates committed revisions before notifying, retains the old ch
           config: { prompt: './unused-prompt.txt' },
         },
       },
-      budget: { operations: 20, elapsedWallMs: 10000, cleanupReserveMs: 1000 },
+      budget: { operations: 20 },
     }),
   );
   const result = await manager.run(recipePath, { id: 'revision-events' });
@@ -368,4 +389,4 @@ test('Manager activates committed revisions before notifying, retains the old ch
   );
   assert.equal(activated.status, 'activated');
   assert.equal(proposals, 2);
-});
+}

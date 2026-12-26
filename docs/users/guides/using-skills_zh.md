@@ -13,7 +13,7 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
 
 ## 为被评测的 Agent 添加 Skill
 
-这类 Skill 随 Baseline Agent Bundle 提供，由 Bundle 中的 Agent 插件读取，指导被评测的 Agent 完成任务。
+在公开的 Evaluator 配置中选择 Skill。Solver 将所选文件提供给被评测的 Harness，自研程序可自行决定何时读取。
 
 1. 准备一个包含 `SKILL.md` 的目录。文件中的 `name` 是名称，`description` 是用途，正文写执行指导，例如：
 
@@ -26,8 +26,8 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
    Before finishing, verify that the requested files exist and report any missing outputs.
    ```
 
-2. 将该目录放入 Baseline 中 Agent 插件约定的位置。由插件读取文件，并把内容加入 Agent 的提示词或上下文；自定义 Agent 插件需要实现这部分逻辑。
-3. 如果希望优化流程创建或修改这些 Skill，将对应路径纳入 [Target](../getting-started_zh.md#target) 允许修改的范围。
+2. 保存为与 `evaluator.yaml` 同级的 `output-checks/SKILL.md`，设置 `evaluation.solver.config.resources.skills: [./output-checks]`。若使用完整资源目录，将文件放到 `resources.path` 下的 `skills/output-checks/`。
+3. 允许优化该文件时，在 `recipe.yaml` 中设置 `optimization.editable.skills: [{ name: output-checks, include: [SKILL.md] }]`。详见[配置指南](configuration_zh.md#选择允许优化的资源)。[复测](running-experiments_zh.md#独立复测-harness-候选)时查看 Skill 的实际读取记录或能够辨认的行为。
 
 ## 为优化插件配置 Skill
 
@@ -51,7 +51,7 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
 
 ### 配置子 Agent
 
-在同一个 `proposer.agent` 绑定中配置 `subagents`。角色指令和 Skill 会随 Recipe 锁定。父子 Agent 共享工作目录，各自使用独立会话。Pi 通过 RSI 的 `subagent` 工具委派。Codex 和 TRAE CLI 分别加载 `.codex/agents/` 和 `.trae/agents/` 下生成的角色 TOML 文件，使用原生委派。TRAE 角色的委派深度设为一层。Pi 的 workspace `bash` 在 macOS 上使用 `sandbox-exec`，在 Linux 上需要安装 `bubblewrap`。
+在同一个 `proposer.agent` 绑定中配置 `subagents`。角色指令和 Skill 会随 Recipe 锁定。父子 Agent 共享工作目录，各自使用独立会话。Pi 通过 RSI 的 `subagent` 工具委派。Codex 和 TRAE CLI 分别加载 `.codex/agents/` 和 `.trae/agents/` 下生成的角色 TOML 文件，使用原生委派。TRAE 角色的委派深度设为一层。使用能访问本地文件的工具前，请查看 [Agent 权限](configuration_zh.md#agent-权限)。
 
 ```yaml
 subagents:

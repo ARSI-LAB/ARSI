@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import {
@@ -82,6 +96,31 @@ try {
     "allowBuilds:\n  esbuild: true\n  protobufjs: false\n  '@google/genai': false\n",
   );
   run(['add', join(temporary, archives[0])], consumer);
+  const installedRoot = join(consumer, 'node_modules/arsi');
+  const dashboard = join(installedRoot, 'dist/src/entries/web/public');
+  const noticeFile = 'Third_Party_Open_Source_Software_Notice.md';
+  const notice = await readFile(join(root, noticeFile), 'utf8');
+  assert.equal(
+    await readFile(join(installedRoot, noticeFile), 'utf8'),
+    notice,
+    'the installed package retains the full third-party notice',
+  );
+  const webLicenses = await readFile(
+    join(dashboard, 'third-party-licenses.txt'),
+    'utf8',
+  );
+  assert.ok(
+    notice.trim() && webLicenses.includes(notice),
+    'the installed dashboard includes the full notice for adapted components',
+  );
+  const chartLicense = await readFile(
+    join(root, 'node_modules/recharts/LICENSE'),
+    'utf8',
+  );
+  assert.ok(
+    webLicenses.includes(chartLicense.trim()),
+    'the installed dashboard includes the Recharts license',
+  );
   const command = join(
     consumer,
     'node_modules/arsi/dist/src/entries/cli/main.js',
@@ -118,10 +157,14 @@ try {
     ['run', '--help'],
     ['run', '-h'],
     ['reflection', '-h'],
+    ['reflection', 'export', '-h'],
     ['reflection', 'apply', '-h'],
     ['reflection', 'apply', '--help'],
     ['memory', '-h'],
     ['memory', 'apply', '--help'],
+    ['memory', 'backfill', '--help'],
+    ['memory', 'import', '--help'],
+    ['memory', 'export', '--help'],
   ]) {
     const detail = execFileSync(process.execPath, [command, ...args], {
       env: consumerEnv,
@@ -131,7 +174,16 @@ try {
     });
     if (args[0] === 'run') assert.match(detail, /--resume/);
     else if (args.length === 2) assert.match(detail, /apply/);
-    else {
+    else if (args[1] === 'backfill') {
+      assert.match(detail, /--dry-run/);
+      assert.match(detail, /--call <callId>/);
+    } else if (
+      args[0] === 'memory' &&
+      (args[1] === 'import' || args[1] === 'export')
+    ) {
+      assert.match(detail, /--library <name>/);
+      assert.equal(detail.includes('--replace'), args[1] === 'import');
+    } else {
       assert.match(
         detail,
         args[0] === 'memory' ? /<versionID>/ : /<revisionID>/,
@@ -479,14 +531,14 @@ export function register(registry) {
       'agent.opencode',
       'agent.pi',
       'agent.trae',
-      'application.agentbundle',
+      'application.harness',
       'application.inference',
       'application.kernel',
       'evaluator.agentbench',
       'evaluator.gym',
       'evaluator.inferencebench',
       'evaluator.operatorbench',
-      'memory.agent',
+      'memory.experience',
       'proposer.agent',
       'proposer.grid',
       'proposer.operator',
@@ -504,8 +556,10 @@ export function register(registry) {
     [...catalog.policies].sort(),
     [
       'policy.gepa',
+      'policy.greedy',
       'policy.gym-rsi',
       'policy.harness2',
+      'policy.memory.dreaming',
       'policy.operator-search',
       'policy.parameter-agent',
       'policy.parameter-grid',
@@ -580,10 +634,6 @@ export function register(registry) {
     operatorExample,
     { recursive: true },
   );
-  const sdkWorker = join(operatorExample, 'sdk-fixture-worker.mjs');
-  await cp(join(root, 'tests/fixtures/operator-sdk/worker.mjs'), sdkWorker);
-  const { chmod } = await import('node:fs/promises');
-  await chmod(sdkWorker, 0o755);
   execFileSync(
     process.execPath,
     [
@@ -593,7 +643,7 @@ export function register(registry) {
        import {readFile} from 'node:fs/promises';
        const sdk = await import('arsi-evaluator');
        for (const name of ['Evaluator','parseUserConfig','parseKernelTimingEvidence','auditKernelTimingSample']) assert.equal(typeof sdk[name], 'function');
-       const helper = await readFile(new URL('plugins/benchmarks/operator/kernel/runtime/timing_evidence.py', import.meta.resolve('arsi-evaluator')), 'utf8');
+       const helper = await readFile(new URL('domains/operator/benchmarks/kernel/runtime/timing_evidence.py', import.meta.resolve('arsi-evaluator')), 'utf8');
        assert.match(helper, /def collect_flow_timing/);`,
     ],
     {
@@ -603,6 +653,11 @@ export function register(registry) {
       timeout: 30000,
     },
   );
+  const reflectionPrompt = await readFile(
+    join(root, 'src/plugins/reflection-agent/prompt.md'),
+    'utf8',
+  );
+  assert.ok(reflectionPrompt.trim());
   const previewFixtures = await Promise.all(
     ['paragraphs-and-table.docx', 'pages.pdf'].map(async (path) => ({
       path,
@@ -684,6 +739,7 @@ import {register,contract,lifecycle,deliveries,admissions,creations,disposals,ap
 import {createRuntime,Recipe,Policy,Binding,proposerContract,operatorProposerContract,operatorSummarizerContract,gridProposerContract,iterativeProposerContract,RuntimeContext,prepareAgentProject} from 'arsi';
 import {RuntimeContext as ContractContext,iterativeProposerContract as ContractsIterativeProposerContract,AgentDeliveryIncompleteError,OperationRejectedError,AgentSessionUnavailableError} from 'arsi/contracts';
 assert.equal(typeof publicApi.requestFileEdit,'function');
+assert.equal(typeof publicApi.backfillMemory,'function');
 assert.equal(publicApi.agentConfigSchema.type,'object');
 assert.equal(RuntimeContext,ContractContext);
 assert.ok(new AgentDeliveryIncompleteError('missing selection') instanceof OperationRejectedError);
@@ -699,8 +755,10 @@ async function packageResource(path){
 }
 const context=new RuntimeContext().extend({traceId:'consumer'});
 const runtime=await createRuntime({rootDirectory:${JSON.stringify(outside)},context});
+assert.deepEqual(await runtime.manager.snapshots('memory').list(),[]);
+assert.deepEqual(await runtime.manager.snapshots('reflection').list(),[]);
 for(const [id,template] of [
- ['evaluator.agentbench',{benchmark:'gsm8k',services:{default:{model:'consumer',base_url:'https://consumer.invalid'}}}],
+ ['evaluator.agentbench',{benchmark:'gsm8k',evaluation:{solver:'codex'},services:{default:{model:'consumer',base_url:'https://consumer.invalid'}}}],
  ['evaluator.inferencebench',{benchmark:'agentx'}],
 ]){
  const definition=runtime.registry.get(id);
@@ -722,13 +780,17 @@ for(const [id,template] of [
  },/configuration.*unsupported/,'installed evaluator delegates validation to its SDK before evaluation');
 }
 assert.equal(runtime.context.traceId,'consumer');
+const authoring = await import('arsi/policy');
+assert.equal(typeof authoring.definePolicy,'function');
+const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},config:{value:9},async run(ctx,state?:{value:number}){if(state)return state;return ctx.checkpoint({value:ctx.config.value});}});"});
+assert.deepEqual(await tsPolicy.execute({policyExecution:{trust:'cooperative'},application:{initialCandidate:'C0'},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:9},'installed TypeScript SDK, compiler and Runtime run outside the source checkout');
 const standalonePolicy=new Policy({schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},steps:[],output:{value:7}});
 assert.deepEqual(await standalonePolicy.execute({application:{},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:7},'installed Policy supports direct construction and execution');
 try {
  for(const name of ['dsh-harness2','dsh-wikiskill','dsh-gepa','parameter-grid','parameter-tpe','parameter-agent']){
   const recipe=await Recipe.load(resolve(${JSON.stringify(outside)},name,'recipe.yaml'),runtime.registry);
   assert.equal(recipe.schemaVersion,'rsi.recipe/v1','installed package resolves example bindings and Policy schemas');
-  if(name==='dsh-harness2')assert.equal(recipe.memory.plugin,'memory.agent','installed consumer assembles managed Memory');
+  if(name==='dsh-harness2')assert.equal(recipe.memory.plugin,'memory.experience','installed consumer assembles managed Memory');
   if(name==='dsh-gepa'){
    assert.equal(recipe.policy.id,'policy.gepa');
    assert.equal(recipe.bindings.evolutionProposer.pluginId,'proposer.pareto-evolution','installed consumer assembles built-in GEPA without an extension directory');
@@ -741,6 +803,68 @@ try {
  }
  const installed=new URL('./node_modules/arsi/dist/src/',import.meta.url);
  const {validate}=await import(new URL('shared/schema.js',installed));
+ const {buildPlugin}=await import(new URL('runtime/services/plugin-execution/build.js',installed));
+ const generated=await buildPlugin({files:{'index.ts':\`import {defineContract,type OperationDefinition} from 'arsi/contracts';
+ export default {id:'consumer.probe',configSchema:true,capabilities:{services:[]},
+ contract:defineContract({id:'probe',input_schema:true,output_schema:{type:'number'}}),
+ async create(){return {async execute(){return process.pid},async dispose(){}}}} satisfies OperationDefinition;\`},samples:[{input:null,output:process.pid}]},AbortSignal.timeout(20000));
+ assert.equal(generated.metadata.id,'consumer.probe');
+ assert.equal(generated.isolation.backend,'in-process');
+ const {resolvePluginSource,privateSource}=await import(new URL('runtime/loaders/plugin-sources.js',installed));
+ const originalProposer=runtime.registry.get('proposer.agent');
+ const originalIdentity=runtime.registry.identity(originalProposer.id);
+ const snapshot=await resolvePluginSource(originalProposer.id,originalIdentity);
+ {
+ const copy=privateSource(snapshot,['src/shared/excerpt.ts']);
+ copy.files['internal/src/shared/excerpt.ts']="export function excerpt(text:string,limit:number){return 'private consumer excerpt'}";
+ copy.files['index.ts']=copy.files['index.ts'].replace('services:[],bindings:{}',"services:['readEvidence','readCandidate','applicationMetadata','proposeCandidate','invokeAgent'],bindings:{agentRef:'contract.agent'}");
+ copy.files['task.md']='consumer task';
+ const config={prompt:'task.md',agentRef:'agent',evidenceView:'training-summary'};
+ const signal=AbortSignal.timeout(30000);
+ const built=await buildPlugin({files:copy.files,npm:{yaml:'2.9.1',ajv:'8.20.0'},resources:['task.md'],config},signal);
+ const {pluginExecutor}=await import(new URL('runtime/services/plugin-execution/executor.js',installed));
+ const worker=await pluginExecutor.prepare(built,{config,binding:'proposer',experimentId:'consumer',timeoutMs:10000},signal);
+ try{
+ const result=await worker.execute({id:'probe',input:{parent:'parent',goal:'test',evidenceRefs:[]},signal,service:async(method,args)=>{
+ switch(method){
+ case 'readCandidate':return {ref:'parent',parentRef:null,experimentId:'consumer',artifactRef:'artifact:parent'};
+ case 'readArtifact':return {kind:'file-tree',files:[]};
+ case 'applicationMetadata':return {target:{}};
+ case 'invokeAgent':assert.match(args[1].message,/private consumer excerpt/);return {text:JSON.stringify({rationale:'edited',edits:[]})};
+ default:throw new Error('Unexpected Worker call '+method);
+ }
+ }});
+ assert.equal(result.rationale,'edited');
+ }finally{await worker.dispose();}
+ }
+ const copied=privateSource(snapshot,['src/shared/excerpt.ts']);
+ copied.files['internal/src/shared/excerpt.ts']="export function excerpt(){return 'private consumer'}";
+ copied.files['src/plugins/proposer-agent/service.ts']="import {excerpt} from '../../../internal/src/shared/excerpt.js';export const createProposerAgent=async()=>({dispose:async()=>{},execute:async()=>({status:'no-change' as const,candidateRef:'parent',diffRef:null,rationale:excerpt()})})";
+ const samples=[{input:{parent:'parent',goal:'test',evidenceRefs:[]},output:{status:'no-change',candidateRef:'parent',diffRef:null,rationale:'private consumer'}}];
+ const modified=await buildPlugin({files:copied.files,npm:{yaml:'2.9.1',ajv:'8.20.0'},config:{prompt:'prompt.md'},samples},AbortSignal.timeout(30000));
+ assert.deepEqual(modified.metadata.contract,originalProposer.contract);
+ assert.equal(modified.metadata.id,originalProposer.id);
+ const replacement=await buildPlugin({files:{'index.ts':"import {proposerContract} from 'arsi/contracts';export default {id:'new.proposer',contract:proposerContract,configSchema:true,capabilities:{services:[]},async create(){return {async dispose(){},async execute(){return {status:'no-change',candidateRef:'parent',diffRef:null,rationale:'new'}}}}}"},samples:[{input:samples[0].input,output:{...samples[0].output,rationale:'new'}}]},AbortSignal.timeout(30000));
+ assert.notEqual(modified.metadata.id,replacement.metadata.id);
+ assert.deepEqual(modified.metadata.contract,replacement.metadata.contract);
+ assert.equal((await resolvePluginSource(originalProposer.id,originalIdentity)).sourceDigest,snapshot.sourceDigest);
+ assert.equal(runtime.registry.identity(originalProposer.id),originalIdentity);
+ const {portablePlugin,writePluginPackage,loadPluginPackage,rebuildPlugin}=await import(new URL('runtime/evolution/portable-plugin.js',installed));
+ const {exportStrategy}=await import(new URL('runtime/evolution/portable.js',installed));
+ const {loadStrategy}=await import(new URL('runtime/loaders/strategy.js',installed));
+ const {digest:hashContent}=await import(new URL('shared/json.js',installed));
+ const payload=portablePlugin(modified);
+ const packageGrants={grant:{services:[],invoke:[]},runtime:{execution:{trust:'cooperative',minimumIsolation:[]},maxAddedBindings:0,workerTimeoutSeconds:20,npm:{yaml:'2.9.1',ajv:'8.20.0'}},config:{prompt:'prompt.md'}};
+ const single=resolve('plugin-standalone');
+ await writePluginPackage(single,payload);
+ const restoredPlugin=await loadPluginPackage(single,packageGrants);
+ assert.deepEqual(restoredPlugin.metadata,modified.metadata);
+ const packageKey=hashContent(payload);
+ const portableFolder=resolve('strategy-import');
+ const portableSelection={package:portableFolder};
+ await exportStrategy({schemaVersion:'rsi.strategy/v2',policyId:'policy.wikiskill',revision:'revision-'+packageKey,body:{},triggers:{},tree:{kind:'file-tree',files:[]},bindings:{},plugins:{proposer:{package:packageKey,contract:modified.metadata.contract,config:packageGrants.config}},packages:{[packageKey]:payload}},portableFolder);
+ const loadedSelection=await loadStrategy(portableSelection,process.cwd(),process.cwd());
+ assert.equal((await rebuildPlugin(loadedSelection.manifest.packages[packageKey],packageGrants)).digest,restoredPlugin.digest);
  assert.equal(operatorProposerContract.id,'contract.proposer-operator');
  const firstProposal={action:'propose',phase:'static',entryCandidateRef:'entry',baselineMeasurementRef:'baseline',attempt:1,goal:'Improve',analysisRef:null,historyRef:null};
  const repairProposal={action:'repair',phase:'static',failedCandidateRef:'failed',measurementRef:'measurement',analysisRef:'analysis',historyRef:null,attempt:1,repairIndex:1,goal:'Repair'};
@@ -766,8 +890,11 @@ try {
  const previews=await prepareDocumentPreviews({sources:sourceFiles.map((file,index)=>({artifactRef,path:file.path,pointer:'/files/'+index,access:'delivery'})),files:previewFiles,artifacts,signal:new AbortController().signal});
  assert.deepEqual(previews.map(preview=>preview.inspection),['complete','complete','complete'],'installed parsers extract all supported formats');
  assert.match(JSON.stringify(previewFiles),/Top left/);assert.match(JSON.stringify(previewFiles),/Second page/);assert.match(JSON.stringify(previewFiles),/savedResult/);
- const prompt=fileURLToPath(new URL('plugins/reflection-agent/prompt.md',installed));
- assert.match(await readFile(prompt,'utf8'),/selected plugin/);
+ const prompt=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/prompt.md',installed)));
+ assert.equal(await readFile(prompt,'utf8'),${JSON.stringify(reflectionPrompt)});
+ const skill=new URL('../skills/arsi/',installed);
+ assert.ok((await readFile(new URL('SKILL.md',skill),'utf8')).includes('references/typescript-policy.md'));
+ assert.ok((await readFile(new URL('references/typescript-policy.md',skill),'utf8')).includes('candidate/policy/policy.ts'));
  const reviewer=await packageResource(fileURLToPath(new URL('plugins/reflection-agent/reviewer.md',installed)));
  assert.ok((await readFile(reviewer,'utf8')).trim());
  const {createProjectSubagentTool}=await import(new URL('plugins/agent-pi/subagent.js',installed));
@@ -779,7 +906,7 @@ try {
   const recipePath=resolve(${JSON.stringify(outside)},'dsh-harness2','recipe.yaml');
   const recipe=(await Recipe.load(recipePath,runtime.registry)).toJSON();
   const configFile=resolve(${JSON.stringify(outside)},'reflection-config-'+goal+'.json');
-  await writeFile(configFile,JSON.stringify({trigger:{on:'experiment-end'},evidence:{includeBindings:['selector']},goal:goalFile,targets:{include:{domainProposer:['prompt']}},implementation:{config:{agentRef:'agent'}}}));
+  await writeFile(configFile,JSON.stringify({trigger:{on:'loop'},evidence:{includeBindings:['selector']},goal:goalFile,targets:{include:{domainProposer:['prompt']}},implementation:{config:{agentRef:'agent'}}}));
   recipe.reflection={configFile};
   const path=resolve(${JSON.stringify(outside)},'reflection-'+goal+'.json');
   await writeFile(path,JSON.stringify(recipe));
@@ -791,7 +918,13 @@ try {
  for(const id of runtime.registry.catalog().policies){
   const path=await packageResource(runtime.registry.policy(id)),policy=await Policy.load(path,runtime.registry);
   assert.equal(policy.toJSON().schemaVersion,'rsi.policy/v1');
-  if(id==='policy.gepa'){
+  if(id==='policy.memory.dreaming'){
+   assert.equal(policy.requirements.stage.id,'contract.memory.stage');
+   for(const name of ['lead_system','analyzer_system','organizer_system','recommender_system']){
+    const file=await packageResource(fileURLToPath(new URL('plugins/memory-agent/'+name+'.md',installed)));
+    assert.ok((await readFile(file,'utf8')).trim());
+   }
+  }else if(id==='policy.gepa'){
    assert.deepEqual(policy.requirements.evolutionProposer,iterativeProposerContract,'installed GEPA Policy uses the shared iterative proposer contract');
    assert.deepEqual(runtime.registry.get('proposer.pareto-evolution').contract,iterativeProposerContract,'installed Pareto evolution proposer uses the shared iterative proposer contract');
    assert.deepEqual(runtime.registry.get('proposer.optuna').contract,iterativeProposerContract,'installed Optuna and Pareto evolution share one iterative proposer contract');
@@ -973,19 +1106,22 @@ import type { IterativeProposerInput as ContractIterativeProposerInput, Iterativ
 import { runtimeEvolutionFileSchema, type RuntimeEvolutionTrigger, type RuntimeEvolutionDeclaration } from 'arsi';
 import { runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema } from 'arsi/contracts';
 export const evolutionSchemas = [runtimeEvolutionFileSchema('reflection'), runtimeEvolutionDeclarationSchema, runtimeEvolutionNames, runtimeEvolutionTriggerSchema];
-import type { RecipeDeclaration, ReflectionConfiguration, RuntimeEvolutionEvidenceView, MemoryActivatedEvent, MemoryOutput } from 'arsi/contracts';
+import type { PluginRuntime, EvaluationProtocol, EvolutionScope } from 'arsi/contracts';
+export type ConsumerTrust = [PluginRuntime,EvaluationProtocol,EvolutionScope];
+import type { RecipeDeclaration, ReflectionConfiguration, RuntimeEvolutionEvidenceView, MemoryConsolidatedEvent, MemoryOutput } from 'arsi/contracts';
 export const reflectionFile:ReflectionConfiguration={targets:{include:{proposer:['prompt']}}};
+export const strategyFile:ReflectionConfiguration={trigger:{on:'before-step',step:'propose'},targets:{policy:true,state:true,triggers:['reflection'],config:'*'}};
 export const parameterFile:ReflectionConfiguration={targets:{parameters:{sampler:{'/enabled':{},'/mode':{enum:['fast','precise']}}}}};
 export function readTrainingFiles(context:RuntimeContext,refs:string[]) {
  const view:RuntimeEvolutionEvidenceView='training';
  return context.readEvidence(refs,{view,format:'files'});
 }
-export const trigger: RuntimeEvolutionTrigger = { on:'loop-iteration',every:1 };
+export const trigger: RuntimeEvolutionTrigger = { on:'loop',every:1 };
 export const memory:RuntimeEvolutionDeclaration = { configFile:'./memory.yaml' };
 export const reflection:RuntimeEvolutionDeclaration = true;
 export const modules:Pick<RecipeDeclaration,'memory'|'reflection'>={memory,reflection};
-export function retain(event:MemoryActivatedEvent):string { return event.memoryVersionRef; }
-export const proposal:MemoryOutput = {status:'updated', resourceRef:'a',changeRef:'b',reason:'saved'};
+export function retain(event:MemoryConsolidatedEvent):string { return event.library; }
+export const proposal:MemoryOutput = {status:'updated', processedRefs:[{origin:'one',callId:'example'}],reason:'saved'};
 declare module 'arsi/contracts' {
  interface RuntimeContext { contractsOnlyTrace?: string; }
 }

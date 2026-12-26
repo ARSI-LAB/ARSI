@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
@@ -365,24 +379,24 @@ test('emit preserves synchronous truncation and tracks earlier asynchronous reje
   await service.dispose();
 });
 
-test('asynchronous Memory activation observer failures are diagnostics', async () => {
+test('asynchronous Memory consolidation observer failures are diagnostics', async () => {
   const { service, diagnostics, add } = fixture();
   const activation = {
     experimentId: 'experiment',
-    activationId: 'activation',
-    memoryVersionRef: 'version',
-    artifactRef: 'snapshot',
+    evolutionId: 'run',
+    library: 'default',
+    processedRefs: [{ origin: 'experiment', callId: 'call' }],
   };
   add('observer', (event) => {
-    event.on('rsi/memory-activated', async (info) => {
+    event.on('rsi/memory-consolidated', async (info) => {
       assert.deepEqual(info, activation);
       throw new Error('observer failed');
     });
   });
-  service.event.emit('rsi/memory-activated', activation);
+  service.event.emit('rsi/memory-consolidated', activation);
   await service.idle();
   assert.equal(diagnostics.length, 1);
-  assert.equal(diagnostics[0]!.eventName, 'rsi/memory-activated');
+  assert.equal(diagnostics[0]!.eventName, 'rsi/memory-consolidated');
   assert.match(String(diagnostics[0]!.error), /observer failed/);
   await service.dispose();
 });

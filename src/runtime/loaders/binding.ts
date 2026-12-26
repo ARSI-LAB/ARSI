@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { dirname } from 'node:path';
 import type { Binding as BindingData } from '../../contracts/recipe.js';
 import { bindingDeclarationSchema } from '../../contracts/recipe.js';
@@ -10,6 +24,11 @@ import type { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
 import { configPathFields } from '../../shared/paths.js';
 import { evaluateTemplate } from '../policy/expression.js';
+import {
+  applyStrategyFields,
+  validateStrategyFields,
+  type ImportedBinding,
+} from './strategy.js';
 import { pointerParent, resolvePaths } from './config.js';
 
 export interface BindingSource {
@@ -26,6 +45,7 @@ export interface ResolveBindingOptions {
   application?: BindingData;
   defaults?: BindingSource;
   override?: BindingSource;
+  strategy?: ImportedBinding;
 }
 
 const pointerPart = (part: string): string =>
@@ -144,6 +164,7 @@ export class Binding {
     provided: JsonObject,
     recipeDirectory: string,
     application?: BindingData,
+    strategy?: ImportedBinding,
   ): Binding {
     const defaults = object(policy.defaults.bindings ?? {});
     const binding = Binding.resolve({
@@ -151,6 +172,7 @@ export class Binding {
       required: policy.requirements[name]!,
       registry,
       application,
+      strategy,
       ...(Object.hasOwn(defaults, name) && {
         defaults: {
           declaration: defaults[name],
@@ -161,6 +183,7 @@ export class Binding {
         override: { declaration: provided[name], directory: recipeDirectory },
       }),
     });
+    if (strategy) validateStrategyFields(binding, strategy);
     if (Object.hasOwn(policy.bindingSchemas, name))
       validate(
         policy.bindingSchemas[name]!,
@@ -212,6 +235,7 @@ export class Binding {
       switched ? options.override!.directory : fallbackDirectory,
       options.override?.directory ?? fallbackDirectory,
     );
+    if (options.strategy) applyStrategyFields(merged.value, options.strategy);
     if (options.application && merged.expressions.size) {
       const environment = { application: { ...options.application } };
       for (const { pointer, reference } of configPathFields(
@@ -233,7 +257,10 @@ export class Binding {
     const config = resolvePaths(
       merged.value,
       definition.configSchema,
-      merged.directory,
+      (pointer) =>
+        options.strategy && Object.hasOwn(options.strategy.resources, pointer)
+          ? options.override!.directory
+          : merged.directory(pointer),
     );
     return new Binding(name, definition, config);
   }

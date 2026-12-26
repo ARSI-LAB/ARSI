@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -5,7 +19,16 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { gymTransport } from '../../src/plugins/evaluator-gym/transport.js';
+import {
+  access,
+  readdir,
+  readFile,
+  mkdir,
+  mkdtemp,
+  rm,
+  writeFile,
+} from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
@@ -27,7 +50,7 @@ import {
 } from '../../src/plugins/evaluator-gym/evaluate/service.js';
 import type { GymConfig } from '../../src/plugins/evaluator-gym/evaluate/schema.js';
 
-const BUNDLE_DIGEST = `sha256:${'c'.repeat(64)}`;
+const CANDIDATE_DIGEST = `sha256:${'c'.repeat(64)}`;
 const ENVIRONMENT_DIGEST = `sha256:${'b'.repeat(64)}`;
 const MANIFEST_DIGEST = `sha256:${'a'.repeat(64)}`;
 
@@ -71,9 +94,9 @@ test('gym config rejects a missing environment reference', () => {
 });
 
 interface Execution {
+  root: string;
+  harness: string;
   directory: string;
-  bundleDigest: string;
-  bundleKind?: string;
   artifactDigest: string;
 }
 
@@ -377,8 +400,8 @@ function reply(
   response.end(JSON.stringify(value));
 }
 
-async function bundle(root: string): Promise<Execution> {
-  const directory = join(root, 'bundle');
+async function resources(root: string): Promise<Execution> {
+  const directory = join(root, 'resources');
   await mkdir(join(directory, 'plugins', 'fixture'), { recursive: true });
   await writeFile(
     join(directory, 'plugins', 'fixture', 'instruction.md'),
@@ -386,9 +409,9 @@ async function bundle(root: string): Promise<Execution> {
   );
   return {
     directory,
-    bundleDigest: BUNDLE_DIGEST,
-    bundleKind: 'dsh-agent-bundle',
-    artifactDigest: 'artifact:candidate',
+    root: 'resources',
+    harness: 'dsh',
+    artifactDigest: CANDIDATE_DIGEST.replace('sha256:', 'artifact:'),
   };
 }
 
@@ -409,7 +432,7 @@ function config(baseUrl: string): GymConfig {
 test('gym evaluator sends the candidate directory and kind, submits its digest, and records comparable metrics', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-evaluator-'));
   const gym = await fakeGym();
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements, stored, charges } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -419,9 +442,14 @@ test('gym evaluator sends the candidate directory and kind, submits its digest, 
     );
     assert.deepEqual(output, { measurementRef: 'measurement:1' });
     assert.equal(gym.submitCount(), 1);
-    assert.equal(gym.submissions[0]!.candidate_digest, BUNDLE_DIGEST);
+    assert.equal(gym.submissions[0]!.candidate_digest, CANDIDATE_DIGEST);
     assert.deepEqual(gym.submissions[0]!.task_ids, ['task/a']);
-    assert.equal(gym.submissions[0]!.candidate_dir, execution.directory);
+    const transport = String(gym.submissions[0]!.candidate_dir);
+    assert.notEqual(transport, execution.directory);
+    await assert.rejects(access(transport), { code: 'ENOENT' });
+    await assert.rejects(access(join(execution.directory, 'bundle.yaml')), {
+      code: 'ENOENT',
+    });
     assert.equal(gym.submissions[0]!.candidate_kind, 'dsh-agent-bundle');
     assert.deepEqual(charges, ['evaluationRuns']);
     const measurement = measurements[0]!;
@@ -444,7 +472,7 @@ test('gym evaluator sends the candidate directory and kind, submits its digest, 
     assert.ok(Array.isArray(conditions.candidateFactors));
     assert.deepEqual(conditions.candidateFactors, [
       'candidateRef',
-      'bundleDigest',
+      'candidateDigest',
     ]);
   } finally {
     await gym.close();
@@ -504,7 +532,7 @@ test('gym evaluator counts failed rollouts as zero and keeps the evaluation comp
       },
     ],
   });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -543,7 +571,7 @@ test('legacy Gym records without rollouts_attempted keep their raw rates scalabl
     rewardMean: 1,
     passRate: 1,
   });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -608,7 +636,7 @@ test('gym evaluator turns train items into task-level feedback for the proposer'
       },
     ],
   });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements, stored } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -650,7 +678,7 @@ test('gym evaluator turns train items into task-level feedback for the proposer'
 test('gym evaluator keeps polling while a submitted result is not visible yet', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-missing-result-'));
   const gym = await fakeGym({ missingResultPolls: 2 });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -671,7 +699,7 @@ test('gym evaluator keeps polling while a submitted result is not visible yet', 
 test('untrusted Gym results are recorded but rejected as non-comparable', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-untrusted-'));
   const gym = await fakeGym({ trusted: false });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -699,7 +727,7 @@ test('untrusted Gym results are recorded but rejected as non-comparable', async 
 test('a missing Gym overfit-guard decision fails closed', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-untrusted-missing-'));
   const gym = await fakeGym({ trusted: null });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -723,7 +751,7 @@ test('a Gym result for a different candidate digest is not accepted', async () =
   const gym = await fakeGym({
     resultCandidateDigest: `sha256:${'f'.repeat(64)}`,
   });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -745,7 +773,7 @@ test('a Gym result for a different candidate digest is not accepted', async () =
 test('in-band rejected submissions become failed measurements', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-rejected-'));
   const gym = await fakeGym({ status: 'rejected' });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -768,7 +796,7 @@ test('in-band rejected submissions become failed measurements', async () => {
 test('an interrupted poll resumes by eval id and reports progress without a second submission', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-resume-'));
   const gym = await fakeGym({ queuedResultPolls: 2, rolloutsAttempted: 1 });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements, charges } = harness(root, execution);
   const controller = new AbortController();
   const waiting = 'waiting for gym eval-0000000000000001';
@@ -845,7 +873,7 @@ test('an interrupted poll resumes by eval id and reports progress without a seco
 test('a lost Gym submission response records an unknown submission', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-unknown-submit-'));
   const gym = await fakeGym({ dropSubmitResponseOnce: true });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, facts } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -862,7 +890,7 @@ test('a lost Gym submission response records an unknown submission', async () =>
 test('gym measurement identity includes budget and evaluation digest', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-identity-'));
   const gym = await fakeGym();
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements } = harness(root, execution);
   try {
     const first = await createGym(
@@ -920,7 +948,7 @@ test('gym coverage requires every requested task to attempt a rollout', async ()
       },
     ],
   });
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements, stored } = harness(root, execution);
   try {
     const operation = await createGym(config(gym.baseUrl), services);
@@ -948,7 +976,7 @@ test('gym coverage requires every requested task to attempt a rollout', async ()
 test('gym evaluator keeps the result when submission persistence warns', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-submit-warning-'));
   const gym = await fakeGym();
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, measurements, stored } = harness(root, execution, {
     failFactWrites: [2],
   });
@@ -975,7 +1003,7 @@ test('gym evaluator keeps the result when submission persistence warns', async (
 test('a prepared submission remains retryable when eval-id persistence fails', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-submit-recover-'));
   const gym = await fakeGym();
-  const execution = await bundle(root);
+  const execution = await resources(root);
   const { services, facts } = harness(root, execution, {
     failFactWrites: [2, 3],
   });
@@ -989,4 +1017,39 @@ test('a prepared submission remains retryable when eval-id persistence fails', a
     await gym.close();
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test('Gym stages only active DSH plugins and removes the envelope after a failed request', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'gym-active-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const execution = await resources(root);
+  const activeResources = join(root, 'active');
+  await mkdir(join(activeResources, 'plugins', 'on'), { recursive: true });
+  await writeFile(join(activeResources, 'plugins', 'on', 'note.txt'), 'active');
+  const input = { ...execution, activeResources };
+  const invalid: JsonObject[] = [
+    { root: 'source' },
+    { harness: 'hermes' },
+    { resourceDigest: null },
+  ];
+  for (const bad of invalid)
+    await assert.rejects(gymTransport({ ...input, ...bad }), /DSH/);
+  let staged = '';
+  await assert.rejects(async () => {
+    await using transport = await gymTransport(input);
+    staged = transport.directory;
+    assert.deepEqual(
+      JSON.parse(await readFile(join(staged, 'bundle.yaml'), 'utf8')),
+      { kind: 'dsh-agent-bundle', plugins: [{ path: 'plugins/on' }] },
+    );
+    assert.equal(
+      await readFile(join(staged, 'plugins', 'on', 'note.txt'), 'utf8'),
+      'active',
+    );
+    assert.deepEqual(await readdir(join(staged, 'plugins')), ['on']);
+    assert.deepEqual(await readdir(activeResources), ['plugins']);
+    throw new Error('request cancelled');
+  }, /request cancelled/);
+  await assert.rejects(access(staged), { code: 'ENOENT' });
+  assert.deepEqual(await readdir(execution.directory), ['plugins']);
 });

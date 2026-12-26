@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 const fs = require('node:fs');
 const path = require('node:path');
 const readline = require('node:readline');
@@ -115,18 +129,7 @@ readline.createInterface({ input: process.stdin }).on('line', (line) => {
   const request = JSON.parse(line);
   (async () => {
     if (request.method === 'initialize') send({ id: request.id, result: {} });
-    else if (request.method === 'config/read') {
-      const windows = config.windowsSandbox
-        ? { sandbox: config.windowsSandbox }
-        : {};
-      send({
-        id: request.id,
-        result: {
-          ...(config.malformedWindowsConfig ? {} : { config: { windows } }),
-          origins: config.windowsSandbox ? { 'windows.sandbox': {} } : {},
-        },
-      });
-    } else if (request.method === 'thread/start') {
+    else if (request.method === 'thread/start') {
       if (config.rpcError) {
         send({
           id: request.id,

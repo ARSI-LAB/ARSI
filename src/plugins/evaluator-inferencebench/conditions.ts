@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type { SdkEvaluatorConfig } from '../shared/evaluator-adapter/configuration.js';
 import { object } from '../../shared/json.js';
@@ -31,7 +45,7 @@ export function conditions(
   const run = snapshot ? plain(snapshot.run) : {};
   const source = run.source ?? null;
   const identity = run.identity ?? null;
-  const solver = nullableObject(run.solverProvenance);
+  const solver = nullableObject(run.runtimeProvenance);
   const fixed = object(clone(config));
   const unresolved: string[] = [];
   const expand = (value: string): string =>
@@ -41,14 +55,15 @@ export function conditions(
       unresolved.push(name);
       return `{unknown:${name}}`;
     });
-  const target = plain(fixed.target);
+  const evaluation = plain(fixed.evaluation);
+  const target = plain(evaluation.target);
   const service = plain(target.service);
   delete service.api_key;
   service.base_url = '{owned-endpoint}';
   const load = plain(target.load);
   if (load.ssh && typeof load.ssh === 'object' && !Array.isArray(load.ssh))
     delete load.ssh.identityFile;
-  fixed.target = expandConfig({ ...target, service, load }, expand);
+  evaluation.target = expandConfig({ ...target, service, load }, expand);
   delete fixed.output;
   const reasons: string[] = unresolved.map(
     (name) => `Inference identity environment ${name} unavailable`,
@@ -63,10 +78,7 @@ export function conditions(
       'Inference device/model identity has not been independently verified',
     );
   const solverFixed = solver ? object(clone(solver)) : null;
-  if (solverFixed) {
-    delete solverFixed.bundle;
-    delete solverFixed.installation;
-  }
+  if (solverFixed) delete solverFixed.installation;
   return {
     protocol: 1,
     kind: 'inferencebench',
@@ -141,7 +153,8 @@ export function environmentSummary(condition: JsonObject): JsonObject {
   const resources = nullableObject(fixed.serviceResources);
   const config = nullableObject(fixed.config);
   const benchmark = nullableObject(config?.benchmark);
-  const workload = nullableObject(benchmark?.workload);
+  const definition = nullableObject(config?.evaluation);
+  const workload = nullableObject(definition?.workload);
   const load: JsonObject = {};
   for (const key of [
     'type',
@@ -162,8 +175,8 @@ export function environmentSummary(condition: JsonObject): JsonObject {
     )
       load[key] = value;
   }
-  if (Array.isArray(benchmark?.concurrency)) {
-    const points = benchmark.concurrency;
+  if (Array.isArray(definition?.concurrency)) {
+    const points = definition.concurrency;
     load.concurrency = points.length === 1 ? points[0]! : points.join(', ');
   }
   return {

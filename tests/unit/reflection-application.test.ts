@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
@@ -1062,6 +1076,7 @@ registry.registerApplication({ id: 'controlled.application', configSchema: {type
 registry.registerOperation({ id: 'controlled.worker', contract: defineContract({ id:'contract.controlled-worker',input_schema:{type:'object'},output_schema:{type:'object'} }),configSchema:{type:'object'},async create(){return {async execute(){await wait('running');return {}},async dispose(){await wait('cleanup')}}}});
 registry.registerPolicy('controlled',${JSON.stringify(policy)});
 const manager = new Manager({registry,rootDirectory:${JSON.stringify(f.project)},directory:${JSON.stringify(f.directory)}});
+await wait('ready');
 await manager.run(${JSON.stringify(recipe)},{id:'active-owner'}); await manager.dispose();await registry.dispose();`,
   );
   const child = fork(script, [], {
@@ -1072,34 +1087,51 @@ await manager.run(${JSON.stringify(recipe)},{id:'active-owner'}); await manager.
     child.kill();
     await rm(f.root, { recursive: true, force: true });
   });
-  const next = (): Promise<unknown> =>
-    new Promise((resolve, reject) => {
+  // A cold tsx child can take longer than the IPC deadline to load the runtime.
+  // Complete that handshake before starting the experiment's own budget.
+  const next = (phase: 'ready' | 'running' | 'cleanup'): Promise<void> =>
+    new Promise<unknown>((resolve, reject) => {
       const timer = setTimeout(
-        () => reject(new Error('controlled owner timed out')),
-        10000,
+        () => {
+          detach();
+          reject(new Error(`controlled owner timed out waiting for ${phase}`));
+        },
+        phase === 'ready' ? 60_000 : 10_000,
       );
-      child.once('message', (message) => {
+      function detach() {
         clearTimeout(timer);
+        child.off('message', onMessage);
+        child.off('error', onError);
+        child.off('exit', onExit);
+      }
+      function onMessage(message: unknown) {
+        detach();
         resolve(message);
-      });
-      child.once('error', (error) => {
-        clearTimeout(timer);
+      }
+      function onError(error: Error) {
+        detach();
         reject(error);
-      });
-      child.once('exit', (code) => {
-        clearTimeout(timer);
-        reject(new Error(`controlled owner exited ${code}`));
-      });
-    });
-  assert.equal(await next(), 'running');
+      }
+      function onExit(code: number | null) {
+        detach();
+        reject(new Error(`controlled owner exited ${code} before ${phase}`));
+      }
+      child.once('message', onMessage);
+      child.once('error', onError);
+      child.once('exit', onExit);
+    }).then((message) => assert.equal(message, phase));
+  await next('ready');
+  const running = next('running');
+  child.send('start');
+  await running;
   await assert.rejects(f.app.apply('revision-initial'), /active-owner/);
   assert.equal(
     (await f.app.show('revision-initial')).applicationAllowed,
     false,
   );
-  const cleanup = next();
+  const cleanup = next('cleanup');
   child.send('complete-work');
-  assert.equal(await cleanup, 'cleanup');
+  await cleanup;
   await assert.rejects(f.app.apply('revision-initial'), /active-owner/);
   const exited = new Promise<void>((resolve, reject) =>
     child.once('exit', (code) =>

@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { operatorSummaryEvidence } from '../../src/plugins/summarizer-operator/evidence.js';
 import type { SummaryEvidence } from '../../src/contracts/models/summary-evidence.js';
 import { FileAgentRecorder } from '../../src/runtime/storage/agent-records.js';
@@ -613,7 +627,7 @@ test('default training reserves access to comparisons, metrics and the window in
   const signal = new AbortController().signal;
   const context = f.context.extend({
     signal,
-    scope: { id: 'memory', signal, limits: { evidenceBytes: limit } },
+    scope: { id: 'bounded-training', signal, limits: { evidenceBytes: limit } },
   });
   const { result, snapshot } = await f.collect('bounded-training', 2, {
     kind: 'memory',
@@ -622,6 +636,16 @@ test('default training reserves access to comparisons, metrics and the window in
     observe: { includeCandidateDiffs: true },
   });
   assert.equal(snapshot.evidenceView, 'training');
+  await assert.rejects(
+    evolutionContext(
+      'memory',
+      [string(result.ref)],
+      context.extend({
+        scope: { id: 'other', signal, limits: { evidenceBytes: limit } },
+      }),
+    ),
+    /ownership/,
+  );
   const delivered = await evolutionContext(
     'memory',
     [string(result.ref)],
@@ -1656,4 +1680,50 @@ test('Reflection mounts scoped operator round summaries only in training views w
       );
     }
   }
+});
+
+test('Reflection checks the actual Memory evidence and its ancestors before admitting any derived content', async (t) => {
+  const f = await fixture(t);
+  await f.call('train', 'evaluator', 1, {
+    path: 'steps/train',
+    input: { taskIds: ['train'] },
+  });
+  await f.call('private', 'evaluator', 1, {
+    path: 'steps/renamed',
+    input: { taskIds: ['validation'] },
+    output: { note: 'HELD_OUT' },
+  });
+  await f.facts.write('evidence-views', 'evidence-memory', {
+    experimentId: 'experiment',
+    moduleKind: 'memory',
+    evidenceView: 'training',
+    callIds: ['private'],
+    measurementRefs: [],
+  });
+  await f.call('remember', '_memory', 2, {
+    path: 'evolution/old',
+    input: { evidenceRefs: ['evidence-memory'] },
+    output: { reason: 'HELD_OUT' },
+  });
+  await f.facts.write('memory-revisions', 'memory-1', {
+    ref: 'memory-1',
+    kind: 'generated',
+    experimentId: 'experiment',
+    evolutionId: 'old',
+  });
+  await f.call('update', '_memory', 3, {
+    path: 'evolution/new',
+    input: { parentVersionRef: 'memory-1' },
+    output: { reason: 'HELD_OUT' },
+  });
+  await f.call('child', 'agent', 4, {
+    metadata: { memoryVersionRef: 'memory-1' },
+    output: { text: 'HELD_OUT' },
+  });
+  const { result, snapshot } = await f.collect('derived', 5, {
+    observe: { bindings: ['evaluator', 'agent', 'memory'] },
+    dataset: { trainTaskIds: ['train'], validationTaskIds: ['validation'] },
+  });
+  assert.deepEqual(result.callIds, ['train']);
+  assert.doesNotMatch(JSON.stringify(snapshot), /HELD_OUT/);
 });

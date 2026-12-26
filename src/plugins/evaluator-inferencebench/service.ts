@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { OperationRejectedError } from '../../contracts/runtime/errors.js';
 import { errorText } from '../../shared/errors.js';
 import { mkdir, writeFile } from 'node:fs/promises';
@@ -148,14 +162,22 @@ export function prepareEvaluationConfig(
     throw new Error(
       'inferencebench requires benchmark.name=agentx or aisbench',
     );
-  if (prepared.mode !== undefined && prepared.mode !== 'infer-engine')
-    throw new Error('inferencebench requires mode: infer-engine');
-  prepared.mode = 'infer-engine';
-  if (typeof prepared.benchmark === 'string' && benchmark.name === 'agentx')
-    benchmark.workload = { type: 'time-window' };
-  if (concurrency !== undefined) benchmark.concurrency = [concurrency];
+  if (prepared.protocol !== undefined && prepared.protocol !== 'infer-engine')
+    throw new Error('inferencebench requires protocol: infer-engine');
+  prepared.protocol = 'infer-engine';
+  const scheduler =
+    typeof prepared.scheduler === 'string' ? {} : plain(prepared.scheduler);
+  if (
+    scheduler.concurrency !== undefined ||
+    plain(scheduler.config).concurrency !== undefined
+  )
+    throw new Error('Set evaluation.concurrency for inference load');
+  const evaluation = object(prepared.evaluation ?? {});
+  if (evaluation.workload === undefined && benchmark.name === 'agentx')
+    evaluation.workload = { type: 'time-window' };
+  if (concurrency !== undefined) evaluation.concurrency = [concurrency];
   prepared.benchmark = benchmark;
-  const target = object(prepared.target ?? {}, 'target');
+  const target = object(evaluation.target ?? {}, 'target');
   const service = object(target.service ?? {}, 'target.service');
   for (const field of ['model', 'base_url', 'api_key']) {
     if (Object.hasOwn(service, field))
@@ -171,7 +193,7 @@ export function prepareEvaluationConfig(
         'target.service.api_key must be an environment reference',
       );
   }
-  prepared.target = { ...target, service };
+  prepared.evaluation = { ...evaluation, target: { ...target, service } };
   prepared.output = {
     ...plain(prepared.output),
     directory: join(directory, 'sdk'),

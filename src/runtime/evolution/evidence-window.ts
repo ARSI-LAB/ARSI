@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { restrictDerivedObservations } from './provenance.js';
 import type { JsonObject, JsonValue } from '../../contracts/index.js';
 import type { EvidenceCall } from '../../contracts/models/summary-evidence.js';
 import { matchesStepPath } from './trigger.js';
@@ -59,6 +74,7 @@ export async function selectEvidenceWindow(
   if (options.priorRef) {
     const saved = await context.facts.read('evidence-views', options.priorRef);
     if (
+      options.priorRef !== 'evidence-' + digest(saved) ||
       saved.experimentId !== context.experimentId ||
       saved.view !== 'evolution-observations/v1' ||
       saved.boundaryId !== options.identity ||
@@ -255,6 +271,12 @@ export async function selectEvidenceWindow(
       belongsTo(record.parentCallId, memoryCalls)
     )
       excludedIds.add(String(record.callId));
+  await restrictDerivedObservations(
+    options,
+    allRecords,
+    excludedIds,
+    (record) => matchesPrimary(record, options),
+  );
   const excludedProducers = new Set<string>();
   for (const record of allRecords) {
     if (

@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { RuntimeContext } from '../../src/contracts/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -36,6 +50,52 @@ function options() {
     checkpoint: async (_value: JsonObject) => {},
   };
 }
+
+test('concat formats a revised proposal goal from State and still joins task lists', async () => {
+  const policy = new Policy({
+    ...base,
+    steps: [
+      {
+        id: 'advance',
+        type: 'state',
+        state: { count: '${{ state.count + 1 }}' },
+      },
+    ],
+    output: {
+      goal: "${{ concat('Proposal round ', concat(state.count, ': check files')) }}",
+      focus: "${{ concat('round-', state.count) }}",
+      tasks: '${{ concat(input.first, input.second) }}',
+    },
+  });
+  const input = { first: ['a'], second: ['b'] };
+  assert.deepEqual(await policy.execute({ ...options(), input }), {
+    goal: 'Proposal round 1: check files',
+    focus: 'round-1',
+    tasks: ['a', 'b'],
+  });
+  assert.deepEqual(input, { first: ['a'], second: ['b'] });
+});
+
+test('concat rejects incompatible operands without coercing them to text', async () => {
+  const policy = new Policy({
+    ...base,
+    output: '${{ concat(input.a, input.b) }}',
+  });
+  const invalid: [JsonValue, JsonValue][] = [
+    [[], 'text'],
+    ['text', {}],
+    [true, 'text'],
+    ['text', null],
+    [1, 2],
+  ];
+  for (const [a, b] of invalid) {
+    await assert.rejects(
+      policy.execute({ ...options(), input: { a, b } }),
+      /expression\.concat/,
+    );
+  }
+});
+
 test('an unavailable foreach item leaves other items executable and survives checkpoint replay', async () => {
   const contract = {
     id: 'contract.work',

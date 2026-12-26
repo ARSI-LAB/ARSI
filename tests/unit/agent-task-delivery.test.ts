@@ -1,19 +1,36 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { agentFixture } from '../helpers/agent-delivery.js';
+import { parseProposal } from '../../src/plugins/proposer-agent/skill.js';
+import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { getLogger } from '@logtape/logtape';
 import {
   access,
   mkdir,
-  mkdtemp,
   readFile,
   rm,
   symlink,
   writeFile,
 } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import {
   parseFileTree,
-  RuntimeContext,
   type AgentInput,
   type JsonObject,
   type Operation,
@@ -22,11 +39,9 @@ import {
   AgentSessionUnavailableError,
   OperationRejectedError,
 } from '../../src/contracts/runtime/errors.js';
-import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
 import { shouldRetainAgentSession } from '../../src/plugins/shared/native-agent/session.js';
 import { deliverAgentTask } from '../../src/runtime/services/agent-execution/delivery.js';
 import { managedAgentOperation } from '../../src/runtime/services/agent-execution/task.js';
-import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { deliverySupplement } from '../../src/shared/agent-delivery.js';
 
@@ -40,37 +55,6 @@ const deliveryTool = {
     additionalProperties: false,
   },
 };
-
-async function agentFixture(t: TestContext) {
-  const root = await mkdtemp(join(tmpdir(), 'rsi-agent-delivery-'));
-  t.after(() => rm(root, { recursive: true, force: true }));
-  const context = new RuntimeContext().extend({
-    experimentId: 'agent-delivery',
-    callId: 'agent',
-    directory: join(root, 'agent'),
-    dataDirectory: join(root, 'data'),
-    signal: new AbortController().signal,
-    artifacts: new FileArtifacts(join(root, 'artifacts')),
-    facts: new FileFacts(join(root, 'facts')),
-  });
-  await mkdir(context.directory);
-  const directory = await prepareAgentProject(
-    context.extend({ directory: join(root, 'owner') }),
-    'Read the input and edit the candidate only when requested.',
-    { 'candidate/input.txt': 'original' },
-    [],
-    [],
-  );
-  return {
-    context,
-    directory,
-    execute: (
-      operation: Operation,
-      request: AgentInput,
-      scope: RuntimeContext = context,
-    ) => deliverAgentTask(operation, request, scope),
-  };
-}
 
 for (const fails of [false, true]) {
   test(`a redirected checkpoint workspace cleans up after fallback ${fails ? 'failure' : 'success'}`, async (t) => {
@@ -314,8 +298,170 @@ test('Runtime never restarts a round with unconfirmed cleanup', async (t) => {
   );
 });
 
+test('sealed cleanup leaves a linked session entry target intact', async (t) => {
+  const { directory, execute } = await agentFixture(t);
+  let owner: string | undefined;
+  await execute(
+    {
+      async execute(input) {
+        owner = dirname(string(object(input).cwd));
+        await symlink(
+          directory,
+          join(owner, 'session-link'),
+          process.platform === 'win32' ? 'junction' : 'dir',
+        );
+        return { text: 'Finished.' };
+      },
+      async dispose() {},
+    },
+    { cwd: directory, message: 'Read the candidate.' },
+  );
+  assert.ok(owner);
+  await assert.rejects(access(owner), { code: 'ENOENT' });
+  assert.equal(
+    await readFile(join(directory, 'candidate/input.txt'), 'utf8'),
+    'original',
+  );
+});
+
+test('sealed cleanup recovers a denied first directory listing', async (t) => {
+  const { directory, execute } = await agentFixture(t);
+  const original = fs.promises.readdir;
+  let owner: string | undefined;
+  let denied = false;
+  const listing = t.mock.method(
+    fs.promises,
+    'readdir',
+    async (...args: Parameters<typeof original>) => {
+      const [path] = args;
+      if (!denied && owner && path === owner) {
+        denied = true;
+        throw Object.assign(new Error('listing denied'), { code: 'EACCES' });
+      }
+      return original(...args);
+    },
+  );
+  syncBuiltinESMExports();
+  try {
+    const delivery = await execute(
+      {
+        async execute(input) {
+          owner = dirname(string(object(input).cwd));
+          if (process.platform !== 'win32') await fs.promises.chmod(owner, 0);
+          return { text: 'Finished.' };
+        },
+        async dispose() {},
+      },
+      { cwd: directory, message: 'Read the candidate.' },
+    );
+    assert.ok(owner && denied);
+    assert.equal(delivery.text, 'Finished.');
+    await assert.rejects(access(owner), { code: 'ENOENT' });
+  } finally {
+    listing.mock.restore();
+    syncBuiltinESMExports();
+  }
+});
+
+for (const [code, target] of [
+  ['EPERM', 'workspace'],
+  ['EACCES', 'owner'],
+  ['EIO', 'workspace'],
+  ['EIO', 'sibling'],
+  ['EIO', 'nested'],
+] as const) {
+  test(`Agent delivery after ${target} cleanup reports ${code}`, async (t) => {
+    const { context, directory, execute } = await agentFixture(t);
+    const request = {
+      cwd: directory,
+      message: 'Edit.',
+      capture: ['candidate'],
+    };
+    let owner: string | undefined;
+    let workspace: string | undefined;
+    let sibling: string | undefined;
+    let runs = 0;
+    const operation: Operation = {
+      async execute(input) {
+        runs++;
+        const cwd = string(object(input).cwd);
+        workspace = cwd;
+        owner = dirname(cwd);
+        sibling = join(owner, 'session.json');
+        await writeFile(sibling, '{}');
+        await writeFile(join(cwd, 'candidate/output.txt'), 'delivered');
+        return { text: 'Finished.' };
+      },
+      async dispose() {},
+    };
+    const original = fs.promises.rm;
+    const mixed = target === 'sibling' || target === 'nested';
+    const warnings = t.mock.method(
+      getLogger(['arsi', 'runtime', 'cleanup']),
+      'warn',
+    );
+    const mock = t.mock.method(
+      fs.promises,
+      'rm',
+      async (...args: Parameters<typeof rm>) => {
+        // A single recursive removal can report only the first error.
+        if (
+          args[0] === owner ||
+          (target !== 'owner' && args[0] === workspace) ||
+          (target === 'nested' &&
+            workspace &&
+            args[0] === join(workspace, 'candidate/input.txt'))
+        )
+          throw Object.assign(new Error('cleanup denied'), {
+            code: mixed ? 'EPERM' : code,
+          });
+        if (
+          (target === 'sibling' && args[0] === sibling) ||
+          (target === 'nested' &&
+            workspace &&
+            args[0] === join(workspace, 'candidate/output.txt'))
+        )
+          throw Object.assign(new Error('session cleanup failed'), { code });
+        await original(...args);
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      const result = execute(operation, request);
+      if (code === 'EIO') {
+        await assert.rejects(result, { code });
+        assert.equal(warnings.mock.callCount(), 0);
+      } else {
+        const delivery = await result;
+        assert.equal(delivery.text, 'Finished.');
+        const snapshot = object(
+          await context.artifacts.readJson(string(delivery.snapshotRef)),
+        );
+        assert.deepEqual(snapshot.paths, ['candidate']);
+        assert.deepEqual(await execute(operation, request), delivery);
+        assert.equal(warnings.mock.callCount(), 1);
+        const args: readonly unknown[] = warnings.mock.calls[0]!.arguments;
+        const warning = object(args[1]);
+        assert.equal(warning.code, code);
+        assert.equal(warning.callId, context.callId);
+        assert.match(string(warning.owner), /^[a-f0-9]{64}$/);
+        assert.ok(sibling);
+        await assert.rejects(access(sibling), { code: 'ENOENT' });
+      }
+      assert.equal(runs, 1);
+      assert.equal(
+        (await context.facts.read('agent-delivery', 'agent')).phase,
+        'sealed',
+      );
+    } finally {
+      mock.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+}
+
 for (const mode of ['failure', 'cancellation'] as const) {
-  test(`Runtime replays a sealed delivery after snapshot publication ${mode}`, async (t) => {
+  test(`Runtime preserves snapshot publication ${mode} across cleanup failure and replay`, async (t) => {
     const fixture = await agentFixture(t);
     const request: AgentInput = {
       cwd: fixture.directory,
@@ -324,9 +470,11 @@ for (const mode of ['failure', 'cancellation'] as const) {
       tools: [deliveryTool],
     };
     let runs = 0;
+    let owner: string | undefined;
     const operation: Operation = {
       async execute(input, context) {
         runs++;
+        owner = dirname(string(object(input).cwd));
         await writeFile(
           join(string(object(input).cwd), 'candidate/output.txt'),
           'ready',
@@ -341,6 +489,20 @@ for (const mode of ['failure', 'cancellation'] as const) {
     const controller = new AbortController();
     const failure = new Error('Snapshot publication interrupted');
     let interrupt = true;
+    const remove = fs.promises.rm;
+    const warnings = t.mock.method(
+      getLogger(['arsi', 'runtime', 'cleanup']),
+      'warn',
+    );
+    const cleanup = t.mock.method(
+      fs.promises,
+      'rm',
+      async (...args: Parameters<typeof rm>) => {
+        if (owner && args[0] === owner)
+          throw Object.assign(new Error('cleanup failed'), { code: 'EIO' });
+        await remove(...args);
+      },
+    );
     artifacts.putJson = async (value) => {
       if (interrupt && object(value).kind === 'agent-edit-snapshot') {
         interrupt = false;
@@ -349,14 +511,23 @@ for (const mode of ['failure', 'cancellation'] as const) {
       }
       return putJson(value);
     };
-    await assert.rejects(
-      fixture.execute(
-        operation,
-        request,
-        fixture.context.extend({ signal: controller.signal }),
-      ),
-      failure,
-    );
+    syncBuiltinESMExports();
+    try {
+      await assert.rejects(
+        fixture.execute(
+          operation,
+          request,
+          fixture.context.extend({ signal: controller.signal }),
+        ),
+        failure,
+      );
+      assert.equal(warnings.mock.callCount(), 1);
+      const args: readonly unknown[] = warnings.mock.calls[0]!.arguments;
+      assert.equal(object(args[1]).code, 'EIO');
+    } finally {
+      cleanup.mock.restore();
+      syncBuiltinESMExports();
+    }
     assert.equal((await facts.read('agent-delivery', 'agent')).phase, 'sealed');
     const result = await fixture.execute(operation, request);
     assert.equal(runs, 1);
@@ -905,4 +1076,174 @@ test('cancellation releases pending business tool validation and ignores its lat
     release();
   }
   assert.equal(accepted, false);
+});
+
+for (const delivery of ['skill', 'files'] as const) {
+  for (const scenario of [
+    'execution',
+    'training-summary',
+    'exhausted',
+  ] as const) {
+    const exhausted = scenario === 'exhausted';
+    const evidenceView = exhausted ? 'execution' : scenario;
+    test(
+      delivery +
+        (exhausted
+          ? ' stops after three invalid JSON supplements'
+          : ' validates JSON before publishing and respects ' + evidenceView),
+      async (t) => {
+        const { context } = await agentFixture(t);
+        const parent = await context.artifacts.putJson({
+          kind: 'file-tree',
+          files: [{ path: 'source/main.py', base64: 'cGFzcw==', mode: 420 }],
+        });
+        const target = {
+          schemaVersion: 'rsi.target/v1',
+          id: 'single',
+          entries: [
+            {
+              kind: 'directory',
+              path: 'source',
+              description: 'source',
+              include: ['main.py'],
+              changes: ['modify'],
+            },
+          ],
+        };
+        let calls = 0,
+          validations = 0,
+          commits = 0;
+        const services = context.extend({
+          readCandidate: async (ref) => ({
+            ref,
+            artifactRef: parent,
+            parentRef: null,
+            experimentId: context.experimentId,
+          }),
+          applicationMetadata: async () => ({ target }),
+          readEvidence: async (refs, opts): Promise<JsonObject> => {
+            assert.deepEqual(refs, ['measurement']);
+            assert.equal(opts?.view, evidenceView);
+            return evidenceView === 'execution'
+              ? { preview: 'public trace' }
+              : { feedback: 'check inputs', score: 0.625 };
+          },
+          readMeasurement: async () => {
+            throw new Error('unexpected direct metric lookup');
+          },
+          async invokeAgent(_ref, request, deliveryOptions) {
+            assert.ok(deliveryOptions);
+            assert.equal(
+              request.message.includes('0.625'),
+              evidenceView === 'training-summary',
+            );
+            assert.ok(
+              request.message.includes(
+                evidenceView === 'execution' ? 'public trace' : 'check inputs',
+              ),
+            );
+            const result = await deliverAgentTask(
+              {
+                async execute(raw) {
+                  calls++;
+                  if (calls > 1)
+                    assert.match(
+                      string(object(raw).message),
+                      /Delivery supplement/,
+                    );
+                  return {
+                    text:
+                      exhausted || calls === 1
+                        ? 'broken'
+                        : JSON.stringify(
+                            delivery === 'skill'
+                              ? {
+                                  name: 'check',
+                                  description: 'test',
+                                  body: 'check ' + calls,
+                                }
+                              : {
+                                  content: 'print(' + calls + ')',
+                                  description: 'edit',
+                                },
+                          ),
+                  };
+                },
+              },
+              request,
+              context.extend({ agentDelivery: deliveryOptions }),
+            );
+            return { text: string(result.text) };
+          },
+          workspaces: {
+            async create() {
+              return {
+                ref: 'ws',
+                directory: context.directory,
+                parentCandidateRef: 'base',
+              };
+            },
+            async release() {},
+            async read() {
+              throw new Error('unexpected workspace read');
+            },
+          },
+          async application(input): Promise<JsonObject> {
+            if (input.action === 'validate') {
+              if (++validations === 1)
+                throw new OperationRejectedError('Outside scope');
+              return { action: 'validate' };
+            }
+            assert.equal(input.action, 'commit');
+            commits++;
+            return {
+              action: 'commit',
+              status: 'created',
+              candidateRef: 'winner',
+              diffRef: 'diff',
+            };
+          },
+        });
+        const proposer = await createProposerAgent(
+          { delivery, evidenceView, prompt: 'src/policies/greedy/skill.md' },
+          services,
+        );
+        const run = async () =>
+          proposer.execute(
+            { parent: 'base', goal: 'improve', evidenceRefs: ['measurement'] },
+            services,
+          );
+        if (exhausted) {
+          await assert.rejects(run(), /incomplete after 3 supplements/);
+          assert.deepEqual([calls, validations, commits], [4, 0, 0]);
+          return;
+        }
+        const result = await run();
+        assert.equal(result.status, 'created');
+        assert.deepEqual([calls, validations, commits], [3, 2, 1]);
+      },
+    );
+  }
+}
+
+test('proposal delivery confines filenames and validates Markdown size', () => {
+  const value = {
+    name: 'check-count',
+    description: 'Check: count',
+    body: 'Count again.',
+  };
+  assert.equal(
+    parseProposal(JSON.stringify(value)).path,
+    'skills/check-count/SKILL.md',
+  );
+  for (const override of [
+    { name: '../auth' },
+    { body: '  ' },
+    { path: 'ignored' },
+    { body: '12345'.repeat(15000) },
+  ]) {
+    assert.throws(() =>
+      parseProposal(JSON.stringify({ ...value, ...override })),
+    );
+  }
 });

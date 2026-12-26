@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { proposerContract, agentbenchContract } from 'arsi';
@@ -23,7 +37,7 @@ export const proposer = {
         );
         try {
           await writeFile(
-            join(workspace.directory, 'prompt.md'),
+            join(workspace.directory, 'plugins/instructions/prompt.md'),
             'Check the answer before returning it.\n',
           );
           const result = await context.application({
@@ -63,10 +77,10 @@ export const evaluator = {
         await context.charge('evaluationRuns', 1);
         return context.withInstance(
           input.candidateRef,
-          'agentbundle',
+          'harness',
           async (execution) => {
             const content = await readFile(
-              join(execution.directory, 'prompt.md'),
+              join(execution.directory, 'plugins/instructions/prompt.md'),
               'utf8',
             );
             const score = content.includes('Check the answer') ? 1 : 0;

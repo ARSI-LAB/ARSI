@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { nativeTask } from '../../shared/agent-memory.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import { claudeObservations } from './observations.js';
 import type {
@@ -32,7 +47,7 @@ export async function runSession(options: {
   let result: AgentOutput | undefined;
   let completed = false;
   let sessionStarted = false;
-  // Keep native model/auth settings; constrain task tools independently.
+  // Keep the native client's tool permissions and model settings.
   const args = [
     '-p',
     '--input-format',
@@ -51,7 +66,7 @@ export async function runSession(options: {
   // Submit the fully composed user message without native slash-command routing.
   const frame = JSON.stringify({
     type: 'user',
-    message: { role: 'user', content: request.message },
+    message: { role: 'user', content: nativeTask(request) },
     parent_tool_use_id: null,
     session_id: 'default',
     client_composed: true,
@@ -110,7 +125,7 @@ export async function runSession(options: {
     options.launch,
     {
       record,
-      taskMessage: request.message,
+      taskMessage: nativeTask(request),
     },
   );
   if (!result) throw new Error('Claude Code returned no terminal result');

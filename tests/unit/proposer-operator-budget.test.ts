@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -428,21 +442,22 @@ test('operator stage completes tool continuations and delegated review beyond 24
 
 test('operator model stage bounds all calls with one propagated timeout without cancelling its parent', async (t) => {
   const parent = new AbortController();
-  let entered = false;
+  const deadline = new AbortController();
+  const expired = new DOMException('Stage deadline reached', 'TimeoutError');
+  const timeout = t.mock.method(AbortSignal, 'timeout', () => deadline.signal);
+  let observed: unknown;
   const context = (await projectContext(t)).extend({
     experimentId: 'bounded-experiment',
     callId: 'bounded-call',
     signal: parent.signal,
     async invokeAgent(this: RuntimeContext) {
       assert.equal(this.scope?.limits.elapsedWallMs, 250);
-      entered = true;
-      return new Promise<never>((_resolve, reject) => {
-        this.signal.addEventListener(
-          'abort',
-          () => reject(this.signal.reason),
-          { once: true },
-        );
-      });
+      assert.equal(this.scope.signal, this.signal);
+      // Project preparation also consumes the stage budget. Expire it during the call.
+      deadline.abort(expired);
+      observed = this.signal.reason;
+      this.signal.throwIfAborted();
+      return { text: 'Unexpected completion' };
     },
   });
   const pending = requestOperatorAgent(
@@ -464,12 +479,11 @@ test('operator model stage bounds all calls with one propagated timeout without 
     context,
     250,
   );
-  const keepAlive = setTimeout(() => {}, 1000);
-  try {
-    await assert.rejects(pending, /timeout|aborted/i);
-  } finally {
-    clearTimeout(keepAlive);
-  }
-  assert.ok(entered);
+  await assert.rejects(pending, (error) => error === expired);
+  assert.deepEqual(
+    timeout.mock.calls.map((call) => call.arguments),
+    [[250]],
+  );
+  assert.equal(observed, expired);
   assert.equal(parent.signal.aborted, false);
 });

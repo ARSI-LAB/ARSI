@@ -1,5 +1,6 @@
 schemaVersion: rsi.recipe/v1
 id: operator-transpose-copy-metrics-search
+reflection: true
 application:
   plugin: application.kernel
   config:
@@ -59,6 +60,7 @@ bindings:
   evaluator:
     plugin: evaluator.operatorbench
     config:
+      protocol: operator
       task:
         directory: ./task
       benchmark:

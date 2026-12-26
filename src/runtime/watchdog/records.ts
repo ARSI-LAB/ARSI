@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { attemptKey } from '../storage/history.js';
 import { scopeFacts } from '../storage/experiments.js';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
@@ -32,13 +47,27 @@ export async function interruptedCalls(
   return interrupted;
 }
 
-export async function passedInterruptedCalls(
+export async function interruptedAttempts(
   facts: FactStore,
   ids: string[],
-): Promise<boolean> {
-  if (!ids.length) return false;
+): Promise<JsonObject> {
+  const attempts: JsonObject = {};
   for (const id of ids) {
-    if ((await optionalFact(facts, 'calls', id))?.status !== 'succeeded')
+    const receipt = await optionalFact(facts, 'calls', id);
+    if (receipt && receipt.status !== 'succeeded')
+      attempts[id] = attemptKey(receipt);
+  }
+  return attempts;
+}
+
+export async function passedInterruptedCalls(
+  facts: FactStore,
+  attempts: JsonObject,
+): Promise<boolean> {
+  if (!Object.keys(attempts).length) return false;
+  for (const [id, previous] of Object.entries(attempts)) {
+    const receipt = await optionalFact(facts, 'calls', id);
+    if (receipt?.status !== 'succeeded' || attemptKey(receipt) === previous)
       return false;
   }
   return true;
@@ -85,19 +114,17 @@ async function finishAttempt(
         ? (end.terminal ?? 'interrupted')
         : 'blocked';
   if (outcome.status === 'blocked') incident.error = redact(outcome.error);
-  if (end.business && incident.decision === 'retry') {
+  if (
+    end.business &&
+    ['retry', 'request-repair'].includes(String(incident.decision))
+  ) {
     // This worker loaded the Recipe under its private environment and, on
     // resume, passed the Manager's definition and checkpoint checks.
     if (typeof incident.candidateSettings === 'string')
       incident.settings = incident.candidateSettings;
-    const ids = Array.isArray(incident.interruptedCalls)
-      ? incident.interruptedCalls.filter(
-          (value): value is string => typeof value === 'string',
-        )
-      : [];
     incident.replayProgress = (await passedInterruptedCalls(
       scopeFacts(facts, id),
-      ids,
+      object(incident.interruptedAttempts ?? {}),
     ).catch(() => false))
       ? 'previous calls succeeded'
       : outcome.status === 'completed' && outcome.result.status === 'succeeded'
@@ -120,7 +147,10 @@ async function recoverDecision(
   incident: JsonObject,
   cancelled: boolean,
 ): Promise<WorkerResult | undefined> {
-  if (incident.outcome === 'resuming' && incident.decision === 'retry')
+  if (
+    incident.outcome === 'resuming' &&
+    ['retry', 'request-repair'].includes(String(incident.decision))
+  )
     return { status: 'retry', incidentId: string(incident.id) };
   if (incident.outcome === 'diagnosing') {
     incident.outcome = cancelled ? 'cancelled' : 'blocked';
@@ -186,7 +216,8 @@ export async function settleAttempt(
   const incidentId = outcome.incidentId;
   const next = history.find((item) => item.id === incidentId);
   if (
-    next?.decision !== 'retry' ||
+    !next ||
+    !['retry', 'request-repair'].includes(String(next.decision)) ||
     next.outcome !== 'resuming' ||
     (next.attemptId !== attemptId && next.id !== incident?.id)
   )

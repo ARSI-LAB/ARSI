@@ -1,12 +1,39 @@
-import { dirname, resolve } from 'node:path';
-import type { JsonObject } from '../../contracts/json.js';
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
+  resolveTrustLock,
+  graderDigest,
+  type TrustLock,
+  type TrustOptions,
+} from './trust.js';
+import {
+  harnessCredentials,
+  isHarnessEvaluation,
+} from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
+import type { NativeInputs } from './native-inputs.js';
+import { dirname, resolve } from 'node:path';
+import type { JsonObject, JsonValue } from '../../contracts/json.js';
+import {
+  policyExecutionSchema,
   recipeDeclarationSchema,
   type WatchdogConfig,
+  type RecipeDeclaration,
 } from '../../contracts/recipe.js';
 import { applicationContract } from '../../contracts/plugin-types/application.js';
-import { object, string, freezeSnapshot } from '../../shared/json.js';
-import { validate } from '../../shared/schema.js';
+import { object, string, freezeSnapshot, digest } from '../../shared/json.js';
+import { parseConfig, validate } from '../../shared/schema.js';
 import { Policy } from '../policy/index.js';
 import { validateTemplate } from '../compiler/scope.js';
 import type { Registry } from '../registry/index.js';
@@ -18,17 +45,30 @@ import {
 } from '../evolution/validation.js';
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import { selectAgentRef } from './agent-binding.js';
+import {
+  loadStrategy,
+  strategyBindings,
+  type StrategySource,
+} from './strategy.js';
 import { Binding } from './binding.js';
 import { resolveConfig } from './config.js';
-import { readYaml } from './yaml.js';
+import { prepareHarnessRecipe } from './harness-recipe.js';
+import { shorthandIdentity } from './greedy-recipe.js';
+import { readYaml } from '../../shared/yaml.js';
 
 export interface RecipeLoadOptions {
+  lockedTrust?: JsonObject;
+  packageInputs?: TrustLock['packageInputs'];
+  localRegistry?: Registry;
+  lockedProgram?: JsonObject;
+  nativeInputs?: NativeInputs;
   sourcePath?: string;
   lockedEvolution?: boolean;
   rootDirectory?: string;
   runtimeDirectory?: string;
   /** A locked Policy definition supplied by Runtime during recovery. */
   policy?: Policy;
+  lockedStrategy?: StrategySource;
   /** Supplied by Runtime when loading immutable experiment definitions. */
   memory?: MemoryConfig;
   reflection?: ReflectionConfig;
@@ -47,6 +87,7 @@ function parseBudget(value: unknown): Record<string, number> {
       [
         'operations',
         'evaluationRuns',
+        'evaluationTasks',
         'elapsedWallMs',
         'cleanupReserveMs',
       ].includes(key)
@@ -68,14 +109,21 @@ function parseBudget(value: unknown): Record<string, number> {
 /** An assembled definition. Loading does not create an Application or plugin instance. */
 export class Recipe {
   readonly schemaVersion = 'rsi.recipe/v1';
+  readonly trust?: TrustLock;
+  readonly security: TrustOptions;
   readonly id: string;
   readonly description: string | undefined;
   readonly sourcePath: string;
+  readonly programSelector: string | undefined;
   readonly application: Binding;
+  readonly policyExecution?: RecipeDeclaration['policyExecution'];
   readonly policy: Policy;
   readonly policyConfig: JsonObject;
   readonly policyInput: JsonObject;
   readonly bindings: Readonly<Record<string, Binding>>;
+  readonly localRegistry?: Registry;
+  readonly strategySource?: StrategySource;
+  readonly delivery?: RecipeDeclaration['delivery'];
   readonly budget: Readonly<Record<string, number>>;
   readonly memory: MemoryConfig | undefined;
   readonly reflection: ReflectionConfig | undefined;
@@ -84,16 +132,34 @@ export class Recipe {
 
   private readonly evolutionDeclarations: JsonObject;
 
+  get evidenceDataset(): JsonValue | undefined {
+    const splits = this.security.evaluationProtocol?.splits;
+    return splits
+      ? {
+          trainTaskIds: splits.train,
+          validationTaskIds: splits.validation,
+          testTaskIds: splits.test,
+        }
+      : this.policyConfig.dataset;
+  }
+
   private constructor(options: {
+    trust?: TrustLock;
+    security: TrustOptions;
     evolutionDeclarations: JsonObject;
+    programSelector: string | undefined;
     id: string;
     description?: string;
     sourcePath: string;
     application: Binding;
+    policyExecution?: RecipeDeclaration['policyExecution'];
     policy: Policy;
     policyConfig: JsonObject;
     policyInput: JsonObject;
     bindings: Record<string, Binding>;
+    localRegistry?: Registry;
+    strategySource?: StrategySource;
+    delivery?: RecipeDeclaration['delivery'];
     budget: Record<string, number>;
     memory?: MemoryConfig;
     reflection?: ReflectionConfig;
@@ -101,14 +167,22 @@ export class Recipe {
     disabledEvolution: RuntimeEvolutionKind[];
   }) {
     this.evolutionDeclarations = freezeSnapshot(options.evolutionDeclarations);
+    this.localRegistry = options.localRegistry;
+    this.trust = options.trust;
+    this.security = freezeSnapshot(options.security);
+    this.programSelector = options.programSelector;
     this.id = options.id;
     this.description = options.description;
     this.sourcePath = options.sourcePath;
     this.application = options.application;
+    this.policyExecution = freezeSnapshot(options.policyExecution);
     this.policy = options.policy;
     this.policyConfig = freezeSnapshot(options.policyConfig);
     this.policyInput = freezeSnapshot(options.policyInput);
     this.bindings = Object.freeze(options.bindings);
+    this.strategySource =
+      options.strategySource && freezeSnapshot(options.strategySource);
+    this.delivery = options.delivery && freezeSnapshot(options.delivery);
     this.budget = Object.freeze(options.budget);
     this.disabledEvolution = Object.freeze(options.disabledEvolution);
     this.watchdog = options.watchdog && freezeSnapshot(options.watchdog);
@@ -137,15 +211,86 @@ export class Recipe {
     registry: Registry,
     options: RecipeLoadOptions = {},
   ): Promise<Recipe> {
-    const data = object(structuredClone(value), 'recipe');
-    validate(recipeDeclarationSchema, data, 'recipe');
     const sourcePath = resolve(options.sourcePath ?? 'recipe.yaml');
+    const raw = object(structuredClone(value), 'recipe');
+    const selection: { previous?: JsonObject; selector?: string } =
+      options.lockedProgram ? { previous: options.lockedProgram } : {};
+    const short = shorthandIdentity(raw);
+    if (!short) validate(recipeDeclarationSchema, raw, 'recipe');
+    const data =
+      options.policy && !short
+        ? raw
+        : await prepareHarnessRecipe(
+            raw,
+            sourcePath,
+            selection,
+            options.nativeInputs,
+          );
+    if (short) validate(recipeDeclarationSchema, data, 'recipe');
     const directory = dirname(sourcePath);
     const selectedPolicy = object(data.policy, 'recipe.policy');
-    const policyId = string(selectedPolicy.id, 'recipe.policy.id');
-    const policy =
+    const runtime =
+      options.runtimeDirectory ??
+      resolve(options.rootDirectory ?? directory, '.rsi');
+    if (
+      selectedPolicy.file !== undefined &&
+      ['id', 'revision', 'package'].some((k) => selectedPolicy[k] !== undefined)
+    )
+      throw new Error(
+        'policy.file cannot be combined with id, revision or package',
+      );
+    const strategySource = await loadStrategy(
+      selectedPolicy,
+      directory,
+      runtime,
+      options.lockedStrategy,
+    );
+    const manifest = strategySource?.manifest;
+    const supplied =
       options.policy ??
-      (await Policy.load(registry.policy(policyId), registry));
+      (manifest && typeof object(manifest.body).source === 'string'
+        ? new Policy(
+            { typescript: object(manifest.body).source },
+            {
+              contracts: registry,
+              sourcePath: resolve(directory, 'policy.ts'),
+            },
+          )
+        : undefined) ??
+      (selectedPolicy.file !== undefined
+        ? await Policy.load(
+            resolve(directory, string(selectedPolicy.file)),
+            registry,
+          )
+        : undefined);
+    const policyId = string(
+      selectedPolicy.id ?? manifest?.policyId ?? supplied?.id,
+      'recipe.policy.id',
+    );
+    const registered =
+      supplied ?? (await Policy.load(registry.policy(policyId), registry));
+    const policy = manifest
+      ? registered.withBody(
+          object(manifest.body),
+          object(manifest.plugins ?? {}),
+        )
+      : registered;
+    const execution =
+      data.policyExecution === undefined
+        ? undefined
+        : parseConfig<NonNullable<RecipeDeclaration['policyExecution']>>(
+            policyExecutionSchema,
+            data.policyExecution,
+            'policyExecution',
+          );
+    if (policy.isTypescript) {
+      if (!execution)
+        throw new Error('TS Policy requires explicit policyExecution trust');
+      if (data.evaluationProtocol || data.pluginRuntime || data.evolutionScope)
+        throw new Error(
+          'TS Policy does not yet support evaluationProtocol or plugin evolution',
+        );
+    }
     if (policy.id !== policyId)
       throw new Error(
         `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
@@ -177,6 +322,82 @@ export class Recipe {
       'policy.defaults.bindings',
     );
     const provided = object(data.bindings ?? {}, 'recipe.bindings');
+    const imported = manifest
+      ? await strategyBindings(
+          manifest,
+          selectedPolicy,
+          registered,
+          registry,
+          provided,
+          runtime,
+        )
+      : undefined;
+    const security: TrustOptions = {};
+    for (const field of [
+      'pluginRuntime',
+      'evolutionScope',
+      'evaluationProtocol',
+    ] as const)
+      if (data[field] !== undefined)
+        Object.assign(security, { [field]: data[field] });
+    const protocol = security.evaluationProtocol;
+    if (protocol) {
+      const { evaluator } = protocol;
+      const registered = registry.get(evaluator.plugin);
+      validate(
+        registered.configSchema,
+        evaluator.config,
+        'evaluationProtocol.evaluator.config',
+      );
+      evaluator.config = resolveConfig(
+        evaluator.config,
+        directory,
+        registered.configSchema,
+      );
+      if (
+        policy.id === 'policy.wikiskill' &&
+        resolvedPolicyConfig.stopAtScore != null
+      )
+        throw new Error(
+          'stopAtScore requires feedback unavailable to this Policy',
+        );
+    }
+    const graderResources = protocol
+      ? await graderDigest(protocol, registry)
+      : undefined;
+    let localRegistry = options.localRegistry;
+    let packageInputs = options.packageInputs;
+    if (
+      manifest?.plugins ||
+      Object.values(provided).some(
+        (value) => object(value).package !== undefined,
+      )
+    ) {
+      const { loadPackages } = await import('./plugin-packages.js');
+      if (
+        options.lockedTrust &&
+        (options.lockedTrust.optionsDigest !== digest(security) ||
+          options.lockedTrust.graderResources !== graderResources)
+      )
+        throw new Error(
+          'Retry cannot change the locked experiment trust boundary',
+        );
+      const loaded = await loadPackages(
+        provided,
+        manifest,
+        policy,
+        registered,
+        directory,
+        registry,
+        security.pluginRuntime,
+        security.evaluationProtocol,
+        security.evolutionScope,
+        options.lockedTrust,
+      );
+      localRegistry = loaded?.registry;
+      packageInputs = loaded?.inputs;
+    }
+    if (localRegistry) registry = localRegistry;
     for (const name of [...Object.keys(defaults), ...Object.keys(provided)]) {
       if (!Object.hasOwn(policy.requirements, name))
         throw new Error(
@@ -199,8 +420,16 @@ export class Recipe {
         provided,
         directory,
         applicationData,
+        imported?.get(name),
       );
     }
+    // Policy defaults and Recipe overrides have now been merged.
+    const evaluator = bindings.evaluator;
+    if (
+      evaluator &&
+      isHarnessEvaluation(application.pluginId, evaluator.pluginId)
+    )
+      harnessCredentials(evaluator.config);
     const watchdog = data.watchdog as WatchdogConfig | false;
     if (watchdog && watchdog.agentRef !== undefined)
       selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
@@ -212,6 +441,7 @@ export class Recipe {
       registry,
       rootDirectory: options.rootDirectory,
       runtimeDirectory: options.runtimeDirectory,
+      importedTriggers: manifest ? object(manifest.triggers) : undefined,
     };
     const memory =
       options.memory ??
@@ -231,6 +461,16 @@ export class Recipe {
             override: data.reflection,
             memoryEnabled: !!memory,
           }));
+    if (policy.isTypescript && reflection?.strategy) {
+      if (
+        !policy.checkpoints?.length ||
+        reflection.strategy.state ||
+        reflection.strategy.triggers
+      )
+        throw new Error(
+          'TS Policy evolution requires checkpoints and fixed state and triggers',
+        );
+    }
     const agentBinding = memory?.agentBinding ?? reflection?.agentBinding;
     if (agentBinding)
       bindings[evolutionAgentBinding] = Binding.resolve({
@@ -246,7 +486,22 @@ export class Recipe {
     if (data.memory !== undefined) evolutionDeclarations.memory = data.memory;
     if (data.reflection !== undefined)
       evolutionDeclarations.reflection = data.reflection;
+    const trust = resolveTrustLock({
+      graderResources,
+      options: security,
+      packageInputs,
+      bindings,
+      reflection,
+      registry,
+      memory: memory?.plugin,
+    });
     return new Recipe({
+      security,
+      policyExecution: execution,
+      trust,
+      strategySource,
+      localRegistry,
+      programSelector: selection.selector,
       evolutionDeclarations,
       id: string(data.id, 'recipe.id'),
       ...(data.description === undefined
@@ -259,6 +514,14 @@ export class Recipe {
       policyInput,
       bindings,
       budget,
+      ...(data.delivery
+        ? {
+            delivery: {
+              candidateRef: string(object(data.delivery).candidateRef),
+              measurementRef: string(object(data.delivery).measurementRef),
+            },
+          }
+        : {}),
       disabledEvolution,
       watchdog,
       ...(memory === undefined ? {} : { memory }),
@@ -284,9 +547,14 @@ export class Recipe {
           .filter(([name]) => name !== evolutionAgentBinding)
           .map(([name, binding]) => [name, { ...binding.toJSON() }]),
       ),
+      ...(this.delivery ? { delivery: { ...this.delivery } } : {}),
       budget: { ...this.budget },
       watchdog: this.watchdog && { ...this.watchdog },
       ...structuredClone(this.evolutionDeclarations),
+      ...(this.policyExecution
+        ? { policyExecution: structuredClone(this.policyExecution) }
+        : {}),
+      ...structuredClone(this.security),
     };
   }
 }

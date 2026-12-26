@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { stripVTControlCharacters } from 'node:util';
 import type {
   DoctorBinding,
@@ -97,6 +111,34 @@ export function formatDoctorSummary(
     `${passed} passed, ${failed.length} failed, ${unchecked.length} unchecked.`,
   ];
 
+  const inputs = report.checks.find(
+    (check) => check.id === 'harness.inputs',
+  )?.details;
+  if (inputs) {
+    lines.push('', 'Harness inputs');
+    for (const [key, value] of Object.entries(inputs)) {
+      if (value === null) continue;
+      if (
+        key === 'installation' &&
+        value &&
+        typeof value === 'object' &&
+        !Array.isArray(value)
+      ) {
+        for (const field of [
+          'home',
+          'version',
+          'resources',
+          'disabledResources',
+          'omitted',
+          'skipped',
+          'limitations',
+        ]) {
+          if (value[field] !== undefined)
+            lines.push('  ' + field + '  ' + JSON.stringify(value[field]));
+        }
+      } else lines.push('  ' + key + '  ' + JSON.stringify(value));
+    }
+  }
   if (failed.length) lines.push('', 'Failed checks');
   for (const check of failed) {
     lines.push(describeCheck(check));

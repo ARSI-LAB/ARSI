@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import {
   mkdir,
@@ -23,10 +37,16 @@ import {
   type FileApplicationConfig,
 } from '../../src/plugins/shared/file-application/files.js';
 import { object, string } from '../../src/shared/json.js';
+import { reviewMeasurements } from '../helpers/memory-agent.js';
 import { measurementFixture } from '../helpers/manager-fixture.js';
 
-for (const customized of [false, true]) {
-  test(`policy.parameter-agent delivers ${customized ? 'scenario' : 'generic'} evolution resources and resumes without replay`, async (t) => {
+for (const scenario of ['generic', 'scenario', 'clock rollback']) {
+  const customized = scenario === 'scenario';
+  test(`policy.parameter-agent delivers ${scenario} evolution resources and resumes without replay`, async (t) => {
+    const skew = scenario === 'clock rollback';
+    const epoch = Date.now();
+    let adjusted = false;
+    if (skew) t.mock.timers.enable({ apis: ['Date'], now: epoch });
     const root = await mkdtemp(
       join(await realpath(tmpdir()), 'rsi-parameter-evolution-'),
     );
@@ -81,6 +101,15 @@ for (const customized of [false, true]) {
               candidateRef,
               'inference-endpoint',
               async (parameters) => {
+                if (skew && parameters.batch === 4) {
+                  context.event.on('rsi/call-succeeded', (event) => {
+                    if (event.bindingId === 'selector' && !adjusted) {
+                      // Rewind between the final selection and its evidence capture.
+                      adjusted = true;
+                      t.mock.timers.setTime(epoch + 250);
+                    }
+                  });
+                }
                 events.push(`evaluate:${parameters.batch}`);
                 const measurement = await measurementFixture(context);
                 return {
@@ -109,8 +138,24 @@ for (const customized of [false, true]) {
       configSchema: { type: 'object' },
       async create() {
         return {
-          async execute(raw): Promise<JsonObject> {
+          async execute(raw, ctx): Promise<JsonObject> {
             const request = object(raw);
+            const lesson = 'Measured lesson: check graph coverage.';
+            const review = await reviewMeasurements(
+              request,
+              ctx,
+              lesson,
+              (data) => {
+                assert.equal('goal' in data, false);
+                const experiment = object(object(data.constraints).experiment);
+                assert.equal(experiment.recipe, 'parameter-evolution');
+                assert.equal(experiment.description, 'Tune the batch size.');
+                events.push('memory');
+                if (++memories === 2)
+                  throw new Error('Simulated Memory backend failure');
+              },
+            );
+            if (review) return review;
             const cwd = string(request.cwd);
             const metadata = object(
               JSON.parse(
@@ -118,37 +163,6 @@ for (const customized of [false, true]) {
               ),
             );
             const instructions = await readFile(join(cwd, 'AGENTS.md'), 'utf8');
-            if (string(request.message).includes('Consolidate reproducible')) {
-              assert.match(
-                instructions,
-                customized
-                  ? /Scenario Memory instructions/
-                  : /Consolidate experiment experience/,
-              );
-              memories++;
-              events.push('memory');
-              assert.match(
-                await readFile(
-                  join(cwd, 'context/evolution/training-summary.json'),
-                  'utf8',
-                ),
-                /score/,
-              );
-              assert.equal(
-                metadata.evidenceIndex,
-                'context/evolution/index.json',
-              );
-              if (memories === 2)
-                throw new Error('Simulated Memory backend failure');
-              assert.equal(request.tools, undefined);
-              if (memories !== 1)
-                return { text: 'Existing lesson remains sufficient' };
-              await writeFile(
-                join(cwd, 'candidate/index.md'),
-                'Measured lesson: check graph coverage.',
-              );
-              return { text: 'Record evidence' };
-            }
             if (string(request.message).includes(reflectionGoal)) {
               reflections++;
               events.push('reflection');
@@ -163,7 +177,20 @@ for (const customized of [false, true]) {
                 ),
                 /proposer/,
               );
-              assert.equal(request.tools, undefined);
+              assert.ok(Array.isArray(request.tools));
+              assert.deepEqual(
+                request.tools
+                  .map((tool) => object(tool).name)
+                  .filter((name) => String(name).startsWith('policy_'))
+                  .sort(),
+                ['policy_diff', 'policy_inspect', 'policy_validate'],
+              );
+              assert.ok(
+                Array.isArray(request.tools) &&
+                  request.tools.some(
+                    (tool) => object(tool).name === 'memory_read',
+                  ),
+              );
               if (reflections !== 1)
                 return { text: 'No further prompt changes' };
               await writeFile(
@@ -173,6 +200,7 @@ for (const customized of [false, true]) {
               return { text: 'Improve hypothesis discrimination' };
             }
             proposals++;
+            if (skew && proposals === 4) t.mock.timers.tick(2000);
             events.push('propose');
             if (proposals === 1) {
               assert.match(
@@ -184,10 +212,9 @@ for (const customized of [false, true]) {
               assert.equal(Object.hasOwn(metadata, 'memory'), false);
               return { text: 'Need a different supported mechanism.' };
             } else {
-              assert.equal(
-                await readFile(join(cwd, 'context/memory/index.md'), 'utf8'),
-                'Measured lesson: check graph coverage.',
-              );
+              const findings = object(request.memory).findings;
+              assert.ok(Array.isArray(findings));
+              assert.equal(object(findings[0]).finding, lesson);
               assert.match(
                 instructions,
                 /Revised method: distinguish graph coverage/,
@@ -215,10 +242,6 @@ for (const customized of [false, true]) {
       'Research supported configuration changes.',
     );
     await mkdir(join(root, 'scene'));
-    await writeFile(
-      join(root, 'scene/memory.md'),
-      'Scenario Memory instructions',
-    );
     await writeFile(join(root, 'scene/reflection.md'), reflectionGoal);
     if (customized) {
       await writeFile(
@@ -226,7 +249,7 @@ for (const customized of [false, true]) {
         JSON.stringify({
           evidence: { view: 'training-summary' },
           implementation: {
-            config: { prompt: './memory.md', agentRef: 'agent' },
+            config: { agentRef: 'agent' },
           },
         }),
       );
@@ -240,6 +263,11 @@ for (const customized of [false, true]) {
         }),
       );
     }
+    if (!customized)
+      await writeFile(
+        join(root, 'scene/reflection.yaml'),
+        JSON.stringify({ targets: { include: { proposer: ['prompt'] } } }),
+      );
     const recipe = join(root, 'recipe.json');
     await writeFile(
       recipe,
@@ -247,6 +275,7 @@ for (const customized of [false, true]) {
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
         id: 'parameter-evolution',
+        description: 'Tune the batch size.',
         application: {
           plugin: 'evolution.application',
           config: {
@@ -275,11 +304,9 @@ for (const customized of [false, true]) {
           },
         },
         ...(customized
-          ? {
-              memory: { configFile: './scene/memory.yaml' },
-              reflection: { configFile: './scene/reflection.yaml' },
-            }
+          ? { memory: { configFile: './scene/memory.yaml' } }
           : {}),
+        reflection: { configFile: './scene/reflection.yaml' },
         bindings: {
           agent: { plugin: 'evolution.agent' },
           ...(customized
@@ -291,6 +318,7 @@ for (const customized of [false, true]) {
       }),
     );
     const result = await runtime.manager.run(recipe, { id: 'evolution' });
+    assert.equal(adjusted, skew);
     assert.equal(result.status, 'succeeded');
     const output = object(result.output);
     assert.equal(output.stopReason, 'max-proposal-rounds');
@@ -334,13 +362,19 @@ for (const customized of [false, true]) {
     );
     assert.ok(runs.some((run) => run.status === 'rejected'));
     assert.ok(runs.some((run) => run.status === 'no-change'));
-    assert.ok(runs.some((run) => run.status === 'activated'));
+    assert.ok(runs.some((run) => run.status === 'updated'));
     assert.equal(
       calls.filter(
         (call) =>
           call.contractId === 'contract.agent' &&
           call.metadata &&
-          typeof object(call.metadata).memoryVersionRef === 'string',
+          object(call.metadata).memory &&
+          object(object(call.metadata).memory).status === 'delivered' &&
+          calls.some(
+            (parent) =>
+              parent.callId === call.parentCallId &&
+              parent.bindingId === 'proposer',
+          ),
       ).length,
       3,
     );
@@ -352,7 +386,7 @@ for (const customized of [false, true]) {
     if (customized) {
       const revision = string(subsequent[0]!.revisionRef);
       assert.equal(
-        (await runtime.manager.reflection().apply(revision)).status,
+        (await runtime.manager.snapshots('reflection').apply(revision)).status,
         'applied',
       );
       assert.equal(

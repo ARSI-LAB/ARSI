@@ -1,24 +1,26 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  readdir,
-  rm,
-  writeFile,
-} from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { readFile } from 'node:fs/promises';
+import { parse } from 'yaml';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
-import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
-import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { Policy } from '../../src/runtime/policy/index.js';
 import { object, string } from '../../src/shared/json.js';
-import { validate } from '../../src/shared/schema.js';
-import { runResourceEditor } from '../fixtures/resource-editing.js';
 
 async function loadWikiPolicy(t: TestContext): Promise<Policy> {
   const registry = new Registry();
@@ -27,160 +29,19 @@ async function loadWikiPolicy(t: TestContext): Promise<Policy> {
   return Policy.load('src/policies/wikiskill/policy.yaml', registry);
 }
 
-test('memory receives authorized training evidence, persists Wiki and releases its workspace', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'rsi-wiki-memory-'));
-  const artifacts = new FileArtifacts(join(root, 'artifacts'));
-  const registry = new Registry();
-  try {
-    const prompt = join(root, 'prompt.md');
-    await writeFile(prompt, 'Record observed training feedback.');
-    const sourcePath = 'context/evolution/training-summary.json';
-    const summary = JSON.stringify({ measurements: [] });
-    const facts = new FileFacts(join(root, 'facts'));
-    await facts.write('evidence-views', 'window', {
-      experimentId: 'experiment',
-      view: 'evolution-observations/v1',
-      moduleKind: 'memory',
-      evidenceView: 'training-summary',
-      index: { calls: ['training'] },
-      files: { [sourcePath]: summary },
-    });
-    const input = {
-      parentVersionRef: null,
-      resourceRef: null,
-      goal: 'Maintain Wiki.',
-      evidenceRefs: ['window'],
-      editConstraints: {},
-    };
-    validate(memoryDefinition.contract.input_schema, input);
-    let calls = 0;
-    const services: RuntimeContext = new RuntimeContext().extend({
-      rootDirectory: root,
-      dataDirectory: root,
-      artifacts,
-      facts,
-      invokeAgent: async (_binding, request) =>
-        runResourceEditor(context.extend(services), request, async (cwd) => {
-          const supplied = object(
-            JSON.parse(await readFile(join(cwd, 'context/input.json'), 'utf8')),
-          );
-          assert.equal(supplied.evidenceIndex, 'context/evolution/index.json');
-          assert.equal(supplied.evidenceView, 'training-summary');
-          assert.equal(await readFile(join(cwd, sourcePath), 'utf8'), summary);
-          if (++calls !== 1) return 'Already recorded.';
-          await mkdir(join(cwd, 'candidate/wiki'));
-          await writeFile(
-            join(cwd, 'candidate/wiki/index.md'),
-            'Rejected trial; retain existing skill.',
-          );
-          return 'Recorded feedback.';
-        }),
-    });
-    const context: RuntimeContext = new RuntimeContext().extend({
-      experimentId: 'experiment',
-      callId: 'remember',
-      bindingId: 'memory',
-      idempotencyKey: 'remember',
-      directory: root,
-      signal: new AbortController().signal,
-      cleanup: new AbortController().signal,
-    });
-    registry.registerOperation(memoryDefinition);
-    const memory = await registry
-      .get('memory.agent')
-      .create({ prompt }, services);
-    try {
-      const updated = object(
-        await memory.execute(input, context.extend(services)),
-      );
-      validate(memoryDefinition.contract.output_schema, updated);
-      assert.equal(updated.status, 'updated');
-      const snapshot = join(root, 'snapshot');
-      await artifacts.materialize(string(updated.resourceRef), snapshot);
-      assert.equal(
-        await readFile(join(snapshot, 'wiki/index.md'), 'utf8'),
-        'Rejected trial; retain existing skill.',
-      );
-      const retained = object(
-        await memory.execute(
-          { ...input, resourceRef: updated.resourceRef! },
-          context.extend(services),
-        ),
-      );
-      assert.equal(retained.status, 'no-change');
-      assert.equal(retained.resourceRef, updated.resourceRef);
-      assert.equal(retained.changeRef, null);
-      assert.deepEqual(await artifacts.readJson(string(updated.changeRef)), {
-        before: null,
-        after: updated.resourceRef,
-        edits: [
-          {
-            path: 'wiki/index.md',
-            content: 'Rejected trial; retain existing skill.',
-          },
-        ],
-      });
-      services.invokeAgent = async (_binding, request) =>
-        runResourceEditor(context.extend(services), request, async (cwd) => {
-          await writeFile(join(cwd, sourcePath), 'Tampered evidence copy.');
-          return 'Changed only the evidence copy.';
-        });
-      const ignored = await memory.execute(
-        { ...input, resourceRef: updated.resourceRef! },
-        context.extend(services),
-      );
-      assert.equal(object(ignored).status, 'no-change');
-      assert.equal(
-        await readFile(join(snapshot, 'wiki/index.md'), 'utf8'),
-        'Rejected trial; retain existing skill.',
-      );
-      services.invokeAgent = async (_binding, request) =>
-        runResourceEditor(context.extend(services), request, async (cwd) => {
-          await mkdir(join(cwd, 'candidate/context/evolution'), {
-            recursive: true,
-          });
-          await writeFile(
-            join(cwd, 'candidate', sourcePath),
-            'Tampered evidence.',
-          );
-          return 'Tried to publish a copy of the evidence as Memory.';
-        });
-      await assert.rejects(
-        memory.execute(
-          { ...input, resourceRef: updated.resourceRef! },
-          context.extend(services),
-        ),
-        /read-only/,
-      );
-      const shadow = await artifacts.putJson({
-        kind: 'file-tree',
-        files: [
-          {
-            path: sourcePath,
-            mode: 420,
-            base64: Buffer.from('Shadowed source.').toString('base64'),
-          },
-        ],
-      });
-      await assert.rejects(
-        memory.execute(
-          { ...input, resourceRef: shadow },
-          context.extend(services),
-        ),
-        /shadows/,
-      );
-      assert.ok(
-        !(await readdir(root)).some((name) =>
-          name.startsWith('fixture-editor-'),
-        ),
-      );
-    } finally {
-      await memory.dispose();
-    }
-  } finally {
-    await registry.dispose();
-    await rm(root, { recursive: true, force: true });
-  }
+test('WikiSkill Memory observes training and excludes baseline and held-out steps', async (t) => {
+  const policy = await loadWikiPolicy(t);
+  assert.deepEqual(policy.defaults.memory, { configFile: './memory.yaml' });
+  const memory = object(
+    parse(await readFile('src/policies/wikiskill/memory.yaml', 'utf8')),
+  );
+  assert.deepEqual(memory.trigger, { on: 'after-step', step: 'train' });
+  assert.deepEqual(object(memory.evidence).excludeSteps, [
+    'baseline',
+    'baseline_score',
+    'validate',
+    'test',
+  ]);
 });
 
 test('WikiSkill skips no-change evaluation, retains the incumbent across rejection, stops at target and resumes without repeated calls', async (t) => {

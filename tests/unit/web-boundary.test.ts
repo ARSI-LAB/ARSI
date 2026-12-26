@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readdir, readFile } from 'node:fs/promises';
@@ -31,9 +45,11 @@ test('Web imports only contract types, observation types, and approved pure util
     'round-label-model',
     'record-identifiers',
   ].map((name) => resolve(root, 'src/shared/observation', name));
+  const experience = resolve(root, 'src/shared/experience');
   const pureUtilities = new Set([
     ...presentation.map((path) => path + '.js'),
     resolve(root, 'src/shared/iterations.js'),
+    `${experience}.js`,
     `${policyParser}.js`,
     `${rangePreview}.js`,
     `${pagination}.js`,
@@ -41,6 +57,7 @@ test('Web imports only contract types, observation types, and approved pure util
     `${agentRound}.js`,
   ]);
   const pureSources = [
+    experience,
     policyModel,
     policyParser,
     rangePreview,
@@ -82,6 +99,7 @@ test('Web imports only contract types, observation types, and approved pure util
     }
   };
   const consumer = resolve(web, 'consumer.ts');
+  verify(consumer, '../src/shared/experience.js', false);
   verify(consumer, '../src/shared/iterations.js', false);
   verify(consumer, '../src/shared/policy-expression-syntax.js', false);
   verify(consumer, '../src/shared/observation/policy-range-preview.js', false);

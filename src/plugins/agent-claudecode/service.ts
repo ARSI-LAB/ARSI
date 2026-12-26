@@ -1,4 +1,21 @@
-import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import {
+  checkProjectOverride,
+  shouldRetainAgentSession,
+} from '../shared/native-agent/session.js';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withAgentToolServer } from '../shared/native-agent/tool-server.js';
@@ -10,10 +27,7 @@ import type {
   Operation,
 } from '../../contracts/index.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
-import {
-  resolveNativeOptions,
-  nativeSessionOptions,
-} from '../shared/native-agent/options.js';
+import { resolveNativeSessionOptions } from '../shared/native-agent/options.js';
 import { checkClaudeCodeAgent } from './doctor.js';
 
 import { configSchema, type AgentClaudeCodeConfig } from './schema.js';
@@ -30,28 +44,22 @@ export const createAgentClaudeCode: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For Claude Code role delegation, use native Agent');
-      const { args, diagnosticValues } = resolveNativeOptions(
+      const { args: options, diagnosticValues } = resolveNativeSessionOptions(
         config.options,
         configSchema.properties.options,
         'agent.claudecode config.options',
-      );
-      const options = nativeSessionOptions(
-        args,
         'claude',
         context,
         request.sessionId,
       );
       if (
-        request.capture &&
         options.some((option) =>
           /^(?:--(?:worktree|continue|resume|from-pr|bg|background|remote|cloud|environment|teleport)(?:=|$)|-[crw])/.test(
             option,
           ),
         )
       )
-        throw new Error(
-          'Claude Code workspace editing requires a fresh local session in the supplied directory',
-        );
+        checkProjectOverride('Claude Code', request, context);
       const probe = context.extend({
         signal: AbortSignal.any([context.signal, AbortSignal.timeout(5000)]),
       });
@@ -77,12 +85,7 @@ export const createAgentClaudeCode: OperationDefinition<
               }),
               { mode: 0o600 },
             );
-            taskOptions = [
-              '--mcp-config',
-              path,
-              '--allowedTools',
-              ...request.tools!.map((tool) => 'mcp__arsi__' + tool.name),
-            ];
+            taskOptions = ['--mcp-config', path];
           }
           return await runSession({
             config: { ...config, options: [...options, ...taskOptions] },

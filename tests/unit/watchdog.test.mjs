@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -103,7 +117,7 @@ test('A short business Agent deadline leaves time for Watchdog diagnosis', async
   assert.equal((await onlyIncident(manager)).outcome, 'succeeded');
 });
 
-test('Repair requests a writable project and overrides only the diagnostic deadline', async (t) => {
+test('Repair preserves native permissions and overrides only the diagnostic deadline', async (t) => {
   const { manager, run, root, recipe, path } = await watchdogFixture(t, {
     step: step('retry', 'retry'),
     watchdog: { mode: 'repair', timeoutMs: 60_000 },
@@ -114,7 +128,7 @@ test('Repair requests a writable project and overrides only the diagnostic deadl
   assert.equal(result.status, 'succeeded');
   assert.equal(
     await readFile(join(root, 'codex-sandbox.json'), 'utf8'),
-    'true',
+    'false',
   );
   assert.equal(result.recipe.bindings.agent.config.timeoutMs, 1);
   assert.equal(result.recipe.bindings.step.config.timeout, 100);
@@ -207,7 +221,8 @@ async function memoryFixture(t, config = {}) {
   await writeFile(
     join(fixture.root, 'memory.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'first' },
+      trigger: { on: 'after-step', step: 'second' },
+      recommendation: false,
       evidence: { view: 'execution' },
       implementation: { ref: 'test.watchdog-memory', config },
     }),
@@ -222,7 +237,7 @@ test('A rejected Memory proposal is persisted without invoking the Watchdog Agen
   assert.equal(updates.length, 1);
   const [update] = updates;
   assert.equal(update.status, 'rejected');
-  assert.equal(update.result.reason, 'Executable Memory file: lesson.md');
+  assert.match(update.result.reason, /out-of-scope/);
   assert.equal(
     (await manager.facts.read('calls', update.callId)).status,
     'succeeded',
@@ -249,6 +264,53 @@ test('A failed Memory call triggers diagnosis once and its rejection stays check
   );
   assert.equal(
     await readFile(join(root, 'business.log'), 'utf8'),
-    'prepare\nmemory\nevaluate\n',
+    'prepare\nevaluate\nmemory\n',
   );
+});
+
+test('Dangerous recovery after a crash uses a fresh worker even with unchanged settings', async (t) => {
+  const { manager, run, root } = await watchdogFixture(t, {
+    watchdog: { mode: 'dangerous' },
+    step: step('crash', 'retry'),
+  });
+  const record = await run();
+  assert.equal(record.status, 'succeeded');
+  const diagnostic = JSON.parse(
+    await readFile(join(root, 'diagnostic-worker.json'), 'utf8'),
+  );
+  assert.equal(diagnostic.sandbox, 'danger-full-access');
+  assert.notEqual(record.output.pid, diagnostic.pid);
+  assert.equal(await readFile(join(root, 'recovered'), 'utf8'), 'ready');
+  const incident = await onlyIncident(manager);
+  assert.equal(incident.mode, 'dangerous');
+  assert.deepEqual(incident.changedFields, []);
+  assert.deepEqual(incident.actions, ['Updated external file']);
+  assert.equal(incident.replayProgress, 'previous calls succeeded');
+});
+
+test('Repair cannot promote its own snapshot to dangerous', async (t) => {
+  const { manager, run, root } = await watchdogFixture(t, {
+    watchdog: { mode: 'repair' },
+    step: {
+      plugin: 'test.watchdog-step',
+      config: { scenario: 'retry', decision: 'retry', escalate: true },
+    },
+  });
+  await assert.rejects(run(), /cannot change its recovery mode/);
+  assert.equal((await onlyIncident(manager)).outcome, 'blocked');
+  assert.equal(
+    JSON.parse(await readFile(join(root, 'diagnostic-worker.json'), 'utf8'))
+      .sandbox,
+    undefined,
+  );
+});
+
+test('Dangerous changes require retry instead of continuing a stale worker', async (t) => {
+  const { manager, run } = await watchdogFixture(t, {
+    watchdog: { mode: 'dangerous' },
+    live: true,
+    step: step('handled', 'continue'),
+  });
+  await assert.rejects(run(), /restart after external changes/);
+  assert.equal((await onlyIncident(manager)).outcome, 'blocked');
 });

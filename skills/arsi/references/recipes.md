@@ -1,24 +1,24 @@
 # Recipes, Target and baseline
 
-Use the complete [recipe](../assets/minimal/recipe.yaml), [Target](../assets/minimal/target.yaml) and [baseline manifest](../assets/minimal/baseline/bundle.yaml). All referenced resources are included in this skill.
+Use the complete [recipe](../assets/minimal/recipe.yaml), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json). All referenced resources are included in this skill.
 
-| Recipe field      | Shape                                                                       |
-| ----------------- | --------------------------------------------------------------------------- |
-| schemaVersion, id | `rsi.recipe/v1`, nonempty identity                                          |
-| application       | `{ plugin, config }`                                                        |
-| policy            | `{ id, config, input }`                                                     |
-| bindings          | Binding name → `{ plugin?, config? }`                                       |
-| budget            | Numeric usage limits and durations                                          |
-| watchdog          | CLI and [SDK runs](programmatic.md) with file-backed plugins default to `basic`. Choose `{ mode: repair }` to allow private configuration changes or `false` to disable supervision. |
-| memory, reflection | `false`, `true`, or `{ configFile: ./memory.yaml }` (see [advanced](advanced.md)) |
+| Recipe field       | Shape                                                                                                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| schemaVersion, id  | `rsi.recipe/v1`, nonempty identity                                                                                                                                                   |
+| application        | `{ plugin, config }`                                                                                                                                                                 |
+| policy             | `{ id, config, input }` or `{ file: ./policy.ts }` with [explicit execution trust](typescript-policy.md)                                                                             |
+| bindings           | Binding name → `{ plugin?, config? }`                                                                                                                                                |
+| budget             | Numeric usage limits and durations                                                                                                                                                   |
+| watchdog           | CLI and [SDK runs](programmatic.md) with file-backed plugins default to `basic`. Choose `{ mode: repair }` to allow private configuration changes or `false` to disable supervision. |
+| memory, reflection | `false`, `true`, or `{ configFile: ./memory.yaml }` (see [advanced](advanced.md))                                                                                                    |
 
-Omitting a module inherits `defaults.memory` or `defaults.reflection` from the Policy; when omitted in both, Memory runs with built-in defaults while Reflection stays off. Set `memory: false` or `reflection: false` to disable a module. Setting `true` reuses the Policy's `configFile` if declared (or built-in defaults for Memory; `reflection: true` without a Policy file fails validation because `targets.include` is required). Supplying `{ configFile: <path> }` completely replaces the Policy's file without merging nested fields; omitted fields inside that file use built-in defaults. Paths resolve relative to the declaring file.
+Omitting a module inherits `defaults.memory` or `defaults.reflection` from the Policy. When omitted in both, Memory is off for TS and uses built-in defaults for YAML. Reflection stays off. Set `memory: false` or `reflection: false` to disable a module. Setting `true` reuses the Policy's `configFile` if declared (or built-in defaults for Memory; for TS Policy editing, supply a Reflection file with `targets: { policy: true }`). Supplying `{ configFile: <path> }` completely replaces the Policy's file without merging nested fields; omitted fields inside that file use built-in defaults. Paths resolve relative to the declaring file.
 
 Overrides recursively merge plain configuration objects when `plugin` is inherited or unchanged. Arrays, scalars and null replace their previous values; null is then checked by the final schema. Changing `plugin` replaces the binding and discards the old implementation configuration. A config-only override inherits the default implementation. The final binding must resolve a registered plugin matching the required contract. Keep `policy.config` (algorithm parameters), `policy.input` (call input) and binding config (implementation settings) distinct. Use [public schema lookup](plugins.md#discover-schemas-through-public-apis) when adapting a binding.
 
 ## Target
 
-`application.agentbundle.config` requires `target: { schema: path-or-object }` and exactly one of `baseline: { directory: path }` or `{ artifactRef: ref }`.
+`application.harness.config` requires `target: { schema: path-or-object }` and exactly one of `baseline: { directory: path }` or `{ artifactRef: ref }`.
 
 Target requires `schemaVersion: rsi.target/v1`, nonempty `id`, nonempty `entries`. Each entry requires `path`, `kind: file|directory`, nonempty `description`, and nonempty unique `changes` from `create`, `modify`, `delete`. Paths are normalized relative paths without `..` or symlinks. A file entry must already exist in baseline. For new files, use a directory entry with create permission, for example:
 
@@ -33,9 +33,9 @@ Target requires `schemaVersion: rsi.target/v1`, nonempty `id`, nonempty `entries
 
 This is an entry fragment inside `entries`. Optional `protected` globs prohibit changes even within an allowed entry. Optional `constraints` contains `maxChangedFiles` and `maxChangedBytes`. Per-call `editConstraints` can further narrow scope. New files must have mode 0644; mode changes and special files are rejected. The Application validates and seals edits after proposal.
 
-## AgentBundle
+## Native DSH resources
 
-The supplied baseline is complete: numeric `schemaVersion: 1`, `kind: dsh-agent-bundle`, harness name/version range, a **nonempty** list of local plugin paths, entry YAML and dependency lockfile. Each plugin includes package metadata, JS entry and Cordis patch. `prompt.md` is candidate content; the plugin loads it into DSH's system prompt. Protect structural files when optimizing only prompts. An arbitrary directory or a lone prompt is not an AgentBundle.
+The baseline contains a plugin package with a JavaScript entry, a Cordis patch and an editable prompt. Use `application.harness` with `root: resources` and `harness: dsh`. The Target allows only the prompt to change. The Evaluator installs each candidate's plugin into an isolated DSH profile.
 
 ## Paths, models and budgets
 
@@ -43,4 +43,4 @@ Fields annotated `x-rsi-path: file|directory` resolve relative to their declarin
 
 `agent.pi` config uses `model`, `base_url`, `api_key`; the key must be an environment reference such as `${MODEL_API_KEY}`, never a literal secret. `${MODEL_NAME}` differs from Policy `${{ config.name }}` expressions. Not every string supports environment substitution. See the complete [runtime evolution recipe](../assets/evolution/evolution-recipe.yaml).
 
-Set explicit `evaluationRuns`, `operations`, `elapsedWallMs`, `cleanupReserveMs`. Counts may be zero; durations are milliseconds and positive. Omitted limits are not zero. Include baseline calls, nested calls and calls from Memory and Reflection; rounds are not operation counts. `doctor` checks schemas, wiring and the prerequisites covered by each binding's `rsi/doctor` handler, including the AgentBundle lifecycle in temporary storage. Review each check's scope and any `unchecked` entries; a passing report does not establish experiment or benchmark success.
+Set explicit `evaluationRuns`, `operations`, `elapsedWallMs`, `cleanupReserveMs`. Counts may be zero; durations are milliseconds and positive. Omitted limits are not zero. Include baseline calls, nested calls and calls from Memory and Reflection; rounds are not operation counts. `doctor` checks schemas, wiring and the prerequisites covered by each binding's `rsi/doctor` handler, including the DSH plugin lifecycle in temporary storage. Review each check's scope and any `unchecked` entries; a passing report does not establish experiment or benchmark success.

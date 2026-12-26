@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { projectSnapshot } from './snapshot.js';
 import { measurementDirectory } from 'arsi-evaluator';
 import type { SdkEvaluatorConfig } from './configuration.js';
 import { lstat, readFile, readdir } from 'node:fs/promises';
@@ -68,6 +83,26 @@ export async function readMetrics(
   snapshot: JsonObject | null,
 ): Promise<JsonObject | null> {
   if (typeof result.runDirectory !== 'string' || !snapshot) return null;
+  const root = join(result.runDirectory, 'metrics');
+  const index = await optionalJson(join(root, 'index.json'));
+  if (index) {
+    if (index.snapshotDigest !== snapshot.digest)
+      throw new Error('Native index snapshotDigest mismatch');
+    const metrics: JsonObject = {};
+    for (const value of Object.values(object(index.files))) {
+      const item = object(value);
+      if (item.status !== 'complete') continue;
+      const doc = await optionalJson(inside(root, string(item.path)));
+      if (
+        !doc ||
+        doc.snapshotDigest !== snapshot.digest ||
+        doc.revision !== index.revision
+      )
+        throw new Error('Native metric revision mismatch');
+      metrics[string(item.provider)] = doc.data ?? null;
+    }
+    return { ...index, metrics };
+  }
   const metrics = await optionalJson(join(result.runDirectory, 'metrics.json'));
   if (metrics && metrics.snapshotDigest !== snapshot.digest)
     throw new Error('Native metrics snapshotDigest mismatch');
@@ -76,7 +111,8 @@ export async function readMetrics(
 export async function snapshotOf(
   result: JsonObject,
 ): Promise<JsonObject | null> {
-  if (result.snapshot !== undefined) return object(result.snapshot);
+  if (result.snapshot !== undefined)
+    return projectSnapshot(object(result.snapshot));
   return null;
 }
 export function validateSnapshot(snapshot: JsonObject): void {
@@ -117,6 +153,57 @@ async function archiveAttemptFiles(
 ): Promise<boolean> {
   if (typeof result.runDirectory !== 'string') return false;
   const run = plain(plain(result.snapshot).run);
+  const root = plain(run.protocol).root;
+  if (
+    Array.isArray(run.units) &&
+    (root === 'measurements' || root === 'kernels' || root === 'tasks')
+  ) {
+    const unit = run.units.map((v) => object(v)).find((u) => u.id === itemId);
+    if (!unit?.directory) return false;
+    let directory = result.runDirectory;
+    for (const component of [
+      root,
+      string(unit.directory),
+      'attempts',
+      attemptId,
+    ]) {
+      if (
+        !/^[\w.-]+$/u.test(component) ||
+        component === '.' ||
+        component === '..'
+      )
+        throw new Error('Invalid SDK evidence directory');
+      directory = inside(directory, component);
+      const info = await lstat(directory).catch(
+        (error: NodeJS.ErrnoException) => {
+          if (error.code !== 'ENOENT') throw error;
+        },
+      );
+      if (!info) return false;
+      if (!info.isDirectory() || info.isSymbolicLink())
+        throw new Error('Symbolic SDK evidence rejected');
+    }
+    const saved = await optionalJson(join(directory, 'result.json'));
+    if (!saved) return false;
+    const key = plain(saved.key);
+    if (
+      key.unitId !== itemId ||
+      key.runId !== run.runId ||
+      key.attemptId !== attemptId
+    )
+      throw new Error('SDK attempt identity mismatch');
+    await captureAttemptDirectories(
+      services,
+      directory,
+      itemId,
+      attemptId,
+      entries,
+      root === 'measurements',
+      indexPerformance,
+      root,
+    );
+    return true;
+  }
   if (run.resultLayout) {
     const concurrency = object(object(run.resultLayout).points)[itemId];
     if (concurrency !== null && typeof concurrency !== 'number')
@@ -193,7 +280,11 @@ async function archiveAttemptFiles(
       if ((await lstat(directory)).isSymbolicLink())
         throw new Error('Symbolic attempt evidence rejected');
       const record = await optionalJson(join(directory, 'result.json'));
-      if (!record || plain(record.key).taskId !== itemId) continue;
+      if (
+        !record ||
+        (plain(record.key).unitId ?? plain(record.key).taskId) !== itemId
+      )
+        continue;
       await captureAttemptDirectories(
         services,
         directory,
@@ -214,18 +305,33 @@ async function captureAttemptDirectories(
   entries: JsonValue[],
   point: boolean,
   indexPerformance = false,
+  root = 'tasks',
 ): Promise<void> {
-  for (const [sub, kind, access] of [
-    ['agent', 'trajectory', 'execution'],
-    ['artifacts', 'delivery', 'delivery'],
-    ['verifier', 'verifier', 'private'],
-    ...(point
+  const directories =
+    root === 'kernels'
       ? ([
-          ['performance', 'native-result', 'private'],
+          ['logs', 'native-result', 'private'],
+          ['outputs', 'delivery', 'delivery'],
           ['profiling', 'native-result', 'private'],
         ] as const)
-      : []),
-  ] as const) {
+      : ([
+          ...(root === 'measurements'
+            ? ([
+                ['driver', 'native-result', 'private'],
+                ['validation', 'verifier', 'private'],
+              ] as const)
+            : []),
+          ['agent', 'trajectory', 'execution'],
+          ['artifacts', 'delivery', 'delivery'],
+          ['verifier', 'verifier', 'private'],
+          ...(point
+            ? ([
+                ['performance', 'native-result', 'private'],
+                ['profiling', 'native-result', 'private'],
+              ] as const)
+            : []),
+        ] as const);
+  for (const [sub, kind, access] of directories) {
     const target = inside(directory, sub);
     try {
       const stat = await lstat(target);
@@ -412,7 +518,7 @@ export async function archiveProvenance(
     snapshotDigest:
       typeof snapshot?.digest === 'string' ? snapshot.digest : null,
     runIdentity: run.identity ?? null,
-    solverProvenance: run.solverProvenance ?? null,
+    solverProvenance: run.runtimeProvenance ?? run.solverProvenance ?? null,
     source: run.source ?? null,
     configuration: native === null ? null : object(redact(native)),
     collectedAt: new Date().toISOString(),

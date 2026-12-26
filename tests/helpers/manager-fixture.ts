@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   unusedApplicationActions,
   initializeEmptyApplication,
@@ -24,7 +38,9 @@ import { Registry } from '../../src/runtime/registry/index.js';
 export function registerManagerApplication(
   registry: Registry,
   onInitialize?: (context: RuntimeContext) => Promise<void>,
-  instanceActions?: Pick<ApplicationActions, 'acquire' | 'release'>,
+  instanceActions?: Partial<
+    Pick<ApplicationActions, 'acquire' | 'release' | 'validate' | 'commit'>
+  >,
 ): void {
   registry.registerApplication({
     id: 'test.application',
@@ -50,7 +66,10 @@ export async function managerFixture(
     bindings?: Record<string, Binding>;
     context?: RuntimeContext;
     policy?: JsonObject;
-    instanceActions?: Pick<ApplicationActions, 'acquire' | 'release'>;
+    reflection?: boolean | { configFile: string };
+    instanceActions?: Partial<
+      Pick<ApplicationActions, 'acquire' | 'release' | 'validate' | 'commit'>
+    >;
     initialize?(context: RuntimeContext): Promise<void>;
     disposeDriver?(): Promise<void>;
     driverEvents?(
@@ -137,6 +156,9 @@ export async function managerFixture(
       stringify({
         schemaVersion: 'rsi.recipe/v1',
         watchdog: false,
+        ...(options.reflection !== undefined
+          ? { reflection: options.reflection }
+          : {}),
         id: 'test',
         application: { plugin: 'test.application', config: {} },
         policy: { id: 'test.policy', config: {}, input: {} },

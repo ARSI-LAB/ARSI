@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   dashboardViews,
   type DashboardView,
@@ -109,10 +123,22 @@ export function registerObservationRoutes(
     { schema: { params } },
     (request) => queries.details(request.params.id),
   );
-  app.get<{ Params: { id: string } }>(
+  app.get<{ Params: { id: string }; Querystring: { revision?: string } }>(
     '/api/observation/experiments/:id/policy-structure',
-    { schema: { params } },
-    (request) => queries.policyStructure(request.params.id),
+    {
+      schema: {
+        params,
+        querystring: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            revision: { type: 'string', minLength: 1, maxLength: 200 },
+          },
+        },
+      },
+    },
+    (request) =>
+      queries.policyStructure(request.params.id, request.query.revision),
   );
   app.get<{
     Params: { id: string; ref: string };

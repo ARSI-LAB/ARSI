@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { execFileSync } from 'node:child_process';
 import { cp, mkdir, readdir, rm, chmod } from 'node:fs/promises';
 import { createRequire } from 'node:module';
@@ -24,6 +38,17 @@ async function resources(from, to) {
   }
 }
 await resources(join(root, 'src'), join(root, 'dist/src'));
+await cp(join(root, 'skills/arsi'), join(root, 'dist/skills/arsi'), {
+  recursive: true,
+});
+const { packageSources } = await import(
+  '../dist/src/runtime/loaders/plugin-sources.js'
+);
+await packageSources(root);
+await cp(
+  join(root, 'pnpm-lock.yaml'),
+  join(root, 'dist/plugin-sources/dependencies.yaml'),
+);
 execFileSync(
   process.execPath,
   [

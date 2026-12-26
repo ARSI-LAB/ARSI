@@ -1,3 +1,19 @@
+/*
+ * Copyright 2026 Huawei Technologies Co., Ltd.
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ *
+ * Unless required by applicable law or agreed to in writing, software
+ * distributed under the License is distributed on an "AS IS" BASIS,
+ * WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+ * See the License for the specific language governing permissions and
+ * limitations under the License.
+ */
+
 @layer components {
   .evolution-workspace {
     display: grid;
@@ -140,5 +156,59 @@
     .evolution-records {
       grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
     }
+  }
+}
+
+@layer components {
+  .revision-evidence {
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .revision-evidence ul {
+    padding-left: 1.25rem;
+  }
+  .revision-scope {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+    padding: var(--space-2) 0;
+    border-bottom: 1px solid var(--border);
+  }
+  .revision-visits {
+    max-height: 24rem;
+    overflow: auto;
+  }
+  .revision-visits table {
+    width: 100%;
+    text-align: left;
+    border-collapse: collapse;
+  }
+  .revision-visits th,
+  .revision-visits td {
+    padding: var(--space-2);
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  .revision-visits th {
+    position: sticky;
+    top: 0;
+    background: var(--card);
+  }
+  .revision-visits small {
+    display: block;
+    color: var(--muted-foreground);
+  }
+  .policy-step[data-revision-change='added'] {
+    box-shadow: 0 0 0 2px var(--success);
+  }
+  .policy-step[data-revision-change='changed'] {
+    box-shadow: 0 0 0 2px var(--primary);
+  }
+  .policy-step[data-revision-change='removed'] {
+    border-style: dashed;
+  }
+  .policy-step[data-revision-change='next'] {
+    outline: 3px double var(--primary);
+    outline-offset: 3px;
   }
 }

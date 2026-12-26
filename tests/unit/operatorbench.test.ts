@@ -1,3 +1,21 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { mkdir, writeFile } from 'node:fs/promises';
+import { archiveItemExecution } from '../../src/plugins/shared/evaluator-adapter/measurement.js';
+import { FileArtifacts } from '../../src/runtime/storage/index.js';
+import { object } from '../../src/shared/json.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -119,4 +137,47 @@ test('operatorbench accepts configured timing counts and SDK resource controls a
     },
     'operatorbench config',
   );
+});
+
+test('operator evidence follows the selected SDK attempt and keeps logs and profiles private', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-kernel-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const key = { runId: 'run', unitId: 'case/a', attemptId: 'call' };
+  const dir = join(root, 'kernels', 'case-1', 'attempts', 'call');
+  for (const name of ['logs', 'outputs', 'profiling']) {
+    await mkdir(join(dir, name), { recursive: true });
+    await writeFile(join(dir, name, 'data'), 'evidence');
+  }
+  await writeFile(join(dir, 'result.json'), JSON.stringify({ key }));
+  const context = new RuntimeContext().extend({
+    artifacts: new FileArtifacts(join(root, 'artifacts')),
+  });
+  const run = {
+    runId: 'run',
+    protocol: { root: 'kernels' },
+    units: [{ id: key.unitId, directory: 'case-1' }],
+  };
+  const archive = () =>
+    archiveItemExecution(
+      context,
+      { runDirectory: root, snapshot: { run } },
+      key.unitId,
+      key.attemptId,
+      null,
+      null,
+    );
+  const result = await archive();
+  assert.deepEqual(
+    result.entries.map((v) => [object(v).id, object(v).access]),
+    [
+      ['case/a/call/logs', 'private'],
+      ['case/a/call/outputs', 'delivery'],
+      ['case/a/call/profiling', 'private'],
+    ],
+  );
+  await writeFile(
+    join(dir, 'result.json'),
+    JSON.stringify({ key: { ...key, unitId: 'other' } }),
+  );
+  await assert.rejects(archive(), /identity mismatch/);
 });

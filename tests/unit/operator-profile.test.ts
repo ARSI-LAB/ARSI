@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { useOperatorSdkTestEnvironment } from '../fixtures/operator-sdk/environment.js';
 import { prepareNodeFixture } from '../fixtures/operator-sdk/executable.js';
 import test from 'node:test';
@@ -378,7 +392,7 @@ test('a rebuilt SDK cannot profile an assessment from the previous build', async
     context,
   );
   const distribution = join(modules, 'arsi-evaluator/dist');
-  const replay = 'plugins/benchmarks/operator/kernel/runtime/msprof_replay.py';
+  const replay = 'domains/operator/benchmarks/kernel/runtime/msprof_replay.py';
   await appendFile(
     join(distribution, replay),
     '\n# A rebuilt diagnostic runtime after the precision assessment\n',

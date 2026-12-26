@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type { ExperimentRecords } from '../storage/experiment-records.js';
 import { executionEvidenceValue } from '../../shared/evidence-redaction.js';
 import type {
@@ -19,6 +33,15 @@ import {
 import type { Registry } from '../registry/index.js';
 import { projectEvidence } from '../services/facts/evidence.js';
 import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
+
+/** A measurement ref identifies its publishing attempt even if the call never returned. */
+export function measurementReference(
+  attempt: string,
+  measurement: JsonObject,
+): string {
+  const { ref: _priorRef, ...content } = measurement;
+  return 'measurement-' + digest({ attempt, content });
+}
 
 /** Owns candidate and measurement facts and authorizes their evidence views. */
 export class ExperimentFacts {
@@ -95,9 +118,7 @@ export class ExperimentFacts {
           ? registration
           : digest({ adapter, registration }),
     };
-    const { ref: _priorRef, ...content } = measurement;
-    const ref =
-      'measurement-' + digest({ attempt: ctx.idempotencyKey, content });
+    const ref = measurementReference(ctx.idempotencyKey, measurement);
     measurement.ref = ref;
     validateMeasurement(measurement);
     const itemCount = await this.validateArtifacts(measurement);
@@ -145,6 +166,10 @@ export class ExperimentFacts {
         : null;
       if (references && references.experimentId !== this.records.id)
         throw new Error('Evidence belongs to another experiment');
+      if (references?.view === 'evolution-observations/v1')
+        throw new Error(
+          'Evolution snapshots are restricted to their prepared evidence files',
+        );
       if (view !== 'delivery' && references?.summary)
         summaries.push(executionEvidenceValue(references.summary));
       for (const measurementRef of references

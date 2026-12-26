@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import React from 'react';
 import type {
   ExperimentOverview,
@@ -9,6 +23,8 @@ import { Card, CardContent } from '../../components/ui/card';
 
 const permissions: Record<string, string> = {
   basic: 'Continue, restart with the existing settings, or stop.',
+  dangerous:
+    'The Agent can change host files and services. External changes are not rolled back automatically.',
   repair:
     'Adjust this run’s private Recipe and environment within the experiment instructions before restarting, continue unchanged, or stop.',
 };
@@ -63,7 +79,9 @@ function Incident({
                     ? 'Call outcome unknown'
                     : item.trigger === 'call-failed'
                       ? 'Call failed'
-                      : 'Experiment failed'}
+                      : item.trigger === 'task-failed'
+                        ? 'Evaluator task failed'
+                        : 'Experiment failed'}
             </strong>
             <small className="muted font-medium">
               <Timestamp value={item.at} /> · {item.mode}

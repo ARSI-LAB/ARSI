@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
@@ -13,7 +27,7 @@ import {
 } from '../../src/contracts/index.js';
 import { Policy } from '../../src/runtime/policy/index.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
-import { readYaml } from '../../src/runtime/loaders/yaml.js';
+import { readYaml } from '../../src/shared/yaml.js';
 import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { object, string } from '../../src/shared/json.js';
@@ -42,7 +56,7 @@ async function loadGymPolicy(): Promise<Policy> {
   );
 }
 
-test('WikiSkill and Gym defaults exclude held-out evidence and authorize configured Proposer prompts, skills and roles', async (t) => {
+test('WikiSkill and Gym defaults exclude held-out evidence without granting Proposer resource access', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
   await registerBuiltins(registry);
@@ -56,7 +70,7 @@ test('WikiSkill and Gym defaults exclude held-out evidence and authorize configu
   ] as const) {
     const sourcePath = 'examples/harness/' + example + '/recipe.yaml';
     const declaration = await readYaml(sourcePath);
-    delete declaration.reflection;
+    declaration.reflection = true;
     object(object(declaration.policy).config).maxRounds = 2;
     object(declaration.bindings).proposer = {
       config: {
@@ -71,10 +85,7 @@ test('WikiSkill and Gym defaults exclude held-out evidence and authorize configu
       },
     };
     const recipe = await Recipe.fromJSON(declaration, registry, { sourcePath });
-    assert.deepEqual(
-      new Set(recipe.reflection?.targets.proposer?.resources),
-      new Set(['/prompt', '/skills/0', '/subagents/0/prompt']),
-    );
+    assert.deepEqual(recipe.reflection?.targets, {});
     assert.deepEqual(recipe.memory?.trigger, {
       on: 'after-step',
       step: 'train',

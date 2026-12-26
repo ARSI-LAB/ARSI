@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { createWorkerProposer } from './worker-proposer.js';
 import type { AgentEditingConfig } from './schema.js';
 import {
   OperationRejectedError,
@@ -23,6 +38,9 @@ import {
 import { renderTaskMessage } from '../shared/agent-editing/task-message.js';
 import { proposerExecutionContext } from './execution-context.js';
 import { metricEvidence } from './metric-evidence.js';
+import { proposeAuthored } from './authored.js';
+import { proposeSkill } from './skill.js';
+import { proposeSingleSource } from './source.js';
 import { checkProposerAgent } from './doctor.js';
 
 export const createProposerAgent: OperationDefinition<
@@ -30,11 +48,27 @@ export const createProposerAgent: OperationDefinition<
   ProposerOutput,
   AgentEditingConfig
 >['create'] = async (config, services) => {
+  if (services.pluginResources)
+    return createWorkerProposer(config, services.pluginResources);
   services.event?.on('rsi/doctor', checkProposerAgent);
   return {
     async execute(input, context) {
       const parent = await context.readCandidate(input.parent);
+      if (config.delivery === 'skill')
+        return proposeSkill(config, context, input, parent);
       const metadata = await context.applicationMetadata();
+      if (config.delivery === 'authored')
+        return proposeAuthored(config, context, input, parent, metadata.target);
+      if (config.delivery === 'files') {
+        const proposal = await proposeSingleSource(
+          config,
+          context,
+          input,
+          parent,
+          metadata.target,
+        );
+        if (proposal) return proposal;
+      }
       const refs = editEvidenceRefs(input);
       const view = config.evidenceView ?? 'execution';
       const detailed =
@@ -50,7 +84,11 @@ export const createProposerAgent: OperationDefinition<
         evidence: await context.readEvidence(refs, { view }),
         input: {},
       };
-      if (view !== 'execution') {
+      if (
+        view !== 'execution' &&
+        (!context.grantedServices ||
+          context.grantedServices.includes('readMeasurement'))
+      ) {
         const metricPath = 'context/metrics.json';
         // File projections resolve evidence-view references to the measurements they authorize.
         const metricRefs = detailed

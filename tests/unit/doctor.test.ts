@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -278,8 +292,7 @@ test('a rejected Target path skips the Application factory and still probes othe
   let creations = 0;
   f.runtime.registry.registerApplication({
     id: 'test.file-application',
-    configSchema: f.runtime.registry.get('application.agentbundle')
-      .configSchema,
+    configSchema: f.runtime.registry.get('application.harness').configSchema,
     actions: unusedApplicationActions,
     async create() {
       creations++;
@@ -394,6 +407,51 @@ test('doctor checks declared paths and continues with component diagnostics', as
     verifyReport(ready);
   } finally {
     await f.dispose();
+  }
+});
+
+test('doctor accepts native tools for both Memory roles, including separate Agent bindings', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  f.doctors({
+    'agent.dsh': () => [],
+    'agent.opencode': () => [],
+    'agent.pi': () => [],
+  });
+  const policyPath = join(f.root, 'policy.yaml');
+  const policy = object(JSON.parse(await readFile(policyPath, 'utf8')));
+  object(policy.require).agent = { contract: 'contract.agent' };
+  await writeFile(policyPath, JSON.stringify(policy));
+  const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
+  const bindings = object(recipe.bindings);
+  const failures = async () => {
+    await writeFile(f.path, JSON.stringify(recipe));
+    const report = await doctorRecipe(f.runtime, f.path);
+    assert.equal(report.checks[0].status, 'passed', report.checks[0].reason);
+    return report.checks.filter(
+      (check) => check.status === 'failed' && check.id.startsWith('memory.'),
+    );
+  };
+  const memoryPath = join(f.root, 'memory.yaml');
+  await writeFile(memoryPath, '{}');
+  recipe.memory = { configFile: './memory.yaml' };
+  for (const plugin of ['agent.dsh', 'agent.opencode']) {
+    bindings.agent = { plugin };
+    assert.deepEqual(await failures(), []);
+  }
+  object(policy.require).reviewer = { contract: 'contract.agent' };
+  await writeFile(policyPath, JSON.stringify(policy));
+  bindings.reviewer = { plugin: 'agent.pi' };
+  const implementation = { config: { agentRef: 'reviewer' } };
+  await writeFile(
+    memoryPath,
+    JSON.stringify({ implementation, recommendation: { agentRef: 'agent' } }),
+  );
+  assert.deepEqual(await failures(), []);
+  await writeFile(memoryPath, JSON.stringify({ implementation }));
+  for (const plugin of ['agent.dsh', 'agent.opencode']) {
+    bindings.agent = { plugin };
+    assert.deepEqual(await failures(), []);
   }
 });
 

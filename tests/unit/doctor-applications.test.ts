@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { diagnoseBinding } from '../../src/runtime/doctor/index.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -175,42 +189,33 @@ test('doctor verifies a configured kernel entry with an editable helper and repo
   assert.deepEqual(await readdir(runtime.workspaces.directory), []);
 });
 
-test('doctor verifies bundle lifecycle and links missing Target input to checks not run', async (t) => {
+test('doctor verifies native workflow lifecycle and links missing Target input to checks not run', async (t) => {
   const { baseline, runtime, run } = await fixture(t);
   await writeFile(join(baseline, 'workflow.yaml'), 'app: {}\nworkflow: {}\n');
-  await writeFile(
-    join(baseline, 'bundle.yaml'),
-    [
-      'schemaVersion: 1',
-      'name: doctor-fixture',
-      'kind: dify-agent-bundle',
-      'harness: { name: dify, version: "*" }',
-      'entry: workflow.yaml',
-    ].join('\n'),
-  );
-  await writeFile(join(baseline, 'dependencies.lock'), '{}\n');
   const config = {
+    root: 'resources',
+    harness: 'dify',
     target: { schema: target('workflow.yaml') },
     baseline: { directory: baseline },
   };
-  const working = await run('application.agentbundle', config);
+  const working = await run('application.harness', config);
   assert.deepEqual(
     working.checks.map(({ id, status }) => ({ id, status })),
     [
       { id: 'baseline', status: 'passed' },
-      { id: 'verify-bundle', status: 'passed' },
+      { id: 'verify-harness', status: 'passed' },
       { id: 'acquire-instance', status: 'passed' },
     ],
   );
   assert.deepEqual(await readdir(runtime.workspaces.directory), []);
   await rm(join(baseline, 'workflow.yaml'));
-  const absent = await run('application.agentbundle', config);
+  const absent = await run('application.harness', config);
   assert.equal(
     absent.checks.find((check) => check.id === 'baseline')?.status,
     'failed',
   );
   assert.equal(
-    absent.checks.find((check) => check.id === 'verify-bundle')?.status,
+    absent.checks.find((check) => check.id === 'verify-harness')?.status,
     'unchecked',
   );
   assert.ok(
@@ -218,13 +223,14 @@ test('doctor verifies bundle lifecycle and links missing Target input to checks 
       .find(({ id }) => id === 'baseline')
       ?.reason?.includes(join(baseline, 'workflow.yaml')),
   );
-  await writeFile(join(baseline, 'workflow.yaml'), 'workflow: {}\n');
-  await writeFile(join(baseline, 'bundle.yaml'), 'kind: not-a-bundle\n');
-  const malformed = await run('application.agentbundle', config);
-  assert.equal(
-    malformed.checks.find((check) => check.id === 'verify-bundle')?.status,
-    'failed',
+  await writeFile(join(baseline, 'workflow.yaml'), 'app: {}\nworkflow: {}\n');
+  await writeFile(join(baseline, 'auth.json'), '{}\n');
+  const malformed = await run('application.harness', config);
+  const rejected = malformed.checks.find(
+    (check) => check.id === 'verify-harness',
   );
+  assert.equal(rejected?.status, 'failed');
+  assert.match(rejected.reason ?? '', /auth\.json/u);
   assert.deepEqual(await readdir(runtime.workspaces.directory), []);
 });
 
@@ -700,4 +706,36 @@ test('doctor retains release failure and unconfirmed cleanup in its first failed
     ),
   );
   assert.deepEqual(await readdir(runtime.workspaces.directory), []);
+});
+
+test('Harness Doctor checks the assembled project and supplies the captured baseline during acquisition', async (t) => {
+  const { baseline, run } = await fixture(t);
+  const resources = join(baseline, '..', 'resources');
+  await mkdir(join(resources, 'skills', 'verify'), { recursive: true });
+  const path = 'skills/verify/SKILL.md';
+  await writeFile(
+    join(resources, path),
+    '---\nname: verify\ndescription: Inspect the result\n---\nCheck twice.\n',
+  );
+  const config = {
+    root: 'project',
+    harness: 'custom',
+    baseline: { directory: baseline },
+    resources,
+    authoredResources: true,
+    target: { schema: target('resources/' + path) },
+  };
+  const report = await run('application.harness', config);
+  for (const id of ['baseline', 'verify-harness', 'acquire-instance']) {
+    const check = report.checks.find((check) => check.id === id);
+    assert.equal(check?.status, 'passed', check?.reason);
+  }
+  const missing = await run('application.harness', {
+    ...config,
+    target: { schema: target('resources/skills/missing/SKILL.md') },
+  });
+  assert.equal(
+    missing.checks.find((check) => check.id === 'baseline')?.status,
+    'failed',
+  );
 });

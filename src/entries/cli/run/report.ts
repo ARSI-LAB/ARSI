@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { setTimeout as delay } from 'node:timers/promises';
 import { isDeepStrictEqual } from 'node:util';
 import type { JsonObject, JsonValue } from '../../../contracts/index.js';
@@ -509,6 +523,32 @@ export async function reportRunSummary(
             .detail
         : '';
     rows.push({ label: 'Selected', candidateRef: selected, detail });
+  }
+  const delivery = record(experiment?.result);
+  if (delivery) {
+    if (typeof delivery.error === 'string')
+      rows.push({
+        label: 'Export',
+        detail: delivery.error + ' ' + delivery.retry,
+      });
+    else {
+      rows.push({
+        label: 'Standalone result',
+        detail: String(delivery.directory),
+      });
+      if (Array.isArray(delivery.resourceChanges))
+        for (const file of delivery.resourceChanges) {
+          const change = record(file);
+          if (change)
+            rows.push({
+              label: String(change.operation),
+              detail: String(change.path ?? change.id),
+            });
+        }
+      if (Array.isArray(delivery.sourceChanges))
+        for (const file of delivery.sourceChanges)
+          rows.push({ label: 'Source', detail: String(file) });
+    }
   }
   if (!rows.length) return;
   cliLogger.info('', { stage: 'Summary', terminalOnly: true, experimentId });

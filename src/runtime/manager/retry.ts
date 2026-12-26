@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import type {
   Binding,
   FactStore,
@@ -5,7 +19,7 @@ import type {
   JsonValue,
 } from '../../contracts/index.js';
 import { agentContract } from '../../contracts/plugin-types/agent.js';
-import { memoryContract } from '../../contracts/plugin-types/memory.js';
+import { isHandledEvolutionFailure } from '../evolution/records.js';
 import { digest, object, string } from '../../shared/json.js';
 import type { Policy } from '../policy/policy.js';
 
@@ -14,12 +28,14 @@ export function agentReplayKey(
   parentCallId: string,
   input: JsonObject,
   projectArtifactRef: string,
+  toolKey?: string,
 ): string {
   return (
     'agent/' +
     digest({
       binding,
       parentCallId,
+      ...(toolKey ? { toolKey } : {}),
       input: { ...input, cwd: projectArtifactRef },
     })
   );
@@ -63,6 +79,11 @@ function stepShape(value: JsonValue, requirements: JsonObject): JsonValue {
 }
 
 export function assertRetryShape(locked: JsonObject, policy: Policy): void {
+  if (policy.isTypescript || object(locked.policy).typescript !== undefined) {
+    if (digest(locked.policy) !== digest(policy.toJSON()))
+      throw new Error('Retry requires the locked TS Policy');
+    return;
+  }
   const shape = (declaration: JsonObject): JsonObject => {
     const requirements = object(declaration.require);
     return {
@@ -80,12 +101,19 @@ export function assertRetryShape(locked: JsonObject, policy: Policy): void {
 export async function readRetryCalls(
   facts: FactStore,
   id: string,
+  rootCallId?: string,
 ): Promise<ReadonlyMap<string, JsonObject>> {
   const receipts = new Map<string, JsonObject>();
   const calls = facts.scan ? facts.scan('calls') : await facts.list('calls');
   for await (const call of calls) {
     const { path } = call;
     if (call.experimentId !== id || typeof path !== 'string') continue;
+    if (
+      rootCallId &&
+      call.callId !== rootCallId &&
+      call.parentCallId !== rootCallId
+    )
+      continue;
     const nestedAgent =
       call.contractId === agentContract.id && path.startsWith('agent/');
     const policy =
@@ -116,16 +144,7 @@ export function checkpointedCalls(
         return hasInitialCandidate && call.status === 'succeeded';
       if (!entry || object(object(entry).result).kind !== 'completed')
         return false;
-      const { output, status, contractId } = call;
-      return (
-        status === 'succeeded' ||
-        (status === 'failed' &&
-          contractId === memoryContract.id &&
-          output !== null &&
-          typeof output === 'object' &&
-          !Array.isArray(output) &&
-          output.status === 'failed')
-      );
+      return call.status === 'succeeded' || isHandledEvolutionFailure(call);
     })
     .map(([, call]) => call);
 }

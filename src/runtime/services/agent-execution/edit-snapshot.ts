@@ -1,10 +1,27 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { constants } from 'node:fs';
 import {
+  chmod,
   lstat,
   mkdir,
   mkdtemp,
   open,
+  readdir,
   realpath,
+  rename,
   rm,
   writeFile,
 } from 'node:fs/promises';
@@ -12,6 +29,8 @@ import { basename, dirname, join } from 'node:path';
 import {
   parseFileTree,
   type RuntimeContext,
+  type FileTreeArtifact,
+  type FileTreeFile,
 } from '../../../contracts/index.js';
 import {
   parseEditSnapshotItems,
@@ -20,6 +39,7 @@ import {
 import { digest, object } from '../../../shared/json.js';
 import {
   ArtifactEntryError,
+  readArtifactFiles,
   artifactSourceError,
   removePrivateTree,
 } from '../../storage/index.js';
@@ -123,6 +143,114 @@ async function verifiedRoot(directory: string): Promise<string> {
   if (!(await lstat(root)).isDirectory() || (await realpath(root)) !== root)
     throw new ArtifactEntryError('Agent replaced the task project directory');
   return root;
+}
+
+/** Read an unsealed editor workspace without writing an artifact or accepting a delivery. */
+export async function inspectCandidate(
+  directory: string,
+): Promise<FileTreeArtifact> {
+  const root = await verifiedRoot(directory);
+  const candidate = await verifiedRoot(join(root, 'candidate'));
+  return parseFileTree({
+    kind: 'file-tree',
+    files: await readArtifactFiles(candidate),
+  });
+}
+
+/** Publish a single new workspace or registration file by rename after checking the live draft. */
+export async function applyDraftEdits(
+  directory: string,
+  prior: FileTreeArtifact,
+  edits: FileTreeFile[],
+  signal: AbortSignal,
+): Promise<void> {
+  signal.throwIfAborted();
+  const { files } = parseFileTree({ kind: 'file-tree', files: edits });
+  const [prefix, workspace] = files[0]!.path.split('/');
+  if (
+    prefix !== 'plugins' ||
+    !workspace ||
+    files.some(
+      (f) => f.path.split('/').slice(0, 2).join('/') !== 'plugins/' + workspace,
+    )
+  )
+    throw new Error('Invalid draft patch');
+  const root = await verifiedRoot(directory);
+  const staging = await mkdtemp(join(root, '.draft-'));
+  try {
+    for (const file of files) {
+      const target = join(staging, file.path);
+      await mkdir(dirname(target), { recursive: true });
+      await writeFile(target, Buffer.from(file.base64, 'base64'), {
+        flag: 'wx',
+        mode: file.mode,
+      });
+    }
+    const plugins = join(root, 'candidate', 'plugins');
+    await verifiedRoot(join(root, 'candidate'));
+    await mkdir(plugins, { recursive: true });
+    await verifiedRoot(plugins);
+    if (digest(await inspectCandidate(root)) !== digest(prior))
+      throw new Error('Stale draft. Refresh plugin_inspect');
+    signal.throwIfAborted();
+    await rename(join(staging, 'plugins', workspace), join(plugins, workspace));
+  } finally {
+    await removePrivateTree(staging);
+  }
+}
+
+/** Remove siblings independently so a denied file cannot hide a second I/O failure. */
+export async function removeSealedSession(
+  owner: string,
+): Promise<string | undefined> {
+  let denied: string | undefined;
+  const recordDenial = (error: unknown): boolean => {
+    if (isMissing(error)) return true;
+    if (
+      !(error instanceof Error) ||
+      !('code' in error) ||
+      (error.code !== 'EPERM' && error.code !== 'EACCES')
+    )
+      throw error;
+    denied ??= error.code;
+    return false;
+  };
+  const remove = async (path: string): Promise<boolean> => {
+    const info = await lstat(path);
+    if (info.isDirectory()) {
+      // Restore owner access on private directories only. Windows mode bits
+      // do not describe ACLs and lack the execute bit even for readable dirs.
+      if (process.platform !== 'win32' && (info.mode & 0o700) !== 0o700)
+        await chmod(path, (info.mode & 0o777) | 0o700);
+      const entries = await readdir(path).catch((error: unknown) => {
+        if (
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'EACCES'
+          )
+        )
+          throw error;
+        return readdir(path);
+      });
+      let empty = true;
+      for (const name of entries)
+        if (!(await remove(join(path, name)).catch(recordDenial)))
+          empty = false;
+      if (!empty) return false;
+    }
+    // At this point only a leaf, a link, or an empty directory remains.
+    await removePrivateTree(path);
+    return true;
+  };
+  try {
+    if ((await verifiedRoot(owner)) !== owner)
+      throw new ArtifactEntryError('Agent redirected its session directory');
+    await remove(owner);
+  } catch (error) {
+    recordDenial(error);
+  }
+  return denied;
 }
 
 export async function captureAgentDirectory(

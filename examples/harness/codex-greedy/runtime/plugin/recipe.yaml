@@ -1,0 +1,21 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+watchdog: false
+
+worker:
+  plugin: agent.pi
+  config:
+    timeoutMs: 180000
+    executionTimeoutMs: 300000
+
+optimization:
+  goal: Improve the check-product skill by adding a second independent arithmetic check before choosing the answer. Preserve the metadata and avoid specific examples.
+  editable:
+    plugins:
+      - name: arithmetic
+        include: [skills/check-product/SKILL.md]
+  protected:
+    plugins:
+      - name: arithmetic
+        include: [skills/check-product/references]

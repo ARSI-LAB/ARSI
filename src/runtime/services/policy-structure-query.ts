@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { createHash } from 'node:crypto';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import { recipeDeclarationSchema } from '../../contracts/recipe.js';
@@ -10,11 +24,8 @@ import {
   unavailablePolicyStructure,
   policyStructureLimits,
 } from '../compiler/policy-structure.js';
-import {
-  definitionLockVersion,
-  parseLockedReflection,
-  parseLockedMemory,
-} from '../manager/definition-lock.js';
+import { definitionLockVersion } from '../manager/definition-lock.js';
+import { parseLockedConfig } from '../evolution/schema.js';
 
 class DefinitionLockError extends Error {
   constructor(
@@ -62,7 +73,11 @@ function readDefinitionLock(locked: JsonObject): {
     object(policy.input_schema, 'locked policy.input_schema');
     if (typeof policy.output_schema !== 'boolean')
       object(policy.output_schema, 'locked policy.output_schema');
-    if (!Object.hasOwn(policy, 'output'))
+    if (policy.typescript !== undefined) {
+      string(policy.typescript, 'locked policy.typescript');
+      if (policy.steps !== undefined || Object.hasOwn(policy, 'output'))
+        throw new Error('Saved Policy mixes TypeScript and YAML declarations');
+    } else if (!Object.hasOwn(policy, 'output'))
       throw new Error('Saved Policy output declaration is missing');
     for (const field of [
       'input',
@@ -75,8 +90,8 @@ function readDefinitionLock(locked: JsonObject): {
       if (policy[field] !== undefined)
         object(policy[field], `locked policy.${field}`);
     if (locked.reflection !== null && locked.reflection !== undefined)
-      parseLockedReflection(locked.reflection);
-    if (locked.memory != null) parseLockedMemory(locked.memory);
+      parseLockedConfig('reflection', locked.reflection);
+    if (locked.memory != null) parseLockedConfig('memory', locked.memory);
     return {
       definitionDigest: expected,
       policy,
@@ -220,6 +235,9 @@ function redactStructureStrings(
 }
 
 interface PolicyStructureQuery {
+  applyRevision?: (
+    source: ReturnType<typeof readDefinitionLock>,
+  ) => Promise<void>;
   readDefinition: () => Promise<JsonObject>;
   collectSecrets: (locked: JsonObject) => Promise<string[]>;
   clean: (
@@ -235,6 +253,7 @@ export async function queryPolicyStructure(
   id: string,
   {
     readDefinition,
+    applyRevision,
     collectSecrets,
     clean,
     isSecretField,
@@ -283,6 +302,30 @@ export async function queryPolicyStructure(
       return unavailablePolicyStructure(id, error.category, error.message);
     throw error;
   }
+  if (source.policy.typescript !== undefined) {
+    const model = unavailablePolicyStructure(
+      id,
+      'unsupported-source',
+      'Flow and data graphs are unavailable for TypeScript Policies.',
+      {
+        policyId: string(source.policy.id),
+        definitionDigest: source.definitionDigest,
+      },
+    );
+    if (applyRevision) model.source.snapshot = 'revision';
+    return redactStructureStrings(model, secrets);
+  }
+  if (applyRevision) {
+    try {
+      await applyRevision(source);
+    } catch {
+      return unavailablePolicyStructure(
+        id,
+        'missing-source',
+        'This revision has no readable Policy or resource snapshot.',
+      );
+    }
+  }
   const config = object(source.recipe.policy).config;
   const model = projectPolicyStructure(
     { experimentId: id, ...source },
@@ -294,6 +337,7 @@ export async function queryPolicyStructure(
         !location.split('/').some(isSecretField),
     },
   );
+  if (applyRevision) model.source.snapshot = 'revision';
   for (const detail of model.details) {
     detail.declaration = clean(detail.declaration, secrets, true);
     detail.configuration = clean(detail.configuration, secrets, true);

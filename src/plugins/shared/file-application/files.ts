@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { parseDocument } from 'yaml';
@@ -13,9 +27,11 @@ import type {
 } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import {
+  checkBaselineChanges,
   checkTarget,
   parseTarget,
   scanTree,
+  type FileTree,
   type ChangedFile,
   type Target,
 } from './target.js';
@@ -50,7 +66,10 @@ export const fileConfigProperties: JsonObject = {
 };
 export interface ApplicationBackend {
   capability: string;
-  validateChanges?(changes: ChangedFile[]): void;
+  checkBaseline?: boolean;
+  /** Check a user-supplied directory before copying its bytes into the artifact store. */
+  beforeCapture?(directory: string, context: RuntimeContext): Promise<void>;
+  validateChanges?(changes: ChangedFile[], after: FileTree): void;
   /** Recheck and take ownership of a ready instance when the backend supports adoption. */
   resume?(instance: JsonObject, context: RuntimeContext): Promise<void>;
   describeTarget?(context: RuntimeContext): Promise<JsonObject>;
@@ -60,6 +79,7 @@ export interface ApplicationBackend {
     identity: JsonObject,
     instanceId: string,
     context: RuntimeContext,
+    artifactRef?: string,
   ): Promise<JsonObject>;
   release(instance: JsonObject, context: RuntimeContext): Promise<void>;
   dispose(): Promise<void>;
@@ -148,7 +168,24 @@ async function validateSnapshot(
       scanTree(snapshot.directory),
     ]);
     const changes = checkTarget(before, after, target, input.editConstraints);
-    backend.validateChanges?.(changes);
+    backend.validateChanges?.(changes, after);
+    if (backend.checkBaseline && changes.length) {
+      const { initialCandidateRef } = await context.applicationMetadata();
+      const initial = await context.readCandidate(string(initialCandidateRef));
+      if (initial.artifactRef !== parentArtifactRef) {
+        const original = await services.workspaces.create(initial.artifactRef);
+        try {
+          const overall = checkBaselineChanges(
+            await scanTree(original.directory),
+            after,
+            target,
+          );
+          backend.validateChanges?.(overall, after);
+        } finally {
+          await services.workspaces.release(original.ref);
+        }
+      }
+    }
     if (changes.length) await backend.verify(snapshot.directory, context);
     context.signal.throwIfAborted();
     return changes;
@@ -171,20 +208,25 @@ export const fileApplicationActions: ApplicationActions<FileApplicationState> =
       context,
       { services, backend, baseline, raw, target },
     ) {
-      const artifactRef =
-        'artifactRef' in baseline
-          ? baseline.artifactRef
-          : await services.artifacts.capture(
-              resolve(
-                services.rootDirectory,
-                string(baseline.directory, 'baseline.directory'),
-              ),
-            );
+      let artifactRef: string;
+      if ('artifactRef' in baseline) artifactRef = baseline.artifactRef;
+      else {
+        const directory = resolve(
+          services.rootDirectory,
+          string(baseline.directory, 'baseline.directory'),
+        );
+        await backend.beforeCapture?.(directory, context);
+        artifactRef = await services.artifacts.capture(directory);
+      }
       const workspace = await services.workspaces.create(artifactRef);
       try {
         const tree = await scanTree(workspace.directory);
         for (const entry of target.entries)
-          if (entry.kind === 'file' && !tree[entry.path])
+          if (
+            entry.kind === 'file' &&
+            !entry.changes.includes('create') &&
+            !tree[entry.path]
+          )
             throw new Error(
               `Target file is missing from baseline: ${entry.path}`,
             );
@@ -306,6 +348,7 @@ export const fileApplicationActions: ApplicationActions<FileApplicationState> =
             identity,
             instanceId,
             context,
+            candidate.artifactRef,
           )),
           workspaceRef: workspace.ref,
           directory: workspace.directory,

@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { expressions } from './expression.js';
 import type {
   JsonObject,
@@ -60,6 +74,7 @@ export interface StepContext {
   readonly state: JsonObject;
   readonly signal: AbortSignal;
   readonly stepPath: string;
+  currentStep?(): Step;
   readonly parallel: boolean;
   evaluate(template: Template, locals?: JsonObject): JsonValue;
   decision(key: string, choose: () => JsonValue): Promise<JsonValue>;
@@ -74,7 +89,7 @@ export interface StepContext {
       output?: Template;
     },
   ): Promise<StepResult>;
-  boundary(iteration: number): Promise<void>;
+  boundary(iteration: number, finalIteration?: boolean): Promise<void>;
 }
 export interface Step {
   readonly id: string;
@@ -335,33 +350,62 @@ export class LoopStep implements Step {
     context.validateTemplate(this.output);
   }
   async execute(context: StepContext): Promise<StepResult> {
-    const maximum = boundedInteger(
-      context.evaluate(this.maxIterations),
+    let active: LoopStep = this;
+    let maximum = boundedInteger(
+      context.evaluate(active.maxIterations),
       `${context.stepPath}.maxIterations`,
       Number.MAX_SAFE_INTEGER,
     );
+    const refresh = (): void => {
+      const current = context.currentStep?.();
+      if (current instanceof LoopStep && current !== active) {
+        if (
+          canonical(current.maxIterations) !== canonical(active.maxIterations)
+        )
+          maximum = boundedInteger(
+            context.evaluate(current.maxIterations),
+            context.stepPath + '.maxIterations',
+            Number.MAX_SAFE_INTEGER,
+          );
+        active = current;
+      }
+    };
+    const canEnter = (index: number): boolean => {
+      return (
+        index < maximum &&
+        boolean(
+          context.evaluate(active.condition, { loop: { index } }),
+          `${context.stepPath}.while`,
+        )
+      );
+    };
     for (let index = 0; ; index++) {
       context.signal.throwIfAborted();
       const locals = { loop: { index } };
       const scope = `iteration-${index}`;
-      const entered = await context.decision(scope, () => {
-        return (
-          index < maximum &&
-          boolean(
-            context.evaluate(this.condition, locals),
-            `${context.stepPath}.while`,
-          )
-        );
-      });
+      refresh();
+      const entered = await context.decision(scope, () => canEnter(index));
       if (entered !== true) break;
-      const result = await context.runSteps(this.steps, {
+      const result = await context.runSteps(active.steps, {
         scope,
         locals,
       });
-      await context.boundary(index);
+      refresh();
+      // Memory needs a final-iteration hint. Only commit the next decision
+      // after Reflection has had a chance to replace the loop and its state.
+      await context.boundary(
+        index,
+        result.kind === 'break' || !canEnter(index + 1),
+      );
       if (result.kind === 'break') break;
     }
-    return { kind: 'completed', output: context.evaluate(this.output) };
+    const latest = context.currentStep?.();
+    return {
+      kind: 'completed',
+      output: context.evaluate(
+        latest instanceof LoopStep ? latest.output : this.output,
+      ),
+    };
   }
   toJSON(): JsonObject {
     return {
@@ -476,11 +520,13 @@ export class ForEachStep implements Step {
           context.signal.throwIfAborted();
           const index = next++;
           const entry = entries[index]!;
-          const result = await context.runSteps(this.steps, {
+          const current = context.currentStep?.();
+          const active = current instanceof ForEachStep ? current : this;
+          const result = await context.runSteps(active.steps, {
             scope: `key-${digest(entry.key)}`,
             locals: { [this.itemName]: entry.item },
             parallel,
-            output: this.output,
+            output: active.output,
           });
           if (result.kind !== 'completed' && result.kind !== 'unavailable')
             throw new Error(

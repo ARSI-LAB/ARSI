@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { diagnoseBinding } from '../../src/runtime/doctor/index.js';
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
@@ -85,7 +99,7 @@ async function fixture(t: TestContext): Promise<{
       schemaVersion: 'rsi.recipe/v1',
       id: 'doctor-business',
       application: {
-        plugin: 'application.agentbundle',
+        plugin: 'application.harness',
         config: {
           target: { schema: join(root, 'target.yaml') },
           baseline: { directory: baseline },
@@ -122,12 +136,7 @@ async function fixture(t: TestContext): Promise<{
   };
 }
 
-for (const id of [
-  'proposer.agent',
-  'memory.agent',
-  'reflection.agent',
-  'selector.artifact',
-]) {
+for (const id of ['proposer.agent', 'reflection.agent', 'selector.artifact']) {
   test(`${id} prepares an editing project without invoking an Agent and reports a missing prompt`, async (t) => {
     const f = await fixture(t);
     const working = f.probe(id, { agentRef: 'agent', prompt: f.prompt });
@@ -176,7 +185,7 @@ for (const id of [
 
 test('editor checks diagnose missing skill instructions and reject duplicate roles and skills', async (t) => {
   const f = await fixture(t);
-  const missingSkill = f.probe('memory.agent', {
+  const missingSkill = f.probe('proposer.agent', {
     agentRef: 'agent',
     prompt: f.prompt,
     skills: [join(f.root, 'missing-skill')],
@@ -303,7 +312,7 @@ test('proposer.pareto-evolution checks module identities and the real baseline f
     {
       ...artifact.recipe.toJSON(),
       application: {
-        plugin: 'application.agentbundle',
+        plugin: 'application.harness',
         config: { target: { schema: {} }, baseline: { artifactRef } },
       },
     },

@@ -1,3 +1,22 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import {
+  lockedCredentials,
+  recipeCredentials,
+} from '../loaders/recipe-credentials.js';
+import { shorthandIdentity } from '../loaders/greedy-recipe.js';
 import { randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
@@ -16,7 +35,8 @@ import { optionalFact } from '../../shared/optional-fact.js';
 import { parseConfig } from '../../shared/schema.js';
 import { acquireResourceGate } from '../evolution/exclusion.js';
 import { readWatchdogPrompt } from '../loaders/watchdog-prompt.js';
-import { parseYaml } from '../loaders/yaml.js';
+import { parseYaml } from '../../shared/yaml.js';
+
 import { runWorker, type WorkerExit, type WorkerRequest } from './process.js';
 import type {
   Manager,
@@ -94,6 +114,8 @@ export async function runWithWatchdog(
     ? AbortSignal.any([run.signal, owner.signal])
     : owner.signal;
   let source: string, raw: JsonObject, config: WatchdogConfig, id: string;
+  let protectedNames: Set<string> | undefined;
+  let shorthand: ReturnType<typeof shorthandIdentity>;
   let previous: JsonObject | null;
   let release: () => Promise<void>;
   const gate = await acquireResourceGate(manager.directory);
@@ -122,6 +144,9 @@ export async function runWithWatchdog(
     }
     source = await readFile(recipePath, 'utf8');
     raw = parseYaml(source, recipePath);
+    protectedNames = await recipeCredentials(raw, recipePath);
+    // Keep comments and unused source text out of Harness recovery snapshots.
+    if (protectedNames) source = JSON.stringify(raw, null, 2);
     if (raw.watchdog === false) {
       if (
         run.id &&
@@ -153,10 +178,22 @@ export async function runWithWatchdog(
     );
     if (run.resume && !run.id)
       throw new Error('Resume requires an experiment id');
-    id = safeId(run.id ?? string(raw.id) + '-' + randomUUID().slice(0, 8));
+    shorthand = shorthandIdentity(raw);
+    id = safeId(
+      run.id ??
+        (shorthand?.id ?? string(raw.id)) + '-' + randomUUID().slice(0, 8),
+    );
     if (await isExecutionActive(manager.directory, id))
       throw new Error('Experiment execution is active');
     previous = await optionalFact(manager.facts, 'experiments', id);
+    if (run.resume) {
+      const locked = await optionalFact(manager.facts, 'definitions', id);
+      const saved = locked?.recipe && lockedCredentials(locked);
+      if (saved) {
+        protectedNames ??= new Set();
+        for (const name of saved) protectedNames.add(name);
+      }
+    }
     const startup = await optionalFact(manager.facts, 'watchdog-startups', id);
     if (!run.resume && (previous || startup))
       throw new Error('Experiment already exists; use --resume');
@@ -186,13 +223,19 @@ export async function runWithWatchdog(
   const recordStartup = (status: 'cancelled' | 'unconfirmed') =>
     manager.facts.write('watchdog-startups', id, {
       id,
-      recipeId: string(raw.id),
+      recipeId: shorthand?.id ?? string(raw.id),
       startedAt: began,
       status,
       ...(status === 'cancelled' && { finishedAt: new Date().toISOString() }),
       recipe: {
         watchdog: { ...config },
-        policy: { id: string(object(raw.policy).id) },
+        policy: shorthand
+          ? { id: shorthand.policy }
+          : object(raw.policy).file !== undefined
+            ? { file: string(object(raw.policy).file) }
+            : object(raw.policy).id === undefined
+              ? { package: string(object(raw.policy).package) }
+              : { id: string(object(raw.policy).id) },
       },
     });
   try {
@@ -207,10 +250,15 @@ export async function runWithWatchdog(
     const save = (item: JsonObject) => saveIncident(manager.facts, id, item);
     const sourceDigest = digest({ recipePath, recipe: raw });
     const request: Omit<WorkerRequest, 'attemptId'> = {
+      ...(run.native ? { native: run.native } : {}),
+      allowNativeAuthInDocker: run.allowNativeAuthInDocker === true,
       id,
       recipePath,
       config,
       sourceDigest,
+      ...(protectedNames && {
+        credentialVariables: [...protectedNames].sort(),
+      }),
       instructions: await readWatchdogPrompt(recipePath, config),
       reportReused: Boolean(run.onReusedCalls),
       forwardLogs: Boolean(getConfig()),

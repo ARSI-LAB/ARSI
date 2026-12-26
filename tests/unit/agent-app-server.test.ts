@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { JsonObject } from '../../src/contracts/index.js';
@@ -21,19 +35,19 @@ for (const [name, create] of [
       },
     };
     let launches = 0;
-    const f = await agentFixture(async (_spec, consume) => {
+    const f = await agentFixture(async (spec, consume) => {
       launches++;
       const sent: JsonObject[] = [];
       const emit = (value: JsonObject) =>
         consume(JSON.stringify(value), (msg) => sent.push(object(msg)));
       await emit({ id: 1, result: {} });
-      if (name === 'Codex' && process.platform === 'win32')
-        await emit({ id: 4, result: { config: { windows: {} }, origins: {} } });
+      assert.doesNotMatch(
+        spec.args.join(' '),
+        /approval_policy|sandbox|network_access/,
+      );
       const start = sent.at(-1)!;
-      if (name === 'TRAE CLI') {
-        assert.equal(object(start.params).sandbox, 'read-only');
-        assert.equal(object(start.params).approvalPolicy, 'never');
-      }
+      assert.equal('sandbox' in object(start.params), false);
+      assert.equal('approvalPolicy' in object(start.params), false);
       if (launches === 1) {
         assert.equal(start.method, 'thread/start');
         assert.deepEqual(object(start.params).dynamicTools, [
@@ -45,6 +59,8 @@ for (const [name, create] of [
         assert.equal(object(start.params).threadId, 's1');
       }
       await emit({ id: 2, result: { thread: { id: 's1' } } });
+      assert.equal('sandboxPolicy' in object(sent.at(-1)!.params), false);
+      assert.equal('approvalPolicy' in object(sent.at(-1)!.params), false);
       if (launches === 2) {
         if (name === 'TRAE CLI') {
           await emit({

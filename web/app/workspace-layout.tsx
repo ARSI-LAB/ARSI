@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { QueryError } from '../components/observation-feedback';
 import { usePolling } from '../hooks/use-polling';
 import { useResponsiveSidebar } from '../hooks/use-responsive-sidebar';
@@ -11,6 +25,7 @@ import React, { useSyncExternalStore } from 'react';
 import { readObservationSource } from '../api/observation-client';
 import ARsiLogo from '../../docs/users/assets/arsi-logo.png';
 import { useRoute } from './use-route';
+import { route } from './routing';
 import { viewRoute } from './view-memory';
 
 export function WorkspaceLayout({
@@ -23,6 +38,7 @@ export function WorkspaceLayout({
   isList: boolean;
 }): React.JSX.Element {
   const navigation = useRoute();
+  const memory = navigation.view === 'memory';
   const disconnected = useSyncExternalStore(
     subscribeConnection,
     connectionSnapshot,
@@ -106,6 +122,13 @@ export function WorkspaceLayout({
           >
             Experiments
           </a>
+          <a
+            href={route(null, 'memory')}
+            className={memory ? 'active' : undefined}
+            aria-current={memory ? 'page' : undefined}
+          >
+            Memory
+          </a>
           {source?.tracerUrl ? (
             <a
               href={source.tracerUrl}
@@ -181,8 +204,11 @@ export function WorkspaceLayout({
               <path d="M9 4v16" />
             </svg>
           </button>
-          <a href="#" className="breadcrumbs">
-            RSI / Experiments
+          <a
+            href={memory ? route(null, 'memory') : '#'}
+            className="breadcrumbs"
+          >
+            RSI / {memory ? 'Memory' : 'Experiments'}
           </a>
           <details className="workspace-source">
             <summary>Data source</summary>

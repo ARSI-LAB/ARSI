@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
@@ -10,14 +24,22 @@ import {
   type JsonObject,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
+import {
+  registerMemory,
+  assignments,
+  inspectAssignment,
+  messageData,
+  reviewed,
+  submit,
+} from '../helpers/memory-agent.js';
 import { object } from '../../src/shared/json.js';
 import { memoryDefinition } from '../../src/plugins/memory-agent/index.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
-test('unchanged Memory and Reflection workspaces preserve their active resources and the following Policy step runs', (t) =>
+test('Memory and Reflection preserve unchanged resources and the following Policy step runs', (t) =>
   runResourceEdits(t, false));
-test('Memory and Reflection return structural rejection reasons before sealing the Agent call', (t) =>
+test('Reflection receives Memory tools even without business targets and can repair structural errors', (t) =>
   runResourceEdits(t, true));
 
 async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
@@ -27,29 +49,36 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
     contract: agentContract,
     configSchema: {},
     create: async () => ({
-      async execute(raw) {
+      async execute(raw, ctx) {
         const input = object(raw);
+        if (!input.memory) {
+          const data = messageData(String(input.message));
+          if (data.calls) return submit(ctx, { tasks: assignments(data) });
+          if (data.task) {
+            attempts.memory++;
+            await inspectAssignment(data, ctx);
+          }
+          return reviewed(ctx);
+        }
+        assert.ok(
+          Array.isArray(input.tools) &&
+            input.tools.some((tool) => object(tool).name === 'memory_read'),
+        );
         const cwd = String(input.cwd);
         const metadata = JSON.parse(
           await readFile(join(cwd, 'context/input.json'), 'utf8'),
         );
-        const path = metadata.editConstraints?.allowedPaths?.[0];
-        const role = path ? 'reflection' : 'memory';
-        attempts[role]++;
-        if (correctInvalid && attempts[role] === 1) {
-          if (path) await rm(join(cwd, 'candidate', path));
-          else
-            await writeFile(join(cwd, 'candidate/note.md'), Buffer.from([0]));
+        const path = metadata.editConstraints.allowedPaths[0];
+        attempts.reflection++;
+        if (correctInvalid && attempts.reflection === 1) {
+          await rm(join(cwd, 'candidate', path));
           return { text: 'Submitted changes.' };
         }
-        if (correctInvalid) {
+        if (correctInvalid)
           assert.match(
             String(input.message),
-            role === 'memory'
-              ? /Binary Memory resource: note\.md/
-              : /Reflection delete denied.*prompt/,
+            /Reflection delete denied.*prompt/,
           );
-        }
         return { text: 'No edits needed.' };
       },
       async dispose() {},
@@ -71,11 +100,13 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
   const snapshots: JsonObject[] = [];
   const f = await managerFixture(
     async (ctx) => {
-      snapshots.push(await ctx.facts.read('activations', 'test'));
+      snapshots.push((await ctx.facts.list('activations'))[0] ?? {});
       return { visited: snapshots.length };
     },
     {
-      plugins: [agent, memoryDefinition, reflectionDefinition, target],
+      plugins: [agent, reflectionDefinition, target],
+      register: registerMemory,
+      reflection: { configFile: 'reflection.yaml' },
       bindings: {
         agent: { plugin: agent.id, config: {} },
         editable: { plugin: target.id, config: { prompt: './guidance.md' } },
@@ -83,7 +114,6 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
       policy: {
         defaults: {
           memory: { configFile: 'memory.yaml' },
-          reflection: { configFile: 'reflection.yaml' },
         },
         steps: [
           { id: 'work', type: 'invoke', use: 'driver' },
@@ -95,12 +125,14 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
   );
   t.after(f.dispose);
   const root = f.manager.rootDirectory;
-  await mkdir(join(root, 'seed'));
-  await writeFile(join(root, 'seed/note.md'), 'Keep this observation.');
   await writeFile(join(root, 'guidance.md'), 'Original guidance');
   const trigger = { on: 'after-step', step: 'work' };
   for (const [file, definition, fields] of [
-    ['memory.yaml', memoryDefinition.id, { directory: './seed' }],
+    [
+      'memory.yaml',
+      memoryDefinition.id,
+      { targets: { include: [] }, recommendation: false },
+    ],
     [
       'reflection.yaml',
       reflectionDefinition.id,
@@ -123,12 +155,16 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
     attempts,
     correctInvalid
       ? { memory: 2, reflection: 2 }
-      : { memory: 1, reflection: 1 },
+      : { memory: 2, reflection: 1 },
   );
   const runs = await f.manager.facts.list('evolution-runs');
-  assert.deepEqual(runs.map((r) => r.kind).sort(), ['memory', 'reflection']);
+  assert.deepEqual(runs.map((r) => r.kind).sort(), [
+    'memory',
+    'memory',
+    'reflection',
+  ]);
   for (const r of runs) {
-    assert.equal(r.status, 'no-change');
+    assert.equal(r.status, 'no-change', String(r.reason));
   }
   const calls = await f.manager.facts.list('calls');
   for (const binding of ['_memory', '_reflection']) {
@@ -138,11 +174,12 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
     );
     assert.deepEqual(
       attempts.map((c) => c.status),
-      ['succeeded'],
+      binding === '_memory'
+        ? ['succeeded', 'succeeded', 'succeeded']
+        : ['succeeded'],
     );
   }
-  assert.ok(object(snapshots[0]?.memory).ref);
-  assert.deepEqual(snapshots[1]?.memory, snapshots[0]?.memory);
+  assert.equal(object(result.evolution).memoryLibrary, 'default');
   const revisions = await f.manager.facts.list('revisions');
   assert.deepEqual(
     revisions.map((r) => r.kind),
@@ -206,6 +243,7 @@ test('Reflection repairs a blocked directory and an unportable name before expor
   };
   const fixture = await managerFixture(async () => ({}), {
     plugins: [agent, reflectionDefinition, target],
+    reflection: { configFile: 'reflection.yaml' },
     bindings: {
       editor: { plugin: agent.id, config: {} },
       editable: {
@@ -214,7 +252,6 @@ test('Reflection repairs a blocked directory and an unportable name before expor
       },
     },
     policy: {
-      defaults: { reflection: { configFile: 'reflection.yaml' } },
       steps: [{ id: 'work', type: 'invoke', use: 'driver' }],
       output: '${{ steps.work.output }}',
     },
@@ -246,15 +283,24 @@ test('Reflection repairs a blocked directory and an unportable name before expor
     (r) => r.kind === 'generated',
   );
   assert.ok(revision);
-  await fixture.manager.reflection().apply(String(revision.ref));
+  await fixture.manager.snapshots('reflection').apply(String(revision.ref));
   assert.equal(
     await readFile(join(root, 'guide/.settings/.instructions'), 'utf8'),
     'Updated',
   );
 });
 
-test('independent trigger counters survive a failure between Memory and Reflection on the same boundary', async (t) => {
-  const order: string[] = [];
+function noChanges(input: unknown): JsonObject {
+  const { origin, callIds } = object(input);
+  assert.ok(Array.isArray(callIds));
+  return {
+    status: 'no-change',
+    reason: 'unchanged',
+    processedRefs: callIds.map((callId) => ({ origin, callId })),
+  };
+}
+
+function recordTriggers(order: string[]) {
   const memory: OperationDefinition = {
     id: 'memory.test',
     contract: memoryContract,
@@ -262,12 +308,7 @@ test('independent trigger counters survive a failure between Memory and Reflecti
     create: async () => ({
       async execute(input) {
         order.push('memory');
-        return {
-          status: 'no-change',
-          resourceRef: object(input).resourceRef!,
-          changeRef: null,
-          reason: 'unchanged',
-        };
+        return noChanges(input);
       },
       async dispose() {},
     }),
@@ -284,6 +325,12 @@ test('independent trigger counters survive a failure between Memory and Reflecti
       async dispose() {},
     }),
   };
+  return { memory, reflection };
+}
+
+test('independent trigger counters survive a failure between Memory and Reflection on the same boundary', async (t) => {
+  const order: string[] = [];
+  const { memory, reflection } = recordTriggers(order);
   const target: OperationDefinition = {
     id: 'test.editable',
     contract: defineContract({
@@ -302,13 +349,13 @@ test('independent trigger counters survive a failure between Memory and Reflecti
   };
   const fixture = await managerFixture(async () => ({}), {
     plugins: [memory, reflection, target],
+    reflection: { configFile: 'reflection.yaml' },
     bindings: {
       editable: { plugin: target.id, config: { prompt: './guidance.md' } },
     },
     policy: {
       defaults: {
         memory: { configFile: 'memory.yaml' },
-        reflection: { configFile: 'reflection.yaml' },
       },
       steps: [
         {
@@ -331,6 +378,7 @@ test('independent trigger counters survive a failure between Memory and Reflecti
     join(manager.rootDirectory, 'memory.yaml'),
     JSON.stringify({
       trigger: { every: 2 },
+      recommendation: false,
       implementation: { ref: memory.id },
     }),
   );
@@ -375,7 +423,119 @@ test('independent trigger counters survive a failure between Memory and Reflecti
     );
 });
 
-test('configured loop-end, after-step, experiment-end and loopless default select their serial boundaries', async (t) => {
+test('loop defaults and explicit rules agree across continue, break and multiple root loops', async (t) => {
+  const run = async (memoryRule?: JsonObject, reflectionRule?: JsonObject) => {
+    const order: string[] = [];
+    const { memory, reflection } = recordTriggers(order);
+    const f = await managerFixture(async () => ({}), {
+      plugins: [memory, reflection],
+      budget: { operations: 50 },
+      reflection: { configFile: 'reflection.yaml' },
+      policy: {
+        defaults: { memory: { configFile: 'memory.yaml' } },
+        steps: [
+          {
+            id: 'prepare',
+            type: 'loop',
+            maxIterations: 1,
+            steps: [{ id: 'warm', type: 'invoke', use: 'driver' }],
+          },
+          {
+            id: 'search',
+            type: 'loop',
+            maxIterations: 6,
+            steps: [
+              { id: 'propose', type: 'invoke', use: 'driver' },
+              {
+                id: 'skip',
+                type: 'if',
+                if: '${{ loop.index == 1 }}',
+                then: {
+                  steps: [{ id: 'next', type: 'control', control: 'continue' }],
+                },
+              },
+              { id: 'select', type: 'invoke', use: 'driver' },
+              {
+                id: 'done',
+                type: 'if',
+                if: '${{ loop.index == 2 }}',
+                then: {
+                  steps: [{ id: 'stop', type: 'control', control: 'break' }],
+                },
+              },
+            ],
+          },
+        ],
+        output: {},
+      },
+    });
+    t.after(f.dispose);
+    await writeFile(
+      join(f.manager.rootDirectory, 'memory.yaml'),
+      JSON.stringify({
+        trigger: memoryRule,
+        recommendation: false,
+        implementation: { ref: memory.id },
+      }),
+    );
+    await writeFile(
+      join(f.manager.rootDirectory, 'reflection.yaml'),
+      JSON.stringify({
+        trigger: reflectionRule,
+        targets: { policy: true },
+        implementation: { ref: reflection.id },
+      }),
+    );
+    await f.run();
+    const runs = await f.manager.facts.list('evolution-runs');
+    assert.ok(
+      runs.every((r) => r.status === 'no-change'),
+      JSON.stringify(runs.map((r) => r.reason)),
+    );
+    const visits = (kind: string) =>
+      runs
+        .filter((r) => r.kind === kind)
+        .sort((a, b) => Number(a.triggerCount) - Number(b.triggerCount))
+        .map((r) => [r.triggerCount, r.triggerPath]);
+    return {
+      order,
+      memory: visits('memory'),
+      reflection: visits('reflection'),
+    };
+  };
+  const defaults = await run();
+  const explicit = { on: 'loop', every: 1 };
+  assert.deepEqual(await run(explicit, explicit), defaults);
+  const visits = [
+    [1, 'steps/prepare/iteration-0'],
+    [2, 'steps/search/iteration-0'],
+    [3, 'steps/search/iteration-1'],
+    [4, 'steps/search/iteration-2'],
+  ];
+  assert.deepEqual(defaults, {
+    order: visits.flatMap(() => ['memory', 'reflection']),
+    memory: visits,
+    reflection: visits,
+  });
+  assert.deepEqual(await run(undefined, { every: 2 }), {
+    order: ['memory', 'memory', 'reflection', 'memory', 'memory', 'reflection'],
+    memory: visits,
+    reflection: [visits[1], visits[3]],
+  });
+  assert.deepEqual(
+    (await run(undefined, { on: 'after-step', step: 'select' })).reflection,
+    [
+      [1, 'steps/search/iteration-0/select'],
+      [2, 'steps/search/iteration-2/select'],
+    ],
+  );
+  assert.deepEqual(
+    (await run(undefined, { on: 'after-step', step: 'search' })).reflection,
+    [[1, 'steps/search']],
+  );
+});
+
+test('loop and after-step counters combine with a single final sweep', async (t) => {
   const call = { id: 'work', type: 'invoke', use: 'driver' };
   const loop = { id: 'train', type: 'loop', maxIterations: 2, steps: [call] };
   const scenarios: {
@@ -385,24 +545,42 @@ test('configured loop-end, after-step, experiment-end and loopless default selec
     expected: string[];
   }[] = [
     {
-      name: 'loop-end',
-      trigger: { on: 'loop-end' },
+      name: 'loop',
+      trigger: { on: 'loop' },
       steps: [loop],
-      expected: ['steps/train'],
+      expected: ['steps/train/iteration-0', 'steps/train/iteration-1'],
     },
     {
       name: 'after-step',
       trigger: { on: 'after-step', step: 'work' },
       steps: [loop],
       expected: [
+        'steps',
         'steps/train/iteration-0/work',
         'steps/train/iteration-1/work',
       ],
     },
     {
-      name: 'experiment-end',
-      trigger: { on: 'experiment-end' },
+      name: 'final before every threshold',
+      trigger: { on: 'loop', every: 3 },
       steps: [loop],
+      expected: ['steps/train/iteration-1'],
+    },
+    {
+      name: 'after entire loop',
+      trigger: { on: 'after-step', step: 'train' },
+      steps: [loop],
+      expected: ['steps/train'],
+    },
+    {
+      name: 'zero iterations',
+      steps: [{ ...loop, while: false }],
+      expected: ['steps'],
+    },
+    {
+      name: 'loopless below frequency',
+      trigger: { every: 2 },
+      steps: [call],
       expected: ['steps'],
     },
     { name: 'loopless default', steps: [call], expected: ['steps'] },
@@ -414,12 +592,7 @@ test('configured loop-end, after-step, experiment-end and loopless default selec
         contract: memoryContract,
         configSchema: {},
         create: async () => ({
-          execute: async (input) => ({
-            status: 'no-change',
-            resourceRef: object(input).resourceRef!,
-            changeRef: null,
-            reason: 'unchanged',
-          }),
+          execute: async (input) => noChanges(input),
           dispose: async () => {},
         }),
       };
@@ -437,11 +610,27 @@ test('configured loop-end, after-step, experiment-end and loopless default selec
       t.after(() => f.dispose());
       await writeFile(
         join(f.manager.rootDirectory, 'memory.yaml'),
-        JSON.stringify({ trigger, implementation: { ref: generator.id } }),
+        JSON.stringify({
+          trigger,
+          recommendation: false,
+          implementation: { ref: generator.id },
+        }),
       );
       await f.run();
       const runs = await f.manager.facts.list('evolution-runs');
       assert.deepEqual(runs.map((r) => r.triggerPath).sort(), expected);
-      assert.ok(runs.every((r) => r.status === 'no-change'));
+      assert.ok(
+        runs.every(
+          (r) =>
+            r.status === 'no-change' ||
+            (r.triggerPath === 'steps' && r.status === 'skipped'),
+        ),
+      );
+      assert.equal(
+        runs.flatMap((r) =>
+          Array.isArray(r.processedRefs) ? r.processedRefs : [],
+        ).length,
+        steps[0].while === false ? 0 : steps[0].type === 'loop' ? 2 : 1,
+      );
     });
 });

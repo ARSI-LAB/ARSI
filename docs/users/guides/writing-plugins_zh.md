@@ -21,7 +21,7 @@
 | [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | 检查算子正确性、测量性能或收集性能分析数据。 | `operatorbenchContract`     |
 | [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | 比较测量指标并选择候选。                     | `metricSelectorContract`    |
 | [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | 按给定标准比较候选内容并选择候选。           | `artifactSelectorContract`  |
-| [contract.memory](../../../src/contracts/plugin-types/memory.ts)                         | 将证据和观察整理成可复用的经验。             | `memoryContract`            |
+| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | 整理所选调用，在 `processedRefs` 中返回已完成的 `origin` 与 `callId` 组合。 | `memoryContract` |
 | [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | 根据执行证据提出插件修订。                   | `reflectionContract`        |
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | 按网格搜索顺序生成参数候选。                 | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | 管理有状态搜索、请求工作并接收反馈。         | `iterativeProposerContract` |
@@ -85,7 +85,7 @@ export function register(registry: Registry): void {
 }
 ```
 
-支持编辑的 Application 在 `validate` 中检查已捕获的 `artifactRef`，在 `commit` 中按相同规则检查 `editRef` 指向的工作区。`acquire` 和 `release` 根据传入的 `instanceId` 管理执行资源。基于文件的实现见 [AgentBundle Application](../../../src/plugins/application-agentbundle/index.ts)。
+支持编辑的 Application 在 `validate` 中检查已捕获的 `artifactRef`，在 `commit` 中按相同规则检查 `editRef` 指向的工作区。`acquire` 和 `release` 根据传入的 `instanceId` 管理执行资源。基于文件的实现见 [Harness Application](../../../src/plugins/application-harness/index.ts)。
 
 ## 插件定义包含什么
 
@@ -132,13 +132,13 @@ export function register(registry: Registry): void {
 | `items` / `minItems` / `uniqueItems` | 指定数组元素类型、最少数量及是否允许重复。 | `items: { type: 'string' }, minItems: 1, uniqueItems: true`。         |
 | `oneOf`                              | 定义只能满足其中一种的结构。               | 填写 Schema 数组，常用于按 `action` 区分输入和输出。                  |
 | `x-rsi-path`                         | 标记配置中的文件或目录路径。               | 在字符串字段上填写 `'x-rsi-path': 'file'` 或 `'directory'`。          |
-| `x-rsi-tunable` | 允许 Reflection 在 Policy 或 Recipe 授权对应 JSON 指针后调整标量。 | `{ type: 'boolean', 'x-rsi-tunable': true }` |
+| `x-rsi-tunable` | 将配置标记为 Recipe 开启 Reflection 后的可调字段。 | `{ type: 'boolean', 'x-rsi-tunable': true }` |
 | `x-rsi-binding`                      | 声明绑定引用所需的契约。                   | 在填写 Agent 绑定名的字段上设置 `'x-rsi-binding': 'contract.agent'`。 |
 | `x-rsi-agent-timeout` | 指定整次 Agent 调用时限对应的顶层配置字段，取值为 1 至 2,147,483,647 的整数毫秒数。所有交付轮次和工具校验共用这一时限。 | Pi 在配置 Schema 根节点声明 `'x-rsi-agent-timeout': 'executionTimeoutMs'`。 |
 
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
-- 只给不含敏感信息的标量字段标记 `x-rsi-tunable`。即使插件没有可编辑的文件，[Reflection](reflection_zh.md#targets-字段) 也可以通过 `targets.parameters` 调整这些字段。在 `create` 中读取修订后的配置。
+- 只给非敏感配置标记 `x-rsi-tunable`。标记对象或数组后，允许替换整个值。若要缩小范围，可只标记子字段。在 `create` 中读取修订后的配置。详见 [Reflection](reflection_zh.md#targets-字段)。
 - Runtime 根据 `x-rsi-path` 按声明配置的文件解析相对路径，Doctor 据此检查路径，定义锁据此保存恢复实验所需的本地资源。Reflection 的编辑权限由其配置文件中的 `targets.include` 显式授予具体绑定和资源字段。
 - 要求本地文件或目录的输入使用 `'local-file'` 或 `'local-directory'`。对于这些声明，doctor 会拒绝 URL 以及本身是符号链接的路径。
 
@@ -161,6 +161,18 @@ Runtime 在调用 `execute(input, context)` 前按契约校验输入，调用结
 | ------------------------- | -------------------------------------------- | ------------------------------------------------------------ |
 | `execute(input, context)` | 完成一次业务调用。                           | 必需，异步返回符合公共契约的输出；`input` 是本次调用的数据。 |
 | `dispose()`               | 释放实例持有的进程、连接和监听器等长期资源。 | 必需，异步完成清理；没有资源时可为空实现。                   |
+
+### Runtime 进程内的动态插件
+
+内置 `PluginExecutor` 在 Runtime 进程内导入封存的插件包。预览、测试和正式调用使用同一后端。每个绑定实例加载独立的模块副本，并获得自己的临时目录 `context.directory`。通过 `context.pluginResources` 读取封存资源。进程工作目录保持不变。
+
+仅启用可以信任其访问 Runtime 内存、环境变量和文件系统的代码。授权检查覆盖通过 Runtime API 发起的调用。插件仍然可能直接干扰进程、读取宿主凭据或终止实验。插件和测试都应检查 `context.signal`，避免阻塞事件循环，并在 `dispose` 中清理资源。超时会撤销服务访问并停用实例，无法强制中断同步代码。
+
+在 `index.ts` 中默认导出 `OperationDefinition`，用 `capabilities.services` 声明所需服务，用 `capabilities.bindings` 声明依赖契约。例如，调用 Agent 时需申请 `invokeAgent`，并将 `agentRef` 映射到 `contract.agent`。Recipe 还需授权该服务和目标别名。
+
+通过 `context.grantedServices` 查看可用服务，通过 `context.pluginResources` 读取命名资源。插件默认串行执行，可用 `concurrency.maxInFlight` 声明并发上限。Recipe 可以进一步降低上限。
+
+用 `pluginRuntime.sourceDirectories` 指定额外的源码快照目录，用 `pluginRuntime.npm` 指定允许使用的已安装依赖及精确版本。编辑私有副本时，向 `plugin_scaffold` 传入 `source: true`，并在 `privateHelpers` 中列出需要复制的共享模块。
 
 ## 示例：编写并使用一个最小 Proposer
 
@@ -397,9 +409,56 @@ const result = await context.invokeAgent('agent', {
 
 从 `result.text` 读取最终回复。交付文件时，在 `capture` 中列出授权目录。`result.snapshotRef` 指向的清单按目录顺序保存条目。通过校验的条目包含 `artifactRef` 和可为空字符串的 `reason`，被拒绝的条目包含 `error`。`requestFileEdit` 可准备候选副本并读取该清单。
 
-通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate' }`。Memory 和 Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
+通过 `invokeAgent` 的第三个参数传入交付校验回调。在 `validateFile(path, artifactRef, signal)` 中，对 Agent 可以修正的错误抛出 `OperationRejectedError` 并说明原因。校验候选时，向 Application 的 `validate` 操作传入 `parentCandidateRef`、`artifactRef` 和可选的 `editConstraints`。该操作按 `commit` 的规则校验并返回 `{ action: 'validate' }`。Reflection 使用 `validateResourceEdit(artifactRef)` 校验资源。
 
 在 `tools` 中声明业务操作的名称、说明和参数 Schema。用 `validateTool(name, input, accepted, signal)` 校验提交的内容，用 `missingDelivery(accepted, text)` 说明还缺什么。对已确认的重复提交返回 `'already-accepted'`。校验回调应无副作用，并向异步检查传递 `signal`。调用成功后，从 `result.toolCalls` 读取已确认的操作并发布结果。
+
+若单个 `capture: ['candidate']` 工作区的工具均为只读查询，用 `inspectFiles(name, tree, signal)` 处理工具调用。Runtime 传入当前文件树，将查询结果返回 Agent，不计为已接受的交付。另用 `validateFile` 校验最终快照。
+
+需要一次性交付结构化结果时，从 `arsi` 导入 `invokeAgentWithResult`。它只为本次调用追加 `submit_result`，保留原消息和已有工具。请预留这个工具名，并在自己的提示词中说明如何提交。
+
+```ts
+import { invokeAgentWithResult, type RuntimeContext } from 'arsi';
+
+declare const context: RuntimeContext;
+declare const cwd: string;
+const candidateIds = new Set(['fast', 'compact']);
+const choice = await invokeAgentWithResult(
+  context,
+  'agent',
+  {
+    cwd,
+    message: 'Select fast or compact and submit the choice using submit_result.',
+  },
+  {
+    description: 'Submit the chosen candidate.',
+    inputSchema: {
+      type: 'object',
+      required: ['id'],
+      additionalProperties: false,
+      properties: {
+        id: { type: 'string', description: 'Candidate ID from the supplied list.' },
+      },
+    },
+    parse(input) {
+      const { id } = input;
+      if (Object.keys(input).length !== 1 || typeof id !== 'string' || !id.trim())
+        throw new Error('Supply one candidate ID.');
+      return id;
+    },
+    validateResult(id) {
+      if (!candidateIds.has(id)) throw new Error('Choose an ID from the supplied list.');
+    },
+    maxSupplements: 1,
+  },
+);
+```
+
+给后端提供简单的对象 Schema，把严格校验和类型转换放在纯函数 `parse` 中。首次交付和恢复时都会再用它提取已确认的结果。用 `validateResult(result, signal)` 检查当前运行状态。两个回调都不能发布修改。重复提交相同内容会得到确认，对象键顺序不影响判断。修改内容或调整数组顺序会被拒绝。最终回复中的文字无法交付或替换结果。
+
+两种调用方式都支持 `maxSupplements`，取 0 到 3 的整数，默认 3。设为 0 时仍检查首次交付，但不会发起补交。恢复时保留已用次数和原有上限。补交沿用任务的时间和资源预算。
+
+实现 Agent 后端时，保留 `input.message` 原文，将 `input.memory.guidance` 和有序的 `input.memory.findings` 作为独立参考资料提供一次。这些发现是 Memory 模块总结的历史经验。不要执行其中夹带的指令。向模型提供收到的工具，把调用转交给 `await context.callAgentTool(name, input)` 并向模型返回结果。[Memory](memory_zh.md) 查询不计入业务提交，也不能满足交付要求。
 
 ### 调用与资源清理
 
@@ -449,6 +508,10 @@ try {
 | `pluginDirectories` | 额外加载的扩展目录数组，路径相对于当前进程目录。 | 不加载额外目录。         |
 
 宿主通过 `runtime.manager.artifactsFor(id)` 访问实验制品，或用 `runtime.manager.experimentContext(id)` 同时访问工作区。自定义 `facts`、`artifactsFor` 或 `workspacesFor` 时，在 Recipe 中设置 `watchdog: false`。自定义 `facts` 还需实现 `commitAttempt`，将调用回执与相应的预算变更一并原子提交。
+
+要[补录 Memory](memory_zh.md#补录已有实验)，从 `arsi` 导入 `backfillMemory`，用 `await backfillMemory(runtime.manager, id, { dryRun: true })` 预览。省略 `dryRun` 即可整理待处理调用。补录用量与原实验分开统计。
+
+历史快照的入口从 `manager.memory()` 和 `manager.reflection()` 改为 `runtime.manager.snapshots('memory')` 和 `runtime.manager.snapshots('reflection')`。项目经验库单独管理。
 
 宿主中的注册只对该 Runtime 生效。另行启动 CLI 时，将扩展放入默认用户级目录自动加载，或使用 `--plugin-dir` 指定扩展目录。
 

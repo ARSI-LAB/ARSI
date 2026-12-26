@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import Ajv from 'ajv';
 import type { JsonObject, JsonSchema, JsonValue } from '../contracts/index.js';
 import { object } from './json.js';
@@ -10,13 +24,20 @@ const escapePointer = (key: string): string =>
 export function visitConfigValues(
   schema: JsonSchema,
   value: JsonValue,
-  visit: (pointer: string, value: JsonValue, schema: JsonObject) => void,
-  pending?: ReadonlySet<string>,
+  visit: (
+    pointer: string,
+    value: JsonValue | undefined,
+    schema: JsonObject,
+  ) => void,
+  {
+    pending,
+    includeMissing = false,
+  }: { pending?: ReadonlySet<string>; includeMissing?: boolean } = {},
 ): void {
   const root = typeof schema === 'boolean' ? {} : schema;
   const walk = (
     shape: JsonSchema,
-    current: JsonValue,
+    current: JsonValue | undefined,
     pointer: string,
     depth: number,
     schemaPointer: string,
@@ -69,10 +90,10 @@ export function visitConfigValues(
       for (const [key, child] of Object.entries(
         object(shape.properties ?? {}),
       )) {
-        if (Object.hasOwn(current, key))
+        if (includeMissing || Object.hasOwn(current, key))
           walk(
             typeof child === 'boolean' ? child : object(child),
-            current[key],
+            Object.hasOwn(current, key) ? current[key] : undefined,
             `${pointer}/${escapePointer(key)}`,
             depth + 1,
             `${schemaPointer}/properties/${escapePointer(key)}`,
@@ -87,6 +108,7 @@ export function visitConfigValues(
         const branchPointer = `${schemaPointer}/${keyword}/${index}`;
         let matches = true;
         if (keyword !== 'allOf') {
+          if (current === undefined) continue;
           let matcher = matchers.get(root);
           if (!matcher) {
             matcher = new Ajv.default({

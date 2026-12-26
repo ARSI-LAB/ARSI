@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 /** Read-only Web projections of recorded facts and current execution ownership. */
 export interface Page<T> {
   items: T[];
@@ -38,6 +52,15 @@ export interface WatchdogIncident {
 }
 export interface ExperimentOverview extends ExperimentSummary {
   failedCall?: { callId: string; attemptId: string };
+  official?: {
+    score: number;
+    testScore: number | null;
+    adoptionCount: number;
+    pendingValidations: number;
+  };
+  /** Absent when the experiment predates explicit Reflection switch recording. */
+  reflectionEnabled?: boolean;
+  memoryLibrary?: string | null;
   watchdog?: WatchdogIncident[];
   /** Experiment-local mode and optional overrides recorded at run time. Older runs can omit this. */
   watchdogConfig?:
@@ -51,7 +74,16 @@ export interface CallSummary {
   /** Full history key for the attempt currently represented by this row. */
   attemptId?: string;
   revisionRef?: string | null;
+  policyRevisionRef?: string;
   memoryRef?: string | null;
+  memory?: {
+    library: string;
+    status: string;
+    reason: string;
+    durationMs: number;
+    toolCalls: number;
+    injected: number;
+  };
   /** Persisted runtime evolution trigger location, separate from the call execution path. */
   triggerPath?: string | null;
   callId: string;
@@ -73,6 +105,18 @@ export interface AttemptSummary extends CallSummary {
   reusedByAttemptIds?: string[];
 }
 export interface CallDetail extends CallSummary {
+  memoryFindings?: {
+    id: string;
+    experienceId: string;
+    topic: string;
+    finding: string;
+    updatedAt: string;
+    advice: string | null;
+    conditions: string | null;
+    injected?: number;
+    total?: number;
+  }[];
+  memoryQueries?: { name: string; status: string; input: string }[];
   input: JsonPreview | null;
   output: JsonPreview | null;
 }

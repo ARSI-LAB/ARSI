@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { randomUUID } from 'node:crypto';
@@ -27,10 +41,8 @@ import {
   runEvaluatorCleanup,
   recordCleanupInput,
 } from '../../src/plugins/shared/evaluator-adapter/cleanup.js';
-import {
-  createAgentbench,
-  prepareEvaluationConfig,
-} from '../../src/plugins/evaluator-agentbench/service.js';
+import { createAgentbench } from '../../src/plugins/evaluator-agentbench/service.js';
+import { prepareEvaluationConfig } from '../../src/plugins/shared/evaluator-adapter/harness-config.js';
 import { withBindingInstance } from '../../src/runtime/manager/instances.js';
 import { agentbenchDefinition } from '../../src/plugins/evaluator-agentbench/index.js';
 import { operatorbenchDefinition } from '../../src/plugins/evaluator-operatorbench/index.js';
@@ -39,13 +51,15 @@ import { registerBuiltins } from '../../src/runtime/builtins.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
 const agentCleanup = {
-  binding: { id: 'agent-evaluator', kind: 'agentbundle' },
+  binding: { id: 'agent-evaluator', kind: 'harness' },
 } as const;
 
 async function fixture(t: test.TestContext) {
   const dataDirectory = await mkdtemp(join(tmpdir(), 'rsi-evaluator-cleanup-'));
   t.after(() => rm(dataDirectory, { recursive: true, force: true }));
   const network = join(dataDirectory, 'network.yaml');
+  const sharedResources = join(dataDirectory, 'shared-resources');
+  await mkdir(sharedResources);
   await writeFile(network, '{}\n');
   for (const [key, value] of Object.entries({
     EVALUATOR_NETWORK_CONFIG: network,
@@ -63,7 +77,7 @@ async function fixture(t: test.TestContext) {
   const experimentId = 'cleanup-test';
   const kind = `evaluator-cleanup-${experimentId}`;
   await facts.write('definitions', experimentId, {
-    recipe: { application: { plugin: 'application.agentbundle' } },
+    recipe: { application: { plugin: 'application.harness' } },
   });
   const context = new RuntimeContext().extend({
     experimentId,
@@ -94,6 +108,7 @@ async function fixture(t: test.TestContext) {
     const input = prepareEvaluationConfig(
       {
         benchmark: { name: 'terminalbench', version: '4.0' },
+        evaluation: { solver: { name: 'codex' } },
         services: {
           default: {
             model: 'fixture',
@@ -108,9 +123,10 @@ async function fixture(t: test.TestContext) {
         directory,
         taskIds: ['fixture-task'],
         execution: {
+          resourceDigest: 'fixture',
           directory: workspaceRef
             ? join(dataDirectory, 'workspaces', workspaceRef, 'files')
-            : dataDirectory,
+            : sharedResources,
         },
       },
     );
@@ -118,7 +134,7 @@ async function fixture(t: test.TestContext) {
     const path = join(directory, 'evaluator.json');
     await writeFile(path, JSON.stringify(input));
     await recordCleanupInput(
-      { context: call, kind: 'agentbundle', workspaceRef },
+      { context: call, kind: 'harness', workspaceRef },
       path,
       process.env,
     );
@@ -351,7 +367,7 @@ test('manual preview reports an unverified receipt and leaves both bindings unto
   const paths: string[] = [];
   const results = await runEvaluatorCleanup(
     f.context,
-    { binding: { id: peer.bindingId, kind: 'agentbundle' }, dryRun: true },
+    { binding: { id: peer.bindingId, kind: 'harness' }, dryRun: true },
     async (options) => {
       assert.equal(options.execute, false);
       paths.push(options.configPath);
@@ -527,7 +543,7 @@ test('operator cleanup uses its call-owned kernel manifest and local evaluations
   const issued: string[] = [];
   await runEvaluatorCleanup(
     context,
-    { binding: { id: context.bindingId, kind: 'agentbundle' } },
+    { binding: { id: context.bindingId, kind: 'harness' } },
     async () => assert.fail('AgentBench consumed a kernel input'),
   );
   assert.deepEqual((await f.read(callId)).attempts, []);

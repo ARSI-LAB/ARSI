@@ -1,3 +1,18 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+import { nativeTask } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import {
   withAgentToolServer,
@@ -6,10 +21,7 @@ import {
 import { withAgentExecutionTimeout } from '../../shared/agent-deadline.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { observeNative } from '../shared/native-agent/observe.js';
-import {
-  resolveNativeOptions,
-  nativeSessionOptions,
-} from '../shared/native-agent/options.js';
+import { resolveNativeSessionOptions } from '../shared/native-agent/options.js';
 import {
   AgentOutputError,
   AgentSessionUnavailableError,
@@ -40,13 +52,10 @@ export const createAgentDsh: OperationDefinition<
     async execute(request, context) {
       if (request.role !== undefined)
         throw new Error('For DSH role delegation, use native subagents');
-      const { args, diagnosticValues } = resolveNativeOptions(
+      const { args: options, diagnosticValues } = resolveNativeSessionOptions(
         config.options,
         configSchema.properties.options,
         'agent.dsh config.options',
-      );
-      const options = nativeSessionOptions(
-        args,
         'dsh',
         context,
         request.sessionId,
@@ -91,12 +100,6 @@ export const createAgentDsh: OperationDefinition<
                   },
                 ]
               : []),
-            ...['credentials', 'authorization', 'deepseek-account'].map(
-              (id) => ({
-                id,
-                disabled: false,
-              }),
-            ),
             {
               id: 'agent-instructions',
               disabled: false,
@@ -129,7 +132,7 @@ export const createAgentDsh: OperationDefinition<
               ? [...options, '--session-id', request.sessionId]
               : options,
             patch,
-            request.message,
+            nativeTask(request),
             async (line) => {
               const event = object(JSON.parse(line));
               if (event.type === 'session') {
@@ -212,8 +215,10 @@ export const createAgentDsh: OperationDefinition<
         options,
         context,
         (directory, remember) =>
-          withAgentToolServer(request, context, (endpoint) =>
-            run(directory, remember, endpoint),
+          withAgentToolServer(
+            request,
+            context.extend({ agentProject: directory }),
+            (endpoint) => run(directory, remember, endpoint),
           ),
       );
     },

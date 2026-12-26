@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test, { after, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -5,7 +19,10 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CommanderError } from 'commander';
-import type { FactStore } from '../../src/contracts/index.js';
+import type {
+  FactStore,
+  RuntimeEvolutionKind,
+} from '../../src/contracts/index.js';
 import { runCommand } from '../../src/entries/cli/commands.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
@@ -224,8 +241,7 @@ test('CLI dispatches experiment actions and nested snapshot actions', async (t) 
   const cancel = t.mock.method(manager, 'cancel', async () => {});
   t.mock.method(manager, 'get', async (id: string) => ({ experiment: id }));
   t.mock.method(manager, 'list', async () => [{ experiment: 'exp' }]);
-  const revisions = manager.reflection();
-  t.mock.method(manager, 'reflection', () => revisions);
+  const revisions = manager.snapshots('reflection');
   t.mock.method(revisions, 'list', async (id?: string) => [
     { id: id ?? 'all' },
   ]);
@@ -243,8 +259,10 @@ test('CLI dispatches experiment actions and nested snapshot actions', async (t) 
     assert.equal(result.exitCode, 0);
     return JSON.parse(result.stdout ?? '');
   };
-  const memories = manager.memory();
-  t.mock.method(manager, 'memory', () => memories);
+  const memories = manager.snapshots('memory');
+  t.mock.method(manager, 'snapshots', (kind: RuntimeEvolutionKind) =>
+    kind === 'memory' ? memories : revisions,
+  );
   t.mock.method(
     memories,
     'apply',

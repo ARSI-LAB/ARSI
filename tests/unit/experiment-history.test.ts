@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import {
   acquireResourceGate,
   blockingExperiments,
@@ -1063,8 +1077,8 @@ test('a truncated sibling is marked unreadable without breaking named evolution 
     manager.artifactsFor,
     manager.directory,
   );
-  assert.deepEqual(await manager.memory().list('test'), []);
-  assert.deepEqual(await manager.reflection().list('test'), []);
+  assert.deepEqual(await manager.snapshots('memory').list('test'), []);
+  assert.deepEqual(await manager.snapshots('reflection').list('test'), []);
   assert.equal(
     (await queries.experiments()).items.find((item) => item.id === 'sibling')
       ?.status,
@@ -1078,14 +1092,20 @@ test('a truncated sibling is marked unreadable without breaking named evolution 
   };
   await manager.records('test').write('memory-revisions', 'saved', revision);
   const preview = await manager
-    .memory()
+    .snapshots('memory')
     .show('saved', { experimentId: 'test' });
   assert.equal(preview.memoryID, 'saved');
   assert.equal(preview.applicationAllowed, false);
   assert.match(JSON.stringify(preview.restrictions), /workspace safety/);
-  await assert.rejects(manager.memory().apply('saved'), /Truncated committed/);
+  await assert.rejects(
+    manager.snapshots('memory').apply('saved'),
+    /Truncated committed/,
+  );
   await assert.rejects(manager.list(), /Truncated committed/);
-  await assert.rejects(manager.memory().list('sibling'), /Truncated committed/);
+  await assert.rejects(
+    manager.snapshots('memory').list('sibling'),
+    /Truncated committed/,
+  );
 });
 
 test('attempt selection keeps failed inputs, instructions, traces and payloads under their original owner', async (t) => {

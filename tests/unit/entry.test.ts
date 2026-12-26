@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { FileFacts, FileArtifacts } from '../../src/runtime/storage/index.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -23,14 +37,14 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
       'agent.opencode',
       'agent.pi',
       'agent.trae',
-      'application.agentbundle',
+      'application.harness',
       'application.inference',
       'application.kernel',
       'evaluator.agentbench',
       'evaluator.gym',
       'evaluator.inferencebench',
       'evaluator.operatorbench',
-      'memory.agent',
+      'memory.experience',
       'proposer.agent',
       'proposer.grid',
       'proposer.operator',
@@ -44,8 +58,10 @@ test('HTTP catalog exposes the registered kernel plugins and operator search Pol
     ]);
     assert.deepEqual(catalog.policies.sort(), [
       'policy.gepa',
+      'policy.greedy',
       'policy.gym-rsi',
       'policy.harness2',
+      'policy.memory.dreaming',
       'policy.operator-search',
       'policy.parameter-agent',
       'policy.parameter-grid',
@@ -100,11 +116,8 @@ test('HTTP exposes catalog and rejects cross-origin mutation before dispatch', a
   let cancellations = 0;
   const server = await createServer({
     manager: {
-      memory: () => {
-        throw new Error('Unexpected Memory application');
-      },
-      reflection: () => {
-        throw new Error('Unexpected reflection call');
+      snapshots: (kind) => {
+        throw new Error('Unexpected snapshot access for ' + kind);
       },
       facts: new FileFacts(join(directory, 'facts')),
       artifactsFor: () => new FileArtifacts(join(directory, 'artifacts')),
@@ -173,15 +186,15 @@ test('public dashboard serves external reads and rejects every control before va
   }
   await runtime.manager.facts.write('experiments', 'demo', { id: 'demo' });
   await runtime.manager.facts.write('experiments', 'other', { id: 'other' });
-  for (const [kind, collection, service] of [
-    ['revisions', 'revisions', 'reflection'],
-    ['memories', 'memory-revisions', 'memory'],
+  t.mock.method(runtime.manager, 'snapshots', () => {
+    throw new Error('Public preview must not inspect local files');
+  });
+  for (const [kind, collection] of [
+    ['revisions', 'revisions'],
+    ['memories', 'memory-revisions'],
   ] as const) {
     await runtime.manager.facts.write(collection, 'version', {
       experimentId: 'demo',
-    });
-    t.mock.method(runtime.manager, service, () => {
-      throw new Error('Public preview must not inspect local files');
     });
     const previewPath = (id: string) =>
       `/api/observation/experiments/${id}/${kind}/version/application?targetDir=export`;

@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { readFile, stat, writeFile } from 'node:fs/promises';
@@ -593,16 +607,26 @@ test('manual cleanup awaits each distinct binding in this experiment’s saved R
 test('cleanup reports initialization failures per binding and retries after the dependency recovers', async (t) => {
   let ready = false;
   const seen: string[] = [];
+  const previous = process.env.RSI_CLEANUP_FIXTURE;
+  process.env.RSI_CLEANUP_FIXTURE = 'secret-for-initialization';
+  t.after(() => {
+    if (previous === undefined) delete process.env.RSI_CLEANUP_FIXTURE;
+    else process.env.RSI_CLEANUP_FIXTURE = previous;
+  });
   const f = await managerFixture(async () => ({}), {
     bindings: {
       unused: {
         plugin: 'test.driver',
-        config: { apiKey: 'secret-for-initialization' },
+        config: { apiKey: '${RSI_CLEANUP_FIXTURE}' },
       },
     },
     driverEvents(events, config, ctx) {
-      if (ctx.bindingId === 'unused' && !ready)
-        throw new Error('Dependency offline: ' + config.apiKey);
+      if (ctx.bindingId === 'unused' && !ready) {
+        assert.equal(config.apiKey, '${RSI_CLEANUP_FIXTURE}');
+        throw new Error(
+          'Dependency offline: ' + process.env.RSI_CLEANUP_FIXTURE,
+        );
+      }
       events.on('rsi/cleanup', () => {
         seen.push(ctx.bindingId);
         return [];

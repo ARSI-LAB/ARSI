@@ -1,7 +1,22 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runCommand } from '../../src/entries/cli/commands.js';
 import {
+  interruptedAttempts,
   interruptedCalls,
   passedInterruptedCalls,
   saveIncident,
@@ -35,10 +50,22 @@ test('process exit evidence includes nested non-Agent receipts and their unfinis
     await facts.write('calls', receipt.callId, receipt);
   const ids = await interruptedCalls(facts, 'test');
   assert.deepEqual(ids.sort(), ['evaluator', 'parent']);
-  await facts.write('calls', 'parent', { ...parent, status: 'succeeded' });
-  assert.equal(await passedInterruptedCalls(facts, ids), false);
+  const attempts = await interruptedAttempts(facts, [...ids, 'completed']);
+  assert.deepEqual(attempts, { parent: 'parent', evaluator: 'evaluator' });
+  await facts.write('calls', 'parent', {
+    ...parent,
+    status: 'succeeded',
+    attemptId: 'next',
+  });
+  assert.equal(await passedInterruptedCalls(facts, attempts), false);
   await facts.write('calls', 'evaluator', { ...child, status: 'succeeded' });
-  assert.equal(await passedInterruptedCalls(facts, ids), true);
+  assert.equal(await passedInterruptedCalls(facts, attempts), false);
+  await facts.write('calls', 'evaluator', {
+    ...child,
+    status: 'succeeded',
+    attemptId: 'next',
+  });
+  assert.equal(await passedInterruptedCalls(facts, attempts), true);
 });
 
 test('CLI lists a startup-only experiment and shows the blocked diagnosis with or without --checkpoint', async (t) => {

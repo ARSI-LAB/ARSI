@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import { ViewBoundary } from '../../components/view-boundary';
 import { TraceInspector } from './trace-inspector';
 import { PluginCallSummary } from './plugin-call-summary';
@@ -14,6 +28,7 @@ import {
   parseAttempts,
   type MeasurementSummary,
   type CallSummary,
+  type CallDetail,
 } from '../../api/observation-client';
 import { route } from '../../app/routing';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
@@ -93,6 +108,96 @@ function useAttempt(
   };
 }
 
+function MemoryActivity({
+  current,
+  detail,
+}: {
+  current: CallSummary;
+  detail?: CallDetail | null;
+}): React.JSX.Element | null {
+  const memory = detail?.memory ?? current.memory;
+  const queries = detail?.memoryQueries;
+  const findings = detail?.memoryFindings;
+  const reviewing = current.bindingId === '_recommender';
+  if (!memory && !reviewing) return null;
+  return (
+    <section
+      aria-label={reviewing ? 'Recommender queries' : 'Memory recommendation'}
+      className="call-metadata call-memory"
+    >
+      {memory ? (
+        <>
+          <h4>Memory recommendation · {memory.status}</h4>
+          <p>{memory.reason}</p>
+          <p className="muted">
+            <a
+              className="text-link"
+              href={route(null, 'memory', undefined, undefined, {
+                library: memory.library,
+              })}
+            >
+              {memory.library}
+            </a>
+            {' · '}
+            {memory.injected} injected · {memory.toolCalls} tool calls ·{' '}
+            {memory.durationMs} ms
+          </p>
+          {findings?.length ? (
+            <details>
+              <summary>Injected findings ({findings.length})</summary>
+              <ol>
+                {findings.map((item) => (
+                  <li key={item.id}>
+                    <a
+                      className="text-link"
+                      href={route(null, 'memory', undefined, undefined, {
+                        library: memory.library,
+                        topic: item.experienceId,
+                      })}
+                    >
+                      {item.topic}
+                    </a>
+                    {item.total !== undefined ? (
+                      <span className="muted">
+                        {' '}
+                        · {item.injected} of {item.total} findings
+                      </span>
+                    ) : null}
+                    <p>{item.finding}</p>
+                    {item.conditions ? <pre>{item.conditions}</pre> : null}
+                    {item.advice ? <p>{item.advice}</p> : null}
+                    <span className="muted">
+                      Updated <Timestamp value={item.updatedAt} />
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </details>
+          ) : null}
+        </>
+      ) : null}
+      <details>
+        <summary>
+          {reviewing ? 'Recommender queries' : 'Agent lookups'} (
+          {queries?.length ?? 0})
+        </summary>
+        {queries?.length ? (
+          <ol>
+            {queries.map((query, index) => (
+              <li key={index}>
+                <code>{query.name}</code> · {query.status}
+                {query.input !== '{}' ? <pre>{query.input}</pre> : null}
+              </li>
+            ))}
+          </ol>
+        ) : (
+          <p className="muted">No Memory lookups recorded for this session.</p>
+        )}
+      </details>
+    </section>
+  );
+}
+
 function AgentSession({
   id,
   agent,
@@ -107,6 +212,14 @@ function AgentSession({
     agent.callId,
     agent,
     ownerAttemptId,
+  );
+  const memory = useObservation(
+    agent.memory || agent.bindingId === '_recommender' || attempt?.memory
+      ? callPath
+      : null,
+    parseCallDetail,
+    agent.finishedAt ? null : 4000,
+    !!agent.finishedAt,
   );
   if (ownerAttemptId && !attempt)
     return (
@@ -129,6 +242,8 @@ function AgentSession({
         <Status value={current.status} />
       </div>
       {picker}
+      <Feedback {...memory} />
+      <MemoryActivity current={current} detail={memory.data} />
       <TraceInspector
         key={callPath}
         callPath={callPath}
@@ -159,10 +274,12 @@ function CallPayload({
   const children = calls.filter(
     (item) => isAgentCall(item) && ownerCallId(item, calls) === callId,
   );
-  const [agentId, setAgentId] = React.useState(children[0]?.callId ?? '');
+  const [agentId, setAgentId] = React.useState('');
   const agent = isAgentCall(summary)
     ? summary
-    : (children.find((item) => item.callId === agentId) ?? children[0]);
+    : (children.find((item) => item.callId === agentId) ??
+      children.find((item) => item.bindingId !== '_recommender') ??
+      children[0]);
   const summaryPayload =
     !!summary && /^(selector|application)\./.test(summary.pluginId);
   const result = useObservation(
@@ -206,6 +323,7 @@ function CallPayload({
             <p className="error-notice">{current.error}</p>
           ) : null}
           <p className="muted">{identity?.plugins}</p>
+          <MemoryActivity current={current} detail={result.data} />
           <details className="call-metadata">
             <summary>Call information</summary>
             <dl className="facts">
@@ -238,7 +356,7 @@ function CallPayload({
                     <dt>
                       {kind === 'memory'
                         ? 'Memory snapshot'
-                        : 'Resource revision'}
+                        : 'Reflection revision'}
                     </dt>
                     <dd>
                       <a
@@ -254,6 +372,22 @@ function CallPayload({
                   </React.Fragment>
                 ) : null;
               })}
+              {current.policyRevisionRef &&
+              current.policyRevisionRef !== current.revisionRef ? (
+                <>
+                  <dt>Policy revision</dt>
+                  <dd>
+                    <a
+                      className="text-link"
+                      href={route(id, 'evolution', undefined, undefined, {
+                        revision: current.policyRevisionRef,
+                      })}
+                    >
+                      {current.policyRevisionRef}
+                    </a>
+                  </dd>
+                </>
+              ) : null}
               <dt>Started</dt>
               <dd>
                 <Timestamp value={current.startedAt} />
@@ -281,15 +415,21 @@ function CallPayload({
                   (parent) =>
                     parent.callId === item.parentCallId && isAgentCall(parent),
                 );
+                const reviewing = item.bindingId === '_recommender';
                 const siblings = children.filter(
                   (child) =>
+                    (child.bindingId === '_recommender') === reviewing &&
                     calls.some(
                       (parent) =>
                         parent.callId === child.parentCallId &&
                         isAgentCall(parent),
                     ) === isSubagent,
                 );
-                const label = isSubagent ? 'Sub-agent' : 'Main agent';
+                const label = reviewing
+                  ? 'Recommender'
+                  : isSubagent
+                    ? 'Sub-agent'
+                    : 'Main agent';
                 return (
                   <button
                     key={item.callId}

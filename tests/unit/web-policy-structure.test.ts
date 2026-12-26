@@ -1,3 +1,17 @@
+// Copyright 2026 Huawei Technologies Co., Ltd.
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
@@ -114,11 +128,8 @@ async function fixture(
       artifactsFor: () => artifacts,
       list: () => facts.list('experiments'),
       get: (id) => facts.read('experiments', id),
-      memory: () => {
-        throw new Error('Unexpected Memory application');
-      },
-      reflection: () => {
-        throw new Error('A structure read must not activate Reflection');
+      snapshots: (kind) => {
+        throw new Error('Unexpected snapshot access for ' + kind);
       },
       cancel: async () => {
         throw new Error('A structure read must not cancel an experiment');
@@ -270,6 +281,8 @@ test('Policy structure HTTP distinguishes missing, unsupported and corrupt snaps
   invalidReflection.reflection = { secret: privateValue };
   const missingOutput = structuredClone(original);
   delete object(missingOutput.policy).output;
+  const mixedPolicy = structuredClone(original);
+  object(mixedPolicy.policy).typescript = privateValue;
   const variants: [JsonObject, string][] = [
     [
       relock({ ...original, schemaVersion: 'rsi.definition-lock/future' }),
@@ -284,6 +297,7 @@ test('Policy structure HTTP distinguishes missing, unsupported and corrupt snaps
       'invalid-source',
     ],
     [relock(missingOutput), 'invalid-source'],
+    [relock(mixedPolicy), 'invalid-source'],
   ];
   for (const [lock, category] of variants) {
     await facts.write('definitions', experimentId, lock);
@@ -500,4 +514,71 @@ test('Policy structure HTTP redacts preview paths and excludes sensitive compute
       }),
     /Invalid Policy range preview bounds/,
   );
+});
+
+test('historical graphs stay scoped to their experiment and never substitute live settings for a missing snapshot', async (t) => {
+  const { directory, facts, artifacts, server } = await fixture(t);
+  await facts.write('definitions', experimentId, savedDefinition(directory));
+  const resourceRef = await artifacts.putJson({
+    kind: 'file-tree',
+    files: [
+      {
+        path: 'parameters/worker.json',
+        mode: 420,
+        base64: Buffer.from(JSON.stringify({ '/size': 9 })).toString('base64'),
+      },
+    ],
+  });
+  const revision = {
+    experimentId,
+    ref: 'rev',
+    kind: 'generated',
+    resourceRef,
+    targetRules: { worker: { config: ['/size'] } },
+    strategy: {
+      triggers: {},
+      body: {
+        state_schema: { type: 'object' },
+        state: {},
+        steps: [
+          {
+            id: 'repair',
+            type: 'invoke',
+            use: 'worker',
+            with: { note: privateValue },
+          },
+        ],
+        output: {},
+      },
+    },
+  };
+  await facts.write('revisions', 'rev', revision);
+  await facts.write('revisions', 'foreign', {
+    ...revision,
+    experimentId: 'another',
+    ref: 'foreign',
+  });
+  await facts.write('revisions', 'missing', {
+    ...revision,
+    resourceRef: 'artifact:' + '0'.repeat(64),
+    ref: 'missing',
+  });
+  const before = await storedFiles(directory);
+  const response = await server.inject(endpoint + '?revision=rev');
+  assert.equal(response.statusCode, 200);
+  assert.ok(!response.body.includes(privateValue));
+  const graph = parsePolicyStructure(response.json());
+  assert.equal(graph.source.snapshot, 'revision');
+  assert.equal(graph.steps[0]?.localId, 'repair');
+  assert.equal(object(graph.bindings[0]?.configuration).size, 9);
+  assert.equal(
+    (await server.inject(endpoint + '?revision=foreign')).statusCode,
+    404,
+  );
+  const missing = parsePolicyStructure(
+    (await server.inject(endpoint + '?revision=missing')).json(),
+  );
+  assert.equal(missing.steps.length, 0);
+  assert.equal(missing.diagnostics[0]?.category, 'missing-source');
+  assert.equal(await storedFiles(directory), before);
 });

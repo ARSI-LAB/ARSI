@@ -47,7 +47,12 @@ export async function requestJsonProposal(
   );
   const result = await context.invokeAgent(
     config.agentRef ?? 'agent.default',
-    request,
+    input.observations?.trainingAnalysis
+      ? {
+          ...request,
+          message: `Training observations to check against the supplied evidence\n${JSON.stringify(input.observations.trainingAnalysis)}\n\n${request.message}`,
+        }
+      : request,
     {
       async missingDelivery(_accepted, text, signal) {
         let proposal: Proposal;

@@ -12,6 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { candidatePatch } from '../../src/runtime/evolution/candidate-evidence.js';
+import { evidenceReadLimit } from '../../src/runtime/services/facts/evidence.js';
+
 import { operatorSummaryEvidence } from '../../src/plugins/summarizer-operator/evidence.js';
 import type { SummaryEvidence } from '../../src/contracts/models/summary-evidence.js';
 import { FileAgentRecorder } from '../../src/runtime/storage/agent-records.js';
@@ -19,6 +22,7 @@ import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
+  truncate,
   mkdir,
   readFile,
   readdir,
@@ -1726,4 +1730,177 @@ test('Reflection checks the actual Memory evidence and its ancestors before admi
   });
   assert.deepEqual(result.callIds, ['train']);
   assert.doesNotMatch(JSON.stringify(snapshot), /HELD_OUT/);
+});
+
+async function measuredObservation(t: TestContext, size: number) {
+  const f = await fixture(t);
+  const large = await f.artifacts.putJson('placeholder');
+  await truncate(
+    join(f.root, 'artifacts', large.slice(9) + '.json'),
+    evidenceReadLimit + 1,
+  );
+  const small = await f.artifacts.putJson({
+    kind: 'file-tree',
+    files: [
+      {
+        path: 'stdout.txt',
+        mode: 0o644,
+        base64: Buffer.from('useful output' + 'x'.repeat(size)).toString(
+          'base64',
+        ),
+      },
+    ],
+  });
+  const evidenceIndexRef = await f.artifacts.putJson({
+    entries: [small, large].map((artifactRef) => ({
+      kind: 'trajectory',
+      access: 'execution',
+      integrity: 'complete',
+      artifactRef,
+    })),
+  });
+  await f.facts.write('measurements', 'measurement', {
+    schemaVersion: 'rsi.measurement/v1',
+    ref: 'measurement',
+    experimentId: 'experiment',
+    evidenceIndexRef,
+  });
+  await f.call('observer', 'proposer', 1, {
+    output: { candidateRef: 'candidate', measurementRef: 'measurement' },
+  });
+  return { f, large };
+}
+
+test('Oversized candidate snapshots leave a reference and preserve smaller observations', async (t) => {
+  const { f, large } = await measuredObservation(t, 0);
+  const context = f.context.extend({
+    signal: t.signal,
+    readCandidate: async (ref) => ({
+      ref,
+      parentRef: null,
+      artifactRef: large,
+      experimentId: 'experiment',
+    }),
+  });
+  const { snapshot } = await f.collect('large-candidate', 2, {
+    context,
+    view: 'execution',
+    observe: { bindings: ['proposer'], includeCandidateDiffs: true },
+  });
+  const files = object(snapshot.files);
+  const comparison = JSON.parse(
+    string(files['context/evolution/comparisons.json']),
+  ).candidates[0];
+  const omission = {
+    candidateRef: 'candidate',
+    artifactRef: large,
+    omitted: 'candidate archive exceeds evidence read limit',
+  };
+  assert.deepEqual(comparison, { ...omission, parentRef: null, diffs: [] });
+  assert.deepEqual(await candidatePatch(context, 'candidate'), omission);
+  assert.match(JSON.stringify(files), /useful output/);
+});
+
+test('Execution files cannot starve the index of omitted archives', async (t) => {
+  const { f, large } = await measuredObservation(t, 1850);
+  const { snapshot } = await f.collect('bounded-archive', 2, {
+    view: 'execution',
+    maxBytes: 4096,
+  });
+  const files = object(snapshot.files);
+  const index = JSON.parse(
+    string(files['context/evolution/evaluation-index.json']),
+  );
+  assert.match(JSON.stringify(index), new RegExp(large));
+  assert.match(JSON.stringify(index), /"truncated":true/);
+  assert.match(JSON.stringify(files), /useful output/);
+  assert.ok(
+    Object.values(files).reduce<number>(
+      (sum, v) => sum + Buffer.byteLength(string(v)),
+      0,
+    ) <= 4096,
+  );
+});
+
+test('Candidate snapshots share the window allowance and leave small measurements readable', async (t) => {
+  const { f } = await measuredObservation(t, 0);
+  const refs = new Map<string, string>();
+  for (let i = 0; i < 5; i++) {
+    const ref = 'c' + i;
+    const artifact = await f.artifacts.putJson({
+      kind: 'file-tree',
+      files: [
+        {
+          path: ref,
+          mode: 0o644,
+          base64: Buffer.alloc(4500, i).toString('base64'),
+        },
+      ],
+    });
+    refs.set(ref, artifact);
+    await f.call('call' + i, 'proposer', i + 2, {
+      output: { candidateRef: ref },
+    });
+  }
+  const context = f.context.extend({
+    signal: t.signal,
+    readCandidate: async (ref) => ({
+      ref,
+      experimentId: 'experiment',
+      parentRef: null,
+      artifactRef: refs.get(ref) ?? refs.get('c0')!,
+    }),
+  });
+  const { snapshot } = await f.collect('window-budget', 8, {
+    context,
+    maxBytes: 16384,
+    view: 'execution',
+    observe: { bindings: ['proposer'], includeCandidateDiffs: true },
+  });
+  const files = object(snapshot.files);
+  const candidates: JsonObject[] = JSON.parse(
+    string(files['context/evolution/comparisons.json']),
+  ).candidates;
+  assert.ok(candidates.some((c) => !c.omitted));
+  assert.ok(
+    candidates.some((c) => c.omitted && c.artifactRef === refs.get('c4')),
+  );
+  assert.match(JSON.stringify(files), /useful output/);
+});
+
+test('Compact evaluation index keeps the longest fitting prefix and counts remaining references', async (t) => {
+  const f = await fixture(t);
+  const refs = await Promise.all(
+    [1, 2, 3].map((i) => f.artifacts.putJson({ i })),
+  );
+  const evidenceIndexRef = await f.artifacts.putJson({
+    entries: refs.map((artifactRef) => ({
+      kind: 'trajectory',
+      access: 'execution',
+      integrity: 'complete',
+      artifactRef,
+    })),
+  });
+  await f.facts.write('measurements', 'measurement', {
+    schemaVersion: 'rsi.measurement/v1',
+    ref: 'measurement',
+    experimentId: 'experiment',
+    evidenceIndexRef,
+  });
+  await f.call('observer', 'proposer', 1, {
+    output: { measurementRef: 'measurement', reason: 'x'.repeat(2048) },
+  });
+  const { snapshot } = await f.collect('compact', 2, {
+    view: 'execution',
+    maxBytes: 1280,
+  });
+  const text = string(
+    object(snapshot.files)['context/evolution/evaluation-index.json'],
+  );
+  assert.ok(Buffer.byteLength(text) <= 256);
+  assert.deepEqual(JSON.parse(text), {
+    truncated: true,
+    omittedArtifactRefs: refs.slice(0, 2),
+    remainingRefs: 1,
+  });
 });

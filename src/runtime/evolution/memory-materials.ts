@@ -24,7 +24,10 @@ import { secretValues } from '../../shared/secrets.js';
 import { readAgentTrace } from '../storage/agent-records.js';
 import { bodyKeys, candidateLinks } from '../storage/history.js';
 import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
-import { projectMeasurementTrainingFeedback } from '../services/facts/evidence.js';
+import {
+  evidenceReadLimit,
+  projectMeasurementTrainingFeedback,
+} from '../services/facts/evidence.js';
 import { measuredEnvironment, memoryProjection } from './memory-visibility.js';
 import {
   containsFeedback,
@@ -119,6 +122,7 @@ async function measurementMaterials(
   config: MemoryConfig,
   ref: string,
   owner: string,
+  projectionBudget: { remaining: number },
   { entries, add }: Catalog,
 ): Promise<void> {
   const m = await context.readMeasurement(ref);
@@ -175,10 +179,22 @@ async function measurementMaterials(
       measurements: [m],
       artifacts,
       view: 'execution',
+      projectionBudget,
       onFile: (path, content) => add(ref + ' ' + path, 'execution', content),
     });
+    const omitted =
+      Array.isArray(evidence.measurements) &&
+      evidence.measurements.some((row) => {
+        const entries = object(row).entries;
+        return (
+          Array.isArray(entries) &&
+          entries.some((entry) => object(entry).truncated === true)
+        );
+      });
     add(
-      'execution evidence index ' + ref,
+      'execution evidence index ' +
+        ref +
+        (omitted ? ' (files omitted by evidence budget)' : ''),
       'execution',
       evidence.measurements,
       indexPosition,
@@ -190,6 +206,7 @@ async function attemptMaterials(
   ctx: RuntimeContext,
   config: MemoryConfig,
   attempt: MemoryAttempt,
+  projectionBudget: { remaining: number },
   catalog: Catalog,
 ): Promise<void> {
   const { add } = catalog;
@@ -239,7 +256,7 @@ async function attemptMaterials(
       });
     }
     for (const ref of candidates) {
-      const diff = await candidatePatch(ctx, ref);
+      const diff = await candidatePatch(ctx, ref, projectionBudget);
       if (diff !== undefined) add('candidate diff ' + ref, 'execution', diff);
     }
     if (attempt.trace) {
@@ -291,6 +308,7 @@ async function attemptMaterials(
       config,
       ref,
       string(receipt.callId),
+      projectionBudget,
       catalog,
     );
 }
@@ -358,6 +376,13 @@ export class MemoryMaterials {
     source: MemorySource,
   ): Promise<MaterialList> {
     const materials: CatalogEntry[] = [];
+    const projectionBudget = {
+      remaining: Math.min(
+        evidenceReadLimit,
+        this.config.budget.evidenceBytes ?? Infinity,
+        this.context.scope?.limits.evidenceBytes ?? Infinity,
+      ),
+    };
     const catalog = (attemptId: string | null): Catalog => ({
       entries: materials,
       add: (name, view, value, position = materials.length) => {
@@ -383,6 +408,7 @@ export class MemoryMaterials {
         this.context,
         this.config,
         attempt,
+        projectionBudget,
         catalog(attempt.key),
       );
     }
@@ -394,6 +420,7 @@ export class MemoryMaterials {
         this.config,
         ref,
         owner,
+        projectionBudget,
         catalog(null),
       );
     }

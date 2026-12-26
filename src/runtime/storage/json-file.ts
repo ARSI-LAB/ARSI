@@ -64,6 +64,8 @@ async function parseLargeFile(file: FileHandle): Promise<unknown> {
   return assembler.current;
 }
 
+export class ArtifactSizeError extends Error {}
+
 /** The file tree or evidence map may exceed V8's string limit in aggregate. */
 export async function readStoredJson(
   path: string,
@@ -73,7 +75,7 @@ export async function readStoredJson(
   try {
     const { size } = await file.stat();
     if (maxBytes !== undefined && size > maxBytes)
-      throw new Error('Artifact exceeds the dashboard size limit');
+      throw new ArtifactSizeError('Artifact exceeds the dashboard size limit');
     const value: unknown =
       size < 8 * 1024 * 1024
         ? JSON.parse(await file.readFile('utf8'))

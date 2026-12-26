@@ -48,17 +48,21 @@ export const createReflectionAgent: OperationDefinition<
         input.evidenceRefs,
         context,
       );
+      const permissions = input.editConstraints.evolutionPermissions;
+      const message = await renderTaskMessage(
+        context,
+        config.messageTemplates,
+        `Check the available tools and edit permissions. Use the supplied evidence to decide whether a revision would help achieve this objective.\n\n${input.goal}`,
+        evolutionTaskVariables(input.goal, evidence),
+      );
       const updated = await editResource(
         config,
         input,
         input.resourceRef,
         context,
-        await renderTaskMessage(
-          context,
-          config.messageTemplates,
-          `Check the available tools and edit permissions. Use the supplied evidence to decide whether a revision would help achieve this objective.\n\n${input.goal}`,
-          evolutionTaskVariables(input.goal, evidence),
-        ),
+        permissions
+          ? `Initial editConstraints.evolutionPermissions from the Runtime\n${JSON.stringify(permissions)}\nThe manifest covers resources and configuration only. Refresh plugin_inspect before scaffolding or binding.\n\n${message}`
+          : message,
         evidence,
         [reflectionReviewer],
       );

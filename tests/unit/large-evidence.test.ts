@@ -25,7 +25,11 @@ import {
   sameJson,
 } from '../../src/shared/json.js';
 import { readStoredJson } from '../../src/runtime/storage/json-file.js';
-import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
+import {
+  ArtifactSizeError,
+  FileArtifacts,
+  FileFacts,
+} from '../../src/runtime/storage/index.js';
 import { ExperimentFiles } from '../../src/runtime/storage/experiments.js';
 
 const hash = (text: string) => createHash('sha256').update(text).digest('hex');
@@ -90,7 +94,7 @@ test('large evidence survives immutable publication, recovery and file tree mate
   tree.files[0].path = 'changed';
   const ref = await writing;
   assert.equal(ref, 'artifact:' + hash(expected));
-  await assert.rejects(store.readJson(ref, 100), /size limit/);
+  await assert.rejects(store.readJson(ref, 100), ArtifactSizeError);
   assert.equal(await store.putJson(JSON.parse(expected)), ref);
   const workspace = join(dir, 'workspace');
   await store.materialize(ref, workspace);

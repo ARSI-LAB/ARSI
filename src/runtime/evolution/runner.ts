@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { evolutionFailures, evolutionObserver } from './health.js';
 import { grantedFields } from './schema.js';
 import { persistFact, PersistenceError } from '../storage/persistence-error.js';
 import type {
@@ -223,6 +224,7 @@ export async function runEvolutionCycle(
     await persistFact(facts, 'evolution-runs', identity, next);
     persisted = next;
   };
+  const failures = new Set<string>();
   const finish: EvolutionCycle['finish'] = async (status, data = {}) => {
     const result = readEvolutionResult({
       evolutionId: identity,
@@ -237,6 +239,17 @@ export async function runEvolutionCycle(
       reason: result.reason,
       finishedAt: new Date().toISOString(),
     });
+    if (status !== 'skipped')
+      evolutionObserver.getStore()?.(
+        {
+          kind,
+          evolutionId: identity,
+          failed:
+            status === 'rejected' &&
+            (typeof data.error === 'string' || kind === 'memory'),
+        },
+        status === 'rejected' ? failures : undefined,
+      );
     return result;
   };
   const elapsed = now() - Date.parse(startedAt);
@@ -319,13 +332,15 @@ export async function runEvolutionCycle(
         binding = '_' + kind;
       if (options.callId)
         await save('prepared', { callId: options.callId(binding, input, key) });
-      const output = await options.invoke(
-        binding,
-        input,
-        key,
-        scope,
-        validateResourceEdit,
-        memory,
+      const output = await evolutionFailures.run(failures, () =>
+        options.invoke(
+          binding,
+          input,
+          key,
+          scope,
+          validateResourceEdit,
+          memory,
+        ),
       );
       assertScope();
       return output;

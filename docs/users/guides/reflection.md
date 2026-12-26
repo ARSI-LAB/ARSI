@@ -115,9 +115,22 @@ targets:
 
 In `policy/flow.json`, steps inserted after `boundary` can run on the current visit. Steps inserted before it run on the next visit. Completed results are retained. Changed triggers start counting at the next boundary.
 
-Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. For plugin changes, check grants with `plugin_inspect`, prepare the source with `plugin_scaffold`, then run `plugin_build`, `plugin_test` and `plugin_validate`. Call `plugin_bind` after the last edit and inspect `plugin_diff`.
+The Runtime supplies initial `editConstraints.evolutionPermissions` in each Reflection input. The built-in Agent also sees it in the task message and `context/input.json`. Check resource operations, Policy, State, triggers, restore and plugin grants independently. `candidate/manifest.json` describes only resources and configuration. Official evaluation stays immutable.
+
+Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. A null `plugins` disables development. When available, `plugin_inspect` reports permitted contracts, per-binding modes, service and evidence grants, immutable bindings and `remainingSlots` after retained and staged additions. Check `canAddBinding` and refresh the draft ID and snapshot before each `plugin_scaffold` and `plugin_bind`. Run `plugin_build`, `plugin_test` and `plugin_validate` on the source before binding it. Inspect `plugin_diff` after binding. The Runtime rechecks the actual edits and grants at submission.
 
 To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
+
+### Share training analysis with a Proposer
+
+The built-in Reflection prompt asks the Agent to check whether earlier edits changed later behavior and compare prompts, Policy, State, plugins and leaving the draft unchanged. Creating a plugin is optional.
+
+For a Policy call to `contract.proposer`, the optional `observations.trainingAnalysis` object accepts `evidenceRefs` and at least one nonempty list of strings from `failureClusters`, `severeRegressions`, `recurringFailures`, `previousAttempts` and `recommendedDirections`. The whole object has an 8192-byte UTF-8 JSON limit. Every reference must identify a successful training measurement of the proposal parent, belong to the experiment and occur in the proposal's own `evidenceRefs`. The Runtime checks the training split and recipient's evidence permissions. Observations grant no new access.
+
+- For one proposal, Reflection with flow access can set the literal object in `policy/flow.json` under `with.observations.trainingAnalysis`. Copy exact references visible in the current Reflection training summary. The Runtime checks the active revision and drops the literal when none of its references apply to a later proposal. Other observations remain available.
+- For repeated analysis, a dynamic plugin can read the cited evidence and return `{ trainingAnalysis: { sourceCallId: context.callId, evidenceRefs, failureClusters } }`. Pass the entire value through `${{ steps.diagnose.output.trainingAnalysis }}` if the step is named `diagnose`. The Runtime checks the upstream call, Policy revision, exact output and authorized read receipts for that attempt.
+
+The file-editing Agent reads the object in `context/input.json`. It should verify findings against training evidence. Reflection's final reply stays in the revision record. Strategy export removes experiment-specific literal findings and preserves expressions that compute fresh analysis. The Runtime verifies provenance and access. It cannot establish that an interpretation is correct.
 
 ### `trigger` fields
 
@@ -170,7 +183,7 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
 | `budget.timeoutSeconds` | No | Integer `1`–`2147483` | No local cap | Maximum wall time in seconds for one Reflection invocation. |
-| `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. |
+| `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. The runtime limits projected files to 64 MiB and omits oversized artifacts from inline previews. Smaller configured limits take precedence. Original artifacts remain stored. |
 
 Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Limits and budgets](configuration.md#limits-and-budgets).
 

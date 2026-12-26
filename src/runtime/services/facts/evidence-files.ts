@@ -25,9 +25,12 @@ import { parseFileTree } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import { secretValues } from '../../../shared/secrets.js';
 import {
+  evidenceReadLimit,
   projectMeasurementTrainingFeedback,
   type EvidenceView,
 } from './evidence.js';
+
+import { ArtifactSizeError } from '../../storage/index.js';
 
 /** Execution consumers can take each sanitized file as it arrives and keep only the index here. */
 export async function projectEvidenceFiles(options: {
@@ -37,6 +40,8 @@ export async function projectEvidenceFiles(options: {
   maxBytes?: number;
   directory?: string;
   onFile?: (path: string, content: string, source: JsonObject) => void;
+  /** Evolution may omit large files with provenance. Full file requests remain strict. */
+  projectionBudget?: { remaining: number };
 }): Promise<JsonObject> {
   if (options.view !== 'execution' && options.view !== 'training')
     throw new Error('File evidence requires the execution or training view');
@@ -63,16 +68,29 @@ export async function projectEvidenceFiles(options: {
   )
     throw new Error('Evidence budget must be a positive safe integer');
   let bytes = 0;
-  const store = (path: string, content: string, source: JsonObject): void => {
-    if (options.onFile) return options.onFile(path, content, source);
+  const budget = options.projectionBudget;
+  const store = (
+    path: string,
+    content: string,
+    entry: JsonObject,
+    source: JsonObject,
+  ): boolean => {
+    const length = Buffer.byteLength(content);
+    if (budget && length > budget.remaining) {
+      entry.truncated = true;
+      return false;
+    }
+    if (budget) budget.remaining -= length;
     if (maxBytes !== undefined) {
-      bytes += Buffer.byteLength(content);
+      bytes += length;
       if (bytes > maxBytes)
         throw new Error(
           'Full execution evidence exceeds virtual-file byte limit',
         );
     }
-    files[path] = content;
+    if (options.onFile) options.onFile(path, content, source);
+    else files[path] = content;
+    return true;
   };
   for (let mi = 0; mi < options.measurements.length; mi++) {
     const m = options.measurements[mi];
@@ -120,8 +138,21 @@ export async function projectEvidenceFiles(options: {
       }
       let raw: JsonValue;
       try {
-        raw = await options.artifacts.readJson(e.artifactRef);
+        if (budget && budget.remaining <= 0) {
+          entry.inspection = 'uninspected';
+          entry.truncated = true;
+          continue;
+        }
+        raw = await options.artifacts.readJson(
+          e.artifactRef,
+          budget ? evidenceReadLimit : undefined,
+        );
       } catch (error) {
+        if (budget && error instanceof ArtifactSizeError) {
+          entry.inspection = 'uninspected';
+          entry.truncated = true;
+          continue;
+        }
         if (
           error &&
           typeof error === 'object' &&
@@ -152,7 +183,10 @@ export async function projectEvidenceFiles(options: {
         const safe = fullEvidenceText(content, format);
         const path = `${options.directory ?? 'context/evidence'}/${mi}/${ei}/record.txt`;
         const sourceRef = { artifactRef: e.artifactRef, pointer: '' };
-        store(path, safe.text, sourceRef);
+        if (!store(path, safe.text, entry, sourceRef)) {
+          entry.inspection = 'uninspected';
+          continue;
+        }
         entryFiles.push({
           path,
           source: sourceRef,
@@ -194,7 +228,15 @@ export async function projectEvidenceFiles(options: {
             : 'text';
         const safe = fullEvidenceText(decoded, format);
         const path = `${options.directory ?? 'context/evidence'}/${mi}/${ei}/${fi}.txt`;
-        store(path, safe.text, sourceRef);
+        if (!store(path, safe.text, entry, sourceRef)) {
+          entryFiles.push({
+            source: sourceRef,
+            inspection: 'uninspected',
+            sizeBytes: content.length,
+            truncated: true,
+          });
+          continue;
+        }
         entryFiles.push({
           path,
           source: sourceRef,

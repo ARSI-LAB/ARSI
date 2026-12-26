@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { FileArtifacts } from '../storage/index.js';
 import type { ExperimentRecords } from '../storage/experiment-records.js';
 import { executionEvidenceValue } from '../../shared/evidence-redaction.js';
 import type {
@@ -65,13 +66,19 @@ export class ExperimentFacts {
     };
   }
 
+  private async verifyPayload(ref: string): Promise<void> {
+    if (this.artifacts instanceof FileArtifacts)
+      await this.artifacts.verify(ref);
+    else await this.artifacts.readJson(ref);
+  }
+
   async recordCandidate(
     artifactRef: string,
     parentRef: string | null,
     ctx: RuntimeContext,
   ): Promise<string> {
     if (parentRef) await this.readCandidate(parentRef, ctx);
-    await this.artifacts.readJson(artifactRef);
+    await this.verifyPayload(artifactRef);
     const ref =
       'candidate-' +
       digest({ id: this.records.id, artifactRef, parentRef }).slice(0, 32);
@@ -149,6 +156,8 @@ export class ExperimentFacts {
     )
       throw new Error('readEvidence.maxBytes must be a positive safe integer');
     const fileMode = options?.format === 'files';
+    if (fileMode && options.itemIds !== undefined)
+      throw new Error('readEvidence.itemIds requires a JSON training summary');
     const evidenceLimit = Math.min(
       requestedBytes ?? Number.POSITIVE_INFINITY,
       ctx.scope?.limits.evidenceBytes ?? Number.POSITIVE_INFINITY,
@@ -201,6 +210,7 @@ export class ExperimentFacts {
       measurements,
       artifacts: this.artifacts,
       view,
+      itemIds: options?.itemIds,
       maxBytes: summaries.length
         ? Math.max(1, Math.floor(maxBytes * 0.7))
         : maxBytes,
@@ -231,7 +241,7 @@ export class ExperimentFacts {
     const payloads = new Set<string>();
     const checkPayload = async (ref: string): Promise<void> => {
       if (payloads.has(ref)) return;
-      await this.artifacts.readJson(ref);
+      await this.verifyPayload(ref);
       payloads.add(ref);
     };
     const checkTypedArtifact = (value: JsonValue): Promise<void> =>

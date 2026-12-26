@@ -95,6 +95,26 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
           const request = object(raw);
           if (string(request.message).includes('Improve the Proposer prompt')) {
             generated++;
+            const metadata = object(
+              JSON.parse(
+                await readFile(
+                  join(string(request.cwd), 'context/input.json'),
+                  'utf8',
+                ),
+              ),
+            );
+            const grants = object(
+              object(metadata.editConstraints).evolutionPermissions,
+            );
+            assert.equal(grants.plugins, null);
+            assert.equal(grants.policy, false);
+            assert.equal(grants.state, false);
+            assert.ok(Array.isArray(grants.resources));
+            assert.deepEqual(
+              grants.resources.map((r) => object(r).path),
+              ['resources/proposer/prompt'],
+            );
+            assert.ok(!JSON.stringify(grants).includes(directory));
             assert.equal(request.maxModelCalls, undefined);
             assert.equal(context.scope?.limits.elapsedWallMs, undefined);
             assert.ok(

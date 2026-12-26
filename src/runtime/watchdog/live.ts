@@ -12,6 +12,11 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  evolutionFailures,
+  evolutionObserver,
+  type EvolutionOutcome,
+} from '../evolution/health.js';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import {
   taskFailureObserver,
@@ -40,6 +45,7 @@ type ProblemEvent = CallFailedEvent | CallUnknownEvent;
 function incidentEvidence(
   events: ProblemEvent[],
   tasks: TaskFailure[],
+  failures: EvolutionOutcome[],
   terminal?: { detail: string; budgetMetric?: string },
 ): JsonObject {
   const calls = events.map(
@@ -53,24 +59,31 @@ function incidentEvidence(
   );
   return {
     trigger:
-      !terminal && !events.length && tasks.length
-        ? 'task-failed'
-        : !events.length || terminal?.budgetMetric
-          ? 'experiment-failed'
-          : calls.some((call) => call.status === 'unknown')
-            ? 'call-unknown'
-            : 'call-failed',
+      !terminal && !events.length && !tasks.length && failures.length
+        ? 'evolution-failed'
+        : !terminal && !events.length && tasks.length
+          ? 'task-failed'
+          : !events.length || terminal?.budgetMetric
+            ? 'experiment-failed'
+            : calls.some((call) => call.status === 'unknown')
+              ? 'call-unknown'
+              : 'call-failed',
     detail: [
       ...(terminal ? [terminal.detail] : []),
       ...(terminal?.budgetMetric
         ? ['Budget exhausted: ' + terminal.budgetMetric]
         : []),
+      ...failures.map(
+        (f) =>
+          f.kind + ' failed in two consecutive runs, latest ' + f.evolutionId,
+      ),
       ...tasks.map((t) => t.bindingId + ' ' + t.unitId + ': ' + t.status),
       ...calls.map(
         (call) => call.bindingId + ' at ' + call.path + ': ' + call.status,
       ),
     ].join('\n'),
     calls,
+    ...(failures.length && { evolutionFailures: failures }),
     ...(tasks.length && { taskFailures: tasks }),
     interruptedCalls: calls.map((call) => call.callId),
     ...(terminal?.budgetMetric && {
@@ -85,6 +98,8 @@ function incidentEvidence(
 export class WatchdogDispatch {
   private readonly pending = new Map<string, ProblemEvent>();
   private tasks: TaskFailure[] = [];
+  private failures: EvolutionOutcome[] = [];
+  private readonly precedingFailure = new Set<string>();
   private active = 0;
   private readonly idle = new EventTarget();
   private readonly owner = new AsyncLocalStorage<{ active: boolean }>();
@@ -111,6 +126,8 @@ export class WatchdogDispatch {
   }
 
   observe(event: ProblemEvent): void {
+    if (event.status === 'failed')
+      evolutionFailures.getStore()?.add(event.callId);
     this.pending.set(event.callId, event);
   }
 
@@ -137,6 +154,7 @@ export class WatchdogDispatch {
     const evidence = incidentEvidence(
       [...this.pending.values()],
       this.tasks.splice(0),
+      this.failures.splice(0),
       {
         detail,
         budgetMetric,
@@ -147,21 +165,41 @@ export class WatchdogDispatch {
   }
 
   independent<T>(notify: () => T): T {
-    return this.owner.exit(notify);
+    return evolutionFailures.exit(() => this.owner.exit(notify));
   }
 
   async run<T>(operation: () => Promise<T>, signal: AbortSignal): Promise<T> {
     if (!this.owner.getStore()?.active)
-      while (this.tasks.length || this.pending.size || this.disposition)
+      while (
+        this.failures.length ||
+        this.tasks.length ||
+        this.pending.size ||
+        this.disposition
+      )
         await this.check(signal);
     signal.throwIfAborted();
     const owner = { active: true };
     this.active++;
     try {
-      return await this.owner.run(owner, () =>
-        taskFailureObserver.run((failure) => {
-          if (owner.active) this.tasks.push(failure);
-        }, operation),
+      return await evolutionObserver.run(
+        (outcome, handled) => {
+          if (!owner.active) return;
+          // Leave escaping errors and unknown receipts pending for ordinary recovery.
+          for (const id of handled ?? [])
+            if (this.pending.get(id)?.status === 'failed')
+              this.pending.delete(id);
+          if (!outcome.failed) this.precedingFailure.delete(outcome.kind);
+          else if (this.precedingFailure.has(outcome.kind)) {
+            this.failures.push(outcome);
+            this.precedingFailure.delete(outcome.kind);
+          } else this.precedingFailure.add(outcome.kind);
+        },
+        () =>
+          this.owner.run(owner, () =>
+            taskFailureObserver.run((failure) => {
+              if (owner.active) this.tasks.push(failure);
+            }, operation),
+          ),
       );
     } finally {
       owner.active = false;
@@ -170,7 +208,13 @@ export class WatchdogDispatch {
   }
 
   async check(signal: AbortSignal): Promise<void> {
-    if (!this.tasks.length && !this.pending.size && !this.disposition) return;
+    if (
+      !this.failures.length &&
+      !this.tasks.length &&
+      !this.pending.size &&
+      !this.disposition
+    )
+      return;
     // Descendants may be admitted while their parent is draining.
     if (this.active) {
       try {
@@ -181,12 +225,15 @@ export class WatchdogDispatch {
       }
     }
     signal.throwIfAborted();
-    if (!this.disposition && (this.tasks.length || this.pending.size)) {
+    if (
+      !this.disposition &&
+      (this.failures.length || this.tasks.length || this.pending.size)
+    ) {
       const events = [...this.pending.values()];
       this.pending.clear();
       // Keep a rejected decision latched until this worker exits.
       this.disposition = this.inspect(
-        incidentEvidence(events, this.tasks.splice(0)),
+        incidentEvidence(events, this.tasks.splice(0), this.failures.splice(0)),
         true,
         signal,
       ).then(() => {

@@ -284,12 +284,14 @@ Runtime finds plugins by registered ID. Creating a file or adding an ID to a Rec
    }
    ```
 
-3. At startup, the CLI automatically scans the immediate subdirectories of `~/.arsi/plugins/` in directory-name order, loads each directory's `index.mjs`, and calls `register(registry)`.
+3. At startup, the CLI automatically scans the immediate subdirectories of `~/.arsi/plugins/` in directory-name order, loads each directory's `index.mjs`, and calls `register(registry, contracts)`.
    - Extensions placed here need no extra arguments. One entrypoint can register multiple plugins and Policies; if one already exists, add the code to its existing `register` function.
 
    - You can also keep an extension in your project or another location and load it explicitly with `--plugin-dir ./my-extension`.
      - Point the option at the extension directory containing `index.mjs`; relative paths resolve against the command's working directory.
      - The CLI loads user-level extensions first, then explicit directories in argument order.
+
+The loader also supplies the public `arsi/contracts` exports as the second argument to `register(registry, contracts)`. Extensions that only take the registry still work. For a CLI-only project, pass `contracts.proposerContract` or `contracts.typedArtifact` into local factories instead of resolving an ARSI package from the project. See the [offline extension](../../../skills/arsi/assets/minimal/extension/index.mjs). Supply any additional dependencies separately. Only load trusted directories because registration executes code.
 
 #### When you need a new contract
 
@@ -385,7 +387,11 @@ Runtime passes `context` to `create`, to each Application action handler, and to
 | Record usage                         | `charge(metric, amount)`                                 | Use `await` to record usage and check budgets. The metric name `scopes` is reserved.                                                     |
 | Subscribe to events                  | `event`                                                  | Listen for runtime events and unsubscribe when finished; see [Runtime events](runtime-events.md).                                        |
 
-`context.readEvidence(refs)` defaults to `view: 'execution'` in JSON mode (bounded previews). Pass `{ format: 'files', view: 'training' }` to receive full redacted execution files together with authorized metrics and per-item verifier feedback; `format: 'files'` supports `'execution'` and `'training'`. In JSON mode, `'training-summary'` (and `'training'`) returns bounded previews with authorized feedback, and `'delivery'` returns anonymous deliverable previews. Memory and Reflection default to `training`, so verifier-blind Policies must set `evidence: { view: execution }` explicitly. See [Evidence](../concepts/architecture.md#evidence).
+`context.readEvidence(refs)` defaults to `view: 'execution'` in JSON mode (bounded previews). Pass `{ format: 'files', view: 'training' }` to receive full redacted execution files together with authorized metrics and per-item verifier feedback; `format: 'files'` supports `'execution'` and `'training'`. In JSON mode, `'training-summary'` (and `'training'`) returns bounded previews with authorized feedback, and `'delivery'` returns anonymous deliverable previews. Execution and training JSON previews mark stored archives over 64 MiB as `uninspected` with `omitted: true` and `truncated: true`, even for a small log. Full-file reads use the requested file budget instead. A stored delivery archive over 64 MiB stops comparison before preview extraction, even if the report fits the preview budget. Memory and Reflection default to `training`, so verifier-blind Policies must set `evidence: { view: execution }` explicitly. See [Evidence](../concepts/architecture.md#evidence).
+
+For `training-summary`, the default JSON limit is 60,000 bytes per read. Each measurement lists a compact `itemSummaries` table with task IDs, status, scores when available, and reported check counts when space permits. Compare `totalItems`, `omittedSummaries` and `omittedItems` to distinguish missing summaries from omitted detail. A truncated source can contain only a subset of the original checks. Unknown scores stay null.
+
+The Runtime budgets about 20% for the overview, 50% for detailed feedback and 30% for execution previews. The table has priority and unused space can move between layers. Detail favors low scores, regressions and distinct failing checks. A `scoreDelta` requires a matching earlier measurement in the same authorized request with compatible comparison keys and the same score definition. To focus detail on a listed task, use `await context.readEvidence([ref], { view: 'training-summary', itemIds: [id] })`. The filter applies only to that measurement's details and previews. It grants no access to additional measurements or private files.
 
 Inside `execute`, build the managed workspace with `prepareAgentProject` from `arsi`. Put instructions in the second argument and authorized text files in the third. The last two arguments accept skill directories and role definitions. Prepare a workspace for each independent call. Use distinct project content for independent calls from the same plugin execution when they must not share local edits.
 

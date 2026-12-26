@@ -26,9 +26,10 @@ const contract = {
   input_schema: true,
   output_schema: true,
 };
-function draftFixture() {
+function draftFixture(parentPlugins: JsonObject = {}) {
   const draft = new PluginDraft({
     id: 'd',
+    parentPlugins,
     grants: {
       edits: { create: true },
       immutable: ['recovery'],
@@ -68,6 +69,10 @@ test('keeps development independent of binding and live state', async () => {
   );
   const bound = await run('plugin_bind', input);
   assert.equal(object(object(bound.require).analyzer).contract, contract.id);
+  assert.equal(
+    object((await run('plugin_inspect')).permissions).remainingSlots,
+    0,
+  );
   assert.deepEqual((await run('plugin_bind', input)).changes, bound.changes);
   await assert.rejects(
     run('plugin_bind', { ...input, snapshot: 'old' }),
@@ -77,6 +82,21 @@ test('keeps development independent of binding and live state', async () => {
   tree.files.find((f) => f.path.endsWith('service.ts'))!.base64 =
     Buffer.from('invalid').toString('base64');
   await assert.rejects(draft.capture(tree, signal), /stale/i);
+});
+test('inspection counts retained plugins and binding denies an exhausted allowance', async () => {
+  const { run } = draftFixture({
+    retained: { action: 'add' },
+    existing: { action: 'replace' },
+  });
+  const permissions = object((await run('plugin_inspect')).permissions);
+  assert.equal(permissions.remainingSlots, 0);
+  assert.equal(permissions.canAddBinding, false);
+  assert.deepEqual(permissions.immutableBindings, ['recovery']);
+  await run('plugin_scaffold', { id: 'another', contract });
+  await assert.rejects(
+    run('plugin_bind', { binding: 'extra', plugin: 'another' }),
+    /maxAddedBindings/,
+  );
 });
 test('E02 rejects direct registration edits and self-authorization at final capture', async () => {
   const { run, tree, draft } = draftFixture();

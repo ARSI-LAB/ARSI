@@ -201,6 +201,11 @@ test('CLI reports invalid input and focused help to stderr before runtime initia
     [['doctor', 'r', '--static'], /unknown option '--static'/, ' doctor'],
     [['show', 'id', '--operator-search-usage'], /unknown option/, ' show'],
     [['show', 'id', 'extra'], /too many arguments/, ' show'],
+    [
+      ['show', 'id', '--checkpoint', '--summary'],
+      /cannot be used with/,
+      ' show',
+    ],
     [['catalog', '--bad'], /unknown option/, ' catalog'],
     [['list', 'bad'], /allowed choices/i, ' list'],
     [['reflection', 'apply'], /missing required argument/, ' reflection apply'],

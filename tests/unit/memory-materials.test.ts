@@ -243,3 +243,61 @@ test('incremental execution files keep order, material identities, redaction and
   assert.ok(execution.materials.some((item) => item.ref === file.ref));
   assert.doesNotMatch(JSON.stringify(execution), /hidden|passed/);
 });
+
+test('concurrent Memory reads stream only admitted files and preserve budget omissions', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'rsi-stream-budget-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const artifacts = new FileArtifacts(root);
+  const oversized = await artifacts.putJson('oversized');
+  const small = await artifacts.putJson('ok');
+  const evidenceIndexRef = await artifacts.putJson({
+    entries: [oversized, small].map((artifactRef) => ({
+      kind: 'final-text',
+      access: 'execution',
+      artifactRef,
+    })),
+  });
+  const record = { ...measurement, evidenceIndexRef };
+  const projectionBudget = { remaining: 4 };
+  const streamed: string[] = [];
+  const projected = await projectEvidenceFiles({
+    artifacts,
+    measurements: [record],
+    view: 'execution',
+    projectionBudget,
+    onFile(_path, text) {
+      streamed.push(text);
+    },
+  });
+  assert.deepEqual(streamed, ['ok']);
+  assert.deepEqual(projected.files, {});
+  assert.equal(projectionBudget.remaining, 2);
+  let reads = 0;
+  const context = new RuntimeContext().extend({
+    experimentId: origin,
+    signal: t.signal,
+    artifacts,
+    async readMeasurement() {
+      reads++;
+      return record;
+    },
+  });
+  const batch = new MemoryMaterials(
+    context,
+    { ...config, budget: { evidenceBytes: 4 } },
+    selected,
+  );
+  const [a, b] = await Promise.all([
+    batch.list(origin, callId),
+    batch.list(origin, callId),
+  ]);
+  assert.equal(reads, 1);
+  assert.deepEqual(a, b);
+  const position = a.materials.findIndex(({ material }) =>
+    material.name.includes('files omitted by evidence budget'),
+  );
+  assert.ok(position >= 0);
+  assert.ok(a.materials[position].material.text.includes(oversized));
+  assert.equal(a.materials[position + 1].material.text, 'ok');
+  assert.ok(!a.materials.some(({ material }) => material.text === 'oversized'));
+});

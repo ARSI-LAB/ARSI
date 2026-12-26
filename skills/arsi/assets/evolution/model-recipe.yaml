@@ -1,4 +1,5 @@
 schemaVersion: rsi.recipe/v1
+description: One model-assisted proposal scored by a text predicate.
 id: recipe.skill-model
 application:
   plugin: application.harness

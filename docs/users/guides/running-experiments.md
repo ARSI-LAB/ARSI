@@ -35,6 +35,8 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | Export a strategy or a single plugin. |
 | `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
 
+When assembling a Recipe, use `arsi list policies` to compare `input_schema.required` with `defaultedInputs`, the names of inputs supplied by the Policy when omitted. For example, `policy.parameter-grid` supplies `candidateRef` while `policy.harness2` expects the Recipe to provide it. Use `require.<slot>.plugins` to find contract matches. An optional `binding_schema` on the same slot further constrains the resolved plugin and configuration. Check the saved Recipe with `arsi recipe inspect <recipe.yaml>`.
+
 Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
 
 ### Interactive CLI

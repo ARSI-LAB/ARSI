@@ -33,6 +33,21 @@ Target requires `schemaVersion: rsi.target/v1`, nonempty `id`, nonempty `entries
 
 This is an entry fragment inside `entries`. Optional `protected` globs prohibit changes even within an allowed entry. Optional `constraints` contains `maxChangedFiles` and `maxChangedBytes`. Per-call `editConstraints` can further narrow scope. New files must have mode 0644; mode changes and special files are rejected. The Application validates and seals edits after proposal.
 
+## Plain files
+
+For a custom evaluator that reads a plain file tree, try `application.harness` with `root: source` and no `harness` field. Put only the editable project copy and required source files in `baseline/`. An ordinary file like `baseline/rules.json` has Target path `rules.json`. Use the same relative path under `workspace.directory` in the proposer and under `execution.directory` inside the evaluator's `context.withInstance(input.candidateRef, 'harness', callback)`. Keep the fixed evaluation data and scoring code outside this tree.
+
+```yaml
+application:
+  plugin: application.harness
+  config:
+    root: source
+    baseline: { directory: ./baseline }
+    target: { schema: ./target.yaml }
+```
+
+`root: project` packages source under `source/` alongside optional resources. `root: resources` is for native harness resources. Do not add a dummy plugin manifest to a plain file project.
+
 ## Native DSH resources
 
 The baseline contains a plugin package with a JavaScript entry, a Cordis patch and an editable prompt. Use `application.harness` with `root: resources` and `harness: dsh`. The Target allows only the prompt to change. The Evaluator installs each candidate's plugin into an isolated DSH profile.

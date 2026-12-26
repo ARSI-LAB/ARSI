@@ -284,12 +284,14 @@ Runtime 通过注册 ID 查找插件。创建文件或在 Recipe 中填写 ID �
    }
    ```
 
-3. CLI 启动时会自动按目录名称顺序扫描 `~/.arsi/plugins/` 的直接子目录，加载各目录的 `index.mjs` 并调用 `register(registry)`。
+3. CLI 启动时会自动按目录名称顺序扫描 `~/.arsi/plugins/` 的直接子目录，加载各目录的 `index.mjs` 并调用 `register(registry, contracts)`。
    - 放在此处的扩展无需额外参数；一个入口可以注册多个插件和 Policy，已有入口时将代码加入现有的 `register` 即可。
 
    - 扩展也可以保留在项目目录或其他位置，通过 `--plugin-dir ./my-extension` 显式加载；
      - 该选项应指向包含 `index.mjs` 的扩展目录，相对路径以命令的工作目录为准。
      - CLI 先加载用户级扩展，再按参数顺序加载 `--plugin-dir` 指定的目录；
+
+加载器通过 `register(registry, contracts)` 的第二个参数提供 `arsi/contracts` 的公开导出。仅接收 registry 的扩展仍可使用。只安装了 CLI 时，将 `contracts.proposerContract` 或 `contracts.typedArtifact` 传给本地工厂函数即可，无需从项目中解析 ARSI 包。参见[离线扩展](../../../skills/arsi/assets/minimal/extension/index.mjs)。其他依赖仍需自行提供。注册时会执行代码，请只加载可信目录。
 
 #### 需要新契约时
 
@@ -385,7 +387,11 @@ Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数
 | 记录用量           | `charge(metric, amount)`                                 | 用 `await` 记录用量并检查预算。`scopes` 为保留名称。                     |
 | 订阅事件           | `event`                                                  | 监听运行事件，结束时取消订阅；见 [Runtime 事件](runtime-events_zh.md)。  |
 
-`context.readEvidence(refs)` 默认以 JSON 模式使用 `view: 'execution'`（返回有界预览）。传入 `{ format: 'files', view: 'training' }` 可同时读取完整脱敏执行文件、已授权的指标和逐项判题反馈；`format: 'files'` 仅支持 `'execution'` 和 `'training'`。JSON 模式下，`'training-summary'`（以及 `'training'`）返回带已授权反馈的有界预览，`'delivery'` 返回匿名交付物预览。Memory 和 Reflection 默认使用 `training`，对评判结果盲测的 Policy 必须显式设置 `evidence: { view: execution }`。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
+`context.readEvidence(refs)` 默认以 JSON 模式使用 `view: 'execution'`（返回有界预览）。传入 `{ format: 'files', view: 'training' }` 可同时读取完整脱敏执行文件、已授权的指标和逐项判题反馈；`format: 'files'` 仅支持 `'execution'` 和 `'training'`。JSON 模式下，`'training-summary'`（以及 `'training'`）返回带已授权反馈的有界预览，`'delivery'` 返回匿名交付物预览。执行和训练的 JSON 预览会将超过 64 MiB 的归档标为 `uninspected`、`omitted: true` 和 `truncated: true`，即使只预览小日志也会省略。完整文件读取按请求的文件预算执行。存储的交付物归档超过 64 MiB 时，预览提取前就会报错并中止比较，即使报告本身符合预览预算。Memory 和 Reflection 默认使用 `training`，对评判结果盲测的 Policy 必须显式设置 `evidence: { view: execution }`。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
+
+读取 `training-summary` 时，JSON 默认每次最多 60,000 字节。每条测量的 `itemSummaries` 简表给出任务 ID、状态、可用分数，并在空间允许时附上已报告的检查统计。通过 `totalItems`、`omittedSummaries` 和 `omittedItems` 区分任务总数、简表省略数和明细省略数。原始反馈若已截断，检查统计可能只覆盖部分检查。未知分数保留为 null。
+
+Runtime 原则上为概览、详细反馈和执行预览分别分配约 20%、50% 和 30% 的空间。优先保证简表覆盖，各层可以借用空余空间。明细优先覆盖低分、退化和不同类型的失败检查。仅当同一次授权请求中有更早、比较键匹配且评分指标定义相同的测量时，才提供 `scoreDelta`。按题补读可调用 `await context.readEvidence([ref], { view: 'training-summary', itemIds: [id] })`。筛选只影响这条测量的明细和预览，不扩大可读取的测量或私有文件范围。
 
 在 `execute` 中，使用 `arsi` 导出的 `prepareAgentProject` 创建受 Runtime 管理的工作目录。第二个参数传指令，第三个参数传授权的文本文件，最后两个参数分别传 Skill 目录和角色定义。每次独立调用都应准备工作目录。同一次插件执行内，如果多个 Agent 调用需要隔离本地修改，需提供不同的项目内容。
 

@@ -1033,8 +1033,7 @@ export class Manager {
       const protocol = recipe.security.evaluationProtocol;
       const grader = protocol?.evaluator;
       const permittedTraining =
-        protocol?.splits.train ??
-        (limits ? trainingTasks(recipe.policyConfig.dataset) : []);
+        protocol?.splits.train ?? trainingTasks(recipe.policyConfig.dataset);
       const policy = recipe.policy;
       const bindings = experimentBindings(recipe);
       const { reflection, memory } = recipe;
@@ -1088,6 +1087,7 @@ export class Manager {
         bindings: activation.bindings,
         adaptive: {
           policyRejections: policy.isTypescript,
+          trainingScope: { protocol, training: permittedTraining },
           sources,
           repairs,
           ...(protocol ? { protocolDigest: digest(protocol) } : {}),

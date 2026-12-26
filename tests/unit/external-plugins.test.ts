@@ -175,6 +175,44 @@ test('a CLI-only workspace can export an offline starter and inspect its measure
   );
 });
 
+test('the exported TS example checks and executes the selected local Policy', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-ts-starter-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await runCli(root, 'recipe', 'export', 'recipe.skill-search', '--to', 'demo');
+  const flags = ['--plugin-dir', 'demo/extension'];
+  const check = ['policy', 'check', 'demo/policy.ts', '--recipe'];
+  const recipe = 'demo/recipe-ts.yaml';
+  const checked = await runCli(root, ...check, recipe, ...flags);
+  assert.partialDeepStrictEqual(checked, {
+    valid: true,
+    id: 'policy.prompt-check',
+  });
+  await assert.rejects(
+    runCli(root, ...check, 'demo/recipe.yaml', ...flags),
+    /different Policy/,
+  );
+  assert.deepEqual(await runCli(root, 'list'), []);
+  const result = await runCli(root, 'run', recipe, '--id', 'ts-demo', ...flags);
+  const page = await runCli(root, 'measurements', 'ts-demo');
+  assert.ok(page && typeof page === 'object' && 'items' in page);
+  assert.ok(Array.isArray(page.items));
+  const [baseline, winner] = page.items;
+  assert.deepEqual(
+    page.items.map((row) => row.metrics[0].values.value),
+    [0, 1],
+  );
+  assert.partialDeepStrictEqual(result, {
+    status: 'succeeded',
+    recipe: { policy: { id: 'policy.prompt-check' } },
+    usage: { evaluationRuns: 2 },
+    output: {
+      baselineMeasurementRef: baseline.ref,
+      measurementRef: winner.ref,
+      candidateRef: winner.candidateRef,
+    },
+  });
+});
+
 test('CLI reports a missing operation factory while loading an external plugin', async (t) => {
   const directory = await mkdtemp(
     join(tmpdir(), 'rsi-incomplete-application-'),

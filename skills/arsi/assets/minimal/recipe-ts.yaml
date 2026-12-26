@@ -1,0 +1,30 @@
+schemaVersion: rsi.recipe/v1
+description: Compare a prompt edit with its baseline using a local TypeScript Policy.
+id: recipe.skill-search-ts
+memory: false
+reflection: false
+application:
+  plugin: application.harness
+  config:
+    root: resources
+    harness: dsh
+    target: { schema: ./target.yaml }
+    baseline: { directory: ./baseline }
+policyExecution: { trust: cooperative }
+policy:
+  file: ./policy.ts
+  config: { maxRounds: 2 }
+  input: {}
+bindings:
+  proposer: { plugin: proposer.skill-fixed, config: {} }
+  evaluator: { plugin: evaluator.skill-text, config: {} }
+  selector:
+    {
+      plugin: selector.metric,
+      config: { metric: checkPhrase, direction: maximize },
+    }
+budget:
+  evaluationRuns: 3
+  operations: 50
+  elapsedWallMs: 60000
+  cleanupReserveMs: 5000

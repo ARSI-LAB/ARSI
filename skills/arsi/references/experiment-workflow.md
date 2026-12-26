@@ -10,7 +10,7 @@ For multi-stage campaigns track stage IDs, Recipe/resource locations, code/depen
 
 ## Discover before extending
 
-Use the [plugin selection guide](plugin-selection.md) to match the workload to installed implementations and a Policy. Check any trusted project or host extensions too. For SDK-backed benchmarks, start with the [installed Evaluator configuration](sdk-evaluators.md#start-from-the-installed-evaluator-configuration). Record what can be reused and any missing capability. Keep framework accounting and lifecycle ownership when filling a gap.
+Use the [plugin selection guide](plugin-selection.md) to match the workload to installed implementations. For a new experiment, [write a TypeScript Policy](typescript-policy.md) that orchestrates them and link it from the Recipe. Check any trusted project or host extensions too. For SDK-backed benchmarks, start with the [installed Evaluator configuration](sdk-evaluators.md#start-from-the-installed-evaluator-configuration). Record what can be reused and any missing capability. Keep framework accounting and lifecycle ownership when filling a gap.
 
 ## Validate the written configuration
 
@@ -61,7 +61,7 @@ Complete authorized preparation before asking for a launch decision. Read back t
 
 Keep the following details available alongside that summary:
 
-- The Recipe/resources and versions, reused Evaluator configuration and intentional overrides, baseline, task split, model request route, rounds and budgets.
+- The Policy file and digest, Recipe, resources and versions, reused Evaluator configuration and intentional overrides, baseline, task split, model request route, rounds and budgets.
 - Execution and preparation concurrency, supported upper bounds, aggregate demand and any capacity not yet verified.
 - Validation, doctor and warmup results or explicit reasons they were not run; unresolved failures, unchecked items and their impact on the next step.
 - The proposed next command or action and its scope: additional preparation, a bounded diagnostic run, or baseline and optimization execution.

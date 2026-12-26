@@ -66,6 +66,9 @@ import {
 } from './training-analysis.js';
 import {
   agentDeliveryKey,
+  guidanceForReplay,
+  replayGuidance,
+  replayInput,
   sealedAgentReplay,
 } from '../services/agent-execution/delivery-key.js';
 import { verifyEditSnapshot } from '../services/agent-execution/edit-snapshot.js';
@@ -421,6 +424,10 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ),
           { status: 'unknown' },
         );
+      const previousGuidance =
+        agentInput?.memory && !caller.agentProject
+          ? guidanceForReplay(ctx)
+          : undefined;
       const sameRequest =
         !prior ||
         !options.retryRef ||
@@ -430,7 +437,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           bindingId,
           binding,
           revisionRef ?? null,
-          agentInput,
+          replayInput(agentInput, previousGuidance),
           projectArtifactRef,
         );
       if (
@@ -456,6 +463,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         return output;
       }
       let deliveryKey: string | undefined;
+      let journalGuidance: string | undefined;
       let traceAttemptId: string | false = false;
       if (agentInput) {
         const priorDeliveryKey = prior
@@ -493,9 +501,19 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
               binding,
               revision: revisionRef ?? null,
             });
+        // The most recent receipt may already have refreshed its guidance while the
+        // original delivery journal still owns accepted tools and file checkpoints.
+        if (prior && sameRequest && previousGuidance !== undefined) {
+          const original = string(
+            prior.agentDeliveryGuidance ?? previousGuidance,
+          );
+          if (original !== object(agentInput.memory).guidance)
+            journalGuidance = original;
+        }
         ctx = ctx.extend({
           [agentDeliveryKey]: deliveryKey,
           [sealedAgentReplay]: Boolean(traceAttemptId),
+          [replayGuidance]: journalGuidance,
         });
       }
       ctx.signal.throwIfAborted();
@@ -601,6 +619,9 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             ? {
                 agentBindingDigest: digest(binding.config),
                 agentDeliveryKey: deliveryKey,
+                ...(journalGuidance
+                  ? { agentDeliveryGuidance: journalGuidance }
+                  : {}),
                 ...(toolKey ? { agentToolKey: toolKey } : {}),
                 ...(traceAttemptId ? { traceAttemptId } : {}),
               }

@@ -70,7 +70,11 @@ The Recommender searches for findings that help with the current task, including
 
 The Recommender can correct unread IDs, duplicate IDs and selections over the limit. Runtime preserves the submitted order. Each topic’s first entry shows the number injected and the total.
 
-Eligible Agents receive the same guidance and read-only tools with or without findings. The guidance asks Agents to treat each finding as a hypothesis. Before deciding whether to use it, inspect the cited evidence with `material_path` and compare the original conditions, measurements and limitations with the current task. Use `memory_read` or `memory_search` to find missing context or counterexamples. If the evidence is missing, inaccessible or inconsistent, treat the finding as unverified and test it locally before relying on it. A different approach, changed conditions or new evidence can justify retrying a past failure. Keep past observations separate from current results.
+Eligible Agents receive the same guidance and read-only tools with or without findings. The guidance asks Agents to treat each finding as a hypothesis. Before deciding whether to use it, call `material_path` for each cited reference. The tool returns only a temporary path and metadata. Open and read the file, then compare the original conditions, measurements and limitations with the current task.
+
+Use `memory_read` or `memory_search` to find missing context or counterexamples. If the evidence is missing, inaccessible or inconsistent, treat the finding as unverified and test it locally before relying on it. A different approach, changed conditions or new evidence can justify retrying a past failure. Keep past observations separate from current results.
+
+When a failed Agent call retries with the same request, bindings and library, it receives the current guidance with the saved findings and evidence references. The Recommender does not run again. If the Agent has already returned a reply, a guidance update alone does not trigger another call.
 
 If recommendations are disabled, skipped, time out, fail or return no matches, the findings list is empty. The reason stays in the call record.
 

@@ -12,8 +12,27 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { JsonObject, RuntimeContext } from '../../../contracts/index.js';
+import { object } from '../../../shared/json.js';
+
 /** Identifies the delivery journal when a resumed Policy call changes its admitted request. */
 export const agentDeliveryKey = Symbol('Agent delivery journal');
 
 /** A replay using the original operation charge may only publish an already-sealed delivery. */
 export const sealedAgentReplay = Symbol('Sealed Agent replay');
+
+/** Only Memory can supply a matching receipt's guidance, after checking its request digest. */
+export const replayGuidance = Symbol('Recovered Memory guidance');
+
+export function guidanceForReplay(
+  context: RuntimeContext & { [replayGuidance]?: string },
+): string | undefined {
+  return context[replayGuidance];
+}
+
+/** Keep the original guidance for identity checks only. The Agent receives the current input. */
+export function replayInput(input: JsonObject, guidance?: string): JsonObject {
+  return guidance === undefined || !input.memory
+    ? input
+    : { ...input, memory: { ...object(input.memory), guidance } };
+}

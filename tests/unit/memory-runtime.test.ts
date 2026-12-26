@@ -21,6 +21,7 @@ import { MemorySync } from '../../src/runtime/services/memory-sync.js';
 import { MemoryGit } from '../../src/runtime/storage/memory-git.js';
 import { ToolFiles } from '../../src/runtime/services/agent-execution/tool-files.js';
 import { backfillMemory } from '../../src/runtime/evolution/memory-backfill.js';
+import { MemoryDelivery } from '../../src/runtime/evolution/memory-delivery.js';
 import {
   access,
   appendFile,
@@ -35,6 +36,10 @@ import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/proj
 import { nativeTask } from '../../src/shared/agent-memory.js';
 import { object, string } from '../../src/shared/json.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
+import {
+  MemoryReads,
+  writeExperience,
+} from '../../src/runtime/services/experience-graph.js';
 import { PersistenceError } from '../../src/runtime/storage/persistence-error.js';
 import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
@@ -100,8 +105,10 @@ test('Dreaming writes evidence, a later call receives original findings and can 
         assert.match(prompt, /Treat each finding as a hypothesis/);
         assert.match(
           prompt,
-          /Before deciding whether to use it, inspect its cited evidence with material_path/,
+          /Before deciding whether to use it, call material_path/,
         );
+        assert.match(prompt, /only a temporary file path and metadata/);
+        assert.match(prompt, /Open and read the file, then compare/);
         assert.doesNotMatch(prompt, /\b(?:un)?trusted\b/i);
         ctx.event.emit('rsi/agent-observation', {
           runId: 'main',
@@ -1249,11 +1256,37 @@ test('A second conflicting edit stays pending until the Organizer reads and reso
   }
 });
 
+const legacyGuidance =
+  'You can apply relevant findings directly when conditions match.';
+
+// Save the original call and delivery journal under the same legacy input.
+function legacyDelivery(t: TestContext) {
+  const attach = MemoryDelivery.prototype.attach;
+  return t.mock.method(
+    MemoryDelivery.prototype,
+    'attach',
+    async function (this: MemoryDelivery, ...args: Parameters<typeof attach>) {
+      const delivery = await attach.apply(this, args);
+      if (delivery?.input.memory)
+        delivery.input.memory.guidance = legacyGuidance;
+      return delivery;
+    },
+  );
+}
+
+async function completeReview(text: string, ctx: RuntimeContext) {
+  const data = messageData(text);
+  if (data.calls) return submit(ctx, { tasks: assignments(data) });
+  if (data.task) await inspectAssignment(data, ctx);
+  return reviewed(ctx);
+}
+
 async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
   const recommended: string[] = [];
   let task = message;
   const messages: JsonObject[] = [];
   let id = '';
+  let ref = '';
   const f = await setup(
     t,
     async (ctx) => {
@@ -1284,6 +1317,13 @@ async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
         messages.push(object(request.memory));
         if (messages.length === 1)
           throw new Error('Interrupted business Agent');
+        const source = object(
+          await ctx.callAgentTool('material_path', { ref }),
+        );
+        assert.equal(
+          await readFile(join(request.cwd, string(source.path)), 'utf8'),
+          'Original measurement',
+        );
         const fresh = object(await ctx.callAgentTool('memory_read', { id }));
         assert.equal(
           (fresh.observations as JsonObject[])[0]!.finding,
@@ -1291,25 +1331,38 @@ async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
         );
         return { text: 'done' };
       }
-      const data = messageData(request.message);
-      if (data.calls) return submit(ctx, { tasks: assignments(data) });
-      if (data.task) await inspectAssignment(data, ctx);
-      return reviewed(ctx);
+      return completeReview(request.message, ctx);
     },
     {},
     1,
   );
-  id = editLibrary(f.manager.directory, {
-    op: 'create',
+  ref = f.lib.saveMaterial({
+    name: 'measurement',
+    view: 'training',
+    text: 'Original measurement',
+  });
+  id = writeExperience(f.lib, new MemoryReads(), {
     topic: 'Batch',
-    first: { finding: 'Original advice' },
+    changes: [
+      {
+        op: 'add_observation',
+        observation: { finding: 'Original advice', evidence: [ref] },
+      },
+    ],
   }).id;
+  const legacy = legacyDelivery(t);
   await assert.rejects(f.run(), /Interrupted business Agent/);
+  legacy.mock.restore();
+  const records = f.manager.records('test');
+  const prior = (await records.list('calls')).find(
+    (call) => call.bindingId === 'backend' && call.status === 'failed',
+  )!;
+  assert.equal(object(object(prior.input).memory).guidance, legacyGuidance);
   const original = snapshotLibrary(f.lib).experiences[0].observations[0];
   editLibrary(f.manager.directory, {
     op: 'finding',
     id,
-    before: { id: original.id, finding: original.finding },
+    before: { id: original.id, finding: original.finding, evidence: [ref] },
     after: { finding: 'New advice' },
   });
   if (changed) task = 'Optimize throughput';
@@ -1321,8 +1374,24 @@ async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
   assert.deepEqual(recommended, changed ? [message, task] : [message]);
   assert.equal(messages.length, 2);
   assert.match(JSON.stringify(messages[0]), /Original advice/);
-  if (changed) assert.match(JSON.stringify(messages[1]), /New advice/);
-  else assert.deepEqual(messages[1], messages[0]);
+  const resumedCall = await records.read('calls', string(prior.callId));
+  assert.deepEqual(object(resumedCall.input).memory, messages[1]);
+  if (changed) {
+    assert.match(JSON.stringify(messages[1]), /New advice/);
+    assert.notEqual(resumedCall.agentDeliveryKey, prior.agentDeliveryKey);
+  } else {
+    assert.deepEqual(messages[1].findings, messages[0].findings);
+    assert.match(
+      string(messages[1].guidance),
+      /Before deciding whether to use it/,
+    );
+    assert.match(string(messages[1].guidance), /Open and read the file/);
+    assert.equal(resumedCall.agentDeliveryKey, prior.agentDeliveryKey);
+    assert.deepEqual(
+      object(resumedCall.metadata).memory,
+      object(prior.metadata).memory,
+    );
+  }
   assert.equal(
     f.lib.read(
       (db) =>
@@ -1333,10 +1402,138 @@ async function retryDelivery(t: TestContext, changed: boolean): Promise<void> {
   );
 }
 
-test('Resuming a failed Agent keeps the original delivery while a fresh lookup reads the edited topic', (t) =>
+test('Resuming an old Memory delivery refreshes guidance and preserves findings and evidence without another recommendation', (t) =>
   retryDelivery(t, false));
 test('A changed admission decision at the same retry path selects new advice', (t) =>
   retryDelivery(t, true));
+
+for (const phase of ['returned', 'sealed', 'succeeded']) {
+  test(`A ${phase} Agent reply under older guidance is reused on resume`, async (t) => {
+    let attempts = 0;
+    let interrupt = true;
+    const f = await setup(
+      t,
+      async (ctx) => {
+        const cwd = await prepareAgentProject(ctx, 'Review', {}, [], []);
+        const result = await ctx.invokeAgent(
+          'backend',
+          { cwd, message },
+          {
+            async missingDelivery() {
+              if (interrupt && phase === 'returned')
+                throw new Error('Interrupted after reply');
+              return undefined;
+            },
+          },
+        );
+        if (interrupt) throw new Error('Interrupted after reply');
+        return result;
+      },
+      async (request, ctx) => {
+        if (request.message === message) {
+          attempts++;
+          return { text: 'done' };
+        }
+        return completeReview(request.message, ctx);
+      },
+      { recommendation: false },
+      1,
+    );
+    const records = f.manager.records('test');
+    const commit = records.commitAttempt!.bind(records);
+    if (phase === 'sealed') {
+      records.commitAttempt = async (receipt, change) => {
+        if (
+          interrupt &&
+          receipt.bindingId === 'backend' &&
+          change.type === 'attempt.finished' &&
+          change.patch.status === 'succeeded'
+        )
+          throw new Error('Interrupted after reply');
+        return commit(receipt, change);
+      };
+    }
+    const legacy = legacyDelivery(t);
+    await assert.rejects(f.run(), /Interrupted after reply/);
+    legacy.mock.restore();
+    interrupt = false;
+    const result = await f.manager.run(
+      join(f.manager.rootDirectory, 'recipe.yaml'),
+      {
+        id: 'test',
+        resume: true,
+      },
+    );
+    assert.equal(result.status, 'succeeded');
+    assert.equal(attempts, 1);
+  });
+}
+
+test('Two retries after a Memory guidance update keep accepted tools and the original supplement budget', async (t) => {
+  const submitted = { name: 'submit', input: { batch: 8 } };
+  const turns: string[] = [];
+  let submissions = 0;
+  const f = await setup(
+    t,
+    async (ctx) => {
+      const cwd = await prepareAgentProject(ctx, 'Review', {}, [], []);
+      const result = await ctx.invokeAgent(
+        'backend',
+        {
+          cwd,
+          message,
+          tools: [
+            {
+              name: 'submit',
+              description: 'Submit',
+              inputSchema: { type: 'object' },
+            },
+          ],
+        },
+        {
+          missingDelivery: (_calls, text) =>
+            text ? undefined : 'Explain the choice.',
+        },
+      );
+      assert.deepEqual(result.toolCalls, [submitted]);
+      return result;
+    },
+    async (request, ctx) => {
+      if (request.message.startsWith(message)) {
+        turns.push(string(request.memory?.guidance));
+        if (request.message === message) {
+          submissions++;
+          await ctx.callAgentTool(submitted.name, submitted.input);
+          return { text: '' };
+        }
+        assert.match(
+          request.message,
+          new RegExp('Delivery supplement ' + (turns.length - 1) + ' of 3'),
+        );
+        if (turns.length < 4) throw new Error('Interrupted supplement');
+        return { text: 'done' };
+      }
+      return completeReview(request.message, ctx);
+    },
+    { recommendation: false },
+    1,
+  );
+  const legacy = legacyDelivery(t);
+  await assert.rejects(f.run(), /Interrupted supplement/);
+  legacy.mock.restore();
+  const resume = () =>
+    f.manager.run(join(f.manager.rootDirectory, 'recipe.yaml'), {
+      id: 'test',
+      resume: true,
+    });
+  await assert.rejects(resume(), /Interrupted supplement/);
+  assert.equal((await resume()).status, 'succeeded');
+  assert.equal(submissions, 1);
+  assert.deepEqual(turns.slice(0, 2), [legacyGuidance, legacyGuidance]);
+  assert.equal(turns.length, 4);
+  for (const guidance of turns.slice(2))
+    assert.match(guidance, /Before deciding whether to use it/);
+});
 
 test('Newly completed Agent traces invalidate a stale write and reopen a previously processed call', async (t) => {
   let file = '';

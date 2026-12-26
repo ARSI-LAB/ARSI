@@ -51,7 +51,12 @@ import {
 } from '../../storage/index.js';
 import { persistFact } from '../../storage/persistence-error.js';
 import { executeAgentRound } from './execute-round.js';
-import { agentDeliveryKey, sealedAgentReplay } from './delivery-key.js';
+import {
+  agentDeliveryKey,
+  guidanceForReplay,
+  replayInput,
+  sealedAgentReplay,
+} from './delivery-key.js';
 import {
   captureAgentDirectory,
   captureEditItems,
@@ -184,7 +189,11 @@ export async function deliverAgentTask(
     : `artifact:${basename(dirname(cwd))}`;
   const identity = {
     experimentId: context.experimentId,
-    taskDigest: digest({ ...task, capture, inputProjectRef }),
+    taskDigest: digest({
+      ...replayInput(task, guidanceForReplay(context)),
+      capture,
+      inputProjectRef,
+    }),
   };
   const saved = await optionalFact(context.facts, 'agent-delivery', journalKey);
   if (

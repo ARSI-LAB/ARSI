@@ -258,6 +258,11 @@ async function projectEntry(
   try {
     raw = await artifacts.readJson(artifactRef, evidenceReadLimit);
   } catch (error) {
+    if (error instanceof ArtifactSizeError && view === 'delivery')
+      throw new Error(
+        'Cannot compare candidate deliveries: a delivery archive exceeds the preview size limit.',
+        { cause: error },
+      );
     if (error instanceof ArtifactSizeError)
       return {
         ...projected,

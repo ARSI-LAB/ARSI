@@ -910,7 +910,7 @@ export async function collectEvolutionEvidence(
       artifacts: context.artifacts,
       view: 'execution',
       directory: 'context/evolution/evidence',
-      projectionBytes: Math.max(0, detailLimit - bytes),
+      projectionBudget: { remaining: Math.max(0, detailLimit - bytes) },
     });
     if (options.kind === 'memory') {
       const packets = executionEvidencePackets(

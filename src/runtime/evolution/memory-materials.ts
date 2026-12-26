@@ -24,7 +24,10 @@ import { secretValues } from '../../shared/secrets.js';
 import { readAgentTrace } from '../storage/agent-records.js';
 import { bodyKeys, candidateLinks } from '../storage/history.js';
 import { projectEvidenceFiles } from '../services/facts/evidence-files.js';
-import { projectMeasurementTrainingFeedback } from '../services/facts/evidence.js';
+import {
+  evidenceReadLimit,
+  projectMeasurementTrainingFeedback,
+} from '../services/facts/evidence.js';
 import { measuredEnvironment, memoryProjection } from './memory-visibility.js';
 import {
   containsFeedback,
@@ -115,6 +118,7 @@ async function measurementMaterials(
   config: MemoryConfig,
   ref: string,
   owner: string,
+  projectionBudget: { remaining: number },
   add: Add,
 ): Promise<void> {
   const m = await context.readMeasurement(ref);
@@ -168,8 +172,24 @@ async function measurementMaterials(
       measurements: [m],
       artifacts,
       view: 'execution',
+      projectionBudget,
     });
-    add('execution evidence index ' + ref, 'execution', evidence.measurements);
+    const omitted =
+      Array.isArray(evidence.measurements) &&
+      evidence.measurements.some((row) => {
+        const entries = object(row).entries;
+        return (
+          Array.isArray(entries) &&
+          entries.some((entry) => object(entry).truncated === true)
+        );
+      });
+    add(
+      'execution evidence index ' +
+        ref +
+        (omitted ? ' (oversized files omitted)' : ''),
+      'execution',
+      evidence.measurements,
+    );
     for (const [path, value] of Object.entries(object(evidence.files)))
       add(ref + ' ' + path, 'execution', value);
   }
@@ -179,6 +199,7 @@ async function attemptMaterials(
   ctx: RuntimeContext,
   config: MemoryConfig,
   attempt: MemoryAttempt,
+  projectionBudget: { remaining: number },
   add: Add,
 ): Promise<void> {
   const { key, receipt, objects, retryOf } = attempt;
@@ -274,7 +295,14 @@ async function attemptMaterials(
     }
   }
   for (const ref of measurements)
-    await measurementMaterials(ctx, config, ref, string(callId), add);
+    await measurementMaterials(
+      ctx,
+      config,
+      ref,
+      string(callId),
+      projectionBudget,
+      add,
+    );
 }
 
 function links(source: MemorySource): Set<string> {
@@ -313,6 +341,13 @@ export class MemoryMaterials {
     if (origin !== this.context.experimentId || !source)
       throw new Error('Call is outside this Memory batch.');
     const materials: CatalogEntry[] = [];
+    const projectionBudget = {
+      remaining: Math.min(
+        evidenceReadLimit,
+        this.config.budget.evidenceBytes ?? Infinity,
+        this.context.scope?.limits.evidenceBytes ?? Infinity,
+      ),
+    };
     const catalog =
       (attemptId: string | null): Add =>
       (name, view, value) => {
@@ -336,6 +371,7 @@ export class MemoryMaterials {
         this.context,
         this.config,
         attempt,
+        projectionBudget,
         catalog(attempt.key),
       );
     }
@@ -347,6 +383,7 @@ export class MemoryMaterials {
         this.config,
         ref,
         owner,
+        projectionBudget,
         catalog(null),
       );
     }

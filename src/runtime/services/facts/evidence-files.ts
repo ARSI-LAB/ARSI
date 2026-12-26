@@ -40,7 +40,7 @@ export async function projectEvidenceFiles(options: {
   maxBytes?: number;
   directory?: string;
   /** Evolution may omit large files with provenance. Full file requests remain strict. */
-  projectionBytes?: number;
+  projectionBudget?: { remaining: number };
 }): Promise<JsonObject> {
   if (options.view !== 'execution' && options.view !== 'training')
     throw new Error('File evidence requires the execution or training view');
@@ -59,14 +59,14 @@ export async function projectEvidenceFiles(options: {
   )
     throw new Error('Evidence budget must be a positive safe integer');
   let bytes = 0;
-  let remainingProjection = options.projectionBytes ?? Infinity;
+  const budget = options.projectionBudget;
   const store = (path: string, content: string, entry: JsonObject): boolean => {
     const length = Buffer.byteLength(content);
-    if (length > remainingProjection) {
+    if (budget && length > budget.remaining) {
       entry.truncated = true;
       return false;
     }
-    remainingProjection -= length;
+    if (budget) budget.remaining -= length;
     if (maxBytes !== undefined) {
       bytes += Buffer.byteLength(content);
       if (bytes > maxBytes)
@@ -123,20 +123,17 @@ export async function projectEvidenceFiles(options: {
       }
       let raw: JsonValue;
       try {
-        if (remainingProjection <= 0) {
+        if (budget && budget.remaining <= 0) {
           entry.inspection = 'uninspected';
           entry.truncated = true;
           continue;
         }
         raw = await options.artifacts.readJson(
           e.artifactRef,
-          options.projectionBytes === undefined ? undefined : evidenceReadLimit,
+          budget ? evidenceReadLimit : undefined,
         );
       } catch (error) {
-        if (
-          options.projectionBytes !== undefined &&
-          error instanceof ArtifactSizeError
-        ) {
+        if (budget && error instanceof ArtifactSizeError) {
           entry.inspection = 'uninspected';
           entry.truncated = true;
           continue;

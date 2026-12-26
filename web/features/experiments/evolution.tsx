@@ -15,6 +15,7 @@
 import { RevisionEvidence, outcome, duration } from './revision-evidence';
 import React, { useRef, useState } from 'react';
 import {
+  completedEvolution,
   parseEvolution,
   parseApplication,
   applySnapshot,
@@ -647,10 +648,7 @@ export function Evolution({
     finished ? null : 10000,
   );
   const all = records.data ?? [];
-  const completed = all.filter(
-    (item) =>
-      item.kind !== 'initial' && !item.inProgress && item.status !== 'skipped',
-  );
+  const completed = all.filter(completedEvolution);
   const rejected = completed.filter((item) => item.status === 'rejected');
   const applied = completed.filter(
     (item) => item.status === 'activated' || item.status === 'updated',

@@ -277,7 +277,7 @@ test('evolution skips oversized evidence while keeping subsequent files and prov
   };
   const snapshot = await projectEvidenceFiles({
     ...request,
-    projectionBytes: 4,
+    projectionBudget: { remaining: 4 },
   });
   assert.deepEqual(Object.values(object(snapshot.files)), ['ok']);
   assert.match(JSON.stringify(snapshot), /uninspected/);

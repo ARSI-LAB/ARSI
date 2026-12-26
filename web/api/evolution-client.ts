@@ -12,6 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+export function completedEvolution(
+  record: Pick<EvolutionRecord, 'kind' | 'status' | 'inProgress'>,
+): boolean {
+  return (
+    record.kind !== 'initial' &&
+    !record.inProgress &&
+    ['activated', 'updated', 'no-change', 'rejected'].includes(record.status)
+  );
+}
+
 export interface EvolutionRecord {
   plugins?: {
     binding: string;

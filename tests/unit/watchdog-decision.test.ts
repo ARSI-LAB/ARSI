@@ -12,7 +12,6 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { readDecision } from '../../src/plugins/watchdog-agent/service.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseDecision } from '../../src/plugins/watchdog-agent/schema.js';
@@ -58,25 +57,32 @@ test('Watchdog rejects ambiguous, incomplete and invalid recovery decisions', ()
   );
 });
 
-test('Watchdog permits one syntax correction and forbids decision changes', async () => {
-  const malformed = json.replace('["worker.log"]', '["worker.log",]');
-  let calls = 0;
-  const format = async () => {
-    calls++;
-    return json;
+test('local trailing comma repair preserves the entire diagnosed operation', () => {
+  const original = {
+    ...report,
+    decision: 'request-repair',
+    callId: 'A',
+    reason: 'quoted ",] and ,}',
+    actions: ['preserve,}'],
+    evidence: ['log,]'],
   };
-  assert.deepEqual(await readDecision(malformed, format), report);
-  await assert.rejects(
-    readDecision(malformed, async () => malformed),
+  const payload = JSON.stringify(original);
+  assert.deepEqual(
+    parseDecision(payload.slice(0, -1).replace('"]', '", ]') + ', }'),
+    original,
+  );
+  for (const suffix of [
+    ',"callId":"B",}',
+    ',"call\\u0049d":"B",}',
+    ',"actions":[,]}',
+    ' "reason":"other"}',
+  ])
+    assert.throws(
+      () => parseDecision(payload.slice(0, -1) + suffix),
+      SyntaxError,
+    );
+  assert.throws(
+    () => parseDecision(payload.replace('"A"', '"A" "B"')),
     SyntaxError,
   );
-  await assert.rejects(
-    readDecision(malformed, async () => json.replace('retry', 'continue')),
-    /changed decision/,
-  );
-  await assert.rejects(
-    readDecision(json.replace('retry', 'unknown'), format),
-    /Invalid Watchdog/,
-  );
-  assert.equal(calls, 1);
 });

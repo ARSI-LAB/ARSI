@@ -268,18 +268,18 @@ export async function diagnose(
     );
   const op = await binding.definition.create(binding.config, context);
   try {
-    using deadline = agentExecutionDeadline(signal, timeoutMs);
     const { snapshotRef, ...report } =
       await manager.options.registry.context.rsiWatchdog(
         context,
         mode,
         files,
-        async (input, formatting) => {
-          deadline.signal.throwIfAborted();
+        async (input) => {
+          // Own the deadline once, including delivery, without changing the shared binding.
+          using deadline = agentExecutionDeadline(signal, timeoutMs);
           const scope = context.extend({
             signal: deadline.signal,
             [timedAgentCall]: context.callId,
-            [watchdogAccess]: formatting ? 'inspect' : mode,
+            [watchdogAccess]: mode,
           });
           try {
             const result = await op.execute(input, scope);

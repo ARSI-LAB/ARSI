@@ -15,8 +15,22 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import test, { type TestContext } from 'node:test';
-import { access, readFile, rm, writeFile } from 'node:fs/promises';
+import {
+  access,
+  readFile,
+  rm,
+  writeFile,
+  truncate,
+  stat,
+  mkdtemp,
+} from 'node:fs/promises';
 import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { FileArtifacts } from '../../src/runtime/storage/index.js';
+import {
+  evidenceReadLimit,
+  projectEvidence,
+} from '../../src/runtime/services/facts/evidence.js';
 import type { JsonObject, RuntimeContext } from '../../src/contracts/index.js';
 import { measurementReference } from '../../src/runtime/manager/facts.js';
 import { runCommand } from '../../src/entries/cli/commands.js';
@@ -650,5 +664,78 @@ test('CLI transfers a named library offline without exporting processing state',
   assert.deepEqual(
     to.read((db) => db.prepare('SELECT * FROM experiment_records').all()),
     [],
+  );
+});
+
+test('Memory catalogs share a file budget across measurements and preserve oversized references', async (t) => {
+  const { manager } = await setup(t, true);
+  const config = parseLockedConfig(
+    'memory',
+    (await manager.records('test').read('definitions', 'test')).memory!,
+  );
+  config.evidenceView = 'execution';
+  config.budget.evidenceBytes = 5;
+  const root = await mkdtemp(join(tmpdir(), 'memory-catalog-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const artifacts = new FileArtifacts(root);
+  // An invalid sparse body would fail JSON parsing if the file were opened without a limit.
+  const large = await artifacts.putJson('placeholder');
+  const file = join(root, large.slice(9) + '.json');
+  await truncate(file, evidenceReadLimit + 1);
+  const small = await artifacts.putJson('hello');
+  const index = await artifacts.putJson({
+    entries: [large, small].map((artifactRef) => ({
+      kind: 'delivery',
+      access: 'delivery',
+      artifactRef,
+      integrity: 'complete',
+    })),
+  });
+  const context = manager.experimentContext('test').extend({
+    artifacts,
+    signal: t.signal,
+    async readMeasurement(ref: string) {
+      return {
+        schemaVersion: 'rsi.measurement/v1',
+        experimentId: 'test',
+        callId: 'c',
+        ref,
+        evidenceIndexRef: index,
+      };
+    },
+  });
+  const source = {
+    callId: 'c',
+    summary: {},
+    attempts: [],
+    fingerprint: 'test',
+    callMeasurements: new Map([
+      ['m1', 'c'],
+      ['m2', 'c'],
+    ]),
+  };
+  const { materials } = await new MemoryMaterials(
+    context,
+    config,
+    new Map([['c', source]]),
+  ).list('test', 'c');
+  const indexes = materials.filter((row) =>
+    row.material.name.includes('oversized files omitted'),
+  );
+  assert.equal(indexes.length, 2);
+  assert.ok(indexes[0]?.material.text.includes(large));
+  assert.match(indexes[0]!.material.text, /uninspected/);
+  assert.equal(
+    materials.filter((row) => row.material.text === 'hello').length,
+    1,
+  );
+  assert.equal((await stat(file)).size, evidenceReadLimit + 1);
+  await assert.rejects(
+    projectEvidence({
+      artifacts,
+      view: 'delivery',
+      measurements: [await context.readMeasurement('m1')],
+    }),
+    /Cannot compare candidate deliveries/,
   );
 });

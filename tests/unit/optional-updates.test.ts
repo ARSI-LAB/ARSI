@@ -181,16 +181,15 @@ test('an evolution deadline permits the next step while the generator lease drai
   const result = await fixture.run();
   assert.equal(deliveries, 2);
   assert.equal(object(result.evolution).memoryLibrary, 'default');
-  assert.equal(
-    (await fixture.manager.facts.list('evolution-runs'))[0]?.status,
-    'rejected',
+  // Policy completion can invoke Memory again, and the store does not order calls by time.
+  const run = (await fixture.manager.facts.list('evolution-runs')).find(
+    (entry) => entry.triggerPath === 'steps/deliver',
   );
-  assert.equal(
-    (await fixture.manager.facts.list('calls')).find(
-      (c) => c.bindingId === '_memory',
-    )?.status,
-    'cancelled',
-  );
+  assert.ok(typeof run?.callId === 'string');
+  assert.equal(run.status, 'rejected');
+  const receipt = await fixture.manager.facts.read('calls', run.callId);
+  assert.equal(receipt.bindingId, '_memory');
+  assert.equal(receipt.status, 'cancelled');
 });
 
 test('Memory refuses out-of-scope completion receipts and leaves the experiment runnable', async (t) => {

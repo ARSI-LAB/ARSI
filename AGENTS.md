@@ -11,7 +11,7 @@ This file defines repository-wide development workflow, engineering conventions,
 | `src/contracts/models/`                                       | Shared Candidate, file-tree, Measurement, metric, and evidence protocols                                            |
 | `src/contracts/runtime/`                                      | Public RuntimeContext, service interfaces, execution scope, and events                                              |
 | `src/contracts/policies/`                                     | Shared Policy input Schemas                                                                                        |
-| `src/runtime/{registry,loaders,compiler,policy}/`             | Cordis registration, content loading and locking, the sole v1 DSL compiler, pure dataflow execution, and checkpoints |
+| `src/runtime/{registry,loaders,compiler,policy}/`             | Plugin and Policy registration with the Cordis framework, content loading and locking, the sole v1 DSL compiler, pure dataflow execution, and checkpoints |
 | `src/runtime/{manager,services,evolution}/`                   | Sole ownership of facts and budgets, controlled calls and leases, Memory versions, Reflection revisions, activation and recovery            |
 | `src/runtime/services/agent-execution/`                       | Agent rounds, tool validation, file capture, delivery checkpoints, and recovery                                     |
 | `src/runtime/watchdog/`                                      | Supervise experiment workers, coordinate incident handling and checkpoint restarts, and record recovery outcomes     |
@@ -31,7 +31,7 @@ This file defines repository-wide development workflow, engineering conventions,
 | `src/policies/`                                               | Complete Policies, their Memory and Reflection defaults, and shared Prompts                                                        |
 | `src/entries/{cli,web}/`, `web/`                              | rsi commands, Fastify entrypoint, React UI, and typed client                                                         |
 | `src/shared/`                                                 | JSON, Schema, digest, and genuinely shared utilities                                                                 |
-| `examples/harness/dsh-harness2/`                              | Recipe, Target, baseline, and documentation for the Harness² example                                    |
+| `examples/harness/dsh-harness2/`                              | Recipe, Target, baseline, and documentation for the [Harness²](examples/harness/dsh-harness2/README.md) optimization example                                    |
 | `examples/harness/dsh-wikiskill/` | TerminalBench 4.0 WikiSkill Recipe, explicit task splits and skill-only DSH baseline |
 | `examples/artifacts/`                                         | Artifact optimization examples                                                                                       |
 | `tests/unit/`                                                 | Minimal behavior tests; run real evaluations separately and explicitly                                               |
@@ -68,6 +68,7 @@ This section defines reusable engineering conventions. Check the current public 
 
 - Avoid overengineering. Implement the simplest solution that meets current requirements; do not add speculative abstractions, extension points, or infrastructure for hypothetical future needs.
 - Use TypeScript and organize modules by responsibility. Keep role interfaces in their owning directories; extract cross-module types only when there is a real shared need. Package entrypoints export only what callers need.
+- Keep plugin configuration in `schema.ts` and input/output Schemas in the public contract. Implement business logic and lifecycles in `service.ts`. Assemble and export the plugin in `index.ts`. Do not register shared internal tools as public plugins.
 - Give one module complete ownership of a behavior and split modules by independent reasons to change. New abstractions must correspond to current callers or replaceable implementations. Define shared fields, defaults, and serialization rules once in their owning module.
 - Flow logic uses components through explicit interfaces; assembly entrypoints select concrete implementations. Module imports only define capabilities. Keep Cordis registration separate from execution, with runtime state owned by the corresponding instance.
 - When a public interface changes, migrate callers, tests, and documentation together, then remove obsolete paths and duplicate definitions. Retain compatibility layers only for identified existing callers or data, with a stated scope and exit condition.
@@ -99,6 +100,7 @@ This section defines reusable engineering conventions. Check the current public 
 - [.gitignore](.gitignore) excludes only identified local files and generated artifacts. Verify new rules with both paths that should be ignored and paths that should remain tracked. Keep source, lockfiles, declarations, fixtures, and formal records trackable.
 - Keep secrets in local environment configuration; shared examples use placeholders only. Put personal conventions in `AGENTS.local.md`. Use local Git excludes or global ignores for personal editor preferences unless the team explicitly adopts that configuration.
 - Add dependencies only when they reduce real maintenance costs, and declare runtime and development dependencies separately. Use pnpm for dependency management and scripts, with the version in root `package.json`'s `packageManager`. Maintain only `pnpm-lock.yaml` and update it with dependency changes. Install existing lockfiles with `pnpm install --frozen-lockfile`; add or upgrade dependencies with `pnpm add` / `pnpm update`. Module resolution and runtime requirements follow engineering configuration.
+- The `arsi-evaluator` dependency pins the Evaluator SDK from `ARSI-LAB/ARSI-Evaluator` by release tag. The lockfile records the resolved commit and archive integrity. The SDK owns its dependencies and prepare/build lifecycle.
 
 ### Verification
 
@@ -107,7 +109,7 @@ This section defines reusable engineering conventions. Check the current public 
 - Unit tests verify inputs, outputs, and side effects. Integration tests combine real modules and replace only external services or uncertain inputs. Add tests for behavior changes, reproduced defects, and key failure paths; avoid mirroring private implementation details.
 - Changes to state or side effects must cover relevant failure, cancellation, repetition, and interruption cases. Verify only the concurrency assumptions involved. Tests create and clean up their own resources without relying on a developer's home directory or past run results.
 - When changing package exports, runtime dependencies, or build rules, verify installation by an independent consumer so that success does not depend on the source checkout. Sanitize fixtures and make clear whether assertions establish a contract, loading, or effect.
-- To claim Online Evolve has taken effect in a task, provide evidence of subsequent execution within the same unfinished task, separately confirming writing, loading, delivery, and actual use. If only component tests passed, report only that verification scope.
+- To claim a revision took effect while a task was still running (Online Evolve), provide evidence of subsequent execution within the same unfinished task, separately confirming writing, loading, delivery, and actual use. If only component tests passed, report only that verification scope.
 - For documentation-only or ignore-rule changes, check links, formatting, and positive/negative rule examples. Do not introduce runtime dependencies or unrelated test frameworks for them.
 
 ### Git commits
@@ -128,5 +130,3 @@ Do not append `Author`, `Co-authored-by`, or other attribution paragraphs to com
 
 - Follow the [documentation guidelines](docs/AGENTS.md) for record naming, content, retention, and cleanup. Leave no placeholders after removing the last record in a directory.
 - Keep the text of delivered records unchanged. Put requested updates in a new dated file and link to the earlier record or its Git history.
-
-Organize plugin files around three responsibilities: `schema.ts` defines input, output, and configuration Schemas; `service.ts` implements business logic and lifecycles; `index.ts` assembles and exports the plugin definition. Do not register shared internal tools as public plugins. The `arsi-evaluator` dependency pins the Evaluator SDK from `ARSI-LAB/ARSI-Evaluator` by release tag. The lockfile records the resolved commit and archive integrity. The SDK owns its dependencies and prepare/build lifecycle.

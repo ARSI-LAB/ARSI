@@ -130,7 +130,7 @@ When you want AI to help continuously improve agents, models, or AI infrastructu
 
 ## ℹ️ Overview
 
-`arsi` is a pluggable framework for recursive self-improvement experiments on agents and AI infrastructure.
+`arsi` is a pluggable framework for recursive self-improvement (RSI) experiments on agents and AI infrastructure. Each round can use earlier results to guide the next change, for example to the Agent Harness that runs tools and calls the model.
 
 ![Animated walkthrough of a weekly-report agent improving through evaluation, Memory, and Reflection](docs/users/assets/arsi-overview-en.gif)
 
@@ -144,7 +144,7 @@ When you want AI to help continuously improve agents, models, or AI infrastructu
 
 ### Architecture overview
 
-![The green Custom Plugin Loop sits inside the red Self-Evolution layer. The inner loop proposes, evaluates, and selects candidates. The outer loop feeds execution evidence to Memory and Reflection, which guide later plugin calls.](docs/users/assets/rsi-architecture-handdrawn.gif)
+![Proposers, Evaluators and Selectors improve candidates while Memory and Reflection guide later rounds.](docs/users/assets/rsi-architecture-handdrawn.gif)
 
 1. **Define the optimization target.** Select an Application in the Recipe and configure the baseline and allowed edits. The Application also defines how to turn a candidate into an instance for the Evaluator.
 2. **Run the optimization loop.** The Runtime follows the Policy. The Application initializes the baseline, validates and commits edits from the Proposer, and provides and releases instances for the Evaluator. The Selector uses evaluation results or deliverables to choose the next starting point.
@@ -176,10 +176,10 @@ _Harness² example · The Proposer references the `agent` binding. Changing that
 Copy this instruction into your coding agent:
 
 ```text
-Install the arsi CLI and companion skill from https://github.com/ARSI-LAB/ARSI.
+Install the arsi CLI and companion Skill from https://github.com/ARSI-LAB/ARSI.
 Follow the README's manual CLI installation instructions: check prerequisites, clone the repository, install dependencies, build, and install the CLI.
-Copy the complete skills/arsi directory, including references and templates, into a skill directory supported by this agent. Ask before replacing an existing skill with the same name.
-Run arsi --help and confirm that this agent can discover and read the skill. Complete installation only; do not start experiments or make model calls.
+Copy the complete skills/arsi directory, including references and templates, into a Skill directory supported by this agent. Ask before replacing an existing Skill with the same name.
+Run arsi --help and confirm that this agent can discover and read the Skill. Complete installation only; do not start experiments or make model calls.
 ```
 
 ### Manual installation
@@ -204,7 +204,7 @@ pnpm add -g .
 arsi --help
 ```
 
-#### 2. Install the skill
+#### 2. Install the Skill
 
 Run this from your target project and select the coding agent to install to:
 
@@ -212,7 +212,7 @@ Run this from your target project and select the coding agent to install to:
 npx skills add ARSI-LAB/ARSI --skill arsi
 ```
 
-Add `-g` for a user-wide installation. Reload or restart your agent as required, then confirm that it can discover and read the `arsi` skill.
+Add `-g` for a user-wide installation. Reload or restart your agent as required, then confirm that it can discover and read the `arsi` Skill.
 
 Load the RSI Skill in a coding agent and provide the optimization goal, permitted edits, and budget. The agent can choose or write a Recipe, validate the configuration, and, once authorized, run the experiment, inspect results, and diagnose failures.
 
@@ -230,7 +230,7 @@ Run all subsequent commands from the `arsi` repository root using the installed 
 
 This walkthrough uses the WorkBuddy Office scenario from the [Harness² example](examples/harness/dsh-harness2/README.md). Follow the [Evaluator's WorkBuddy setup guide](https://github.com/ARSI-LAB/ARSI-Evaluator/blob/master/docs/users/benchmarks/workbuddy.md) to prepare Docker, the dataset, and container images. Make sure both the host and the evaluation containers can reach the model endpoint.
 
-```bash
+```sh
 # Set these variables in the terminal where you run arsi. arsi does not load .env files automatically.
 
 # Optimizer model used to propose candidate changes.
@@ -258,7 +258,7 @@ arsi run examples/harness/dsh-harness2/recipe.yaml --id my-harness2-task
 ```
 
 - Candidates, evaluation metrics, call receipts, and evidence are stored in `.rsi/` in the current directory by default. Review the evaluation status, scores, and deliverables together.
-- For details, see the [getting started guide](docs/users/getting-started.md), [Reflection guide](docs/users/guides/reflection.md), and [runtime events guide](docs/users/guides/runtime-events.md).
+- For details, see the [getting started guide](docs/users/getting-started.md), [Reflection guide](docs/users/guides/reflection.md), and [Runtime events guide](docs/users/guides/runtime-events.md).
 
 Resume an interrupted experiment from the original working directory using the same Recipe and experiment ID.
 
@@ -325,7 +325,7 @@ arsi dashboard
     </tr>
     <tr>
       <td><a href="src/policies/gepa/policy.yaml">gepa</a></td>
-      <td>Generates prompt variants from execution feedback and selects improvements through Pareto-frontier sampling and population search.</td>
+      <td>Uses feedback to vary prompts and samples parents from candidates that lead on individual tasks (the Pareto frontier).</td>
       <td><a href="examples/harness/dsh-gepa/README.md">DSH GEPA</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>

@@ -1,5 +1,7 @@
 # Runtime ownership
 
+Use this reference to identify which component owns an experiment record or operation before you implement a plugin, run an experiment or recover it.
+
 | Component   | Responsibility                                                                           |
 | ----------- | ---------------------------------------------------------------------------------------- |
 | Registry    | Explicit contracts, operations and Policy registrations                                  |

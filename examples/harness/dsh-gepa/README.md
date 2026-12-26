@@ -88,10 +88,11 @@ it revises the mutation prompt.
   round-limit check before a further proposal or evaluation. The Policy
   checkpoints the selected plan and RNG state reference before invoking the
   Evaluator or Proposer.
-- Mutation samples a parent from the instance-wise Pareto frontier after
-  pruning redundant instance leaders in ascending aggregate-score order,
-  weighted by surviving instance-leading frequency. It
-  rotates one module cursor, evaluates the parent on the feedback minibatch,
+- For mutation, the instance-wise Pareto frontier consists of candidates that
+  lead on at least one selection task. The sampler prunes redundant leaders
+  in ascending aggregate-score order, then weights each remaining parent by
+  how often it leads. Mutation rotates one module cursor, evaluates the parent
+  on a small set of tasks chosen for feedback (the feedback minibatch),
   supplies the current candidate and the sampled Measurement's training
   summary to the Proposer, records a candidate,
   evaluates it on the same minibatch, and admits only a strict mean
@@ -110,10 +111,11 @@ it revises the mutation prompt.
   still advances it exactly once.
 - `maxRollouts` bounds task evaluation attempts. Initial selection is truncated
   to the remaining allowance. Before starting a later attempt, the plugin
-  reserves its worst-case cost: `2b + n` task rollouts for mutation or `3b + n`
-  for crossover, where `b` is the feedback minibatch size and `n` is the fixed
-  selection-set size. Task evaluations are accounted once per Measurement;
-  receipt replay during checkpoint recovery does not count them again.
+  reserves enough task attempts (rollouts) to cover the worst case. Mutation
+  requires up to `2b + n` attempts and crossover up to `3b + n`, where `b` is the
+  feedback minibatch size and `n` is the fixed selection-set size. Task evaluations
+  count once per Measurement. Replaying a receipt during checkpoint recovery
+  does not count them again.
   Comparison and selection are distinct Policy calls, so both execute and count
   even when their candidate and task sets match. A measured zero remains a valid
   score and an unavailable/failed/unknown result stays unknown.
@@ -131,7 +133,8 @@ candidate and schedules merges after accepted mutations. These orchestration
 choices are not intended to reproduce the reference implementation's exact
 candidate sequence.
 
-The seeded sampler (mulberry32) and its state are stored in immutable search
+The sampler uses the seeded pseudorandom number generator mulberry32.
+The sampler and its state are stored in immutable search
 artifacts. The Policy checkpoints their references alongside the requested work.
 Identical inputs and seed reproduce the random choices; reproducing the complete
 candidate sequence also requires identical Agent and Evaluator results, including
@@ -190,7 +193,7 @@ Full execution artifacts remain in Runtime storage for separate inspection. Priv
 verifier files and hidden grading answers are excluded from the execution
 projection. The selected module is enforced by existing Proposer edit
 constraints and the Application Target. This candidate mutation is separate
-from Runtime Reflection, which revises the Proposer’s own instructions and skills.
+from Runtime Reflection, which revises the Proposer's own instructions and skills.
 The example opts into the SDK's `includeTaskAnswer` recording option to retain
 the public task prompt. The evaluator adapter publishes only that prompt as an
 initial execution event; any reference answer remains in private native records.

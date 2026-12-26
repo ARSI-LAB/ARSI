@@ -1,5 +1,7 @@
 # Models, Memory and Reflection
 
+Extend the local starter with model calls, Memory for reusable findings and Reflection for revising how plugins work.
+
 For installation and the shared baseline, see [quickstart](quickstart.md). The complete opt-in variant is [evolution-recipe.yaml](../assets/evolution/evolution-recipe.yaml) with [evolution.yaml](../assets/evolution/evolution.yaml) and the editor prompts in the same directory. It uses real `agent.pi`, `proposer.agent`, `memory.experience`, `reflection.agent` and the demonstration text evaluator. It does not measure benchmark intelligence.
 
 ## Choose the smallest complete workflow
@@ -18,8 +20,10 @@ Copy the base `assets/minimal/` as in quickstart, then copy the contents of `ass
 Provide `MODEL_NAME`, `MODEL_ENDPOINT` (the provider's compatible API base) and `MODEL_API_KEY` in the launching environment without printing credentials. With user authorization for real requests:
 
 ```sh
+# Check both extensions and the model configuration before running.
 arsi doctor .rsi/skill-demo/evolution-recipe.yaml --plugin-dir .rsi/skill-demo/extension --plugin-dir .rsi/skill-demo/evolution-extension
 arsi run .rsi/skill-demo/evolution-recipe.yaml --plugin-dir .rsi/skill-demo/extension --plugin-dir .rsi/skill-demo/evolution-extension --id evolution-01
+# Inspect the recorded result before judging whether a revision helped.
 arsi show evolution-01
 ```
 

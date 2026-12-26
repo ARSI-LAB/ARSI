@@ -294,7 +294,7 @@ test('operator search inherits policy prompt paths while resolving recipe overri
 
 for (const [format, directory, generationGuidance] of [
   ['triton-ascend', 'prompts-triton', 'GM round-trip consumer tracking'],
-  ['ascendc', 'prompts-ascendc', 'AscendC programming constraints'],
+  ['ascendc', 'prompts-ascendc', 'Ascend C programming constraints'],
 ] as const) {
   test(`${format} search locks and delivers the ngo-agent stage prompts`, async (t) => {
     const f = await setup(t, {

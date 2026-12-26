@@ -2,11 +2,11 @@
 
 English | [简体中文](watchdog_zh.md) · [Getting started](../getting-started.md)
 
-Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of a request is unknown, or the experiment process exits unexpectedly, Watchdog asks an Agent to check the available results and decide whether the experiment can continue, should retry, or needs your help. Even when the Evaluator call succeeds, invalid or unsupported tasks and infrastructure timeouts trigger diagnosis after active calls finish. A valid zero score or an Agent timeout alone does not.
+Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of a request is unknown, or the experiment process exits unexpectedly, Watchdog asks an Agent to check the available results and decide whether the experiment can continue, should retry, or needs your help. Even when the call to the evaluation plugin (Evaluator) succeeds, invalid or unsupported tasks and infrastructure timeouts trigger diagnosis after active calls finish. A valid zero score or an Agent timeout alone does not trigger diagnosis.
 
 ## Choose a recovery mode
 
-Set `watchdog` at the top level of the Recipe.
+Set `watchdog` at the top level of the experiment configuration (Recipe).
 
 | Recipe setting | What happens if the experiment fails |
 | --- | --- |
@@ -21,7 +21,7 @@ If a call can hang indefinitely, set a timeout on **that call**. Watchdog can ac
 
 Set `watchdog: { mode: repair }` to enable repairs. First check that the selected Agent’s native sandbox and approval policy allow it to edit the experiment’s staged settings copy without interactive approval. ARSI cannot grant write access or approve a prompt. See [Agent permissions](configuration.md#agent-permissions).
 
-The example below uses all four fields. It assumes your Policy declares an Agent binding named `agent` and gives that Agent up to 10 minutes to investigate each failure.
+The example below uses all four fields. It assumes your [Policy](../concepts/architecture.md#core-concepts) declares an Agent binding named `agent` and gives that Agent up to 10 minutes to investigate each failure.
 
 ```yaml
 watchdog:

@@ -2,9 +2,9 @@
 
 English | [简体中文](running-experiments_zh.md) · [Getting started](../getting-started.md)
 
-Use the CLI to validate, run, cancel, and resume experiments. Use the CLI or dashboard to inspect results.
+Use the CLI to validate, run, cancel, and resume experiments. Use the CLI or the Dashboard to inspect results.
 
-Run commands from the workspace that should own the experiment's `.rsi/` directory. Recipe resource paths resolve against their declaring files; the default data store follows the process's working directory. Separate CLI and dashboard processes observe the same store when launched from the same workspace.
+Run commands from the workspace that should own the experiment's `.rsi/` directory. Resource paths in the experiment configuration (Recipe) resolve against their declaring files; the default data store follows the process's working directory. Separate CLI and Dashboard processes observe the same store when launched from the same workspace.
 
 ## CLI commands
 
@@ -12,12 +12,12 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 
 | Command                                | Purpose                                                                                                                                   |
 | -------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| `arsi catalog`                         | List registered plugin and Policy IDs.                                                                                                    |
+| `arsi catalog`                         | List IDs for registered plugins and the Policies that orchestrate them.                                                                                                    |
 | `arsi list plugins`                    | Inspect plugin descriptions, contracts, Schemas, and compatible Policy bindings.                                                          |
 | `arsi list policies`                   | Inspect Policy descriptions, Schemas, requirements, and compatible plugins.                                                               |
 | `arsi doctor <recipe.yaml>`            | Check effective configuration, local resources and runtime prerequisites without running the experiment.                                  |
 | `arsi run <recipe.yaml>`               | Start or resume an experiment and persist its records.                                                                                    |
-| `arsi export-harness <id> <directory>` | Export a selected Harness candidate. |
+| `arsi export-harness <id> <directory>` | Export a selected [Harness](harness-delivery.md) candidate. |
 | `arsi apply-harness <id>` | Preview changes to an installation. |
 | `arsi rollback-harness <receipt>` | Preview restoration from a receipt. |
 | `arsi list`                            | List saved experiments.                                                                                                                   |
@@ -35,7 +35,7 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | Export a strategy or a single plugin. |
 | `arsi help [command]`                  | Show the command list or help for a specific command.                                                                                     |
 
-Before writing back a Reflection revision, run `arsi reflection show <revisionID>` to inspect its destinations. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
+Before writing back a [Reflection](reflection.md) revision, run `arsi reflection show <revisionID>` to inspect its destinations. Apply a revision in place when its changed resources are user-owned. To export changes to built-in prompts, use `arsi reflection apply <revisionID> --to ./exported-resources`.
 
 ### Interactive CLI
 
@@ -121,7 +121,7 @@ arsi export-harness review selected
 arsi-evaluator run selected/evaluator.yaml
 ```
 
-Read the selected files in `.rsi/experiments/review/result/`. Harness² lists per-candidate outputs in `deliveries.json`. `show` reports changes and paths. `history` tracks candidate lineage. An export makes another independent copy. Add `--candidate <ref>` to select a different registered proposal, such as `output.lastCandidateRef` when available. Gym exports native files and a receipt only.
+Read the selected files in `.rsi/experiments/review/result/`. Harness² lists per-candidate outputs in `deliveries.json`. `show` reports changes and paths. `history` tracks candidate lineage. An export makes another independent copy. Add `--candidate <ref>` to select a different registered proposal, such as `output.lastCandidateRef` when the Policy returns it. Gym exports native files and a receipt only.
 
 ### Replay an individual call
 
@@ -152,7 +152,7 @@ arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 
 The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Retrying an interrupted Agent call preserves the original Memory delivery if the admitted request, Agent bindings and recommendation settings match. New lookups read the current library.
 
-Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
+The definition lock records the experiment definitions and resources needed to replay a run. Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
 
 If `--resume` reports a changed locked runtime evolution implementation, use the RSI and plugin versions that started the experiment with the same workspace and experiment ID.
 
@@ -180,7 +180,7 @@ Cleanup preserves checkpoints, results, logs, and resources still in use by othe
 
 Both `ascendc` and `triton-ascend` tasks need `"replay": "replay.py"` in the evaluator’s `task.directory/task.json`. Place the adapter beside `problem.py`. It prepares the recorded calls in order, restores caller buffers and verifies every write. See the [bias-GELU replay adapter](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py) and the [Triton-Ascend replay adapter](../../../examples/artifacts/kernel/transpose-copy-triton/task/replay.py).
 
-The validated Application format selects the generation path even when an evaluator omits `format`. Set `application.config.format` explicitly for `application.kernel`. A custom Application that supplies no format needs the evaluator to report one on the baseline. An unknown format or a conflicting evaluation stops the search. To switch kernel formats after a checkpoint, start a new experiment ID.
+The Policy uses the validated Application format to select the generation path even when an evaluator omits `format`. Set `application.config.format` explicitly for `application.kernel`. A custom Application that supplies no format needs the evaluator to report one on the baseline. An unknown format or a conflicting evaluation stops the search. To switch kernel formats after a checkpoint, start a new experiment ID.
 
 Allow two evaluation runs for full-call replay. Immediately after the ordinary baseline assessment, `policy.operator-search` replays the frozen baseline. If it fails precision checks, the experiment stops before search and keeps the failed measurement without reporting a partial best candidate. Resume reuses that verdict, so start a new experiment ID after correcting the baseline or replay adapter. During search, partial results point to the baseline and its verified replay measurement.
 
@@ -214,9 +214,9 @@ arsi dashboard --port <port>
 
 Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone who can reach the port can read experiment records, artifacts, prompts, Agent traces and the contents of [project Memory](memory.md#browse-and-edit-project-memory) without signing in. Use a workspace whose contents are suitable for publication. The server accepts only GET and HEAD requests, omits local evidence references from project Memory and disables the local file change preview.
 
-Run from an experiment workspace that already contains `.rsi/`. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
+Run from an experiment workspace that already contains `.rsi/`. The Dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
 
-Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
+Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the Dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 
 Measurement details show each recorded item's full identifier, subject kind, status, coverage, and metrics. Failed, cancelled, and unknown items show no valid score rather than a numeric result. Missing item evidence is reported explicitly; a successful zero score remains zero.
 Metrics that share a display label include their recorded metric names so distinct values remain identifiable.
@@ -227,7 +227,7 @@ Metrics that share a display label include their recorded metric names so distin
 - Results for Policies without a specialized report include recorded evaluations before a final output is available, and retain the evaluation history after completion. Final candidates still come only from saved output references. Evaluation lists show status and coverage; failed or interrupted measurements do not supply a final score.
 - Results also display the experiment's recorded error when execution fails. An experiment that has ended without a final output is shown as having no recorded final result, while its evaluations remain available.
 
-![rsi-studio-wikiskill-compact](../assets/rsi-studio-wikiskill-compact.gif)
+![WikiSkill experiment overview in RSI Studio with duration, candidate versions, evaluations and model calls](../assets/rsi-studio-wikiskill-compact.gif)
 
 ## Troubleshooting
 

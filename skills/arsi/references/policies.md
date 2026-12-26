@@ -2,7 +2,7 @@
 
 For a TypeScript algorithm, use [TypeScript Policy authoring](typescript-policy.md).
 
-A Policy defines an algorithm over declared plugin operations. Use [Recipes](recipes.md) to select implementations and task parameters. Read each public contract before constructing a call's `with` input.
+A Policy defines an algorithm over declared plugin operations. A [Recipe](recipes.md) is the experiment configuration that selects implementations and supplies task parameters. Read each public contract before constructing a call's `with` input.
 
 ## Authoring sequence
 
@@ -10,7 +10,7 @@ A Policy defines an algorithm over declared plugin operations. Use [Recipes](rec
 2. Declare `require` entries by registered contract ID and reusable plugin defaults under `defaults.bindings`.
 3. Declare `state_schema` and initialize every shared state field in top-level `state`.
 4. Express the algorithm as one ordered `steps` array with explicit step types.
-5. Register required plugins and the Policy ID/path, then load and validate using that Registry.
+5. Use one Registry to map plugin and Policy IDs to their implementations. Register the required plugins and Policy path there, then use the same Registry for loading and validation.
 
 Policies use `rsi.policy/v1`. `input_schema` must describe an object; `steps`, `output_schema` and `output` are required. `config_schema` describes algorithm configuration. `input` optionally supplies missing input fields from `application` and `config`; explicit Recipe input fields win. Initial `state` may use `application`, `config` and validated `input`, before any steps run. `require` is a mapping of binding names to contract IDs.
 
@@ -18,7 +18,7 @@ Policies use `rsi.policy/v1`. `input_schema` must describe an object; `steps`, `
 
 Use [policy.yaml](../assets/minimal/policy.yaml) with its complete [Recipe](../assets/minimal/recipe.yaml) and extension registration. It measures the baseline, keeps the candidate/measurement pair in declared state, proposes in a bounded loop, evaluates only created candidates and retains the selector's paired output. A second fixed proposal returns no-change; zero rounds return the measured baseline. Follow [quickstart](quickstart.md) for all execution assets.
 
-The Policy explicitly maps `input.candidateRef` from `${{ application.initialCandidate }}`. Explicit Recipe input overrides that mapping. [evolution-recipe.yaml](../assets/evolution/evolution-recipe.yaml) attaches Memory and Reflection; copy and register its optional resources as described in [advanced capabilities](advanced.md).
+The Policy explicitly maps `input.candidateRef` from `${{ application.initialCandidate }}`. Explicit Recipe input overrides that mapping. [evolution-recipe.yaml](../assets/evolution/evolution-recipe.yaml) enables Memory to consolidate findings and Reflection to propose revisions. Copy and register its optional resources as described in [advanced capabilities](advanced.md).
 
 ## Steps, scopes and output
 
@@ -37,7 +37,7 @@ Use `steps.<id>.output` for a completed visible step. Expression roots are `appl
 
 If/foreach output templates run in their local block after normal completion. Loop output runs in the outer scope after the loop, including zero iterations; retain per-round values in declared state when they are needed afterward. State updates evaluate all right-hand sides against the pre-update state. Parallel foreach branches cannot write shared state: return item results and aggregate in a later serial step. Validate stable keys unique across the complete input array before any item effects. Control results skip pending block output and propagate to the relevant loop boundary; `break`/`continue` cannot cross a foreach boundary to control an outer loop.
 
-All top-level steps run in order. Reporting and held-out evaluation use ordinary later steps. There is no report phase or finally block. When a run ends, the Runtime waits for each plugin instance to release its handles through `dispose()`. Reusable experiment resources remain available for later runs or explicit cleanup. New execution checkpoints lock definition/input identity. Earlier DSL checkpoints are unsupported for resumption.
+All top-level steps run in order. Use ordinary later steps for reporting and held-out evaluation on tasks excluded from the search. There is no report phase or finally block. When a run ends, the Runtime waits for each plugin instance to release its handles through `dispose()`. Reusable experiment resources remain available for later runs or explicit cleanup. New execution checkpoints lock definition/input identity. Earlier DSL checkpoints are unsupported for resumption.
 
 ## Expressions and limits
 

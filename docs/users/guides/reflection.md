@@ -2,11 +2,11 @@
 
 English | [简体中文](reflection_zh.md) · [Getting started](../getting-started.md)
 
-Reflection can revise plugin settings, resources and implementations, Policy steps, State and triggers during a run. The Runtime validates each revision before activating it.
+Reflection proposes changes during an experiment. It can revise plugin settings, resources and implementations as well as the steps, state and triggers of the Policy that coordinates the experiment. The Runtime validates each revision before activating it.
 
 ## Enable Reflection
 
-Reflection is off by default. Choose one of these settings in the Recipe.
+Reflection is off by default. Choose one of these settings in the experiment configuration (Recipe).
 
 - `reflection: true` enables tuning with the Policy’s preset trigger, evidence filters, scalar limits and budget, if provided.
 - `reflection: { configFile: ./reflection.yaml }` replaces the preset. Use this file to authorize edits to resources, plugins or the Policy. The path is relative to the Recipe.
@@ -26,7 +26,7 @@ Reflection is off by default. Choose one of these settings in the Recipe.
 
 Omitting `targets` allows edits to settings marked `x-rsi-tunable: true`. Setting `targets` replaces this default. Include `config: '*'` to keep all tunable settings editable. Paths resolve relative to the configuration file. See the [configuration schema](../../../src/contracts/runtime-evolution.ts).
 
-This example grants access to the local resources of both Harness² Proposers.
+This example grants access to the local resources of both Harness² Proposers, the plugins that suggest candidate changes.
 
 ```yaml
 trigger: { on: loop, every: 2 }
@@ -49,7 +49,7 @@ budget: { timeoutSeconds: 3600 }
 | `implementation` | No | Object | `reflection.agent` (`contract.reflection`) | Select and configure the Reflection generator plugin. |
 | `budget` | No | Object | `{}` (no local caps) | Per-invocation limits (`timeoutSeconds`, `evidenceBytes`). |
 
-### `targets` fields
+### targets fields
 
 | Field | Required | Allowed values | Behavior |
 | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ Per-binding selector syntax:
 - `[field, ...]` (nonempty list of unique field names or JSON pointers starting with `/`, without `'*'`): Narrow access to specific `x-rsi-path` fields, such as `proposer: [prompt]`, `proposer: [promptsDirectory]`, `summarizer: [promptFile]`, or `proposer: ['/subagents/0/prompt']`. Selecting a collection field such as `skills` or `subagents` includes all configured `x-rsi-path` paths beneath it. Naming a field that is not in the plugin's `configSchema`, is not configured, or points to a remote URL fails validation.
 - Each resource selected through `include` must be a regular local file or directory. Symbolic links are rejected.
 
-**Shared and nested resources.** When two selected fields refer to the same file, Reflection edits one copy. A selected directory also covers selected files inside it. If the project is reached through a symbolic link, use the same path to the project for all fields that share a resource. For example, a proposer can use `prompts/` while a summarizer uses `prompts/summarize.md`. Editing that file reloads both bindings. Editing another file in the directory reloads only the proposer. Each accepted update produces one joint revision for the experiment, covering all affected bindings.
+**Shared and nested resources.** When two selected fields refer to the same file, Reflection edits one copy. A selected directory also covers selected files inside it. If the project is reached through a symbolic link, use the same path to the project for all fields that share a resource. For example, a Proposer can use `prompts/` while a Summarizer uses `prompts/summarize.md`. Editing that file reloads both bindings. Editing another file in the directory reloads only the Proposer. Each accepted update produces one joint revision for the experiment, covering all affected bindings.
 
 **Parameter-only tuning.** Suppose a custom `sampler` binding marks these three fields as tunable. This configuration authorizes a boolean switch, a choice of modes and a nested numeric setting without granting file access. The initial values must satisfy both the plugin and Reflection constraints.
 
@@ -119,7 +119,7 @@ Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. F
 
 To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
 
-### `trigger` fields
+### trigger fields
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
@@ -129,7 +129,7 @@ To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an
 
 Memory runs before Reflection when both match the same boundary.
 
-### `evidence` fields
+### evidence fields
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
@@ -146,9 +146,9 @@ The Runtime checks `taskId` and `taskIds` against the configured dataset splits.
 
 `excludeBindings: [memory]` removes consolidation receipts from the evidence window. When Memory is enabled, Reflection receives the same guidance and read-only tools with or without recommended findings. Use separate libraries for isolated workloads. Empty Reflection windows skip generation.
 
-For operator search, training views include a round summary file when its summarizer, proposal, repairs, measurements and decision are in the authorized scope. Follow `summaryPath` in the call index. Completed profile feedback carries an `OPERATOR_PROFILE` diagnostic with measured kernel observations.
+For operator search, training views include a round summary file only when the Summarizer call and the related proposal, repairs, measurements and decision are all in scope. Follow `summaryPath` in the call index. Completed profile feedback carries an `OPERATOR_PROFILE` diagnostic with measured kernel observations.
 
-### `implementation` fields
+### implementation fields
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
@@ -165,7 +165,7 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 | `implementation.config.messageTemplates.default` | No | Local Markdown file path | Built-in task message | Override the task text. |
 | `implementation.config.skills` | No | Array of directory path strings | `[]` | Local skill directories copied into `.agents/skills/` inside the Reflection Agent workspace. |
 
-### `budget` fields
+### budget fields
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |

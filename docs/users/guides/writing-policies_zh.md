@@ -2,7 +2,7 @@
 
 [English](writing-policies.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-本指南介绍如何编写 Policy 的字段和执行步骤，以及如何注册并在 Recipe 中使用。
+Policy 定义实验的执行步骤。本指南介绍如何编写并注册 Policy，再通过实验配置（Recipe）选择它。
 
 **Policy 决定按什么顺序调用插件、如何选择分支，以及何时结束。**
 
@@ -17,7 +17,7 @@ policy:
   config: { maxTrials: 8, candidatesPerRound: 4 }
 ```
 
-只对可信代码授予该权限，生成和在线修改的代码也适用。TS Policy 与管理实验的 Runtime 在同一个 Node 进程中执行。Watchdog 仍可监督这个进程。每段执行都会重新加载模块，跨段状态通过检查点传递。JavaScript 上下文不提供安全隔离或内存隔离。TS Policy 拒绝包含 `minimumIsolation`、正式评估协议或插件代码演化的配置。
+TS Policy 与管理实验的 Runtime 在同一个 Node 进程中执行，因此只对可信代码授予该权限，生成和在线修改的代码也适用。Watchdog 仍可监督这个进程。每段执行都会重新加载模块，通过检查点保存当前 JSON 状态，供下一段恢复。JavaScript 上下文不提供安全隔离或内存隔离。TS Policy 拒绝包含 `minimumIsolation`、正式评估协议或插件代码演化的配置。
 
 两次调用之间的本地计算应控制在 1 秒内。Runtime 在循环迭代和收回控制权时检查耗时，等待 `ctx.invoke` 的时间不计入。取消依赖代码协作，阻塞的原生操作仍可能卡住 Runtime。当前环境不提供 Node 或浏览器 API，不能使用 `fetch` 或 `setTimeout`。通过 `ctx.invoke` 把外部操作和耗时工作交给插件。
 
@@ -28,6 +28,7 @@ import { definePolicy } from 'arsi/policy';
 
 type Progress = { refs: string[] };
 
+// Measure the initial candidate once, or twice when repeat is enabled.
 export default definePolicy({
   id: 'policy.measure',
   require: { evaluator: 'contract.inferencebench' },
@@ -39,6 +40,7 @@ export default definePolicy({
     });
     state.refs.push(result.measurementRef);
     if (ctx.config.repeat && state.refs.length === 1) {
+      // Save the first measurement before requesting the next sample.
       return ctx.checkpoint(state);
     }
     return { measurements: state.refs };
@@ -46,7 +48,7 @@ export default definePolicy({
 });
 ```
 
-- 每个绑定只需在 `require` 中声明一次。SDK 推导常用契约的类型，Runtime 校验每次调用的输入和输出。仅支持从 `arsi/policy` 导入，元数据使用内联 JSON 字面量。
+- 每个绑定只需在 `require` 中声明一次。[契约](../concepts/architecture_zh.md)定义一类插件能力的输入与输出。SDK 推导常用契约的类型，Runtime 校验每次调用的输入和输出。仅支持从 `arsi/policy` 导入，元数据使用内联 JSON 字面量。
 - 用 `config` 设置字符串、数字或布尔默认值。需要整数范围、嵌套配置等约束时，改用 `configSchema`。SDK 推导字段类型，将必填或有默认值的字段视为已提供。Recipe 输入使用 `inputSchema` 声明。
 - 一次执行完成的算法只需写 `run(ctx)`。分段算法可写 `run(ctx, state?: Progress)`，也可像上例一样使用默认参数。首次调用传入 `undefined`，后续调用传入上次保存的状态副本，可以直接修改。只有返回检查点才会提交进度。
 - 编译器根据状态参数和最终返回值类型生成 JSON Schema，支持嵌套对象、数组、可选字段、字面量和简单联合类型。需要额外约束或无法推导时，显式提供 `stateSchema` 或 `outputSchema`。只能保存合法的 JSON 数据，数字必须有限，Map 和 Set 需要先转换。
@@ -57,6 +59,7 @@ export default definePolicy({
 ```ts
 import type { PolicyContext } from 'arsi/policy';
 
+// Submit candidate references together and keep results in input order.
 async function measureBatch(
   ctx: PolicyContext<{ evaluator: 'contract.inferencebench' }>,
   batch: string[],
@@ -69,13 +72,13 @@ async function measureBatch(
 
 Runtime 先记录调用意图，每个结果持久化后独立交付。原生 `Promise.all` 按输入顺序返回结果。`Promise.race` 可以在首个调用成功或拒绝时立即推进，`Promise.any` 等到首个成功。两者都不会取消其他调用。请保留原始 Promise，在返回或提交检查点之前等待所有调用结束。例如，对非空任务数组执行 `const first = await Promise.race(tasks)`，立即处理 `first`，然后执行 `await Promise.allSettled(tasks)`。
 
-Policy 可以捕获已确认没有遗留副作用的业务拒绝（`OperationRejectedError` 及其子类），读取错误名称和消息。取消、预算耗尽、基础设施错误和结果未知会终止执行，Runtime 会等待已启动的调用结束。恢复时按已记录的顺序重放交付，包括业务拒绝。任务不能跨检查点运行。请保持提交顺序确定，避免依赖时钟和随机数。
+Policy 可以捕获已确认没有遗留副作用的业务拒绝（`OperationRejectedError` 及其子类），读取错误名称和消息。取消、预算耗尽、基础设施错误和结果未知会终止执行，Runtime 会等待已启动的调用结束。恢复时按已记录的顺序重放交付，包括业务拒绝。为保证重放顺序，提交时请避免依赖时钟和随机数。返回检查点前，所有已启动的任务都必须结束。
 
 Parameter Agent 示例通过 `policy.config.evaluationConcurrency` 控制每批评估数量，选择阶段仍按顺序执行。自带的单服务推理 Recipe 会独占推理资源，请保留默认值 `1`。只有在应用和评估器都支持同时独立测量时才调高该值。
 
-返回 JSON 结果表示完成。需要继续时，直接返回 `ctx.checkpoint(state)`（默认名 `round-end`）或使用 `ctx.checkpoint('after-propose', state)` 指定名称。编译器从返回的检查点令牌中收集固定名称，也可以继续显式声明 `checkpoints`。框架提交完整 JSON 状态，重新调用 `run`，通过 `ctx.resume.name` 和 `ctx.resume.state` 交给下一段。请显式保存待评估候选引用、计数和停止条件。局部变量和调用栈不会保留。恢复使用已锁定的代码，只重放未完成的段，按位置、绑定、输入和版本核对调用。如果进程在调用成功提交后退出，即使还没交付给 Policy，Manager 也能复用回执。如果插件执行中进程退出，且无法确认结果，恢复会停止，避免重复执行外部操作。请先核实插件侧的执行记录。重放发生偏离也会停止。
+返回 JSON 结果表示完成。需要继续时，直接返回 `ctx.checkpoint(state)`（默认名 `round-end`）或使用 `ctx.checkpoint('after-propose', state)` 指定名称。编译器从返回的检查点令牌中收集固定名称，也可以继续显式声明 `checkpoints`。框架提交完整 JSON 状态，重新调用 `run`，通过 `ctx.resume.name` 和 `ctx.resume.state` 交给下一段。由于局部变量和调用栈不会保留，请显式保存待评估候选引用、计数和停止条件。恢复使用已锁定的代码，只重放未完成的段，按位置、绑定、输入和版本核对调用。如果进程在调用成功提交后退出，即使还没交付给 Policy，Manager 也能复用回执。如果插件执行中进程退出，且无法确认结果，恢复会停止，避免重复执行外部操作。请先核实插件侧的执行记录。重放发生偏离也会停止。
 
-在线修改需要在 Recipe 中指定 `reflection: { configFile: ./reflection.yaml }`。以 Parameter Agent 为例，保留原来的 Agent 绑定，在该配置文件中填写以下内容。
+在线修改需要在 Recipe 中指定 `reflection: { configFile: ./reflection.yaml }`。以 Parameter Agent 为例，保留原来的 Agent 绑定，在该配置文件中填写以下内容：
 
 ```yaml
 implementation: { config: { agentRef: agent } }
@@ -85,7 +88,7 @@ targets: { policy: true }
 
 Reflection 直接修改授权的草稿 `candidate/policy/policy.ts`，用户工作区的原文件保持不变。该目录中的 `typescript-policy.md` 是随实验锁定的[编写指南](../../../skills/arsi/references/typescript-policy.md)只读副本。`inspect.json` 列出当前检查点和绑定的输入输出 Schema。
 
-`policy_validate` 和 `policy_diff` 可预览修改。激活前，Runtime 从当前检查点的状态副本试运行新代码，直到第一组插件请求、下一个检查点或最终返回。预览不会派发插件调用或提交检查点。校验失败时保留原版本。激活成功后，新版本在同一实验中接手待处理状态。预览无法验证收到插件结果后的逻辑，实际派发后发生错误也不会自动回滚。
+`policy_validate` 和 `policy_diff` 可预览修改。激活前，Runtime 从当前检查点的状态副本试运行新代码，直到第一组插件请求、下一个检查点或最终返回。预览不会派发插件调用或提交检查点。校验失败时保留原版本。激活成功后，新版本在同一实验中接管待处理状态。预览无法验证收到插件结果后的逻辑，实际派发后发生错误也不会自动回滚。
 
 保持声明、检查点名称、状态 Schema 和触发规则不变。默认的 loop 触发器按检查点计数。若只允许优化插件参数，省略 Policy 修改授权。TS 默认关闭 Memory。
 
@@ -129,7 +132,7 @@ Policy 使用 `rsi.policy/v1`，与 `rsi.recipe/v1` 的 Recipe 配合使用。�
 
 模板可以读取已提交的状态和顶层步骤结果。尚未结束的步骤在这里为 `status: pending`，`output` 为 `null`。`status: unavailable` 的步骤同样以 `null` 表示输出，并保留 `reason`。条件为 false 时省略部分结果。正常完成仍使用 `output` 及其 Schema。
 
-策略依赖特定绑定配置时，可以通过可选的 `require.<name>.binding_schema` 声明对象 Schema。Recipe 组装时，系统在合并覆盖项、填充插件默认值并解析路径后，按这个 Schema 校验最终的 `{ plugin, config }`。例如，`policy.operator-search` 固定交付指标和优化方向，允许提高改进阈值。
+Policy 依赖特定绑定配置时，可以通过可选的 `require.<name>.binding_schema` 声明对象 Schema。Recipe 组装时，系统在合并覆盖项、填充插件默认值并解析路径后，按这个 Schema 校验最终的 `{ plugin, config }`。例如，`policy.operator-search` 固定交付指标和优化方向，允许提高改进阈值。
 
 在 `defaults.bindings` 中，插件配置里标有 `x-rsi-path` 的资源路径可以用占据整个值的 `${{ ... }}` 表达式。Recipe 组装时，表达式可通过 `application.plugin` 和 `application.config` 读取已校验的 Application 绑定，并须返回路径字符串。默认相对路径以 Policy 目录为基准。Recipe 显式配置的路径优先，并以 Recipe 目录为基准。对于 `oneOf` 和 `anyOf`，格式等判别字段仍用于选择适用的分支。路径约束（例如 `.json` 后缀）作用于表达式的求值结果。加载器会在解析相对路径前校验完整配置。
 

@@ -102,15 +102,17 @@ deployment settings are outside its editable scope.
 ## Evaluation
 
 The Application invokes your script to start and explicitly stop each owned remote instance.
-It calibrates memory utilization from 0.90 down to 0.80 at the grid's upper
-corner before the first measurement, then persists and reuses that choice for
+It calibrates memory utilization from 0.90 down to 0.80 at the largest
+combination in the search grid (64 sequences and 2,048 batched tokens)
+before the first measurement, then persists and reuses that choice for
 the experiment. Device, software and model identity must remain consistent.
-Changing the search space requires updating the calibration corner as well.
+If the grid changes, update the calibration values `maxNumSeqs` and
+`maxNumBatchedTokens` to match the new upper limits.
 
 `evaluator.inferencebench` calls the installed arsi-evaluator SDK's `agentx` benchmark
 with `agentx-replay`, using the remote endpoint supplied by the Application.
-The example replays eight traces from the 256K corpus with four concurrent session
-trees and a 7200-second replay bound. Input/output lengths, prefix reuse, turns,
+The example replays eight recorded session traces from the AgentX 256K
+corpus. It runs four session trees concurrently with a 7200-second replay bound. Input/output lengths, prefix reuse, turns,
 sub-agent dependencies and waits come from the traces. It does not execute the
 original tools. The outer local scheduler runs one measurement point at a time;
 session-tree concurrency is a separate workload setting.
@@ -122,7 +124,8 @@ The 14400-second task timeout also covers preparation, warmup and drain. The
 initial runtime/data/tokenizer downloads add overhead. This is a bounded replay,
 not the standard AgentX submission protocol.
 
-Only candidates satisfying the latency SLO can become the incumbent. Selection
+Only candidates satisfying the latency SLO can become the current best
+candidate (the incumbent). Selection
 maximizes mean `outputThroughput` at `agentx-256k-replay-c4`, subject to
 `requestLatency.p99 <= 1500 ms`, retaining ties. The recipe explicitly overrides
 the policy's generic selector binding with these AgentX metrics. The trace

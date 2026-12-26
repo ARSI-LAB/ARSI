@@ -8,7 +8,7 @@ Memory 把实验中的发现、适用条件和依据保存在项目经验库。�
 
 ## 第一次使用
 
-如果 Recipe 没写 `memory`，ARSI 会沿用 Policy 的 `defaults.memory`。**两处都没写时，Memory 自动开启，无需新建配置文件。** 按[内置默认配置](#内置默认配置)运行时，经验保存在项目的 `.rsi/memory/default/` 目录中。`default` 是库名，经验只保存在本机。
+如果实验配置（Recipe）未指定 `memory`，ARSI 会沿用流程编排策略（Policy）的 `defaults.memory`。**两处都没写时，Memory 自动开启，无需新建配置文件。** 按[内置默认配置](#内置默认配置)运行时，经验保存在项目的 `.rsi/memory/default/` 目录中。`default` 是库名，经验只保存在本机。
 
 1. **库里还没有经验时**，Agent 直接执行原任务，Memory 跳过主动推荐。
 2. **每轮结束后**，Memory 核对本轮的执行记录和训练反馈，把可复用的发现写进库。实验正常结束时还会检查剩余记录。
@@ -39,7 +39,7 @@ flowchart LR
 ```
 
 - 每批结束后，Runtime 按实验 ID 和业务 `callId` **登记调用**。失败调用也保留，重试和子 Agent 轨迹归入原调用。原始记录留在 `.rsi/experiments/<id>/`。
-- 内置 [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) 允许跨轮对照，最多并行执行 4 个 Analyzer。每个主题可以有别名、多条独立发现和带理由的有向关联。每条发现有稳定 ID，可附条件、建议和完整可见依据。
+- 内置 [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) 将调用记录整理为可复用的经验，支持跨轮对照，最多并行执行 4 个 Analyzer。每个主题可以有别名、多条独立发现和带理由的有向关联。每条发现有稳定 ID，可附条件、建议和完整可见依据。
 - Lead 优先调查能帮助后续 Agent 选择方案、检查前置条件或避免重复错误的线索。即使某个错误只在特定输入长度下出现过一次，也可能值得调查。Analyzer 核对证据后决定是否新增或修订发现。
 - Lead 提交的计划必须把本批每个调用至少分配一次。只列入 `compare` 不算分配。同一调用可以由不同任务分别审查。计划补交耗尽后，整批保留为 `pending`，Analyzer 不会启动。
 - 四个角色都通过 `submit_result` 提交结果。Lead、Analyzer 和 Organizer 最多各补交 3 次。经验修改仍由原有写入工具完成。Analyzer 和 Organizer 可以用 `reviewed: false` 说明未完成原因。局部冲突只影响关联任务的调用，共享冲突会暂停发布。
@@ -246,7 +246,7 @@ flowchart LR
 ```
 
 - 使用本机 Git 的非交互式 SSH 或 HTTPS 凭证。HTTPS 也可设置环境变量 `ARSI_MEMORY_GIT_TOKEN`。指定分支不存在时，首次推送会创建该分支。不要把令牌写进 URL 或 YAML。
-- 每个分支各自保存一张经验图谱。一个本机库只绑定一个仓库和分支。要更换仓库或分支，请改用新的 `library`。需要把已有经验复制到新库时，见[离线传递](#离线传递)。
+- 每个分支各自保存一张经验图谱，记录主题、发现及其关联。一个本机库只绑定一个仓库和分支。要更换仓库或分支，请改用新的 `library`。需要把已有经验复制到新库时，见[离线传递](#离线传递)。
 - 如果无法核实本机绑定，ARSI 会中止启动。确认绑定后，即使网络中断，也能继续在本机整理。
 - 以上次同步为基准，不同发现独立合并。同一发现被改成不同内容时，由 Organizer 核对取舍。未解决的冲突会暂停推送，Git 失败时保留本机改动。即使没有待整理调用，补录也能同步手动编辑。
 - 分支只保存 `experiences/` 和被引用的 `evidence/`，不上传 SQLite、整理状态或整个实验目录。远端已有的超限依据会保留并告警，超限的新依据会暂停推送。
@@ -274,7 +274,7 @@ arsi memory import ./team.json --library review
 
 ## 注意事项
 
-- `evidence.view` 限制材料回查，经验正文仍在同库共享。训练和留出评测需要隔离时，请分库并使用不同仓库或关闭共享。公开只读 Dashboard 隐藏依据引用和编辑入口，经验正文仍可见。
+- `evidence.view` 限制材料回查，经验正文仍在同库共享。训练和留出评测（使用未参与训练的任务进行评测）需要隔离时，请分库并使用不同仓库或关闭共享。公开只读 Dashboard 隐藏依据引用和编辑入口，经验正文仍可见。
 - 优先比较实测模型、版本、硬件和负载。`updatedAt` 是编辑时间。
-- 库位于 `.rsi/memory/<library>/`。同时省略 `shared` 和 `sharedBranch` 只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
-- 迁移旧配置时，从 `memory.yaml` 移除 `goal`、`directory` 和 `implementation.config.prompt`。整理时会结合实验描述、Policy 输入和可见的业务记录判断任务目标。
+- 库位于 `.rsi/memory/<library>/`。同时省略 `shared` 和 `sharedBranch` 时，只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
+- 迁移到 2026 年 12 月引入的项目经验库格式时，在 `memory.yaml` 中用 `library` 指定库名。[Memory 配置](../../../src/contracts/runtime-evolution.ts)不接受旧字段 `goal` 和 `directory`，[内置实现](../../../src/plugins/memory-agent/schema.ts)也不接受 `implementation.config.prompt`。请在校验前移除这些字段。整理时会结合实验描述、Policy 输入和可见的业务记录判断任务目标。

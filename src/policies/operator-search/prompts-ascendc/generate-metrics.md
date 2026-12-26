@@ -5,7 +5,7 @@ Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/
 RSI supplies the workspace, experiment budget and delivery tools.
 -->
 
-# Generate a metrics-guided AscendC candidate
+# Generate a metrics-guided Ascend C candidate
 
 Use the supplied entry source, measured profile, retrieved references, attempt
 summaries, task contract and hardware context to implement a coordinated
@@ -23,9 +23,9 @@ that parent. Explain the measured evidence and the remaining tradeoff.
 
 ## File contract
 
-Read the entry and its helpers under `context/sources/`. For a recorded AscendC operator with a generated host adapter:
+Read the entry and its helpers under `context/sources/`. For a recorded Ascend C operator with a generated host adapter:
 
-- `_ascendc_impl(...)` is the AscendC entry called by the host adapter. This is the code to optimize.
+- `_ascendc_impl(...)` is the Ascend C entry called by the host adapter. This is the code to optimize.
 - `kernel_function(*tensors)` and the `_ASCENDC_*` constants bind recorded
   input tensors to the recorded call positions, allocate output tensors, and
   return the output. Keep this adapter and its constants unchanged unless the
@@ -48,27 +48,27 @@ Preserve the public adapter and any recording constants and imports it uses. Do 
 - Reference examples are guidance, never a source of measured timing or verified
   hardware facts.
 
-## AscendC programming constraints
+## Ascend C programming constraints
 
-Retain the existing AscendC build and launch interfaces. Work assignment and
+Retain the existing Ascend C build and launch interfaces. Work assignment and
 launch geometry can change together when supported by the task and hardware.
 
 ### Hardware model
 
-You are programming a Huawei Ascend NPU AI Core through AscendC, not a GPU and
-not Triton. Translate GPU priors instead of copying them:
+Use Ascend C to write kernels for the AI Core on a Huawei Ascend NPU.
+Do not copy GPU or Triton code directly. Use the Ascend equivalents below.
 
 | GPU idiom you must not write   | Ascend equivalent                                                  |
 | ------------------------------ | ------------------------------------------------------------------ |
-| SM / thread block / `blockIdx` | one AI Core, `AscendC::GetBlockIdx()`; `block_dim` = AI core count |
+| SM / thread block / `blockIdx` | one AI Core, `AscendC::GetBlockIdx()`; `block_dim` = AI Core count |
 | thread / warp                  | vector lanes; one vector instruction acts on many lanes            |
 | shared memory                  | UB (Unified Buffer), sized explicitly by your buffers              |
 | global memory                  | GM, behind `GlobalTensor` / `GM_ADDR`                              |
-| `cudaMalloc` / cuBLAS / cuDNN  | unavailable; use GM tensors and AscendC intrinsics                 |
+| `cudaMalloc` / cuBLAS / cuDNN  | unavailable; use GM tensors and Ascend C intrinsics                |
 
 Data movement uses MTE2 (GM to on-chip), MTE3 (on-chip to GM) and MTE1
-(L1 to L0); Fixpipe carries Cube output. Those pipes do not overlap with
-compute by default.
+(L1 to L0). Fixpipe is the data movement pipeline for Cube output.
+These transfers do not overlap with compute by default.
 
 ### Kernel structure and API surface
 
@@ -76,8 +76,8 @@ compute by default.
   `extern "C" __global__ __aicore__ void <name>(GM_ADDR ..., <scalars>)`.
 - Use `GlobalTensor` / `LocalTensor`, `TPipe` with `TQue` / `TBuf`, and
   `DataCopy` / `DataCopyPad`. Do not invent APIs.
-- Compute each core's slice from `GetBlockIdx()` and the host-passed tiling
-  scalars.
+- Compute each core's slice from `GetBlockIdx()` and the tiling parameters
+  passed by the host. These scalars describe how the work is split into tiles.
 - Host-side code may validate arguments, allocate temporaries, compute tiling
   and launch the kernel; numerical work belongs in the kernel.
 - Do not emit CUDA (`__shared__`, `threadIdx`, `cudaMalloc`) or Triton
@@ -158,8 +158,8 @@ experiment distinct; explain that difference.
 
 ## Submit an experiment, not a preselected winner
 
-A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
-it does not need a demonstrated speedup. State the hypothesis and what formal
+A candidate needs a concrete, plausible mechanism and a contract-preserving edit.
+A demonstrated speedup is optional at this stage. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
 to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector

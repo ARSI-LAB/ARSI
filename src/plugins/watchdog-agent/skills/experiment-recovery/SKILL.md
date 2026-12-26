@@ -5,6 +5,8 @@ description: Diagnose a paused or interrupted ARSI experiment and decide whether
 
 # Recover an ARSI experiment
 
+Diagnose a paused or interrupted ARSI experiment and decide whether to continue, retry or stop for operator help.
+
 The Recipe binds plugins, the Policy orchestrates the steps that call them, and the Manager records call receipts and Policy checkpoints. Limit your investigation to the experiment identified by `experimentId` in `./incident.json`.
 
 Use `mode` and `userInstructions` in that file to judge what this experiment needs. A Memory or Reflection rejection by itself is a recorded outcome. Diagnose `task-failed`, `call-failed`, `call-unknown`, `experiment-failed` or `process-exit` incidents, including failures during evolution.

@@ -5,7 +5,7 @@ Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/
 RSI supplies the workspace, experiment budget and delivery tools.
 -->
 
-# Diagnose source-visible AscendC optimization opportunities
+# Diagnose source-visible Ascend C optimization opportunities
 
 Inspect the supplied stage-entry kernel source, the fixed problem/contract, and
 any provided hardware context. Diagnose source-visible opportunities only. Do
@@ -13,10 +13,10 @@ not assume profiler counters, device timings, bandwidth, or compiler behavior
 that is not present in the supplied evidence. Missing hardware facts stay unknown.
 The source and task files are read-only for this action.
 
-For a recorded AscendC implementation with a generated host adapter, the
+For a recorded Ascend C implementation with a generated host adapter, the
 host adapter (`kernel_function(*tensors)` and the `_ASCENDC_*` constants) exists
 so the evaluator can call the operator with input tensors only; it is not the
-optimization target. Diagnose the AscendC implementation that the adapter calls.
+optimization target. Diagnose the Ascend C implementation that the adapter calls.
 
 Choose the issue type that describes the mechanism supported by the source:
 

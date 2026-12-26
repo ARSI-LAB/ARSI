@@ -2,6 +2,8 @@
 
 English | [简体中文](configuration_zh.md) · [Getting started](../getting-started.md)
 
+Use a Recipe to configure one experiment. It selects the Application to optimize, the Policy that coordinates the work, plugin bindings and budgets. For Harness experiments, the Evaluator measures each candidate through a Solver, the adapter that runs your chosen program.
+
 ## Optimize a release or a source checkout
 
 Use [Codex with a Skill](../../../examples/harness/codex-greedy/runtime/recipe.yaml) to start. Set the task, model, Solver, `runtime`, `capabilities` and `resources` in `evaluator.yaml`. Reference it from `recipe.yaml` and choose the algorithm, worker, iterations and edit permissions. Check the [Solver matrix](solver-matrix.md) before choosing a resource format.
@@ -10,13 +12,13 @@ For a managed release, omit `evaluation.solver.config.runtime` or use `version: 
 
 - Choose `runtime: { source: local }` for an installed program or select a release by version or the latest default. ARSI snapshots supported user resources, including read-only evaluation inputs. Use trusted installations because plugins can execute code. A pinned release skips a known mismatched local installation. With no resources the run starts from an empty tree or packaged defaults.
 - Set `optimization.discovery: false` in a short Recipe for a clean start. Explicit baselines, artifacts and Evaluator `resources` take precedence. Source projects use only supplied paths. Editing code also requires a source grant and `source.include`. Resume reuses the locked automatic snapshot.
-- Override an installation with the same `--home`, `--scope` and `--executable` on Doctor and Run. DSH uses the headless profile by default. Pass another profile directory directly. Custom has no conventional home. Supply resource paths or select its installation explicitly.
+- Override an installation with the same `--home`, `--scope` and `--executable` for `arsi doctor` and `arsi run`. DSH uses the headless profile by default. Pass another profile directory directly. Custom has no conventional home. Supply resource paths or select its installation explicitly.
 
 Keep official installations on their release path, with no automatic source checkout. Use `runtime.path` for a supplied tree and keep the native Solver when its protocol still matches. Evaluator detects supported standard workspaces. A supplied `runtime.build` takes precedence. CLI adapters can use `runtime.entry` for a changed layout. Python and SDK adapters retain their native layout. Use `custom` for a new Agent protocol.
 
 The [custom program example](../../../examples/harness/custom-greedy/source/recipe.yaml) uses `name: custom` and `runtime.path` without an Evaluator plugin. Use `runtime.entry` for a directory and optional `runtime.build` steps for compilation. The program receives prompts on stdin and prints an answer on stdout by default. `invocation.args: ["--task", "{task}"]` passes one argument instead. Programs can read skills under `ARSI_SKILLS_DIR`.
 
-Use `algorithm: greedy` in a short recipe. Its built-in Policy, `policy.greedy`, compares each proposal with the current best on the same tasks. The default metric is `successRate`. A tie keeps the incumbent. Choose what may change with `optimization.editable`.
+Use `algorithm: greedy` in a short Recipe. Its built-in Policy, `policy.greedy`, compares each proposal with the current best on the same tasks. The default metric is `successRate`. A tie keeps the incumbent. Choose what may change with `optimization.editable`.
 
 | Editable selection | Allowed edits                                                                                                                                                        |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -123,7 +125,7 @@ The initial Evaluator YAML can declare local files or explicit HTTPS Git entries
 
 Explicit operations, the test source strategy and optional research use a text-only `agent.pi` worker within `policy.greedy`. The target Solver can differ. The worker receives bounded editable text, the goal and summary feedback. It has no shell, filesystem tools or delegated agents. The Application validates every full-file replacement against scope and budgets. It compares the candidate with the original tree. New files are marked `arsi-authored` on this path. Changed and deleted originals are `user-provided`. A creation through an unclassified editor is `candidate-created`. Read `resourceChanges` in the exported `candidate.json`. The preview also lists actual installation changes.
 
-Search is off by default. To request public ideas, place `research: { endpoint: "https://search.example.org/find", query: "inspection checklist design" }` under `optimization`, replacing the endpoint with a trusted HTTPS service. Only the explicit query is sent as `q`. The service must return JSON with `results[].snippet`. The reader rejects redirects, attachments and responses over 64 KiB. At most five 600-character snippets reach the worker. Links are never followed. Review generated code before use. The worker restriction does not sandbox the Harness, upstream package installation, user build commands or trusted custom recipes.
+Search is off by default. To request public ideas, place `research: { endpoint: "https://search.example.org/find", query: "inspection checklist design" }` under `optimization`, replacing the endpoint with a trusted HTTPS service. Only the explicit query is sent as `q`. The service must return JSON with `results[].snippet`. The reader rejects redirects, attachments and responses over 64 KiB. At most five 600-character snippets reach the worker. Links are never followed. Review generated code before use. The worker restriction does not sandbox the Harness, upstream package installation, user build commands or trusted custom Recipes.
 
 ## Recipe fields and binding overrides
 
@@ -178,13 +180,13 @@ Watchdog uses the Policy’s sole Agent by default. With zero or multiple Agents
 
 ### Environment variables
 
-RSI does not automatically load `.env` files. Export variables in the process that launches the CLI. Native Agent CLIs may additionally load their own configuration or environment files according to their own rules.
+ARSI does not automatically load `.env` files. Export variables in the process that launches the CLI. Native Agent CLIs may additionally load their own configuration or environment files according to their own rules.
 
 - **Model environment variables depend on the selected components and their configuration; the framework has no single set of required model environment variables.**
 
 ### Evaluator
 
-Evaluator plugins use the installed Evaluator SDK's configuration types and parser. RSI binds the candidate, selected tasks, and per-call output directory, then writes the SDK-parsed configuration before charging the evaluation budget. Use environment references for credentials. The SDK applies defaults and validates benchmark-specific options when evaluation starts. An error at that stage consumes one `evaluationRuns` charge.
+Evaluator plugins use the installed Evaluator SDK's configuration types and parser. ARSI binds the candidate, selected tasks, and per-call output directory, then writes the SDK-parsed configuration before charging the evaluation budget. Use environment references for credentials. The SDK applies defaults and validates benchmark-specific options when evaluation starts. An error at that stage consumes one `evaluationRuns` charge.
 
 When `application.harness` uses `evaluator.agentbench`, ARSI checks the Evaluator configuration before saving recovery settings or exporting a replay. Reference an API key as `${MODEL_API_KEY}` or use native login if the Solver supports it. Watchdog cannot override these credential variables during recovery. The Policy, optimization Agent and other plugins validate their own settings.
 
@@ -215,11 +217,11 @@ The `model`, `base_url`, and `api_key` fields in `services.default` specify the 
 
 The AgentBench Binding preserves fixed evaluation conditions and binds complete candidate trees at `evaluation.solver.config.resources.path` and `evaluation.solver.config.runtime.path` when present. Each call records a [standalone replay](running-experiments.md#replay-a-harness-evaluation) with the selected task IDs. The original template stays unchanged.
 
-When the optimizer needs the public task prompt, set `evaluation.includeTaskAnswer: true` in the Evaluator configuration so the SDK records task data. RSI publishes the public prompt as `task-input` execution evidence for later plugins; reference answers remain in private native records.
+When the optimizer needs the public task prompt, set `evaluation.includeTaskAnswer: true` in the Evaluator configuration so the SDK records task data. ARSI publishes the public prompt as `task-input` execution evidence for later plugins; reference answers remain in private native records.
 
 InferenceBench takes the workload in `evaluation.workload`, concurrency points in `evaluation.concurrency`, and load-generator settings in `evaluation.target.load`. ARSI supplies the model, endpoint and credential reference in `evaluation.target.service` from the active Application instance. The AISBench load generator is reached over SSH. Put additional service options in `evaluation.target.service` and configure the credential reference under `application.config.credentials.apiKeyEnv`. The [grid Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) shows AgentX replay at concurrency 4.
 
-OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. The built-in operator search sets `task.requireReplay: true` for this evaluator. Doctor and evaluator initialization check the `task.json` replay declaration and read the adapter before any evaluation. Standalone assessments can omit this setting and the adapter. After selecting the case, RSI builds and checks the final SDK configuration before acquiring the candidate. Kernel replay runs in operator mode. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. OperatorBench includes the kernel format (`triton-ascend` or `ascendc`) in the SDK task manifest, the `evaluate` response and the measurement conditions for completed evaluations. RSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml).
+OperatorBench takes an SDK `kernel` benchmark and an ARSI `task.directory`. The built-in operator search sets `task.requireReplay: true` for this evaluator. `arsi doctor` and Evaluator initialization check the `task.json` replay declaration and read the adapter before any evaluation. Standalone assessments can omit this setting and the adapter. After selecting the case, ARSI builds and checks the final SDK configuration before acquiring the candidate. Kernel replay runs in operator mode. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. OperatorBench includes the kernel format (`triton-ascend` or `ascendc`) in the SDK task manifest, the `evaluate` response and the measurement conditions for completed evaluations. ARSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml).
 
 ### Choose and configure an Agent backend
 
@@ -229,7 +231,7 @@ The YAML examples are **fragments of an existing Recipe**: replace `bindings.age
 
 ### Pi backend
 
-Replace `your-model`, endpoint URLs and keys with your own values. Set environment variables in **the same terminal that starts RSI**; RSI does not load `.env` automatically. The `export NAME='value'` examples use Bash/Zsh; in Windows PowerShell, write `$env:NAME = 'value'` instead.
+Replace `your-model`, endpoint URLs and keys with your own values. Set environment variables in **the same terminal that starts ARSI**; ARSI does not load `.env` automatically. The `export NAME='value'` examples use Bash/Zsh; in Windows PowerShell, write `$env:NAME = 'value'` instead.
 
 No separate Pi CLI installation is needed. With an OpenAI Chat Completions endpoint available, set:
 
@@ -277,12 +279,12 @@ settings:
 
 ### Native CLI backends
 
-- **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts RSI, then verify the model through the CLI. Reuse existing settings without duplicating API addresses or keys in the Recipe.
-- **RSI** prepares the workspace, prompt and session, runs the CLI, validates the result and cleans up temporary files and processes.
+- **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts ARSI, then verify the model through the CLI. Reuse existing settings without duplicating API addresses or keys in the Recipe.
+- **ARSI** prepares the workspace, prompt and session, runs the CLI, validates the result and cleans up temporary files and processes.
 
 | Backend                      | Installation and configuration                                                         | Sign in or verify                                                                                    | Recipe `plugin`    |
 | ---------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------ |
-| Codex                        | [Official guide](https://developers.openai.com/codex/cli/)                             | Sign in with `codex login`, check with `codex login status`, then verify the model in `codex`        | `agent.codex`      |
+| Codex                        | [Official guide](https://learn.chatgpt.com/docs/codex/cli)                             | Sign in with `codex login`, check with `codex login status`, then verify the model in `codex`        | `agent.codex`      |
 | Claude Code 2.1.248 or newer | [Official guide](https://code.claude.com/docs/en/setup)                                | Sign in with `claude auth login`, check with `claude auth status`, then verify the model in `claude` | `agent.claudecode` |
 | DSH                          | [Official guide](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | Configure the headless profile, then verify with `dsh --profile headless "Reply with OK."`           | `agent.dsh`        |
 | OpenCode V2                  | [Official guide](https://opencode.ai/docs/cli/); `npm install -g @opencode/cli`        | Run `opencode` to configure and verify model access                                                  | `agent.opencode`   |
@@ -299,7 +301,7 @@ bindings:
     config: {}
 ```
 
-`config: {}` uses the native default model. All five CLI backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. At the start of each Agent call, RSI expands `${NAME}` environment references and converts `$${NAME}` to literal `${NAME}`. An undefined variable during expansion stops the call before the CLI starts. RSI passes the arguments to the CLI in array order without a shell. The CLI interprets relative argument paths from the Agent workspace.
+`config: {}` uses the native default model. All five CLI backends accept `executable` for the CLI path, `timeoutMs` for the Agent task deadline in milliseconds, and `options` for extra native CLI arguments. Each `options` item is one argument and must be a string. Keep values containing spaces in a single item. At the start of each Agent call, ARSI expands `${NAME}` environment references and converts `$${NAME}` to literal `${NAME}`. An undefined variable during expansion stops the call before the CLI starts. ARSI passes the arguments to the CLI in array order without a shell. The CLI interprets relative argument paths from the Agent workspace.
 
 For Codex and TRAE CLI, see `codex app-server --help` and `traecli app-server --help` for native options. Claude Code receives them in print mode, DSH receives them before the stdin task marker `-`, and OpenCode receives them as options to `run` in standalone mode.
 
@@ -307,7 +309,7 @@ For Codex and TRAE CLI, see `codex app-server --help` and `traecli app-server --
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Codex       | `options: ["-c", 'model="your-model"', "-c", 'model_reasoning_effort="high"']`                                                                                                                                     |
 | Claude Code | `options: ["--model", "sonnet", "--effort", "low"]`                                                                                                                                                                |
-| DSH         | Set the model in the headless profile. With session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes an earlier RSI session that used the same data directory without file capture. |
+| DSH         | Set the model in the headless profile. With session persistence enabled, `options: ["--session-id", "existing-session-id"]` resumes an earlier ARSI session that used the same data directory without file capture. |
 | OpenCode V2 | `options: ["--model", "provider/model#variant"]`. The `#variant` suffix is optional.                                                                                                                               |
 | TRAE CLI    | `options: ["-c", 'model="your-model"']`                                                                                                                                                                            |
 
@@ -317,7 +319,7 @@ During Memory consolidation and recommendation, Claude Code, DSH and OpenCode st
 
 When Memory tools are available, Claude Code and OpenCode need the prepared workspace even for read-only tasks. Remove workspace overrides such as `--worktree` or `--dir`. For business tasks with Memory, also omit session-resume options such as `--resume` and `--session`, even in the same project.
 
-RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
+ARSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`. The following backend-specific options are also reserved. Recipe validation rejects literal reserved options in both separate-token and `--flag=value` forms. If an expanded argument matches a reserved option, the call fails before the CLI starts. Reserved short aliases are also rejected in Claude Code bundles such as `-cv`.
 
 | Backend     | Reserved protocol options                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -337,7 +339,7 @@ DSH uses the credential settings of its `headless` profile. If a provider needs 
 
 The built-in `agent.pi` runs the SDK in the ARSI process. Its local file and shell tools inherit the host process's permissions. To restrict access, run the process in a suitably isolated environment.
 
-On Windows, RSI removes the Desktop-only `CODEX_WINDOWS_REGISTERED_CORE` variable from its standalone Codex child process so workspace commands can use the standalone sandbox.
+On Windows, ARSI removes the Desktop-only `CODEX_WINDOWS_REGISTERED_CORE` variable from its standalone Codex child process so workspace commands can use the standalone sandbox.
 
 ### Check and start
 
@@ -348,7 +350,7 @@ arsi doctor path/to/recipe.yaml
 arsi run path/to/recipe.yaml
 ```
 
-Resolve Doctor failures before running the experiment. `model-access: unchecked` does not confirm a working model connection: actual calls may still fail due to permissions, model names or API compatibility. See [Doctor](doctor.md) for check coverage.
+Resolve failures reported by `arsi doctor` before running the experiment. `model-access: unchecked` does not confirm a working model connection: actual calls may still fail due to permissions, model names or API compatibility. See [the doctor guide](doctor.md) for check coverage.
 
 When running from the source repository, replace `arsi` with `pnpm arsi`. If the native CLI cannot be found, open a new terminal or set `executable` to its full path under the binding's `config`.
 
@@ -398,9 +400,9 @@ After the Runtime seals an Agent delivery, a permission error (`EPERM` or `EACCE
 
 ## Limits and budgets
 
-When another metrics round can run, the policy profiles each distinct feasible candidate that misses the selection threshold and is at most 5% slower than the incumbent. Each profile consumes an evaluation from any configured experiment budget.
+When another metrics round can run, the Policy profiles each distinct feasible candidate that misses the selection threshold and is at most 5% slower than the incumbent. Each profile consumes an evaluation from any configured experiment budget.
 
-For Ascend C latency searches, the policy also profiles each distinct, correct candidate that is more than 5% slower than the incumbent when another metrics round remains. It can profile one such candidate from the static phase to inform the first metrics proposal. A successful profile of a slower candidate in a metrics round can defer the no-improvement stop by one round. The next proposal can use the candidate’s source and profile while starting from the incumbent. Use `maxRounds` to limit metrics rounds and `budget.evaluationRuns` to limit evaluation calls across the experiment. The selection threshold and final full-call checks still apply.
+For Ascend C latency searches, the Policy also profiles each distinct, correct candidate that is more than 5% slower than the incumbent when another metrics round remains. It can profile one such candidate from the static phase to inform the first metrics proposal. A successful profile of a slower candidate in a metrics round can defer the no-improvement stop by one round. The next proposal can use the candidate’s source and profile while starting from the incumbent. Use `maxRounds` to limit metrics rounds and `budget.evaluationRuns` to limit evaluation calls across the experiment. The selection threshold and final full-call checks still apply.
 
 When an experiment budget is exhausted, the Runtime records `stopReason: budget-exhausted` and the limit in `budgetMetric`. The Runtime records operation calls in `usage.operations`. Set `budget.operations` to cap calls across the experiment, or omit it to keep counting them without a cap. Use `arsi show <experiment-id>` to inspect the record. If the Policy output can be evaluated and validated from the last committed checkpoint, the record includes it as `partialOutput`. For `policy.parameter-agent`, this retains the incumbent candidate and its measurement when available, even when `candidateFeasible` is false. Use the experiment record’s top-level `stopReason` to determine why the run ended.
 
@@ -419,7 +421,7 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | Pi                                              | `contextWindow`                                    | Context-window size in tokens used by Pi for context management; match it to the model's capabilities.                                                       | 262144 tokens.                                                                                                    |
 | Pi                                              | `timeoutMs`                                        | Duration limit per model request, in milliseconds.                                                                                                           | The underlying HTTP client uses 600000 ms (10 minutes).                                                           |
 | Pi                                              | `executionTimeoutMs`                               | Duration limit for a complete Agent call in milliseconds, including requests, tools, compaction, retry waits, and subagents.                                 | No separate duration limit for the complete call.                                                                 |
-| Codex / Claude Code / DSH / OpenCode / TRAE CLI | `timeoutMs`                                        | Duration limit for the complete Agent call, in milliseconds.                                                                                                 | RSI sets no separate timeout for the call.                                                                        |
+| Codex / Claude Code / DSH / OpenCode / TRAE CLI | `timeoutMs`                                        | Duration limit for the complete Agent call, in milliseconds.                                                                                                 | ARSI sets no separate timeout for the call.                                                                       |
 | Watchdog                                        | `watchdog.timeoutMs`                               | How long the Agent can spend investigating one failure, in milliseconds.                                                                                     | 30 minutes, or the Agent’s task timeout if longer.                                                                |
 | Operator Proposer                               | `modelRequestTimeoutMs`                            | Shared duration limit for a complete model stage in milliseconds, including tool continuations and delegated Agents.                                         | 120000 ms (2 minutes).                                                                                            |
 | AgentBench Evaluator                            | `services.<service>.maxTokens`                     | Per-turn output-token limit for the model service used by the evaluated Agent.                                                                               | Determined by Solver or model-service defaults.                                                                   |

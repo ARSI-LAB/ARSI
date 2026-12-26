@@ -2,6 +2,8 @@
 
 English | [简体中文](solver-matrix_zh.md) · [Configuration](configuration.md) · [Delivery](harness-delivery.md)
 
+A Harness is the program that calls the model and runs tools. Choose a Solver that can launch that program and load the resources you want to evaluate, such as a Skill that supplies reusable instructions.
+
 ## Program selection
 
 For managed runtimes choose the latest release or pin `runtime.version`. Use `runtime.source: local` for supported installations or `runtime.path` for your own files. A source checkout must match the Solver protocol. Local dependencies can limit reproducibility across hosts.
@@ -40,7 +42,7 @@ These are declarations from `solverCapabilities(name)` in Evaluator 0.0.9. MCP l
 
 * Except for Hermes, Custom, Dify and choice-logprobs, the adapters declare `tools`, `webSearch`, `webFetch`, `subagent`, `mcp` and `skills`. A switch can restrict a facility only when the underlying runtime exposes it. `tools: none` leaves separately declared MCP services available. Disable MCP explicitly if required. Network and filesystem isolation depend on the environment.
 
-* Qwen's `extensions` select plugins. Pi and SimpleAgent map `plugins` and `packages` to extensions. JiuwenSwarm maps plugin, agent template and agent group aliases to packages. An editable server needs a matching file in the snapshot. For Pi and SimpleAgent, this applies to captured `mcp/<name>.json` files. DSH uses supported Cordis fields under `nativeConfig`. Other server declarations stay fixed in the Evaluator configuration. Changing a service description leaves the server implementation intact.
+* In Qwen Code, the `extensions` field selects plugins. Pi and SimpleAgent map `plugins` and `packages` to extensions. JiuwenSwarm maps plugin, agent template and agent group aliases to packages. An editable server needs a matching file in the snapshot. For Pi and SimpleAgent, this applies to captured `mcp/<name>.json` files. DSH uses supported Cordis fields under `nativeConfig`. Other server declarations stay fixed in the Evaluator configuration. Changing a service description leaves the server implementation intact.
 
 ## Discovery, write-back and rollback
 
@@ -63,7 +65,7 @@ All listed profiles support creating, modifying and deleting a named Skill. Dire
 | `deepagents` | skills, tools, middleware, subagents | factory files |
 | `custom` | skills, plugins, subagents, nativeConfig, mcpServers | host files |
 
-* Native MCP booleans are mapped for [OpenCode](https://opencode.ai/docs/mcp-servers/), Kimi, TRAE and the selected Pi and SimpleAgent installations. Other supported HTTP adapters can park public registrations that can be reconstructed exactly. Authenticated entries, unknown fields and custom processes are outside this delivery path. These are adapter limits. Upstream support may be broader. Disabled MCP lists in Claude and CodeBuddy, arbitrary Hermes configuration lists, merged JiuwenSwarm settings and remote DSH packages still require separate adapters.
+* Native MCP booleans are mapped for [OpenCode](https://opencode.ai/docs/mcp-servers/), Kimi, TRAE and the selected Pi and SimpleAgent installations. Other supported HTTP adapters can park public registrations that can be reconstructed exactly. Authenticated entries, unknown fields and custom processes are outside this delivery path. These are adapter limits. Upstream support may be broader. Disabled MCP lists in Claude Code and CodeBuddy, arbitrary Hermes configuration lists, merged JiuwenSwarm settings and remote DSH packages still require separate adapters.
 * The DSH profile switch changes the ordered `dsh.profile.bundles` list only for a matching installed `link:` dependency under `plugins/<name>`. The manifest and the dependency link must resolve to that package. JiuwenSwarm uses `plugins[].installed` in the built-in package index. The Skill manager's `enabled` flag is a different control. Only unique built-in entries without a local override are eligible. Start a new session. Hermes uses its native plugin manager in a user installation. Only unambiguous standalone plugins that need no new grants are eligible. These are adapter limits on native controls.
 * Pi and SimpleAgent use the installed SDK extensions. DeepAgents injects tools, middleware and subagents through its factory. The Custom host owns discovery. Neither defines a universal marketplace or boolean for arbitrary projects. SimpleAgent has no delegation tool in its default set. User code may differ.
 

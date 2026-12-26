@@ -4,7 +4,7 @@
 
 通过 CLI 校验、运行、取消和续跑实验。使用 CLI 或工作台查看结果。
 
-从应当拥有实验 `.rsi/` 目录的工作区运行命令。Recipe 资源路径按声明文件解析，默认数据存储位置则取决于进程工作目录。分别启动的 CLI 和工作台从同一工作区运行时会读取同一存储。
+从应当拥有实验 `.rsi/` 目录的工作区运行命令。实验配置（Recipe）中的资源路径按声明文件解析，默认数据存储位置则取决于进程工作目录。分别启动的 CLI 和工作台从同一工作区运行时会读取同一存储。
 
 ## CLI 命令
 
@@ -12,12 +12,12 @@
 
 | 命令                                   | 用途                                                                                          |
 | -------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `arsi catalog`                         | 列出已注册插件和 Policy ID。                                                                  |
+| `arsi catalog`                         | 列出已注册的插件及编排插件的 Policy 的 ID。                                                                  |
 | `arsi list plugins`                    | 查看插件描述、契约、Schema 和兼容的 Policy 绑定。                                             |
 | `arsi list policies`                   | 查看 Policy 描述、Schema、依赖和兼容插件。                                                    |
 | `arsi doctor <recipe.yaml>`            | 检查生效配置、本地资源和运行前提，不运行实验。                                                |
 | `arsi run <recipe.yaml>`               | 启动或续跑实验并保存记录。                                                                    |
-| `arsi export-harness <id> <directory>` | 导出指定的 Harness 候选。 |
+| `arsi export-harness <id> <directory>` | 导出指定的 [Harness](harness-delivery_zh.md) 候选。 |
 | `arsi apply-harness <id>` | 预览写回安装目录的改动。 |
 | `arsi rollback-harness <receipt>` | 按回执预览回滚。 |
 | `arsi list`                            | 列出已保存的实验。                                                                            |
@@ -35,7 +35,7 @@
 | `arsi reflection export <revisionID> --to <directory> [--binding <alias>]` | 导出完整策略或单个插件。 |
 | `arsi help [command]`                  | 显示命令列表或指定命令的帮助。                                                                |
 
-写回 Reflection 修订前，先用 `arsi reflection show <revisionID>` 检查目标路径。如果变更的资源都属于用户，可以原地应用。对内置提示词的修改可用 `arsi reflection apply <revisionID> --to ./exported-resources` 导出。
+写回 [Reflection](reflection_zh.md) 修订前，先用 `arsi reflection show <revisionID>` 检查目标路径。如果变更的资源都属于用户，可以原地应用。对内置提示词的修改可用 `arsi reflection apply <revisionID> --to ./exported-resources` 导出。
 
 ### 交互式 CLI
 
@@ -121,7 +121,7 @@ arsi export-harness review selected
 arsi-evaluator run selected/evaluator.yaml
 ```
 
-在 `.rsi/experiments/review/result/` 查看选中成果。Harness² 用 `deliveries.json` 列出各个入选候选的交付目录。`show` 显示路径和改动，`history` 追溯候选来源。导出会生成另一份独立副本。可加 `--candidate <ref>` 选择其他已登记的候选，例如策略返回的 `output.lastCandidateRef`。Gym 只导出原生文件和回执。
+在 `.rsi/experiments/review/result/` 查看选中成果。Harness² 用 `deliveries.json` 列出各个入选候选的交付目录。`show` 显示路径和改动，`history` 追溯候选来源。导出会生成另一份独立副本。可加 `--candidate <ref>` 选择其他已登记的候选，例如 Policy 返回的 `output.lastCandidateRef`。Gym 只导出原生文件和回执。
 
 ### 单独复测某次调用
 
@@ -152,7 +152,7 @@ arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 
 Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。重试中断的 Agent 调用时，如果实际获准执行的请求、Agent 绑定和推荐设置都没变，就保留原先交付的发现。主动查询读取当前经验库。
 
-恢复实验要求保存的定义锁版本为 `rsi.definition-lock/v3`。使用 v1 或 v2 定义锁的实验需要用新的实验 ID 重新运行。
+定义锁记录重放所需的实验定义和资源。恢复实验要求保存的定义锁版本为 `rsi.definition-lock/v3`。使用 v1 或 v2 定义锁的实验需要用新的实验 ID 重新运行。
 
 如果 `--resume` 提示定义锁中的运行时演化实现已变更，请使用启动实验时的 RSI 和插件版本，沿用原工作区和实验 ID。
 
@@ -162,7 +162,7 @@ Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查
 - Runtime 复用已完成的 YAML Policy 步骤和已提交的结果，用传入的绑定、配置和代码执行未完成的步骤。对于已进入的条件分支、循环迭代和 foreach，会沿用之前选中的分支、迭代或条目。重试的插件调用使用新的尝试目录，并重新获取实例。
 - 若 Policy 直接调用 Agent 的步骤已保存调用回执，但尚未保存步骤检查点，恢复时会重新执行准入。获准的请求和 Agent 绑定都匹配时，复用回执和原有用量。请求或绑定发生变化时，重新执行一次调用。
 - 重试保留已记录的用量和原始开始时间。如果实验耗尽预算，可以修改 Recipe 中的预算。
-- 实验锁释放或过期后，Runtime 会归档上次的调用收据和未确认的清理记录，再重试未完成的调用。恢复时会复用匹配的已封存 Agent 交付结果，沿用原调用的操作用量。若 Agent 执行结果仍然未知，同一业务步骤不能再次调用模型。其他外部操作在重试时可能重复执行。
+- 实验锁释放或过期后，Runtime 会归档上次的调用回执和未确认的清理记录，再重试未完成的调用。恢复时会复用匹配的已封存 Agent 交付结果，沿用原调用的操作用量。若 Agent 执行结果仍然未知，同一业务步骤不能再次调用模型。其他外部操作在重试时可能重复执行。
 
 ## 清理实验资源
 
@@ -180,15 +180,15 @@ Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查
 
 `ascendc` 和 `triton-ascend` 任务都需要在评测器的 `task.directory/task.json` 中添加 `"replay": "replay.py"`。将适配器放在 `problem.py` 同目录下，按录制顺序准备调用、恢复调用方缓冲区并检查每次写回结果。参见 [bias-GELU 回放适配器](../../../examples/artifacts/kernel/bias-gelu-ascendc/replay.py) 和 [Triton-Ascend 回放适配器](../../../examples/artifacts/kernel/transpose-copy-triton/task/replay.py)。
 
-即使评测器省略 `format`，策略也按已校验的 Application 格式选择生成方式。使用 `application.kernel` 时必须显式设置 `application.config.format`。自定义 Application 未提供格式时，评测器须在基线评测中返回格式。格式无法确定或评测返回的格式有冲突时，搜索会停止。实验产生检查点后如需切换算子格式，请使用新的实验 ID。
+即使评测器省略 `format`，Policy 也按已校验的 Application 格式选择生成方式。使用 `application.kernel` 时必须显式设置 `application.config.format`。自定义 Application 未提供格式时，评测器须在基线评测中返回格式。格式无法确定或评测返回的格式有冲突时，搜索会停止。实验产生检查点后如需切换算子格式，请使用新的实验 ID。
 
 为 full-call 回放预留两次评测。`policy.operator-search` 在常规基线评测后立即回放冻结的基线。若精度检查失败，实验在搜索开始前终止，保留失败测量，不再将基线列为部分结果中的最佳候选。续跑会复用该判定，因此修复基线或回放适配器后，请使用新的实验 ID。搜索期间，部分结果指向基线及其已通过精度检查的回放测量。
 
-按设备核耗时对候选排名后，策略回放排名第一的候选，与已保存的基线回放结果比较。交付选择器在候选通过精度检查、完整调用耗时均值（`fullCallMeanMs`）不高于基线时采纳候选。需要更大降幅时，设置 `bindings.deliverySelector.config.minRelativeImprovement`。这是交付阶段唯一可调的设置。Recipe 不能更换交付选择器，也不能修改目标指标、优化方向、精度检查或平局规则。候选较慢或精度不符时回退到基线。基础设施故障会使实验失败。
+按设备核耗时对候选排名后，Policy 回放排名第一的候选，与已保存的基线回放结果比较。交付选择器在候选通过精度检查、完整调用耗时均值（`fullCallMeanMs`）不高于基线时采纳候选。需要更大降幅时，设置 `bindings.deliverySelector.config.minRelativeImprovement`。这是交付阶段唯一可调的设置。Recipe 不能更换交付选择器，也不能修改目标指标、优化方向、精度检查或平局规则。候选较慢或精度不符时回退到基线。基础设施故障会使实验失败。
 
-输出中的 `delivery` 记录排名第一的候选、两次回放的测量和交付决定。`bestCandidateRef` 和 `bestMeasurementRef` 指向交付的候选及其测量。`finalMeasurementRef` 和 `finalValidity` 描述排名第一的候选的回放结果。回退时，Dashboard 只将基线列为交付结果，并单独提供排名第一的候选的回放链接。
+输出中的 `delivery` 记录排名第一的候选、两次回放的测量和交付决定。`bestCandidateRef` 和 `bestMeasurementRef` 指向交付的候选及其测量。`finalMeasurementRef` 和 `finalValidity` 描述排名第一的候选的回放结果。回退时，工作台只将基线列为交付结果，并单独提供排名第一的候选的回放链接。
 
-OperatorBench 的常规评测、性能采样和完整调用回放均计入已配置的评测预算。操作调用次数在 `usage.operations` 中累计。Recipe 设置了 `budget.operations` 时，Dashboard 会显示该上限。
+OperatorBench 的常规评测、性能采样和完整调用回放均计入已配置的评测预算。操作调用次数在 `usage.operations` 中累计。Recipe 设置了 `budget.operations` 时，工作台会显示该上限。
 
 ## 查看算子搜索用量
 
@@ -214,7 +214,7 @@ arsi dashboard --port <端口号>
 
 运行 `arsi dashboard --public-read-only --port 4317` 可公开展示一个工作区。能访问此端口的人无需登录即可读取实验记录、产物、提示词、Agent 轨迹和[项目经验库](memory_zh.md#浏览和编辑项目经验库)的内容，请选用内容可公开的工作区。服务端仅接受 GET 和 HEAD 请求，省略项目经验库中的本机依据引用，并停用本地文件变更预览。
 
-从已有 `.rsi/` 的实验工作区运行。工作台以web的形式展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。在 **Call history** 中选择 **Attempt** 可查看历次尝试。
+从已有 `.rsi/` 的实验工作区运行。工作台在浏览器中展示实验、概览、候选、差异、测量、调用、Agent 轨迹、结果和图表。打开 Agent 轨迹的 **Inputs** 可查看任务、委派记录和工作区指令。在 **Call history** 中选择 **Attempt** 可查看历次尝试。
 
 运行 `arsi dashboard --tracer` 可在本机端口 `8787` 启动或复用 Evaluator Tracer。在工作台侧栏点击 **Open Tracer**，再用 Tracer 的 **Open Directory** 导入包含已保存轨迹的 Evaluator 评测目录。Collector 在后台运行，导入数据保存在 `.rsi/tracer/` 下。
 
@@ -227,7 +227,7 @@ arsi dashboard --port <端口号>
 - 没有专用报告的 Policy 在 Results 中也会展示最终输出产生前的已记录评估，并在完成后保留评估历史；最终候选仍只由保存的输出引用确定。评估列表同时显示状态与覆盖情况，失败或中断的测量不会提供最终分数。
 - Results 同时展示实验记录中的执行错误。实验已经结束且没有最终输出时，页面明确显示未记录最终结果，并继续保留已有评估。
 
-![rsi-studio-wikiskill-compact](../assets/rsi-studio-wikiskill-compact.gif)
+![RSI Studio 中的 WikiSkill 实验概览，显示耗时、候选版本数、评测次数和模型调用次数](../assets/rsi-studio-wikiskill-compact.gif)
 
 ## 排障
 
@@ -235,5 +235,5 @@ arsi dashboard --port <端口号>
 | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | 未知插件、Policy 或未声明绑定          | 检查当前 catalog，在此进程加载扩展，并匹配 Policy 的 `require`。注意只有文件时并不构成注册。                                 |
 | 预算耗尽或请求超时                     | 检查操作调用次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
-| 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                           |
+| 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储。                                                                                           |
 | Memory 或 Reflection 更新被拒绝 | 查看保存的原因。Memory 保留已提交的修改，未完成的调用仍待整理。Reflection 继续使用先前修订。取消或耗尽实验级预算仍会终止实验。 |

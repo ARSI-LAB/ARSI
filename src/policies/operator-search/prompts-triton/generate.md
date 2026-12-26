@@ -81,8 +81,8 @@ experiment distinct; explain that difference.
 
 ## Submit an experiment, not a preselected winner
 
-A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
-it does not need a demonstrated speedup. State the hypothesis and what formal
+A candidate needs a concrete, plausible mechanism and a contract-preserving edit.
+A demonstrated speedup is optional at this stage. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
 to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector
@@ -91,4 +91,4 @@ decides promotion. Cheap static checks of bounds and coverage are appropriate.
 If the recommended implementation violates an invariant, correct the implementation
 while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
 can be formed within the authorized scope.
-explain the concrete obstacle. Do not claim that this proves global optimality.
+In that case, explain the concrete obstacle. Do not claim that this proves global optimality.

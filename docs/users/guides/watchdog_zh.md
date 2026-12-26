@@ -2,11 +2,11 @@
 
 [English](watchdog.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-用 CLI 或 SDK 启动实验时，Watchdog 默认开启。某一步报错、无法确认请求是否成功，或实验进程意外退出时，Watchdog 会请 Agent 查看已有结果，判断实验可以继续、值得重试，还是需要你处理。即使 Evaluator 调用成功，任务结果无效、任务不受支持或基础设施超时也会在当前调用全部结束后触发诊断。有效零分或 Agent 自身超时不会单独触发诊断。
+用 CLI 或 SDK 启动实验时，Watchdog 默认开启。某一步报错、无法确认请求是否成功，或实验进程意外退出时，Watchdog 会请 Agent 查看已有结果，判断实验可以继续、值得重试，还是需要你处理。即使评测插件（Evaluator）调用成功，任务结果无效、任务不受支持或基础设施超时也会在当前调用全部结束后触发诊断。有效零分或 Agent 自身超时不会单独触发诊断。
 
 ## 选择恢复模式
 
-在 Recipe 顶层设置 `watchdog`。
+在实验配置（Recipe）的顶层设置 `watchdog`。
 
 | Recipe 怎么写 | 实验出错后会怎样 |
 | --- | --- |
@@ -21,7 +21,7 @@
 
 设置 `watchdog: { mode: repair }` 可开启修复。请先检查所选 Agent 的原生沙盒和审批策略，确认它无需交互审批就能修改本次实验的配置副本。ARSI 不会授予写权限，也不能代替用户批准请求。详见 [Agent 权限](configuration_zh.md#agent-权限)。
 
-下面是用到全部参数的例子。假设你的 Policy 有一个名为 `agent` 的 Agent 绑定，你希望用它来排查故障，每次最多给它 10 分钟。
+下面是用到全部参数的例子。假设负责流程编排的 [Policy](../concepts/architecture_zh.md#核心概念) 有一个名为 `agent` 的 Agent 绑定，你希望用它来排查故障，每次最多给它 10 分钟。
 
 ```yaml
 watchdog:

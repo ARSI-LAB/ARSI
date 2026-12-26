@@ -2,11 +2,11 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Choose a `<harness>-<policy>` directory. `runtime` keeps the program fixed and optimizes native resources. `source` edits only the supplied project. `joint` edits project files and separate resources in one candidate. Existing DSH policies keep their own recipe layouts.
+A Harness is the program that calls the model and uses tools to complete tasks. Choose a `<harness>-<policy>` directory for your program and optimization strategy. `runtime` keeps the program fixed and optimizes native resources. `source` edits only the supplied project. `joint` edits project files and separate resources in one candidate. Existing DSH policies keep their own recipe layouts.
 
 | Harness   | Policy    | Scope     | Example                                                 | What changes and what you need                                                                                         |
 | --------- | --------- | --------- | ------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| Codex     | Greedy    | `runtime` | [runtime](codex-greedy/runtime/recipe.yaml)             | Create a Skill from an empty baseline. Sign in to Codex and set `CODEX_MODEL`.                                         |
+| Codex     | Greedy    | `runtime` | [runtime](codex-greedy/runtime/recipe.yaml)             | Create a reusable set of instructions (Skill) from an empty baseline. Sign in to Codex and set `CODEX_MODEL`.          |
 | Codex     | Greedy    | `runtime` | [installed](codex-greedy/runtime/installed/recipe.yaml) | Use an isolated home with `skills/verify`, `arithmetic@local` and `agents.max_threads`. Check the IDs before applying. |
 | Codex     | Greedy    | `runtime` | [plugin](codex-greedy/runtime/plugin/recipe.yaml)       | Edit one Skill in a plugin. Keep its manifest and references fixed.                                                    |
 | Codex     | Greedy    | `runtime` | [SWE-bench Pro](#swe-bench-pro)                         | Optimize a Codex Skill on one Ansible task in Docker.                                                                  |
@@ -24,12 +24,15 @@ Choose a `<harness>-<policy>` directory. `runtime` keeps the program fixed and o
 Run the commands in the selected directory. `evaluator.yaml` defines the program, resources and tasks. `recipe.yaml` selects the policy, worker and allowed edits. Pi uses Chat Completions and reads `MODEL_NAME`, `MODEL_ENDPOINT` and `MODEL_API_KEY` from the environment by default. Codex API runs require Responses. For native login set `CODEX_MODEL`. Keep credentials outside the project.
 
 ```sh
+# Check the configuration and runtime prerequisites.
 arsi doctor recipe.yaml
+# Start an experiment with the ID review.
 arsi run recipe.yaml --id review
+# Inspect the recorded result from the same workspace.
 arsi show review
 ```
 
-When overriding a home or executable, pass the same options to Doctor and Run. If a local runtime resolves to an unsupported wrapper, put the native binary first on `PATH` or set `runtime.path` in the evaluation file. Greedy keeps the incumbent on a tie. Inspect the result in `.rsi/experiments/review/result/`. See [edit permissions](../../docs/users/guides/configuration.md#select-editable-resources), [replay](../../docs/users/guides/running-experiments.md#replay-a-harness-evaluation) and [standalone use](../../docs/users/guides/harness-delivery.md).
+When overriding a home or executable, pass the same options to Doctor and Run. If a local runtime resolves to an unsupported wrapper, put the native binary first on `PATH` or set `runtime.path` in the evaluation file. The Greedy Policy replaces the current best candidate only when the new score is higher. Inspect the result in `.rsi/experiments/review/result/`. See [edit permissions](../../docs/users/guides/configuration.md#select-editable-resources), [replay](../../docs/users/guides/running-experiments.md#replay-a-harness-evaluation) and [standalone use](../../docs/users/guides/harness-delivery.md).
 
 ## DSH joint optimization
 

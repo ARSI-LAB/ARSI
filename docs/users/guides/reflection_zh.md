@@ -2,11 +2,11 @@
 
 [English](reflection.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-Reflection 可在运行中修改插件配置、资源和实现，也可调整 Policy 步骤、State 和触发规则。修订通过 Runtime 校验后生效。
+Reflection 在实验运行中提出修订，可以修改插件配置、资源和实现，也可以调整负责编排实验的 Policy 的步骤、状态和触发规则。修订通过 Runtime 校验后生效。
 
 ## 启用 Reflection
 
-Reflection 默认关闭。在 Recipe 中选择一种开启方式。
+Reflection 默认关闭。在实验配置（Recipe）中选择一种开启方式。
 
 - `reflection: true` 允许修改插件标记为可调的配置。若 Policy 提供预设，则沿用其中的触发规则、证据过滤、标量限制和预算。
 - `reflection: { configFile: ./reflection.yaml }` 用指定文件替换预设。修改资源、插件实现或 Policy 时，在该文件中授权。路径相对于 Recipe 所在目录解析。
@@ -26,7 +26,7 @@ Reflection 默认关闭。在 Recipe 中选择一种开启方式。
 
 省略 `targets` 时，只有标记为 `x-rsi-tunable: true` 的配置可修改。指定 `targets` 会替换默认范围，加入 `config: '*'` 可保留全部可调配置。路径相对于配置文件所在目录解析。详见[配置 Schema](../../../src/contracts/runtime-evolution.ts)。
 
-下例允许修改 Harness² 两个 Proposer 的本地资源。
+下例允许修改 Harness² 中两个提案插件（Proposer）的本地资源。
 
 ```yaml
 trigger: { on: loop, every: 2 }
@@ -49,7 +49,7 @@ budget: { timeoutSeconds: 3600 }
 | `implementation` | 否 | 对象 | `reflection.agent`（`contract.reflection`） | 选择并配置负责生成修订提案的插件实现。 |
 | `budget` | 否 | 对象 | `{}`（不额外限制） | 单次 Reflection 调用的资源上限（`timeoutSeconds`、`evidenceBytes`）。 |
 
-### `targets` 字段
+### targets 字段
 
 | 字段 | 必填 | 可选值 | 行为 |
 | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ budget: { timeoutSeconds: 3600 }
 - `[字段, ...]`（非空、无重复的字段名或以 `/` 开头的 JSON Pointer 列表，不能包含 `'*'`）：将权限缩小到具体 `x-rsi-path` 字段，例如 `proposer: [prompt]`、`proposer: [promptsDirectory]`、`summarizer: [promptFile]` 或 `proposer: ['/subagents/0/prompt']`。填写集合字段名（如 `skills` 或 `subagents`）会匹配其下全部已配置的 `x-rsi-path` 条目。显式列出未在插件 `configSchema` 中声明、未配置或指向远程 URL 的字段会在加载时报错。
 - 通过 `include` 选择的资源必须是普通本地文件或目录，不能是符号链接。
 
-**共享与嵌套资源。** 两个选中的字段引用同一文件时，Reflection 只编辑一份副本。选中的目录也覆盖其内部被选中的文件。如果通过符号链接访问项目，共享资源的字段应使用同一条项目路径。例如，提案器使用 `prompts/`，总结器使用 `prompts/summarize.md`。修改该文件会重新加载两个绑定，修改目录中的其他文件只会重新加载提案器。每次通过校验的更新只为实验生成一个联合修订版本，涵盖全部受影响的绑定。
+**共享与嵌套资源。** 两个选中的字段引用同一文件时，Reflection 只编辑一份副本。选中的目录也覆盖其内部被选中的文件。如果通过符号链接访问项目，共享资源的字段应使用同一条项目路径。例如，Proposer 使用 `prompts/`，Summarizer 使用 `prompts/summarize.md`。修改该文件会重新加载两个绑定，修改目录中的其他文件只会重新加载 Proposer。每次通过校验的更新只为实验生成一个联合修订版本，涵盖全部受影响的绑定。
 
 **独立调参。** 假设自定义绑定 `sampler` 已将以下三个字段标记为可调。这个配置允许修改布尔开关、选择模式和调整嵌套的数值参数，无需授权任何文件。初始值必须满足插件和 Reflection 两边的约束。
 
@@ -119,7 +119,7 @@ targets:
 
 回滚时，将 `policy/restore.json` 的 `revisionRef` 设为 `policy/inspect.json` 列出的祖先版本，不同时提交其他修改。回滚保留已完成的工作、用量和 Memory。重新启用的 State 字段沿用上次的值。
 
-### `trigger` 字段
+### trigger 字段
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
@@ -129,7 +129,7 @@ targets:
 
 Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。
 
-### `evidence` 字段
+### evidence 字段
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
@@ -146,9 +146,9 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 
 `excludeBindings: [memory]` 从证据窗口中排除整理回执。Memory 开启时，无论是否收到推荐，Reflection 都会获得相同的使用指导和只读工具。需要隔离时请分库。Reflection 的证据窗口为空时跳过本次生成。
 
-算子搜索的训练视图会提供获准访问的轮次摘要正文。摘要生成器、提案、修复、测量和决定都需在授权范围内。可通过调用索引中的 `summaryPath` 查阅。完成的性能采集通过 `OPERATOR_PROFILE` 诊断提供实测内核信息。
+在算子搜索中，只有当 Summarizer 调用及相关的提案、修复、测量和决定都在授权范围内时，训练视图才会提供该轮的摘要。可通过调用索引中的 `summaryPath` 查阅摘要正文。完成的性能采集通过 `OPERATOR_PROFILE` 诊断提供实测内核信息。
 
-### `implementation` 字段
+### implementation 字段
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
@@ -165,7 +165,7 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 | `implementation.config.messageTemplates.default` | 否 | 本地 Markdown 文件路径 | 内置任务正文 | 覆盖任务正文。 |
 | `implementation.config.skills` | 否 | 目录路径字符串数组 | `[]` | 本地 Skill 目录列表，会复制到 Reflection Agent 工作区的 `.agents/skills/` 中。 |
 
-### `budget` 字段
+### budget 字段
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
@@ -195,7 +195,7 @@ Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效
 
 实验取消、实验级预算耗尽和关键持久化失败仍会停止实验。版本和运行结果保存在 `.rsi/experiments/<experiment-id>/evolution/`（`revisions/`、`runs/`）下。
 
-在 Dashboard 的 **Reflection & Memory → Reflection** 中可比较修订，查看各版本下的调用。插件使用配置后可以调用 `context.reportRevisionUse?.('/historyWindow')` 记录用到的字段。用 `arsi reflection evidence <experiment-id>` 查看下游使用情况。
+在工作台的 **Reflection & Memory → Reflection** 中可比较修订，查看各版本下的调用。插件使用配置后可以调用 `context.reportRevisionUse?.('/historyWindow')` 记录用到的字段。用 `arsi reflection evidence <experiment-id>` 查看下游使用情况。
 
 ## 将版本应用到后续实验
 

@@ -8,15 +8,20 @@ RSI supplies the workspace, experiment budget and delivery instructions.
 
 # Diagnose one Triton-Ascend msprof bottleneck
 
-Analyze the msprof AIV (AI Vector core) pipe-utilization metrics together with the available trace pipeline analysis. Use the trace as additional evidence for pipeline parallelism, double buffering, stalls and execution-pipe behavior. Choose one bottleneck. Where pipe utilization ratios are available on a 0–1 scale, interpret them as follows.
+Use the msprof AIV (AI Vector core) pipe-utilization ratios and available trace
+evidence to identify one bottleneck. Check the trace for pipeline parallelism,
+stalls and double buffering, where work alternates between two buffers to
+overlap data transfer with computation.
+
+For utilization ratios on a 0–1 scale, use the following categories.
 
 - **scalar**: Scalar instruction pipe is the bottleneck (high scalar utilization; address/control overhead)
 - **vector**: Vector compute pipe is the bottleneck (high vec utilization; compute-bound)
 - **mte2**: MTE2 input data-movement pipe is the bottleneck (high MTE2 utilization; memory/bandwidth-bound)
 - **mte3**: MTE3 output data-movement pipe is the bottleneck (high MTE3 utilization; memory/bandwidth-bound)
-- **underutilized**: No pipe saturated (checked first: highest pipe utilization below 0.8), indicating stalls, occupancy, or tiling imbalance
+- **underutilized**: Check this first. If the highest pipe utilization is below 0.8, investigate stalls, low occupancy or an uneven distribution of tiles across cores.
 
-- **tiling**: an observed metric and the source support a tile-size or work-partition hypothesis.
+The **tiling** category describes work partitioning. Use it only when an observed metric and the source support a hypothesis about tile size or how work is divided.
 
 Separate recorded observations from explanations and uncertain causes. Respect
 metric units and the collector's declared kernel, iteration and core coverage.
@@ -68,14 +73,18 @@ untested mechanism is sufficient; a measured gain is not required. If a previous
 transformation lost, propose a materially different test or explain which changed
 assumption justifies revisiting it. Uncertainty alone does not exhaust search.
 
-Call `submit_diagnosis` once with one of the following complete arguments.
+Call `submit_diagnosis` once. Choose one of the two forms below and supply
+only the fields for that form. All listed fields are required.
 
-- A hypothesis: `{"status":"hypothesis","category":"...","summary":"...",`
-  `"reasoning":"...","rootCause":"...","recommendedFix":"...","evidence":[...]}`.
-  Use the existing categories and exact observed metric pointers described above.
-- No new hypothesis: `{"status":"no-new-hypothesis","reason":"..."}`.
-  Explain why no distinct bounded transformation can currently be justified and
-  which missing evidence would help. Do not invent a fix merely to fill the Schema.
+- Set `status` to `hypothesis` to propose a change. Choose a `category` from
+  the list above. Supply nonempty strings for `summary` (the finding),
+  `reasoning` (how the evidence supports it), `rootCause` (the suspected
+  cause) and `recommendedFix` (one bounded change). Include at least one
+  item in the `evidence` array. Each item must give the exact JSON pointer
+  in `path` and the observed number in `value`.
+- Set `status` to `no-new-hypothesis` and supply a nonempty `reason` string
+  when no distinct bounded change is justified. Explain what evidence is
+  missing. Do not invent a fix to fill the Schema.
 
 No new hypothesis stops this search with the incumbent retained. It is a statement
 about the supplied evidence and scope, not proof that the operator is optimal.

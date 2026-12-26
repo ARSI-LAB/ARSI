@@ -9,7 +9,7 @@ Use the current `context` supplied to an Application action handler or an operat
 | `artifacts.capture(directory)`                                      | File-tree artifact ref                                                                                |
 | `artifacts.materialize(ref, directory)`                             | Restores a file tree into a new/empty real directory; no merge/overwrite                              |
 | `readCandidate(ref)`                                                | `{ ref, artifactRef, parentRef, experimentId }`                                                       |
-| `recordCandidate(artifactRef, parentRef)`                           | Candidate **ref string**; parent is string or null, not an object argument                            |
+| `recordCandidate(artifactRef, parentRef)`                           | Candidate ref string. Pass a string or null for the parent.                            |
 | `workspaces.create(artifactRef?, parentCandidateRef?)`              | `{ ref, directory, parentCandidateRef }`; release in finally                                          |
 | `workspaces.read(ref)` / `release(ref)`                             | Workspace lookup / cleanup                                                                            |
 | `application(input)`                                                | Controlled Application lifecycle call                                                                 |

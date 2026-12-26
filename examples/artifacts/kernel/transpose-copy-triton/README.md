@@ -2,8 +2,8 @@
 
 > English | [Simplified Chinese](./README.zh-CN.md)
 
-This example uses `policy.operator-search` to evaluate a sealed Triton-Ascend
-baseline, generate and repair candidates, select improvements, and independently
+Triton-Ascend runs Triton kernels on Ascend NPUs. This example uses
+`policy.operator-search` to evaluate a sealed Triton-Ascend baseline, generate and repair candidates, select improvements, and independently
 reassess the selected source. Optional hardware diagnostics drive further search
 rounds. `application.kernel` owns source workspaces, `proposer.operator` proposes
 edits, `summarizer.operator` records each completed attempt, and the Recipe binds `evaluator.operatorbench` for evaluation.
@@ -18,7 +18,7 @@ independently stored FP16 tensor of shape `[381, 80, 80, 8]`, preserving the inp
 It reshapes the input, swaps the two spatial axes, and materializes a contiguous
 copy of the transposed view.
 The fixed case uses seed 42 and zero numerical tolerance. The entry point is
-`kernel_function`. The frozen reference and contract are in [task](./task/task.json); `task.json` also declares `replay.py`, which prepares the recorded call for full-call delivery. Task contracts support FP16, BF16, FP32 and scalar tensors. Inputs may declare `contiguous: false`; omission keeps the contiguous-input default.
+`kernel_function`. The [reference implementation](./task/problem.py) stays fixed throughout the search. The [task contract](./task/task.json) specifies input and output shapes, types and storage requirements. It also declares `replay.py`, which prepares the recorded call for full-call delivery. Task contracts support FP16, BF16, FP32 and scalar tensors. Inputs may declare `contiguous: false`; omission keeps the contiguous-input default.
 
 ## Configuration and execution
 
@@ -28,10 +28,10 @@ Use a Linux NPU host with CANN, torch, torch_npu, triton-ascend, and the profili
 dependencies required by the pinned Evaluator SDK. Set `MODEL_NAME`,
 `MODEL_ENDPOINT`, and `MODEL_API_KEY` in private environment configuration.
 The local Evaluator runs candidate Python with the evaluation account's file and
-process permissions. Use this Recipe only for candidates trusted with that access.
+process permissions. Therefore, run only candidates you trust with that access.
 Keep unrelated credentials and private files outside the evaluation account.
 
-Set `benchmark.config.profiling.enabled` to collect profiling during ordinary evaluation. An explicit Policy profile action still collects fresh evidence. Evaluation imports the kernel entry and verifies it is callable, including aliases.
+During ordinary evaluation, the Evaluator imports the kernel entry and checks that it is callable, even if the entry is an alias. Set `benchmark.config.profiling.enabled` to `true` to collect profiling data during that evaluation. An explicit Policy profile action collects fresh evidence even when the flag is `false`.
 
 Before running [the Recipe](./recipe.search.yaml), replace its SDK Python path,
 embedding Python path, model directory, identity file, external knowledge bundle,
@@ -85,9 +85,12 @@ object with `id` and immutable `revision`, an `encoding` object with
 a positive `batchSize` (for example `32`), and a `files` inventory of relative paths and SHA-256 digests.
 
 ```bash
+# Install locked dependencies and build the CLI.
 pnpm install --frozen-lockfile
 pnpm build
+# Check the Recipe before starting a device run.
 pnpm arsi doctor examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml
+# Run with the matching HTTP timeout settings, then inspect the saved result.
 node --import ./examples/artifacts/kernel/transpose-copy-triton/http-timeout.mjs dist/src/entries/cli/main.js run examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml --id transpose-copy-search-001
 pnpm arsi show transpose-copy-search-001
 ```
@@ -105,7 +108,7 @@ selection. `finalValidity` records the delivery decision, and
 differ by at most 5% of their mean. Treat these as observations under the
 recorded protocol.
 Repeated real-device measurements are required to establish reliable speedups.
-Manager enforces the Recipe's operation, evaluation and time budgets.
+When planning repeats, account for the operation, evaluation and time budgets that the Manager enforces for this Recipe.
 Budget exhaustion stops execution through the standard failure/recovery path.
 
 ## Search modes and limits
@@ -189,9 +192,10 @@ device, collection mode, and actual tool versions with the run evidence. Do not
 substitute the editable hardware-context template for observed device facts.
 
 `Default` collects PipeUtilization, L2Cache, and ResourceConflictRatio CSV tables.
-It marks timeline evidence as unavailable; it does not establish PipeTimeline,
-overlap, bubble, or Double Buffer results. Choose `PipeTimeline,Default` explicitly
-when usable trace evidence is required. The SDK owns collection, cleanup,
+Without timeline evidence you cannot infer pipeline overlap, idle gaps
+(bubbles) or double buffering, where two buffers alternate to overlap data
+transfer with computation. Choose `PipeTimeline,Default` explicitly when
+usable trace evidence is required. The SDK owns collection, cleanup,
 metric units, and evidence validation; see its pinned
 [NPU kernel guide](https://github.com/ARSI-LAB/ARSI-Evaluator/blob/99392461cfdac9edb4ad2b49fa7c52a954125f1b/docs/users/benchmarks/kernel-npu.md).
 
@@ -222,9 +226,10 @@ shared examples and exported records.
 
 ## Task provenance
 
-The task copies were prepared from `../../kernel-tasks/qianchuan_top3_kernel`,
-relative to the repository root. Runtime reads the included task copies. CRLF was
-normalized to LF without other changes, and existing notices were retained.
+The example includes the [baseline source](./baseline/input.py) and the
+[task files](./task/). The Runtime uses those copies directly. The original
+files were converted from CRLF to LF without other changes, and their notices
+were retained.
 
 | Original file | Original-byte SHA-256                                              | Included LF UTF-8 SHA-256                                          |
 | ------------- | ------------------------------------------------------------------ | ------------------------------------------------------------------ |

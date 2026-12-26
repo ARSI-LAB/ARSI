@@ -1,5 +1,7 @@
 # Write and revise an ARSI TypeScript Policy
 
+Define a custom experiment workflow in TypeScript, connect it to the experiment configuration (Recipe), and check revisions before activation.
+
 ## Initial authoring in the user's workspace
 
 When a custom Policy is needed, write a single `policy.ts` and wire it into the user's YAML Recipe before running ARSI. The user's Agent does this work. The Runtime requires a Policy selection and does not call a model to create one.
@@ -26,6 +28,7 @@ import { definePolicy } from 'arsi/policy';
 
 type Progress = { refs: string[] };
 
+// Record the initial measurement, then resume for a second sample if requested.
 export default definePolicy({
   id: 'policy.measure',
   require: { evaluator: 'contract.inferencebench' },

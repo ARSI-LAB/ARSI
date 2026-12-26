@@ -1,6 +1,6 @@
 # Verification and troubleshooting
 
-For a new installation, use [quickstart](quickstart.md) in an isolated workspace using the supplied package. For an existing experiment, inspect its records first; diagnosis alone does not require launching another run. The included `run.mjs` checks execution, candidate lineage, measurements, lease release and non-replaying successful resume. For a changed Policy also exercise zero rounds, no-change and branch outputs. For real models/hardware report environmental prerequisites and actual requests separately.
+For a new installation, use [quickstart](quickstart.md) in an isolated workspace using the supplied package. For an existing experiment, inspect its records first; diagnosis alone does not require launching another run. The included `run.mjs` checks execution, candidate lineage, measurements, lease release and non-replaying successful resume. For a changed Policy also exercise zero rounds, no-change and branch outputs. For real models or hardware, report environmental prerequisites and actual requests separately. Use the table below to match the observed symptom to the next check.
 
 | Symptom                                                         | Correction                                                                                                                                                                                                                                                                                                                                                    |
 | --------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -29,11 +29,11 @@ For a new installation, use [quickstart](quickstart.md) in an isolated workspace
 
 Claims require distinct evidence: configuration valid (host validation), execution succeeded (terminal record/output), cleanup complete (release/resource records), improved (comparable measurements), online evolution (write/load/delivery/actual later use). A score of zero is not an execution failure. Unknown usage is not zero.
 
-Repository `pnpm check` combines formatting, types, unit tests and build; `pnpm check:package` verifies independent consumption. Neither substitutes for real-model or hardware acceptance. Keep probes under `.scratch/`, `.rsi/` or a temporary directory; do not add credentials or historical run output to the skill.
+When validating source changes, use `pnpm check` for formatting, lint, architecture, docs, type checks, unit tests and builds. Use `pnpm check:package` to verify independent consumption. Neither substitutes for real-model or hardware acceptance. Keep probes under `.scratch/`, `.rsi/` or a temporary directory; do not add credentials or historical run output to the skill.
 
 ## Bounded recovery
 
-Recover within the user's agreed time, request and cost limits. A new experiment ID does not reset consumed budget. Retry only when evidence identifies a changed condition; distinguish permission recovery from model requests and code changes.
+Stay within the user's agreed time, request and cost limits even when switching experiment IDs. Count resources already spent toward those limits. Retry only when evidence identifies a changed condition; distinguish permission recovery from model requests and code changes.
 
 1. Preserve the error, experiment ID, call receipt, usage and owned-resource state. Establish whether a request/effect was sent, completed, or remains unknown before replaying it.
 2. Choose a correction from evidence below. State the changed condition and the check that will establish recovery. Change one failing boundary where practical.

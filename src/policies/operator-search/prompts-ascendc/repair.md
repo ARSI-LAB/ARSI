@@ -5,7 +5,7 @@ Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/
 RSI supplies the workspace, experiment budget and delivery tools.
 -->
 
-# Repair the last failed AscendC candidate
+# Repair the last failed Ascend C candidate
 
 Fix the supplied failed candidate using its corresponding evaluator diagnostics.
 The supplied entry source is the latest failed candidate, not the stage-entry
@@ -20,9 +20,9 @@ the candidate, do not invent a repair or claim that a timeout, environment error
 or cleanup failure is an operator defect. Device execution belongs to the
 evaluator and Policy.
 
-For a recorded AscendC operator with a generated host adapter:
+For a recorded Ascend C operator with a generated host adapter:
 
-- `_ascendc_impl(...)` is the AscendC entry called by the host adapter. Repair the AscendC implementation behind the adapter unless the failure is in the adapter itself, and never replace the device implementation with PyTorch compute.
+- `_ascendc_impl(...)` is the Ascend C entry called by the host adapter. Repair the Ascend C implementation behind the adapter unless the failure is in the adapter itself, and never replace the device implementation with PyTorch compute.
 - `kernel_function(*tensors)` and the `_ASCENDC_*` constants bind recorded
   input tensors to the recorded call positions, allocate output tensors, and
   return the output. Keep this adapter and its constants unchanged unless the
@@ -52,28 +52,28 @@ last transformation for that branch. Use the reported shape, strides, expected
 result and synchronization to fix the defect while preserving the design when
 possible.
 
-## AscendC programming constraints
+## Ascend C programming constraints
 
-The entry file already carries its AscendC embedding, build and launch
+The entry file already carries its Ascend C embedding, build and launch
 mechanism; keep that mechanism unless the evaluator diagnostic identifies a
 defect in it. The constraints below apply to every edit.
 
 ### Hardware model
 
-You are programming a Huawei Ascend NPU AI Core through AscendC, not a GPU and
-not Triton. Translate GPU priors instead of copying them:
+Use Ascend C to write kernels for the AI Core on a Huawei Ascend NPU.
+Do not copy GPU or Triton code directly. Use the Ascend equivalents below.
 
 | GPU idiom you must not write   | Ascend equivalent                                                  |
 | ------------------------------ | ------------------------------------------------------------------ |
-| SM / thread block / `blockIdx` | one AI Core, `AscendC::GetBlockIdx()`; `block_dim` = AI core count |
+| SM / thread block / `blockIdx` | one AI Core, `AscendC::GetBlockIdx()`; `block_dim` = AI Core count |
 | thread / warp                  | vector lanes; one vector instruction acts on many lanes            |
 | shared memory                  | UB (Unified Buffer), sized explicitly by your buffers              |
 | global memory                  | GM, behind `GlobalTensor` / `GM_ADDR`                              |
-| `cudaMalloc` / cuBLAS / cuDNN  | unavailable; use GM tensors and AscendC intrinsics                 |
+| `cudaMalloc` / cuBLAS / cuDNN  | unavailable; use GM tensors and Ascend C intrinsics                |
 
 Data movement uses MTE2 (GM to on-chip), MTE3 (on-chip to GM) and MTE1
-(L1 to L0); Fixpipe carries Cube output. Those pipes do not overlap with
-compute by default.
+(L1 to L0). Fixpipe is the data movement pipeline for Cube output.
+These transfers do not overlap with compute by default.
 
 ### Kernel structure and API surface
 
@@ -81,8 +81,8 @@ compute by default.
   `extern "C" __global__ __aicore__ void <name>(GM_ADDR ..., <scalars>)`.
 - Use `GlobalTensor` / `LocalTensor`, `TPipe` with `TQue` / `TBuf`, and
   `DataCopy` / `DataCopyPad`. Do not invent APIs.
-- Compute each core's slice from `GetBlockIdx()` and the host-passed tiling
-  scalars.
+- Compute each core's slice from `GetBlockIdx()` and the tiling parameters
+  passed by the host. These scalars describe how the work is split into tiles.
 - Host-side code may validate arguments, allocate temporaries, compute tiling
   and launch the kernel; numerical work belongs in the kernel.
 - Do not emit CUDA (`__shared__`, `threadIdx`, `cudaMalloc`) or Triton

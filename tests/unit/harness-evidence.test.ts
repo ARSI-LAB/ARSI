@@ -26,6 +26,9 @@ import type { HarnessEvidenceRequest } from '../../src/contracts/runtime/service
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
 import { object, string } from '../../src/shared/json.js';
 import { compileSchema } from '../../src/shared/schema.js';
+import { availableAgentTools } from '../../src/shared/agent-delivery.js';
+import { managedAgentOperation } from '../../src/runtime/services/agent-execution/task.js';
+import { agentFixture } from '../helpers/agent-delivery.js';
 import {
   prepareHarnessEvidence,
   type HarnessScope,
@@ -296,7 +299,7 @@ async function fixture(t: TestContext, pass = false) {
           };
         },
         async readSteps(key, opts) {
-          assert.equal(key.attemptId, 'official-one');
+          assert.equal(key.attemptId, 'official-' + key.unitId);
           assert.equal(opts.messages, undefined);
           return {
             items: [
@@ -481,9 +484,15 @@ test('execution-only summary, cursor, errors and reads are independent of grade,
     }
     const steps = await query({ op: 'steps', id: 'c1', from: 10, through: 12 });
     assert.equal(typeof steps.next, 'string');
-    const wrong = await query({ id: 'c2', next: steps.next });
-    const next = await query({ id: 'c1', next: steps.next });
-    assert.equal(wrong.status, 'denied');
+    const wrong = await query({
+      op: 'steps',
+      id: 'c2',
+      from: 4,
+      next: steps.next,
+    });
+    const next = await query({ next: steps.next });
+    assert.equal(wrong.status, 'invalid_query');
+    assert.match(string(wrong.hint), /only next/);
     assert.match(JSON.stringify(next), /"stepId":11/);
     assert.equal(
       (await query({ op: 'verification', id: 'c1' })).status !== undefined,
@@ -758,7 +767,12 @@ test('moved, stale and inconsistent evidence cannot replace archived outcomes or
   f.state.fail = true;
   assert.deepEqual(
     await tool(ready.context).query({ op: 'behavior', id: 'c2' }),
-    { status: 'snapshot_changed' },
+    {
+      status: 'snapshot_changed',
+      id: 'c2',
+      remainingReads: 11,
+      remainingTurns: 3,
+    },
   );
   await rm(f.runDirectory, { recursive: true, force: true });
   assert.match(JSON.stringify((await f.prepare())?.summary), /missing/);
@@ -868,6 +882,39 @@ test('Composer keeps parent and source positions, comparison needs independent a
   const nextPage = await reader.query({ next: list.next });
   assert.ok(Array.isArray(nextPage.items));
   assert.equal(nextPage.items.length, 4);
+  reader.tools.beginTurn?.();
+  const batch = await reader.query({ op: 'behavior', ids: ['c6', 'c1'] });
+  assert.ok(Array.isArray(batch.items));
+  assert.deepEqual(
+    batch.items.map((item) => {
+      const { id, path } = object(item);
+      return [id, path];
+    }),
+    [
+      ['c6', 'sources/0/'],
+      ['c1', 'candidate/'],
+    ],
+  );
+  assert.equal(batch.remainingReads, 8);
+  assert.equal(batch.remainingTurns, 1);
+  reader.tools.beginTurn?.();
+  const steps = await reader.query({
+    op: 'steps',
+    ids: ['c1', 'c6'],
+    focus: 'tools',
+  });
+  assert.doesNotMatch(
+    JSON.stringify(steps),
+    /private|assessment|passed|verification/,
+  );
+  assert.equal(steps.stop, true);
+  assert.equal(steps.remainingTurns, 0);
+  assert.equal(reader.tools.available?.('harness_evidence'), false);
+  reader.tools.beginTurn?.();
+  assert.equal(
+    (await reader.query({ op: 'task', id: 'c1' })).status,
+    'budget_exhausted',
+  );
   const pair = await f.prepare(train, f.scope, ctx);
   assert.ok(pair);
   const questions = tool(pair.context);
@@ -877,6 +924,9 @@ test('Composer keeps parent and source positions, comparison needs independent a
     'denied',
   );
   assert.deepEqual(await questions.query(query), {
+    id: 'c1',
+    remainingReads: 10,
+    remainingTurns: 3,
     transition: 'failed_both',
     beforeOutcome: 'failed',
     afterOutcome: 'failed',
@@ -893,15 +943,17 @@ test('Composer keeps parent and source positions, comparison needs independent a
   await assert.rejects(f.prepare(train, f.scope, ctx), /Denied/);
 });
 
-test('a cancelled Agent read stops the SDK without publishing a partial response', async (t) => {
+test('a cancelled batch stops the SDK without publishing or charging a partial response', async (t) => {
   const f = await fixture(t);
   const open = f.sdk.openHarnessEvidence;
   const controller = new AbortController();
+  let reads = 0;
   f.sdk.openHarnessEvidence = async (options) => {
     const view = await open(options);
     return {
       ...view,
-      async readSteps() {
+      async readSteps(key, opts) {
+        if (++reads === 1) return view.readSteps(key, opts);
         queueMicrotask(() => controller.abort());
         return new Promise<never>((_, reject) =>
           options.signal.addEventListener(
@@ -918,11 +970,208 @@ test('a cancelled Agent read stops the SDK without publishing a partial response
   const { tools } = tool(prepared.context);
   const response = tools.execute(
     'harness_evidence',
-    { op: 'steps', id: 'c1' },
+    { op: 'steps', ids: ['c1', 'c2', 'c3'] },
     () => {},
     controller.signal,
     unused,
   );
   await assert.rejects(response, { name: 'AbortError' });
+  assert.equal(reads, 2);
   assert.deepEqual(object(tools.checkpoint?.()?.harnessEvidence).reads, []);
+});
+
+test('the reader stops and stays closed after recovery when the remaining bytes cannot fund a page', async (t) => {
+  const f = await fixture(t);
+  const full = await f.prepare();
+  assert.ok(full);
+  const initial = object(
+    tool(full.context).tools.checkpoint?.()?.harnessEvidence,
+  );
+  const budget = Number(initial.spent) + 1024;
+  const prepare = async () => {
+    const prepared = await f.prepare(
+      train,
+      f.scope,
+      f.context.extend({
+        scope: {
+          id: 'tight',
+          limits: { evidenceBytes: budget },
+          signal: f.controller.signal,
+        },
+      }),
+    );
+    assert.ok(prepared);
+    return tool(prepared.context);
+  };
+  const reader = await prepare();
+  const result = await reader.query({ op: 'steps', id: 'c1' });
+  assert.equal(result.remainingReads, 11);
+  assert.equal(result.stop, true);
+  const receipt = reader.tools.checkpoint?.();
+  assert.ok(receipt);
+  assert.ok(Number(object(receipt.harnessEvidence).spent) <= budget);
+  const resumed = await prepare();
+  resumed.tools.restoreReceipt?.(receipt);
+  const details = f.state.details.length;
+  for (const r of [reader, resumed]) {
+    assert.equal(r.tools.available?.('harness_evidence'), false);
+    assert.equal(
+      (await r.query({ op: 'task', id: 'c2' })).status,
+      'budget_exhausted',
+    );
+    assert.deepEqual(r.tools.checkpoint?.(), receipt);
+  }
+  assert.equal(f.state.details.length, details);
+});
+
+test('an oversized request closes the reader before SDK access and stays closed on recovery', async (t) => {
+  const f = await fixture(t);
+  const prepared = await f.prepare();
+  assert.ok(prepared);
+  const r = tool(prepared.context);
+  const before = r.tools.checkpoint?.();
+  assert.ok(before);
+  const count = f.state.details.length;
+  assert.deepEqual(await r.query({ op: 'task', id: 'x'.repeat(60000) }), {
+    status: 'budget_exhausted',
+    stop: true,
+  });
+  const saved = r.tools.checkpoint?.();
+  assert.ok(saved);
+  assert.throws(() => r.tools.restoreReceipt?.(before), /Invalid Harness/);
+  assert.equal(f.state.details.length, count);
+  const fresh = await f.prepare();
+  assert.ok(fresh);
+  const resumed = tool(fresh.context);
+  resumed.tools.restoreReceipt?.(saved);
+  const after = f.state.details.length;
+  for (const reader of [r, resumed]) {
+    assert.equal(reader.tools.available?.('harness_evidence'), false);
+    assert.equal(
+      (await reader.query({ op: 'task', id: 'c1' })).status,
+      'budget_exhausted',
+    );
+  }
+  assert.equal(f.state.details.length, after);
+});
+
+test('batch requests validate every alias, bound the whole page, and debit per member once', async (t) => {
+  const f = await fixture(t);
+  const prepared = await f.prepare();
+  assert.ok(prepared);
+  const { tools, query } = tool(prepared.context);
+  const count = f.state.details.length;
+  const denied = await query({ op: 'task', ids: ['c1', 'c99'] });
+  assert.equal(denied.status, 'denied');
+  assert.doesNotMatch(JSON.stringify(denied), /c1|c99|Public/);
+  const invalid: JsonObject[] = [
+    { op: 'behavior', id: 'c1', ids: ['c1', 'c2'] },
+    { op: 'task', ids: ['c1', 'c1'] },
+    { op: 'steps', id: 'c1', focus: 'tools', from: 3 },
+    { op: 'steps', id: 'c1', focus: 'last', track: 1 },
+  ];
+  for (const input of invalid) {
+    assert.equal((await query(input)).status, 'invalid_query');
+  }
+  assert.equal(f.state.details.length, count);
+  const prior = object(tools.checkpoint?.()?.harnessEvidence);
+  const input = { op: 'steps', ids: ['c2', 'c1', 'c3', 'c4'] };
+  const result = await query(input);
+  assert.equal(result.remainingReads, 3);
+  const bytes = (value: JsonObject) => Buffer.byteLength(JSON.stringify(value));
+  assert.ok(bytes(result) <= 4096);
+  const receipt = object(tools.checkpoint?.()?.harnessEvidence);
+  assert.equal(
+    receipt.spent,
+    Number(prior.spent) + bytes(input) + bytes(result),
+  );
+  assert.ok(Array.isArray(result.items));
+  const first = object(result.items[0]);
+  assert.equal(first.id, 'c2');
+  assert.equal(typeof first.next, 'string');
+  const next = await query({ next: first.next });
+  assert.equal(next.id, 'c2');
+  assert.match(JSON.stringify(next), /"stepId":11/);
+  const details = f.state.details.length;
+  const refused = await query({ op: 'task', ids: ['c1', 'c2', 'c3'] });
+  assert.equal(refused.status, 'invalid_query');
+  assert.equal(f.state.details.length, details);
+  const last = await query({ op: 'task', id: 'c1' });
+  assert.equal(last.stop, true);
+  assert.equal(last.remainingReads, 0);
+  assert.equal(tools.available?.('harness_evidence'), false);
+});
+
+test('the managed Agent counts only query turns, stops between requests and restores the turn ceiling', async (t) => {
+  const f = await fixture(t);
+  const prepared = await f.prepare();
+  assert.ok(prepared);
+  const r = tool(prepared.context);
+  const a = await agentFixture(t);
+  const op = managedAgentOperation({
+    async execute(_input, ctx) {
+      const message = (id: string, runId = 'main') =>
+        ctx.event.emit('rsi/agent-observation', {
+          runId,
+          event: {
+            type: 'message.completed',
+            messageId: id,
+            role: 'assistant',
+            text: '',
+          },
+        });
+      const read = async (id: string) =>
+        object(await ctx.callAgentTool('harness_evidence', { op: 'task', id }));
+      message('only-file-reads');
+      message('a');
+      assert.equal((await read('c1')).remainingTurns, 3);
+      message('child', 'child-run');
+      assert.equal((await read('c2')).remainingTurns, 3);
+      message('b');
+      assert.equal((await read('c3')).remainingTurns, 2);
+      message('c');
+      assert.equal((await read('c4')).remainingTurns, 1);
+      const names = [{ name: 'harness_evidence' }, { name: 'read_memory' }];
+      assert.deepEqual(availableAgentTools(ctx, names), names);
+      ctx.event.emit('rsi/agent-observation', {
+        runId: 'main',
+        event: {
+          type: 'usage.reported',
+          usageId: 'session',
+          mode: 'cumulative',
+          scope: 'session',
+          values: {},
+        },
+      });
+      const last = await read('c5');
+      assert.equal(last.stop, true);
+      assert.equal(last.remainingReads, 7);
+      assert.deepEqual(availableAgentTools(ctx, names), [names[1]]);
+      const count = f.state.details.length;
+      message('too-late');
+      assert.equal((await read('c1')).status, 'budget_exhausted');
+      assert.equal(f.state.details.length, count);
+      return { text: 'done' };
+    },
+    async dispose() {},
+  });
+  t.after(() => op.dispose());
+  await op.execute(
+    { ...request, cwd: a.directory, tools: [r.definition] },
+    a.context.extend({ [runtimeTools]: r.tools }),
+  );
+  const saved = r.tools.checkpoint?.();
+  assert.ok(saved);
+  const again = await f.prepare();
+  assert.ok(again);
+  const resumed = tool(again.context);
+  resumed.tools.restoreReceipt?.(saved);
+  assert.equal(resumed.tools.available?.('harness_evidence'), false);
+  assert.equal(
+    (await resumed.query({ op: 'cases' })).status,
+    'budget_exhausted',
+  );
+  const forged = structuredClone(saved);
+  object(forged.harnessEvidence).turns = 1;
+  assert.throws(() => r.tools.restoreReceipt?.(forged), /accounting|budget/);
 });

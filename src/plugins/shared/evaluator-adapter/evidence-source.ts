@@ -28,6 +28,7 @@ import {
 } from './evidence-sdk.js';
 import {
   behavior,
+  listedDeliverables,
   performance,
   publicTask,
   requestRow,
@@ -40,6 +41,10 @@ import {
 } from './evidence-fields.js';
 
 export type EvidenceSource = ReturnType<typeof createEvidenceSource>;
+export type EvidenceBinding = {
+  role: 'Base' | 'INV' | 'DOM' | 'source';
+  path: string;
+};
 export interface EvidencePage {
   result: JsonObject;
   nextOffset?: number;
@@ -71,6 +76,38 @@ function projectPage(
   };
 }
 
+// The SDK already identifies calls and joins their results on the primary
+// trajectory. Page those observations by step without scanning ATIF pages or
+// granting access to arguments, tool outputs or messages.
+function toolSteps(
+  observation: JsonObject,
+  failures: boolean,
+  offset: number,
+  limit: number,
+): EvidencePage {
+  const data = row(observation.data);
+  if (!Array.isArray(data.calls))
+    return { result: scalars(observation, 'status') };
+  const byStep = new Map<number, JsonObject[]>();
+  for (const call of rows(data.calls)) {
+    const id = call.stepId;
+    if (typeof id !== 'number') continue;
+    if (failures && call.status !== 'failed' && call.status !== 'missing')
+      continue;
+    const calls = byStep.get(id) ?? [];
+    calls.push(call);
+    byStep.set(id, calls);
+  }
+  const end = offset + limit;
+  const items = Array.from(byStep)
+    .slice(offset, end)
+    .map(([stepId, calls]) => stepRow({ stepId, calls }));
+  return {
+    result: { ...scalars(data, 'complete'), total: byStep.size, items },
+    ...(end < byStep.size ? { nextOffset: end } : {}),
+  };
+}
+
 function trainingMetrics(measurement: JsonObject): JsonObject {
   const metrics = row(measurement.metrics);
   const out: JsonObject = {};
@@ -94,17 +131,21 @@ export function createEvidenceSource(
     query,
     focus,
     comparable,
+    binding,
   }: {
     query: boolean;
     focus: HarnessEvidenceRequest['focus'];
     comparable: boolean;
+    binding?: EvidenceBinding;
   },
 ) {
   const training = view !== 'execution';
+  const executionDetails = !training && (focus === 'quality' || !!binding);
   const fields = ['task', 'performance'];
   if (query || focus === 'resources') fields.push('resources');
-  if (query || focus === 'tools') fields.push('behavior');
-  if (query) fields.push('trajectory', 'deliverables');
+  if (query || focus === 'tools' || executionDetails) fields.push('behavior');
+  if (query) fields.push('trajectory');
+  if (query || executionDetails) fields.push('deliverables');
   if (training) fields.push('verification');
   if (query && training && comparable) fields.push('configuration');
   const cancellation = new AbortController();
@@ -157,11 +198,12 @@ export function createEvidenceSource(
   ): Promise<JsonObject> {
     if (!i.attemptId) return { evidence: 'pending' };
     const focus = request.focus;
-    const includeTask = training || request.textOnly || focus === 'quality';
+    const includeTask = training || request.textOnly || executionDetails;
     const selected = ['performance'];
     if (includeTask) selected.push('task');
     if (focus === 'resources') selected.push('resources');
-    if (focus === 'tools') selected.push('behavior');
+    if (focus === 'tools' || executionDetails) selected.push('behavior');
+    if (executionDetails) selected.push('deliverables');
     if (training && i.outcome === 'failed') selected.push('verification');
     try {
       const raw = await detail(i, selected);
@@ -169,27 +211,31 @@ export function createEvidenceSource(
       if (includeTask) {
         const task = row(raw.task);
         const inputs = rows(task.inputs);
-        result.task = inputs.length
-          ? publicTask(inputs[0], request.textOnly ? 400 : 320)
+        // Composer compares complete public text before fitting excerpts to
+        // its shared budget. Matching ends alone cannot identify a task.
+        const limit = executionDetails ? 1000 : request.textOnly ? 400 : 320;
+        const excerpt = inputs.length
+          ? publicTask(inputs[0], binding ? undefined : limit)
           : { status: task.status ?? 'missing' };
+        if (task.status === 'partial') excerpt.truncated = true;
+        result.task = excerpt;
         if (inputs.length > 1) result.otherInputs = inputs.length - 1;
       }
       if (training && i.outcome === 'failed' && raw.verification) {
         const overall = verificationRow(row(row(raw.verification).overall));
         if (overall.checks || overall.components) result.verification = overall;
       }
-      if (focus === 'tools') {
-        const observed = behavior(row(raw.behavior));
-        const tools = rows(observed.tools);
-        const issues = rows(observed.issues);
-        result.behavior = {
-          ...scalars(observed, 'status complete'),
-          tools: tools.slice(0, 3),
-          ...(issues.length ? { issue: issues[0] } : {}),
-          ...(tools.length > 3 || issues.length > 1 || observed.truncated
-            ? { truncated: true }
-            : {}),
-        };
+      if (focus === 'tools' || executionDetails)
+        result.behavior = behavior(row(raw.behavior), true);
+      if (executionDetails) {
+        const listing = listedDeliverables(row(raw.deliverables));
+        if (listing) {
+          result.listedDeliverables = listing.length;
+          const missing = listing.filter(
+            (entry) => entry.status === 'missing',
+          ).length;
+          if (missing) result.missingDeliverables = missing;
+        }
       }
       if (focus === 'resources') {
         const resources = row(raw.resources);
@@ -237,6 +283,27 @@ export function createEvidenceSource(
       op === 'trajectory'
     )
       return denied;
+    if (args.focus !== undefined) {
+      if (
+        op !== 'steps' ||
+        args.track !== undefined ||
+        args.from !== undefined ||
+        args.through !== undefined ||
+        typeof args.focus !== 'string' ||
+        !['tools', 'failures', 'last'].includes(args.focus)
+      ) {
+        return { result: { status: 'invalid_query' } };
+      }
+      if (args.focus !== 'last') {
+        const raw = await detail(i, ['behavior']);
+        return toolSteps(
+          row(raw.behavior),
+          args.focus === 'failures',
+          offset,
+          limit,
+        );
+      }
+    }
     const raw = await detail(i, [field]);
     const data = row(raw[field]);
     const options = { limit, offset, maxBytes };
@@ -304,28 +371,36 @@ export function createEvidenceSource(
             ? trajectories[args.track - 1]
             : undefined;
         if (args.track !== undefined && !target) return denied;
-        const result = object(
-          clone(
-            await (
-              await getView()
-            ).readSteps(key(i), {
-              ...options,
-              ...(target ? { ref: target.ref } : {}),
-              ...(args.from ? { fromStep: args.from } : {}),
-              ...(args.through ? { throughStep: args.through } : {}),
-            }),
-          ),
-        );
+        const reader = await getView();
+        const readWindow = async (start: number) =>
+          object(
+            clone(
+              await reader.readSteps(key(i), {
+                ...options,
+                offset: start,
+                ...(target ? { ref: target.ref } : {}),
+                ...(args.from ? { fromStep: args.from } : {}),
+                ...(args.through ? { throughStep: args.through } : {}),
+              }),
+            ),
+          );
+        let result = await readWindow(offset);
+        if (
+          args.focus === 'last' &&
+          offset === 0 &&
+          typeof result.total === 'number' &&
+          result.total > limit
+        ) {
+          signal.throwIfAborted();
+          result = await readWindow(result.total - limit);
+        }
         const out = projectPage(result, stepRow);
         if (trajectories.length > 1) out.result.tracks = trajectories.length;
         return out;
       }
       case 'deliverables': {
-        const items = rows(data.items).filter(
-          (v) =>
-            v.stage === 'solve' ||
-            (v.kind === 'model-patch' && v.stage === null),
-        );
+        const items = listedDeliverables(data);
+        if (!items) return { result: scalars(data, 'status') };
         return page(
           items.map((v) => scalars(v, 'kind stage format status size')),
           offset,
@@ -341,7 +416,12 @@ export function createEvidenceSource(
     items: index.items,
     training,
     metrics: training ? trainingMetrics(measurement) : {},
-    identity: digest({ ref, index, view, fields }),
+    identity: digest({ ref, index, view, fields, ...(binding && { binding }) }),
+    ...(binding && { binding }),
+    measurementKey:
+      typeof measurement.comparisonKey === 'string'
+        ? measurement.comparisonKey
+        : undefined,
     comparisonKey,
     candidate: index.candidateRef,
     available: () => available,

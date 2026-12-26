@@ -38,11 +38,26 @@ export function scalars(value: JsonObject, fields: string): JsonObject {
   return out;
 }
 
-export function publicTask(input: JsonObject, size: number): JsonObject {
+export function publicTask(
+  input: JsonObject,
+  size: number | undefined,
+): JsonObject {
   const result = scalars(input, 'benchmarkStep issue truncated');
   if (typeof input.prompt !== 'string') return result;
   const safe = fullEvidenceText(input.prompt, 'text');
-  result.prompt = Array.from(safe.text).slice(0, size).join('');
+  // Preserve trailing instructions (for example required checks and format).
+  // Redact before splitting so an excerpt boundary cannot expose a credential.
+  result.prompt = safe.text;
+  if (size !== undefined && safe.text.length > size) {
+    const chars = Array.from(safe.text);
+    const head = Math.floor((size - 3) / 2);
+    result.prompt =
+      chars.length <= size || size <= 3
+        ? chars.slice(0, size).join('')
+        : chars.slice(0, head).join('') +
+          '\n…\n' +
+          chars.slice(head + 3 - size).join('');
+  }
   if (safe.text !== result.prompt || safe.truncated) result.truncated = true;
   if (safe.redacted || input.redacted) result.redacted = true;
   return result;
@@ -143,29 +158,72 @@ export function stepRow(v: JsonObject): JsonObject {
   const calls = rows(v.calls);
   return {
     ...scalars(v, 'stepId source benchmarkStep'),
-    calls: calls.slice(0, 6).map((call) => scalars(call, 'name status')),
+    calls: calls
+      .slice(0, 6)
+      .map((call) => scalars(call, 'name status durationMs')),
     ...(calls.length > 6 ? { truncated: true } : {}),
   };
 }
-export function behavior(value: JsonObject): JsonObject {
+
+// The SDK's overall delivery status can also reflect verifier files. Use only
+// the visible listing, never the unfiltered count or private file metadata.
+export function listedDeliverables(data: JsonObject): JsonObject[] | undefined {
+  if (!Array.isArray(data.items)) return;
+  return rows(data.items).filter(
+    (v) =>
+      v.stage === 'solve' || (v.kind === 'model-patch' && v.stage === null),
+  );
+}
+
+function executionFacts(data: JsonObject): JsonObject {
+  const facts: JsonObject = {};
+  for (const key of ['firstModification', 'lastTest']) {
+    if (data[key]) facts[key] = scalars(row(data[key]), 'stepId name status');
+  }
+  if (data.testAfterModification === 'yes') facts.testAfterModification = 'yes';
+  const hints = rows(data.shellTestHints);
+  if (hints.length) {
+    facts.shellTestHints = hints.slice(0, 3).map((v) => scalars(v, 'stepId'));
+    if (hints.length > 3) facts.omittedHints = hints.length - 3;
+  }
+  return facts;
+}
+
+export function behavior(value: JsonObject, compact = false): JsonObject {
   const data = row(value.data);
   const tools = rows(data.tools);
   const issues = rows(data.calls).filter(
     (v) => v.status !== 'succeeded' || v.repeated,
   );
-  return {
+  const toolLimit = compact ? 3 : 6;
+  const issueLimit = compact ? 1 : 6;
+  const result: JsonObject = {
     ...scalars(value, 'status'),
-    ...scalars(data, 'complete unmatchedResults parallelSteps'),
-    tools: tools
-      .slice(0, 6)
-      .map((v) => scalars(v, 'name calls failures missing repeated recovered')),
-    issues: issues
-      .slice(0, 6)
-      .map((v) => scalars(v, 'stepId name status repeated')),
-    sessions: scalars(
-      row(data.sessions),
-      'sessions unresolved coverage attributedChildTokens unattributedTokens inconsistent',
-    ),
-    ...(tools.length > 6 || issues.length > 6 ? { truncated: true } : {}),
+    ...scalars(data, 'complete unmatchedResults'),
+    ...executionFacts(data),
+    ...(tools.length > toolLimit || issues.length > issueLimit
+      ? { truncated: true }
+      : {}),
   };
+  if (Array.isArray(data.tools))
+    result.tools = tools
+      .slice(0, toolLimit)
+      .map((v) =>
+        scalars(v, 'name calls failures missing repeated recovered unknown'),
+      );
+  const problems = issues
+    .slice(0, issueLimit)
+    .map((v) => scalars(v, 'stepId name status repeated'));
+  if (compact) {
+    if (problems.length) result.issue = problems[0];
+  } else {
+    if (Array.isArray(data.calls)) result.issues = problems;
+    Object.assign(result, scalars(data, 'parallelSteps'));
+    if (data.sessions)
+      result.sessions = scalars(
+        row(data.sessions),
+        'sessions unresolved coverage attributedChildTokens unattributedTokens inconsistent',
+      );
+  }
+  return result;
 }

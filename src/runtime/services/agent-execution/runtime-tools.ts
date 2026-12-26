@@ -72,6 +72,10 @@ export interface RuntimeTools {
     bindingId: string,
     input: JsonObject,
   ): JsonObject | undefined;
+  /** Marks a model response. Tools charge a turn only on first use. */
+  beginTurn?(): void;
+  /** Whether the backend should offer this tool on its next request. */
+  available?(name: string): boolean;
   handles(name: string): boolean;
   execute(
     name: string,

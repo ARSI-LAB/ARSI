@@ -520,6 +520,35 @@ test('Pi retains native tools during review and adds reference findings to the b
   assert.deepEqual(names(2), names(0));
 });
 
+test('Pi drops a closed reader on the next request and keeps other tools', async (t) => {
+  const fixture = await modelFixture([
+    { tool: { name: 'memory_search', arguments: '{"query":"batch"}' } },
+    { content: 'done' },
+  ]);
+  t.after(() => fixture.close());
+  let open = true;
+  await fixture.runReview({
+    handles: (name) => name === 'memory_search',
+    available: (name) => name !== 'memory_search' || open,
+    async execute(_name, input, validate) {
+      validate(input);
+      open = false;
+      return { stop: true };
+    },
+  });
+  const names = fixture.requests.map((request) => {
+    assert.ok(Array.isArray(request.tools));
+    return request.tools.map((tool) => object(object(tool).function).name);
+  });
+  assert.equal(names.length, 2);
+  assert.ok(names[0]?.includes('memory_search'));
+  assert.ok(names[1]?.includes('memory_read'));
+  assert.deepEqual(
+    names[1],
+    names[0]?.filter((name) => name !== 'memory_search'),
+  );
+});
+
 test('Pi can page past an oversized line and a limited read in a complete Memory file', async (t) => {
   const lookup = { name: 'material_path', arguments: '' };
   const first = { name: 'read', arguments: '' };

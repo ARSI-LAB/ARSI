@@ -24,7 +24,10 @@ import type {
 } from '../../../contracts/index.js';
 import { activeTools } from './runtime-tools.js';
 import { ToolFiles } from './tool-files.js';
-import { agentToolProject } from '../../../shared/agent-delivery.js';
+import {
+  agentToolAvailable,
+  agentToolProject,
+} from '../../../shared/agent-delivery.js';
 import { object } from '../../../shared/json.js';
 
 /** Only accept tools submitted by this execution, in submission order. */
@@ -155,6 +158,8 @@ export async function executeAgentRound(
         structuredClone(request),
         context.extend({
           callAgentTool,
+          [agentToolAvailable]: (name: string) =>
+            internal?.available?.(name) ?? true,
           [agentToolProject]: internal?.project,
         }),
       ),

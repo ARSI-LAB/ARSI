@@ -33,6 +33,7 @@ import {
 } from '../../plugins/shared/evaluator-adapter/evidence-sdk.js';
 import {
   createEvidenceSource,
+  type EvidenceBinding,
   type EvidenceSource,
 } from '../../plugins/shared/evaluator-adapter/evidence-source.js';
 import { compactEvidence } from '../services/facts/harness-summary.js';
@@ -95,22 +96,57 @@ function segment(value: JsonValue | undefined): string {
   return value;
 }
 
+interface Owner {
+  candidate: string;
+  sourceIndex?: number;
+}
+
+// The editor numbers only source directories. The parent has its own capture
+// root. Resolve probe roles from the evaluator receipt, never the array order.
+function bindingFor(
+  input: JsonObject,
+  owner: Owner,
+  policy: string,
+  call: JsonObject,
+): EvidenceBinding {
+  if (owner.sourceIndex === undefined)
+    return {
+      role: 'Base',
+      path: input.maxCandidates === undefined ? 'candidate/' : 'candidates/',
+    };
+  const step =
+    policy === 'policy.harness2' && typeof call.path === 'string'
+      ? call.path.split('/').at(-1)
+      : undefined;
+  return {
+    path: `sources/${owner.sourceIndex}/`,
+    role:
+      step === 'execute_inv'
+        ? 'INV'
+        : step === 'execute_dom'
+          ? 'DOM'
+          : 'source',
+  };
+}
+
 async function ownedReferences(
   ctx: RuntimeContext,
   input: JsonObject,
-): Promise<Map<string, string>> {
-  const authorized = new Map<string, string>();
-  const owners = new Map<string, string>();
-  for (const raw of Array.isArray(input.sources) ? input.sources : []) {
+): Promise<Map<string, Owner>> {
+  const authorized = new Map<string, Owner>();
+  const owners = new Map<string, Owner>();
+  const sources = Array.isArray(input.sources) ? input.sources : [];
+  const parentRefs = new Set(strings(input.evidenceRefs ?? []));
+  for (const [sourceIndex, raw] of sources.entries()) {
     const source = object(raw);
     if (typeof source.measurementRef !== 'string') continue;
     const ref = source.measurementRef;
     const candidate = string(source.candidateRef);
-    if (owners.has(ref) && owners.get(ref) !== candidate) deny();
-    owners.set(ref, candidate);
+    if (owners.has(ref) || parentRefs.has(ref)) deny();
+    owners.set(ref, { candidate, sourceIndex });
   }
   for (const ref of editEvidenceRefs(input)) {
-    const candidate = owners.get(ref) ?? string(input.parent);
+    const owner = owners.get(ref) ?? { candidate: string(input.parent) };
     let refs = [ref];
     if (ref.startsWith('evidence-')) {
       const wrapper = await ctx.facts.read('evidence-views', ref);
@@ -122,12 +158,15 @@ async function ownedReferences(
       refs = strings(wrapper.measurementRefs);
     }
     for (const id of refs) {
+      const prior = authorized.get(id);
       if (
         !id.startsWith('measurement-') ||
-        (authorized.has(id) && authorized.get(id) !== candidate)
+        (prior &&
+          (prior.candidate !== owner.candidate ||
+            prior.sourceIndex !== owner.sourceIndex))
       )
         deny();
-      authorized.set(id, candidate);
+      authorized.set(id, owner);
     }
   }
   return authorized;
@@ -161,7 +200,13 @@ export async function prepareHarnessEvidence(
   )
     deny();
   const sources: EvidenceSource[] = [];
-  const references = await ownedReferences(ctx, object(receipt.input));
+  const input = object(receipt.input);
+  const references = await ownedReferences(ctx, input);
+  const composition =
+    request.view === 'execution' &&
+    !request.textOnly &&
+    Array.isArray(input.sources) &&
+    input.sources.length > 0;
   if (!references.size) return;
   const grant = requireService(ctx, 'readEvidence');
   if (grant && grant.evidence !== request.view) deny();
@@ -170,7 +215,8 @@ export async function prepareHarnessEvidence(
     !request.textOnly &&
     ['agent.pi', 'agent.codex'].includes(scope.agent ?? '');
   let legacy = false;
-  for (const [ref, candidate] of references) {
+  for (const [ref, owner] of references) {
+    const { candidate } = owner;
     const m = await ctx.readMeasurement(ref);
     if (object(m.evaluator).pluginId !== 'evaluator.agentbench') return;
     if (
@@ -230,6 +276,9 @@ export async function prepareHarnessEvidence(
         query,
         focus: request.focus,
         comparable: scope.resourceOnly === true && references.size > 1,
+        ...(composition && {
+          binding: bindingFor(input, owner, scope.policy, call),
+        }),
       }),
     );
   }

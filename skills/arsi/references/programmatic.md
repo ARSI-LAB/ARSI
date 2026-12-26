@@ -1,10 +1,11 @@
 # Embed the Runtime
 
-The fully runnable [run.mjs](../assets/minimal/run.mjs) creates a host, loads extensions, assembles a Recipe, awaits execution, checks facts and disposes in finally. Copy its entire directory as described in [quickstart](quickstart.md). For experiment preflight, run `arsi doctor <recipe.yaml>` in the intended environment with the same extension directories.
+The fully runnable [run.mjs](../assets/minimal/run.mjs) creates a host, loads extensions, assembles an experiment configuration ([Recipe](recipes.md)), awaits execution, checks facts and disposes in finally. Copy its entire directory as described in [quickstart](quickstart.md). For experiment preflight, run `arsi doctor <recipe.yaml>` in the intended environment with the same extension directories.
 
 ```js
 import { resolve } from 'node:path';
 import { createRuntime, Recipe } from 'arsi';
+// Load the example extension into the host Runtime.
 const runtime = await createRuntime({
   rootDirectory: process.cwd(),
   directory: resolve('.rsi'),
@@ -18,6 +19,7 @@ try {
   console.log(result);
   console.log(await runtime.manager.get('embedded-01'));
 } finally {
+  // Release the host even if loading or execution fails.
   await runtime.dispose();
 }
 ```
@@ -26,7 +28,13 @@ Register in this host using `pluginDirectories` or the corresponding `runtime.re
 
 With standard runtime services, `manager.run()` supervises experiments using built-ins and extensions loaded via `pluginDirectories`. The worker reloads those extensions on restart. Watchdog defaults to `basic` and also supports `repair`. Set `watchdog: false` for in-memory registrations or injected services that the worker cannot recreate.
 
-`manager.run(path, { id?, resume?, signal? })` is awaited by its owner. For cancellation pass an AbortController signal or await `manager.cancel(id)`, then observe completion/cleanup. `manager.get(id)` returns the record; `manager.list()` returns records. Read [recovery](cli.md#resume-an-existing-experiment) before resuming uncertain effects.
+Await `manager.run(path, options)` with the Recipe path as a string. Omit the second argument to use the defaults, or pass an object with the following fields.
+
+- `id` is an experiment ID string. A new run without an ID uses the Recipe ID followed by a random suffix.
+- `resume` is a boolean that defaults to `false`. Set it to `true` and supply the existing `id` to resume.
+- `signal` is an optional `AbortSignal`. Abort its controller or await `manager.cancel(id)` to request cancellation. Observe completion and cleanup in either case.
+
+`manager.get(id)` returns the record; `manager.list()` returns records. Read [recovery](cli.md#resume-an-existing-experiment) before resuming uncertain effects.
 
 Use execution-scoped [services](runtime-services.md) inside plugins. Host context does not grant permission to create arbitrary experiment facts. Inspect records and artifacts with `manager.records(id)` and `manager.artifactsFor(id)`. Do not mutate facts directly.
 

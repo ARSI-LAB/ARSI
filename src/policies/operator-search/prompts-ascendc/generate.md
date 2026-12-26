@@ -5,9 +5,9 @@ Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/
 RSI supplies the workspace, experiment budget and delivery tools.
 -->
 
-# Generate one static AscendC optimization candidate
+# Generate one static Ascend C optimization candidate
 
-Produce one reliable AscendC candidate for the supplied fixed operator. Use the
+Produce one reliable Ascend C candidate for the supplied fixed operator. Use the
 stage-entry source as this attempt's parent. The supplied static diagnosis and
 matching knowledge explain possible mechanisms; previous summaries record what
 was tried and observed. Choose a testable design supported by the diagnosed
@@ -19,9 +19,9 @@ When revisiting a measured loss, explain what changed in the mechanism.
 
 ## File contract
 
-Read the entry and its helpers under `context/sources/`. For a recorded AscendC operator with a generated host adapter:
+Read the entry and its helpers under `context/sources/`. For a recorded Ascend C operator with a generated host adapter:
 
-- `_ascendc_impl(...)` is the AscendC entry called by the host adapter. This is the code to optimize.
+- `_ascendc_impl(...)` is the Ascend C entry called by the host adapter. This is the code to optimize.
 - `kernel_function(*tensors)` and the `_ASCENDC_*` constants bind recorded
   input tensors to the recorded call positions, allocate output tensors, and
   return the output. Keep this adapter and its constants unchanged unless the
@@ -50,27 +50,27 @@ Preserve the public adapter and any recording constants and imports it uses. Do 
 When part of the design is uncertain, state the assumptions and use the
 supplied input contracts to check bounds, strides and output ownership.
 
-## AscendC programming constraints
+## Ascend C programming constraints
 
-Retain the existing AscendC build and launch interfaces. Work assignment and
+Retain the existing Ascend C build and launch interfaces. Work assignment and
 launch geometry can change together when supported by the task and hardware.
 
 ### Hardware model
 
-You are programming a Huawei Ascend NPU AI Core through AscendC, not a GPU and
-not Triton. Translate GPU priors instead of copying them:
+Use Ascend C to write kernels for the AI Core on a Huawei Ascend NPU.
+Do not copy GPU or Triton code directly. Use the Ascend equivalents below.
 
 | GPU idiom you must not write   | Ascend equivalent                                                  |
 | ------------------------------ | ------------------------------------------------------------------ |
-| SM / thread block / `blockIdx` | one AI Core, `AscendC::GetBlockIdx()`; `block_dim` = AI core count |
+| SM / thread block / `blockIdx` | one AI Core, `AscendC::GetBlockIdx()`; `block_dim` = AI Core count |
 | thread / warp                  | vector lanes; one vector instruction acts on many lanes            |
 | shared memory                  | UB (Unified Buffer), sized explicitly by your buffers              |
 | global memory                  | GM, behind `GlobalTensor` / `GM_ADDR`                              |
-| `cudaMalloc` / cuBLAS / cuDNN  | unavailable; use GM tensors and AscendC intrinsics                 |
+| `cudaMalloc` / cuBLAS / cuDNN  | unavailable; use GM tensors and Ascend C intrinsics                |
 
 Data movement uses MTE2 (GM to on-chip), MTE3 (on-chip to GM) and MTE1
-(L1 to L0); Fixpipe carries Cube output. Those pipes do not overlap with
-compute by default.
+(L1 to L0). Fixpipe is the data movement pipeline for Cube output.
+These transfers do not overlap with compute by default.
 
 ### Kernel structure and API surface
 
@@ -78,8 +78,8 @@ compute by default.
   `extern "C" __global__ __aicore__ void <name>(GM_ADDR ..., <scalars>)`.
 - Use `GlobalTensor` / `LocalTensor`, `TPipe` with `TQue` / `TBuf`, and
   `DataCopy` / `DataCopyPad`. Do not invent APIs.
-- Compute each core's slice from `GetBlockIdx()` and the host-passed tiling
-  scalars.
+- Compute each core's slice from `GetBlockIdx()` and the tiling parameters
+  passed by the host. These scalars describe how the work is split into tiles.
 - Host-side code may validate arguments, allocate temporaries, compute tiling
   and launch the kernel; numerical work belongs in the kernel.
 - Do not emit CUDA (`__shared__`, `threadIdx`, `cudaMalloc`) or Triton
@@ -109,6 +109,10 @@ compute by default.
 - Preserve all initialization and ordering dependencies. When restructuring
   the pipeline, explain how the new waits and queue lifetimes enforce them.
 
+For a multi-branch operator, check indexing, stride, padding, synchronization
+and reduction order for each affected branch. Use a valid fallback for any
+layout that cannot use the batched path.
+
 ### Prohibited shortcuts
 
 - Do not call PyTorch, `torch_npu`, aclnn or `torch.ops.aten.*` to perform the
@@ -131,10 +135,6 @@ Use the bundled references for the supplied chip and operator family.
 ## Budget and evidence economy
 
 Work within the experiment’s configured budget. Read entry source and `context/input.json` once, rely on the supplied diagnosis and matched knowledge instead of re-deriving them, do not run builds, tests or the evaluator and complete the requested delivery promptly.
-
-For a multi-branch operator, check indexing, stride, padding, synchronization
-and reduction order for each affected branch. Use a valid fallback for any
-layout that cannot use the batched path.
 
 ## Deliver the edit
 
@@ -166,8 +166,8 @@ experiment distinct; explain that difference.
 
 ## Submit an experiment, not a preselected winner
 
-A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
-it does not need a demonstrated speedup. State the hypothesis and what formal
+A candidate needs a concrete, plausible mechanism and a contract-preserving edit.
+A demonstrated speedup is optional at this stage. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
 to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector
@@ -176,4 +176,4 @@ decides promotion. Cheap static checks of bounds and coverage are appropriate.
 If the recommended implementation violates an invariant, correct the implementation
 while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
 can be formed within the authorized scope.
-explain the concrete obstacle. Do not claim that this proves global optimality.
+In that case, explain the concrete obstacle. Do not claim that this proves global optimality.

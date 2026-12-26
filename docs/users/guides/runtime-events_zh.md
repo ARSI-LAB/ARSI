@@ -6,16 +6,16 @@
 
 插件实例在 `create(config, ctx)` 中通过 `ctx.event` 订阅生命周期事件，在 Application 动作处理函数、其他插件的 `execute` 或事件监听函数中发布事件、调用服务。
 
-## 1. 四种分发方式
+## 1. 内置事件的四种分发方式
 
 | 方式        | 含义                                                           | 举例                                                                              |
 | ----------- | -------------------------------------------------------------- | --------------------------------------------------------------------------------- |
 | `emit`      | 发布事件后继续执行，不等待异步监听完成。                       | `rsi/candidate-recorded`：候选保存后通知插件更新统计。                            |
 | `parallel`  | 并发执行监听，并等待异步监听完成。                             | `rsi/experiment-finished`：等待监听刷新日志、释放本地资源。                       |
 | `serial`    | 按顺序执行监听，前一个完成后再执行下一个；抛错会阻止后续流程。 | `rsi/before-experiment`：依次执行实验启动前的检查。                               |
-| `waterfall` | 沿监听链逐层返回值，由发布者取得最终结果。   | `rsi/before-call`：按 binding 判断是否允许调用，返回 `proceed` 或 `reject` 决策。 |
+| `waterfall` | 沿监听链逐层返回值，由发布者取得最终结果。   | `rsi/before-call`：按绑定判断是否允许调用，返回 `proceed` 或 `reject` 决策。 |
 
-- `serial` 生命周期通知的监听函数只能返回 `undefined` 或 `Promise<undefined>`。返回 `true`、`0`、字符串或对象等值，会提前结束本次事件分发，跳过后续监听；
+- `serial` 生命周期通知的监听函数只能返回 `undefined` 或 `Promise<undefined>`。返回 `true`、`0`、字符串或对象等值，会提前结束本次事件分发，跳过后续监听。
 
 ## 2. 内置事件一览
 
@@ -30,7 +30,7 @@
 | 字段           | 类型     | 含义                             |
 | -------------- | -------- | -------------------------------- |
 | `experimentId` | `string` | 所属实验的 ID。                  |
-| `recipeId`     | `string` | Recipe 的 ID，来自 `recipe.id`。 |
+| `recipeId`     | `string` | 实验配置（Recipe）的 ID，来自 `recipe.id`。 |
 
 **事件与专用参数：**
 
@@ -107,7 +107,7 @@ ctx.event.emit('rsi/agent-observation', {
 | 字段            | 类型     | 含义                                             |
 | --------------- | -------- | ------------------------------------------------ |
 | `experimentId`  | `string` | 所属实验的 ID。                                  |
-| `policyId`      | `string` | 执行的 Policy ID。                               |
+| `policyId`      | `string` | 编排当前实验流程的 Policy 的 ID。                               |
 | `policyScopeId` | `string` | Policy 的逻辑执行范围标识；当前根流程为 `root`。 |
 | `checkpointRef` | `string` | 对应的 Policy 检查点记录引用。                   |
 
@@ -147,7 +147,7 @@ ctx.event.emit('rsi/agent-observation', {
 | `rsi/candidate-recorded`   | 候选保存后                                       | `emit`   | `callId: string`：写入该记录的调用 ID。<br>`bindingId: string`：写入该记录的绑定名。<br>`candidateRef: string`：已保存的候选引用。<br>`parentRef: string \| null`：父候选引用；初始候选为 `null`。                                                                                                                          |
 | `rsi/measurement-recorded` | 测量校验并保存后                                 | `emit`   | `callId: string`：写入该记录的调用 ID。<br>`bindingId: string`：写入该记录的绑定名。<br>`measurementRef: string`：已保存的测量引用。                                                                                                                                                                                        |
 | `rsi/revision-activated`   | 激活记录保存、有效绑定及已有插件实例的订阅切换后 | `emit`   | `activationId: string`：本次修订启用记录的 ID。<br>`bindingIds: readonly string[]`：本次启用修订涉及的绑定名列表。<br>`revisionRefs: Readonly<Record<string, string>>`：本次启用的修订映射，键为绑定名，值为修订引用。<br>`policyRevisionRef?: string`：可选。契约预留的 Policy 修订引用；当前 Runtime 发布该事件时不设置。 |
-| `rsi/memory-consolidated` | Runtime 记录一次 Memory 调用的整理结果后触发，包括仅完成部分调用的批次。 | `emit` | `experimentId`、`evolutionId`、`library`、`processedRefs`。每条已完成引用包含 `origin` 和 `callId`。 |
+| `rsi/memory-consolidated` | Runtime 记录一次 Memory 调用的整理结果后触发，包括仅完成部分调用的批次。 | `emit` | `experimentId`、`evolutionId` 和 `library` 均为必填字符串，分别标识实验、本次整理和经验库。<br>`processedRefs` 是必填的只读数组，列出已处理的调用。每项包含来源 `origin: string` 和调用 ID `callId: string`。 |
 
 ### 插件诊断与资源清理
 
@@ -165,13 +165,13 @@ ctx.event.on('rsi/cleanup', cleanupResources);
 ```
 
 - `rsi/doctor` 为当前 Recipe 绑定返回有序的 `DoctorRule[]` 定义，由 RSI 执行；首项失败后停止，并将后续项记为 `unchecked`。
-- `rsi/cleanup` 接收 `experimentId`、`bindingId`、`pluginId`、`dryRun`、`facts`、`dataDirectory` 和 `signal`，返回 `CleanupResult[]`。每项包含资源键 `key` 和状态 `preview`、`complete` 或 `pending`。没有待清理资源时返回 `[]`。`dryRun` 为 `true` 时只做预览，实际清理应支持重复执行。
+- `rsi/cleanup` 接收 `CleanupContext`，所有字段均为必填。字符串 `experimentId`、`bindingId`、`pluginId` 分别标识实验、绑定和实现。`dataDirectory` 是数据目录路径字符串，`facts` 是事实存储 `FactStore`，`signal` 是取消信号 `AbortSignal`，`dryRun` 是预览开关（布尔值）。处理函数返回 `CleanupResult[]`。每项包含资源键 `key` 和状态 `preview`、`complete` 或 `pending`。没有待清理资源时返回 `[]`。`dryRun` 为 `true` 时只做预览，实际清理应支持重复执行。
 
 实例被替换或运行结束时，框架仍会等待各实例的 `dispose()` 释放句柄。
 
 ## 3. 监听内置事件
 
-在插件的 `create(config, factoryCtx)` 中注册。下面监听名为 `evaluator` 的 binding，并读取它产生的测量：
+在插件的 `create(config, factoryCtx)` 中注册。下面监听名为 `evaluator` 的绑定，并读取它产生的测量：
 
 ```ts
 import type { RuntimeContext } from 'arsi/contracts';
@@ -187,7 +187,7 @@ factoryCtx.event.on('rsi/call-succeeded', async (event, ctx) => {
 });
 ```
 
-- 将 `evaluator` 换成实际的 binding 名，它不是选择插件实现的 `plugin`。`event.callId` 是被观察的调用 ID；`ctx.callId` 是本次监听的执行 ID。
+- 将 `evaluator` 换成实际的绑定名，它不是选择插件实现的 `plugin`。`event.callId` 是被观察的调用 ID；`ctx.callId` 是本次监听的执行 ID。
 
 - `factoryCtx` 和 `ctx` 两者的类型都是 `RuntimeContext`，但对应不同的执行阶段。用两个名字，是为了在同一段代码里区分外层和内层变量，避免都叫 `ctx` 时内层遮蔽外层。
 
@@ -259,7 +259,7 @@ factoryCtx.event.on('demo/proposal-ready', (event) => {
 });
 ```
 
-在 `execute(input, ctx)` 中，候选准备好后发布；
+在 `execute(input, ctx)` 中，准备好候选后发布事件：
 
 ```ts
 import type { RuntimeContext } from 'arsi/contracts';
@@ -275,9 +275,11 @@ await ctx.event.parallel('demo/proposal-ready', {
 
 同一实验内已经激活的实例都可以订阅此事件。自定义事件按自身约定选择 `emit`、`parallel`、`serial`、`bail` 或 `waterfall`，并明确参数和返回类型。
 
+自定义同步事件可用 `bail` 依次调用监听函数。当返回值不是 `null`、`false` 或 `undefined` 时，分发立即停止并返回该值。内置事件只使用第 1 节列出的四种方式。
+
 ## 5. 通过业务调用触发内置事件
 
-**插件调用 Runtime 的服务接口时，Runtime 会自动发布对应的内置事件。**下面是两个独立示例，内置事件会随服务调用自动触发。：
+**插件调用 Runtime 的服务接口时，Runtime 会自动发布对应的内置事件。** 下面是两个独立示例：
 
 ```ts
 import type { JsonObject, RuntimeContext } from 'arsi/contracts';
@@ -290,14 +292,14 @@ declare const parentCandidateRef: string | null;
 // 1. 下面代码调用名为 evaluator 的绑定时，调用前发布 rsi/before-call，保存结果后发布成功、失败等对应事件。
 const result = await ctx.invoke('evaluator', evaluationInput);
 
-// 2. 下面代码将文件快照登记为候选，保存存候选后发布 rsi/candidate-recorded。
+// 2. 下面代码将文件快照登记为候选，保存候选后发布 rsi/candidate-recorded。
 const candidateRef = await ctx.recordCandidate(artifactRef, parentCandidateRef);
 ```
 
 ## 6. 使用时注意
 
-- **实例激活后才接收事件。**注册插件定义和配置 binding 不会启动监听；例如，较晚创建的插件不会收到实验启动通知。
-- **按来源筛选。**监听中发起的业务调用也会产生事件，记得使用 binding 等条件过滤，避免递归触发自身。
+- **实例激活后才接收事件。**注册插件定义和配置绑定不会启动监听；例如，较晚创建的插件不会收到实验启动通知。
+- **按来源筛选。**监听中发起的业务调用也会产生事件，记得使用绑定名等条件过滤，避免递归触发自身。
 - **终态监听只做收尾。**`rsi/experiment-finished` 中可以读取记录、刷新日志、释放本地资源，不能再启动受控业务调用。
 - **恢复会重新处理待完成的边界。**执行器在串行边界分发前保存检查点，等所有监听返回后标记完成。若在此期间中断，恢复时可能再次分发同一边界。会写入数据的监听应通过实验、Policy 执行范围、边界类型、步骤路径及迭代序号标识边界。恢复时跳过已完成的边界和已保存事实的通知。
 - **订阅由 Runtime 清理。**插件自行持有的文件、连接等资源，仍需由插件的 `dispose()` 释放。

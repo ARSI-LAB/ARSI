@@ -130,7 +130,7 @@
 
 ## ℹ️ 简介
 
-`arsi` 是面向 Agent 和 AI 基础设施的插件化递归自改进（RSI）实验框架。
+`arsi` 是面向 Agent 和 AI 基础设施的插件化递归自改进（RSI）实验框架。每轮实验都可以依据已有结果决定下一步如何改进，例如调整负责调用模型和工具的程序（Agent Harness）。
 
 ![以周报 Agent 为例，演示评测、Memory 和 Reflection 如何推动自演进](docs/users/assets/arsi-overview.gif)
 
@@ -144,7 +144,7 @@
 
 ### 架构总览
 
-![绿色的 Custom Plugin Loop 嵌在红色的 Self-Evolution 外层中。内循环提出、评估并选择候选。外循环将执行证据送入 Memory 和 Reflection，再把经验与指导带回内循环，供后续插件调用使用。](docs/users/assets/rsi-architecture-handdrawn.gif)
+![内循环提出、评测并选择候选，Memory 和 Reflection 利用执行证据指导后续迭代。](docs/users/assets/rsi-architecture-handdrawn.gif)
 
 1. **定义优化目标。** 在 Recipe 中选择 Application，指定基线和允许修改的范围。Application 还决定如何把候选版本实例化，供 Evaluator 评测。
 2. **运行优化循环。** Runtime 按 Policy 执行。Application 初始化基线，校验并提交 Proposer 提出的改动，并为 Evaluator 提供和释放实例。Selector 根据评测结果或交付物选择下一轮的起点。
@@ -176,17 +176,17 @@ _Harness² 示例 · Proposer 通过 `agent` 引用绑定。在 Recipe 中修改
 将下面这段指令复制给你的编程 Agent：
 
 ```text
-请从 https://github.com/ARSI-LAB/ARSI 安装 arsi CLI 和配套 skill。
+请从 https://github.com/ARSI-LAB/ARSI 安装 arsi CLI 和配套 Skill。
 按照 README 中的 CLI 手动安装说明，检查前置依赖、克隆仓库、安装依赖、构建并安装 CLI。
-将完整的 skills/arsi 目录（包括引用资料和模板）复制到当前 Agent 支持的 skill 目录，替换同名 skill 前先询问。
-运行 arsi --help，并确认当前 Agent 能发现和读取该 skill。本次只完成安装，不启动实验或调用模型。
+将完整的 skills/arsi 目录（包括引用资料和模板）复制到当前 Agent 支持的 Skill 目录，替换同名 Skill 前先询问。
+运行 arsi --help，并确认当前 Agent 能发现和读取该 Skill。本次只完成安装，不启动实验或调用模型。
 ```
 
 ### 手动安装
 
 #### 1. 安装 CLI
 
-环境要求
+环境要求如下。
 
 1. **Node.js** >= 24.22.1 且 < 25。
 2. **pnpm** 11.22.0。
@@ -204,7 +204,7 @@ pnpm add -g .
 arsi --help
 ```
 
-#### 2. 安装 skill
+#### 2. 安装 Skill
 
 在目标项目目录执行以下命令，并选择要安装到的编程 Agent：
 
@@ -212,7 +212,7 @@ arsi --help
 npx skills add ARSI-LAB/ARSI --skill arsi
 ```
 
-如需用户级安装，添加 `-g`。按 Agent 的要求重新加载或重启，然后确认能发现和读取 `arsi` skill。
+如需用户级安装，添加 `-g`。按 Agent 的要求重新加载或重启，然后确认能发现和读取 `arsi` Skill。
 
 将 RSI Skill 加载到支持 Skill 的编程助手后，可以直接交代优化目标、允许修改的范围和预算，让助手选择或编写 Recipe、校验配置，并在授权后运行实验、检查结果和诊断失败。
 
@@ -230,7 +230,7 @@ npx skills add ARSI-LAB/ARSI --skill arsi
 
 下面以 [Harness² 示例](examples/harness/dsh-harness2/README.md)（WorkBuddy Office 场景）为例。请先按 Evaluator 的 [WorkBuddy 配置说明](https://github.com/ARSI-LAB/ARSI-Evaluator/blob/master/docs/users/benchmarks/workbuddy.zh-CN.md) 准备 **Docker**、题库与容器镜像，并确保宿主机与评测容器均可访问模型服务地址。
 
-```bash
+```sh
 # 在运行 arsi 的同一个终端中显式设置变量，arsi 不会自动读取 .env 文件。
 
 # 优化器模型，用于生成候选修改。
@@ -258,7 +258,7 @@ arsi run examples/harness/dsh-harness2/recipe.yaml --id my-harness2-task
 ```
 
 - 候选版本、评测指标、调用收据与证据默认保存在当前目录的 `.rsi/` 下，请结合评测状态、得分和交付物判断实验结果。
-- 详细用法见 `docs/users` 下的 [快速入门](docs/users/getting-started_zh.md)、[Reflection 指南](docs/users/guides/reflection_zh.md) 和 [运行时事件说明](docs/users/guides/runtime-events_zh.md)。
+- 详细用法见 `docs/users` 下的 [快速入门](docs/users/getting-started_zh.md)、[Reflection 指南](docs/users/guides/reflection_zh.md) 和 [事件系统开发指南](docs/users/guides/runtime-events_zh.md)。
 
 若实验中断，可在原工作目录使用相同的 Recipe 和实验 ID 断点续跑。
 
@@ -325,7 +325,7 @@ arsi dashboard
     </tr>
     <tr>
       <td><a href="src/policies/gepa/policy.yaml">gepa</a></td>
-      <td>根据执行反馈生成提示词变异版本，通过 Pareto 前沿采样和种群搜索选择改进方案。</td>
+      <td>根据执行反馈生成提示词变体，从各任务中得分领先的候选组成的 Pareto 前沿采样，选出父候选。</td>
       <td><a href="examples/harness/dsh-gepa/README.md">DSH GEPA</a></td>
       <td>
         <a href="src/plugins/agent-pi"><code>agent.pi</code></a><br>

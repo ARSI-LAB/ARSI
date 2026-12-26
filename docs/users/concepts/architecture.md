@@ -8,7 +8,7 @@ arsi (Recursive Self-Improvement) is a pluggable framework for recursive self-im
 - RSI Core runs and manages an Experiment from that configuration, recording its state and results.
 - The same RSI Core can run different Experiments with different Configurations.
 
-![arsi architecture](../assets/rsi-architecture-handdrawn.png)
+![Recipe and Policy drive RSI Core through proposal, evaluation and selection. Memory and Reflection use evidence to guide later iterations.](../assets/rsi-architecture-handdrawn.png)
 
 ## Core concepts
 
@@ -18,7 +18,9 @@ arsi (Recursive Self-Improvement) is a pluggable framework for recursive self-im
 | Plugin              | Implement one public capability such as proposing, evaluating, selecting, maintaining Memory, or generating Reflection proposals.              |
 | Policy              | Orchestrate calls, state, conditions, loops, and stopping rules using YAML dataflow.                                                           |
 | Recipe              | Select an Application and Policy, supply configuration and bindings, and set experiment budgets.                                               |
-| Runtime and Manager | Register plugins and Policies, compile dataflow, and manage facts, budgets, call receipts, instance leases, revision activation, and recovery. |
+| RSI Core (Runtime and Manager) | Register plugins and Policies, compile dataflow, and manage facts, budgets, call receipts, instance leases, revision activation, and recovery. |
+
+A **call receipt** records a call and its outcome so the Manager can check what happened during recovery. An **instance lease** gives a caller temporary use of execution resources for a candidate until the instance is released.
 
 ## Contract, Schema, and Binding
 

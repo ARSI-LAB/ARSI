@@ -9,13 +9,13 @@ Turn an optimization requirement into a bounded, measured experiment. Prefer an 
 
 ## Start here
 
-Assume the local `arsi` CLI is installed. Discover current capabilities with `arsi --help`, `arsi list plugins`, and `arsi list policies`. These commands expose descriptions, contracts and input/output/config Schemas. For older installations inspect `arsi catalog` and identify gaps before adapting. Normal use does not require a source checkout. Source development uses Node 24.x and pnpm 11.22.0.
+Assume the local `arsi` CLI is installed. Discover current capabilities with `arsi --help`, `arsi list plugins`, and `arsi list policies`. These commands expose descriptions, contracts and input/output/config Schemas. For older installations inspect `arsi catalog` and identify gaps before adapting. Use the installed CLI without checking out the source. For source development, use Node 24.22.1 or later in the 24.x series and pnpm 11.22.0.
 
 ## Author a Policy
 
 For a new TypeScript Policy or a revision, read [TypeScript Policy authoring](references/typescript-policy.md). Write the source directly, select it with `policy.file` and check it against the Recipe. When asked only to author a Policy, stop after validation. For a YAML flow, follow [YAML Policies](references/policies.md).
 
-## Harness + skills + CLI workflow
+## Harness, skills and CLI workflow
 
 1. **Clarify the requirement:** target machine/project, allowed edits, representative workloads, correctness constraints, success metric, baseline, execution environment, budget and rollback. Ask only for consequential missing inputs.
 2. **Research existing work:** search current industry implementations and primary research relevant to the bottleneck. Record source links and testable hypotheses. Existing campaign evidence may guide continued work; research alone does not prove improvement.

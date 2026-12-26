@@ -16,7 +16,7 @@ arsi run .rsi/skill-demo/recipe.yaml --id demo-01 --resume --plugin-dir .rsi/ski
 arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 ```
 
-Preview pending calls with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
+Preview pending calls with `arsi memory backfill <experiment-id> --dry-run`. To inspect changes proposed by [Reflection](advanced.md), select a revision ID from the list and preview it before applying it.
 
 ```sh
 arsi memory backfill <experiment-id> [--config <file>] [--call <id>] [--dry-run]
@@ -27,11 +27,11 @@ arsi reflection show <revisionID> [--to <directory>]
 arsi reflection apply <revisionID> [--to <directory>]
 ```
 
-`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and compatible Policy binding slots. `arsi list policies` (alias `list policy`) returns descriptions, Schemas, required contracts, compatible plugins and defaults. Compatibility is structural, not proof of suitability. Bare `arsi list` lists experiments; `arsi catalog` retains compact ID lists.
+`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and compatible binding slots in the [Policy](policies.md) that orchestrates the run. `arsi list policies` (alias `list policy`) returns descriptions, Schemas, required contracts, compatible plugins and defaults. Compatibility is structural, not proof of suitability. Bare `arsi list` lists experiments; `arsi catalog` retains compact ID lists.
 
 Use `arsi policy check policy.ts` for a static check. Add `--recipe recipe.yaml` to verify selection, bindings, configuration and trust before running the experiment. See [TypeScript Policy authoring](typescript-policy.md).
 
-Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. `run` takes a Recipe **path**, not catalog ID. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. `arsi run` accepts the Recipe as a positional argument. It has no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
+Choose commands for the current experiment state. All commands accept repeatable `--plugin-dir`. Pass the **path** of the experiment configuration ([Recipe](recipes.md)) to `run`. A catalog ID cannot replace the path. `--resume` requires `--id`. Data is `.rsi/` under the current working directory; inspect and retry from that same directory. `arsi run` accepts the Recipe as a positional argument. It has no `--data-dir`, `--recipe`, `--request-id`, pause, continue or detach options.
 
 New runs and resumes use Watchdog in `basic` mode by default. Set `watchdog: false` in the Recipe to disable it. The [SDK entrypoint](programmatic.md) also supports supervised runs.
 

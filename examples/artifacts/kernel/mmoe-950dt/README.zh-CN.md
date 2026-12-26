@@ -2,13 +2,13 @@
 
 [English](README.md) | 简体中文
 
-从 Ascend C 的 RSI 原生实验分别生成 Embedding-Concat 和 ReLU 的 Recipe。复用原始录制输入、模型、检索配置、精度校验、评测超时和两次完整回放。生成的 Recipe 省略顶层 `budget` 和 OpenCode Agent 的 `timeoutMs`，Runtime 继续统计操作和评测次数。
+从 Ascend C 的 RSI 原生实验分别生成 Embedding-Concat 和 ReLU 的实验配置（Recipe）。复用原始录制输入、模型、检索配置、精度校验、评测超时和两次完整回放。生成的 Recipe 省略顶层 `budget` 和 OpenCode Agent 的 `timeoutMs`，Runtime 继续统计操作和评测次数。
 
-原始导出配置为每个算子安排 3 次静态尝试和 10 个指标轮。某轮没有改动、没有新假设或连续未提升时，实验 Policy 会继续后续轮次。必需的 profile 采集失败仍可结束指标搜索。策略可以为一个通过正确性校验、比当前最优慢超过 5% 的未采纳静态候选采集性能数据。前 9 个指标轮中，每个通过正确性校验但未被采纳的不同候选也会采样一次，供下一轮提案参考。
+原始导出配置为每个算子安排 3 次静态尝试和 10 个指标轮。每个指标轮根据性能采样证据诊断瓶颈，判断是否尝试修改。某轮没有改动、没有新假设或连续未提升时，实验 Policy 会继续后续轮次。必需的 profile 采集失败仍可结束指标搜索。Policy 可以为一个通过正确性校验、比当前最优慢超过 5% 的未采纳静态候选采集性能数据。前 9 个指标轮中，每个通过正确性校验但未被采纳的不同候选也会采样一次，供下一轮提案参考。
 
 ## 生成配置包
 
-在已安装 pnpm 依赖的本版本 RSI 检出中执行。原实验的结果目录须包含 `evidence/{embedding-concat,relu}/effective-recipe.yaml` 和 `evidence/common/device-mapping.json`。两个提案器使用设备记录里的型号和逻辑设备编号作为硬件上下文。第三个参数为本地 [CANNBot Skills 仓库](https://gitcode.com/cann/cannbot-skills)。默认使用提交 `2818cd2159ca0c14d4f30f70a940047862771acb`，也可在生成配置包时通过 `CANNBOT_SKILLS_REVISION` 选择该仓库中另一个版本。
+在已安装 pnpm 依赖的本版本 RSI 检出中执行。原实验的结果目录须包含 `evidence/{embedding-concat,relu}/effective-recipe.yaml` 和 `evidence/common/device-mapping.json`。两个负责提议内核修改的插件（Proposer）使用设备记录里的型号和逻辑设备编号作为硬件上下文。第三个参数为本地 [CANNBot Skills 仓库](https://gitcode.com/cann/cannbot-skills)。默认使用提交 `2818cd2159ca0c14d4f30f70a940047862771acb`，也可在生成配置包时通过 `CANNBOT_SKILLS_REVISION` 选择该仓库中另一个版本。
 
 在本示例的源码目录中执行以下命令。
 
@@ -36,14 +36,23 @@ export MMOE_PYTHON=/path/to/python-env/bin/python
 
 准备工作目录之前，检查生成的 `embedding.recipe.yaml` 和 `relu.recipe.yaml`，按需同步修改 OpenCode 可执行文件、embedding 解释器和模型资源、Evaluator Python 及 `profiling.msprofBin` 等机器相关路径。Evaluator 的设备编号和 profiling 的设备名应对应目标硬件。使用同一张 NPU 的实验应设置相同的 `MMOE_DEVICE_LOCK`。默认锁文件位于运行环境脚本所在目录的上一级，即该目录下的 `.rsi/serial.lock`。
 
-如需放宽超时，将两处 `modelRequestTimeoutMs` 和 `bindings.proposer.config.embedding.timeoutMs` 都设为 `0`。SDK 要求 Evaluator 的 `benchmark.config.timeoutSeconds`、`benchmark.config.profiling.attemptTimeoutSeconds` 和 `run.timeoutSeconds` 使用正值。如需设为约 24.9 天，将三个字段都设为 `2147483` 秒。
+每份生成的 Recipe 中，以下超时均以毫秒为单位，取 `0` 到 `2147483647` 之间的整数。将三项都设为 `0` 可分别关闭这些超时限制。
+
+- `bindings.proposer.config.modelRequestTimeoutMs` 限制 Proposer 的模型请求时长。
+- `bindings.summarizer.config.modelRequestTimeoutMs` 限制 Summarizer 的模型请求时长。
+- `bindings.proposer.config.embedding.timeoutMs` 限制 embedding 工作进程的运行时长。
+
+Evaluator SDK 另有三个以秒为单位的超时字段，均须为正值。若将 `benchmark.config.timeoutSeconds`、`benchmark.config.profiling.attemptTimeoutSeconds` 和 `run.timeoutSeconds` 都设为 `2147483`，每项超时约为 24.9 天。
 
 ```sh
 export ARSI_CHECKOUT=/path/to/built/ARSI
 export MMOE_RUNTIME_ENV=/path/to/mmoe-env.sh
 export MMOE_DEVICE_LOCK=/path/to/experiment-state/npu0.lock
+# Prepare the Embedding-Concat workspace without running it.
 "$new_kit/rerun.sh" --prepare-only embedding "$previous_embedding" "$new_embedding"
+# Run the prepared workspace with the same arguments.
 "$new_kit/rerun.sh" --run-prepared embedding "$previous_embedding" "$new_embedding"
+# Prepare and run ReLU in a separate workspace.
 "$new_kit/rerun.sh" relu "$previous_relu" "$new_relu"
 ```
 

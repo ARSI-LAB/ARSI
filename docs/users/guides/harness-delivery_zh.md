@@ -2,7 +2,7 @@
 
 [English](harness-delivery.md) | 简体中文 · [配置实验](configuration_zh.md) · [Solver 能力表](solver-matrix_zh.md)
 
-如果你安装了 Codex 或 Qwen Code，**无需源码**就能优化客户端加载的 Skill、插件或配置。应用改动后，仍用原来的命令启动。如果你维护 Harness 的源码，还可以修改程序本身，或把代码和配套资源放在同一个候选里优化。**选出的资源和工程可以脱离 ARSI 和 Evaluator 使用。**
+如果你安装了 Codex 或 Qwen Code，**无需源码**就能优化客户端加载的 Skill（可复用的指令）、插件或配置。应用改动后，仍用原来的命令启动。如果你维护 Harness 的源码，还可以修改程序本身，或把代码和配套资源放在同一个候选里优化。**选出的资源和工程可以脱离 ARSI 和 Evaluator 使用。**
 
 ## 先选程序，再选允许修改的内容
 
@@ -17,14 +17,14 @@
 | [工程和配套资源 · joint](#联合优化使用同一个候选的源码和资源) | 让程序行为和使用它的 Skill 或插件一起改变 | 构建 `source/`，同时加载同一候选的 `resources/` |
 
 - **已有可运行的程序**时，可用默认最新版、`runtime.version` 指定的版本、`runtime.source: local` 选择的已有安装，或 `runtime.path` 指向的可执行文件。使用发行版时，ARSI 不会为优化资源另行下载源码。
-- **使用源码工程**时，把 `runtime.path` 指向工程目录，在 `resources` 中显式指定配套资源。ARSI 不扫描本机安装目录。保留原生协议的定制工程继续使用对应 Solver，全新 Agent 可用 `custom`。Evaluator 对支持的工程提供内置构建，显式设置的 `runtime.build` 优先。
+- **使用源码工程**时，把 `runtime.path` 指向工程目录，在 `resources` 中显式指定配套资源。ARSI 不扫描本机安装目录。保留原生协议的定制工程继续使用对应的适配器 [Solver](solver-matrix_zh.md)，全新 Agent 可用 `custom`。Evaluator 对支持的工程提供内置构建，显式设置的 `runtime.build` 优先。
 - **提供源码后仍可固定程序**，只优化指定资源。要改源码，还需授权 `source` 并用 `optimization.source.include` 限定文件。资源权限可细化到插件内的文件或配置字段，并按需允许新增、删除、修改、启用或禁用。参见[编辑权限](configuration_zh.md#选择允许优化的资源)。
 
 ## 找到入选结果
 
 按所选示例准备环境，在示例目录用 `arsi run recipe.yaml --id review` 启动。需要指定安装目录时，按下文的 Qwen 示例，给检查和运行传入相同参数。ARSI 捕获基线，在独立快照中修改和评测候选。优化过程不会覆盖用户的安装或源码工程。
 
-运行 `arsi show review` 查看入选结果。Greedy 平分时保留当前最优候选，所以入选结果可能仍是基线。打开默认工作区的 `.rsi/experiments/review/result/`，或在同一工作区导出到一个**尚不存在**的目录。下文用 `selected/` 表示这份副本。
+运行 `arsi show review` 查看入选结果。Greedy 策略仅在新候选得分更高时替换当前最优候选，因此平分时可能仍然选中基线。打开默认工作区的 `.rsi/experiments/review/result/`，或在同一工作区导出到一个**尚不存在**的目录。下文用 `selected/` 表示这份副本。
 
 ```sh
 arsi export-harness review selected
@@ -85,7 +85,7 @@ git diff --cached
 
 ## 联合优化，使用同一个候选的源码和资源
 
-[计算器联合优化示例](../../../examples/harness/custom-greedy/joint/recipe.yaml)有两个独立问题。`context.mjs` 取第一条请求，`calculator/SKILL.md` 又把乘法路由给加法工具。Recipe 允许改这两个文件，保护入口、构建脚本和测试。Evaluator 构建候选工程，加载配套 Skill，再用同一组任务比较效果。
+[计算器联合优化示例](../../../examples/harness/custom-greedy/joint/recipe.yaml)有两个独立问题。`context.mjs` 取第一条请求，`calculator/SKILL.md` 又把乘法路由给加法工具。Recipe 允许改这两个文件，保护入口、构建脚本和测试。评测插件（Evaluator）构建候选工程，加载配套 Skill，再用同一组任务比较效果。
 
 保留 `selected/source/` 和 `selected/resources/` 的同级关系。使用 Node.js 24，在未设置 `ARSI_SKILLS_DIR` 的新终端中执行下列命令。示例程序会从相邻目录读取 Skill。其他自研程序如依赖评测时注入的变量，需自行配置或提供原生默认值。
 
@@ -114,13 +114,13 @@ echo 'Ignore 1 times 4. Calculate 23 times 4.' | node main.mjs
 ### 指定写回目标和范围
 
 - 默认沿用实验记录的 Solver、目录、作用域和程序。关闭发现或跳过捕获时仍保留显式安装参数。版本不匹配会阻止写回。Codex 需要校验版本，其他未提供可验证程序的安装只管理资源。变更目标后，预览、确认和回滚都应使用相同参数。
-- 要写回其他已登记的提案，预览和确认时均传 `--candidate <ref>`。部分应用或新增文件要用 `--only` 指定资源 ID，移除还需用 `--allow-removal` 指定对应资源。
+- 要写回其他已登记的候选，预览和确认时均传 `--candidate <ref>`。部分应用或新增文件要用 `--only` 指定资源 ID，移除还需用 `--allow-removal` 指定对应资源。
 
 ### 原生开关和信任设置
 
-通过移出加载目录禁用的文件保存在 `.arsi-history/inactive`。重新捕获后才能启用。若要删除已移出的资源，先重新启用，再捕获启用状态的基线。开关无法安装缺失的包。评测中的工具限制和模型服务设置只在评测环境中生效。
+通过移出加载目录禁用的文件保存在 `.arsi-history/inactive`。如需重新启用已移出的资源，请先重新捕获基线。若要删除已移出的资源，先重新启用，再捕获启用状态的基线。开关无法安装缺失的包。评测中的工具限制和模型服务设置只在评测环境中生效。
 
-Qwen Code、MiniMax 和 Hermes 的插件开关只接受用户级 `.qwen`、`.minimax` 或 `.hermes`，从发现到回滚均提供同一受信任绝对路径 `--executable`。一次用 `--only plugins/inspection` 选择一个已安装插件，内容编辑单独交付。原生命令负责自己的存储，回滚恢复启用状态，内部代数、时间戳等元数据可能变化。挂载、移除整个市场包和授权需要按照上游安装流程处理。Hermes 需要已有离线依赖。原本未选择的插件在回滚后可能变为显式禁用。源码启动器报告版本未知时按启动器路径和内容散列标识。参见[各 Solver 的边界](solver-matrix_zh.md)。
+Qwen Code、MiniMax 和 Hermes 的插件开关只接受用户级 `.qwen`、`.minimax` 或 `.hermes`，从发现到回滚均提供同一受信任绝对路径 `--executable`。一次用 `--only plugins/inspection` 选择一个已安装插件，内容编辑单独交付。原生命令负责自己的存储，回滚恢复启用状态，内部代数、时间戳等元数据可能变化。安装或移除整个市场包以及授予权限时，请遵循上游安装流程。Hermes 需要已有离线依赖。原本未选择的插件在回滚后可能变为显式禁用。源码启动器报告版本未知时按启动器路径和内容散列标识。参见[各 Solver 的边界](solver-matrix_zh.md)。
 
 写回或回滚 Codex MCP 开关前，ARSI 会核对完整的服务声明，包括端点和工具过滤规则。声明有变化时需要重新捕获。Qwen Code 的服务已设 `trust: true` 时，须在原生客户端撤销信任，再重新捕获后修改地址。回滚同样检查当前信任状态。
 
@@ -128,4 +128,4 @@ Codex 仅允许在 `@arsi-local` 下整包安装或移除插件，创建时同�
 
 ### 提取可移植构建产物
 
-自包含 Linux/amd64 Node 或原生 CustomSolver Docker 工程可用 `runtime.portable.files` 声明全部输出。保留含私有运行时归档的原始运行目录。执行 `arsi export-harness --portable <运行目录> <新目录>` 校验该次运行并导出已评测的 `files/` 和 `receipt.json`。请核对运行 ID、摘要与选定候选的评测记录，另配对应资源、平台依赖和凭据。单独下载的 Ray 报告不含私有归档。
+自包含 Linux/amd64 Node 或原生 CustomSolver Docker 工程可用 `runtime.portable.files` 声明全部输出。该字段是非空的项目相对文件路径数组，须包含入口文件及运行所需的全部输出。路径不能重叠，忽略大小写后也不能重复。保留含私有运行时归档的原始运行目录。执行 `arsi export-harness --portable <运行目录> <新目录>` 校验该次运行并导出已评测的 `files/` 和 `receipt.json`。请核对运行 ID、摘要与选定候选的评测记录，另配对应资源、平台依赖和凭证。单独下载的 Ray 报告不含私有归档。

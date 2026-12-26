@@ -20,7 +20,8 @@ limitations under the License.
 Fix the supplied failed candidate using its corresponding Evaluator diagnostics.
 The source snapshot contains the latest failed candidate.
 The task, current analysis, previous summaries and comparison sources are read-only.
-Use the supplied Triton-Ascend guidelines and preserve the fixed task contract.
+Follow the supplied Triton-Ascend guidelines for running Triton kernels on
+Ascend NPUs. Preserve the fixed task contract.
 
 First identify the specific compile, entry/interface or numerical check failure.
 Correct that defect with the smallest coherent change. Preserve the optimization

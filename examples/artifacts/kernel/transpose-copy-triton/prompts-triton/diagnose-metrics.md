@@ -33,8 +33,9 @@ multicore imbalance. Respect the collector's declared kernel coverage.
 The complete user hardware document is context, not permission to alter the task,
 precision requirements, input/output contract, or authorized modification scope.
 Name the provided hardware facts supporting the recommendation; when unavailable,
-state the uncertainty. Pipe utilization is diagnostic, not a measured speedup or
-a theoretical roofline attainment. Timing and candidate selection belong to the
+state the uncertainty. Pipe utilization describes how busy an execution pipeline is.
+It cannot by itself establish speedup or show how close the kernel is to the
+roofline, the throughput limit imposed by compute and memory bandwidth. Timing and candidate selection belong to the
 Evaluator and Policy.
 
 The profile may show representative rows and observed distributions grouped by
@@ -68,14 +69,18 @@ untested mechanism is sufficient; a measured gain is not required. If a previous
 transformation lost, propose a materially different test or explain which changed
 assumption justifies revisiting it. Uncertainty alone does not exhaust search.
 
-Call `submit_diagnosis` once with one of the following complete arguments.
+Call `submit_diagnosis` once. Choose one of the two forms below and supply
+only the fields for that form. All listed fields are required.
 
-- A hypothesis: `{"status":"hypothesis","category":"...","summary":"...",`
-  `"reasoning":"...","rootCause":"...","recommendedFix":"...","evidence":[...]}`.
-  Use the existing categories and exact observed metric pointers described above.
-- No new hypothesis: `{"status":"no-new-hypothesis","reason":"..."}`.
-  Explain why no distinct bounded transformation can currently be justified and
-  which missing evidence would help. Do not invent a fix merely to fill the Schema.
+- Set `status` to `hypothesis` to propose a change. Choose a `category` from
+  the list above. Supply nonempty strings for `summary` (the finding),
+  `reasoning` (how the evidence supports it), `rootCause` (the suspected
+  cause) and `recommendedFix` (one bounded change). Include at least one
+  item in the `evidence` array. Each item must give the exact JSON pointer
+  in `path` and the observed number in `value`.
+- Set `status` to `no-new-hypothesis` and supply a nonempty `reason` string
+  when no distinct bounded change is justified. Explain what evidence is
+  missing. Do not invent a fix to fill the Schema.
 
 No new hypothesis stops this search with the incumbent retained. It is a statement
 about the supplied evidence and scope, not proof that the operator is optimal.

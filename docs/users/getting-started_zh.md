@@ -6,8 +6,8 @@
 
 本例通过一个改进终端任务 Skill 的实验，演示如何配置 Application、选择内置 Policy，并编写和运行 Recipe。
 
-- Application 定义并管理要优化的对象
-- Policy 编排提案、评测和选择等改进流程
+- Application 定义并管理要优化的对象。
+- Policy 编排提案、评测和选择等改进流程。
 - Recipe 将两者与所需插件、参数和预算组合成一份实验配置。
 
 ## 0. 安装并准备环境
@@ -30,7 +30,7 @@ Harness 和 Evaluator SDK 会在安装时构建，无需相邻的源码检出目
 
 > 以下示例使用内置 Application `application.harness`。如果使用其他 Application，请先查阅对应实现的配置说明和配置 Schema，再确定 Recipe 中 `application.plugin` 和 `application.config` 的填写内容。
 
-本例用它优化 Agent Harness，需要配置以下两项：
+本例优化调用模型、使用工具并执行任务的程序（Agent Harness）。需要配置以下两项：
 
 - **Baseline** 提供实验开始时的 Harness。
 - **Target** 规定 Application 可以接受哪些文件修改。
@@ -39,7 +39,7 @@ Harness 和 Evaluator SDK 会在安装时构建，无需相邻的源码检出目
 
 Baseline 就是你已经能运行、想拿来改进的那一版 Agent。
 
-- 实验启动时，`application.harness` 对 Baseline 目录生成快照，校验 插件目录 和 Skill，然后把快照登记为第一个候选。
+- 实验启动时，`application.harness` 为 Baseline 目录生成快照，校验 DSH 插件及其 Skill，再将快照登记为第一个候选。每个候选代表一个可供评测的版本。
 
 本例直接复制仓库里的 WikiSkill plugins。在仓库根目录执行以下命令。
 
@@ -154,9 +154,9 @@ budget:
 | 上面所出现字段        | 用法解释                                                                                                                                                                                                                                      |
 | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `schemaVersion`、`id` | 使用 `rsi.recipe/v1` 契约，`id`用于为 Recipe 命名。运行时可通过 CLI 的 `--id` 标识某一次实验。                                                                                                                                                |
-| `application`         | `plugin` 指向已注册的 Application，`config` 按该实现的配置 Schema 填写。<br>上面示例中的 Target 和 baseline 路径相对于 Recipe 文件。                                                                                                          |
+| `application`         | `plugin` 指向已注册的 Application，`config` 按该实现的配置 Schema 填写。<br>上面示例中的 Target 和 Baseline 路径相对于 Recipe 文件。                                                                                                          |
 | `policy`              | `id` 指向已注册的 Policy，`config` 提供策略参数，`input` 提供初始输入。                                                                                                                                                                       |
-| `bindings`            | 指定 Policy 调用的插件及其配置。<br>本例子中的Policy已经为 Agent、Proposer 和 Selector 插件实现提供默认绑定，而补充 Agent 和 Evaluator 是为了自定义自己的插件内容（当两者沿用同一插件时：对象递归合并；数组、标量和 null 替换原值；） |
+| `bindings`            | 指定 Policy 调用的插件及其配置。<br>本例中的 Policy 已为 Agent、Proposer 和 Selector 提供默认绑定。Recipe 补充 Agent 和 Evaluator 的设置。沿用同一插件时，对象递归合并，数组、标量和 `null` 替换原值。 |
 | `budget`              | 设置本次实验的调用次数和时长上限。见下方各字段的计数口径和默认值。                                                                                                                                                                            |
 
 支持环境变量引用的插件字段可使用 `${NAME}`，它与 `${{ application.initialCandidate }}` 这样的 Runtime 表达式用途不同。
@@ -206,7 +206,7 @@ arsi show terminal-skills-01 # Inspect the saved status and results
 - 用 `arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume` 继续失败或中断的实验，提供当前 Recipe，沿用原工作目录和实验 ID。
 - 用 `arsi dashboard --port <端口号>` 查看候选、测量和调用记录。从包含 `.rsi/` 的同一工作目录执行，并打开命令输出的地址。侧栏可进入[项目经验库](guides/memory_zh.md)。实验内的 `Reflection & Memory` 页签可查看整理结果、预览和应用 Reflection 修订。详见[工作台](guides/running-experiments_zh.md#工作台)。启动、恢复和取消仍通过 CLI 操作。
 
-运行后应分别查看保存的实验状态、Measurement 状态与覆盖率，以及得分。参见 [实验运行与排障](guides/running-experiments_zh.md)。
+Measurement 记录对候选的一次评测。实验运行后，分别查看实验状态、Measurement 的状态与覆盖率，以及得分。参见 [实验运行与排障](guides/running-experiments_zh.md)。
 
 ## 下一步
 

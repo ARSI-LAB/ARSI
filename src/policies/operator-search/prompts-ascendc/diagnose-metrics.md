@@ -5,7 +5,7 @@ Adapted from ngo-agent a50b21135d492c077c05de16d122724c06d2f346, harness/assets/
 RSI supplies the workspace, experiment budget and delivery tools.
 -->
 
-# Diagnose one measured AscendC bottleneck
+# Diagnose one measured bottleneck in an Ascend C kernel
 
 Use the supplied source, immutable task, measured profile, hardware context and
 previous attempts. Label the main observed bottleneck as `scalar`, `vector`,
@@ -30,6 +30,8 @@ speedup or a roofline attainment. Timing and candidate selection belong to the
 evaluator and Policy, not to this diagnosis.
 
 ## Use configured CANNBot skills
+
+CANNBot skills provide chip-specific guidance for Ascend C kernel development.
 
 If `context/skills.json` is present, read its skill names and descriptions,
 then read the matching `SKILL.md` files in `.agents/skills/`. When the CANNBot

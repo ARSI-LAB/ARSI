@@ -35,8 +35,9 @@ correctness failed, identify the likely violated invariant, such as effective
 precision across a store/load, an index equation, a removed consumer, or a loop
 trip count. Do not assert a root cause unsupported by the available evidence.
 Treat a reported UB overflow, unsupported API, or duplicate launch argument as a
-correctness or compatibility issue. Account for first-call coverage and aliasing
-when the supplied checks expose a stateful shortcut.
+correctness or compatibility issue. If the checks expose a stateful shortcut,
+verify that the first invocation writes every required output and account
+for any inputs and outputs that share storage.
 
 Assess the diagnosis and the fix separately. A plausible bottleneck can survive
 an unsuccessful fix. Judge performance by the formal latency and use matched
@@ -49,8 +50,9 @@ prevent isolating the effect.
 
 Make avoid/try patterns operational. Avoid only a concrete transformation shown
 harmful or already ineffective by this attempt. Suggest one source transformation
-with the invariant it must preserve, rather than bundling math, tiling and fusion.
-Do not automatically blacklist every technique used in a correct no-gain attempt.
+with the invariant it must preserve. Keep changes to the math, tiling (work
+partitioning) and fusion separate.
+Do not rule out every technique in a correct attempt just because it showed no gain.
 
 ## Output
 
@@ -58,7 +60,13 @@ Write an evidence-grounded summary in your final reply using Markdown or plain t
 RSI attaches the validated outcome, measurements and references to that explanation.
 
 Optionally call `register_insight` once per lesson, specific transformation to avoid,
-or next experiment. Use `lesson`, `avoid`, or `try` as the category. Example tool arguments:
+or next experiment. Supply all three string fields.
+
+- `category` is `lesson`, `avoid` or `try`.
+- `text` describes one concrete insight or change and must contain non-whitespace text.
+- `basis` is `evaluation`, `agent-report` or `hypothesis`, as defined below.
+
+Example tool arguments follow.
 
 ```json
 {
@@ -73,8 +81,8 @@ Acceptance records the Selector's decision from the supplied measurements. Repor
 ## Evidence strength
 
 Use `evaluation` only for direct observations supported by this attempt's
-formal `measurementRefs` and supplied Evaluator evidence. Existing incumbent
-timing alone is not an evaluation of an unsubmitted candidate. If measurementRefs
+formal `measurementRefs` and supplied Evaluator evidence. Timing of the current best candidate (the incumbent)
+alone is not an evaluation of an unsubmitted candidate. If measurementRefs
 is empty, no item may use `evaluation`.
 
 Use `agent-report` for claims in action rationales, including temporary benchmarks
@@ -84,7 +92,7 @@ Do not promote a local timing report into a formal result or a causal hypothesis
 into a proven mechanism. Missing evidence stays unknown.
 
 A no-change round adds no candidate measurement. Do not describe it as another
-failed measured experiment or use it to blacklist a whole transformation family.
+failed measured experiment or use it to rule out a whole transformation family.
 Keep avoid patterns specific to the tested source and conditions. Try patterns
 are optional experiments, not new prerequisites for all future edits. Do not
 require proven speedup or additional profiler counters before any plausible

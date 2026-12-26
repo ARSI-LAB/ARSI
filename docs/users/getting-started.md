@@ -30,7 +30,7 @@ Harness and the Evaluator SDK build during installation; sibling checkouts are n
 
 > The following example uses the built-in Application `application.harness`. If you use another Application, first consult its configuration documentation and configuration Schema to determine what to put in the Recipe's `application.plugin` and `application.config` fields.
 
-This example uses it to optimize an Agent Harness. Configure two inputs.
+This example optimizes an Agent Harness, the program that calls a model and uses tools to complete tasks. Configure two inputs.
 
 - **Baseline** supplies the Harness at the start of the experiment.
 - **Target** defines which file changes the Application can accept.
@@ -39,7 +39,7 @@ This example uses it to optimize an Agent Harness. Configure two inputs.
 
 The Baseline is the working version of the Agent you want to improve.
 
-- When the experiment starts, `application.harness` takes a snapshot of the Baseline directory, validates the DSH plugins and their skills, and registers the snapshot as the first candidate.
+- When the experiment starts, `application.harness` takes a snapshot of the Baseline directory, validates the DSH plugins and their skills, and registers the snapshot as the first candidate. Each candidate represents a version that can be evaluated.
 
 Run these commands from the repository root to copy the WikiSkill plugins into your experiment directory.
 
@@ -59,9 +59,9 @@ baseline/
     └── prompts/baseline.md
 ```
 
-This baseline starts with an empty prompt and no skills. The optimization flow can create `skills/<name>/SKILL.md` under `plugins/terminal-base/`, and the baseline loader adds those skills to the evaluated Agent's system prompt.
+This Baseline starts with an empty prompt and no skills. The optimization flow can create `skills/<name>/SKILL.md` under `plugins/terminal-base/`, and the Baseline loader adds those skills to the evaluated Agent's system prompt.
 
-Keep the native DSH plugins in the baseline. Each plugin declares its name, entry point and dependencies in its own `package.json`.
+Keep the native DSH plugins in the Baseline. Each plugin declares its name, entry point and dependencies in its own `package.json`.
 
 ### Target
 
@@ -154,9 +154,9 @@ budget:
 | Fields in the example | Usage                                                                                                                                                                                                                                                                                                                                                                                |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `schemaVersion`, `id` | Use `rsi.recipe/v1`; `id` names the Recipe. Use CLI `--id` to identify a particular experiment run.                                                                                                                                                                                                                                                                                  |
-| `application`         | Set `plugin` to a registered Application ID and use its configuration Schema for `config`.<br>Target and baseline paths in the example are relative to the Recipe file.                                                                                                                                                                                                              |
+| `application`         | Set `plugin` to a registered Application ID and use its configuration Schema for `config`.<br>Target and Baseline paths in the example are relative to the Recipe file.                                                                                                                                                                                                              |
 | `policy`              | Set `id` to a registered Policy ID. Use `config` for Policy parameters and `input` for initial values.                                                                                                                                                                                                                                                                               |
-| `bindings`            | Specify the plugins the Policy calls and their configuration.<br>The Policy in this example supplies default bindings for Agent, Proposer, and Selector implementations. The Recipe adds Agent and Evaluator settings to customize their plugin configuration. When the plugin stays the same, objects merge recursively; arrays, scalars, and null replace previous values. |
+| `bindings`            | Specify the plugins the Policy calls and their configuration.<br>The Policy in this example supplies default bindings for Agent, Proposer, and Selector implementations. The Recipe adds Agent and Evaluator settings to customize their plugin configuration. When the plugin stays the same, objects merge recursively. Arrays, scalars and `null` replace previous values. |
 | `budget`              | Set experiment limits for call counts and elapsed time. See the fields and defaults below.                                                                                                                                                                                                                                                                                           |
 
 A supported plugin field can use `${NAME}` for an environment reference. That syntax differs from a Runtime expression such as `${{ application.initialCandidate }}`.
@@ -206,7 +206,7 @@ arsi show terminal-skills-01 # Inspect the saved status and results
 - Use `arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume` to continue a failed or interrupted experiment using the current Recipe, original working directory, and experiment ID.
 - Use `arsi dashboard --port <port>` to inspect candidates, measurements, and calls. Run it from the same working directory containing `.rsi/` and open the address printed by the command. Browse the [Memory library](guides/memory.md) from the sidebar. In an experiment, `Reflection & Memory` shows consolidation results and lets you preview and apply Reflection revisions. See [Dashboard](guides/running-experiments.md#dashboard). Start, resume, and cancel through the CLI.
 
-Inspect the saved experiment status, Measurement status and coverage, and scores separately after a run. See [running and troubleshooting experiments](guides/running-experiments.md).
+A Measurement records an evaluation of a candidate. After a run, check the experiment status, the Measurement status and coverage, and the scores separately. See [running and troubleshooting experiments](guides/running-experiments.md).
 
 ## Next steps
 

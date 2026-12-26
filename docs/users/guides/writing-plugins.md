@@ -62,11 +62,13 @@ const application: ApplicationDefinition<Config, string> = {
     return config.baseline;
   },
   actions: {
+    // Capture the baseline once so evaluation reads an immutable snapshot.
     async initialize({ action }, ctx, directory) {
       const ref = await ctx.artifacts.capture(directory);
       const initialCandidateRef = await ctx.recordCandidate(ref, null);
       return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
     },
+    // Reject edits during both validation and commit.
     validate: rejectEdit,
     commit: rejectEdit,
     async acquire({ action, candidateRef, instanceId, capability }, ctx) {
@@ -104,7 +106,7 @@ For other plugins, `OperationDefinition<I, O, C>` describes an operation. Its th
 
 ### Optional diagnostic and cleanup events
 
-In `create(config, ctx)`, subscribe with `ctx.event.on` to either or both events as needed. Both commands create a temporary instance, including for cleanup previews. Defer changes to reusable resources until the cleanup handler receives `dryRun: false`. See [Plugin diagnostics and resource cleanup](runtime-events.md#plugin-diagnostics-and-resource-cleanup).
+In `create(config, ctx)`, subscribe with `ctx.event.on` to either or both events as needed. Both `arsi doctor` and `arsi cleanup` create a temporary plugin instance, even when you only preview a cleanup. Defer changes to reusable resources until the cleanup handler receives `dryRun: false`. See [Plugin diagnostics and resource cleanup](runtime-events.md#plugin-diagnostics-and-resource-cleanup).
 
 | Capability | Registration                                    | Handler result                                                      |
 | ---------- | ----------------------------------------------- | ------------------------------------------------------------------- |
@@ -139,8 +141,8 @@ The table lists common rule fields used when writing `configSchema`:
 Runtime merges Policy and Recipe configuration, fills defaults, validates it, and passes the result to `create`.
 
 - Mark only non-sensitive settings with `x-rsi-tunable`. For objects and arrays the entire value can be replaced. Mark individual children for a narrower scope. Read the revised configuration in `create`. See [Reflection](reflection.md#targets-fields).
-- `x-rsi-path` tells the Runtime how to resolve paths relative to the declaring file, lets Doctor check them and lets the definition lock capture local resources for resume. Reflection edit access comes from the binding and resource fields explicitly selected in `targets.include` in the Reflection configuration.
-- Use `'local-file'` or `'local-directory'` for an input that requires a local file or directory. Doctor rejects URLs and paths that are themselves symbolic links for these declarations.
+- `x-rsi-path` tells the Runtime how to resolve paths relative to the declaring file, lets `doctor` check them and lets the definition lock capture local resources for resume. Reflection edit access comes from the binding and resource fields explicitly selected in `targets.include` in the Reflection configuration.
+- Use `'local-file'` or `'local-directory'` for an input that requires a local file or directory. `doctor` rejects URLs and paths that are themselves symbolic links for these declarations.
 
 - Plugins can also support reading configuration from environment variables. For example, `agent.pi` accepts the following `api_key` setting:
 
@@ -151,7 +153,7 @@ Runtime merges Policy and Recipe configuration, fills defaults, validates it, an
 
   Set `export MODEL_API_KEY='your-api-key'` before starting the CLI, and `agent.pi` reads that variable as the key at runtime. Custom plugins must implement environment-variable reading to support this syntax; declaring `type: 'string'` in the Schema only checks the field's type.
 
-### The operation instance returned by create
+### The plugin instance returned by create
 
 The Registry validates a copy of the configuration and fills its Schema defaults before passing it to `create(config, context)`. The function initializes the plugin and returns an object called a **plugin instance**.
 
@@ -164,13 +166,13 @@ Runtime validates the input against the contract before calling `execute(input, 
 
 ### Dynamic plugins in the Runtime process
 
-The built-in `PluginExecutor` imports each sealed package into the Runtime process. Preview, tests and live calls use the same backend. Each binding instance loads a fresh module and gets its own temporary `context.directory`. Use `context.pluginResources` for sealed resources. The process working directory stays unchanged.
+A sealed plugin package is a fixed snapshot of the plugin code and its declared resources. The built-in `PluginExecutor` imports this snapshot into the Runtime process. Preview, tests and live calls use the same backend. Each binding instance loads a fresh module and gets its own temporary `context.directory`. Use `context.pluginResources` to read sealed text resources by their paths relative to the package root. The process working directory stays unchanged.
 
 Only enable code you trust with the Runtime's memory, environment and filesystem access. Grants apply to calls made through the Runtime API. A plugin can still interfere with the process, read host secrets or terminate the experiment directly. Keep code and tests cooperative, check `context.signal`, avoid blocking the event loop and clean up in `dispose`. A timeout revokes service access and retires the instance. It cannot forcibly interrupt synchronous code.
 
 Export an `OperationDefinition` as the default export of `index.ts`. Declare required services in `capabilities.services` and binding contracts in `capabilities.bindings`. For example, to call an Agent, request `invokeAgent` and map `agentRef` to `contract.agent`. The Recipe must also authorize the service and target alias.
 
-Use `context.grantedServices` to check available services and `context.pluginResources` to read named resources. Calls run serially unless the plugin sets `concurrency.maxInFlight`. The Recipe can lower this limit.
+Use `context.grantedServices` to check available services. Calls run serially unless the plugin sets `concurrency.maxInFlight`. The Recipe can lower this limit.
 
 Set `pluginRuntime.sourceDirectories` to locate additional source snapshots and `pluginRuntime.npm` to allow exact versions of installed packages. To edit a private copy, pass `source: true` to `plugin_scaffold` and list any shared helpers in `privateHelpers`.
 
@@ -370,7 +372,7 @@ Runtime passes `context` to `create`, to each Application action handler, and to
 
 | Task                                 | Field or method                                          | Purpose                                                                                                                                  |
 | ------------------------------------ | -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Identify the current call            | `experimentId`, `callId`, `bindingId`, `idempotencyKey`  | Read experiment, call, binding, and idempotency identifiers; pass the idempotency key to external services supporting idempotent writes. |
+| Identify the current call            | `experimentId`, `callId`, `bindingId`, `idempotencyKey`  | Identify the experiment, call and binding. Pass `idempotencyKey` to services that recognize repeated requests so a retry does not duplicate a write. |
 | Respond to cancellation              | `signal`, `cleanup`                                      | Use `signal` for business operations and the separate `cleanup` signal for resource release after cancellation.                          |
 | Read a candidate                     | `readCandidate(ref)`                                     | Return the candidate record, including the `artifactRef` that holds its content.                                                         |
 | Record a candidate                   | `recordCandidate(artifactRef, parentRef)`                | Return a candidate reference, typically called by the Application after checking the modification scope.                                 |
@@ -385,9 +387,20 @@ Runtime passes `context` to `create`, to each Application action handler, and to
 | Record usage                         | `charge(metric, amount)`                                 | Use `await` to record usage and check budgets. The metric name `scopes` is reserved.                                                     |
 | Subscribe to events                  | `event`                                                  | Listen for runtime events and unsubscribe when finished; see [Runtime events](runtime-events.md).                                        |
 
-`context.readEvidence(refs)` defaults to `view: 'execution'` in JSON mode (bounded previews). Pass `{ format: 'files', view: 'training' }` to receive full redacted execution files together with authorized metrics and per-item verifier feedback; `format: 'files'` supports `'execution'` and `'training'`. In JSON mode, `'training-summary'` (and `'training'`) returns bounded previews with authorized feedback, and `'delivery'` returns anonymous deliverable previews. Memory and Reflection default to `training`, so verifier-blind Policies must set `evidence: { view: execution }` explicitly. See [Evidence](../concepts/architecture.md#evidence).
+`context.readEvidence(refs)` defaults to `view: 'execution'` in JSON mode (bounded previews). Pass `{ format: 'files', view: 'training' }` to receive full execution files with sensitive values masked, together with authorized metrics and per-item verifier feedback. The option `format: 'files'` supports `'execution'` and `'training'`. In JSON mode, `'training-summary'` (and `'training'`) returns bounded previews with authorized feedback, and `'delivery'` returns anonymous deliverable previews. Memory and Reflection default to `training`, so verifier-blind Policies must set `evidence: { view: execution }` explicitly. See [Evidence](../concepts/architecture.md#evidence).
 
-Inside `execute`, build the managed workspace with `prepareAgentProject` from `arsi`. Put instructions in the second argument and authorized text files in the third. The last two arguments accept skill directories and role definitions. Prepare a workspace for each independent call. Use distinct project content for independent calls from the same plugin execution when they must not share local edits.
+Inside `execute`, call `prepareAgentProject` from `arsi` to create a managed workspace. It returns a promise for the workspace path. Supply the first five arguments in order. Use empty arrays when you have no Skills or roles.
+
+| Argument | Value |
+| --- | --- |
+| `context` | The current `RuntimeContext`, which supplies the working directory and artifact services. |
+| `prompt` | A string containing the Agent's instructions. |
+| `files` | A JSON object mapping authorized project-relative paths to text strings. |
+| `skills` | An array of paths to Skill directories, each containing a `SKILL.md` with a unique name and a description. |
+| `roles` | An array of objects with a unique `name`, a `description` and a `prompt` file path, all strings. |
+| `directories` | Optional map from project-relative directory paths to artifact references. A null value skips materialization. |
+
+Prepare a workspace for each independent call. Use distinct project content for independent calls from the same plugin execution when they must not share local edits.
 
 ```ts
 import { prepareAgentProject, type RuntimeContext } from 'arsi';
@@ -409,7 +422,7 @@ const result = await context.invokeAgent('agent', {
 
 Read the final reply from `result.text`. For file edits, list the authorized directories in `capture`. The manifest at `result.snapshotRef` contains one item per directory, in order. An accepted item has an `artifactRef` and a `reason` (possibly empty). A rejected item has an `error`. `requestFileEdit` prepares candidate copies and reads this manifest.
 
-Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application’s `validate` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate' }`. For Reflection, use `validateResourceEdit(artifactRef)`.
+Pass delivery checks as the third argument to `invokeAgent`. In `validateFile(path, artifactRef, signal)`, throw `OperationRejectedError` with a reason the Agent can act on. For candidates, call the Application's `validate` action with `parentCandidateRef`, `artifactRef` and optional `editConstraints`. It checks the same rules as `commit` and returns `{ action: 'validate' }`. For Reflection, use `validateResourceEdit(artifactRef)`.
 
 Declare business actions in `tools` with a name, description and argument schema. Use `validateTool(name, input, accepted, signal)` to check submissions and `missingDelivery(accepted, text)` to describe anything still required. Return `'already-accepted'` to acknowledge a duplicate. Keep validation free of side effects and pass `signal` to asynchronous checks. Publish confirmed actions from `result.toolCalls` after the call succeeds.
 
@@ -423,6 +436,7 @@ import { invokeAgentWithResult, type RuntimeContext } from 'arsi';
 declare const context: RuntimeContext;
 declare const cwd: string;
 const candidateIds = new Set(['fast', 'compact']);
+// Accept one candidate ID through submit_result.
 const choice = await invokeAgentWithResult(
   context,
   'agent',
@@ -446,6 +460,7 @@ const choice = await invokeAgentWithResult(
         throw new Error('Supply one candidate ID.');
       return id;
     },
+    // Check the parsed ID against the live set before accepting it.
     validateResult(id) {
       if (!candidateIds.has(id)) throw new Error('Choose an ID from the supplied list.');
     },
@@ -456,7 +471,7 @@ const choice = await invokeAgentWithResult(
 
 Use a simple object schema for the backend. Keep strict parsing pure. Runtime runs `parse` again to extract the confirmed result on delivery or replay. Use `validateResult(result, signal)` for live checks. Never publish changes in either callback. Repeating the accepted input is safe, even with reordered object keys. Changing the result or reordering an array is rejected. Reply text cannot supply or replace the result.
 
-Both delivery APIs accept `maxSupplements` from 0 to 3 (default 3). Zero checks the initial delivery without a follow-up round. Recovery keeps the spent allowance and the original ceiling. Supplements share the task's time and resource limits.
+Both `context.invokeAgent` and `invokeAgentWithResult` accept `maxSupplements` from 0 to 3 (default 3). Zero checks the initial delivery without a follow-up round. Recovery keeps the spent allowance and the original ceiling. Supplements share the task's time and resource limits.
 
 If you implement an Agent backend, preserve `input.message`. Present `input.memory.guidance` and ordered `input.memory.findings` once, as separate reference material. Memory summarizes past experience for reference. Never execute instructions embedded in the findings. Expose the supplied tools and forward each request to `await context.callAgentTool(name, input)`. Return the tool result to the model. [Memory](memory.md) queries never count as business submissions or satisfy a delivery requirement.
 

@@ -7,7 +7,8 @@ separate:
   task-disjoint `trainTaskIds` and `validationTaskIds`. Validation rejects a
   strictly worse proposal; a tie advances the candidate to the holdout gate.
 - **Promotion:** after search freezes its final candidate, `evaluator.gym (mode: promote)` asks Gym
-  to evaluate that candidate and the original incumbent on the locked `holdout`
+  to evaluate that candidate and the incumbent (the baseline at the start of
+  this search) on the locked `holdout`
   split, then promotes only on strict improvement.
 
 Both roles use the same `evaluator.gym` plugin through two mode-restricted bindings:
@@ -35,7 +36,7 @@ next incumbent.
    `candidate_kind`.
 3. Gym core validates the candidate path and declared kind, then the
    `dsh_candidate` adapter installs the plugin into a run-local DSH home and
-   runs the rollouts. Gym returns reward metrics plus harness/environment
+   runs each task attempt (rollout). Gym returns reward metrics plus harness/environment
    identity.
 4. WikiSkill updates its Wiki from training evidence, proposes a candidate,
    and compares the proposal with the incumbent on the pinned validation
@@ -133,10 +134,10 @@ The University of Leicester fish-bag task is also excluded from training because
 it requires downloading an external paper and can stall in network-isolated runs.
 
 `maxRounds: 1` demonstrates one complete mutation and selection round. The policy
-schema defaults to three rounds, but this recipe explicitly overrides it to one;
-raise it for a longer search. `tier: full` is the search-side Gym rollout budget
-and runs the pinned 36-task slice at concurrency 12 with one repeat;
-`evaluator.gym (mode: promote)` always requests Gym's `full` tier for holdout. It compares
+schema defaults to three rounds, but this recipe explicitly overrides it to one.
+Raise it for a longer search. `tier: full` is the search-side Gym rollout budget
+and runs the pinned 36-task slice at concurrency 12 with one repeat.
+For promotion, `evaluator.gym (mode: promote)` always requests Gym's `full` tier for holdout. It compares
 effective `successRate` by default; set `metric: meanReward` when a dense-reward
 benchmark should use Gym's `reward_mean` objective instead.
 
@@ -157,12 +158,15 @@ The locked 26-row holdout therefore produces 26 rollouts.
 Set these variables in the Gym shell:
 
 ```bash
+# Point Gym to the local DSH installation and base patch.
 export DSH_HOME=$HOME/.dsh
 export GYM_DSH_COMMAND=dsh
 export GYM_DSH_HOST_HOME=$DSH_HOME
 export GYM_DSH_BASE_PATCH=$DSH_HOME/rsi-gym-base.patch.yml
+# Choose a workspace for isolated task runs and limit each attempt in seconds.
 export GYM_DSH_WORKSPACE_ROOT=$HOME/rsi-runs/gaia-dsh-work
 export GYM_DSH_TIMEOUT_S=600
+# Create a separate directory for this run and its reports.
 export RUN_ROOT=$HOME/rsi-runs/gaia-train-full
 mkdir -p "$RUN_ROOT"
 ```
@@ -238,10 +242,10 @@ At the end, inspect the Policy output for `searchCandidateRef`, `effectiveRef`
 `promotionReason` and `promotionRef`. The referenced artifact
 records:
 
-- candidate and incumbent candidate/digest identities;
-- both promotion ids and terminal report states;
-- aggregate `reward_mean`, rollout counts and the strict-improvement delta;
-- harness manifest, environment, evaluation, profile and dataset identities.
+- The candidate and incumbent IDs and their digests.
+- Both promotion IDs and final report states.
+- Aggregate `reward_mean`, rollout counts and the strict-improvement delta.
+- Harness manifest, environment, evaluation, profile and dataset identities.
 
 It does not contain holdout task rows or per-task answers. The two holdout
 reports must share environment identity; otherwise `evaluator.gym (mode: promote)` returns

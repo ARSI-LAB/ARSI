@@ -4,16 +4,16 @@
 
 本指南按使用对象，介绍编程助手、被评测的 Agent 和优化插件的三种接入方式。
 
-## 为 编程Agent 接入 RSI Skill
+## 为编程助手接入 RSI Skill
 
-RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
+RSI Skill 用来指导编程助手编写和校验实验配置（Recipe），并排查实验问题。
 
-1. 将完整的 [RSI Skill 目录](../../../skills/arsi/SKILL.md)放到 Agent 支持的 Skill 目录中，保留 `SKILL.md` 及同级的 `references/`、`assets/`。
-2. 让 Agent 读取该 Skill，再提出具体任务，例如“为当前项目编写 Recipe 并执行校验”。也可以直接向助手提供 `SKILL.md` 的路径。
+1. 将完整的 [RSI Skill 目录](../../../skills/arsi/SKILL.md)放到编程助手支持的 Skill 目录中，保留 `SKILL.md` 及同级的 `references/`、`assets/`。
+2. 让编程助手读取该 Skill，再提出具体任务，例如“为当前项目编写 Recipe 并执行校验”。也可以直接向编程助手提供 `SKILL.md` 的路径。
 
 ## 为被评测的 Agent 添加 Skill
 
-在公开的 Evaluator 配置中选择 Skill。Solver 将所选文件提供给被评测的 Harness，自研程序可自行决定何时读取。
+在公开的 Evaluator 配置中选择 Skill。Solver 将所选文件提供给被评测的程序（[Harness](harness-delivery_zh.md)），自研程序可自行决定何时读取。
 
 1. 准备一个包含 `SKILL.md` 的目录。文件中的 `name` 是名称，`description` 是用途，正文写执行指导，例如：
 
@@ -45,9 +45,9 @@ RSI Skill 用来指导编程助手编写 Recipe、校验配置和排查实验。
            - ./skills/code-editing
    ```
 
-`proposer.operator` 的静态诊断、性能诊断、生成和修复阶段共用这份 `skills` 列表。配置了技能时，Proposer 会把相应目录复制到 `.agents/skills/`，并把名称和描述写入 `context/skills.json`。技能列表为空时，内置提示词直接使用提供的源码和任务证据。内置 Ascend C 提示词会查阅所配置的 CANNBot 资料中适用于目标芯片和算子类型的参考。[Ascend C bias-GELU 示例](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md)给出了三个本地技能路径。RSI 使用 Recipe 指定的本地目录。若检索资源包没有覆盖某类静态诊断，Proposer 仍可根据源代码和已加载的技能生成提案。
+`proposer.operator` 的静态诊断、性能诊断、生成和修复阶段共用这份 `skills` 列表。配置了 Skill 时，提案插件（Proposer）会把相应目录复制到 `.agents/skills/`，并把名称和描述写入 `context/skills.json`。Skill 列表为空时，内置提示词直接使用提供的源码和任务证据。内置 Ascend C 提示词会查阅所配置的 CANNBot 资料中适用于目标芯片和算子类型的参考。[Ascend C bias-GELU 示例](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md)给出了三个本地 Skill 目录，RSI 从 Recipe 中读取这些目录的路径。若检索资源包没有覆盖某类静态诊断，Proposer 仍可根据源代码和已加载的 Skill 生成提案。
 
-参见 [MMOE Ascend C 示例](../../../examples/artifacts/kernel/mmoe-950dt/README.zh-CN.md)，了解如何为两个录制算子提供固定版本的 CANNBot 技能目录，供提案器检索和按需读取。启动脚本会在搜索前检查知识库的覆盖范围。
+参见 [MMOE Ascend C 示例](../../../examples/artifacts/kernel/mmoe-950dt/README.zh-CN.md)，了解如何为两个录制算子提供固定版本的 CANNBot Skill 目录，供 Proposer 检索和按需读取。示例中的启动脚本会在搜索前检查知识库是否覆盖这两个算子。
 
 ### 配置子 Agent
 

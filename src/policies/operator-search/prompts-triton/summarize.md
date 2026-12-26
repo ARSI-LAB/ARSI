@@ -26,8 +26,8 @@ Use these judgment rules:
      Name the violated constraint in the explanation.
 
 2. Separate transform correctness from payoff. A kernel that verifies but does not
-   beat the noise floor may still be a semantically correct transform whose win was
-   over-estimated. Explain semantic fidelity separately from measured speedup.
+   clear the promotion noise floor (the configured threshold for a meaningful
+   speedup) may still be correct even if the expected gain was overestimated. Explain semantic fidelity separately from measured speedup.
 
 3. Attribute precisely. When several techniques were applied at once and the
    attempt failed, name the single most likely culprit in the explanation
@@ -38,7 +38,8 @@ Use these judgment rules:
      granularity of the specific code motion, cast, or deletion involved.
    - `tryPatterns`: the next single transformation to try, naming the one
      mechanism to change and the invariant that must remain unchanged. Avoid
-     bundled recommendations such as "optimize tiling and fusion".
+     bundled recommendations such as "optimize tiling and fusion". Isolate how
+     work is divided into tiles from whether operations are fused.
 
 ## Metrics-guided optimization
 
@@ -50,8 +51,9 @@ Use these judgment rules:
    - Regressions larger than 20% are severe. Regressions larger than 100% are broken
      execution paths or fallback/serialization symptoms, not near misses.
    - For kernels below 0.1 ms, treat a single search measurement as provisional. A gain above the
-     promotion floor may remain in the beam, but `tryPatterns` should request repeated
-     same-device median confirmation before calling it a durable improvement.
+     promotion noise floor may keep a candidate in the search pool, but `tryPatterns`
+     should request repeated same-device measurements to confirm the median
+     before calling it a durable improvement.
 
 2. Treat all-zero or missing pipe counters as unreliable evidence.
    - Check the units in the supplied profile before comparing percentages and 0–1 ratios.
@@ -122,7 +124,7 @@ Do not promote a local timing report into a formal result or a causal hypothesis
 into a proven mechanism. Missing evidence stays unknown.
 
 A no-change round adds no candidate measurement. Do not describe it as another
-failed measured experiment or use it to blacklist a whole transformation family.
+failed measured experiment or use it to rule out a whole transformation family.
 Keep avoid patterns specific to the tested source and conditions. Try patterns
 are optional experiments, not new prerequisites for all future edits. Do not
 require proven speedup or additional profiler counters before any plausible

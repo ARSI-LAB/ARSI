@@ -2,6 +2,7 @@
 
 > [English](./README.md) | 中文
 
+Triton-Ascend 用于在昇腾 NPU 上运行 Triton 内核。
 本例使用 `policy.operator-search` 评测已封存的 Triton-Ascend 基线，生成并修复候选，
 选择改进结果，再独立复测选中的源码。可选的硬件诊断用于驱动后续搜索轮次。
 `application.kernel` 管理源码工作区，`proposer.operator` 提出修改，
@@ -15,7 +16,7 @@ Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理
 内存连续且独立存储的 FP16 张量，并保持输入不变。计算过程先调整形状，再交换两个
 空间轴，最后将转置视图复制为连续内存。
 固定用例使用种子 42，数值容差为零。入口为 `kernel_function`，
-冻结参考与契约见 [task](./task/task.json)；`task.json` 同时声明 `replay.py`，用于准备 full-call 交付所需的录制调用。任务契约支持 FP16、BF16、FP32 和标量，输入可显式声明 `contiguous: false`；省略时保持连续输入。
+[参考实现](./task/problem.py)在搜索期间保持不变。[任务契约](./task/task.json)规定输入输出的形状、类型和存储要求，同时声明 `replay.py`，用于准备 full-call 交付所需的录制调用。任务契约支持 FP16、BF16、FP32 和标量，输入可显式声明 `contiguous: false`；省略时保持连续输入。
 
 ## 配置与运行
 
@@ -25,9 +26,9 @@ Recipe 将评测绑定到 RSI 插件 `evaluator.operatorbench`。该插件处理
 所需 profiling 依赖的 Linux NPU 主机。在私有环境配置中设置 `MODEL_NAME`、
 `MODEL_ENDPOINT` 和 `MODEL_API_KEY`。
 本地 Evaluator 以评测账户的文件和进程权限运行候选 Python。
-只在此模式下运行可信候选，并将其他凭据和私有文件放在评测账户的访问范围之外。
+因此，只在此模式下运行可信候选，并将其他凭据和私有文件放在评测账户的访问范围之外。
 
-设置 `benchmark.config.profiling.enabled` 可在普通评测时采集性能数据。Policy 的显式 profile 仍会采集新证据。kernel 入口由评测导入并验证，可通过函数定义或别名提供。
+普通评测时，Evaluator 导入内核入口并确认它可调用，入口也可通过别名提供。将 `benchmark.config.profiling.enabled` 设为 `true` 可在普通评测时采集性能数据。即使该字段为 `false`，Policy 显式发起的 profile 操作仍会采集新证据。
 
 运行 [Recipe](./recipe.search.yaml) 前，替换其中 SDK Python 路径、embedding Python
 路径、模型目录、身份文件、外部知识包和外部检索脚本的占位值。
@@ -72,9 +73,12 @@ Embedding 身份文件使用 `rsi.operator-embedding-identity/v1`，包含带 `i
 正整数 `batchSize`（例如 `32`）；`files` 清单记录相对路径与 SHA-256 摘要。
 
 ```bash
+# Install locked dependencies and build the CLI.
 pnpm install --frozen-lockfile
 pnpm build
+# Check the Recipe before starting a device run.
 pnpm arsi doctor examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml
+# Run with the matching HTTP timeout settings, then inspect the saved result.
 node --import ./examples/artifacts/kernel/transpose-copy-triton/http-timeout.mjs dist/src/entries/cli/main.js run examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml --id transpose-copy-search-001
 pnpm arsi show transpose-copy-search-001
 ```
@@ -88,7 +92,7 @@ pnpm arsi show transpose-copy-search-001
 Recipe 只选择正确且平均延迟降低超过 2% 的候选。`finalValidity` 记录交付决定，
 `finalTimingStable` 检查基线与候选的 full-call 均值差是否不超过二者均值的 5%。
 这些结论只适用于所记录的协议；可靠加速需要在真实设备上重复测量。
-Manager 执行 Recipe 的操作调用次数、评测次数和时间预算限制。
+安排重复测量时，请考虑 Manager 按 Recipe 限制的操作调用次数、评测次数和时间预算。
 预算耗尽后，通过标准失败与恢复路径停止执行。
 
 ## 搜索模式与限制
@@ -158,8 +162,8 @@ Policy 的显式 `profile` 操作仍会启用采集，并强制关闭磁盘缓�
 解释器、设备、采集模式及实际工具版本均须随运行证据保留。
 可编辑的 hardware-context 模板不能代替实际观测的设备事实。
 
-`Default` 采集 PipeUtilization、L2Cache 和 ResourceConflictRatio 三类 CSV 表，
-将时间线证据标为不可用，不能据此得出 PipeTimeline、流水重叠、气泡或 Double Buffer 结论。
+`Default` 采集 PipeUtilization、L2Cache 和 ResourceConflictRatio 三类 CSV 表，时间线证据标为不可用。
+没有时间线证据时，无法判断流水线各阶段是否重叠、是否存在空闲间隔（气泡），也无法确认是否采用了双缓冲（Double Buffer）。双缓冲通过交替使用两个缓冲区，让数据传输与计算重叠。
 需要可用 trace 证据时，显式选择 `PipeTimeline,Default`。
 采集、清理、指标单位和证据校验由 SDK 负责；见锁定版本的
 [NPU kernel 指南](https://github.com/ARSI-LAB/ARSI-Evaluator/blob/99392461cfdac9edb4ad2b49fa7c52a954125f1b/docs/users/benchmarks/kernel-npu.zh-CN.md)。
@@ -187,9 +191,8 @@ Selector 优先检查标记为 `prerequisite: true` 的约束，与 Recipe 中�
 
 ## 任务来源
 
-任务副本来自相对仓库根目录的 `../../kernel-tasks/qianchuan_top3_kernel`。
-运行时读取示例中包含的任务副本。除将 CRLF 统一为 LF 外未做其他修改，
-已有声明均予保留。
+本例随附[基线源码](./baseline/input.py)和[任务文件](./task/)，运行时直接读取这些副本。
+除将换行符从 CRLF 统一为 LF 外，原文件内容和声明均予保留。
 
 | 原始文件     | 原始字节 SHA-256                                                   | 随附 LF UTF-8 文件 SHA-256                                         |
 | ------------ | ------------------------------------------------------------------ | ------------------------------------------------------------------ |

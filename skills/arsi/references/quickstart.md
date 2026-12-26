@@ -1,5 +1,7 @@
 # First successful experiment
 
+Run a credential-free experiment in an isolated workspace and verify the resulting candidates, measurements and resource cleanup.
+
 ## Environment and copy
 
 Use Node 24.x and the project's supplied, built `arsi` package. In a source checkout the prerequisite is `pnpm install --frozen-lockfile` and `pnpm build`; the pinned GitHub `arsi-evaluator` dependency is installed and built through its own prepare lifecycle. Do not update the lockfile to bypass a missing dependency. A packaged consumer needs only the supplied package and its dependencies, not RSI source. Only `arsi` and `arsi/contracts` are public import paths.
@@ -20,11 +22,11 @@ node .rsi/skill-demo/run.mjs
 
 CLI stores facts under the shell's `.rsi/`; `run.mjs` deliberately stores its independent facts in the copied starter's `.rsi/`. Use a fresh ID for each new experiment.
 
-Doctor checks Recipe assembly and dispatches `rsi/doctor` to the handlers registered by the bound plugins. The starter's custom proposer and evaluator have no handlers, so their plugin-specific checks are `unchecked`. The report still covers registration and configuration. Review every failed or unchecked result before interpreting the report.
+Doctor checks how the experiment configuration ([Recipe](recipes.md)) binds the components and dispatches `rsi/doctor` to the handlers registered by the bound plugins. The starter uses a custom proposer to suggest changes and an evaluator to score them. Neither registers a diagnostic handler, so their plugin-specific checks are `unchecked`. The report still covers registration and configuration. Review every failed or unchecked result before interpreting the report.
 
 ## Expected observations
 
-`run.mjs` asserts success, two candidates with baseline/child lineage, two measurements with scores `[0,1]`, two released instances, and no duplicate measurements after resuming a succeeded experiment. The first proposal changes `plugins/instructions/prompt.md`; the second reports no-change. It uses the real `application.harness`, artifact capture, candidate commit, instance leases, measurement validation and `selector.metric`. There are zero model calls and no Docker or network requirements.
+`run.mjs` asserts success, two candidates with baseline/child lineage, two measurements with scores `[0,1]`, two released instances, and no duplicate measurements after resuming a succeeded experiment. The first proposal changes `plugins/instructions/prompt.md`; the second reports no-change. It uses the real `application.harness`, artifact capture, candidate commit, temporary instance leases for evaluation, measurement validation and `selector.metric`. There are zero model calls and no Docker or network requirements.
 
 The evaluator reads `plugins/instructions/prompt.md` and checks for the exact phrase `Check the answer`. It does not launch DSH or prove that an agent follows that instruction. The complete DSH plugin passes Application verification; running a real DSH benchmark additionally requires the benchmark environment and SDK service configuration.
 

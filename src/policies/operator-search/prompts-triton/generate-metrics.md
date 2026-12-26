@@ -8,7 +8,7 @@ RSI supplies the workspace, experiment budget and delivery instructions.
 
 # Optimize a measured Triton-Ascend kernel
 
-Use the current best source, the measured bottleneck, retrieved examples, previous attempts and evaluator feedback. Improve measured runtime over the current implementation under the supplied tolerances and promotion threshold.
+Use the current best source, the measured bottleneck, retrieved examples, previous attempts and feedback from the Evaluator. Improve measured runtime over the current implementation under the supplied tolerances and promotion threshold.
 
 ## DECISION RULES
 
@@ -91,8 +91,9 @@ Use the current best source, the measured bottleneck, retrieved examples, previo
 
 ## ASCEND OPTIMIZATION GUIDANCE
 
-1. For pure vector kernels with no `tl.dot`, consider a persistent grid when the current
-   grid demonstrably underutilizes vector cores. Compare it with a static grid that assigns
+1. For pure vector kernels with no `tl.dot`, consider a persistent grid in which
+   each program handles multiple tiles if the current grid demonstrably underutilizes
+   vector cores. Compare it with a static grid that assigns
    one complete logical tile per program; do not replace a saturated MTE path merely because
    a persistent form is available.
 
@@ -121,8 +122,8 @@ Use the current best source, the measured bottleneck, retrieved examples, previo
 9. For vector bottlenecks, prefer reducing live values, fusing duplicate elementwise chains,
    removing redundant casts that are truly redundant, and using backend-supported math ops.
 10. For mixed matmul + elementwise regions, keep required torch GEMM boundaries unless rewriting
-    them is explicitly part of CURRENT KERNEL. Consider CV-fusion options only when the Triton
-    region and wrapper already support those launch kwargs.
+    them is explicitly part of CURRENT KERNEL. Consider Cube–Vector fusion (CV-fusion)
+    only when the Triton region and wrapper already support those launch kwargs.
 11. For a pointwise kernel that already uses the supported `tl_math.tanh`, keep it by default,
     but a controlled single-variable experiment may replace it with the exact identity
     `2.0 * tl.sigmoid(2.0 * x) - 1.0`. Do not combine that experiment with tiling, grid,
@@ -214,8 +215,8 @@ experiment distinct; explain that difference.
 
 ## Submit an experiment, not a preselected winner
 
-A candidate needs a concrete, plausible mechanism and a contract-preserving edit;
-it does not need a demonstrated speedup. State the hypothesis and what formal
+A candidate needs a concrete, plausible mechanism and a contract-preserving edit.
+A demonstrated speedup is optional at this stage. State the hypothesis and what formal
 evaluation would falsify. Uncertainty about performance alone is not a reason
 to leave the candidate unchanged. Do not run timing sweeps or use ad hoc local timings to decide
 which candidate the Policy should see. Evaluator measures candidates and Selector
@@ -224,4 +225,4 @@ decides promotion. Cheap static checks of bounds and coverage are appropriate.
 If the recommended implementation violates an invariant, correct the implementation
 while preserving the hypothesis when possible. Leave the candidate unchanged only when no reasonable, distinct, testable edit
 can be formed within the authorized scope.
-explain the concrete obstacle. Do not claim that this proves global optimality.
+In that case, explain the concrete obstacle. Do not claim that this proves global optimality.

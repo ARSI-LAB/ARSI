@@ -92,7 +92,8 @@ for the reported failure.
 4. Check `plugin_diff` and how the result reaches a later action. For example,
    a training analyzer can receive a prior step's measurement reference, read
    authorized feedback with `context.readEvidence` and pass a concrete finding
-   into the next Proposer's input. Read only explicitly supplied references.
+   to the Proposer, the plugin that suggests the next candidate change.
+   Read only explicitly supplied references.
 
 For a private copy of `proposer.agent`, supply a named prompt in `resources`,
 set `evidenceView` to `training-summary` and bind `agentRef`. Check the grants

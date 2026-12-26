@@ -12,9 +12,9 @@ For an approach that fell short, ask what was actually tried, what effect was me
 
 ## Connect the evidence
 
-Use bindingId, path, callStatus, inputRefs and outputRefs to connect actions to outcomes across steps and rounds. Summaries omit large materials and text. Empty references do not rule out a connection. When evidence could change an assignment, list materials with memory_read({origin,callId}), call material_path({ref}) for a selected item and inspect the copy with native tools. Pass IDs and refs between roles. File paths expire at the end of this round.
+Use bindingId to identify the plugin binding and path to locate the step. Compare callStatus, inputRefs and outputRefs to connect actions to outcomes across steps and rounds. Summaries omit large materials and text. Empty references do not rule out a connection. When evidence could change an assignment, list materials with memory_read({origin,callId}), call material_path({ref}) for a selected item and inspect the copy with native tools. Pass IDs and refs between roles. File paths expire at the end of this round.
 
-Search prior experience with memory_search. Read relevant topics with memory_read({ids}) in groups of up to five. Topic and alias matches are only leads. Check actual versions and conditions before comparing experiments. Identify what this batch could confirm, correct, contradict or narrow. Do not infer chronology from updatedAt.
+Search prior experience with memory_search. Read relevant topics with memory_read({ids}). Supply ids as an array of one to five distinct topic ID strings from memory_search. Topic and alias matches are only leads. Check actual versions and conditions before comparing experiments. Identify what this batch could confirm, correct, contradict or narrow. Do not infer chronology from updatedAt.
 
 ## Assign the work
 

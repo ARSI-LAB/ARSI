@@ -2,7 +2,7 @@
 
 [English](built-in-components.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-本指南介绍内置 Policy 和插件的用途及搭配，帮助你为实验选择合适的组件。
+Policy 编排实验步骤，插件执行具体操作。本指南帮助你为实验配置（Recipe）选择合适的 Policy 和插件。
 
 可通过以下命令查看当前可用的组件：
 
@@ -10,7 +10,7 @@
 - `arsi list plugins`：查看插件描述、契约及输入、输出和配置 Schema。
 - `arsi list policies`：查看 Policy 描述、Schema、所需契约及符合契约的插件。
 
-内置注册定义见[内置注册表](../../../src/runtime/builtins.ts)。在使用时需要内置组件时注意：契约匹配表示接口兼容，选择插件时还需确认其功能是否适合当前任务。
+内置注册定义见[内置注册表](../../../src/runtime/builtins.ts)。契约匹配表示接口兼容。选择内置组件时，还需确认插件功能是否适合当前任务。
 
 ## Policy
 
@@ -26,17 +26,17 @@
 | `policy.parameter-grid`                                        | 逐一尝试预设参数组合，选择更好的推理服务配置。       | [README](../../../examples/artifacts/inference/parameter-grid/README.md)    |
 | `policy.parameter-optuna`                                      | 利用评测反馈搜索参数，在有限预算内优化推理服务性能。 | [README](../../../examples/artifacts/inference/parameter-tpe/README.md)     |
 | `policy.operator-search`                                       | 结合正确性检查与性能反馈，优化 Triton-Ascend 和 Ascend C 算子。  | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.zh-CN.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.zh-CN.md) |
-| `policy.gym-rsi`                                               | 运行 Gym 训练搜索，并用 Gym 锁定 holdout 门禁冻结候选。 | [README](../../../examples/harness/dsh-gym-gaia/README.md)                  |
+| `policy.gym-rsi`                                               | 运行 Gym 训练搜索，再用专供最终评测的固定任务集检验冻结的候选能否通过交付门槛。 | [README](../../../examples/harness/dsh-gym-gaia/README.md)                  |
 
 Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供能正常启动的配置，并为基线预留一次 evaluation run。基线评测失败时，实验停止。
 
-`policy.parameter-agent` 按顺序直接调用 `evaluator.inferencebench` 评测每个候选。已确认且完成清理的启动失败记为失败 Measurement，并拒绝该候选；SDK 评测失败、取消、收集不完整或清理状态不明会停止实验。失败基线不能启动搜索。默认的 `selector.inference` 允许 Policy 在全部性能目标达成前保留有改善的候选。输出始终保留当前最优版本的 `candidateRef` 和 `measurementRef`，由 `candidateFeasible` 表示其是否满足配置的约束；即使 `status` 为 `no-feasible-configuration`，这些引用也会保留。
+`policy.parameter-agent` 按顺序直接调用 `evaluator.inferencebench` 评测每个候选。已确认且完成清理的启动失败记为失败的评测记录（Measurement），并拒绝该候选；SDK 评测失败、取消、收集不完整或清理状态不明会停止实验。失败基线不能启动搜索。默认的 `selector.inference` 允许 Policy 在全部性能目标达成前保留有改善的候选。输出始终保留当前最优版本的 `candidateRef` 和 `measurementRef`，由 `candidateFeasible` 表示其是否满足配置的约束；即使 `status` 为 `no-feasible-configuration`，这些引用也会保留。
 
 ## Loop 组件
 
 | 角色        | 内置组件                                        | 用途                                                                  | 常用场景                                     |
 | ----------- | ----------------------------------------------- | --------------------------------------------------------------------- | -------------------------------------------- |
-| Application | [`application.harness`](#application)       | 管理 Harness 的文件版本和运行实例。                              | 优化提示词、Skill 和 Agent 代码。            |
+| Application | [`application.harness`](#application)       | 管理 [Harness](harness-delivery_zh.md) 的文件版本和运行实例。                              | 优化提示词、Skill 和 Agent 代码。            |
 | Application | [`application.inference`](#application)         | 管理推理服务的配置版本和运行实例。                                    | 调整批处理、并发等服务参数。                 |
 | Application | [`application.kernel`](#application)            | 管理 Triton-Ascend 和 Ascend C 算子源码版本与评测工作目录。                       | 优化 NPU 算子代码。                          |
 | Proposer    | `proposer.agent`                                | 根据优化目标和执行证据调用模型修改文件。                              | 改进提示词、Skill 或代码。                   |
@@ -48,7 +48,7 @@ Agent、Grid 和 Optuna 都会在搜索前评测初始配置一次。请提供�
 | Evaluator   | `evaluator.inferencebench`                      | 对推理服务执行基准测试，测量吞吐量、延迟等指标。                      | 比较不同服务配置的性能。                     |
 | Evaluator   | `evaluator.operatorbench`                       | 通过 Evaluator SDK 检查算子正确性、测量耗时，并按需采集性能分析数据。 | 判断算子修改是否正确、是否更快。             |
 | Evaluator   | `evaluator.gym`（`mode: evaluate`）             | 向 Gym 发送候选目录、摘要和类型，并记录测量结果。                    | 在 Gym 管理的训练或验证 split 上测量 Harness 候选。 |
-| Evaluator   | `evaluator.gym`（`mode: promote`）              | 在 Gym 锁定 holdout 上比较冻结候选与 incumbent。                     | 在搜索结束后执行严格提升的发布门禁。         |
+| Evaluator   | `evaluator.gym`（`mode: promote`）              | 在 Gym 固定的留出任务集上比较冻结的候选与当前最优版本。                     | 在搜索结束后执行严格提升的发布门禁。         |
 | Selector    | `selector.metric`                               | 按指定指标及约束比较候选。                                            | 依据成功率、吞吐量或延迟等数值选择更优版本。 |
 | Selector    | `selector.inference`                            | 先改善约束违反程度，再在目标范围内优化主指标。                        | 优化推理性能，并保留逐步接近延迟目标的有效进展。 |
 | Selector    | `selector.artifact`                             | 让模型按评审标准比较匿名展示的报告等交付内容。                        | 用 `select` 提交胜出标签，在最终回复中说明理由。                         |
@@ -77,7 +77,7 @@ Application 根据初始内容创建候选版本，检查并提交修改，并�
 
 `policy.operator-search` 按算子格式从 `prompts-triton/` 或 `prompts-ascendc/` 加载提示词。要覆盖 Proposer 或 Summarizer 的提示词，在 Recipe 中设置 `bindings.proposer.config.promptsDirectory` 或 `bindings.summarizer.config.promptFile`。
 
-对于 Triton，静态诊断发现任务划分问题后，可以在 Target 授权范围内同步调整启动网格和内核。只有在所有支持的调用中都恰好执行一次的循环才可以直接移除。指标优化从已验证的当前最优候选出发，参考历史失败记录。修复阶段从失败候选出发。
+对于 Triton，静态诊断发现任务划分问题后，可以在 Target 授权范围内同步调整启动网格和内核。例如，只有在所有支持的调用中都恰好执行一次的循环才可以直接移除。优化指标时，从已验证的当前最优候选出发，参考历史失败记录。修复问题时，从失败候选出发。
 
 ### 修改范围（Target）
 
@@ -122,7 +122,7 @@ Application 在提交新候选前检查实际文件改动，超出范围、包�
 
 远程推理从 `remote.parametersFile`（默认 `tuning.json`）读取一个 JSON 候选。
 `policy.parameter-agent` 只编辑 `config.parameterFile`，启动器保持固定。Policy 接收可配置
-的 `goal` 与给提案器的 `selection` 说明。启动器可以解释嵌套选项和环境设置，无需
+的 `goal` 与给 Proposer 的 `selection` 说明。启动器可以解释嵌套选项和环境设置，无需
 上传引擎源码或构建脚本。
 
 框架保留服务端点参数（`host`、`port`、`served_model_name`、
@@ -134,8 +134,8 @@ Application 在提交新候选前检查实际文件改动，超出范围、包�
 判断主指标收益。指标名称、阈值与优化方向由 Recipe 配置，selector 不硬编码目标。
 失败候选可直接拒绝，不伪造数值；未知或取消状态仍是错误。
 
-推理 Measurement 另附公开环境摘要。使用这两种训练视图的提案器都可以通过
+推理 Measurement 另附公开环境摘要。使用这两种训练视图的 Proposer 都可以通过
 `context/metrics.json` 获取摘要、来源 artifact 引用以及完整指标值和单位。
-摘要包含已报告的引擎软件、设备标识、验证状态、SDK/运行时身份和标量负载配置；
-不包含凭据、主机名、端点或私有原生配置。缺失信息仍为未知；版本信息不证明候选
+摘要包含已报告的引擎软件、设备标识、验证状态、SDK/运行时身份和标量负载配置。
+摘要不包含凭据、主机名、端点或私有原生配置。缺失信息仍为未知；版本信息不证明候选
 选项已生效，仍需运行证据确认。没有该扩展的旧 Measurement 仍可读取，只是不提供环境摘要。

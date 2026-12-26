@@ -27,6 +27,7 @@ Example `index.mjs`, with an implementation exporting its existing OperationDefi
 import { fileURLToPath } from 'node:url';
 import { myDefinition } from './implementation.mjs';
 
+// Register both definitions in the host Runtime before loading the Recipe.
 export function register(registry) {
   registry.registerOperation(myDefinition);
   registry.registerPolicy(
@@ -40,7 +41,7 @@ Recipe refs use registered IDs. Policies use `rsi.policy/v1` and registered cont
 
 Directory arguments resolve against the process working directory. Use `import.meta.url` for extension-local resources. Policy-local resource origins retain existing loader semantics. Programmatic hosts may set `homeDirectory` to another home or `false` for isolation, and use `createRuntime({ pluginDirectories: ['./my-extension'] })`.
 
-Builtins register first, then home extensions, then explicit directories in argument order. Repeated directories resolving to the same real path register once per Runtime. Missing/invalid entrypoints, registration failures and duplicate IDs stop startup with directory context. Builtin IDs cannot be silently overridden. Registration runs again for each new Runtime even when Node caches the imported module.
+Builtins register first, then home extensions, then explicit directories in argument order. If two directory arguments resolve to the same real path, that directory registers only once per Runtime. Distinct directories must use distinct IDs, including IDs already reserved by built-ins. A duplicate ID, a missing or invalid entry point, or a registration error stops startup and identifies the directory. Registration runs again for each new Runtime even when Node caches the imported module.
 
 All commands share loading, including Web startup. Load the required extension directories for doctor, run, and retry. Retry permits compatible implementation and configuration changes. This is startup loading; changing files does not reload a running experiment.
 

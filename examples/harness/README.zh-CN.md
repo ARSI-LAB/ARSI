@@ -2,11 +2,11 @@
 
 [English](README.md) | 简体中文
 
-先按 `<harness>-<policy>` 选择目录。`runtime` 保持程序固定，只优化原生资源。`source` 仅修改用户提供的源码工程。`joint` 在同一候选中修改源码和独立资源。已有 DSH 策略保留各自的 Recipe 结构。
+Harness 是调用模型并使用工具完成任务的程序。按 `<harness>-<policy>` 选择程序和优化策略对应的目录。`runtime` 保持程序固定，只优化原生资源。`source` 仅修改用户提供的源码工程。`joint` 在同一候选中修改源码和独立资源。已有 DSH 策略保留各自的 Recipe 结构。
 
 | Harness   | Policy    | 优化对象  | 示例                                                    | 改动与准备工作                                                                                    |
 | --------- | --------- | --------- | ------------------------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Codex     | Greedy    | `runtime` | [runtime](codex-greedy/runtime/recipe.yaml)             | 从空基线创建 Skill。先登录 Codex，设置 `CODEX_MODEL`。                                            |
+| Codex     | Greedy    | `runtime` | [runtime](codex-greedy/runtime/recipe.yaml)             | 从空基线创建可复用的指令集（Skill）。先登录 Codex，设置 `CODEX_MODEL`。                           |
 | Codex     | Greedy    | `runtime` | [installed](codex-greedy/runtime/installed/recipe.yaml) | 在独立安装目录中准备 `skills/verify`、`arithmetic@local` 和 `agents.max_threads`，写回前核对 ID。 |
 | Codex     | Greedy    | `runtime` | [plugin](codex-greedy/runtime/plugin/recipe.yaml)       | 只修改插件内一个 Skill，保护清单和参考文件。                                                      |
 | Codex     | Greedy    | `runtime` | [SWE-bench Pro](#swe-bench-pro)                         | 在 Docker 中用一道 Ansible 任务优化 Codex Skill。                                                 |
@@ -24,12 +24,15 @@
 在所选目录运行命令。`evaluator.yaml` 配置程序、资源和任务。`recipe.yaml` 选择策略、优化端和可编辑范围。Pi 优化端默认从环境读取 `MODEL_NAME`、`MODEL_ENDPOINT` 和 `MODEL_API_KEY`，使用 Chat Completions。Codex 使用 API 时需要 Responses。原生登录示例单独设置 `CODEX_MODEL`，不要把凭证写进工程。
 
 ```sh
+# 检查配置及运行条件。
 arsi doctor recipe.yaml
+# 以 review 为实验 ID 启动实验。
 arsi run recipe.yaml --id review
+# 在同一工作区查看实验结果。
 arsi show review
 ```
 
-指定安装目录或可执行程序时，检查与运行使用相同参数。若本机发现了无法识别的启动脚本，将原生程序所在目录放在 `PATH` 前面，或在评测文件中设置 `runtime.path`。Greedy 平分保留当前候选。交付成果位于 `.rsi/experiments/review/result/`。参见[编辑权限](../../docs/users/guides/configuration_zh.md#选择允许优化的资源)、[独立复测](../../docs/users/guides/running-experiments_zh.md#独立复测-harness-候选)和[成果交付](../../docs/users/guides/harness-delivery_zh.md)。
+指定安装目录或可执行程序时，检查与运行使用相同参数。若本机发现了无法识别的启动脚本，将原生程序所在目录放在 `PATH` 前面，或在评测文件中设置 `runtime.path`。Greedy 策略仅在新候选得分更高时替换当前最优候选。交付成果位于 `.rsi/experiments/review/result/`。参见[编辑权限](../../docs/users/guides/configuration_zh.md#选择允许优化的资源)、[独立复测](../../docs/users/guides/running-experiments_zh.md#独立复测-harness-候选)和[成果交付](../../docs/users/guides/harness-delivery_zh.md)。
 
 ## DSH 联合优化
 

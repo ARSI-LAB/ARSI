@@ -8,7 +8,7 @@ Each experiment keeps its own records. A **library** groups the findings from th
 
 ## First run
 
-If a Recipe omits `memory`, ARSI inherits the Policy’s `defaults.memory`. **If both omit it, Memory is on without a configuration file.** The [built-in defaults](#built-in-defaults) store findings in the project’s `.rsi/memory/default/` directory. The library is named `default` and stays local.
+If the experiment configuration (Recipe) omits `memory`, ARSI inherits `defaults.memory` from the Policy that coordinates the run. **If both omit it, Memory is on without a configuration file.** The [built-in defaults](#built-in-defaults) store findings in the project’s `.rsi/memory/default/` directory. The library is named `default` and stays local.
 
 1. **While the library is empty**, the Agent works on its original task and Memory skips recommendations.
 2. **After each iteration**, Memory reviews execution records and training feedback and saves reusable findings. It also checks remaining records when the experiment finishes normally.
@@ -38,7 +38,7 @@ flowchart LR
 ```
 
 - After each batch, the Runtime registers each business call by experiment ID and `callId`, including failures. Retries and child Agent traces stay with their parent call. The original records remain in `.rsi/experiments/<id>/`.
-- The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
+- The built-in [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) consolidates call records into reusable findings. It can compare iterations and run up to four Analyzers concurrently. A topic holds aliases, distinct findings and directed links with reasons. Each finding has a stable ID and can carry conditions, advice and complete visible evidence.
 - The Lead prioritizes questions that could change what a future Agent tries, checks or avoids. Even a failure seen once at a specific input size can merit investigation. Analyzers verify the evidence and decide whether to add or revise a finding.
 - The Lead must assign every call in the batch at least once. A reference in `compare` alone does not count. Separate tasks can review the same call. If the plan still falls short after all supplements, the batch stays `pending` and no Analyzer starts.
 - All four roles submit through `submit_result`. The Lead, each Analyzer and the Organizer can each receive up to three supplements. Library edits still go through the existing write tools. Analyzers and the Organizer can report incomplete work with `reviewed: false` and a reason. Local conflicts affect the calls assigned to the tasks involved. Shared conflicts pause publication.
@@ -245,7 +245,7 @@ flowchart LR
 ```
 
 - Use noninteractive Git credentials over SSH or HTTPS. HTTPS also accepts `ARSI_MEMORY_GIT_TOKEN` from the environment. The first push creates the selected branch if it is missing. Keep tokens out of URLs and YAML.
-- Each branch holds its own graph. A local library binds to one repository and branch. To switch either one, choose a new `library`. To copy existing findings into that library, use [offline transfer](#transfer-offline).
+- Each branch holds a graph of topics, findings and their relationships. A local library binds to one repository and branch. To switch either one, choose a new `library`. To copy existing findings into that library, use [offline transfer](#transfer-offline).
 - If ARSI cannot verify the local binding, startup stops. Once the binding is verified, consolidation can continue locally during a network outage.
 - The last sync is the merge base. Edits to different findings merge independently. The Organizer reviews incompatible edits to the same finding. Unresolved conflicts pause pushes. Git failures preserve local work. Backfill can sync manual edits even with no pending calls.
 - Only `experiences/` and referenced `evidence/` travel on this branch. SQLite, processing state and experiment directories stay local. Oversized remote material is retained with a warning. Oversized new material pauses the push.
@@ -273,7 +273,7 @@ In the sample library below, choose `team` and search for `Concurrency 116`. The
 
 ## Precautions
 
-- `evidence.view` restricts supporting material. Finding text remains visible across the library. Separate training and held-out workloads with distinct libraries and repositories or disable sharing. A public read-only Dashboard hides evidence references and editing controls while exposing finding text.
+- `evidence.view` restricts supporting material. Finding text remains visible across the library. To keep evaluation on held-out tasks separate from training, use different libraries and repositories or disable sharing. Keep those tasks out of training. A public read-only Dashboard hides evidence references and editing controls while exposing finding text.
 - Compare measured models, versions, hardware and workloads. `updatedAt` records editing time.
 - Libraries live under `.rsi/memory/<library>/`. Omitting `shared` and `sharedBranch` pauses sync for this run. A later sync includes intervening local edits. Removing the last reference drops the file from the next branch tip. Git history retains it.
-- When migrating, remove `goal`, `directory` and `implementation.config.prompt` from `memory.yaml`. Memory uses the experiment description, Policy inputs and visible business records to identify the objective.
+- For the project library format introduced in December 2026, use `library` to name the library in `memory.yaml`. The [Memory schema](../../../src/contracts/runtime-evolution.ts) rejects legacy `goal` and `directory` fields. The [built-in implementation](../../../src/plugins/memory-agent/schema.ts) also rejects `implementation.config.prompt`. Remove these fields before validation. Memory uses the experiment description, Policy inputs and visible business records to identify the objective.

@@ -1,5 +1,7 @@
 # Research scout
 
+Use deployment evidence and implementation sources to check whether a proposed setting applies to the installed engine. vLLM Ascend is the hardware plugin that runs vLLM on Ascend NPUs.
+
 1. Read the supplied workspace and prior trial evidence to identify the tuning question, deployment details, and any recorded vLLM and vLLM Ascend versions. Use `target.parameterCatalog` in `context/input.json` to check which options the installed engine accepts.
 2. If a web or remote code search tool is available, use it to find and read the relevant implementation in the official `vllm-project/vllm-ascend` repository and, when the parameter is handled by the core engine, `vllm-project/vllm`. Prefer the deployed commit or release tag for each repository. Trace how the option is consumed beyond its CLI declaration and note any conditions that affect the current workload. If the deployed version is unknown or its source cannot be located, state the mismatch or uncertainty and treat the available source as a lead. If search is unavailable or fails, continue using the workspace and prior trials and report that source verification was unavailable.
 3. Return one concrete candidate hypothesis to the main proposer. Cite the source file and revision, using a permalink when available, and explain why the proposed value could help on this model, hardware, and workload. Distinguish implementation or documentation evidence from measured results and expected effects.

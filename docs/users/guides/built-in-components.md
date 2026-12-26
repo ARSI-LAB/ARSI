@@ -2,7 +2,7 @@
 
 English | [简体中文](built-in-components_zh.md) · [Getting started](../getting-started.md)
 
-This guide explains the roles and combinations of built-in Policies and plugins so you can choose components for an experiment.
+A Policy coordinates the steps of an experiment. Plugins carry out individual operations. Use this guide to choose a Policy and the plugins to bind in your experiment configuration (Recipe).
 
 Use these commands to inspect the available components:
 
@@ -26,17 +26,17 @@ Choose a built-in Policy for your optimization needs; see its README for configu
 | `policy.parameter-grid`                                        | Try predefined parameter combinations one by one to select a better inference service configuration.            | [README](../../../examples/artifacts/inference/parameter-grid/README.md) |
 | `policy.parameter-optuna`                                      | Use evaluation feedback to search parameters and improve inference service performance within a limited budget. | [README](../../../examples/artifacts/inference/parameter-tpe/README.md)  |
 | `policy.operator-search`                                       | Optimize Triton-Ascend and Ascend C kernels using correctness checks and performance feedback.                               | [Triton-Ascend](../../../examples/artifacts/kernel/transpose-copy-triton/README.md) / [Ascend C](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.md)    |
-| `policy.gym-rsi`                                               | Run Gym training search, then gate the frozen candidate with Gym's locked holdout.                            | [README](../../../examples/harness/dsh-gym-gaia/README.md)              |
+| `policy.gym-rsi`                                               | Run Gym training search, then gate the frozen candidate with a fixed set of Gym tasks reserved for final evaluation.                            | [README](../../../examples/harness/dsh-gym-gaia/README.md)              |
 
 Agent, Grid, and Optuna each evaluate the initial configuration once before search. Supply a configuration that can start the service and reserve one evaluation run for the baseline. A baseline evaluation failure stops the experiment.
 
-`policy.parameter-agent` invokes `evaluator.inferencebench` directly for each candidate, serially. A confirmed, cleaned startup failure records a failed Measurement and rejects that candidate. SDK measurement failures, cancellation, incomplete collection or unconfirmed cleanup stop the experiment. A failed baseline cannot seed the search. With its default `selector.inference`, the Policy can retain an improved candidate before all performance targets are met. Its output keeps the incumbent `candidateRef` and `measurementRef`; `candidateFeasible` reports whether it satisfies the configured constraints, including when `status` is `no-feasible-configuration`.
+`policy.parameter-agent` invokes `evaluator.inferencebench` directly for each candidate, serially. A confirmed, cleaned startup failure records a failed evaluation (Measurement) and rejects that candidate. SDK measurement failures, cancellation, incomplete collection or unconfirmed cleanup stop the experiment. A failed baseline cannot seed the search. With its default `selector.inference`, the Policy can retain an improved candidate before all performance targets are met. Its output keeps the incumbent `candidateRef` and `measurementRef`; `candidateFeasible` reports whether it satisfies the configured constraints, including when `status` is `no-feasible-configuration`.
 
 ## Loop components
 
 | Role          | Built-in component                              | Purpose                                                                                                                  | Typical use                                                                             |
 | ------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------- |
-| Application   | [`application.harness`](#application)       | Manage Harness file versions and execution instances.                                                               | Optimize prompts, skills, and Agent code.                                               |
+| Application   | [`application.harness`](#application)       | Manage file versions and execution instances of the [Harness](harness-delivery.md).                                                               | Optimize prompts, skills, and Agent code.                                               |
 | Application   | [`application.inference`](#application)         | Manage inference configuration versions and service instances.                                                           | Tune batching, concurrency, and other service parameters.                               |
 | Application   | [`application.kernel`](#application)            | Manage Triton-Ascend and Ascend C source versions and evaluation workspaces.                                                          | Optimize NPU kernel code.                                                               |
 | Proposer      | `proposer.agent`                                | Use a model to edit files based on optimization goals and execution evidence.                                            | Improve prompts, skills, or code.                                                       |
@@ -48,7 +48,7 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 | Evaluator     | `evaluator.inferencebench`                      | Benchmark inference services and measure throughput, latency, and other metrics.                                         | Compare the performance of service configurations.                                      |
 | Evaluator     | `evaluator.operatorbench`                       | Use the Evaluator SDK to check correctness, measure latency, and optionally collect profiling data.                      | Check whether kernel changes are correct and faster.                                    |
 | Evaluator     | `evaluator.gym` (`mode: evaluate`)               | Send the candidate directory, digest, and kind to Gym and record its measurements.                                        | Measure Harness candidates on Gym training or validation splits.                    |
-| Evaluator     | `evaluator.gym` (`mode: promote`)                | Compare the frozen candidate and incumbent on Gym's locked holdout.                                                       | Apply a strict-improvement release gate after search.                                  |
+| Evaluator     | `evaluator.gym` (`mode: promote`)                | Compare the frozen candidate and incumbent on a fixed set of Gym tasks reserved for final evaluation.                                                       | Apply a strict-improvement release gate after search.                                  |
 | Selector      | `selector.metric`                               | Compare candidates using specified metrics and constraints.                                                              | Select a better version by success rate, throughput, latency, or other numeric results. |
 | Selector      | `selector.inference`                            | Improve constraint violations before optimizing the primary metric within the targets.                                   | Tune inference performance while retaining useful progress toward latency targets.      |
 | Selector      | `selector.artifact`                             | Use a model to review anonymously presented reports or other deliverables against a rubric.                              | Submit the winning label with `select` and explain the choice in the final reply.                                                   |
@@ -73,11 +73,11 @@ An Application initializes candidate versions, validates and commits changes, an
 
 `application.kernel` requires `application.config.format` to be `triton-ascend` or `ascendc`. Both formats use the Python `entryFile` in the baseline to expose a callable `kernel_function`. For Ascend C, this adapter builds or loads the implementation and launches the device kernel according to the task's calling convention.
 
-A recorded kernel task accepts `float16`, `bfloat16`, `float32`, `int32`, and `int64` inputs. Declare each input’s recorded dtype. The output contract accepts `float16`, `bfloat16`, and `float32`.
+A recorded kernel task accepts `float16`, `bfloat16`, `float32`, `int32`, and `int64` inputs. Declare each input's recorded dtype. The output contract accepts `float16`, `bfloat16`, and `float32`.
 
 `policy.operator-search` loads prompts from `prompts-triton/` or `prompts-ascendc/` according to the kernel format. To override the Proposer or Summarizer prompts, set `bindings.proposer.config.promptsDirectory` or `bindings.summarizer.config.promptFile` in the Recipe.
 
-For Triton, a static work-partition diagnosis can lead to coordinated grid and kernel changes within the Target. Removing a loop requires a single iteration across all supported calls. Metrics proposals start from the verified incumbent and use failed attempts as history. Repair starts from the failed candidate.
+For Triton, a static work-partition diagnosis can lead to coordinated grid and kernel changes within the Target. For example, remove a loop only if it runs exactly once for every supported call. When optimizing metrics, start from the verified incumbent and use failed attempts as history. When repairing a failure, start from the failed candidate.
 
 ### Change scope (Target)
 

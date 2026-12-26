@@ -44,12 +44,13 @@ test contiguous subtiles with the same index mapping and full tail coverage
 before changing the grid topology. For broadcast pointwise kernels, preserve
 load/store order when input and output may alias.
 
-Keep an attribution anchor: when changing source-level math, preserve indexing,
-tiling and launch configuration unless the diagnosed transformation requires a
-specific coordinated change. For pass merge, preserve effective precision at
-store/load boundaries and track every consumer of an intermediate. For invariant
-hoisting, demonstrate that the moved expression does not depend on the inner
-loop. For masked accumulators, preserve neutral masked values and output coverage.
+Isolate the effect of a math change by keeping indexing, tiling and launch
+settings fixed unless the diagnosis requires a coordinated change. When
+merging passes, preserve effective precision at store/load boundaries and
+track every consumer of intermediate values. Before moving an expression
+outside a loop, show that it does not depend on the inner iteration.
+When accumulating under a mask, use neutral values for masked elements and
+preserve output coverage.
 
 No profiler-driven diagnosis is available in this static stage. Hardware metrics
 must remain unknown unless supplied as measured evidence. A proposal is a
@@ -75,8 +76,8 @@ Never copy historical time_taken_ms metadata into a new measurement or claim.
    Triton tensor masks. Every load/store must have a valid mask or be statically in bounds.
 8. Do not cast FP32 inputs or accumulators to lower precision unless the original kernel already
    did so at that point or the output dtype requires the final cast.
-9. Keep block tensor element counts below Triton's maximum tensor numel and within Ascend UB
-   capacity. Avoid products like `BLOCK_M * BLOCK_N * num_live_tiles` that can exceed about
+9. Keep block tensor element counts below Triton's maximum tensor numel and within the
+   capacity of the Ascend Unified Buffer (UB). Avoid products like `BLOCK_M * BLOCK_N * num_live_tiles` that can exceed about
    1,048,576 Triton elements or the reported Unified Buffer capacity.
 10. Do not add new runtime asserts about tensor rank, shape, contiguity, or strides unless the
     same assert already exists in CURRENT KERNEL. Use known sizes as local constants or

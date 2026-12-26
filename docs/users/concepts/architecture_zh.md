@@ -4,11 +4,11 @@
 
 arsi（Recursive Self-Improvement）是面向 Agent 和 AI 基础设施的插件化自演进实验框架。
 
-- Configuration（实验配置）指定要优化的对象、执行流程、插件和预算；
+- Configuration（实验配置）指定要优化的对象、执行流程、插件和预算。
 - RSI Core（执行核心）会根据配置运行并管理 Experiment（实验），记录实验状态与结果。
 - 同一套 RSI Core 可以通过不同的 Configuration 运行不同的 Experiment。
 
-![arsi 架构图](../assets/rsi-architecture-handdrawn.png)
+![Recipe 和 Policy 驱动 RSI Core 编排候选生成、评测与选择，Memory 和 Reflection 利用执行证据指导后续迭代](../assets/rsi-architecture-handdrawn.png)
 
 ## 核心概念
 
@@ -18,7 +18,9 @@ arsi（Recursive Self-Improvement）是面向 Agent 和 AI 基础设施的插件
 | Plugin（插件）                 | 实现提案、评测、选择、Memory 维护或 Reflection 提案生成等一项公开能力。             |
 | Policy（策略）                 | 通过 YAML 数据流编排调用、状态、条件、循环和停止规则。                              |
 | Recipe（实验配方）             | 选择 Application 和 Policy，提供配置与绑定，设置实验预算。                          |
-| Runtime 与 Manager（执行核心） | 注册插件与 Policy、编译数据流；管理事实、预算、调用收据、实例租约、版本启用和恢复。 |
+| RSI Core（Runtime 与 Manager） | 注册插件与 Policy、编译数据流；管理事实、预算、调用回执、实例租约、版本启用和恢复。 |
+
+一份**调用回执**记录一次调用及其结果，供 Manager 在恢复时核对执行情况。**实例租约**允许调用方临时使用某个候选的执行资源，直到实例释放。
 
 ## Contract、Schema 与 Binding
 
@@ -55,7 +57,7 @@ arsi（Recursive Self-Improvement）是面向 Agent 和 AI 基础设施的插件
 | Artifact（制品）    | 不可变的已保存内容。例如 JSON 文档或文件树快照。候选文件和证据内容都可以保存为制品。                                               |
 | Measurement（测量） | 与候选关联的评测记录，包括执行状态、覆盖率、评测条件、指标和证据引用。                                                                      |
 
-步骤之间传递 `candidateRef`、`artifactRef`、`measurementRef` 等标识，分别用来找到对应的候选、保存内容和评测记录。数据定义见 [Candidate 模型](../../../src/contracts/models/candidate.ts)和 [Measurement 模型](../../../src/contracts/models/measurement.ts)。
+步骤之间传递 `candidateRef`、`artifactRef`、`measurementRef` 等标识，分别用来定位对应的候选、保存内容和评测记录。数据定义见 [Candidate 模型](../../../src/contracts/models/candidate.ts)和 [Measurement 模型](../../../src/contracts/models/measurement.ts)。
 
 ## RuntimeContext
 

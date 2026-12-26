@@ -2,9 +2,11 @@
 
 English | [简体中文](doctor_zh.md) · [Getting started](../getting-started.md)
 
+Run `arsi doctor` before an experiment to check the configuration, inputs and runtime prerequisites. Use the report to identify which component needs attention.
+
 ## 1. Purpose
 
-`arsi doctor` checks whether an experiment's configuration, inputs and supported runtime prerequisites are ready before you start it. Use it after preparing a Recipe, changing components, models or credentials, or moving an experiment to another environment.
+Check the Recipe (the experiment configuration) after changing components, models or credentials, and again when moving to another environment.
 
 ```sh
 arsi doctor my-experiment/recipe.yaml
@@ -12,7 +14,7 @@ arsi doctor my-experiment/recipe.yaml
 
 - From a source checkout, run `pnpm build` first. Set the environment variables required by the selected components before running `pnpm arsi doctor my-experiment/recipe.yaml`.
 - For `baseline.artifactRef`, copy the baseline to the target experiment (`readJson` from the source, `putJson` in the target) and use the same `--id` for `arsi doctor` and `arsi run`. Alternatively, point `baseline.directory` to an exported snapshot.
-- `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible bindings, proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
+- `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible [bindings](../concepts/architecture.md#contract-schema-and-binding), proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
 
 ### Node.js SDK
 
@@ -23,7 +25,17 @@ const { checks } = await doctor('my-experiment/recipe.yaml');
 const failures = checks.filter((check) => check.status === 'failed');
 ```
 
-Pass an optional second argument to select extension directories (`pluginDirectories`), set the extension home (`homeDirectory`), override the project root or runtime directory (`rootDirectory`, `directory`), select the experiment for baseline artifacts (`experimentId`), or supply an `AbortSignal` (`signal`).
+The optional second argument is a `DoctorOptions` object. All fields are optional.
+
+| Field | Type and behavior when omitted |
+| --- | --- |
+| `pluginDirectories` | Array of additional extension paths, relative to the working directory. Defaults to an empty list. |
+| `homeDirectory` | Extension home path, default `~/.arsi`. Pass `false` to skip home extensions. |
+| `rootDirectory` | Project root path, defaulting to the current working directory. |
+| `directory` | Runtime data path, defaulting to `.rsi` under the project root. |
+| `experimentId` | String identifying the experiment to read baseline artifacts from. Omit it if the baseline needs no experiment store. |
+| `native` | Installation overrides. Optional strings `home` and `executable` specify paths. Optional `scope` is `user` or `project`. Omit for normal discovery. |
+| `signal` | An `AbortSignal` for cancellation. Without one, the caller cannot cancel the check through this option. |
 
 On cancellation, `doctor()` awaits runtime disposal and rejects with `signal.reason`. If cleanup also failed, the error carries the abort reason in `interruption` and the cleanup failure in `cause` (an `AggregateError` for multiple failures). A bounded probe that ignores cancellation may still be running after its 15-second grace period, even when the call has rejected.
 
@@ -104,13 +116,13 @@ Review unchecked results even when the exit code is zero. Exit codes apply to bo
 
 ## 3. Checks for built-in components
 
-The following built-in implementations provide a `rsi/doctor` handler. Doctor checks the components selected by the effective Recipe.
+The following built-in implementations provide a `rsi/doctor` handler. `doctor` checks the components selected by the effective Recipe.
 
 ### Applications and Agents
 
 | Implementation            | Checks performed                                                                                                                                                                                                                                                     |
 | ------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `application.harness` | 1. Check that the target definition, baseline and required files are readable.<br>2. Initialize the application and validate the Harness contents.<br>3. Acquire a temporary instance, read its contents, release it and confirm cleanup.                        |
+| `application.harness` | 1. Check that the target definition, baseline and required files are readable.<br>2. Initialize the application and validate the [Harness](harness-delivery.md#choose-the-program-and-the-edit-permissions) contents.<br>3. Acquire a temporary instance, read its contents, release it and confirm cleanup.                        |
 | `application.kernel`      | 1. Check the target definition, baseline and kernel source files.<br>2. Initialize the application and validate the kernel source structure.<br>3. Acquire a temporary instance, read its source, release it and confirm cleanup.                                    |
 | `application.inference`   | 1. Check the target definition and baseline inputs.<br>2. Check the local launch command, working directory and resources, or the remote controller interpreter, script and parameter file.<br>3. Validate the credential environment variables and launch settings. |
 | `agent.pi`                | 1. Validate the model, service address, credentials and token limits.<br>2. Connect to the model service from the RSI process and confirm that its model list contains the selected model. A proxy may accept aliases absent from its model list. This check queries the list without sending an inference request. |
@@ -124,7 +136,9 @@ For `application.inference`, Recipe loading checks that `healthcheck.path` and `
 
 ### Proposers, Memory, Reflection and Selectors
 
-Doctor checks the configurations of enabled runtime evolution modules, the selected local Memory library, and the selected Agent. When `memory.experience` or `reflection.agent` omits `implementation.config.agentRef`, Doctor checks the Policy’s sole declared `contract.agent` binding. If the Policy declares zero or multiple Agent bindings, Doctor checks the synthesized `_evolutionAgent` (`agent.pi`) used by that module. Disabled modules skip resource loading. For Reflection, `proposer: '*'` selects the named binding's configured local resources, including `prompt`, `skills` directories and `subagents` prompt files. When the selection includes a built-in resource, Doctor adds an export note to `reflection.targets`.
+Use the [component table](built-in-components.md) to match each ID in the report to its role. Proposers suggest changes, Selectors compare candidates, and Evaluators measure their performance.
+
+`doctor` checks the configurations of enabled runtime evolution modules, the selected local Memory library, and the selected Agent. When `memory.experience` or `reflection.agent` omits `implementation.config.agentRef`, `doctor` checks the Policy's sole declared `contract.agent` binding. If the Policy declares zero or multiple Agent bindings, `doctor` checks the synthesized `_evolutionAgent` (`agent.pi`) used by that module. Disabled modules skip resource loading. For Reflection, `proposer: '*'` selects the named binding's configured local resources, including `prompt`, `skills` directories and `subagents` prompt files. When the selection includes a built-in resource, `doctor` adds an export note to `reflection.targets`.
 
 | Implementation              | Checks performed                                                                                                                                                                                                                |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -157,13 +171,13 @@ Read `sdk-doctor.details` for native checks and network evidence. `sdk.coverage`
 
 ## 4. Connecting custom components
 
-Subscribe to `rsi/doctor` in the component’s `create(config, ctx)`. See [Write a plugin](writing-plugins.md).
+Subscribe to `rsi/doctor` in the component's `create(config, ctx)`. See [Write a plugin](writing-plugins.md).
 
 ### Write the diagnostic handler
 
 Import `OperationDoctor<C>`, `DoctorContext<C>` and `DoctorRule` from `arsi/contracts` or `arsi`.
 
-- Each temporary instance owns its handler. The `doctor` command supplies each binding’s effective configuration.
+- Each temporary instance owns its handler. The `doctor` command supplies each binding's effective configuration.
 - When a component has no `rsi/doctor` subscription, the framework still runs the common checks and marks the component-specific `plugin` check as `unchecked`.
 
 | Type                 | Purpose                                                                                                                                         |
@@ -229,9 +243,9 @@ Build the extension and load its `index.mjs` with the CLI.
 arsi doctor my-experiment/recipe.yaml --plugin-dir ./my-extension
 ```
 
-## 5. Doctor time limits
+## 5. `doctor` time limits
 
-Doctor checks bindings sequentially. The command's total duration depends on the checks and cleanup. RSI checks and Evaluator SDK probes have separate timers.
+`doctor` checks bindings sequentially. The command's total duration depends on the checks and cleanup. RSI checks and Evaluator SDK probes have separate timers.
 
 | Operation or check ID                               | Limit                                                                  | Scope                                                                                                                                                  |
 | --------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |

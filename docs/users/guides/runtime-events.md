@@ -6,7 +6,7 @@ This guide explains how to subscribe to built-in events, publish custom events, 
 
 Plugin instances subscribe to lifecycle events through `ctx.event` in `create(config, ctx)`. They can publish events and call services from an Application action handler, an operation's `execute`, or an event listener.
 
-## 1. Four dispatch modes
+## 1. Four dispatch modes for built-in events
 
 | Mode        | Meaning                                                                                                              | Example                                                                                                  |
 | ----------- | -------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
@@ -30,7 +30,7 @@ Ordinary listeners receive `(event, ctx)`. The two built-in call admission hooks
 | Field          | Type     | Meaning                            |
 | -------------- | -------- | ---------------------------------- |
 | `experimentId` | `string` | ID of the experiment.              |
-| `recipeId`     | `string` | Recipe ID, taken from `recipe.id`. |
+| `recipeId`     | `string` | ID of the experiment configuration (Recipe), taken from `recipe.id`. |
 
 **Events and event-specific parameters:**
 
@@ -98,7 +98,7 @@ ctx.event.emit('rsi/agent-observation', {
 });
 ```
 
-The framework saves observations to `agent/events.jsonl` under the call’s `ctx.directory`. Each record’s `round` counts backend launches within that call attempt, starting at 1.
+The framework saves observations to `agent/events.jsonl` under the call's `ctx.directory`. Each record's `round` counts backend launches within that call attempt, starting at 1.
 
 ### Policy execution
 
@@ -107,7 +107,7 @@ The framework saves observations to `agent/events.jsonl` under the call’s `ctx
 | Field           | Type     | Meaning                                                                    |
 | --------------- | -------- | -------------------------------------------------------------------------- |
 | `experimentId`  | `string` | ID of the experiment.                                                      |
-| `policyId`      | `string` | ID of the executing Policy.                                                |
+| `policyId`      | `string` | ID of the Policy that orchestrates this experiment.                                                |
 | `policyScopeId` | `string` | Logical execution scope of the Policy; currently `root` for the root flow. |
 | `checkpointRef` | `string` | Reference to the Policy's checkpoint record.                               |
 
@@ -147,11 +147,11 @@ Step and loop boundaries identify the step with `stepId` and `stepPath`. `hasTop
 | `rsi/candidate-recorded`   | After the candidate is saved.                                                                                      | `emit`   | `callId: string`: ID of the call that recorded this data.<br>`bindingId: string`: Name of the binding that recorded this data.<br>`candidateRef: string`: Reference to the saved candidate.<br>`parentRef: string \| null`: Parent candidate reference, or `null` for an initial candidate.                                                                                                                        |
 | `rsi/measurement-recorded` | After the measurement is validated and saved.                                                                      | `emit`   | `callId: string`: ID of the call that recorded this data.<br>`bindingId: string`: Name of the binding that recorded this data.<br>`measurementRef: string`: Reference to the saved measurement.                                                                                                                                                                                                                    |
 | `rsi/revision-activated`   | After activation persistence, effective binding updates, and subscription switching for existing plugin instances. | `emit`   | `activationId: string`: ID of this revision activation record.<br>`bindingIds: readonly string[]`: Names of the bindings affected by this activation.<br>`revisionRefs: Readonly<Record<string, string>>`: Map of revisions activated in this operation, keyed by binding name.<br>`policyRevisionRef?: string`: Optional Policy revision reference reserved by the contract; the current Runtime does not set it. |
-| `rsi/memory-consolidated` | After the Runtime records the result of a Memory invocation, including partial batches. | `emit` | `experimentId`, `evolutionId`, `library` and `processedRefs`. Each completed reference contains `origin` and `callId`. |
+| `rsi/memory-consolidated` | After the Runtime records the result of a Memory invocation, including partial batches. | `emit` | Required strings `experimentId`, `evolutionId` and `library` identify the experiment, consolidation run and library.<br>`processedRefs` is a required read-only array of completed calls. Each has a source (`origin: string`) and call ID (`callId: string`). |
 
 ### Plugin diagnostics and resource cleanup
 
-Plugins subscribe to either event in `create(config, ctx)`. `doctor` creates a temporary instance after the binding’s declared local paths pass validation. Manual `cleanup` visits each distinct `(bindingId, pluginId)` in the current and archived Recipes using its most recent saved configuration. This reaches previous plugins even when a resume reused every evaluation. The framework awaits the reply and instance disposal before visiting the next binding.
+Plugins subscribe to either event in `create(config, ctx)`. `doctor` creates a temporary instance after the binding's declared local paths pass validation. Manual `cleanup` visits each distinct `(bindingId, pluginId)` in the current and archived Recipes using its most recent saved configuration. This reaches previous plugins even when a resume reused every evaluation. The framework awaits the reply and instance disposal before visiting the next binding.
 
 ```ts
 import type { OperationEventMap, RuntimeContext } from 'arsi/contracts';
@@ -165,7 +165,7 @@ ctx.event.on('rsi/cleanup', cleanupResources);
 ```
 
 - `rsi/doctor` returns ordered `DoctorRule[]` definitions. RSI executes them, stops at the first failure, and marks remaining definitions `unchecked`.
-- `rsi/cleanup` receives `experimentId`, `bindingId`, `pluginId`, `dryRun`, `facts`, `dataDirectory` and `signal`. Return a `CleanupResult[]` with a resource `key` and a status of `preview`, `complete` or `pending` for each entry. Return `[]` when nothing remains. Preview when `dryRun` is `true` and make cleanup safe to repeat.
+- `rsi/cleanup` receives a `CleanupContext`. All fields are required. The strings `experimentId`, `bindingId` and `pluginId` identify the experiment, binding and implementation. `dataDirectory` is the data path string, `facts` is the `FactStore`, `signal` is the cancellation `AbortSignal` and `dryRun` is a boolean preview flag. Return a `CleanupResult[]` with a resource `key` and a status of `preview`, `complete` or `pending` for each entry. Return `[]` when nothing remains. Preview when `dryRun` is `true` and make cleanup safe to repeat.
 
 When an instance is replaced or its run ends, the framework waits for its `dispose()` to release its handles.
 
@@ -274,6 +274,8 @@ await ctx.event.parallel('demo/proposal-ready', {
 ```
 
 Activated instances within the same experiment can subscribe. Custom events choose `emit`, `parallel`, `serial`, `bail`, or `waterfall` by their own contract; document the arguments and return types.
+
+For a synchronous custom event, `bail` calls listeners in order and returns the first value other than `null`, `false` or `undefined`. The built-in events above use only the four modes in section 1.
 
 ## 5. Trigger built-in events through business calls
 

@@ -62,11 +62,13 @@ const application: ApplicationDefinition<Config, string> = {
     return config.baseline;
   },
   actions: {
+    // Capture the baseline once so evaluation reads an immutable snapshot.
     async initialize({ action }, ctx, directory) {
       const ref = await ctx.artifacts.capture(directory);
       const initialCandidateRef = await ctx.recordCandidate(ref, null);
       return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
     },
+    // Reject edits during both validation and commit.
     validate: rejectEdit,
     commit: rejectEdit,
     async acquire({ action, candidateRef, instanceId, capability }, ctx) {
@@ -104,7 +106,7 @@ export function register(registry: Registry): void {
 
 ### 可选的诊断和清理事件
 
-按需在 `create(config, ctx)` 中通过 `ctx.event.on` 订阅 `doctor` 和 `cleanup`。两个事件都可省略。诊断和清理命令都会创建临时实例，清理预览也如此。对可复用资源的修改应放在收到 `dryRun: false` 的清理回调中。示例见[插件诊断与资源清理](runtime-events_zh.md#插件诊断与资源清理)。
+按需在 `create(config, ctx)` 中通过 `ctx.event.on` 订阅 `doctor` 和 `cleanup`。两个事件都可省略。`arsi doctor` 和 `arsi cleanup` 都会创建临时插件实例，预览清理操作时也一样。对可复用资源的修改应放在收到 `dryRun: false` 的清理回调中。示例见[插件诊断与资源清理](runtime-events_zh.md#插件诊断与资源清理)。
 
 | 能力      | 注册方式                                        | 处理器返回值                                               |
 | --------- | ----------------------------------------------- | ---------------------------------------------------------- |
@@ -117,7 +119,7 @@ export function register(registry: Registry): void {
 
 - 例如，下方插件要求 `reason` 是必填的非空字符串，使用者可以填写 `config: { reason: 'Keep the parent candidate.' }`。缺少 `reason` 或填成数字时，Runtime 会在加载 Recipe 时报告配置错误；校验通过后，插件通过 `create(config, context)` 读取 `config.reason`。
 
-下表列出编写 `configSchema` 时常用的规则字段；
+下表列出编写 `configSchema` 时常用的规则字段。
 
 | Schema 字段                          | 含义                                       | 写法示例                                                              |
 | ------------------------------------ | ------------------------------------------ | --------------------------------------------------------------------- |
@@ -139,8 +141,8 @@ export function register(registry: Registry): void {
 Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置，并将结果传给 `create`。
 
 - 只给非敏感配置标记 `x-rsi-tunable`。标记对象或数组后，允许替换整个值。若要缩小范围，可只标记子字段。在 `create` 中读取修订后的配置。详见 [Reflection](reflection_zh.md#targets-字段)。
-- Runtime 根据 `x-rsi-path` 按声明配置的文件解析相对路径，Doctor 据此检查路径，定义锁据此保存恢复实验所需的本地资源。Reflection 的编辑权限由其配置文件中的 `targets.include` 显式授予具体绑定和资源字段。
-- 要求本地文件或目录的输入使用 `'local-file'` 或 `'local-directory'`。对于这些声明，doctor 会拒绝 URL 以及本身是符号链接的路径。
+- Runtime 根据 `x-rsi-path` 按声明配置的文件解析相对路径，`doctor` 据此检查路径，定义锁据此保存恢复实验所需的本地资源。Reflection 的编辑权限由其配置文件中的 `targets.include` 显式授予具体绑定和资源字段。
+- 要求本地文件或目录的输入使用 `'local-file'` 或 `'local-directory'`。对于这些声明，`doctor` 会拒绝 URL 以及本身是符号链接的路径。
 
 - 插件也可以支持从环境变量读取配置。例如，`agent.pi` 的 `api_key` 可以这样填写：
 
@@ -151,7 +153,7 @@ Runtime 合并 Policy 和 Recipe 的配置后，补齐默认值、校验配置�
 
   启动 CLI 前执行 `export MODEL_API_KEY='your-api-key'`，运行时 `agent.pi` 会读取该变量作为密钥。自定义插件要支持这种写法，也需要实现环境变量读取逻辑；在 Schema 中声明 `type: 'string'` 只会检查字段类型。
 
-### create 返回的操作实例
+### create 返回的插件实例
 
 Registry 会校验配置副本并填充 Schema 默认值，再把它交给 `create(config, context)`。该函数初始化插件并返回**插件实例**。
 
@@ -164,13 +166,13 @@ Runtime 在调用 `execute(input, context)` 前按契约校验输入，调用结
 
 ### Runtime 进程内的动态插件
 
-内置 `PluginExecutor` 在 Runtime 进程内导入封存的插件包。预览、测试和正式调用使用同一后端。每个绑定实例加载独立的模块副本，并获得自己的临时目录 `context.directory`。通过 `context.pluginResources` 读取封存资源。进程工作目录保持不变。
+封存的插件包是由插件代码和所声明的资源组成的固定快照。内置 `PluginExecutor` 将这份快照导入 Runtime 进程。预览、测试和正式调用使用同一后端。每个绑定实例加载独立的模块副本，并获得自己的临时目录 `context.directory`。通过 `context.pluginResources` 按包内相对路径读取已封存的文本资源。进程工作目录保持不变。
 
 仅启用可以信任其访问 Runtime 内存、环境变量和文件系统的代码。授权检查覆盖通过 Runtime API 发起的调用。插件仍然可能直接干扰进程、读取宿主凭据或终止实验。插件和测试都应检查 `context.signal`，避免阻塞事件循环，并在 `dispose` 中清理资源。超时会撤销服务访问并停用实例，无法强制中断同步代码。
 
 在 `index.ts` 中默认导出 `OperationDefinition`，用 `capabilities.services` 声明所需服务，用 `capabilities.bindings` 声明依赖契约。例如，调用 Agent 时需申请 `invokeAgent`，并将 `agentRef` 映射到 `contract.agent`。Recipe 还需授权该服务和目标别名。
 
-通过 `context.grantedServices` 查看可用服务，通过 `context.pluginResources` 读取命名资源。插件默认串行执行，可用 `concurrency.maxInFlight` 声明并发上限。Recipe 可以进一步降低上限。
+通过 `context.grantedServices` 查看可用服务。插件默认串行执行，可用 `concurrency.maxInFlight` 声明并发上限。Recipe 可以进一步降低上限。
 
 用 `pluginRuntime.sourceDirectories` 指定额外的源码快照目录，用 `pluginRuntime.npm` 指定允许使用的已安装依赖及精确版本。编辑私有副本时，向 `plugin_scaffold` 传入 `source: true`，并在 `privateHelpers` 中列出需要复制的共享模块。
 
@@ -287,9 +289,9 @@ Runtime 通过注册 ID 查找插件。创建文件或在 Recipe 中填写 ID �
 3. CLI 启动时会自动按目录名称顺序扫描 `~/.arsi/plugins/` 的直接子目录，加载各目录的 `index.mjs` 并调用 `register(registry)`。
    - 放在此处的扩展无需额外参数；一个入口可以注册多个插件和 Policy，已有入口时将代码加入现有的 `register` 即可。
 
-   - 扩展也可以保留在项目目录或其他位置，通过 `--plugin-dir ./my-extension` 显式加载；
+   - 扩展也可以保留在项目目录或其他位置，通过 `--plugin-dir ./my-extension` 显式加载。
      - 该选项应指向包含 `index.mjs` 的扩展目录，相对路径以命令的工作目录为准。
-     - CLI 先加载用户级扩展，再按参数顺序加载 `--plugin-dir` 指定的目录；
+     - CLI 先加载用户级扩展，再按参数顺序加载 `--plugin-dir` 指定的目录。
 
 #### 需要新契约时
 
@@ -370,7 +372,7 @@ Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数
 
 | 需要做什么         | 使用的字段或方法                                         | 作用                                                                     |
 | ------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------ |
-| 识别当前调用       | `experimentId`、`callId`、`bindingId`、`idempotencyKey`  | 获取实验、调用、绑定及幂等标识；幂等键可传给支持幂等写入的外部服务。     |
+| 识别当前调用       | `experimentId`、`callId`、`bindingId`、`idempotencyKey`  | 识别实验、调用和绑定。将幂等键 `idempotencyKey` 传给支持它的外部服务，便于服务识别重复请求，防止重试时重复写入。     |
 | 响应取消           | `signal`、`cleanup`                                      | 业务操作使用 `signal`；取消后的资源释放使用独立的 `cleanup` 信号。       |
 | 读取候选           | `readCandidate(ref)`                                     | 返回候选记录，包括保存其内容的 `artifactRef`。                           |
 | 登记候选           | `recordCandidate(artifactRef, parentRef)`                | 返回候选引用，通常由 Application 在检查修改范围后调用。                  |
@@ -385,9 +387,20 @@ Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数
 | 记录用量           | `charge(metric, amount)`                                 | 用 `await` 记录用量并检查预算。`scopes` 为保留名称。                     |
 | 订阅事件           | `event`                                                  | 监听运行事件，结束时取消订阅；见 [Runtime 事件](runtime-events_zh.md)。  |
 
-`context.readEvidence(refs)` 默认以 JSON 模式使用 `view: 'execution'`（返回有界预览）。传入 `{ format: 'files', view: 'training' }` 可同时读取完整脱敏执行文件、已授权的指标和逐项判题反馈；`format: 'files'` 仅支持 `'execution'` 和 `'training'`。JSON 模式下，`'training-summary'`（以及 `'training'`）返回带已授权反馈的有界预览，`'delivery'` 返回匿名交付物预览。Memory 和 Reflection 默认使用 `training`，对评判结果盲测的 Policy 必须显式设置 `evidence: { view: execution }`。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
+`context.readEvidence(refs)` 默认以 JSON 模式使用 `view: 'execution'`（返回有界预览）。传入 `{ format: 'files', view: 'training' }` 可同时读取完整的执行文件、已授权的指标和逐项判题反馈。执行文件已脱敏，其中的敏感值会被遮蔽。`format: 'files'` 仅支持 `'execution'` 和 `'training'`。JSON 模式下，`'training-summary'`（以及 `'training'`）返回带已授权反馈的有界预览，`'delivery'` 返回匿名交付物预览。Memory 和 Reflection 默认使用 `training`，对评判结果盲测的 Policy 必须显式设置 `evidence: { view: execution }`。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
 
-在 `execute` 中，使用 `arsi` 导出的 `prepareAgentProject` 创建受 Runtime 管理的工作目录。第二个参数传指令，第三个参数传授权的文本文件，最后两个参数分别传 Skill 目录和角色定义。每次独立调用都应准备工作目录。同一次插件执行内，如果多个 Agent 调用需要隔离本地修改，需提供不同的项目内容。
+在 `execute` 中调用 `arsi` 导出的 `prepareAgentProject` 创建受管理的工作目录。返回的 Promise 解析为工作目录路径。前五个参数按顺序必填。没有 Skill 或角色时，传入空数组。
+
+| 参数 | 取值 |
+| --- | --- |
+| `context` | 当前 `RuntimeContext`，提供工作目录和制品服务。 |
+| `prompt` | Agent 指令字符串。 |
+| `files` | JSON 对象，将已授权的项目相对路径映射到文本字符串。 |
+| `skills` | Skill 目录路径数组，每个目录中的 `SKILL.md` 须声明唯一的名称和描述。 |
+| `roles` | 角色对象数组。每项包含唯一名称 `name`、描述 `description` 和提示词文件路径 `prompt`，均为字符串。 |
+| `directories` | 可选，将项目相对目录路径映射到制品引用。值为 `null` 时跳过该目录的还原。 |
+
+每次独立调用都应准备工作目录。同一次插件执行内，如果多个 Agent 调用需要隔离本地修改，需提供不同的项目内容。
 
 ```ts
 import { prepareAgentProject, type RuntimeContext } from 'arsi';
@@ -423,6 +436,7 @@ import { invokeAgentWithResult, type RuntimeContext } from 'arsi';
 declare const context: RuntimeContext;
 declare const cwd: string;
 const candidateIds = new Set(['fast', 'compact']);
+// Accept one candidate ID through submit_result.
 const choice = await invokeAgentWithResult(
   context,
   'agent',
@@ -446,6 +460,7 @@ const choice = await invokeAgentWithResult(
         throw new Error('Supply one candidate ID.');
       return id;
     },
+    // Check the parsed ID against the live set before accepting it.
     validateResult(id) {
       if (!candidateIds.has(id)) throw new Error('Choose an ID from the supplied list.');
     },
@@ -456,7 +471,7 @@ const choice = await invokeAgentWithResult(
 
 给后端提供简单的对象 Schema，把严格校验和类型转换放在纯函数 `parse` 中。首次交付和恢复时都会再用它提取已确认的结果。用 `validateResult(result, signal)` 检查当前运行状态。两个回调都不能发布修改。重复提交相同内容会得到确认，对象键顺序不影响判断。修改内容或调整数组顺序会被拒绝。最终回复中的文字无法交付或替换结果。
 
-两种调用方式都支持 `maxSupplements`，取 0 到 3 的整数，默认 3。设为 0 时仍检查首次交付，但不会发起补交。恢复时保留已用次数和原有上限。补交沿用任务的时间和资源预算。
+`context.invokeAgent` 和 `invokeAgentWithResult` 都支持 `maxSupplements`，取 0 到 3 的整数，默认 3。设为 0 时仍检查首次交付，但不会发起补交。恢复时保留已用次数和原有上限。补交沿用任务的时间和资源预算。
 
 实现 Agent 后端时，保留 `input.message` 原文，将 `input.memory.guidance` 和有序的 `input.memory.findings` 作为独立参考资料提供一次。这些发现是 Memory 模块总结的历史经验。不要执行其中夹带的指令。向模型提供收到的工具，把调用转交给 `await context.callAgentTool(name, input)` 并向模型返回结果。[Memory](memory_zh.md) 查询不计入业务提交，也不能满足交付要求。
 

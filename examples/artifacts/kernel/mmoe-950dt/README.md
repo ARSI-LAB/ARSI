@@ -2,13 +2,13 @@
 
 English | [简体中文](README.zh-CN.md)
 
-Prepare separate Embedding-Concat and ReLU Recipes from a standalone Ascend C experiment. The kit keeps the recorded inputs, model, retrieval configuration, precision checks, evaluation timeouts and both full-call measurements. Each generated Recipe omits the top-level `budget` and the OpenCode Agent's `timeoutMs`. The Runtime still counts operations and evaluations.
+Prepare separate experiment configurations (Recipes) for Embedding-Concat and ReLU from a standalone Ascend C experiment. The kit keeps the recorded inputs, model, retrieval configuration, precision checks, evaluation timeouts and both full-call measurements. Each generated Recipe omits the top-level `budget` and the OpenCode Agent's `timeoutMs`. The Runtime still counts operations and evaluations.
 
-Each kernel gets three static attempts and ten metrics rounds in the reference export. The experiment Policy continues after no change, no new hypothesis or a plateau. A failed required profile can still end metrics search. The policy can profile one correct but rejected static candidate that is more than 5% slower than the incumbent. It also profiles each distinct, correct candidate rejected in the first nine metrics rounds so the next proposal can use the results.
+Each kernel gets three static attempts and ten metrics rounds in the reference export. Each metrics round uses profiling evidence to diagnose a bottleneck and decide whether to try a change. The experiment Policy continues after no change, no new hypothesis or a plateau. A failed required profile can still end metrics search. The Policy can profile one correct but rejected static candidate that is more than 5% slower than the incumbent. It also profiles each distinct, correct candidate rejected in the first nine metrics rounds so the next proposal can use the results.
 
 ## Build the kit
 
-Use a checkout of this RSI revision with its pnpm dependencies installed. The previous results must contain `evidence/{embedding-concat,relu}/effective-recipe.yaml` and `evidence/common/device-mapping.json`. The recorded device name and logical index supply the hardware context for both Proposers. The third argument is a local [CANNBot Skills checkout](https://gitcode.com/cann/cannbot-skills). The default revision is `2818cd2159ca0c14d4f30f70a940047862771acb`. Set `CANNBOT_SKILLS_REVISION` when building the kit to select another revision from that checkout.
+Use a checkout of this RSI revision with its pnpm dependencies installed. The previous results must contain `evidence/{embedding-concat,relu}/effective-recipe.yaml` and `evidence/common/device-mapping.json`. The recorded device name and logical index supply the hardware context for the two Proposers, the plugins that suggest kernel changes. The third argument is a local [CANNBot Skills checkout](https://gitcode.com/cann/cannbot-skills). The default revision is `2818cd2159ca0c14d4f30f70a940047862771acb`. Set `CANNBOT_SKILLS_REVISION` when building the kit to select another revision from that checkout.
 
 From this example's source directory, run:
 
@@ -34,16 +34,25 @@ export MMOE_PYTHON=/path/to/python-env/bin/python
 
 For device-specific knowledge queries, use a target platform ID from the knowledge registry. If the platform ID is available, set `CANNBOT_KNOWLEDGE_PLATFORM` in the local environment file.
 
-Before preparing either workspace, review the generated `embedding.recipe.yaml` and `relu.recipe.yaml`. Update any host-specific paths for the OpenCode executable, embedding interpreter and model resources, evaluator Python, and `profiling.msprofBin` in both recipes as needed. The evaluator device and profiling device name should describe the target hardware. Use the same `MMOE_DEVICE_LOCK` path for launches that share an NPU. The default is `.rsi/serial.lock` under the parent of the runtime script's directory.
+Before preparing either workspace, review the generated `embedding.recipe.yaml` and `relu.recipe.yaml`. Update any host-specific paths for the OpenCode executable, embedding interpreter and model resources, the Evaluator's Python interpreter, and `profiling.msprofBin` in both Recipes as needed. The Evaluator device and profiling device name should describe the target hardware. Use the same `MMOE_DEVICE_LOCK` path for launches that share an NPU. The default is `.rsi/serial.lock` under the parent of the runtime script's directory.
 
-To use relaxed deadlines, set both `modelRequestTimeoutMs` values and `bindings.proposer.config.embedding.timeoutMs` to `0`. The SDK requires positive timeouts for the evaluator's `benchmark.config.timeoutSeconds`, `benchmark.config.profiling.attemptTimeoutSeconds`, and `run.timeoutSeconds`. To use about 24.9 days, set all three to `2147483` seconds.
+In each generated Recipe, the following timeouts are integers from `0` to `2147483647` milliseconds. Set all three to `0` to disable these individual deadlines.
+
+- `bindings.proposer.config.modelRequestTimeoutMs` limits a Proposer model request.
+- `bindings.summarizer.config.modelRequestTimeoutMs` limits a Summarizer model request.
+- `bindings.proposer.config.embedding.timeoutMs` limits the embedding worker.
+
+The Evaluator SDK separately requires positive values in seconds for `benchmark.config.timeoutSeconds`, `benchmark.config.profiling.attemptTimeoutSeconds` and `run.timeoutSeconds`. To allow about 24.9 days per timeout, set each of those three fields to `2147483`.
 
 ```sh
 export ARSI_CHECKOUT=/path/to/built/ARSI
 export MMOE_RUNTIME_ENV=/path/to/mmoe-env.sh
 export MMOE_DEVICE_LOCK=/path/to/experiment-state/npu0.lock
+# Prepare the Embedding-Concat workspace without running it.
 "$new_kit/rerun.sh" --prepare-only embedding "$previous_embedding" "$new_embedding"
+# Run the prepared workspace with the same arguments.
 "$new_kit/rerun.sh" --run-prepared embedding "$previous_embedding" "$new_embedding"
+# Prepare and run ReLU in a separate workspace.
 "$new_kit/rerun.sh" relu "$previous_relu" "$new_relu"
 ```
 

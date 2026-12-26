@@ -1,7 +1,7 @@
 # Remote vLLM parameter TPE
 
 [recipe.yaml](recipe.yaml) uses `policy.parameter-optuna` with `proposer.optuna`
-and `sampler.type: tpe`. It uses the target, baseline and remote lifecycle template in `../shared/`
+and `sampler.type: tpe`. This Recipe loads the target, baseline and remote lifecycle template in `../shared/`
 through recipe-relative paths, as does the [grid example](../parameter-grid/README.md).
 Keep this recipe directory and `shared/` together when copying the example.
 Implement that template and configure the endpoint, model, credentials and
@@ -34,7 +34,7 @@ dependencies are listed in
 See [limits and budgets](../../../../docs/users/guides/configuration.md#limits-and-budgets)
 and [iterative proposer](../../../../src/contracts/plugin-types/proposer-iterative.ts)
 for sampling limits and recovery.
-Validation checks schemas without starting Python or the remote server.
+Before starting the experiment, validate the Recipe to check its schemas. This step starts neither Python nor the remote server.
 
 ## Run
 

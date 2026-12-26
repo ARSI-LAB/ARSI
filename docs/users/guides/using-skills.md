@@ -4,16 +4,16 @@ English | [简体中文](using-skills_zh.md) · [Getting started](../getting-sta
 
 This guide covers three ways to provide skills: to a coding Agent, to the evaluated Agent, and to optimization plugins.
 
-## Give a coding Agent the RSI skill
+## Give a coding Agent the RSI Skill
 
-The RSI skill guides a coding Agent through writing Recipes, validating configuration, and troubleshooting experiments.
+The RSI Skill guides a coding Agent through writing experiment configurations (Recipes), validating them, and troubleshooting experiments.
 
-1. Place the complete [RSI skill directory](../../../skills/arsi/SKILL.md) in a skill location supported by your Agent, keeping `SKILL.md` and its sibling `references/` and `assets/` directories.
-2. Ask the Agent to read the skill, then give it a concrete task, such as “Write a Recipe for this project and validate it.” You can also give the Agent the path to `SKILL.md` directly.
+1. Place the complete [RSI Skill directory](../../../skills/arsi/SKILL.md) in a skill location supported by your coding Agent, keeping `SKILL.md` and its sibling `references/` and `assets/` directories.
+2. Ask the coding Agent to read the RSI Skill, then give it a concrete task, such as “Write a Recipe for this project and validate it.” You can also give the coding Agent the path to `SKILL.md` directly.
 
 ## Add a skill to the evaluated Agent
 
-Select a skill in the public Evaluator configuration. The Solver makes the selected files available to the evaluated Harness. A custom program chooses when to read them.
+Select a skill in the public Evaluator configuration. The Solver makes the selected files available to the [Harness](harness-delivery.md), the program under evaluation. A custom program chooses when to read them.
 
 1. Prepare a directory containing `SKILL.md`. Its `name` identifies the skill, `description` explains its purpose, and the body contains the instructions. For example:
 
@@ -45,9 +45,9 @@ Select a skill in the public Evaluator configuration. The Solver makes the selec
            - ./skills/code-editing
    ```
 
-`proposer.operator` uses the same `skills` list for static and performance diagnosis, generation and repair. When skills are configured, the Proposer copies their directories into `.agents/skills/` and writes their names and descriptions to `context/skills.json`. With an empty skill list, the prompts work from the supplied source and task evidence. The built-in Ascend C prompts consult configured CANNBot references for the relevant target chip and operator family. See the [Ascend C bias-GELU example](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.md) for the three local skill paths. RSI uses the Recipe's local directories. A static category absent from the configured retrieval bundle can still guide a proposal using the source and any mounted skills.
+`proposer.operator` uses the same `skills` list for static and performance diagnosis, generation and repair. When skills are configured, the proposal plugin (Proposer) copies their directories into `.agents/skills/` and writes their names and descriptions to `context/skills.json`. With an empty skill list, the prompts work from the supplied source and task evidence. The built-in Ascend C prompts consult configured CANNBot references for the relevant target chip and operator family. See the [Ascend C bias-GELU example](../../../examples/artifacts/kernel/bias-gelu-ascendc/README.md) for the three local skill directories that RSI reads from the Recipe. A static category absent from the configured retrieval bundle can still guide a proposal using the source and any mounted skills.
 
-The [MMOE Ascend C example](../../../examples/artifacts/kernel/mmoe-950dt/README.md) gives both recorded kernels a catalog of pinned CANNBot skills that the Proposer can search and read on demand. The launcher checks knowledge coverage before search.
+The [MMOE Ascend C example](../../../examples/artifacts/kernel/mmoe-950dt/README.md) gives both recorded kernels a catalog of pinned CANNBot skills that the Proposer can search and read on demand. Before the search starts, the example launcher checks that the catalog covers both operators.
 
 ### Configure specialist agents
 

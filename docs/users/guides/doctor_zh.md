@@ -2,9 +2,11 @@
 
 [English](doctor.md) | 简体中文 · [入门指南](../getting-started_zh.md)
 
+运行实验前，用 `arsi doctor` 检查配置、输入和运行条件，并根据报告定位需要处理的组件。
+
 ## 1. 简介
 
-`arsi doctor` 用于在启动实验前，检查实验配置、输入和已支持的运行前提是否就绪。准备 Recipe、更换组件、模型或凭据，或迁移实验环境后都可以运行。
+准备好实验配置（Recipe）后即可检查。更换组件、模型或凭据，或迁移实验环境后，建议重新检查。
 
 ```sh
 arsi doctor my-experiment/recipe.yaml
@@ -12,7 +14,7 @@ arsi doctor my-experiment/recipe.yaml
 
 - 在源码仓库中，完成 `pnpm build` 后使用 `pnpm arsi doctor my-experiment/recipe.yaml`，运行前设置所选组件需要的环境变量。
 - 使用 `baseline.artifactRef` 时，先将基线复制到目标实验（用 `readJson` 读取，`putJson` 写入），再为 `arsi doctor` 和 `arsi run` 指定相同的 `--id`。也可用 `baseline.directory` 指向导出的快照目录。
-- `doctor` 将 Recipe 校验与组件专用检查结合起来，可以发现提示词或基线缺失、绑定不兼容、提案侧模型连接失败，以及 SDK 报告的评测配置、运行前提或下载路线问题。
+- `doctor` 将 Recipe 校验与组件专用检查结合起来，可以发现提示词或基线缺失、[绑定](../concepts/architecture_zh.md)不兼容、提案侧模型连接失败，以及 SDK 报告的评测配置、运行前提或下载路线问题。
 
 ### Node.js SDK
 
@@ -23,7 +25,17 @@ const { checks } = await doctor('my-experiment/recipe.yaml');
 const failures = checks.filter((check) => check.status === 'failed');
 ```
 
-可选的第二个参数用于指定扩展目录（`pluginDirectories`）、扩展主目录（`homeDirectory`）、项目根目录（`rootDirectory`）、运行数据目录（`directory`）、基线制品所在的实验（`experimentId`），或传入取消信号（`signal`）。
+第二个参数是可选的 `DoctorOptions` 对象。所有字段均可省略。
+
+| 字段 | 类型和省略时的行为 |
+| --- | --- |
+| `pluginDirectories` | 额外扩展目录的路径数组，相对路径从当前工作目录解析。默认为空数组。 |
+| `homeDirectory` | 扩展主目录路径，默认为 `~/.arsi`。传 `false` 可跳过用户级扩展。 |
+| `rootDirectory` | 项目根目录路径，默认为当前工作目录。 |
+| `directory` | 运行数据路径，默认为项目根目录下的 `.rsi`。 |
+| `experimentId` | 字符串，指定读取基线制品的实验。基线不依赖实验存储时可省略。 |
+| `native` | 安装位置覆盖选项。可选字符串 `home` 和 `executable` 指定路径，`scope` 可选 `user` 或 `project`。省略时沿用默认发现逻辑。 |
+| `signal` | 用于取消检查的 `AbortSignal`。省略时，调用方无法通过此选项取消检查。 |
 
 取消时，`doctor()` 会等待 Runtime 释放，随后抛出原始的 `signal.reason`。如果清理也失败，异常的 `interruption` 保存取消原因，`cause` 保存清理错误（多个错误用 `AggregateError` 汇总）。对于有时限的探测，取消后最多再等 15 秒。如果探测忽略取消，即使调用已返回异常，探测仍可能在运行。
 
@@ -97,7 +109,7 @@ arsi doctor my-experiment/recipe.yaml --json
 
 即使退出码为零，也需要阅读未检查项。两种输出格式使用相同的退出码。中断和命令用法错误时可能没有完整摘要或报告。
 
-- `1` 表示至少有一项失败；
+- `1` 表示至少有一项失败。
 - `0` 表示没有失败项，**其中可以包含未检查项**。
 - 中断返回 `130`。如果中断发生在 Runtime 清理期间，且清理失败，stderr 会同时显示中断原因和清理错误。
 - 省略 Recipe 参数等命令用法错误返回 `2`。
@@ -113,7 +125,7 @@ arsi doctor my-experiment/recipe.yaml --json
 | `application.harness` | 1. 检查目标定义、基线和必需文件是否可读。<br>2. 初始化应用并校验 Harness 内容。<br>3. 获取临时实例，读取内容，释放实例并确认清理完成。                    |
 | `application.kernel`      | 1. 检查目标定义、基线和内核源文件。<br>2. 初始化应用并校验内核源码结构。<br>3. 获取临时实例，读取源码，释放实例并确认清理完成。                               |
 | `application.inference`   | 1. 检查目标定义和基线输入。<br>2. 检查本地启动命令、工作目录和资源，或远程控制脚本的解释器、脚本及参数文件。<br>3. 检查凭据所需的环境变量和启动配置是否合法。 |
-| `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 从 RSI 进程连接模型服务，确认模型列表包含所选模型。 代理服务可能接受未列在模型列表中的别名。此项仅检查模型列表，不发送推理请求。 |
+| `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 从 RSI 进程连接模型服务，确认模型列表包含所选模型。代理服务可能接受未列在模型列表中的别名。此项仅检查模型列表，不发送推理请求。 |
 | `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 `options` 中的 CLI 参数。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
 | `agent.claudecode`        | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                       |
 | `agent.dsh`               | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                             |
@@ -124,7 +136,9 @@ arsi doctor my-experiment/recipe.yaml --json
 
 ### Proposer、Memory、Reflection 与 Selector
 
-Doctor 检查已启用的运行时演进模块配置、所选本机经验库和选用的 Agent。当 `memory.experience` 或 `reflection.agent` 省略 `implementation.config.agentRef` 时，Doctor 会检查 Policy 声明的唯一 `contract.agent` 绑定。如果 Policy 没有声明或声明了多个这类绑定，Doctor 会检查该模块使用的内部绑定 `_evolutionAgent`（`agent.pi`）。禁用模块跳过资源加载。Reflection 配置中的 `proposer: '*'` 选择该绑定已配置的本地资源，包括 `prompt`、`skills` 目录和 `subagents` 的提示词文件。如果选中的目标包含内置资源，Doctor 会在 `reflection.targets` 检查项中提示如何导出。
+可对照[内置组件表](built-in-components_zh.md)查看报告中的 ID 对应的职责。Proposer 提出修改，Selector 比较候选，Evaluator 对候选进行测量。
+
+`doctor` 检查已启用的运行时演进模块配置、所选本机经验库和选用的 Agent。当 `memory.experience` 或 `reflection.agent` 省略 `implementation.config.agentRef` 时，`doctor` 会检查 Policy 声明的唯一 `contract.agent` 绑定。如果 Policy 没有声明或声明了多个这类绑定，`doctor` 会检查该模块使用的内部绑定 `_evolutionAgent`（`agent.pi`）。禁用模块跳过资源加载。Reflection 配置中的 `proposer: '*'` 选择该绑定已配置的本地资源，包括 `prompt`、`skills` 目录和 `subagents` 的提示词文件。如果选中的目标包含内置资源，`doctor` 会在 `reflection.targets` 检查项中提示如何导出。
 
 | 实现                        | 实际检查                                                                                                                                                |
 | --------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |

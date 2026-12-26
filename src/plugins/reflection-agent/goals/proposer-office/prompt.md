@@ -1,5 +1,6 @@
 # Improve how the Proposer handles Office deliverables
 
+The Proposer is the plugin that suggests changes to the candidate.
 Trace an observed Office-task problem from the request and source material,
 through the Proposer's instructions and actual proposal, to the available
 execution and deliverable previews. Inspect workbook sheets and cells, Word

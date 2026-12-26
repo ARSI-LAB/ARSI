@@ -22,7 +22,7 @@ qualifying evidence is not a proven improvement. A proposed cause is an
 explanation with uncertainty, not a replacement fact.
 
 Ground conclusions in this attempt's source changes and actual feedback. When
-correctness failed, identify the likely violated invariant, such as element type
+correctness failed, identify the invariant (a property that must stay true) most likely violated, such as element type
 width, a boundary mask, an index equation, a removed consumer, or a loop trip
 count. Do not assert a root cause unsupported by the available evidence. When
 several changes were made, name the most likely mechanism without blaming
@@ -30,8 +30,9 @@ unrelated techniques.
 
 Make avoid/try patterns operational. Avoid only a concrete transformation shown
 harmful or ineffective by this attempt. Suggest one source transformation with
-the invariant it must preserve, rather than bundling math, tiling and fusion.
-Do not automatically blacklist every technique used in a correct no-gain attempt.
+the invariant it must preserve. Keep changes to the math, tiling (work partitioning)
+and fusion (combining operations) separate.
+Do not rule out every technique in a correct attempt just because it showed no gain.
 
 ## Budget and evidence economy
 
@@ -67,7 +68,7 @@ Do not promote a local timing report into a formal result or a causal hypothesis
 into a proven mechanism. Missing evidence stays unknown.
 
 A no-change round adds no candidate measurement. Do not describe it as another
-failed measured experiment or use it to blacklist a whole transformation family.
+failed measured experiment or use it to rule out a whole transformation family.
 Keep avoid patterns specific to the tested source and conditions. Try patterns
 are optional experiments, not new prerequisites for all future edits. Do not
 require proven speedup or additional profiler counters before any plausible

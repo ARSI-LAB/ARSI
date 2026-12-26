@@ -293,13 +293,18 @@ test('content query validates nested result references against this experiment',
       padding: 'x'.repeat(40000),
       finalFeasible: null,
       secret: 'candidate-next',
-      history: ['measurement-first'],
+      deliveries: [{ measurementRef: 'measurement-first' }],
     },
   });
   const large = await query.details('run-alpha');
   assert.equal(large.result?.truncated, true);
   assert.deepEqual(large.resultReferences, [
     { path: '/candidateRef', kind: 'candidate', ref: 'candidate-root' },
+    {
+      path: '/deliveries/0/measurementRef',
+      kind: 'measurement',
+      ref: 'measurement-first',
+    },
   ]);
 
   assert.throws(

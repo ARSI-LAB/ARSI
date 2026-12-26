@@ -105,7 +105,11 @@ export interface CallExecutorOptions {
     publish: (operation?: OperationCharge) => Promise<void>,
   ): Promise<void>;
   diagnose(event: string, error: unknown): void;
-  onFailure(error: unknown, context: RuntimeContext): void;
+  onFailure(
+    error: unknown,
+    context: RuntimeContext,
+    receipt?: { callId: string; attemptId: string },
+  ): void;
 }
 export interface CallExecutor {
   invoke(
@@ -353,6 +357,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           : new OperationRejectedError(message);
       return Object.assign(error, { name });
     }
+    let failedReceipt: { callId: string; attemptId: string } | undefined;
     const job = (async (): Promise<JsonValue> => {
       let ctx = scopeEvolutionCall(context(bindingId, callId, caller));
       const parentSignal = ctx.signal;
@@ -807,6 +812,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             })
           ) {
             if (rejected) handledRejection = rejection(error.name, message);
+            else if (status !== 'cancelled')
+              failedReceipt = { callId, attemptId: recoveredFrom ?? callId };
             const details = {
               ...info,
               label,
@@ -933,7 +940,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           path?.startsWith('steps/') &&
           error instanceof AgentDeliveryIncompleteError);
       if (!optionalCalls.has(callId) && !callerCanHandle)
-        options.onFailure(error, caller);
+        options.onFailure(error, caller, failedReceipt);
       throw error;
     });
     active.set(callId, supervised);

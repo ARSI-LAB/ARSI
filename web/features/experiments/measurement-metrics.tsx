@@ -14,8 +14,11 @@
 
 import React from 'react';
 import type { MeasurementSummary } from '../../api/observation-client';
-import { primaryMetric, metricLabel } from './measurement-score';
-import { scoreLabel } from './record-identifiers';
+import {
+  primaryMetric,
+  metricLabel,
+} from '../../../src/shared/observation/measurement-score.js';
+import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 
 export function measurementMetricValue(
   metric: MeasurementSummary['metrics'][number] | undefined,

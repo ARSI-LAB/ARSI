@@ -16,8 +16,8 @@ import React from 'react';
 import type { MeasurementSummary } from '../../api/observation-client';
 import { Status } from '../../components/observation-feedback';
 import { route } from '../../app/routing';
-import { primaryScore } from './measurement-score';
-import { scoreLabel } from './record-identifiers';
+import { primaryScore } from '../../../src/shared/observation/measurement-score.js';
+import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 
 /** A delivery is supplied by the saved selector output, never inferred from scores. */
 export function HarnessDelivery({

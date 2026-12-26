@@ -216,7 +216,7 @@ arsi dashboard --port <port>
 
 Run `arsi dashboard --public-read-only --port 4317` to share a workspace. Anyone who can reach the port can read experiment records, artifacts, prompts, Agent traces and the contents of [project Memory](memory.md#browse-and-edit-project-memory) without signing in. Use a workspace whose contents are suitable for publication. The server accepts only GET and HEAD requests, omits local evidence references from project Memory and disables the local file change preview.
 
-Run from an experiment workspace that already contains `.rsi/`. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
+Run from an experiment workspace that already contains `.rsi/`. Browsing saved records does not require the original plugins or model credentials. The web dashboard displays experiments, summaries, candidates, diffs, measurements, calls, Agent traces, results, and charts, as shown below. Open an Agent trace’s **Inputs** to see its task, delegation and workspace instructions. Select **Attempt** in **Call history** to inspect retries.
 
 Run `arsi dashboard --tracer` to start or reuse the local Evaluator Tracer on port `8787`. Select **Open Tracer** in the dashboard sidebar, then use **Open Directory** in Tracer to import an Evaluator run directory containing saved trajectories. The Collector runs in the background and stores imports under `.rsi/tracer/`.
 
@@ -226,7 +226,7 @@ Metrics that share a display label include their recorded metric names so distin
 - Start, resume, and cancel experiments through the CLI.
 - Harness results include a Delivered column linked to the measurement returned by the saved selection, with its stage, status, and coverage. Its average uses only available scores from recorded deliveries; unselected higher scores are not substituted, and missing selections show “Not recorded”.
 - The development frontend proxies `/api` to port 4317 by default.
-- Results for Policies without a specialized report include recorded evaluations before a final output is available, and retain the evaluation history after completion. Final candidates still come only from saved output references. Evaluation lists show status and coverage; failed or interrupted measurements do not supply a final score.
+- Results shows recorded evaluations while a run is in progress. After completion, even specialized reports retain the Policy output and links to referenced candidates and measurements. In Candidates, click a score to inspect its measurement. Final scores use the measurement returned by the Policy, even after a later evaluation.
 - Results also display the experiment's recorded error when execution fails. An experiment that has ended without a final output is shown as having no recorded final result, while its evaluations remain available.
 
 ![rsi-studio-wikiskill-compact](../assets/rsi-studio-wikiskill-compact.gif)

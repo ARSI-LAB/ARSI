@@ -29,7 +29,7 @@ import {
   eventText,
   type TraceRow,
 } from './trace-model';
-import { scoreLabel } from './record-identifiers';
+import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 import { TraceInputs } from './trace-inputs';
 import { TraceResults } from './trace-results';
 

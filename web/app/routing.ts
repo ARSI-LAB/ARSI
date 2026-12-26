@@ -12,6 +12,8 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { DashboardView } from '../../src/contracts/dashboard.js';
+
 export const experimentViews = [
   'overview',
   'calls',
@@ -33,6 +35,9 @@ export interface RouteSelection {
   point?: string;
   content?: string;
   display?: string;
+  stage?: string;
+  round?: string;
+  components?: string;
   call?: string;
   attempt?: string;
   measurement?: string;
@@ -65,6 +70,9 @@ const textKeys = [
   'point',
   'content',
   'display',
+  'stage',
+  'round',
+  'components',
   'call',
   'attempt',
   'measurement',
@@ -126,4 +134,32 @@ export function parseRoute(hash: string): RouteState {
     }
   }
   return state;
+}
+
+/** A navigation can reach a still-mounted view before its replacement is ready. */
+export function viewRequest(
+  id: string,
+  view: DashboardView,
+  route: RouteState,
+): { key: string; path: string } | null {
+  if (route.id !== id || route.view !== view) return null;
+  const query = new URLSearchParams();
+  for (const key of [
+    'offset',
+    'call',
+    'candidate',
+    'search',
+    'round',
+    'stage',
+    'components',
+    'status',
+  ] as const) {
+    const value = route[key];
+    if (value !== undefined) query.set(key, String(value));
+  }
+  return {
+    path: `/${encodeURIComponent(id)}/views/${view}?${query}`,
+    // Filters change the loader while the form and keyboard focus stay mounted.
+    key: JSON.stringify([id, view, route.call, route.candidate]),
+  };
 }

@@ -24,24 +24,25 @@ import {
 } from 'recharts';
 import type { MeasurementSummary } from '../../../api/observation-client';
 import { ChartContainer } from '../../../components/ui/chart';
-import { useRoundLabels } from '../round-labels';
+import type { HarnessStage } from '../../../../src/contracts/dashboard.js';
 import {
   primaryMetric,
   primaryScore,
   roundAverage,
-} from '../measurement-score';
-import { scoreLabel } from '../record-identifiers';
+} from '../../../../src/shared/observation/measurement-score.js';
+import { scoreLabel } from '../../../../src/shared/observation/record-identifiers.js';
 
 export function HarnessAverage({
   evaluations,
+  stageFor,
 }: {
   evaluations: MeasurementSummary[];
+  stageFor: (ref: string) => HarnessStage | null;
 }): React.JSX.Element {
-  const labels = useRoundLabels();
   const rounds = [
     ...new Set(
       evaluations.flatMap((item) => {
-        const stage = labels.harness(item.ref);
+        const stage = stageFor(item.ref);
         return stage ? [stage.round] : [];
       }),
     ),
@@ -50,7 +51,7 @@ export function HarnessAverage({
   const points = ['Base', 'Invariant', 'Domain', 'Composed'].map((variant) => {
     const groups = rounds.map((round) =>
       evaluations.filter((item) => {
-        const stage = labels.harness(item.ref);
+        const stage = stageFor(item.ref);
         return stage?.round === round && stage.variant === variant;
       }),
     );

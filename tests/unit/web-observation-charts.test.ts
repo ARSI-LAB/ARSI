@@ -19,7 +19,7 @@ import {
   scoreGroups,
   scorePoints,
   callDurations,
-} from '../../web/features/experiments/charts/metric-data.js';
+} from '../../src/shared/observation/metric-data.js';
 import {
   parseCalls,
   type MeasurementSummary,
@@ -315,5 +315,20 @@ test('aggregate and task views share experiment-wide evaluation numbers and fixe
   assert.throws(
     () => scorePoints(rows, aggregate, 'value', []),
     /metadata is incomplete/,
+  );
+});
+
+test('chart points retain the exact execution when one evaluation was retried', () => {
+  const rows = [
+    { ...measurement('a'), attemptId: 'call-a' },
+    { ...measurement('b'), attemptId: 'call-a-retry' },
+  ];
+  const points = scorePoints(rows, scoreGroups(rows)[0]!, 'value');
+  assert.deepEqual(
+    points.map((p) => [p.callId, p.attemptId]),
+    [
+      ['call-a', 'call-a'],
+      ['call-a', 'call-a-retry'],
+    ],
   );
 });

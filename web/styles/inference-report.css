@@ -181,27 +181,6 @@
     text-decoration: underline;
     text-underline-offset: 3px;
   }
-  .inference-output-references {
-    min-width: 0;
-  }
-  .inference-output-references summary {
-    padding-block: 8px;
-  }
-  .inference-output-references > div {
-    display: grid;
-    gap: 12px;
-    max-height: 240px;
-    overflow: auto;
-    margin-top: 10px;
-  }
-  .inference-output-references a {
-    display: grid;
-    gap: 2px;
-  }
-  .inference-output-references code {
-    font-size: 10px;
-    color: var(--muted-foreground);
-  }
   .inference-evidence .text-link {
     font-size: 12px;
   }

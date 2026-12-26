@@ -20,7 +20,10 @@ import { HarnessAverage } from '../../web/features/experiments/charts/harness-av
 
 test('average chart preserves its accessible name, minimum width and scoped series color', () => {
   const html = renderToStaticMarkup(
-    createElement(HarnessAverage, { evaluations: [] }),
+    createElement(HarnessAverage, {
+      evaluations: [],
+      stageFor: () => null,
+    }),
   );
   assert.match(html, /role="group"/);
   assert.match(html, /aria-label="Average scores across all recorded rounds"/);

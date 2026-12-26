@@ -18,7 +18,7 @@ import type {
   MeasurementSummary,
   ResultReference,
 } from '../../web/api/observation-client.js';
-import { finalResults } from '../../web/features/experiments/final-results.js';
+import { finalResults } from '../../src/entries/web/analysis/final-results.js';
 
 function measurement(
   ref: string,
@@ -56,7 +56,7 @@ test('final results follow returned nested deliveries, excluding baselines and l
       ref: 'chosen',
       path: '/deliveries/0/measurementRef',
     },
-    { kind: 'measurement', ref: 'chosen', path: '/anotherRecordedReference' },
+    { kind: 'measurement', ref: 'last', path: '/history/0/measurementRef' },
   ];
   const final = finalResults(references, [
     measurement('baseline-score', 'baseline', 1),
@@ -64,12 +64,7 @@ test('final results follow returned nested deliveries, excluding baselines and l
     measurement('last', 'unrelated', 100),
   ]);
   assert.deepEqual(final.candidates, ['delivery']);
-  assert.equal(final.scores.length, 1);
-  assert.equal(final.scores[0]!.measurement.metrics[0]!.values.value, 0);
-  assert.deepEqual(final.scores[0]!.paths, [
-    '/deliveries/0/measurementRef',
-    '/anotherRecordedReference',
-  ]);
+  assert.deepEqual(final.measurementRefs, ['chosen']);
 });
 test('training and test results stay separate; absent or missing outputs never substitute arbitrary measurements', () => {
   const records = [
@@ -83,13 +78,10 @@ test('training and test results stay separate; absent or missing outputs never s
     ],
     records,
   );
-  assert.deepEqual(
-    final.scores.map(({ measurement }) => measurement.ref),
-    ['train', 'test'],
-  );
+  assert.deepEqual(final.measurementRefs, ['train', 'test']);
   assert.deepEqual(finalResults([], records), {
     candidates: [],
-    scores: [],
+    measurementRefs: [],
     missingMeasurements: [],
   });
   assert.deepEqual(
@@ -97,7 +89,7 @@ test('training and test results stay separate; absent or missing outputs never s
       [{ kind: 'measurement', ref: 'missing', path: '/result' }],
       records,
     ),
-    { candidates: [], scores: [], missingMeasurements: ['missing'] },
+    { candidates: [], measurementRefs: [], missingMeasurements: ['missing'] },
   );
 });
 
@@ -116,10 +108,7 @@ test('explicit parameter-search deliveries exclude baseline and historical trial
     measurement('trial', 'historical', 3),
   ]);
   assert.deepEqual(result.candidates, ['selected']);
-  assert.deepEqual(
-    result.scores.map(({ measurement }) => measurement.ref),
-    ['chosen'],
-  );
+  assert.deepEqual(result.measurementRefs, ['chosen']);
   assert.deepEqual(
     finalResults(
       [
@@ -151,9 +140,7 @@ test('a rejected replay stays separate from the delivered pair even with only to
   for (const references of [pair, full]) {
     const result = finalResults(references, [baseline, slower]);
     assert.deepEqual(result.candidates, ['baseline']);
-    assert.deepEqual(result.scores, [
-      { measurement: baseline, paths: ['/bestMeasurementRef'] },
-    ]);
+    assert.deepEqual(result.measurementRefs, ['base']);
     assert.equal(result.retestRef, 'slower');
     const missing = finalResults(references, [slower]);
     assert.deepEqual(missing.candidates, ['baseline']);
@@ -163,7 +150,57 @@ test('a rejected replay stays separate from the delivered pair even with only to
     finalResults(
       [{ kind: 'measurement', ref: 'base', path: '/finalMeasurementRef' }],
       [baseline],
-    ).scores.length,
+    ).measurementRefs.length,
     1,
   );
+});
+
+test('an explicit candidate survives absent or conflicting measurements, including task deliveries', () => {
+  const candidate: ResultReference = {
+    kind: 'candidate',
+    ref: 'winner',
+    path: '/candidateRef',
+  };
+  assert.deepEqual(finalResults([candidate], []).candidates, ['winner']);
+  const replay: ResultReference = {
+    kind: 'measurement',
+    ref: 'other',
+    path: '/finalMeasurementRef',
+  };
+  const records = [measurement('other', 'another', 100)];
+  const delivery = finalResults([candidate, replay], records, {
+    finalFeasible: false,
+  });
+  assert.deepEqual(delivery.candidates, ['winner']);
+  assert.deepEqual(delivery.measurementRefs, []);
+  assert.equal(delivery.retestRef, 'other');
+  assert.ok(delivery.conflict);
+  const nested = finalResults(
+    [
+      { ...candidate, path: '/deliveries/0/candidateRef' },
+      { ...replay, path: '/deliveries/0/measurementRef' },
+      { ...replay, path: '/deliveries/1/measurementRef', ref: 'missing' },
+      { ...candidate, path: '/deliveries/1/candidateRef', ref: 'next' },
+    ],
+    records,
+  );
+  assert.deepEqual(nested.candidates, ['winner', 'next']);
+  assert.deepEqual(nested.missingMeasurements, ['missing']);
+  assert.deepEqual(nested.measurementRefs, []);
+  const noSelection = finalResults([candidate], [], {
+    status: 'no-feasible-configuration',
+  });
+  assert.ok(noSelection.noFeasible);
+  assert.deepEqual(noSelection.candidates, []);
+});
+
+test('unresolved explicit candidates cannot be replaced with the owner of a different score', () => {
+  const result = finalResults(
+    [{ kind: 'measurement', ref: 'sample', path: '/measurementRef' }],
+    [measurement('sample', 'other', 1)],
+    { candidateRef: 'unowned', measurementRef: 'sample' },
+  );
+  assert.deepEqual(result.candidates, []);
+  assert.deepEqual(result.measurementRefs, []);
+  assert.equal(result.conflict, true);
 });

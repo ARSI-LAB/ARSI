@@ -29,7 +29,7 @@ import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { object, string } from '../../src/shared/json.js';
-import { buildRoundLabels } from '../../web/features/experiments/round-label-model.js';
+import { buildRoundLabels } from '../../src/entries/web/analysis/labels.js';
 
 test('Manager loop candidates retain their producer paths through child application calls and label their rounds', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-execution-provenance-'));

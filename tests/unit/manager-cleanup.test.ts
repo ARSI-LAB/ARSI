@@ -121,6 +121,7 @@ test('resume retries a failed call after its previous disposal settled with an e
     const failedRun = assert.rejects(fixture.run(), /worker failed/);
     await Promise.race([disposing, failedRun]);
     const failed = await fixture.manager.get('test');
+    assert.ok(failed.failedCall);
     const options = { id: 'test', resume: true };
     await assert.rejects(
       fixture.manager.run(String(failed.recipePath), options),
@@ -135,6 +136,7 @@ test('resume retries a failed call after its previous disposal settled with an e
       options,
     );
     assert.deepEqual(result.output, { done: true });
+    assert.equal((await fixture.manager.get('test')).failedCall, undefined);
     assert.equal(executions, 2);
     assert.equal(disposals, 2);
     assert.deepEqual(await fixture.manager.facts.list('cleanup-attempts'), [

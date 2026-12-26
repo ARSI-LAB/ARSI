@@ -17,7 +17,7 @@ import { parseMetricRecords } from '../../web/api/observation-client.js';
 import {
   scoreGroups,
   scorePoints,
-} from '../../web/features/experiments/charts/metric-data.js';
+} from '../../src/shared/observation/metric-data.js';
 import test from 'node:test';
 import { managerFixture } from '../helpers/manager-fixture.js';
 import assert from 'node:assert/strict';

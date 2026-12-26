@@ -749,17 +749,20 @@ export async function runCommand(
         throw new Error(
           'Dashboard requires a .rsi directory in the current working directory. Run it from your experiment workspace.',
         );
-      const runtime = await openRuntime();
+      const directory = resolve('.rsi');
       const { createServer } = await import('../web/server.js');
       const tracerUrl = tracer ? evaluatorTracerUrl : undefined;
-      const server = await createServer(runtime, { publicReadOnly, tracerUrl });
+      const server = await createServer(
+        { directory, openRuntime },
+        { publicReadOnly, tracerUrl },
+      );
       attachWebLogging(server);
       try {
         const address = await server.listen({
           host: publicReadOnly ? '0.0.0.0' : '127.0.0.1',
           port,
         });
-        if (tracer) await startEvaluatorTracer(runtime.manager.directory);
+        if (tracer) await startEvaluatorTracer(directory);
         logDashboardListening(address, port, publicReadOnly, tracerUrl);
         await aborted(context.signal, server);
       } finally {

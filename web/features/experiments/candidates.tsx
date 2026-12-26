@@ -14,7 +14,7 @@
 
 import { useRevealSelection } from '../../hooks/use-reveal-selection';
 import { HarnessCandidates } from './harness-candidates';
-import { useCallRecords, useRoundLabels } from './round-labels';
+import { useExperimentView, useRoundLabels } from './experiment-view';
 import React from 'react';
 import { route } from '../../app/routing';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
@@ -46,7 +46,8 @@ export function Candidates({
   directory?: string;
 }): React.JSX.Element {
   const labels = useRoundLabels();
-  const { labelsLoading, measurements, candidates: result } = useCallRecords();
+  const { page } = useExperimentView();
+  const { measurements, candidates } = page;
   const location = useRoute();
   const listPanel = React.useRef<HTMLDivElement>(null);
   const detailPanel = useRevealSelection(location.candidateCell ?? selected, {
@@ -56,11 +57,9 @@ export function Candidates({
   });
   const fullFiles =
     location.content === 'files' || (!!file && location.content !== 'changes');
-  const search = location.search ?? '',
-    offset = location.offset ?? 0;
+  const search = location.search ?? '';
   const setOffset = (value: number): void =>
     replaceRouteSelection({ offset: value });
-  const candidates = result.data?.items ?? [];
   const current = selected
     ? candidates.find((item) => item.ref === selected)
     : (candidates.find((candidate) => candidate.parentRef === null) ??
@@ -80,7 +79,7 @@ export function Candidates({
     ? location.candidateCell.split(':')
     : undefined;
   const baseRefs = new Set(
-    (measurements.data?.items ?? [])
+    measurements
       .filter((item) => {
         const stage = labels.harness(item.ref);
         return stage?.round === selectedCell?.[0] && stage?.variant === 'Base';
@@ -101,13 +100,9 @@ export function Candidates({
         : parent
           ? `Compared with ${labels.candidate(parent.ref)}`
           : 'Original — the baseline candidate.';
-  const matching = candidates.filter((item) =>
-    `${labels.candidate(item.ref)} ${item.ref} ${item.parentRef ?? ''} ${item.artifactRef}`
-      .toLowerCase()
-      .includes(search.trim().toLowerCase()),
-  );
-  const pageOffset = offset < matching.length ? offset : 0;
-  const visible = matching.slice(pageOffset, pageOffset + 50);
+  const { total, offset: pageOffset } = page;
+  const byId = new Map(candidates.map((item) => [item.ref, item]));
+  const visible = page.visible.map((ref) => byId.get(ref)!);
   const candidateLink = (ref?: string, artifactRef?: string): string =>
     route(id, 'candidates', ref, artifactRef, { search, offset: pageOffset });
   return (
@@ -121,189 +116,165 @@ export function Candidates({
           </div>
         </CardHeader>
         <CardContent>
-          {result.loading || labelsLoading ? (
+          {candidates.length ? (
             <div
-              className="candidate-loading"
-              role="status"
-              aria-label="Loading candidates and comparisons"
+              className={`candidate-split${labels.isHarness ? '' : ' candidate-split-compact'}`}
             >
-              <span>Loading candidates and comparisons…</span>
-              <div className="candidate-loading-panes" aria-hidden="true">
-                <div>
-                  {Array.from({ length: 6 }, (_, index) => (
-                    <div className="candidate-loading-row" key={index} />
-                  ))}
-                </div>
-                <div className="candidate-loading-detail" />
-              </div>
-            </div>
-          ) : result.data ? (
-            candidates.length ? (
-              <div
-                className={`candidate-split${labels.isHarness ? '' : ' candidate-split-compact'}`}
-              >
-                <div className="candidate-list-pane" ref={listPanel}>
-                  {labels.isHarness ? (
-                    <HarnessCandidates
-                      id={id}
-                      candidates={candidates}
-                      selected={current?.ref}
-                    />
-                  ) : (
-                    <CandidateRelations
-                      id={id}
-                      candidates={candidates}
-                      selected={current?.ref}
-                    />
-                  )}
-                </div>
-                {current ? (
-                  <section
-                    ref={detailPanel}
-                    className="candidate-detail-panel"
-                    aria-labelledby="candidate-detail-title"
-                  >
-                    <div className="section-heading">
-                      <h3 id="candidate-detail-title">
-                        {location.candidateCell?.endsWith(`:${current.ref}`)
-                          ? location.candidateCell
-                              .split(':')
-                              .slice(0, 2)
-                              .join(' · ')
-                          : labels.candidate(current.ref)}
-                      </h3>
-                    </div>
-                    <button
-                      className="quiet-button candidate-back"
-                      onClick={() =>
-                        listPanel.current?.scrollIntoView({ block: 'start' })
-                      }
-                    >
-                      Back to candidates
-                    </button>
-                    {!labels.isHarness && ancestry.length > 1 ? (
-                      <nav
-                        className="candidate-ancestry"
-                        aria-label="Version ancestry"
-                      >
-                        {ancestry.map((item, index) => (
-                          <React.Fragment key={item.ref}>
-                            {index > 0 ? (
-                              <span aria-hidden="true">›</span>
-                            ) : null}
-                            <a
-                              href={candidateLink(item.ref)}
-                              aria-current={
-                                item.ref === current.ref ? 'page' : undefined
-                              }
-                            >
-                              {labels.candidate(item.ref)}
-                            </a>
-                          </React.Fragment>
-                        ))}
-                      </nav>
-                    ) : null}
-                    <p className="muted">{versionDescription}</p>
-                    {result.data && current ? (
-                      artifact && artifact !== current.artifactRef ? (
-                        <p className="error-notice" role="status">
-                          This artifact does not belong to the selected
-                          candidate.
-                          <a
-                            className="text-link"
-                            href={candidateLink(current.ref)}
-                          >
-                            {' '}
-                            Show recorded candidate files
-                          </a>
-                        </p>
-                      ) : (
-                        <>
-                          {current ? (
-                            <div
-                              className="actions"
-                              role="group"
-                              aria-label="Candidate content"
-                            >
-                              <a
-                                className="quiet-button"
-                                aria-current={!fullFiles ? 'page' : undefined}
-                                href={route(
-                                  id,
-                                  'candidates',
-                                  current.ref,
-                                  undefined,
-                                  {
-                                    ...location,
-                                    content: 'changes',
-                                  },
-                                )}
-                              >
-                                Changes
-                              </a>
-                              <a
-                                className="quiet-button"
-                                aria-current={fullFiles ? 'page' : undefined}
-                                href={route(
-                                  id,
-                                  'candidates',
-                                  current.ref,
-                                  undefined,
-                                  {
-                                    ...location,
-                                    content: 'files',
-                                  },
-                                )}
-                              >
-                                Full files
-                              </a>
-                            </div>
-                          ) : null}
-                          {!parent && !fullFiles ? (
-                            <p className="empty-state">
-                              Select Full files to inspect the original
-                              contents.
-                            </p>
-                          ) : parent && !fullFiles ? (
-                            <CandidateTextDiff
-                              key={current.ref}
-                              id={id}
-                              parent={parent.artifactRef}
-                              current={current.artifactRef}
-                            />
-                          ) : (
-                            <ArtifactBrowser
-                              key={current.artifactRef}
-                              id={id}
-                              candidate={current.ref}
-                              artifact={current.artifactRef}
-                              file={file}
-                              directory={directory}
-                              embedded
-                            />
-                          )}
-                        </>
-                      )
-                    ) : null}
-                  </section>
+              <div className="candidate-list-pane" ref={listPanel}>
+                {labels.isHarness ? (
+                  <HarnessCandidates
+                    id={id}
+                    candidates={candidates}
+                    selected={current?.ref}
+                  />
                 ) : (
-                  <p className="error-notice" role="status">
-                    The linked candidate is not in the recorded candidates.{' '}
-                    <a className="text-link" href={route(id, 'candidates')}>
-                      Clear selection
-                    </a>
-                  </p>
+                  <CandidateRelations
+                    id={id}
+                    candidates={candidates}
+                    selected={current?.ref}
+                  />
                 )}
               </div>
-            ) : (
-              <p className="empty-state">No candidates recorded.</p>
-            )
-          ) : null}
+              {current ? (
+                <section
+                  ref={detailPanel}
+                  className="candidate-detail-panel"
+                  aria-labelledby="candidate-detail-title"
+                >
+                  <div className="section-heading">
+                    <h3 id="candidate-detail-title">
+                      {location.candidateCell?.endsWith(`:${current.ref}`)
+                        ? location.candidateCell
+                            .split(':')
+                            .slice(0, 2)
+                            .join(' · ')
+                        : labels.candidate(current.ref)}
+                    </h3>
+                  </div>
+                  <button
+                    className="quiet-button candidate-back"
+                    onClick={() =>
+                      listPanel.current?.scrollIntoView({ block: 'start' })
+                    }
+                  >
+                    Back to candidates
+                  </button>
+                  {!labels.isHarness && ancestry.length > 1 ? (
+                    <nav
+                      className="candidate-ancestry"
+                      aria-label="Version ancestry"
+                    >
+                      {ancestry.map((item, index) => (
+                        <React.Fragment key={item.ref}>
+                          {index > 0 ? <span aria-hidden="true">›</span> : null}
+                          <a
+                            href={candidateLink(item.ref)}
+                            aria-current={
+                              item.ref === current.ref ? 'page' : undefined
+                            }
+                          >
+                            {labels.candidate(item.ref)}
+                          </a>
+                        </React.Fragment>
+                      ))}
+                    </nav>
+                  ) : null}
+                  <p className="muted">{versionDescription}</p>
+                  {current ? (
+                    artifact && artifact !== current.artifactRef ? (
+                      <p className="error-notice" role="status">
+                        This artifact does not belong to the selected candidate.
+                        <a
+                          className="text-link"
+                          href={candidateLink(current.ref)}
+                        >
+                          {' '}
+                          Show recorded candidate files
+                        </a>
+                      </p>
+                    ) : (
+                      <>
+                        {current ? (
+                          <div
+                            className="actions"
+                            role="group"
+                            aria-label="Candidate content"
+                          >
+                            <a
+                              className="quiet-button"
+                              aria-current={!fullFiles ? 'page' : undefined}
+                              href={route(
+                                id,
+                                'candidates',
+                                current.ref,
+                                undefined,
+                                {
+                                  ...location,
+                                  content: 'changes',
+                                },
+                              )}
+                            >
+                              Changes
+                            </a>
+                            <a
+                              className="quiet-button"
+                              aria-current={fullFiles ? 'page' : undefined}
+                              href={route(
+                                id,
+                                'candidates',
+                                current.ref,
+                                undefined,
+                                {
+                                  ...location,
+                                  content: 'files',
+                                },
+                              )}
+                            >
+                              Full files
+                            </a>
+                          </div>
+                        ) : null}
+                        {!parent && !fullFiles ? (
+                          <p className="empty-state">
+                            Select Full files to inspect the original contents.
+                          </p>
+                        ) : parent && !fullFiles ? (
+                          <CandidateTextDiff
+                            key={current.ref}
+                            id={id}
+                            parent={parent.artifactRef}
+                            current={current.artifactRef}
+                          />
+                        ) : (
+                          <ArtifactBrowser
+                            key={current.artifactRef}
+                            id={id}
+                            candidate={current.ref}
+                            artifact={current.artifactRef}
+                            file={file}
+                            directory={directory}
+                            embedded
+                          />
+                        )}
+                      </>
+                    )
+                  ) : null}
+                </section>
+              ) : (
+                <p className="error-notice" role="status">
+                  The linked candidate is not in the recorded candidates.{' '}
+                  <a className="text-link" href={route(id, 'candidates')}>
+                    Clear selection
+                  </a>
+                </p>
+              )}
+            </div>
+          ) : (
+            <p className="empty-state">No candidates recorded.</p>
+          )}
         </CardContent>
       </Card>
-      {labels.isHarness &&
-      result.data &&
-      (candidates.length > 150 || search) ? (
+      {labels.isHarness && (total > 150 || search) ? (
         <div>
           <Card>
             <CardHeader>
@@ -363,9 +334,8 @@ export function Candidates({
               <Pagination
                 page={{
                   items: visible,
-                  total: matching.length,
-                  nextOffset:
-                    pageOffset + 50 < matching.length ? pageOffset + 50 : null,
+                  total: total,
+                  nextOffset: pageOffset + 50 < total ? pageOffset + 50 : null,
                 }}
                 offset={pageOffset}
                 setOffset={setOffset}

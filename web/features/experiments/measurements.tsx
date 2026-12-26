@@ -13,9 +13,9 @@
 // limitations under the License.
 
 import { measurementMetricValue } from './measurement-metrics';
-import { primaryMetric, metricLabel } from './measurement-score';
+import { metricLabel } from '../../../src/shared/observation/measurement-score.js';
 import type { MetricObservation } from '../../api/observation-client';
-import { useCallRecords, useRoundLabels } from './round-labels';
+import { useExperimentView, useRoundLabels } from './experiment-view';
 import React, { useState } from 'react';
 import { useRoute, replaceRouteSelection } from '../../app/use-route';
 import { route } from '../../app/routing';
@@ -40,32 +40,17 @@ function metricKey(metric: MetricObservation): string {
 export function Measurements({
   id,
   candidate,
-  policyRef,
 }: {
   id: string;
-  policyRef?: string | null;
   candidate?: string;
 }): React.JSX.Element {
   const labels = useRoundLabels();
-  const [round, setRound] = useState('');
   const [allMetrics, setAllMetrics] = useState(false);
-  const [stage, setStage] = useState('');
-  const roundName = (ref: string): string =>
-    labels
-      .evaluation(ref)
-      .replace('Baseline evaluation', 'Baseline')
-      .split(' · ')[0]!;
-  const stageName = (ref: string): string => labels.stage(ref, policyRef);
-  const requestedOffset = useRoute().offset ?? 0;
+  const { round = '', stage = '' } = useRoute();
   const setOffset = (offset: number): void => replaceRouteSelection({ offset });
-  const { measurements: result } = useCallRecords();
-  const metrics = result.data?.items.flatMap((item) => item.metrics) ?? [];
-  const primary = primaryMetric(metrics);
-  const columns = [
-    ...new Map(
-      [...(primary ? [primary] : []), ...metrics].map((m) => [metricKey(m), m]),
-    ).values(),
-  ];
+  const { page } = useExperimentView();
+  const columns = page.columns;
+  const primary = columns[0];
   const summaryColumns = columns.filter(
     (m) =>
       m.name === primary?.name ||
@@ -73,21 +58,9 @@ export function Measurements({
         ['tpotP90', 'ttftP90'].includes(m.name)),
   );
   const shown = allMetrics ? columns : summaryColumns;
-  const rounds = [
-    ...new Set(result.data?.items.map((item) => roundName(item.ref))),
-  ];
-  const stages = [
-    ...new Set(result.data?.items.map((item) => stageName(item.ref))),
-  ];
-  const matching =
-    result.data?.items.filter(
-      (item) =>
-        (!candidate || item.candidateRef === candidate) &&
-        (!round || roundName(item.ref) === round) &&
-        (!stage || stageName(item.ref) === stage),
-    ) ?? [];
-  const offset = requestedOffset < matching.length ? requestedOffset : 0;
-  const visible = matching.slice(offset, offset + 50);
+  const { rounds, stages, total, offset } = page;
+  const byId = new Map(page.measurements.map((row) => [row.ref, row]));
+  const visible = page.visible.map((ref) => byId.get(ref)!);
   return (
     <div className="section-stack measurement-page">
       <div className="section-heading">
@@ -112,8 +85,7 @@ export function Measurements({
           <select
             value={round}
             onChange={(event) => {
-              setRound(event.target.value);
-              setOffset(0);
+              replaceRouteSelection({ round: event.target.value, offset: 0 });
             }}
           >
             <option value="">All rounds</option>
@@ -128,8 +100,7 @@ export function Measurements({
             <select
               value={stage}
               onChange={(event) => {
-                setStage(event.target.value);
-                setOffset(0);
+                replaceRouteSelection({ stage: event.target.value, offset: 0 });
               }}
             >
               <option value="">
@@ -163,9 +134,9 @@ export function Measurements({
           </fieldset>
         )}
       </div>
-      {result.data && (result.data.items.length || !result.error) ? (
+      {page.measurements.length || !page.measurementError ? (
         <>
-          {matching.length === 0 ? (
+          {total === 0 ? (
             <Card>
               <CardContent>
                 <p className="empty-state">
@@ -271,8 +242,8 @@ export function Measurements({
           <Pagination
             page={{
               items: visible,
-              total: matching.length,
-              nextOffset: offset + 50 < matching.length ? offset + 50 : null,
+              total: total,
+              nextOffset: offset + 50 < total ? offset + 50 : null,
             }}
             offset={offset}
             setOffset={setOffset}

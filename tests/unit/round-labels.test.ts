@@ -12,12 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { buildRoundLabels } from '../../src/entries/web/analysis/labels.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  buildRoundLabels,
-  roundLabel,
-} from '../../web/features/experiments/round-label-model.js';
+import { roundLabel } from '../../src/shared/observation/round-label-model.js';
 import type {
   CallSummary,
   MeasurementSummary,
@@ -269,30 +267,24 @@ test('Harness2 distinguishes task rounds, branch variants, repeated attempts and
   assert.equal(ambiguous.task('m0'), null);
 });
 
-test('comparison policy identity is explicit and invalid or truncated configuration falls back', async () => {
-  const { comparisonPolicy } = await import(
-    '../../web/features/experiments/policy-presentation.js'
+test('comparison policy identity is explicit and malformed task associations fall back', async () => {
+  const { comparisonFromRecipe } = await import(
+    '../../src/entries/web/analysis/policy-presentation.js'
   );
-  const preview = (ref: string) => ({
-    text: JSON.stringify({
-      policy: { ref, config: { dataset: { taskIds: ['task'] } } },
-    }),
-    truncated: false,
+  const recipe = (id: string, taskIds: unknown = ['task']) => ({
+    policy: { id, config: { dataset: { taskIds } } },
   });
-  assert.deepEqual(comparisonPolicy(preview('policy.harness2')), {
+  assert.deepEqual(comparisonFromRecipe(recipe('policy.harness2')), {
     taskIds: ['task'],
   });
-  assert.equal(comparisonPolicy(preview('policy.custom-harness2')), null);
-  assert.equal(
-    comparisonPolicy({ ...preview('policy.harness2'), truncated: true }),
-    null,
-  );
-  assert.equal(comparisonPolicy({ text: '{', truncated: false }), null);
+  assert.equal(comparisonFromRecipe(recipe('policy.custom-harness2')), null);
+  for (const ids of [[], ['same', 'same'], [''], null, 42])
+    assert.equal(comparisonFromRecipe(recipe('policy.harness2', ids)), null);
 });
 
 test('comparison mapping ignores step names and falls back for missing or ambiguous associations', async () => {
   const { comparisonStages } = await import(
-    '../../web/features/experiments/policy-presentation.js'
+    '../../src/entries/web/analysis/policy-presentation.js'
   );
   const call = (
     callId: string,

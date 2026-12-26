@@ -29,7 +29,7 @@ import { Card } from '../../components/ui/card';
 import { useObservation, useAllObservations } from './use-observation';
 import { CandidateTextDiff } from './candidate-text-diff';
 import { parseArtifactFiles } from './file-browser-model';
-import { roundLabel } from './round-label-model';
+import { roundLabel } from '../../../src/shared/observation/round-label-model.js';
 
 function bindingLabel(record: EvolutionRecord): string {
   if (record.binding) return record.binding;

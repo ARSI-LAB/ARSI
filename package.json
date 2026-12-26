@@ -94,6 +94,14 @@
     "typescript-eslint": "^8.74.0",
     "vite": "^8.3.4"
   },
+  "publishConfig": {
+    "executableFiles": [
+      "node_modules/@esbuild/darwin-arm64/bin/esbuild",
+      "node_modules/@esbuild/darwin-x64/bin/esbuild",
+      "node_modules/@esbuild/linux-arm64/bin/esbuild",
+      "node_modules/@esbuild/linux-x64/bin/esbuild"
+    ]
+  },
   "bundleDependencies": [
     "arsi-evaluator"
   ]

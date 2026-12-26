@@ -27,7 +27,7 @@ import {
   stringList,
 } from '../../shared/experience.js';
 import {
-  canonical,
+  canonicalChunks,
   digest,
   json,
   object,
@@ -84,6 +84,19 @@ interface ToolOptions {
   config: Pick<MemoryConfig, 'evidenceView' | 'maxMaterialBytes'>;
   work?: MemoryWork;
   limit?: { max: number; stop: AbortController };
+}
+function exceedsMaterialLimit(
+  material: MemoryMaterial,
+  limit: number,
+  textBytes = Buffer.byteLength(material.text),
+): boolean {
+  if (textBytes > limit) return true;
+  let bytes = 0;
+  for (const chunk of canonicalChunks(material)) {
+    bytes += Buffer.byteLength(chunk);
+    if (bytes > limit) return true;
+  }
+  return false;
 }
 export class MemoryTools implements RuntimeTools {
   readonly project: 'task' | 'independent';
@@ -410,9 +423,11 @@ export class MemoryTools implements RuntimeTools {
             ref,
             name: material.name,
             bytes,
-            readOnly:
-              bytes > config.maxMaterialBytes ||
-              Buffer.byteLength(canonical(material)) > config.maxMaterialBytes,
+            readOnly: exceedsMaterialLimit(
+              material,
+              config.maxMaterialBytes,
+              bytes,
+            ),
           };
         });
         signal.throwIfAborted();
@@ -554,7 +569,7 @@ export class MemoryTools implements RuntimeTools {
         if (this.materials.get(ref) === null) return ref;
         if (role !== 'analyzer')
           throw new Error('Only Analyzer can save new experiment materials.');
-        if (Buffer.byteLength(canonical(material)) > config.maxMaterialBytes)
+        if (exceedsMaterialLimit(material, config.maxMaterialBytes))
           throw new Error('Material exceeds evidence.maxMaterialBytes: ' + ref);
         return lib.saveMaterial(material, config.maxMaterialBytes);
       };

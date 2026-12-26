@@ -186,8 +186,9 @@ export async function collectEvolutionEvidence(
     content: string,
     available = detailLimit - bytes,
   ): void => {
-    const data = Buffer.from(content);
-    if (data.length > available) {
+    const length = Buffer.byteLength(content);
+    if (length > available) {
+      const data = Buffer.from(content);
       const marker = '\n[truncated: runtime evolution evidence byte limit]';
       const suffix = Buffer.byteLength(marker) <= available ? marker : '';
       let end = Math.max(0, available - Buffer.byteLength(suffix));
@@ -197,7 +198,7 @@ export async function collectEvolutionEvidence(
       note('virtual-file-truncated');
     } else {
       files[path] = content;
-      bytes += data.length;
+      bytes += length;
     }
   };
   const storeDocument = (
@@ -886,6 +887,11 @@ export async function collectEvolutionEvidence(
       artifacts: context.artifacts,
       view: 'training-summary',
       includeExecutionPreviews: !includeExecutionDetails,
+      // The runtime ceiling also applies when the caller sets no explicit budget.
+      // Share the default preview allowance without reducing training feedback.
+      ...(!includeExecutionDetails && !Number.isFinite(options.maxBytes)
+        ? { previewBytes: 8 * 1024 * 1024 }
+        : {}),
       maxBytes: Number.isFinite(quota) ? Math.max(256, quota) : undefined,
     });
     storeDocument(
@@ -916,11 +922,26 @@ export async function collectEvolutionEvidence(
   const sources: JsonObject[] = [];
   const sourceDescriptors = new Map<string, JsonObject>();
   if (measurements.length && includeExecutionDetails) {
+    const isDocument = (source: JsonObject) =>
+      /\.(xlsx|docx|pdf)$/i.test(String(source.path));
+    const storeExecutionFile = (
+      path: string,
+      content: string,
+      source: JsonObject,
+    ): void => {
+      if (isDocument(source)) return;
+      const key = canonical(source);
+      if (sourceTextPaths.has(key)) return;
+      store(path, content);
+      sourceTextPaths.set(key, path);
+    };
     const projected = await projectEvidenceFiles({
       measurements,
       artifacts: context.artifacts,
       view: 'execution',
       directory: 'context/evolution/evidence',
+      // Memory still needs the projected files to construct execution packets.
+      ...(options.kind === 'reflection' ? { onFile: storeExecutionFile } : {}),
       projectionBudget: { remaining: Math.max(0, detailLimit - bytes) },
     });
     const packets =
@@ -946,7 +967,7 @@ export async function collectEvolutionEvidence(
           const sourceKey = canonical(source);
           // A PDF can be valid UTF-8 without being readable document text.
           // Keep the captured bytes for the document parser, not the generic text view.
-          if (/\.(xlsx|docx|pdf)$/i.test(String(source.path))) {
+          if (isDocument(source)) {
             delete file.path;
             file.inspection = 'uninspected';
           }
@@ -959,8 +980,7 @@ export async function collectEvolutionEvidence(
                 throw new Error(
                   `Runtime evolution evidence file ${file.path}: expected text`,
                 );
-              store(file.path, content);
-              sourceTextPaths.set(sourceKey, file.path);
+              storeExecutionFile(file.path, content, source);
             }
           }
           if (

@@ -56,6 +56,8 @@ export interface EvidenceProjectionOptions {
   itemIds?: string[];
   /** Skip execution previews when the caller supplies the full files alongside training feedback. */
   includeExecutionPreviews?: boolean;
+  /** Share the preview allocation across measurements without cutting training feedback. */
+  previewBytes?: number;
 }
 /** Projects normalized feedback from an authorized Measurement, independently of its execution entries. */
 export async function projectMeasurementTrainingFeedback(
@@ -539,7 +541,12 @@ export async function projectEvidence(
     for (let ordinal = 0; ordinal < entries.length; ordinal++) {
       const available = quota - size(result) - 100;
       const allocation = Math.floor(
-        available / Math.max(1, entries.length - ordinal),
+        Math.min(
+          available / (entries.length - ordinal),
+          (options.previewBytes ?? Infinity) /
+            measurements.length /
+            entries.length,
+        ),
       );
       if (allocation < 160) {
         result.omittedEntries = entries.length - ordinal;

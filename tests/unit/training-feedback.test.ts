@@ -226,6 +226,23 @@ test('native quality feedback maps WorkBuddy checks and Harbor rewards without i
       view: 'training-summary',
       maxBytes: 24000,
     });
+    const preview = await projectEvidence({
+      measurements: [
+        measurement,
+        { ...measurement, ref: 'measurement-test-2' },
+      ],
+      artifacts,
+      view: 'training-summary',
+      previewBytes: 300,
+    });
+    const summary = object(preview);
+    assert.ok(Array.isArray(summary.measurements));
+    assert.equal(summary.measurements.length, 2);
+    for (const item of summary.measurements) {
+      assert.equal(object(item).omittedEntries, 1);
+      assert.deepEqual(object(item).evidence, []);
+      assert.match(JSON.stringify(item), /table_structure/);
+    }
     const text = JSON.stringify(training);
     assert.match(text, /0\.8707/);
     assert.match(text, /table_structure/);

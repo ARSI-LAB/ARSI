@@ -32,18 +32,27 @@ import {
 
 import { ArtifactSizeError } from '../../storage/index.js';
 
-/** Returns complete sanitized files and, for training, the authorized Measurement feedback. */
+/** Execution consumers can take each sanitized file as it arrives and keep only the index here. */
 export async function projectEvidenceFiles(options: {
   measurements: JsonObject[];
   artifacts: ArtifactStore;
   view: EvidenceView;
   maxBytes?: number;
   directory?: string;
+  onFile?: (path: string, content: string, source: JsonObject) => void;
   /** Evolution may omit large files with provenance. Full file requests remain strict. */
   projectionBudget?: { remaining: number };
 }): Promise<JsonObject> {
   if (options.view !== 'execution' && options.view !== 'training')
     throw new Error('File evidence requires the execution or training view');
+  // Training and byte-limited projections account for the whole serialized result.
+  if (
+    options.onFile &&
+    (options.view !== 'execution' || options.maxBytes !== undefined)
+  )
+    throw new Error(
+      'Streaming requires execution evidence with caller-owned budgeting',
+    );
   const files: JsonObject = {};
   const measurements: JsonObject[] = [];
   const result: JsonObject = {
@@ -60,7 +69,12 @@ export async function projectEvidenceFiles(options: {
     throw new Error('Evidence budget must be a positive safe integer');
   let bytes = 0;
   const budget = options.projectionBudget;
-  const store = (path: string, content: string, entry: JsonObject): boolean => {
+  const store = (
+    path: string,
+    content: string,
+    entry: JsonObject,
+    source: JsonObject,
+  ): boolean => {
     const length = Buffer.byteLength(content);
     if (budget && length > budget.remaining) {
       entry.truncated = true;
@@ -68,13 +82,14 @@ export async function projectEvidenceFiles(options: {
     }
     if (budget) budget.remaining -= length;
     if (maxBytes !== undefined) {
-      bytes += Buffer.byteLength(content);
+      bytes += length;
       if (bytes > maxBytes)
         throw new Error(
           'Full execution evidence exceeds virtual-file byte limit',
         );
     }
-    files[path] = content;
+    if (options.onFile) options.onFile(path, content, source);
+    else files[path] = content;
     return true;
   };
   for (let mi = 0; mi < options.measurements.length; mi++) {
@@ -167,13 +182,14 @@ export async function projectEvidenceFiles(options: {
               : 'text';
         const safe = fullEvidenceText(content, format);
         const path = `${options.directory ?? 'context/evidence'}/${mi}/${ei}/record.txt`;
-        if (!store(path, safe.text, entry)) {
+        const sourceRef = { artifactRef: e.artifactRef, pointer: '' };
+        if (!store(path, safe.text, entry, sourceRef)) {
           entry.inspection = 'uninspected';
           continue;
         }
         entryFiles.push({
           path,
-          source: { artifactRef: e.artifactRef, pointer: '' },
+          source: sourceRef,
           inspection: 'text',
           redacted: safe.redacted,
           truncated: safe.truncated,
@@ -212,7 +228,7 @@ export async function projectEvidenceFiles(options: {
             : 'text';
         const safe = fullEvidenceText(decoded, format);
         const path = `${options.directory ?? 'context/evidence'}/${mi}/${ei}/${fi}.txt`;
-        if (!store(path, safe.text, entry)) {
+        if (!store(path, safe.text, entry, sourceRef)) {
           entryFiles.push({
             source: sourceRef,
             inspection: 'uninspected',

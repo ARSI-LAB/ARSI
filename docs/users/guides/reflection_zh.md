@@ -187,6 +187,8 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 
 Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效，见[限制与预算](configuration_zh.md#限制与预算)。
 
+ARSI 分块读写大型证据快照和项目文件树，兼容已有的 JSON 记录和内容摘要。单个文件及其编码后的值仍需满足内存和 Node.js 字符串长度限制。在 `training-summary` 视图下，如果未显式设置字节预算，所有测量记录的执行预览共享 8 MiB 预算。训练反馈单独保留。默认 `training` 视图仍提供授权范围内的执行文件。
+
 ## 自定义插件如何接入 Reflection
 
 1. 在插件的 [`configSchema`](writing-plugins_zh.md#configschema) 中给非敏感配置添加 `'x-rsi-tunable': true`，例如 `enabled: { type: 'boolean', 'x-rsi-tunable': true }`。为可编辑的文件和目录声明 `x-rsi-path`。

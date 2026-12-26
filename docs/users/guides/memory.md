@@ -165,6 +165,8 @@ budget: { timeoutSeconds: 300 }
 | `policyRef`, `agentRef` under `implementation.config` | `policyRef` selects the consolidation workflow. `agentRef` selects an Agent binding declared by the Policy. |
 | `budget.timeoutSeconds` | Set an extra time limit in seconds per consolidation. |
 
+When analyzers request the same authorized call concurrently in one Memory batch, ARSI reads the evidence once. Each analyzer receives its own list. The shared read ends on success or failure, so a retry can read the artifacts again. `evidence.maxMaterialBytes` limits individual additions to Memory. It does not cap the size of the source archive.
+
 ### Consolidation timing and frequency
 
 `trigger` determines **when to consolidate**. Omitting it is equivalent to `trigger: { on: loop, every: 1 }`, which runs after each top-level iteration. `on` selects what to count. `every` is a positive integer and defaults to `1`.

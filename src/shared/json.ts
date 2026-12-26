@@ -52,7 +52,7 @@ export function json(value: unknown): asserts value is JsonValue {
     return;
   if (typeof value === 'number' && Number.isFinite(value)) return;
   if (Array.isArray(value)) {
-    value.forEach(json);
+    for (const item of value) json(item);
     return;
   }
   if (
@@ -78,18 +78,68 @@ export function strings(value: unknown, label = 'value'): string[] {
   if (!Array.isArray(value)) throw new Error(`${label}: expected array`);
   return value.map((v) => string(v, label));
 }
-export function canonical(value: unknown): string {
+// Bound each emitted string even when one file contains many escaped characters.
+// Keep surrogate pairs together so JSON.stringify uses the same escaping as one pass.
+const chunkSize = 64 * 1024;
+function* encode(value: JsonValue): Generator<string> {
+  if (typeof value === 'string' && value.length > chunkSize) {
+    yield '"';
+    let offset = 0;
+    while (offset < value.length) {
+      let end = Math.min(offset + chunkSize, value.length);
+      const last = value.charCodeAt(end - 1);
+      if (end < value.length && last >= 0xd800 && last <= 0xdbff) end--;
+      yield JSON.stringify(value.slice(offset, end)).slice(1, -1);
+      offset = end;
+    }
+    yield '"';
+  } else if (Array.isArray(value)) {
+    yield '[';
+    for (const [i, item] of value.entries()) {
+      if (i) yield ',';
+      yield* encode(item);
+    }
+    yield ']';
+  } else if (value !== null && typeof value === 'object') {
+    yield '{';
+    for (const [i, key] of Object.keys(value).sort().entries()) {
+      if (i) yield ',';
+      yield* encode(key);
+      yield ':';
+      yield* encode(value[key]);
+    }
+    yield '}';
+  } else {
+    yield JSON.stringify(value);
+  }
+}
+
+/** Same canonical bytes for in-memory documents, immutable storage and digests. */
+export function* canonicalChunks(value: unknown): Generator<string> {
   json(value);
-  if (Array.isArray(value)) return `[${value.map(canonical).join(',')}]`;
-  if (value && typeof value === 'object')
-    return `{${Object.keys(value)
-      .sort()
-      .map((k) => `${JSON.stringify(k)}:${canonical(value[k])}`)
-      .join(',')}}`;
-  return JSON.stringify(value);
+  let pending = '';
+  for (const token of encode(value)) {
+    pending += token;
+    if (pending.length >= chunkSize) {
+      yield pending;
+      pending = '';
+    }
+  }
+  if (pending) yield pending;
+}
+export function canonical(value: unknown): string {
+  return Array.from(canonicalChunks(value)).join('');
 }
 export function digest(value: unknown): string {
-  return createHash('sha256').update(canonical(value)).digest('hex');
+  const hash = createHash('sha256');
+  for (const chunk of canonicalChunks(value)) hash.update(chunk);
+  return hash.digest('hex');
+}
+export function sameJson(left: JsonValue, right: JsonValue): boolean {
+  const other = canonicalChunks(right);
+  for (const chunk of canonicalChunks(left))
+    if (other.next().value !== chunk) return false;
+  return other.next().done === true;
 }
 export function unknownKeys(
   value: JsonObject,

@@ -174,6 +174,8 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 
 Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Limits and budgets](configuration.md#limits-and-budgets).
 
+ARSI writes and reads large evidence snapshots and project file trees in chunks. Existing JSON records and content hashes remain compatible. Individual files and their encoded values must still fit in memory and within the Node.js string limit. For `training-summary` without an explicit byte budget, execution previews share an 8 MiB allowance across measurements. Training feedback is separate. The default `training` view still supplies authorized execution files.
+
 ## Integrate a custom plugin with Reflection
 
 1. In the plugin’s [`configSchema`](writing-plugins.md#configschema), mark non-sensitive settings such as `enabled: { type: 'boolean', 'x-rsi-tunable': true }`. Use `x-rsi-path` for editable files and directories.

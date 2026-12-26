@@ -37,7 +37,15 @@ import type {
 } from '../../contracts/index.js';
 import { parseFileTree } from '../../contracts/index.js';
 import { validateFileTreePath } from '../../contracts/models/file-tree.js';
-import { canonical, digest, object, string, json } from '../../shared/json.js';
+import { readStoredJson, snapshotJson } from './json-file.js';
+import {
+  canonicalChunks,
+  digest,
+  object,
+  string,
+  json,
+  sameJson,
+} from '../../shared/json.js';
 import {
   fileTreeIndex,
   readMember,
@@ -65,7 +73,7 @@ export async function atomic(path: string, value: unknown): Promise<void> {
   const temp = `${path}.${randomUUID()}.tmp`;
   let published = false;
   try {
-    await writeFile(temp, canonical(value), { mode: 0o600, flag: 'wx' });
+    await writeFile(temp, canonicalChunks(value), { mode: 0o600, flag: 'wx' });
     await renameFileWithRetry(temp, path);
     published = true;
   } finally {
@@ -164,12 +172,16 @@ export class FileArtifacts implements ArtifactStore {
   }
   async putJson(value: unknown): Promise<string> {
     json(value);
-    const ref = `artifact:${digest(value)}`;
+    const record = snapshotJson(value);
+    const ref = `artifact:${digest(record)}`;
     const destination = this.path(ref);
     await mkdir(this.directory, { recursive: true });
     const temp = join(this.directory, `.${randomUUID()}.tmp`);
     try {
-      await writeFile(temp, canonical(value), { flag: 'wx', mode: 0o600 });
+      await writeFile(temp, canonicalChunks(record), {
+        flag: 'wx',
+        mode: 0o600,
+      });
       try {
         await link(temp, destination);
       } catch (error) {
@@ -181,7 +193,7 @@ export class FileArtifacts implements ArtifactStore {
           )
         )
           throw error;
-        if (canonical(await this.readJson(ref)) !== canonical(value))
+        if (!sameJson(await this.readJson(ref), record))
           throw new Error('Artifact collision');
       }
       return ref;
@@ -190,16 +202,7 @@ export class FileArtifacts implements ArtifactStore {
     }
   }
   async readJson(ref: string, maxBytes?: number): Promise<JsonValue> {
-    const file = await open(this.path(ref), 'r');
-    let value: unknown;
-    try {
-      if (maxBytes !== undefined && (await file.stat()).size > maxBytes)
-        throw new Error('Artifact exceeds the dashboard size limit');
-      value = JSON.parse(await file.readFile('utf8'));
-    } finally {
-      await file.close();
-    }
-    json(value);
+    const value = await readStoredJson(this.path(ref), maxBytes);
     if (`artifact:${digest(value)}` !== ref)
       throw new Error('Artifact digest mismatch');
     return value;
@@ -293,11 +296,11 @@ export class FileFacts implements FactStore {
     return join(this.directory, safeId(kind), safeId(id) + '.json');
   }
   async read(kind: string, id: string): Promise<JsonObject> {
-    return object(JSON.parse(await readFile(this.path(kind, id), 'utf8')));
+    return object(await readStoredJson(this.path(kind, id)));
   }
   async write(kind: string, id: string, value: JsonObject): Promise<void> {
     json(value);
-    await atomic(this.path(kind, id), structuredClone(value));
+    await atomic(this.path(kind, id), snapshotJson(value));
   }
   /** Enumerate IDs from filenames even when individual records cannot be read. */
   experimentIds(): Promise<string[]> {

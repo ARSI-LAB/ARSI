@@ -164,6 +164,8 @@ budget: { timeoutSeconds: 300 }
 | `implementation.config` 下的 `policyRef`、`agentRef`                               | `policyRef` 选择整理流程，`agentRef` 指定 Policy 声明的 Agent 绑定。                                                                       |
 | `budget.timeoutSeconds`                                                         | 给单次整理增加时限，单位为秒。                                                                                                             |
 
+同一批 Memory 分析中，多个分析器并发请求同一条已授权的调用记录时，ARSI 仅读取一次证据。各分析器得到独立的材料列表。读取成功或失败后都释放共享记录，重试时可以重新读取产物。`evidence.maxMaterialBytes` 限制每份新增依据的大小，源归档总大小不受该参数限制。
+
 ### 整理时机与频率
 
 `trigger` 决定**什么时候整理**。省略它等同于 `trigger: { on: loop, every: 1 }`，即每轮顶层循环结束后整理一次。`on` 选择计数方式，`every` 是正整数，默认值为 `1`。

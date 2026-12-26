@@ -14,7 +14,7 @@
 
 import { MissingStateCheckpoint } from '../policy/checkpoint.js';
 import type { AttemptWrite, ScopedStore } from './experiment-records.js';
-import { readFile, readdir, stat } from 'node:fs/promises';
+import { readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   ArtifactStore,
@@ -22,7 +22,14 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
-import { canonical, digest, object, string } from '../../shared/json.js';
+import { readStoredJson, snapshotJson } from './json-file.js';
+import {
+  canonical,
+  digest,
+  object,
+  string,
+  sameJson,
+} from '../../shared/json.js';
 import {
   payloadSecrets,
   redactText,
@@ -85,7 +92,7 @@ const singleFiles = new Map([
 ]);
 
 async function read(path: string): Promise<JsonObject> {
-  return object(JSON.parse(await readFile(path, 'utf8')));
+  return object(await readStoredJson(path));
 }
 /** ENOENT denotes an unpublished fact only until the journal commits a reference. */
 async function committed<T>(name: string, source: Promise<T>): Promise<T> {
@@ -790,7 +797,10 @@ export class ExperimentFiles implements ScopedStore {
     links?: { callId?: string; itemCount?: number },
   ): Promise<void> {
     this.assertOwner(kind, key, value);
-    const record = structuredClone(value);
+    const record =
+      kind === 'evidence-views'
+        ? snapshotJson(object(value))
+        : structuredClone(value);
     if (
       !publications.has(kind) &&
       ![
@@ -957,8 +967,10 @@ export class ExperimentFiles implements ScopedStore {
       const type = string(publications.get(kind));
       if (index.objects.get(kind)?.has(key)) {
         if (
-          canonical(await committed(kind + ' record ' + key, read(path))) !==
-          canonical(record)
+          !sameJson(
+            await committed(kind + ' record ' + key, read(path)),
+            record,
+          )
         )
           throw new Error('Immutable ' + kind + ' cannot be overwritten');
         return;

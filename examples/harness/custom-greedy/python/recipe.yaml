@@ -1,0 +1,9 @@
+algorithm: greedy
+evaluation: ./evaluator.yaml
+iterations: 1
+worker: agent.codex
+optimization:
+  goal: Fix multiply in source/main.py for any two positive integers. Keep the input and output format unchanged.
+  editable: [source]
+  source:
+    include: [main.py]

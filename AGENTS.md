@@ -42,6 +42,8 @@ Recipes and Policies use only `rsi.recipe/v1` and `rsi.policy/v1`; do not retain
 
 Applications manage optimization targets and instance lifecycles; Evaluators consume instances for measurement. The Manager owns candidates, measurements, budgets, and call receipts; Policies only orchestrate flows. Memory and Reflection are independent business plugins, while the Runtime owns structural acceptance and activation of Memory versions and Reflection revisions. The Web UI uses only public management/query interfaces and does not inject core state.
 
+For Harness RSI, inspect the effective Policy and Recipe binding through the pinned Evaluator SDK. Preserve the benchmark profile, runtime overrides and candidate entry/build declarations for both Recipe forms. Save the opaque `runtimeLock` in the experiment definition and let Evaluator verify it on resume, including older program records. The Application owns edit permissions, candidate files, resource capture, write-back and rollback. Use the same replay writer for candidate calls and the selected result. Test inherited and explicit settings, interruption, changed inputs and replay in a different directory.
+
 Keep all runtime data in the ignored `.rsi/` directory and one-off probes in `.scratch/` or a system temporary directory. `dist/` and `node_modules/` are generated artifacts. Source, builds, and release packages must not depend on examples; a file's presence alone does not enable it. New tests cover only necessary inputs/outputs, side effects, and failure/recovery boundaries; do not restore large suites tied to the shape of old implementations.
 
 ## Getting started

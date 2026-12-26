@@ -30,6 +30,24 @@ import { defaultHome } from '../../src/plugins/application-harness/native/discov
 import { object, string } from '../../src/shared/json.js';
 import type { JsonObject } from '../../src/contracts/json.js';
 
+async function piProject(project: string) {
+  const sdk = join(project, 'packages/coding-agent');
+  await mkdir(join(sdk, 'src'), { recursive: true });
+  await writeFile(
+    join(project, 'package.json'),
+    JSON.stringify({ scripts: { build: 'tsc' } }),
+  );
+  await writeFile(join(project, 'package-lock.json'), '{}');
+  await writeFile(
+    join(sdk, 'package.json'),
+    JSON.stringify({
+      name: '@earendil-works/pi-coding-agent',
+      version: '1.1.0',
+    }),
+  );
+  await writeFile(join(sdk, 'src/index.ts'), 'export {};');
+}
+
 test('native capture is private, repeatable and subordinate to explicit resources and source', async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'inputs-')));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -96,7 +114,7 @@ test('native capture is private, repeatable and subordinate to explicit resource
   await assert.rejects(expand({}, { discovery: 'false' }), /boolean/);
   assert.equal(app(await expand({ resources: {} })).baseline, undefined);
   const project = join(root, 'src');
-  await mkdir(project);
+  await piProject(project);
   const fixed = app(await expand({ runtime: { path: project } }));
   assert.equal(fixed.editSource, false);
   assert.equal(fixed.resources, undefined);
@@ -168,7 +186,7 @@ test('short and full inputs agree on runtime, resource origin and source scope',
     '---\nname: check\ndescription: verify\n---\nCheck.',
   );
   const project = join(dir, 'project');
-  await mkdir(project);
+  await piProject(project);
   const cases: JsonObject[] = [
     {},
     { runtime: { version: '1.1.0' } },

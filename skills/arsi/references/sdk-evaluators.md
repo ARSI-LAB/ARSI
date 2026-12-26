@@ -2,7 +2,7 @@
 
 The starter's `evaluator.skill-text` demonstrates a legal custom evaluator. For real benchmarks bind `evaluator.agentbench` (requires a `harness` instance) or `evaluator.inferencebench` (requires an `inference-endpoint` instance). Both run the installed Evaluator SDK in-process; a separate RSIRunner daemon is not required.
 
-In a full Recipe, put the Evaluator settings under `bindings.evaluator.config`. The examples use the Evaluator 0.0.9 field names.
+In a full Recipe, put the Evaluator settings under `bindings.evaluator.config`.
 
 | Binding | `protocol` | Fields to configure |
 | --- | --- | --- |
@@ -11,6 +11,8 @@ In a full Recipe, put the Evaluator settings under `bindings.evaluator.config`. 
 | OperatorBench | `operator` | Select `benchmark.name: kernel` and put execution settings in `benchmark.config`. ARSI reads `task.directory` and supplies the manifest, operation and seeds. |
 
 Keep Policy task IDs in the Policy's own fields. AgentBench maps the selected tasks to `run.unitIds` for each SDK call. Use `run.maxUnits` for a fixed upper bound in a standalone evaluation.
+
+For managed Harness releases, omit `runtime` or set `runtime.version: latest` unless a specific version is required. Evaluator resolves the release once when ARSI locks the experiment. Use `runtime.source: local` only for supported installations. For a custom project, specify `runtime.path` and `runtime.entry`. Keep the same selection on retry and preserve the complete export directory for replay, including any `runtime-requirements.json`.
 
 ## Start from the installed Evaluator configuration
 

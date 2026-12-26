@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { fixedHarnessRuntimeIdentity } from 'arsi-evaluator';
 import type { SdkEvaluatorConfig } from '../shared/evaluator-adapter/configuration.js';
 import type { JsonObject } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
@@ -77,30 +78,9 @@ export function conditions(
   if (!identity)
     reasons.push('SDK implementation/runtime identity unavailable');
   if (!solver) reasons.push('SDK solver provenance unavailable');
-  const solverFixed = solver ? object(clone(solver)) : null;
-  if (solverFixed) {
-    if (solverFixed.harness === 'pi') delete solverFixed.artifact;
-    if (
-      solverFixed.runtimeRecipeContent &&
-      solverFixed.runtimeSourceContent &&
-      ['pi', 'deepagents', 'jiuwenswarm'].includes(String(solverFixed.harness))
-    ) {
-      // The installation also contains the editable resource tree. Source,
-      // recipe, tool policy and dependency identities remain fixed.
-      delete solverFixed.runtimeContent;
-    }
-    delete solverFixed.solverResourceContent;
-    delete solverFixed.solverSkillCount;
-    delete solverFixed.installation;
-    if (sourceCandidate)
-      for (const key of [
-        'runtimeContent',
-        'runtimeSourceContent',
-        'runtimeArtifactContent',
-        'runtimeRecipeContent',
-      ])
-        delete solverFixed[key];
-  }
+  const solverFixed = solver
+    ? fixedHarnessRuntimeIdentity(solver, sourceCandidate)
+    : null;
   return {
     protocol: 1,
     kind: 'agentbench',

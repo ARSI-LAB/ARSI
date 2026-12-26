@@ -14,18 +14,21 @@
 
 import { dirname } from 'node:path';
 import type { JsonObject } from '../../contracts/json.js';
-import { object, string } from '../../shared/json.js';
+import { object } from '../../shared/json.js';
 import { harnessBinding } from '../../plugins/shared/evaluator-adapter/harness-runtime.js';
 import {
   readHarnessTemplate,
   resolveHarnessResources,
-  type ProgramSelection,
 } from '../../plugins/shared/evaluator-adapter/harness-template.js';
 import {
   shortOptimization,
   greedyDeclaration,
   shorthandIdentity,
 } from './greedy-recipe.js';
+import {
+  inspectRuntime,
+  type RuntimeSelection,
+} from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
 import type { NativeInputs } from './native-inputs.js';
 
 export type ResolvedHarness = Awaited<ReturnType<typeof readHarnessTemplate>>;
@@ -34,7 +37,7 @@ export type ResolvedHarness = Awaited<ReturnType<typeof readHarnessTemplate>>;
 export async function prepareHarnessRecipe(
   raw: JsonObject,
   sourcePath: string,
-  selection?: ProgramSelection,
+  selection?: RuntimeSelection,
   inputs?: NativeInputs,
 ): Promise<JsonObject> {
   const short = shorthandIdentity(raw);
@@ -46,6 +49,7 @@ export async function prepareHarnessRecipe(
     app.harness ??= binding.name;
     if (app.resources !== undefined) app.root ??= 'project';
     if (app.baseline !== undefined) {
+      // Runtime defaults belong to the merged Policy binding. The Application already supplied the baseline.
       inputs?.rememberTarget(binding.name);
       if (
         inputs &&
@@ -67,15 +71,16 @@ export async function prepareHarnessRecipe(
     sourcePath,
     selection,
   );
-  const { name, project, explicitResources, runtime, config, role } = resolved;
+  const { name, sourceDirectory, explicitResources, runtime, config, role } =
+    resolved;
   const discover =
-    !project &&
+    !sourceDirectory &&
     !explicitResources &&
     optimization?.discovery !== false &&
     (app?.root ?? 'resources') === 'resources';
   if (!discover) inputs?.rememberTarget(name);
   const separate = app?.root === 'source' || app?.resources !== undefined;
-  if (separate && !project)
+  if (separate && !sourceDirectory)
     throw new Error('Provide a source baseline or a runtime project directory');
   const target = {
     name,
@@ -83,8 +88,7 @@ export async function prepareHarnessRecipe(
       ? undefined
       : (resolved.path ??
         (discover ? await inputs?.baseline(name, runtime.version) : undefined)),
-    program: resolved.runtimeFile,
-    sourceDirectory: project ? string(runtime.path) : undefined,
+    sourceDirectory,
     sourceCommit: resolved.repositoryCommit,
     resourceCommits: resolved.resolved?.commits,
     skill: config.skills === 'disabled' ? undefined : role,
@@ -148,4 +152,26 @@ async function assembleDeclaredResources(
     fromList,
     artifacts: inputs.artifacts,
   });
+}
+
+// Inspect the effective binding once Policy defaults, Recipe overrides and path origins are known.
+export async function inspectHarnessBinding(
+  application: JsonObject,
+  evaluator: JsonObject,
+  directory: string,
+  selection: RuntimeSelection,
+) {
+  const binding = harnessBinding({ application, bindings: { evaluator } });
+  if (!binding) return;
+  await inspectRuntime(
+    binding.config,
+    binding.name,
+    binding.options,
+    directory,
+    selection,
+    binding.root === 'source' || binding.root === 'project',
+  );
+  binding.solver.config = binding.options;
+  binding.evaluation.solver = binding.solver;
+  return binding.config;
 }

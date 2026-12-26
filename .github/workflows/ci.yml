@@ -25,6 +25,10 @@ on:
 permissions:
   contents: read
 
+env:
+  # Building the Evaluator under node_modules changes the AISBench bundle and its package digest.
+  PNPM_CONFIG_STORE_DIR: ~/.cache/pnpm/store
+
 concurrency:
   group: quality-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true

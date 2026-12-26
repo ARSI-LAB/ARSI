@@ -229,7 +229,9 @@ Set `policy.config.caseIds` to an ordered list of unique IDs from `task.json`. E
 
 Every selected case must pass precision checks. For multiple cases, `latencyMeanMs` is the geometric mean of the SDK mean times across scoring cases. Set `validationOnly: true` to exclude a case from search ranking. Keep at least one scoring case. To report `speedupVsBenchmark`, set a positive fixed reference latency in microseconds (`benchmarkUs`) on every scoring case. The ratio is the geometric mean of those references divided by the corresponding measured latencies in the same unit. `speedupVsReference` uses the SDK reference implementation. Full-call delivery uses the geometric mean of all selected case means, including validation cases.
 
-This workspace uses a pnpm patch for tuple outputs, non-finite tensor comparisons and Ascend C diagnostics. Install from the workspace lockfile to use it. With the NGO launcher, a compiler error located in the generated kernel source fails the candidate check and provides the diagnostic to the repair step. Toolchain and device failures still stop evaluation. Keep the same evaluator build throughout a search. If the build changes, start a new experiment from the frozen baseline so that all measurements use the same build.
+This workspace uses a pnpm patch for tuple outputs, non-finite tensor comparisons and Ascend C diagnostics. Install from the workspace lockfile to use it. If `pnpm store path` points inside `node_modules`, set `PNPM_CONFIG_STORE_DIR` to a directory outside `node_modules` before installing. Building the SDK inside `node_modules` changes the AISBench bundle and its package digest, which prevents pnpm from applying the patch.
+
+With the NGO launcher, a compiler error located in the generated kernel source fails the candidate check and provides the diagnostic to the repair step. Toolchain and device failures still stop evaluation. Keep the same evaluator build throughout a search. If the build changes, start a new experiment from the frozen baseline so that all measurements use the same build.
 
 ### Choose and configure an Agent backend
 

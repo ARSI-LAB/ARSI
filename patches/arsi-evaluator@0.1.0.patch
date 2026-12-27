@@ -1,0 +1,31 @@
+diff --git a/dist/infrastructure/containers/file-access.js b/dist/infrastructure/containers/file-access.js
+index 6058fcce74e99fe3556f88574c70f6746438ebd3..fd56d900a444d0ef7d0fda37d8996338aa2c5d41 100644
+--- a/dist/infrastructure/containers/file-access.js
++++ b/dist/infrastructure/containers/file-access.js
+@@ -38,4 +38,4 @@
+-const [operation, token, target, ownerJson, parentMode] = process.argv.slice(1);
++const [operation, token, target, ownerJson, parentMode, host] = process.argv.slice(1);
+ if (!/^[a-f0-9-]{36}$/u.test(token)) throw new Error("Invalid upload token");
+ const stage = "/opt/evaluator/uploads/" + token;
+ const flags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+@@ -97,7 +97,10 @@ async function publish(source, destination, replaceOwner) {
+     await pipeline(createReadStream(source), createWriteStream("", { fd: handle.fd, autoClose: false }));
+     const retained = replaceOwner ? undefined : previous;
+     await handle.chown(retained?.uid ?? owner.uid, retained?.gid ?? owner.gid);
+-    await handle.chmod(retained ? retained.mode & 0o777 : (info.mode & 0o777) | 0o400);
++    // Win32 lstat exposes no POSIX execute bits for regular files. Docker cp
++    // synthesizes them, so do not publish them as part of the resource identity.
++    const uploaded = info.mode & (host === "win32" ? 0o666 : 0o777);
++    await handle.chmod(retained ? retained.mode & 0o777 : uploaded | 0o400);
+     await rename(temporary, destination);
+   } finally {
+     await handle.close();
+@@ -127,7 +130,7 @@ else if (operation === "workdir") {
+ function fileAccess(command, id, operation, token, target, owner, signal, parentMode = "public") {
+     return command([
+         ...dockerExecUser("0:0"), id, EVALUATOR_NODE_EXECUTABLE, "--input-type=module", "-e", fileAccessSource,
+-        operation, token, target, JSON.stringify(owner), parentMode,
++        operation, token, target, JSON.stringify(owner), parentMode, process.platform,
+     ], { signal });
+ }
+ export async function prepareDockerWorkdir(command, id, workdir, owner, signal) {

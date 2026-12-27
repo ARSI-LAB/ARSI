@@ -16,7 +16,3 @@ overrides:
   '@earendil-works/pi-coding-agent@1.1.0>@earendil-works/pi-tui': 1.1.0
 nodeLinker: hoisted
 blockExoticSubdeps: false
-# Remove when the pinned Evaluator release includes the Windows upload mode fix.
-# Git tag 0.0.9 declares package version 0.1.0.
-patchedDependencies:
-  arsi-evaluator@0.1.0: patches/arsi-evaluator@0.1.0.patch

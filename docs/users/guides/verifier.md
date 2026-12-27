@@ -71,6 +71,16 @@ Declare training IDs in `policy.config.dataset.trainTaskIds` and the Policy conf
 Use `evidenceView: training-summary` or `training` on `proposer.agent`. In the TypeScript Policy, pass measurement references in run order. Omit comparisons for an initial diagnosis. Forward the exact analysis and its references to the next proposal on the subject candidate.
 
 ```ts
+import type { PolicyContext } from 'arsi/policy';
+
+declare const ctx: PolicyContext<{
+  verifier: 'contract.verifier';
+  proposer: 'contract.proposer';
+}>;
+declare const goal: string;
+declare const candidateRef: string, parentRef: string;
+declare const currentRun: string, parentRun: string;
+
 const { trainingAnalysis, reportRef } = await ctx.invoke('verifier', {
   goal,
   subject: { candidateRef, measurementRefs: [currentRun] },

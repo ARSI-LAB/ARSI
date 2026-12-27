@@ -71,6 +71,16 @@ dimensions:
 将 `proposer.agent` 的 `evidenceView` 设为 `training-summary` 或 `training`。下面的 TypeScript Policy 片段按运行顺序传入测量引用。首次诊断可省略 comparisons。下一次提案以被分析的候选为父候选，原样传入分析和证据引用。
 
 ```ts
+import type { PolicyContext } from 'arsi/policy';
+
+declare const ctx: PolicyContext<{
+  verifier: 'contract.verifier';
+  proposer: 'contract.proposer';
+}>;
+declare const goal: string;
+declare const candidateRef: string, parentRef: string;
+declare const currentRun: string, parentRun: string;
+
 const { trainingAnalysis, reportRef } = await ctx.invoke('verifier', {
   goal,
   subject: { candidateRef, measurementRefs: [currentRun] },

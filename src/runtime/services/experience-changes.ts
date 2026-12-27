@@ -112,6 +112,10 @@ export function parseMemoryWrite(
     fields(item, ['id', 'changes']);
     return { id: nonempty(item.id, 'Topic ID'), changes };
   }
+  if (item.topic === undefined)
+    throw new Error(
+      'Provide one topic id per edit or a topic name for a new entry.',
+    );
   fields(item, ['topic', 'keywords', 'changes']);
   if (
     !changes.some(

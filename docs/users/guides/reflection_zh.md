@@ -17,9 +17,9 @@ Reflection 默认关闭。在 Recipe 中选择一种开启方式。
 | --- | --- |
 | `policy.wikiskill` | 训练证据排除 `baseline`、`baseline_score`、`validate` 和 `test`。 |
 | `policy.gym-rsi` | 训练证据排除 `baseline`、`baseline_score`、`validate` 和 `promotion`。 |
-| `policy.harness2` | 每个任务结束后使用执行证据，超时为 3600 秒。 |
+| `policy.harness2` | 每完成三个任务使用一次执行证据，超时为 3600 秒。 |
 | `policy.gepa` | 仅使用 `proposal` 和 `proposal_evaluation` 的训练证据。 |
-| `policy.operator-search` | 从指标优化第 2 轮起，在 `before_metrics_proposal` 后使用累计训练证据。可调整 `historyWindow`（非负整数）和 `embedding.similarityThreshold`（0 至 1）。 |
+| `policy.operator-search` | 从指标优化第 2 轮起计数，每完成三次 `before_metrics_proposal` 使用一次累计训练证据。可调整 `historyWindow`（非负整数）和 `embedding.similarityThreshold`（0 至 1）。 |
 | `policy.parameter-agent`、`policy.parameter-grid`、`policy.parameter-optuna` | 使用 Runtime 默认值，包括 `loop` 和训练证据。 |
 
 ## 配置文件字段说明
@@ -43,7 +43,7 @@ budget: { timeoutSeconds: 3600 }
 | 字段 | 必填 | 类型 / 取值 | 默认值 | 用途 |
 | --- | --- | --- | --- | --- |
 | `targets` | 否 | 对象 | 插件可调配置 | 显式授权清单不能为空。 |
-| `trigger` | 否 | 对象 | `{ on: 'loop', every: 1 }` | 触发 Reflection 的串行 Policy 边界与频次。 |
+| `trigger` | 否 | 对象 | `{ on: 'loop', every: 3 }` | 触发 Reflection 的串行 Policy 边界与频次。 |
 | `evidence` | 否 | 对象 | `{ view: 'training' }` | 证据视图及每次反思窗口的绑定/步骤过滤条件。 |
 | `goal` | 否 | 非空路径字符串 | 内置 [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 非空文本文件，说明 Reflection 应改进什么问题。 |
 | `implementation` | 否 | 对象 | `reflection.agent`（`contract.reflection`） | 选择并配置负责生成修订提案的插件实现。 |
@@ -134,10 +134,12 @@ Policy 调用 `contract.proposer` 时，可传入 `observations.trainingAnalysis
 
 ### `trigger` 字段
 
+默认在第 3 次匹配时首次触发 Reflection。短实验可能直到结束都没有触发。对于 TypeScript Policy，`loop` 统计已完成的检查点。如果只想统计名为 `round-end` 的检查点，可在 Reflection 配置文件中写 `trigger: { on: after-step, step: round-end }`，省略 `every` 即使用默认值 3。
+
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
 | `trigger.on` | 否 | `loop` \| `before-step` \| `after-step` | `loop` | `loop` 跨顶层循环累计完成的轮次，包括以 `break` 或 `continue` 结束的轮次。若未声明顶层循环，在最终输出求值前匹配一次。已声明但执行零轮时不匹配。步骤触发分别在输入求值前和结果提交后执行。 |
-| `trigger.every` | 否 | `>= 1` 的整数 | `1` | 每匹配 *N* 次边界执行一次（如 `every: 2` 在第 2、4、6 等次匹配时执行）。 |
+| `trigger.every` | 否 | `>= 1` 的整数 | `3` | 每匹配 *N* 次边界执行一次（如 `every: 2` 在第 2、4、6 等次匹配时执行）。 |
 | `trigger.step` | 条件必填 | 非空步骤 ID 字符串 | 无 | `before-step` 和 `after-step` 必填，`loop` 禁止填写。必须唯一定位一个串行步骤。并行 `foreach` 只能监听整体。 |
 
 Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。

@@ -338,8 +338,8 @@ for (const repeated of [false, true]) {
         join(root, 'reflection.yaml'),
         JSON.stringify({
           trigger: repeated
-            ? { on: 'loop' }
-            : { on: 'after-step', step: 'first' },
+            ? { on: 'loop', every: 1 }
+            : { on: 'after-step', step: 'first', every: 1 },
           evidence: { includeBindings: ['step'] },
           targets: { triggers: ['reflection'] },
           goal: './goal.md',

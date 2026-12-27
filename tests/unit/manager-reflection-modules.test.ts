@@ -153,7 +153,7 @@ test('Reflection preserves root overrides and resumes from locked definitions wi
   }));
   const apiKey = 'fixture-reflection-credential';
   const config = (goal: string): JsonObject => ({
-    trigger: { on: 'after-step', step: 'work2' },
+    trigger: { on: 'after-step', step: 'work2', every: 1 },
     evidence: { includeBindings: ['worker'] },
     targets: { include: { worker: ['prompt'] } },
     goal,

@@ -272,6 +272,7 @@ export async function validateRuntimeEvolution(
   const directory = file ? dirname(file) : source.recipeDirectory;
   const historical = source.importedTriggers?.[kind];
   const trigger = compileTrigger(
+    kind,
     historical
       ? parseConfig<RuntimeEvolutionTrigger>(
           runtimeEvolutionTriggerSchema,
@@ -287,7 +288,7 @@ export async function validateRuntimeEvolution(
     choice === override &&
     object(raw).trigger !== undefined &&
     digest(trigger) !==
-      digest(compileTrigger(declaration.trigger ?? {}, policy.flowIndex))
+      digest(compileTrigger(kind, declaration.trigger ?? {}, policy.flowIndex))
   )
     throw new Error('Conflicting imported ' + kind + ' trigger');
   const {

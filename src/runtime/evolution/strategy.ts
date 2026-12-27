@@ -113,7 +113,7 @@ function checkRules(policy: Policy, rules: Rules, raw: JsonObject): Triggers {
       raw[kind],
       kind + '.trigger',
     );
-    triggers[kind] = compileTrigger(trigger, policy.flowIndex);
+    triggers[kind] = compileTrigger(kind, trigger, policy.flowIndex);
     const locations = new Set(
       policy.flowIndex.locations.map((item) => item.location),
     );

@@ -200,7 +200,7 @@ test('a subsequent Proposer uses the prompt activated by Reflection', async (t) 
   await writeFile(
     join(directory, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'observe_3' },
+      trigger: { on: 'after-step', step: 'observe_3', every: 1 },
       evidence: { includeBindings: ['observer'] },
       targets: { include: { proposer: ['prompt'] } },
       goal: './goal.md',
@@ -368,7 +368,7 @@ test('real Proposer calls without Measurements expose linked versions, actual Ag
   await writeFile(
     join(directory, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'loop' },
+      trigger: { on: 'loop', every: 1 },
       evidence: { includeBindings: ['proposer'] },
       targets: { include: { proposer: ['prompt'] } },
       goal: './goal.md',

@@ -14,6 +14,18 @@ arsi doctor my-experiment/recipe.yaml
 - For `baseline.artifactRef`, copy the baseline to the target experiment (`readJson` from the source, `putJson` in the target) and use the same `--id` for `arsi doctor` and `arsi run`. Alternatively, point `baseline.directory` to an exported snapshot.
 - `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible bindings, proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
 
+### Discover Agents before writing a Recipe
+
+```sh
+arsi doctor agents
+arsi doctor agent codex --model
+arsi doctor agent codex --model <id> --json
+```
+
+`doctor agents` lists registered Agent plugins and looks up their default executables on the current PATH. `found` and `missing` describe that lookup. Pi uses an SDK (`sdk`). Other plugins without a default command are `unchecked`. The inventory succeeds even when some commands are missing.
+
+Use a short name or full ID such as `codex` or `agent.codex`. For a single Agent, `--executable <path>` selects a trusted CLI. Codex alone supports `--model`, which reads visible IDs from `codex debug models`. An optional ID checks exact membership. A missing selected executable, an unlisted ID or a failed catalog lookup returns nonzero. Both commands support `--json`. Neither establishes login, quota or inference access. Run Recipe doctor in the execution environment for configuration checks.
+
 ### Node.js SDK
 
 ```js
@@ -114,7 +126,7 @@ The following built-in implementations provide a `rsi/doctor` handler. Doctor ch
 | `application.kernel`      | 1. Check the target definition, baseline and kernel source files.<br>2. Initialize the application and validate the kernel source structure.<br>3. Acquire a temporary instance, read its source, release it and confirm cleanup.                                    |
 | `application.inference`   | 1. Check the target definition and baseline inputs.<br>2. Check the local launch command, working directory and resources, or the remote controller interpreter, script and parameter file.<br>3. Validate the credential environment variables and launch settings. |
 | `agent.pi`                | 1. Validate the model, service address, credentials and token limits.<br>2. Connect to the model service from the RSI process and confirm that its model list contains the selected model. A proxy may accept aliases absent from its model list. This check queries the list without sending an inference request. |
-| `agent.codex`             | 1. Check the Codex command and detect JSON diagnostic support.<br>2. Validate the CLI arguments in `options`.<br>3. When supported, run native diagnostics in an isolated project using the `-c` / `--config` overrides. |
+| `agent.codex`             | 1. Check the Codex command and detect JSON diagnostic support.<br>2. Check CLI options. For a file-editing `proposer.agent`, `edit-workspace` opens a temporary Codex session and checks the effective sandbox and approval policy without submitting a model turn.<br>3. When supported, run native diagnostics in an isolated project using the `-c` / `--config` overrides. |
 | `agent.claudecode`        | Check CLI options and native JSON authentication status. Text-only installation diagnostics remain `unchecked`; run `claude doctor` manually. Model access is not verified.                                                                                          |
 | `agent.dsh`               | Check CLI options and compose the headless configuration to detect composition errors. This may refresh native caches; dynamic model routes, stored credentials and model access are not verified.                                                                   |
 | `agent.opencode`          | Check the V2 CLI version, required options, and composition of native configuration with the RSI read-only Agent. Uses a private instance and may refresh native caches.                                                                                             |
@@ -236,7 +248,7 @@ Doctor checks bindings sequentially. The command's total duration depends on the
 | Operation or check ID                               | Limit                                                                  | Scope                                                                                                                                                  |
 | --------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Framework check execution                           | 60 seconds per check by default                                        | Local paths, SDK configuration preparation and Application verification/acquisition have separate timers; operations within one check share its limit. |
-| `agent.codex` `executable` and `doctor`             | 60 seconds each                                                        | CLI help and native doctor help share the `executable` timer; native JSON diagnostics are separate.                                                    |
+| `agent.codex` `executable`, `edit-workspace` and `doctor`             | 60 seconds each                                                        | CLI help and native doctor help share the `executable` timer; native JSON diagnostics are separate.                                                    |
 | `agent.claudecode` / `agent.dsh` / `agent.opencode` | 60 seconds per check                                                   | CLI compatibility, Claude authentication and DSH/OpenCode configuration.                                                                               |
 | `agent.trae` | 60 seconds per check | CLI compatibility, options, local configuration and credential status. |
 | Pi `model-access` HTTP request                      | 10 seconds per request                                                 | Covers the HTTP request and complete response body within the outer 60-second check.                                                                   |

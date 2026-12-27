@@ -329,7 +329,9 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 
 ### Agent 权限
 
-业务任务、Memory 整理和推荐、文件交付及 Watchdog 的 `basic` 和 `repair` 模式都沿用原生客户端配置的沙盒、网络权限和审批策略。在 `dangerous` 模式下，ARSI 向 Codex 和 TRAE 请求完整宿主访问权限（`danger-full-access`），无需交互审批。ARSI 以非交互方式运行，不能代替用户批准客户端发出的权限申请。操作被拒绝时，任务可能失败。运行前请确认所选 Agent 在自身权限范围内能读取提供的文件并完成所需操作。
+对需要交付文件的 Codex 调用，ARSI 在准备好的项目中请求非交互式 `workspace-write` 会话，并在提交任务前检查实际生效的沙盒和审批策略。显式只读配置会阻止交付。原生权限配置文件必须允许写入工作区。在 Windows 上，如果未配置 Windows 沙盒或权限配置文件，ARSI 会为该会话请求非提权沙盒，不修改用户的 Codex 设置。
+
+其他调用沿用原生配置，除非 Watchdog 选择了专门的访问模式。在 `dangerous` 模式下，ARSI 向 Codex 和 TRAE 请求完整宿主访问权限（`danger-full-access`），无需交互审批。ARSI 无法回答交互式权限请求。
 
 Codex 和 TRAE CLI 通过各自的 app-server 接收任务工具。Claude Code、DSH 和 OpenCode 通过需要认证的本机 MCP 服务接收工具。ARSI 注册工具时不追加放行规则，每次调用仍按任务声明的 Schema 校验。
 

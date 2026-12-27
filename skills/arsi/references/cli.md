@@ -4,6 +4,8 @@ Read [quickstart](quickstart.md) for setup and runnable resources. Use the insta
 
 ```sh
 arsi --help
+arsi doctor agents --json
+arsi doctor agent codex --model --json
 arsi list plugins
 arsi list policies
 arsi list recipes
@@ -22,6 +24,8 @@ arsi cancel demo-01
 arsi run .rsi/skill-demo/recipe.yaml --id demo-01 --resume --plugin-dir .rsi/skill-demo/extension
 arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 ```
+
+Use `doctor agents` for registered Agents and local executable discovery before creating a Recipe. Codex supports `doctor agent codex --model [id]` for visible catalog IDs or an exact ID check. Neither check proves login, quota or inference access.
 
 Preview pending calls with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
 

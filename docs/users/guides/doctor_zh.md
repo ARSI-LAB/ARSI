@@ -14,6 +14,18 @@ arsi doctor my-experiment/recipe.yaml
 - 使用 `baseline.artifactRef` 时，先将基线复制到目标实验（用 `readJson` 读取，`putJson` 写入），再为 `arsi doctor` 和 `arsi run` 指定相同的 `--id`。也可用 `baseline.directory` 指向导出的快照目录。
 - `doctor` 将 Recipe 校验与组件专用检查结合起来，可以发现提示词或基线缺失、绑定不兼容、提案侧模型连接失败，以及 SDK 报告的评测配置、运行前提或下载路线问题。
 
+### 编写 Recipe 前发现 Agent
+
+```sh
+arsi doctor agents
+arsi doctor agent codex --model
+arsi doctor agent codex --model <id> --json
+```
+
+`doctor agents` 列出已注册的 Agent 插件，并在当前 PATH 中查找默认可执行文件。`found` 表示已找到，`missing` 表示未找到。Pi 使用 SDK，标记为 `sdk`。其他没有默认命令的插件标记为 `unchecked`。部分命令缺失不影响清单查询成功退出。
+
+可以使用 `codex` 或 `agent.codex` 等短名或完整 ID。检查单个 Agent 时可通过 `--executable <path>` 指定可信的 CLI。仅 Codex 支持 `--model`，从 `codex debug models` 读取可见模型 ID。可追加 ID 检查是否精确匹配。指定的可执行文件缺失、指定 ID 未列出或模型目录查询失败时，退出码非零。两条命令都支持 `--json`，均不验证登录状态、额度或推理权限。检查具体配置时，请在执行环境中对 Recipe 运行 doctor。
+
 ### Node.js SDK
 
 ```js
@@ -114,7 +126,7 @@ arsi doctor my-experiment/recipe.yaml --json
 | `application.kernel`      | 1. 检查目标定义、基线和内核源文件。<br>2. 初始化应用并校验内核源码结构。<br>3. 获取临时实例，读取源码，释放实例并确认清理完成。                               |
 | `application.inference`   | 1. 检查目标定义和基线输入。<br>2. 检查本地启动命令、工作目录和资源，或远程控制脚本的解释器、脚本及参数文件。<br>3. 检查凭据所需的环境变量和启动配置是否合法。 |
 | `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 从 RSI 进程连接模型服务，确认模型列表包含所选模型。 代理服务可能接受未列在模型列表中的别名。此项仅检查模型列表，不发送推理请求。 |
-| `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 `options` 中的 CLI 参数。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
+| `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 CLI 参数。对编辑文件的 `proposer.agent`，`edit-workspace` 会打开临时 Codex 会话，检查实际生效的沙盒和审批策略，不提交模型任务。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
 | `agent.claudecode`        | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                       |
 | `agent.dsh`               | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                             |
 | `agent.opencode`          | 检查 V2 CLI 版本、必要参数，以及原生配置能否与 RSI 只读 Agent 组合。使用独立实例，可能刷新原生缓存。                                                          |
@@ -236,7 +248,7 @@ doctor 按顺序检查各个绑定。命令总耗时取决于各项检查与清�
 | 操作或检查 ID                                       | 时限                                               | 计时范围                                                                             |
 | --------------------------------------------------- | -------------------------------------------------- | ------------------------------------------------------------------------------------ |
 | 框架检查执行                                        | 默认每项 60 秒                                     | 本地路径、SDK 配置准备、Application 验证与获取各自计时，同一项内的多个操作共用时限。 |
-| `agent.codex` 的 `executable`、`doctor`             | 各 60 秒                                           | CLI 帮助与原生 doctor 帮助共用 `executable` 时限，原生 JSON 诊断另算一项。           |
+| `agent.codex` 的 `executable`、`edit-workspace`、`doctor`             | 各 60 秒                                           | CLI 帮助与原生 doctor 帮助共用 `executable` 时限，原生 JSON 诊断另算一项。           |
 | `agent.claudecode` / `agent.dsh` / `agent.opencode` | 每项 60 秒                                         | CLI 兼容性、Claude 认证及 DSH/OpenCode 配置。                                        |
 | `agent.trae` | 每项 60 秒 | CLI 兼容性、参数、本地配置和凭据状态。 |
 | Pi 的 `model-access` HTTP 请求                      | 每次请求 10 秒                                     | 包含 HTTP 请求和完整响应正文读取，位于外层 60 秒检查内。                             |

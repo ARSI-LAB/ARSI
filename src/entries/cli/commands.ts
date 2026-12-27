@@ -187,8 +187,13 @@ export async function runCommand(
       'Allow personal credentials in trusted local Docker tasks during this run',
     )
     .action(runExperiment);
-  installationOptions(program.command('doctor <recipe.yaml>'))
-    .description('Check experiment configuration and runtime prerequisites')
+  installationOptions(program.command('doctor <target> [name]'))
+    .description('Check a Recipe, agents, or agent <name> [--model]')
+    .addHelpText(
+      'after',
+      '\n  arsi doctor <recipe.yaml>\n  arsi doctor agents\n  arsi doctor agent codex --model',
+    )
+    .option('--model [id]', 'List visible Codex models or check a catalog ID')
     .option(
       '--id <experiment-id>',
       'Read baseline artifacts from this experiment',
@@ -596,16 +601,46 @@ export async function runCommand(
 
   function runDoctorCommand(
     recipePath: string,
+    name: string | undefined,
     {
+      model,
       json = false,
       id,
       home,
       scope,
       executable,
-    }: NativeOptions & { json?: boolean; id?: string },
+    }: NativeOptions & {
+      json?: boolean;
+      id?: string;
+      model?: boolean | string;
+    },
     command: Command,
   ): Promise<void> {
     return runAction(command, async () => {
+      if (recipePath === 'agents' || recipePath === 'agent') {
+        if (id || home || scope)
+          throw new Error('--id, --home and --scope require a Recipe');
+        if (
+          recipePath === 'agents' &&
+          (name || model !== undefined || executable)
+        )
+          throw new Error('Use arsi doctor agent <name> for a single agent');
+        if (recipePath === 'agent' && !name)
+          throw new Error('Expected arsi doctor agent <name>');
+        const { diagnoseAgents } = await import('./agent-doctor.js');
+        const { registry } = await openRuntime();
+        return diagnoseAgents(registry, {
+          name,
+          model,
+          executable,
+          json,
+          signal: context.signal,
+        });
+      }
+      if (name !== undefined || model !== undefined)
+        throw new Error(
+          'Use arsi doctor agent codex --model for model discovery',
+        );
       const { runDoctor } = await import('../../runtime/doctor/index.js');
       const report = await runDoctor(recipePath, {
         native: overrides({ home, scope, executable }),

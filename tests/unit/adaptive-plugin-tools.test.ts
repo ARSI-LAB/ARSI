@@ -15,6 +15,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { PluginDraft } from '../../src/runtime/evolution/plugin-tools.js';
+import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import type {
   FileTreeArtifact,
   JsonObject,
@@ -26,9 +27,16 @@ const contract = {
   input_schema: true,
   output_schema: true,
 };
-function draftFixture(parentPlugins: JsonObject = {}) {
+function draftFixture(parentPlugins: JsonObject = {}, storage?: string) {
   const draft = new PluginDraft({
     id: 'd',
+    ...(storage && {
+      journal: {
+        experimentId: 'test',
+        facts: new FileFacts(join(storage, 'facts')),
+        artifacts: new FileArtifacts(join(storage, 'artifacts')),
+      },
+    }),
     parentPlugins,
     grants: {
       edits: { create: true },
@@ -121,7 +129,7 @@ test('E02 rejects direct registration edits and self-authorization at final capt
   assert.deepEqual(await draft.capture(tree, signal), []);
 });
 import { RuntimeContext } from '../../src/contracts/index.js';
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { compileSchema } from '../../src/shared/schema.js';
@@ -130,6 +138,50 @@ import {
   inspectCandidate,
   applyDraftEdits,
 } from '../../src/runtime/services/agent-execution/edit-snapshot.js';
+
+test(
+  'plugin drafts written under a restrictive umask reopen from disk and reject mode changes',
+  { skip: process.platform === 'win32' },
+  async (t) => {
+    const cwd = await mkdtemp(join(tmpdir(), 'draft-'));
+    const { draft } = draftFixture({}, cwd);
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    await mkdir(join(cwd, 'candidate'));
+
+    async function publish(name: string, input: JsonObject) {
+      const tree = await inspectCandidate(cwd);
+      const { edits } = await draft.run(
+        name,
+        { draftId: 'd', snapshot: digest(tree), ...input },
+        tree,
+        signal,
+      );
+      assert.ok(edits);
+      const previous = process.umask(0o077);
+      try {
+        await applyDraftEdits(cwd, tree, edits, signal);
+      } finally {
+        process.umask(previous);
+      }
+    }
+
+    await publish('plugin_scaffold', { id: 'example', contract });
+    await publish('plugin_bind', { plugin: 'example', binding: 'analyzer' });
+    const { draft: reopened } = draftFixture({}, cwd);
+    const bindings = await reopened.capture(
+      await inspectCandidate(cwd),
+      signal,
+    );
+    assert.deepEqual(
+      bindings.map((change) => change.binding),
+      ['analyzer'],
+    );
+
+    await chmod(join(cwd, 'candidate/plugins/changes.json'), 0o600);
+    await assert.rejects(reopened.capture(await inspectCandidate(cwd), signal));
+  },
+);
+
 test('Agent tools patch only the captured candidate and leave concurrent edits intact', async (t) => {
   const { draft } = draftFixture();
   const cwd = await mkdtemp(join(tmpdir(), 'tool-'));

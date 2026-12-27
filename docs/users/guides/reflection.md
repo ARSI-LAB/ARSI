@@ -121,6 +121,8 @@ The Runtime supplies initial `editConstraints.evolutionPermissions` in each Refl
 
 Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. A null `plugins` disables development. When available, `plugin_inspect` reports permitted contracts, per-binding modes, service and evidence grants, immutable bindings and `remainingSlots` after retained and staged additions. Check `canAddBinding` and refresh the draft ID and snapshot before each `plugin_scaffold` and `plugin_bind`. Run `plugin_build`, `plugin_test` and `plugin_validate` on the source before binding it. Inspect `plugin_diff` after binding. The Runtime rechecks the actual edits and grants at submission.
 
+On POSIX systems you can keep a restrictive `umask` such as `077`. The Runtime applies the declared file modes when it stages a plugin draft. It checks both the contents and the mode of `candidate/plugins/changes.json`. Leave this file unchanged and run `plugin_bind` again after editing the plugin source.
+
 To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
 
 ### Share training analysis with a Proposer

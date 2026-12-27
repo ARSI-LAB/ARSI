@@ -181,10 +181,10 @@ export async function applyDraftEdits(
     for (const file of files) {
       const target = join(staging, file.path);
       await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, Buffer.from(file.base64, 'base64'), {
-        flag: 'wx',
-        mode: file.mode,
-      });
+      await using output = await open(target, 'wx', file.mode);
+      await output.writeFile(Buffer.from(file.base64, 'base64'));
+      // Draft digests include the declared mode, which umask can narrow on creation.
+      if (process.platform !== 'win32') await output.chmod(file.mode);
     }
     const plugins = join(root, 'candidate', 'plugins');
     await verifiedRoot(join(root, 'candidate'));

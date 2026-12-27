@@ -86,16 +86,13 @@ export async function runDoctorRules(
       });
       continue;
     }
-    const requireBoolean = (value: unknown): boolean => {
-      if (typeof value !== 'boolean')
-        throw new Error(`${rule.id}.check must return a boolean.`);
+    const execute = async (bounded: AbortSignal) => {
+      const value = await check(bounded);
+      if (typeof value !== 'boolean' && value !== 'unchecked')
+        throw new Error(
+          `${rule.id}.check must return a boolean or 'unchecked'.`,
+        );
       return value;
-    };
-    const execute = (bounded: AbortSignal): boolean | Promise<boolean> => {
-      const result = check(bounded);
-      return typeof result === 'boolean'
-        ? result
-        : Promise.resolve(result).then(requireBoolean);
     };
     const result =
       rule.timeoutMs === null
@@ -113,10 +110,16 @@ export async function runDoctorRules(
             timeoutMs: rule.timeoutMs,
           }).then(({ value, check }) => ({ value, reason: check.reason }));
     signal.throwIfAborted();
-    if (result.value !== true) failure = rule.id;
+    const status =
+      result.value === true
+        ? 'passed'
+        : result.value === 'unchecked'
+          ? 'unchecked'
+          : 'failed';
+    if (status === 'failed') failure = rule.id;
     checks.push({
       id: rule.id,
-      status: result.value === true ? 'passed' : 'failed',
+      status,
       ...(result.value !== true
         ? { reason: [rule.reason, result.reason].filter(Boolean).join(' ') }
         : {}),

@@ -369,6 +369,31 @@ for (const name of ['dsh-harness2', 'dsh-wikiskill', 'dsh-gepa'] as const) {
   });
 }
 
+test('a dynamic model route leaves Pi access unchecked without stopping the Harness doctor', async (t) => {
+  const f = await fixture(t, 'dsh-wikiskill');
+  const requests: string[] = [];
+  t.mock.method(
+    globalThis,
+    'fetch',
+    async (input: string | URL | Request, init?: RequestInit) => {
+      requests.push(init?.method + ' ' + String(input));
+      return Response.json({ data: [{ id: 'doctor-fixture-*' }] });
+    },
+  );
+  const report = await doctorRecipe(f.runtime, f.path);
+  verifyReport(report);
+  const access = report.checks.find(({ id }) => id === 'agent.model-access');
+  assert.equal(access?.status, 'unchecked');
+  assert.match(access.reason ?? '', /gateway alias/);
+  assert.equal(access.details?.modelListed, false);
+  assert.ok(report.checks.every(({ status }) => status !== 'failed'));
+  assert.equal(
+    report.checks.find(({ id }) => id === 'evaluator.sdk-doctor')?.status,
+    'passed',
+  );
+  assert.deepEqual(requests, ['GET http://localhost:1234/v1/models']);
+});
+
 test('proposal success does not hide an evaluation key failure for the same model', async (t) => {
   const f = await fixture(t, 'dsh-wikiskill');
   const previous = {

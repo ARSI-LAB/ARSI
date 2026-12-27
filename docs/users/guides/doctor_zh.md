@@ -125,7 +125,7 @@ arsi doctor my-experiment/recipe.yaml --json
 | `application.harness` | 1. 检查目标定义、基线和必需文件是否可读。<br>2. 初始化应用并校验 Harness 内容。<br>3. 获取临时实例，读取内容，释放实例并确认清理完成。                    |
 | `application.kernel`      | 1. 检查目标定义、基线和内核源文件。<br>2. 初始化应用并校验内核源码结构。<br>3. 获取临时实例，读取源码，释放实例并确认清理完成。                               |
 | `application.inference`   | 1. 检查目标定义和基线输入。<br>2. 检查本地启动命令、工作目录和资源，或远程控制脚本的解释器、脚本及参数文件。<br>3. 检查凭据所需的环境变量和启动配置是否合法。 |
-| `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 从 RSI 进程连接模型服务，确认模型列表包含所选模型。 代理服务可能接受未列在模型列表中的别名。此项仅检查模型列表，不发送推理请求。 |
+| `agent.pi`                | 1. 校验模型、服务地址、密钥和 token 限制的配置。<br>2. 仅查询模型列表，不发送推理请求。网关可能支持别名或动态路由，合法列表未列出所选模型时标记为 `unchecked`。服务不可达、认证被拒或列表格式异常仍判定失败。 |
 | `agent.codex`             | 1. 检查 Codex 命令是否可用、是否支持 JSON 诊断。<br>2. 校验 CLI 参数。对编辑文件的 `proposer.agent`，`edit-workspace` 会打开临时 Codex 会话，检查实际生效的沙盒和审批策略，不提交模型任务。<br>3. 支持时，使用 `-c` / `--config` 覆盖在隔离项目中运行原生诊断。 |
 | `agent.claudecode`        | 检查 CLI 参数和原生 JSON 认证状态。安装诊断仅有文本输出，标为 `unchecked`，可自行运行 `claude doctor`；不验证模型访问。                                       |
 | `agent.dsh`               | 检查 CLI 参数，并展开 headless 配置以发现配置组合错误。可能刷新原生缓存；不验证动态模型路由、存储凭据或模型访问。                                             |
@@ -186,7 +186,7 @@ Doctor 检查已启用的运行时演进模块配置、所选本机经验库和�
 | -------------------- | --------------------------------------------------------------------------------------------------------------------------- |
 | `OperationDoctor<C>` | 返回 `DoctorRule[]` 或 `Promise<DoctorRule[]>`。                                                                            |
 | `DoctorContext<C>`   | 生效配置、隔离 Runtime、临时目录及命令取消信号。                                                                            |
-| `DoctorRule`         | 包含 `id`、惰性布尔判断 `check(signal)` 和失败原因/修复提示 `reason`。不支持的诊断省略 `check`，可通过 `details` 保存证据。 |
+| `DoctorRule`         | 包含 `id`、惰性检查 `check(signal)` 和说明 `reason`。检查返回布尔值，证据不足时可返回 `'unchecked'` 并继续后续检查。不支持的诊断省略 `check`，可通过 `details` 保存证据。 |
 
 - `C` 是组件配置类型。本例在 `schema.ts` 中导出 `type CustomConfig = { inputFile: string }`，那么 `context.binding.config.inputFile` 就会被推导为 `string`。
 

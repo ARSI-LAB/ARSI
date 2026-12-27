@@ -17,6 +17,28 @@ import assert from 'node:assert/strict';
 import type { DoctorRule } from '../../src/contracts/index.js';
 import { runDoctorRules } from '../../src/runtime/doctor/rules.js';
 
+test('an inconclusive probe preserves its reason and allows the next rule to run', async () => {
+  const report = await runDoctorRules(
+    [
+      {
+        id: 'listing',
+        reason: 'Alias unavailable in the catalog.',
+        check: async () => 'unchecked' as const,
+      },
+      { id: 'next', reason: 'Should run.', check: () => true },
+    ],
+    new AbortController().signal,
+  );
+  assert.deepEqual(report.checks, [
+    {
+      id: 'listing',
+      status: 'unchecked',
+      reason: 'Alias unavailable in the catalog.',
+    },
+    { id: 'next', status: 'passed' },
+  ]);
+});
+
 test('doctor definitions stay lazy and retain every remaining rule after failure', async () => {
   const calls: string[] = [];
   const rules: DoctorRule[] = [

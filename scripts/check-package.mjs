@@ -549,6 +549,7 @@ export function register(registry) {
       'selector.inference',
       'selector.metric',
       'summarizer.operator',
+      'verifier.harness',
     ],
     'all built-in plugin definitions ship in the archive',
   );

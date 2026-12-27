@@ -61,6 +61,7 @@ import { matchesRepair } from '../evolution/plugin-repair.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
   currentAnalysis,
+  verifierContext,
   verifyTrainingAnalysis,
   type TrainingScope,
 } from './training-analysis.js';
@@ -766,6 +767,15 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             const tasks = object(input).taskIds;
             if (Array.isArray(tasks))
               await ctx.charge('evaluationTasks', tasks.length);
+          }
+          if (definition.contract.id === 'contract.verifier') {
+            if (!options.trainingScope || caller.callId !== 'root' || !path)
+              throw new Error('Verifier requires an authorized Policy call');
+            ctx = await verifierContext(
+              ctx,
+              options.trainingScope,
+              object(input),
+            );
           }
           const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);

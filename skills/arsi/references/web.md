@@ -1,12 +1,21 @@
 # Web observation and HTTP control
 
-From the same workspace as your CLI facts:
+## Start and share the Dashboard
+
+After each launch or resume, once the experiment ID is registered, start the Dashboard in a separate long-lived process from the same workspace as the run. Use the same trusted plugin directories, omitting `--plugin-dir` when none were used. For example, for the skill demo run:
 
 ```sh
 arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 ```
 
-Run the dashboard from the experiment workspace containing `.rsi/`. By default it listens on loopback and serves the built Web assets. For frontend development, `pnpm dev:web` also needs a backend on port 4317.
+1. Keep the default loopback binding. If a healthy Dashboard already serves this workspace and experiment, reuse it. If the port belongs to another service or workspace, leave it running and choose another free port.
+2. Read the address printed by the CLI. Allow a short startup interval, then verify the UI loads and `GET /api/experiments/:id` returns the expected experiment. Compare with `arsi show <id> --summary`. Use a verified UI deep link when available, otherwise the verified Dashboard home page and the experiment ID.
+3. Immediately send the clickable link and ID in the current conversation, even when the user chose final results only. Do not wait for the first round or send the JSON API URL as the Dashboard link. For a remote host, use an authorized reachable forwarded URL or explain how to access the host-local link. Never expose the service publicly by default.
+4. If verification fails, check the workspace, process output and port, then retry within scope. Keep the experiment running independently. If still blocked, report the Dashboard error and provide `arsi show <id> --summary` for status. Send the link as soon as access is verified.
+
+## Observation API
+
+The Dashboard serves the built Web assets. For frontend development, `pnpm dev:web` also needs a backend on port 4317.
 
 | Request                          | Meaning                                       |
 | -------------------------------- | --------------------------------------------- |

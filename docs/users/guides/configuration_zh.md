@@ -217,6 +217,8 @@ AgentBench Binding 保持评测条件固定，按需把完整的候选资源目�
 
 如果优化器需要任务的公开提示词，可在 Evaluator 配置中设置 `evaluation.includeTaskAnswer: true`，使 SDK 保存任务数据。RSI 将其中的公开提示词作为 `task-input` 执行证据提供给后续插件，参考答案仍保留在私有原生记录中。
 
+若要在提案前对照题目、执行轨迹和评分反馈逐题分析，可为 [Harness Verifier](verifier_zh.md) 配置独立 Agent。
+
 InferenceBench 通过 `evaluation.workload` 接收推理负载，通过 `evaluation.concurrency` 接收并发点，通过 `evaluation.target.load` 接收压测机设置。ARSI 从当前 Application 实例取得模型、端点和凭据引用，填入 `evaluation.target.service`。AISBench 通过 SSH 连接压测机。其他服务选项写在 `evaluation.target.service` 中，凭据引用在 `application.config.credentials.apiKeyEnv` 中配置。[网格搜索 Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) 展示了并发数为 4 的 AgentX 回放配置。
 
 OperatorBench 使用 SDK 的 `kernel` benchmark 和 RSI 的 `task.directory`。内置算子搜索会为该评测器设置 `task.requireReplay: true`。Doctor 和评测器初始化都会在首次评测前检查 `task.json` 中的回放声明并读取适配器。独立的常规评测可以省略该设置和回放适配器。选定 case 后，RSI 会在获取候选实例前生成并校验本次评测的完整 SDK 配置。kernel replay 使用 operator 模式。Recipe 必须省略整个 `services` 字段，填写空对象也会报错。`repeat`、`python`、`profiling` 等算子参数直接写在 `benchmark.config` 下。OperatorBench 在 SDK 任务清单、`evaluate` 响应和已完成评测的测量条件中显式记录算子格式（`triton-ascend` 或 `ascendc`）。RSI 用候选源码和参考实现生成清单，绑定选定的 case 和 seed，并在调用目录内保存索引和结果。执行 `profile` 时会开启采集并禁用缓存。参见[算子 Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml)。
@@ -371,7 +373,7 @@ arsi run path/to/recipe.yaml
 其他情况为 `null`。预算耗尽原因记录在实验顶层，并通过 `partialOutput` 保留最后
 已提交的当前最优结果。
 
-Parameter Agent 的 Proposer 默认用 `training-summary` 读取吞吐量和延迟。每轮结束后 Memory 和已显式启用的 Reflection 复用声明的 `agent` 绑定，默认使用 `training`。要限制为纯执行材料，可像 Harness² 一样设置 `evidence: { view: execution }`。Memory 的 `training-summary` 只提供训练反馈汇总。需要隔离经验正文时应分库。Recipe 可用 `memory: false` 或 `reflection: false` 单独禁用。详见 [Memory](memory_zh.md) 和 [Reflection](reflection_zh.md)。
+Parameter Agent 的 Proposer 默认用 `training-summary` 读取吞吐量和延迟。默认情况下，Memory 每轮执行，显式启用的 Reflection 每三轮执行一次。两者复用声明的 `agent` 绑定，默认使用 `training`。要限制为纯执行材料，可像 Harness² 一样设置 `evidence: { view: execution }`。Memory 的 `training-summary` 只提供训练反馈汇总。需要隔离经验正文时应分库。Recipe 可用 `memory: false` 或 `reflection: false` 单独禁用。详见 [Memory](memory_zh.md) 和 [Reflection](reflection_zh.md)。
 
 这是可复用的单文件配置搜索编排；目标、研究方法和专家角色由 Recipe 及其资源提供。
 Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求

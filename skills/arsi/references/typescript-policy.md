@@ -2,11 +2,13 @@
 
 ## Initial authoring in the user's workspace
 
+For an improvement target, complete the [required web research](policy-design.md#research-strategies) and summarize the design decisions before writing code, or state the applicable [exception](../SKILL.md#design-the-search-autonomously).
+
 For a new comparison write a single `policy.ts` alongside `recipe.yaml`. The user's Agent authors it before launch. The CLI loads and checks TypeScript directly. There is no need for a local Node project, package installation or separate transpilation.
 
 1. Translate the request into a decision rule. State the baseline, which alternatives are worth measuring, what disqualifies one, and when to stop. Encode these choices in `run`. An exported YAML starter or an unused TypeScript file leaves the job unfinished.
 2. Inspect `arsi list plugins` with the intended trusted extensions. Declare `require` as a map from your binding names to **contract IDs**. Map the same names in Recipe `bindings` to **plugin IDs** and settings. Include supporting Agent bindings when needed. A local Policy inherits no defaults from a registered Policy of a similar name. Supply required prompts and other resources explicitly.
-3. Start with the [working TypeScript example](../assets/minimal/policy.ts) and [matching Recipe](../assets/minimal/recipe-ts.yaml) for syntax. Replace the example's task, predicate, limits and stop rule. For the demo itself follow [Quickstart](quickstart.md). Use the following top-level fields in the actual Recipe. Remove any previous `policy.id`. Keep secrets in environment references. Review the Policy and all executable extensions before trusting them. Cooperative execution runs inside ARSI without security isolation.
+3. [Design the search](policy-design.md) from the objective and budget. Write it from scratch or adapt relevant mechanisms from the domain examples. The [minimal Policy](../assets/minimal/policy.ts) and [matching Recipe](../assets/minimal/recipe-ts.yaml) illustrate syntax for the [Quickstart](quickstart.md) smoke test. Use the following top-level fields in the actual Recipe. Remove any previous `policy.id`. Keep secrets in environment references. Review the Policy and all executable extensions before trusting them. Cooperative execution runs inside ARSI without security isolation.
 
 ```yaml
 policy: { file: ./policy.ts }

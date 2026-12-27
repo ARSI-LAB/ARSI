@@ -32,6 +32,52 @@ export type TrainingScope = {
   training: readonly string[];
 };
 
+function groups(input: JsonObject): JsonObject[] {
+  return [
+    object(input.subject),
+    ...Object.values(object(input.comparisons ?? {})).map((v) => object(v)),
+  ];
+}
+
+/** Check every split before exposing any run. Record only successful evidence reads. */
+export async function verifierContext(
+  ctx: RuntimeContext,
+  scope: TrainingScope,
+  input: JsonObject,
+): Promise<RuntimeContext> {
+  const allowed = new Set<string>();
+  for (const group of groups(input)) {
+    for (const ref of strings(group.measurementRefs)) {
+      const m = await assertTraining(ctx, ref, scope.protocol, scope.training);
+      if (m.status !== 'succeeded' || m.candidateRef !== group.candidateRef)
+        throw new Error(
+          'Verifier requires successful training measurements of the declared candidate',
+        );
+      allowed.add(ref);
+    }
+  }
+  return ctx.extend({
+    async readEvidence(this: RuntimeContext, refs, options) {
+      if (
+        !refs.length ||
+        !refs.every((ref) => allowed.has(ref)) ||
+        options?.view !== 'training'
+      )
+        throw new Error('Denied evidence outside verifier inputs');
+      const projected = await ctx.readEvidence.call(this, refs, options);
+      const receipt = {
+        experimentId: ctx.experimentId,
+        callId: ctx.callId,
+        attempt: ctx.idempotencyKey,
+        refs,
+        view: options.view,
+      };
+      await ctx.facts.write('plugin-reads', digest(receipt), receipt);
+      return projected;
+    },
+  });
+}
+
 /** Filter expired literal observations from the private input copy before deriving its call ID. */
 export function currentAnalysis(input: JsonObject): JsonObject | undefined {
   if (input.observations === undefined) return;
@@ -52,20 +98,33 @@ export function currentAnalysis(input: JsonObject): JsonObject | undefined {
 
 async function fromAnalyzer(
   ctx: RuntimeContext,
+  source: JsonObject,
+  verifier: boolean,
+  parent: JsonValue,
   analysis: JsonObject,
   revisionRef: string | null | undefined,
   sources: readonly string[],
   protocol?: EvaluationProtocol,
 ): Promise<boolean> {
   const id = string(analysis.sourceCallId);
-  const source = await ctx.facts.read('calls', id);
+  if (verifier) {
+    const declared = groups(object(source.input));
+    const refs = new Set(declared.flatMap((g) => strings(g.measurementRefs)));
+    const cited = strings(analysis.evidenceRefs);
+    if (
+      declared[0].candidateRef !== parent ||
+      refs.size !== cited.length ||
+      !cited.every((ref) => refs.has(ref))
+    )
+      return false;
+  }
   if (
     source.callId !== id ||
     source.experimentId !== ctx.experimentId ||
     source.status !== 'succeeded' ||
     source.parentCallId !== 'root' ||
     source.policyRevisionRef !== revisionRef ||
-    !source.pluginArtifactDigest ||
+    (!verifier && !source.pluginArtifactDigest) ||
     !sources.includes(string(source.path)) ||
     (protocol && source.protocolDigest !== digest(protocol)) ||
     digest(object(source.output).trainingAnalysis ?? null) !== digest(analysis)
@@ -102,6 +161,13 @@ export async function verifyTrainingAnalysis(
       !trainingView(binding.config.evidenceView))
   )
     throw new Error('Denied trainingAnalysis evidence view');
+  const sourceId = analysis.sourceCallId;
+  const source = sourceId
+    ? await ctx.facts.read('calls', string(sourceId))
+    : undefined;
+  const verifier =
+    source?.contractId === 'contract.verifier' &&
+    source.pluginId === 'verifier.harness';
   for (const ref of strings(analysis.evidenceRefs)) {
     const measurement = await assertTraining(
       ctx,
@@ -111,14 +177,23 @@ export async function verifyTrainingAnalysis(
     );
     if (
       measurement.status !== 'succeeded' ||
-      measurement.candidateRef !== parent
+      (!verifier && measurement.candidateRef !== parent)
     )
       throw new Error(
         'trainingAnalysis requires successful measurements of the proposal parent',
       );
   }
-  const proven = analysis.sourceCallId
-    ? await fromAnalyzer(ctx, analysis, revisionRef, sources, scope.protocol)
+  const proven = source
+    ? await fromAnalyzer(
+        ctx,
+        source,
+        verifier,
+        parent,
+        analysis,
+        revisionRef,
+        sources,
+        scope.protocol,
+      )
     : revisionRef && (await fromReflection(ctx, revisionRef, analysis));
   if (!proven) throw new Error('Denied unverified trainingAnalysis source');
 }

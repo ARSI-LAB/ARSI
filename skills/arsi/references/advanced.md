@@ -29,7 +29,7 @@ For proposer-only use, run the complete [model-recipe.yaml](../assets/evolution/
 
 ## Configure runtime evolution in a Recipe
 
-Configure top-level `memory` and `reflection` in the Recipe. Omit `reflection` or set it to `false` to disable it. Use `reflection: true` for tunable plugin settings with the Policy preset if available. Memory can inherit its Policy default. For either module, `{ configFile: <path> }` replaces the preset. When both match the same serial boundary, Memory runs first and Reflection second.
+Follow the [Recipe rules](recipes.md#memory-and-reflection). Omit both keys by default. A request to enable a module requires only `true`. The examples above demonstrate custom settings for short runs. Do not copy their files or trigger frequencies into new Recipes without an explicit customization request. When both modules match the same serial boundary, Memory runs first and Reflection second.
 
 Relative paths resolve from the file that declares them. Each configuration rejects unknown fields.
 
@@ -55,7 +55,7 @@ Inspect **Reflection & Memory** and **Call history** in the Dashboard. Use `arsi
 
 For Memory, verify the saved finding, the Recommender’s read, the original text in a later Agent’s input and actual use in its resulting change or evaluation. For Reflection, verify the proposed revision, acceptance, loading, delivery and execution in the same unfinished task. Report partial evidence honestly. A final update alone cannot establish later use.
 
-The default two-round examples trigger each enabled module after each round. Later Agent receipts show which resources the second round acquired.
+Memory defaults to every matching boundary. Reflection defaults to every third match. The two-round examples explicitly set Reflection to `every: 1` so that the second round can acquire revised resources. Check the later Agent receipts for delivery.
 
 Edit authorized files under `candidate/`. For ranked Proposer batches, edit `candidates/01/`, `candidates/02/`, and so on in priority order. Each copy can have a matching note such as `notes/01.md`. For a single edit, explain the decision in the final reply. Treat `context/` and `sources/` as read-only. Reflection preserves existing files and file modes.
 

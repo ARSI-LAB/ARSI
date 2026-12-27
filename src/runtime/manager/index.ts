@@ -1076,7 +1076,10 @@ export class Manager {
         return wall;
       };
       const sources =
-        memory || reflection || limits
+        memory ||
+        reflection ||
+        limits ||
+        Object.values(bindings).some((b) => b.plugin === 'verifier.harness')
           ? new Map<string, CallSources>()
           : undefined;
       const {

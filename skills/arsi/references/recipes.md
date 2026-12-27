@@ -1,6 +1,6 @@
 # Recipes, Target and baseline
 
-For a new comparison pair the [Recipe](../assets/minimal/recipe-ts.yaml) with a [local TS Policy](typescript-policy.md). See the example [Policy](../assets/minimal/policy.ts), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json). All referenced resources are included in this skill.
+For a new comparison, [design the search](policy-design.md) and bind the resulting [local TS Policy](typescript-policy.md) in a matching Recipe. The smoke-test [Recipe](../assets/minimal/recipe-ts.yaml), [Policy](../assets/minimal/policy.ts), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json) illustrate the file layout. Adapt the bindings, configuration and budget to the chosen algorithm.
 
 | Recipe field       | Shape                                                                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -12,7 +12,20 @@ For a new comparison pair the [Recipe](../assets/minimal/recipe-ts.yaml) with a 
 | watchdog           | CLI and [SDK runs](programmatic.md) with file-backed plugins default to `basic`. Choose `{ mode: repair }` to allow private configuration changes or `false` to disable supervision. |
 | memory, reflection | `false`, `true`, or `{ configFile: ./memory.yaml }` (see [advanced](advanced.md))                                                                                                    |
 
-Omitting a module inherits `defaults.memory` or `defaults.reflection` from the Policy. When omitted in both, Memory is off for TS and uses built-in defaults for YAML. Reflection stays off. Set `memory: false` or `reflection: false` to disable a module. Setting `true` reuses the Policy's `configFile` if declared (or built-in defaults for Memory; for TS Policy editing, supply a Reflection file with `targets: { policy: true }`). Supplying `{ configFile: <path> }` completely replaces the Policy's file without merging nested fields; omitted fields inside that file use built-in defaults. Paths resolve relative to the declaring file.
+## Memory and Reflection
+
+Omit each unrequested key in a new Recipe. Omitted Memory follows the Policy default. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
+
+```yaml
+memory: true
+reflection: true
+```
+
+Use `{ configFile: <path> }` only when the user explicitly requests customization of that module. It replaces the Policy's file without merging nested fields. Paths resolve relative to the declaring file. For example, grant `targets: { policy: true }` only when the user requests Reflection edits to the TypeScript Policy.
+
+Before launch, check the literal keys and any generated files against the request, then check effective enablement with `arsi recipe inspect`. If the selected Policy cannot honor `true`, explain the limitation and ask before introducing custom settings.
+
+## Plugin binding overrides
 
 Overrides recursively merge plain configuration objects when `plugin` is inherited or unchanged. Arrays, scalars and null replace their previous values; null is then checked by the final schema. Changing `plugin` replaces the binding and discards the old implementation configuration. A config-only override inherits the default implementation. The final binding must resolve a registered plugin matching the required contract. Keep `policy.config` (algorithm parameters), `policy.input` (call input) and binding config (implementation settings) distinct. Use [public schema lookup](plugins.md#discover-schemas-through-public-apis) when adapting a binding.
 

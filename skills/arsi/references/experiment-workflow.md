@@ -51,13 +51,15 @@ Address observed failures within scope, then rerun the affected checks. Full doc
 
 Complete authorized preparation before asking for a launch decision. Read back the saved files, effective defaults and validation results. Lead with a short editable summary in everyday language. Use actual numbers and units, and link detailed settings and diagnostics for inspection.
 
-| Decision | What the user should be able to verify |
-| --- | --- |
-| What will change? | Current method, alternatives, permitted edits, isolated copies, what stays live and what they will receive. |
-| What counts as better? | Scope and counts, selection versus held-out data, metric direction, hard rejection rules and what happens if nothing wins. |
-| Who does the work? | Host, chosen Agent, role, model and destination or local calculation without extra model calls. State what is shared, quota and possible cost. |
-| How much work? | Variants or rounds, total evaluations including baseline and final comparison, parallelism, hard time and usage limits. Label estimates and uncapped costs. |
-| What remains uncertain? | Checks passed, failures, skipped checks, practical implications, execution lifetime and stop conditions. |
+| Decision                       | What the user should be able to verify                                                                                                                                                                                                                                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What informed the Policy?      | Verify the [required research](policy-design.md#research-strategies) before launch. Show source links, mechanisms adopted or rejected, reasons and planned local tests. If nothing applicable was found, summarize the search. If skipped, state the [allowed exception](../SKILL.md#design-the-search-autonomously). |
+| What will change?              | Current method, alternatives, permitted edits, isolated copies, what stays live and what they will receive.                                                                                                                                                                                                           |
+| What guides the next proposal? | Identify the [target](../SKILL.md#choose-the-optimization-target), the [permitted feedback](policy-design.md#choose-proposal-evidence), the parent or control and how final acceptance data stays isolated. For fixed search, describe the selection rule.                                                            |
+| What counts as better?         | Scope and counts, selection versus held-out data, metric direction, hard rejection rules and what happens if nothing wins.                                                                                                                                                                                            |
+| Who does the work?             | Host, chosen Agent, role, model and destination or local calculation without extra model calls. State what is shared, quota and possible cost.                                                                                                                                                                        |
+| How much work?                 | Variants or rounds, total evaluations including baseline and final comparison, parallelism, hard time and usage limits. Label estimates and uncapped costs.                                                                                                                                                           |
+| What remains uncertain?        | Checks passed, failures, skipped checks, practical implications, execution lifetime and stop conditions.                                                                                                                                                                                                              |
 
 Keep the following details available alongside that summary:
 
@@ -80,7 +82,7 @@ Before each attempt read historical evidence and write the bottleneck, hypothesi
 
 Across stages explicitly materialize the selected candidate as the next baseline with its provenance and Target scope. Do not assume unrelated experiments share incumbent state. Preserve the best correct implementation and its comparable measurement, even when the latest attempt fails. Keep final acceptance workloads separate from learning feedback when the chosen algorithm requires it.
 
-Configure serial triggers and evidence filters for Memory and Reflection. Check that subsequent calls received the intended findings or plugin revision. Verify writing, loading, delivery and actual later use before claiming online evolution. An outer agent may read persisted experience between stages without claiming the inner Policy performs Memory or Reflection.
+For enabled Memory or Reflection, observe the effective triggers and evidence filters. Change them only on [explicit request](recipes.md#memory-and-reflection). Check that subsequent calls received the intended findings or plugin revision. Verify writing, loading, delivery and actual later use before claiming online evolution. An outer agent may read persisted experience between stages without claiming the inner Policy performs Memory or Reflection.
 
 ## Stop and deliver
 

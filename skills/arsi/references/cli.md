@@ -7,7 +7,6 @@ arsi --help
 arsi doctor agents --json
 arsi doctor agent codex --model --json
 arsi list plugins
-arsi list policies
 arsi list recipes
 arsi recipe schema
 mkdir -p .rsi
@@ -38,7 +37,7 @@ arsi reflection show <revisionID> [--to <directory>]
 arsi reflection apply <revisionID> [--to <directory>]
 ```
 
-`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and Policy binding slots matching the contract. `arsi list policies` (alias `list policy`) returns descriptions, Schemas, required contracts, candidate plugins and defaults. Check `require.<slot>.binding_schema` when present. It can further restrict the resolved plugin and configuration. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
+`arsi list plugins` (alias `list plugin`) returns descriptions, contract IDs, input/output/config Schemas and Policy binding slots matching the contract. Use those contracts to write the local TypeScript Policy and verify its bindings with `arsi policy check policy.ts --recipe recipe.yaml`. See [plugin selection](plugin-selection.md) for examples. Bare `arsi list` lists experiments. `arsi catalog` retains compact ID lists.
 
 Filter catalog JSON with local tools. For example, this prints the Agent plugins and their default commands, if declared. Check the execution host yourself using the [conversation guide](conversation.md#choose-how-to-run).
 
@@ -56,7 +55,9 @@ Choose commands for the current experiment state. All commands accept repeatable
 
 New runs and resumes use Watchdog in `basic` mode by default. Set `watchdog: false` in the Recipe to disable it. The [SDK entrypoint](programmatic.md) also supports supervised runs.
 
-Output is JSON for ordinary commands, not a versioned CLI envelope. Exit 0 means the command returned normally; inspect the experiment's status separately. Errors return 1 and interruption returns 130. `dashboard` requires a `.rsi` directory in the current working directory, prints its address, and keeps running. For clean machine stdout invoke the supplied binary or `node dist/src/entries/cli/main.js` in a checkout, avoiding package-manager banners.
+After every launch or resume, [start the Dashboard and share its verified link](web.md#start-and-share-the-dashboard). The command requires a `.rsi` directory in the current working directory, prints its address, and keeps running.
+
+Output is JSON for ordinary commands, not a versioned CLI envelope. Exit 0 means the command returned normally; inspect the experiment's status separately. Errors return 1 and interruption returns 130. For clean machine stdout invoke the supplied binary or `node dist/src/entries/cli/main.js` in a checkout, avoiding package-manager banners.
 
 `doctor` validates the Recipe and dispatches `rsi/doctor` to effective binding instances, including enabled Memory and Reflection modules. It prints a readable summary with failures, unchecked checks and available fixes. Use `--json` for the full report with `recipeId` and `checks`. Count emitted checks by `status` and read `reason` for failures, unchecked scope and fixes. Each binding stops execution at its first failed prerequisite or plugin check; remaining declared checks appear as `unchecked`, and other bindings continue. Exit 1 means at least one failed check. Exit 0 can include unchecked checks, including custom implementations without a handler. Registration or loading failures set `recipeId: null` in JSON. RSI uses isolated temporary storage. Evaluators can delegate to SDK download/build probes. Native Agent diagnostics can launch commands such as `codex doctor` and check network reachability. For offline preparation with native tools use static Policy and Recipe checks and defer those probes until authorized. A passing report does not establish benchmark success. `run` never requires or consumes this report.
 

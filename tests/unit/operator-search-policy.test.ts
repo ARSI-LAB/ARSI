@@ -970,6 +970,11 @@ test('SDK infrastructure failure stops static search without being treated as a 
 
 test('Watchdog diagnoses a failed baseline full-call without repeating the replay on resume', async (t) => {
   const f = await setup(t, { format: 'ascendc' });
+  // The Windows worker hook must be installed before loading the Agent fixture.
+  const { mockAgentEnvironment } = await import(
+    '../fixtures/agent-execution.js'
+  );
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(f.root, 'codex-home') });
   const recipe = object(parse(await readFile(f.recipePath, 'utf8')));
   delete recipe.watchdog;
   object(recipe.bindings).agent = {

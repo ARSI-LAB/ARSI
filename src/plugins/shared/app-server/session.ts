@@ -31,7 +31,8 @@ import type {
 } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
-import { runAppServerProcess } from './process.js';
+import { type AppServerCommand, runAppServerProcess } from './process.js';
+import { codexEnvironment } from './codex-home.js';
 
 const backendNames = { 'agent.codex': 'Codex', 'agent.trae': 'TRAE CLI' };
 
@@ -51,7 +52,7 @@ class RequestRejectedError extends Error {}
 /** The CLI owns native tools and session history. ARSI validates task tools. */
 interface SessionOptions {
   backend: keyof typeof backendNames;
-  command: { executable: string; args: string[] };
+  command: AppServerCommand;
   directory: string;
   options: string[];
   request: AgentInput;
@@ -65,6 +66,12 @@ export async function runSession(
   options: SessionOptions,
 ): Promise<AgentOutput> {
   const { signal } = options;
+  signal.throwIfAborted();
+  // Keep one home across startup retries. Doctor supplies its own prepared command.
+  if (options.backend === 'agent.codex') {
+    const env = await codexEnvironment(options.context);
+    options = { ...options, command: { ...options.command, env } };
+  }
   const backoffMs = [250, 500];
   for (let attempt = 0; ; attempt++) {
     signal.throwIfAborted();

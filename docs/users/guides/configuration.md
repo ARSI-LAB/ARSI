@@ -294,12 +294,12 @@ settings:
 
 ### Native CLI backends
 
-- **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts RSI, then verify the model through the CLI. Reuse existing settings without duplicating API addresses or keys in the Recipe.
+- **You prepare the environment**: install or update your chosen CLI and select its Agent backend in the Recipe. Sign in or configure model access as the same system user that starts RSI, then verify the model through the CLI. Keep API addresses and keys in the CLI configuration.
 - **RSI** prepares the workspace, prompt and session, runs the CLI, validates the result and cleans up temporary files and processes.
 
 | Backend                      | Installation and configuration                                                         | Sign in or verify                                                                                    | Recipe `plugin`    |
 | ---------------------------- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | ------------------ |
-| Codex                        | [Official guide](https://developers.openai.com/codex/cli/)                             | Sign in with `codex login`, check with `codex login status`, then verify the model in `codex`        | `agent.codex`      |
+| Codex                        | [Official guide](https://developers.openai.com/codex/cli/)                             | [Set up the ARSI Codex home](#codex-session-storage) and verify model access there                   | `agent.codex`      |
 | Claude Code 2.1.248 or newer | [Official guide](https://code.claude.com/docs/en/setup)                                | Sign in with `claude auth login`, check with `claude auth status`, then verify the model in `claude` | `agent.claudecode` |
 | DSH                          | [Official guide](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | Configure the headless profile, then verify with `dsh --profile headless "Reply with OK."`           | `agent.dsh`        |
 | OpenCode V2                  | [Official guide](https://opencode.ai/docs/cli/); `npm install -g @opencode/cli`        | Run `opencode` to configure and verify model access                                                  | `agent.opencode`   |
@@ -343,6 +343,46 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 | DSH         | `--profile`, `--from-default-profile`, `--patch`, `--json`, `--dump-config`, `--dump-config-schema`, `--dump-default-config`.                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | OpenCode V2 | `--standalone` / `--no-standalone`, `--server`, `--format`, `--archived` / `--no-archived`, `--wizard`, `--completions`, `-v`. Help and version aliases are reserved in short option bundles.                                                                                                                                                                                                                                                                                                                                                            |
 | TRAE CLI    | `-v`, `-w` / `--worktree`, `--stdio`, `--listen`, `--ws-*`, `--session-source`, `--code-mode-host` and the `daemon`, `proxy`, `generate-ts`, `generate-json-schema` and `help` subcommands. Reserved config keys include `approval_policy`, `sandbox_mode`, `sandbox_workspace_write`, `project_root_markers`, `agents` and their nested keys.                                                                                                                                                                                                           |
+
+#### Codex session storage
+
+New experiments using `agent.codex` keep native history in `~/.arsi/codex`. ARSI sets `CODEX_HOME` and `CODEX_SQLITE_HOME` only for its Codex processes, including Doctor. This keeps sessions such as Memory and Watchdog out of your usual desktop history. Existing desktop threads stay in place. Evaluator Solvers have separate settings.
+
+**Before the first run**, configure your provider in that directory or sign in there as the user running ARSI. ARSI does not copy credentials, configuration or skills from your personal Codex home. For a custom directory, replace the default path in these commands.
+
+On macOS or Linux, run
+
+```sh
+(
+  export CODEX_HOME="$HOME/.arsi/codex"
+  export CODEX_SQLITE_HOME="$CODEX_HOME"
+  umask 077
+  mkdir -p "$CODEX_HOME"
+  codex login
+  codex login status
+)
+```
+
+In PowerShell, run
+
+```powershell
+$previousHome = $env:CODEX_HOME
+$previousDb = $env:CODEX_SQLITE_HOME
+try {
+  $env:CODEX_HOME = Join-Path $HOME '.arsi/codex'
+  $env:CODEX_SQLITE_HOME = $env:CODEX_HOME
+  New-Item -ItemType Directory -Force -Path $env:CODEX_HOME | Out-Null
+  codex login
+  codex login status
+} finally {
+  $env:CODEX_HOME = $previousHome
+  $env:CODEX_SQLITE_HOME = $previousDb
+}
+```
+
+Set `ARSI_CODEX_HOME` in the environment that starts ARSI to choose a different absolute directory. To reuse the usual Codex profile and share its history, set `ARSI_CODEX_HOME=inherit` before starting a new experiment.
+
+ARSI records the selected path or `inherit` when it locks the experiment. Keep the directory available for retries and delivery supplements. Experiments locked before this change use `inherit` on resume. For inherited sessions, keep the original user's Codex environment available.
 
 ### Agent permissions
 
@@ -461,4 +501,4 @@ Omitted Recipe binding settings first inherit Policy defaults. The “When omitt
 | Policy call step                                | `steps[].with.editConstraints.maxChangedBytes`     | When supported by the contract, limit the total changed-file content size for this edit, in bytes.                                                           | No additional per-edit byte limit; existing constraints such as the Target still apply.                           |
 | Policy call step                                | `steps[].with.editConstraints.maxChangedSubtrees`  | Maximum number of Target entries whose file or directory scopes a candidate edit may change.                                                                 | No limit on the number of Target entries affected by this edit.                                                   |
 
-Codex calls with native expert roles retain their parent rollout so full-context delegation can fork it. Calls without roles remain ephemeral. Search behavior follows the native Codex configuration.
+Codex retains the parent thread for native expert delegation. It also keeps threads for session recovery and possible delivery supplements. Other calls use temporary threads. Search behavior follows the native Codex configuration.

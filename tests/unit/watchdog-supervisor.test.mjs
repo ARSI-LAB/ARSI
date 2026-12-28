@@ -20,6 +20,7 @@ import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { mockAgentEnvironment } from '../fixtures/agent-execution.js';
 import { waitForProcessExit } from '../helpers/process-exit.js';
 import { createRuntime } from '../../src/runtime/context.js';
 
@@ -38,6 +39,7 @@ const crashOnMarker = `
 
 test('a startup repair cannot persist an override of a short recipe Solver credential', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'watchdog-auth-'));
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(root, 'codex-home') });
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, 'index.mjs'), crashOnMarker);
   await writeFile(join(root, 'crash'), '');
@@ -94,6 +96,7 @@ test('a startup repair cannot persist an override of a short recipe Solver crede
 
 async function experiment(t, scenario, extension, mode = 'basic') {
   const root = await mkdtemp(join(tmpdir(), 'arsi-supervisor-'));
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(root, 'codex-home') });
   t.after(() => rm(root, { recursive: true, force: true }));
   await writeFile(join(root, 'index.mjs'), extension);
   const path = join(root, 'recipe.yaml');

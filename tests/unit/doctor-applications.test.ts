@@ -65,6 +65,7 @@ async function fixture(t: TestContext) {
   const root = await mkdtemp(
     join(await realpath(tmpdir()), 'rsi-doctor-applications-'),
   );
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(root, 'codex-home') });
   const baseline = join(root, 'baseline');
   await mkdir(baseline);
   await writeFile(
@@ -413,7 +414,7 @@ test('doctor invokes native Codex diagnostics with configured model and inherite
     `import { appendFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 const args = process.argv.slice(2);
-appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd(), marker: existsSync(join(process.cwd(), '.rsi-project')), path: process.env.PATH }) + '\\n');
+appendFileSync(${JSON.stringify(calls)}, JSON.stringify({ args, cwd: process.cwd(), marker: existsSync(join(process.cwd(), '.rsi-project')), path: process.env.PATH, home: process.env.CODEX_HOME, sqlite: process.env.CODEX_SQLITE_HOME }) + '\\n');
 if (args[0] === '--help') process.stdout.write('Commands:\\n  doctor  Diagnose local health\\n');
 else if (args[0] === 'doctor' && args[1] === '--help') process.stdout.write('Options:\\n  --json Emit redacted JSON\\n  --network-only Probe provider connections\\n');
 else if (args.includes('doctor') && args.includes('--json')) process.stdout.write(${JSON.stringify(JSON.stringify(report))});
@@ -472,6 +473,12 @@ else throw new Error('No model inference or session may start');
     ],
   );
   assert.ok(invocations.every((call) => call.path === process.env.PATH));
+  assert.ok(
+    invocations.every(
+      (call) =>
+        call.home === join(root, 'codex-home') && call.sqlite === call.home,
+    ),
+  );
   assert.ok(invocations.slice(0, 2).every((call) => call.cwd === root));
   const directory = invocations[2].cwd;
   assert.equal(typeof directory, 'string');

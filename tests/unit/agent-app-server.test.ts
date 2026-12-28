@@ -14,11 +14,15 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { createAgentCodex } from '../../src/plugins/agent-codex/service.js';
 import { createAgentTrae } from '../../src/plugins/agent-trae/service.js';
 import { object } from '../../src/shared/json.js';
-import { agentFixture } from '../fixtures/agent-execution.js';
+import {
+  agentFixture,
+  mockAgentEnvironment,
+} from '../fixtures/agent-execution.js';
 
 for (const [name, create] of [
   ['Codex', createAgentCodex],
@@ -37,6 +41,15 @@ for (const [name, create] of [
     let launches = 0;
     const f = await agentFixture(async (spec, consume) => {
       launches++;
+      const codex = name === 'Codex';
+      assert.equal(
+        spec.env?.CODEX_HOME,
+        codex ? join(f.root, '.arsi', 'codex') : desktop,
+      );
+      assert.equal(
+        spec.env?.CODEX_SQLITE_HOME,
+        codex ? join(f.root, '.arsi', 'codex') : sqlite,
+      );
       const sent: JsonObject[] = [];
       const emit = (value: JsonObject) =>
         consume(JSON.stringify(value), (msg) => sent.push(object(msg)));
@@ -108,6 +121,15 @@ for (const [name, create] of [
       });
     });
     t.after(f.close);
+    const desktop = join(f.root, 'desktop');
+    const sqlite = join(f.root, 'desktop-db');
+    mockAgentEnvironment(t, {
+      HOME: f.root,
+      USERPROFILE: f.root,
+      CODEX_HOME: desktop,
+      CODEX_SQLITE_HOME: sqlite,
+      ARSI_CODEX_HOME: undefined,
+    });
     const agent = await create({ executable: process.execPath }, f.context);
     const result = await f.execute(
       agent,
@@ -120,6 +142,8 @@ for (const [name, create] of [
       }),
     );
     assert.equal(launches, 2);
+    assert.equal(process.env.CODEX_HOME, desktop);
+    assert.equal(process.env.CODEX_SQLITE_HOME, sqlite);
     assert.deepEqual(result, {
       text: '',
       toolCalls: [{ name: 'submit', input: { value: 'A' } }],

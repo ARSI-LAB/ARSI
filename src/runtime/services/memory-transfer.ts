@@ -37,6 +37,7 @@ import {
   validateTopics,
 } from '../storage/experience-library.js';
 import { atomic } from '../storage/index.js';
+import { reachableMaterials } from '../storage/memory-candidates.js';
 import { findingContent } from './experience-edits.js';
 
 export interface MemoryBundle {
@@ -84,13 +85,11 @@ export function parseBundle(value: unknown): MemoryBundle {
     .sort((a, b) => a.id.localeCompare(b.id));
   validateTopics(items);
   const data = fields(materials);
-  const expected = materialRefs(items);
-  const checked: Record<string, MemoryMaterial> = {};
-  for (const ref of expected) {
+  const checked = reachableMaterials(materialRefs(items), (ref) => {
     if (!Object.hasOwn(data, ref)) throw new Error('Missing material ' + ref);
-    checked[ref] = verifyMaterial(ref, data[ref]);
-  }
-  if (Object.keys(data).length !== expected.size)
+    return verifyMaterial(ref, data[ref]);
+  });
+  if (Object.keys(data).length !== Object.keys(checked).length)
     throw new Error('Bundle contains unreferenced material.');
   const names = stringList(categories, 'Categories');
   if (
@@ -102,8 +101,8 @@ export function parseBundle(value: unknown): MemoryBundle {
 }
 export function snapshotLibrary(lib: ExperienceLibrary): MemoryBundle {
   const { topics: experiences, categories } = lib.snapshot();
-  const materials = Object.fromEntries(
-    [...materialRefs(experiences)].map((ref) => [ref, lib.material(ref)]),
+  const materials = reachableMaterials(materialRefs(experiences), (ref) =>
+    lib.material(ref),
   );
   return parseBundle({ experiences, materials, categories });
 }

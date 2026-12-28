@@ -31,6 +31,7 @@ import type {
   Experience,
   ExperienceDetail,
   MemoryMaterial,
+  MemoryCandidateLink,
   MemoryPage,
   MemoryQuery,
 } from '../../contracts/models/experience.js';
@@ -54,6 +55,7 @@ import {
   strings,
 } from '../../shared/json.js';
 
+import { candidateLinks } from './memory-candidates.js';
 import { searchExperiences, summaryOf } from './experience-search.js';
 
 export interface LibraryState {
@@ -406,6 +408,7 @@ export class ExperienceLibrary {
     const item = readExperience(db, id);
     if (!item) return null;
     const names: Record<string, string> = {};
+    const links: MemoryCandidateLink[] = [];
     for (const observation of item.observations) {
       if (publicReadOnly) {
         delete observation.evidence;
@@ -418,12 +421,17 @@ export class ExperienceLibrary {
           continue;
         }
         const material = this.material(ref);
-        names[ref] = materialVisible(view, material)
-          ? material.name
-          : 'Restricted material';
+        if (materialVisible(view, material)) {
+          names[ref] = material.name;
+          links.push(...candidateLinks(material, ref));
+        } else names[ref] = 'Restricted material';
       }
     }
-    return { ...item, materialNames: names };
+    return {
+      ...item,
+      materialNames: names,
+      ...(links.length ? { candidateLinks: links } : {}),
+    };
   }
 }
 export function readExperience(

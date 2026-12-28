@@ -21,6 +21,7 @@ import {
   fields,
   nonempty,
   readFindings,
+  readCandidateLink,
   readTopic,
   stringList,
   libraryName,
@@ -44,6 +45,9 @@ function parseDetail(raw: unknown): ExperienceDetail {
       summary: item.summary,
     }),
     observations: readFindings(item.observations),
+    ...(Array.isArray(item.candidateLinks)
+      ? { candidateLinks: item.candidateLinks.map(readCandidateLink) }
+      : {}),
     materialNames: Object.fromEntries(
       Object.entries(fields(item.materialNames)).map(([ref, name]) => [
         ref,
@@ -91,16 +95,42 @@ export function readMemory(
   );
 }
 
+type FileIndex = {
+  mode: 'changed' | 'full';
+  omitted: number;
+  items: { path: string; redacted: boolean }[];
+};
+function fileIndex(text: string): FileIndex {
+  const row = fields(JSON.parse(text));
+  if (
+    (row.mode !== 'full' && row.mode !== 'changed') ||
+    !Array.isArray(row.files)
+  )
+    throw new Error('Invalid candidate file index');
+  return {
+    mode: row.mode,
+    omitted: count(row.omitted),
+    items: row.files.map((raw: unknown) => {
+      const value = fields(raw);
+      return {
+        path: nonempty(value.path, 'Candidate file'),
+        redacted: value.redacted === true,
+      };
+    }),
+  };
+}
+
 export function readMaterial(
   library: string,
   ref: string,
   signal: AbortSignal,
-): Promise<{ name: string; view: string; text: string }> {
+  candidate?: { candidateId: string; path?: string },
+): Promise<{ name: string; view: string; text: string; files?: FileIndex }> {
   return readProjection(
     'api/memory/materials/' +
       encodeURIComponent(ref) +
       '?' +
-      new URLSearchParams({ library }),
+      new URLSearchParams({ library, ...candidate }),
     (raw) => {
       const data = fields(raw);
       if (typeof data.text !== 'string')
@@ -109,6 +139,9 @@ export function readMaterial(
         name: nonempty(data.name, 'Material name'),
         view: nonempty(data.view, 'Material view'),
         text: data.text,
+        ...(candidate && !candidate.path
+          ? { files: fileIndex(data.text) }
+          : {}),
       };
     },
     signal,

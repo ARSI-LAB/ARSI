@@ -17,6 +17,7 @@ import type {
   Topic,
   Observation,
   FindingPatch,
+  MemoryCandidateLink,
 } from '../contracts/models/experience.js';
 import type { JsonObject } from '../contracts/json.js';
 export const memoryPageSize = 5;
@@ -144,4 +145,38 @@ export function readFindings(value: unknown): Observation[] {
   if (!Array.isArray(value) || !value.length)
     throw new Error('A topic needs at least one finding.');
   return value.map(readObservation);
+}
+
+export function readCandidateLink(value: unknown): MemoryCandidateLink {
+  const row = fields(value);
+  const candidateId = nonempty(row.candidateId, 'Candidate ID');
+  const { kind, snapshot } = row;
+  if (
+    !/^C[1-9]\d*$/.test(candidateId) ||
+    (kind !== 'diff' && kind !== 'evaluation' && kind !== 'record') ||
+    (snapshot !== undefined &&
+      (typeof snapshot !== 'string' || !/^[a-f0-9]{64}$/.test(snapshot)))
+  )
+    throw new Error('Invalid Memory candidate link');
+  return {
+    candidateId,
+    sourceId: nonempty(row.sourceId, 'Candidate origin'),
+    experimentId: nonempty(row.experimentId, 'Experiment'),
+    sessionId: nonempty(row.sessionId, 'Session'),
+    evidenceId: nonempty(row.evidenceId, 'Evidence ID'),
+    kind,
+    ...(snapshot ? { snapshot } : {}),
+  };
+}
+
+export function sameCandidate(
+  a: MemoryCandidateLink,
+  b: MemoryCandidateLink,
+): boolean {
+  return (
+    a.candidateId === b.candidateId &&
+    a.experimentId === b.experimentId &&
+    a.sessionId === b.sessionId &&
+    a.sourceId === b.sourceId
+  );
 }

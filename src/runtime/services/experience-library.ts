@@ -27,6 +27,11 @@ import {
   stringList,
 } from '../../shared/experience.js';
 import { json } from '../../shared/json.js';
+import {
+  candidateLinks,
+  candidateManifest,
+  candidateSource,
+} from '../storage/memory-candidates.js';
 import { ExperienceLibrary } from '../storage/experience-library.js';
 import {
   MemoryReads,
@@ -41,6 +46,7 @@ export function libraryMaterial(
   directory: string,
   library: string | undefined,
   ref: string,
+  request?: { candidateId?: string; path?: string },
 ): MemoryMaterial {
   const lib = new ExperienceLibrary(directory, library);
   if (
@@ -53,7 +59,32 @@ export function libraryMaterial(
     throw new Error(
       'Material is absent or no longer referenced in this library.',
     );
-  return lib.material(ref);
+  const material = lib.material(ref);
+  if (request?.candidateId === undefined) {
+    if (request?.path !== undefined) throw new Error('Specify a candidate');
+    return material;
+  }
+  const link = candidateLinks(material, ref).find(
+    (item) => item.candidateId === request.candidateId,
+  );
+  if (!link?.snapshot) throw new Error('Candidate snapshot unavailable');
+  const manifest = candidateManifest(lib.material(link.snapshot));
+  if (request.path === undefined)
+    return {
+      view: 'training',
+      name: 'Candidate files',
+      text: JSON.stringify({
+        ...manifest,
+        files: manifest.files.map(({ ref: _, ...file }) => file),
+      }),
+    };
+  const file = manifest.files.find((f) => f.path === request.path);
+  if (!file) throw new Error('Candidate file unavailable');
+  return {
+    name: file.path,
+    view: 'training',
+    text: candidateSource(lib.material(file.ref)),
+  };
 }
 
 function dashboardWrite(reads: MemoryReads, raw: unknown): MemoryWrite {

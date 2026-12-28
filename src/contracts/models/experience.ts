@@ -35,7 +35,17 @@ export interface Experience extends Topic {
   id: string;
   observations: Observation[];
 }
+export type MemoryCandidateLink = {
+  candidateId: string;
+  sourceId: string;
+  experimentId: string;
+  sessionId: string;
+  evidenceId: string;
+  kind: 'diff' | 'evaluation' | 'record';
+  snapshot?: string;
+};
 export interface ExperienceDetail extends Experience {
+  candidateLinks?: MemoryCandidateLink[];
   materialNames: Record<string, string>;
 }
 export interface MemoryMaterial {

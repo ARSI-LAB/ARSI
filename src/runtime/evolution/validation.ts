@@ -51,10 +51,11 @@ import {
   type EditableRoot,
 } from './resources.js';
 import { compileTrigger, stepLocations } from './trigger.js';
-import type {
-  RuntimeEvolutionObserve,
-  MemoryConfig,
-  ReflectionConfig,
+import {
+  checkCandidateSnapshots,
+  type RuntimeEvolutionObserve,
+  type MemoryConfig,
+  type ReflectionConfig,
 } from './schema.js';
 export type { MemoryConfig, ReflectionConfig } from './schema.js';
 export const evolutionAgentBinding = '_evolutionAgent';
@@ -397,6 +398,8 @@ export async function validateRuntimeEvolution(
   };
   if (parsed.kind === 'memory') {
     const memory = parsed.declaration;
+    const snapshots = memory.evidence?.candidateSnapshots;
+    checkCandidateSnapshots(snapshots, view);
     const { include, exclude } = memory.targets ?? {};
     checkNames(include ?? [], names, 'memory.targets.include');
     checkNames(exclude ?? [], names, 'memory.targets.exclude');
@@ -437,6 +440,7 @@ export async function validateRuntimeEvolution(
         ? { sharedBranch: checkSharedBranch(memory.sharedBranch) }
         : {}),
       maxMaterialBytes: memory.evidence?.maxMaterialBytes ?? 262144,
+      ...(snapshots ? { candidateSnapshots: snapshots } : {}),
       ...(internal ? { policy: internal.toJSON() } : {}),
       ...(agentBinding ? { agentBinding } : {}),
       ...(writers ? { writers } : {}),

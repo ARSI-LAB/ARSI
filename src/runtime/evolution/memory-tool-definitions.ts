@@ -71,7 +71,7 @@ export function memoryTools(writable: boolean): AgentTool[] {
     ),
     tool(
       'global_query',
-      'Find past observations by topic or conditions. Use topicId with evidenceId for evidence and file for a temporary copy. Use source history to search authorized raw experiments.',
+      'Find observations by topic or conditions. Treat findings as hypotheses and check cited evidence before reuse. Use topicId with candidateId (e.g. C13) for linked evidence and a file list. Add path for source, or use topicId with evidenceId for a receipt. Follow nextOffset or request file for a temporary copy. Use source history for authorized raw experiments.',
       {
         ...filter,
         ...detail,
@@ -86,6 +86,12 @@ export function memoryTools(writable: boolean): AgentTool[] {
         environment: text,
         findingId: text,
         evidenceId: text,
+        candidateId: {
+          type: 'string',
+          pattern: '^C[1-9][0-9]*$',
+          maxLength: 64,
+        },
+        path: text,
         file: { type: 'boolean' },
         source: { enum: ['history', 'topics'] },
         experimentId: text,

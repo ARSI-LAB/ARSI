@@ -21,11 +21,12 @@ import type {
 } from '../../contracts/index.js';
 import type {
   Experience,
+  MemoryCandidateLink,
   Observation,
 } from '../../contracts/models/experience.js';
 import { validateMeasurement } from '../../contracts/models/measurement.js';
 import { digest, object, string } from '../../shared/json.js';
-import { topicKey } from '../../shared/experience.js';
+import { sameCandidate, topicKey } from '../../shared/experience.js';
 import {
   ExperienceLibrary,
   globalIndex,
@@ -35,6 +36,11 @@ import {
   type LibraryState,
 } from '../storage/experience-library.js';
 import { findingText, summaryOf } from '../storage/experience-search.js';
+import {
+  candidateLinks,
+  candidateManifest,
+  candidateSource,
+} from '../storage/memory-candidates.js';
 import { ExperimentStore } from '../storage/experiments.js';
 import { atomic, safeId } from '../storage/index.js';
 import { readRecord } from '../storage/memory-files.js';
@@ -298,10 +304,134 @@ export class GlobalReader {
       nextPage,
     };
   }
+  private async content(
+    ref: string,
+    text: string,
+    detail: JsonObject,
+    input: JsonObject,
+    publish?: PublishToolFile,
+  ): Promise<JsonObject> {
+    if (!input.file || !publish) return { ...detail, ...excerpt(text, input) };
+    const bytes = Buffer.byteLength(text);
+    if (
+      bytes >
+      Math.min(
+        this.config.maxMaterialBytes,
+        this.config.budget.evidenceBytes ?? Infinity,
+        this.context.scope?.limits.evidenceBytes ?? Infinity,
+      )
+    )
+      throw new Error(
+        'Material exceeds the evidence budget. Read a page instead.',
+      );
+    return { ...detail, ref, bytes, path: await publish(ref, text) };
+  }
+
+  private links(topic: Experience): MemoryCandidateLink[] {
+    if (this.config.evidenceView !== 'training') return [];
+    const allowed = new Set(
+      topic.observations.flatMap((item) => item.evidence ?? []),
+    );
+    const ids = topicEvidence(
+      this.state.topics.find((t) => t.id === topic.id)!,
+    );
+    return [...allowed].flatMap((ref) =>
+      candidateLinks(this.lib.material(ref), ids.get(ref)!),
+    );
+  }
+
+  private async candidate(
+    topic: Experience | undefined,
+    input: JsonObject,
+    publish?: PublishToolFile,
+  ): Promise<JsonObject> {
+    if (!topic || input.source === 'history')
+      throw new Error('Specify a visible topicId for candidate evidence');
+    const links = this.links(topic).filter(
+      (link) =>
+        link.candidateId === input.candidateId &&
+        (input.sessionId === undefined || link.sessionId === input.sessionId) &&
+        (input.experimentId === undefined ||
+          link.experimentId === input.experimentId) &&
+        (input.evidenceId === undefined ||
+          link.evidenceId === input.evidenceId),
+    );
+    if (!links.length) throw new Error('Candidate evidence unavailable');
+    const origin = links[0]!;
+    const snapshots = new Set(
+      links.flatMap((l) => (l.snapshot ? [l.snapshot] : [])),
+    );
+    if (
+      links.some((link) => !sameCandidate(link, origin)) ||
+      snapshots.size > 1
+    ) {
+      if (input.path || input.file)
+        throw new Error('Ambiguous candidate. Select an evidenceId.');
+      return {
+        version: this.version,
+        select: 'Specify an evidenceId to disambiguate this candidate.',
+        ...page(
+          links.map(({ snapshot: _, ...link }) => link),
+          input,
+        ),
+      };
+    }
+    const detail = {
+      version: this.version,
+      topicId: topic.id,
+      candidateId: origin.candidateId,
+      sourceId: materialText(origin.sourceId),
+      experimentId: materialText(origin.experimentId),
+      sessionId: materialText(origin.sessionId),
+      evidence: links.map(({ kind, evidenceId }) => ({ kind, evidenceId })),
+    };
+    const [ref] = snapshots;
+    const snapshot = ref
+      ? candidateManifest(this.lib.material(ref))
+      : undefined;
+    if (input.path !== undefined) {
+      const file = snapshot?.files.find((f) => f.path === input.path);
+      if (!file) throw new Error('Candidate file unavailable');
+      const text = candidateSource(this.lib.material(file.ref));
+      return this.content(
+        file.ref,
+        materialText(text),
+        {
+          ...detail,
+          name: materialText(file.path),
+          redacted: file.redacted ?? false,
+        },
+        input,
+        publish,
+      );
+    }
+    if (input.file) throw new Error('Specify path for a candidate file copy');
+    return {
+      ...detail,
+      snapshot: snapshot?.mode ?? null,
+      omitted: snapshot?.omitted ?? 0,
+      ...page(
+        (snapshot?.files ?? []).map(({ path, redacted }) => ({
+          path: materialText(path),
+          redacted: redacted ?? false,
+        })),
+        input,
+        20,
+      ),
+    };
+  }
   async query(
     input: JsonObject,
     publish?: PublishToolFile,
   ): Promise<JsonObject> {
+    if (input.candidateId !== undefined)
+      return this.candidate(
+        this.select(input).find((t) => t.id === input.topicId),
+        input,
+        publish,
+      );
+    if (input.path !== undefined)
+      throw new Error('Specify a candidateId for path');
     if (input.file && (!input.evidenceId || input.source === 'history'))
       throw new Error('Specify a topicId and evidenceId for file access');
     if (input.source === 'history') return this.raw(input);
@@ -329,29 +459,21 @@ export class GlobalReader {
         evidenceId: input.evidenceId!,
         name: materialText(material.name),
       };
-      if (input.file && publish) {
-        const bytes = Buffer.byteLength(text);
-        if (
-          bytes >
-          Math.min(
-            this.config.maxMaterialBytes,
-            this.config.budget.evidenceBytes ?? Infinity,
-            this.context.scope?.limits.evidenceBytes ?? Infinity,
-          )
-        )
-          throw new Error(
-            'Material exceeds the evidence budget. Read a page instead.',
-          );
-        return { ...detail, ref, bytes, path: await publish(ref, text) };
-      }
-      return {
-        ...detail,
-        source: memoryProjection(
-          material.source ?? null,
-          this.config.evidenceView,
-        ),
-        ...excerpt(text, input),
-      };
+      return this.content(
+        ref,
+        text,
+        input.file && publish
+          ? detail
+          : {
+              ...detail,
+              source: memoryProjection(
+                material.source ?? null,
+                this.config.evidenceView,
+              ),
+            },
+        input,
+        publish,
+      );
     }
     const items = topics.flatMap((topic) => {
       const ids = topicEvidence(
@@ -367,6 +489,16 @@ export class GlobalReader {
         conditions: item.conditions ?? {},
         advice: item.advice ?? null,
         evidence: (item.evidence ?? []).map((ref) => ids.get(ref)!),
+        ...(input.findingId
+          ? {
+              candidateLinks: this.links(topic).map(
+                ({ snapshot, ...link }) => ({
+                  ...link,
+                  hasSnapshot: !!snapshot,
+                }),
+              ),
+            }
+          : {}),
       }));
     });
     const result = page(items, input, 5);

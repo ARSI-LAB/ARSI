@@ -19,6 +19,8 @@ import {
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import type { JsonSchema } from '../../contracts/index.js';
 import {
+  candidateSnapshotModes,
+  type CandidateSnapshotMode,
   runtimeEvolutionNames,
   memoryWritersSchema,
   type MemoryWriters,
@@ -66,6 +68,7 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
   shared?: string;
   sharedBranch?: string;
   maxMaterialBytes: number;
+  candidateSnapshots?: CandidateSnapshotMode;
   writers?: MemoryWriters;
   history?: string[];
   categories?: string[];
@@ -192,6 +195,7 @@ export function parseLockedConfig(
               shared: text,
               sharedBranch: text,
               maxMaterialBytes: number,
+              candidateSnapshots: { enum: [...candidateSnapshotModes] },
               policy: { type: 'object' },
               writers: memoryWritersSchema,
               history: runtimeEvolutionNames,
@@ -240,11 +244,22 @@ export function parseLockedConfig(
     throw new Error('Invalid locked Memory trigger');
   if (kind === 'memory') {
     const memory = raw as MemoryConfig;
+    checkCandidateSnapshots(memory.candidateSnapshots, memory.evidenceView);
     if (memory.sharedBranch !== undefined)
       checkSharedBranch(memory.sharedBranch);
     return memory;
   }
   return raw as ReflectionConfig;
+}
+
+export function checkCandidateSnapshots(
+  mode: CandidateSnapshotMode | undefined,
+  view: RuntimeEvolutionEvidenceView,
+): void {
+  if (mode && view !== 'training')
+    throw new Error(
+      'memory.evidence.candidateSnapshots requires the training evidence view',
+    );
 }
 
 export function grantedFields(

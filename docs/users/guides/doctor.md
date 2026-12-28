@@ -136,6 +136,8 @@ For `application.inference`, Recipe loading checks that `healthcheck.path` and `
 
 ### Proposers, Memory, Reflection and Selectors
 
+When Reflection has no editable bindings, strategy or plugins, `reflection.targets` reports `unchecked`. The trigger can still fire, but the Runtime skips generation. This warning does not grant edit permissions or block the experiment.
+
 Doctor checks the configurations of enabled runtime evolution modules, the selected local Memory library, and the selected Agent. When `memory.experience` or `reflection.agent` omits `implementation.config.agentRef`, Doctor checks the Policy’s sole declared `contract.agent` binding. If the Policy declares zero or multiple Agent bindings, Doctor checks the synthesized `_evolutionAgent` (`agent.pi`) used by that module. Disabled modules skip resource loading. For Reflection, `proposer: '*'` selects the named binding's configured local resources, including `prompt`, `skills` directories and `subagents` prompt files. When the selection includes a built-in resource, Doctor adds an export note to `reflection.targets`.
 
 | Implementation              | Checks performed                                                                                                                                                                                                                |
@@ -157,6 +159,8 @@ Doctor checks the configurations of enabled runtime evolution modules, the selec
 All three Evaluators use their configuration adapters to call the installed Evaluator SDK doctor. Configuration and output paths stay in the isolated temporary directory.
 
 Read `sdk-doctor.details` for native checks and network evidence. `sdk.coverage` and `sdk.network` report prerequisite coverage and network readiness.
+
+For an incomplete network check, inspect `sdk-doctor.details.network.probes`. Cached Docker layers can leave image downloads unverified. ARSI omits SDK retry commands that depend on its temporary configuration. Rerun `arsi doctor` with the original Recipe and plugin directories.
 
 | Implementation             | Checks performed                                                                                                                                                                     |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |

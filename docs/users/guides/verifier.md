@@ -66,6 +66,8 @@ Use up to five files with up to ten entries each and twenty dimensions in total.
 
 ## Pass the analysis to the Proposer
 
+For DSH, the SDK may store the start prompt in `trajectory.json` (ATIF v1.7). If neither `task-input` nor a start event supplies the prompt, the verifier uses the opening user message immediately after the session start for the matching task and attempt. It keeps native session step numbers and excludes later user turns from prompt selection.
+
 Declare training IDs in `policy.config.dataset.trainTaskIds` and the Policy config schema, or supply the evaluation protocol's training split. Keep the held-out sets separate. Set `evaluation.includeTaskAnswer: true` in the AgentBench evaluator configuration to publish the question. The verifier reads the sanitized public task input or the DSH start event prompt. Missing prompts stop analysis before model calls. Private answers are excluded.
 
 Use `evidenceView: training-summary` or `training` on `proposer.agent`. In the TypeScript Policy, pass measurement references in run order. Omit comparisons for an initial diagnosis. Forward the exact analysis and its references to the next proposal on the subject candidate.

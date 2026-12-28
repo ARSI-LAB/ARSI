@@ -36,3 +36,12 @@ To resume an experiment, use the CLI with its existing ID and `--resume` as desc
 There is no `/api/v1` prefix, Recipe CRUD, launch-preview digest or pause/continue route. To cancel an active experiment, send the cancellation request, then check the experiment record for its terminal status. If the dashboard exits, restart it in the same workspace to inspect the experiment.
 
 The observation interface reads facts and artifact previews; missing or truncated evidence remains missing/truncated. Do not infer model use, benchmark quality or cleanup from a chart alone.
+
+## Check reported Agent usage
+
+An experiment summary can show operations and evaluation runs without a token total. When usage is requested, inspect the authorized Dashboard traces under `/api/observation/experiments/:id`. Keep only the counters needed for the report. Do not copy prompts or tool payloads into monitoring logs.
+
+1. Page through `GET /calls?limit=500` using `offset` and the returned `nextOffset`. Match Agent calls to their parent operations. For retries, inspect `GET /calls/:callId/attempts` and count each recorded attempt once.
+2. Read `GET /calls/:callId/trace?limit=300` or the attempt-specific `GET /calls/:callId/attempts/:attemptId/trace?limit=300`. Follow `nextOffset` until null. Flag unavailable or incomplete traces and calls with no usage reports.
+3. Inspect `usage.reported` events. For cumulative Codex session reports, count the latest total for each stable session usage ID once across resumed calls. Check for resets before using `values.total.totalTokens`. Never add the individual snapshots or the `last` field. For incremental Pi message reports, count `values.totalTokens` once per attempt, run, round and message usage ID. Report cache reads separately without adding them to inclusive totals.
+4. Separate backends and distinguish Agent calls, sessions and messages. State which attempts are covered. Evaluator model usage, external billing and any unreported work require separate evidence.

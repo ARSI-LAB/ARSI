@@ -136,6 +136,8 @@ arsi doctor my-experiment/recipe.yaml --json
 
 ### Proposer、Memory、Reflection 与 Selector
 
+如果 Reflection 没有可编辑的绑定、策略或插件，`reflection.targets` 会显示 `unchecked`。此时仍可触发检查，但 Runtime 会跳过修订生成。该提示不会授予编辑权限或阻止实验启动。
+
 Doctor 检查已启用的运行时演进模块配置、所选本机经验库和选用的 Agent。当 `memory.experience` 或 `reflection.agent` 省略 `implementation.config.agentRef` 时，Doctor 会检查 Policy 声明的唯一 `contract.agent` 绑定。如果 Policy 没有声明或声明了多个这类绑定，Doctor 会检查该模块使用的内部绑定 `_evolutionAgent`（`agent.pi`）。禁用模块跳过资源加载。Reflection 配置中的 `proposer: '*'` 选择该绑定已配置的本地资源，包括 `prompt`、`skills` 目录和 `subagents` 的提示词文件。如果选中的目标包含内置资源，Doctor 会在 `reflection.targets` 检查项中提示如何导出。
 
 | 实现                        | 实际检查                                                                                                                                                |
@@ -157,6 +159,8 @@ Doctor 检查已启用的运行时演进模块配置、所选本机经验库和�
 三个 Evaluator 都通过各自的配置适配器调用已安装的 Evaluator SDK doctor。配置与输出路径位于隔离的临时目录。
 
 通过 `sdk-doctor.details` 查看原生检查与网络证据。`sdk.coverage` 和 `sdk.network` 分别报告前提覆盖范围和网络就绪情况。
+
+网络检查不完整时，请查看 `sdk-doctor.details.network.probes`。Docker 复用缓存层时，探针可能无法验证镜像下载。ARSI 会省略依赖临时配置的 SDK 重试命令。请使用原 Recipe 和插件目录重新运行 `arsi doctor`。
 
 | 实现                       | 实际检查                                                                                        |
 | -------------------------- | ----------------------------------------------------------------------------------------------- |

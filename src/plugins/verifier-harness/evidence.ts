@@ -374,6 +374,36 @@ function trajectory(text: string, config: Settings, finalText: string | null) {
   };
 }
 
+// The SDK folds DSH start.data.prompt into the opening ATIF user step.
+// Keep session.jsonl for step numbers and never forward the whole ATIF document.
+function dshPrompt(
+  paths: JsonObject[],
+  files: JsonObject,
+  taskId: string,
+  attemptId: JsonValue | undefined,
+): string {
+  const file = paths.find((f) => fields(f.source).path === 'trajectory.json');
+  if (!file) return '';
+  const raw: unknown = JSON.parse(string(files[string(file.path)]));
+  const doc = object(raw, 'DSH trajectory');
+  if (
+    doc.schema_version !== 'ATIF-v1.7' ||
+    fields(doc.agent).name !== 'dsh' ||
+    fields(doc.extra).task_id !== taskId ||
+    (attemptId && doc.session_id !== attemptId) ||
+    !Array.isArray(doc.steps)
+  )
+    return '';
+  const start = fields(doc.steps[0]);
+  const user = fields(doc.steps[1]);
+  return start.source === 'system' &&
+    fields(start.extra).type === 'start' &&
+    user.source === 'user' &&
+    typeof user.message === 'string'
+    ? user.message
+    : '';
+}
+
 export async function readRun(
   ctx: RuntimeContext,
   measurementRef: string,
@@ -439,7 +469,9 @@ export async function readRun(
       config,
       finalText,
     );
-    const taskPrompt = question ? string(files[string(question.path)]) : prompt;
+    const taskPrompt = question
+      ? string(files[string(question.path)])
+      : prompt || dshPrompt(paths, files, taskId, feedback.attemptId);
     if (!taskPrompt.trim())
       throw new Error(
         'Missing public task prompt for ' +

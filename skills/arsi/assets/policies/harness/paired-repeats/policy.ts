@@ -20,6 +20,7 @@ type Progress = {
   pilot: Point[];
   screens: Point[];
   next: number;
+  reruns: Point[];
   development: Pair[];
   confirmation: Pair[];
 };
@@ -35,7 +36,7 @@ export default definePolicy({
   async run(ctx, state?: Progress) {
     const parse = (ids: string) => ids.split(',').map((id) => id.trim());
     const tasks = parse(ctx.config.tasks);
-    const heldOut = parse(ctx.config.heldOut);
+    const heldOut = ctx.config.heldOut.trim() ? parse(ctx.config.heldOut) : [];
     const ids = [...tasks, ...heldOut];
     if (ids.some((id) => !id) || new Set(ids).size !== ids.length)
       throw new Error('Provide unique, disjoint tasks and heldOut IDs');
@@ -46,13 +47,14 @@ export default definePolicy({
     const measure = async (
       candidateRef: string,
       taskIds: string[],
+      anchor?: Point,
     ): Promise<Point> => {
       const { measurementRef } = await ctx.invoke('evaluator', {
         candidateRef,
         taskIds,
       });
       const result = await ctx.invoke('selector', {
-        incumbentMeasurementRef: measurementRef,
+        incumbentMeasurementRef: anchor?.measurementRef ?? measurementRef,
         candidateMeasurementRef: measurementRef,
       });
       const score = result.candidateValue;
@@ -66,11 +68,13 @@ export default definePolicy({
     };
     if (!state) {
       const pilot: Point[] = [];
-      for (let i = 0; i < 3; i++) pilot.push(await measure(baseline, tasks));
+      for (let i = 0; i < 3; i++)
+        pilot.push(await measure(baseline, tasks, pilot[0]));
       return ctx.checkpoint('measured-base', {
         pilot,
         screens: [],
         next: 0,
+        reruns: [],
         development: [],
         confirmation: [],
       });
@@ -94,7 +98,7 @@ export default definePolicy({
           ref !== baseline &&
           !state.screens.some((p) => p.candidateRef === ref)
         )
-          state.screens.push(await measure(ref, tasks));
+          state.screens.push(await measure(ref, tasks, state.pilot[0]));
       } else if (edit.status !== 'no-change') {
         throw new Error('Expected a single proposal');
       }
@@ -103,14 +107,37 @@ export default definePolicy({
     }
 
     const { pilot, screens, development, confirmation } = state;
-    const mean = pilot.reduce((sum, p) => sum + p.score, 0) / pilot.length;
-    const finalist = screens.slice().sort((a, b) => b.score - a.score)[0];
+    const profile = await ctx.invoke('selector', {
+      incumbentMeasurementRefs: pilot.map((p) => p.measurementRef),
+    });
+    const mean = profile.incumbentValue;
+    const ranked = screens.slice().sort((a, b) => b.score - a.score);
+    const leaders = ranked.slice(0, 2);
+    if (
+      !state.reruns.length &&
+      leaders.length === 2 &&
+      leaders[0].score > mean &&
+      leaders[0].score - leaders[1].score <= profile.statistics!.incumbent.range
+    ) {
+      for (const p of leaders)
+        state.reruns.push(await measure(p.candidateRef, tasks, pilot[0]));
+      return ctx.checkpoint('repeat-leaders', state);
+    }
+    const finalists = state.reruns.length
+      ? state.reruns.map((p, i) => ({
+          candidateRef: p.candidateRef,
+          score: (p.score + leaders[i].score) / 2,
+        }))
+      : ranked;
+    const finalist = finalists.sort((a, b) => b.score - a.score)[0];
     // The top-level reference identifies a real run. All repeats remain available.
     const finish = (decision: string, selected: Point) => ({
       decision,
       candidateRef: selected.candidateRef,
       measurementRef: selected.measurementRef,
       pilot,
+      reruns: state.reruns,
+      pilotStatistics: profile.statistics!,
       screens,
       development,
       confirmation,
@@ -119,15 +146,21 @@ export default definePolicy({
       return finish('no-promising-edit', pilot[0]);
 
     // Use fresh measurements on both sides. Alternate AB and BA within each split.
-    const pair = async (taskIds: string[], index: number): Promise<Pair> => {
+    const pair = async (
+      taskIds: string[],
+      index: number,
+      anchor?: Point,
+    ): Promise<Pair> => {
       const reverse = index % 2 === 1;
       const first = await measure(
         reverse ? finalist.candidateRef : baseline,
         taskIds,
+        anchor,
       );
       const second = await measure(
         reverse ? baseline : finalist.candidateRef,
         taskIds,
+        first,
       );
       const control = reverse ? second : first;
       const trial = reverse ? first : second;
@@ -138,23 +171,41 @@ export default definePolicy({
       };
     };
     if (development.length < 2) {
-      development.push(await pair(tasks, development.length));
+      development.push(await pair(tasks, development.length, pilot[0]));
       return ctx.checkpoint('development-pair', state);
     }
-    if (development.some((p) => p.lift <= 0))
-      return finish('development-not-repeated', development[0].control);
+    const compare = async (pairs: Pair[]) =>
+      ctx.invoke('selector', {
+        incumbentMeasurementRefs: pairs.map((p) => p.control.measurementRef),
+        candidateMeasurementRefs: pairs.map((p) => p.trial.measurementRef),
+      });
+    const dev = await compare(development);
+    if (!dev.accepted || development.some((p) => p.lift <= 0))
+      return {
+        ...finish('development-not-repeated', development[0].control),
+        dev,
+      };
 
+    if (!heldOut.length)
+      return { ...finish('development-only', development[0].trial), dev };
     // No new proposals or early success after opening the held-out split.
     if (confirmation.length < 4) {
-      confirmation.push(await pair(heldOut, confirmation.length));
+      confirmation.push(
+        await pair(heldOut, confirmation.length, confirmation[0]?.control),
+      );
       return ctx.checkpoint('confirmation-pair', state);
     }
     // Allow rounding at the threshold, e.g. 0.60 to 0.66.
-    const passed = confirmation.every(
-      (p) => p.lift + Number.EPSILON >= ctx.config.minLift,
-    );
-    return passed
-      ? finish('confirmed', confirmation[0].trial)
-      : finish('target-not-confirmed', confirmation[0].control);
+    const held = await compare(confirmation);
+    const passed =
+      held.accepted &&
+      confirmation.every((p) => p.lift + Number.EPSILON >= ctx.config.minLift);
+    return {
+      ...(passed
+        ? finish('confirmed', confirmation[0].trial)
+        : finish('target-not-confirmed', confirmation[0].control)),
+      dev,
+      held,
+    };
   },
 });

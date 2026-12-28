@@ -24,6 +24,8 @@ Reflection 默认关闭。在 Recipe 中选择一种开启方式。
 
 ## 配置文件字段说明
 
+默认情况下，Runtime 从业务插件绑定中查找可调字段。在 Policy 自身的配置 Schema 中标记字段不会使其成为可编辑的插件配置。如果没有可用目标，Runtime 会跳过本轮修订并记录 `no editable configuration`。
+
 省略 `targets` 时，只有标记为 `x-rsi-tunable: true` 的配置可修改。指定 `targets` 会替换默认范围，加入 `config: '*'` 可保留全部可调配置。路径相对于配置文件所在目录解析。详见[配置 Schema](../../../src/contracts/runtime-evolution.ts)。
 
 下例允许修改 Harness² 两个 Proposer 的本地资源。

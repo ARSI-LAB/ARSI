@@ -20,6 +20,8 @@ For a new experiment, **write an editable `policy.ts` and a matching `recipe.yam
 
 Never copy defaults or example overrides into a new Recipe. Do not generate companion files, custom triggers, targets, prompts or budgets just to enable a module. Preserve existing settings in a supplied Recipe unless the user asks to change them.
 
+With multiple Agent bindings, check which Agent each module resolves to. If the user specified the optimizer, bind that Agent explicitly when needed. Inspect `reflection.targets` during preflight. Without editable settings or grants the trigger can fire and skip generation. Report that limitation and preserve the requested defaults. Do not expand edit permissions to make a check pass.
+
 Respect a narrower request. For an explicit request to run a supplied Recipe, use a named Policy, reproduce a starter, resume or change settings only, preserve that choice. Never rewrite a locked run. For inspection, use [CLI](references/cli.md) without starting a run. For Policy authoring alone, use [TypeScript](references/typescript-policy.md) by default or [YAML](references/policies.md) when requested and stop after validation. For a new experiment, follow the steps below.
 
 ## Discover the problem together
@@ -29,6 +31,12 @@ Respect a narrower request. For an explicit request to run a supplied Recipe, us
 - Establish the environment, resource and time limits, allowed changes, external access and rollback. Reuse known answers. Keep experiments separate from live files.
 
 ## Choose the optimization target
+
+**Confirm what candidates may change before defining the Target.** A performance goal or permission to run leaves the edit scope open.
+
+- If the user has neither specified the scope nor delegated that choice, inspect available capabilities, recommend a scope, explain what it excludes and ask the user to choose. Wait for their answer before setting edit permissions or launching.
+- If the user specified the scope, use it without asking again. Ask before expanding beyond it.
+- If the user explicitly delegated the choice, choose and explain the scope yourself. Before launch, show the actual editable paths or settings and explain any limits, including why a narrower first trial is useful.
 
 For new designs, route by what the candidate changes. Use the relevant guide before choosing the Target, evidence and Policy. The optimizer, benchmark name and metric alone do not determine the route.
 
@@ -55,9 +63,13 @@ Skip the search only if the user forbids it, web access is unavailable, the task
 
 Registered Policies, YAML starters and TypeScript examples are optional references. Invent, combine or discard strategies freely within the user's constraints. When design is delegated, explain your choice without asking the user to select an algorithm. Account for exploration, how evidence changes later decisions, when to stop or change direction, and how to confirm the result within budget.
 
+Use the [evaluation stability guide](references/evaluation-stability.md) to decide whether variation could change selection. Reuse comparable training runs first. Spend extra evaluations only on uncertain decisions or planned confirmation. For unstable tasks with successful examples, compare matched good and bad trajectories before proposing a transferable fix. Keep independent confirmation outside all optimization inputs, including automatic consolidation.
+
 Before writing the Recipe, [choose the feedback available to each proposal](references/policy-design.md#choose-proposal-evidence). For stable gains, measure baseline variation and reserve fresh matched comparisons. Treat a single best score as exploratory.
 
 ## Prepare a reproducible comparison
+
+For `verifier.harness` with `evaluator.agentbench`, check how the public question reaches the verifier before repeating the baseline. Set `evaluation.includeTaskAnswer: true` when authorized to record native task data. ARSI exposes only the prompt as `task-input`. The SDK may retain an answer privately. Otherwise verify the installed DSH trajectory fallback on one training batch. Pass that batch to the verifier before spending the remaining baseline budget. Keep held-out measurements out of this path. Changing the evaluator configuration can change the comparison key, so remeasure controls under the final settings.
 
 1. [Select existing plugins](references/plugin-selection.md) using `arsi list plugins` with trusted extensions. Start from the evaluator, the instance it needs, its actual metrics and any held-out workload. Match the plugin contracts to your search design. Add a [local plugin](references/plugins.md) only for a missing operation. Check custom scoring against synthetic positives and negatives.
 2. Follow the [TypeScript authoring guide](references/typescript-policy.md). Write the actual baseline, candidate generation, comparison, stopping and fallback logic in `policy.ts`. Invoke existing plugins by contract. Keep scoring and held-out inputs outside the editable target. Put the Application, explicit plugin bindings, limits and `policy.file` in the [Recipe](references/recipes.md). Review the trusted code before loading it. If TypeScript execution is unavailable or disallowed, surface that limitation and agree on a path before switching methods.

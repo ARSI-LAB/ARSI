@@ -67,6 +67,8 @@ The process running the experiment owns execution. Request cancellation for an a
 
 ## Report from public results
 
+If the summary omits tokens, check [reported Agent usage](web.md#check-reported-agent-usage) through the Dashboard. Report unknown usage separately.
+
 - Read `arsi show <id> --summary` first. Use `arsi show <id>` for the full Policy output, especially if a preview is truncated. Filter out private configuration locally. Use the returned candidate and measurement references, never the last evaluation by position.
 - Use `arsi measurements <id>` for comparable totals and `arsi measurements <id> --items <measurement-ref>` for item rows. Each item has an `item.id` and metrics. Follow `nextOffset` with `--offset` until null for both commands. Report missing coverage. Keep separate comparisons for development and held-out data.
 - For `application.harness`, export the selected copy to a fresh directory with `arsi export-harness <id> <directory>`. Confirm its candidate reference against the selection. For deterministic work, an independent recomputation on approved data can verify the report. Distinguish it from recorded measurements. If evidence is missing, say so. Never read internal files under `.rsi/experiments` to fill gaps.

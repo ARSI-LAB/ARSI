@@ -66,6 +66,8 @@ dimensions:
 
 ## 向 Proposer 传递分析
 
+对于 DSH，SDK 可能把开始事件中的题面保存到 `trajectory.json`（ATIF v1.7）。如果 `task-input` 和开始事件均未提供题面，Verifier 会核对任务和尝试标识，读取紧随会话开始事件的第一条用户消息。它保留原生会话步骤编号，不从后续用户消息中提取题面。
+
 在 Policy 配置 Schema 中声明并通过 `policy.config.dataset.trainTaskIds` 指定训练题，或使用评测协议的训练集。保持训练集与留出集分离。建议在 AgentBench 评测配置中设置 `evaluation.includeTaskAnswer: true` 以公开题目。Verifier 读取脱敏后的公开题目或 DSH 开始事件中的提示词。缺题时在模型调用前报错。私有参考答案不会作为证据传入。
 
 将 `proposer.agent` 的 `evidenceView` 设为 `training-summary` 或 `training`。下面的 TypeScript Policy 片段按运行顺序传入测量引用。首次诊断可省略 comparisons。下一次提案以被分析的候选为父候选，原样传入分析和证据引用。

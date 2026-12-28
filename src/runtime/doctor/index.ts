@@ -283,9 +283,17 @@ export async function doctorRecipe(
           );
         },
       );
+      const editable =
+        Object.keys(recipe.reflection.targets).length > 0 ||
+        !!recipe.reflection.strategy ||
+        !!recipe.reflection.plugins;
       report.checks.push({
         id: 'reflection.targets',
-        status: 'passed',
+        status: editable ? 'passed' : 'unchecked',
+        ...(!editable && {
+          reason:
+            'Reflection will skip generation: no editable configuration. Review the resolved tunable fields and authorized reflection.targets.',
+        }),
         ...(protectedTarget
           ? {
               details: {

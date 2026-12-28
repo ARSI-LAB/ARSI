@@ -57,7 +57,10 @@ import type {
   JsonObject,
   JsonValue,
 } from '../../contracts/index.js';
-import { callSummaryPageLimit } from '../../shared/observation/pagination.js';
+import {
+  callSummaryPageLimit,
+  callTracePageLimit,
+} from '../../shared/observation/pagination.js';
 import type {
   Page,
   ExperimentSummary,
@@ -618,7 +621,18 @@ export class ObservationQueries {
         callId: run?.callId ?? entry.callId ?? null,
       };
     });
-    for (const run of attempts.values())
+    // An interrupted attempt keeps its last durable phase for recovery. It
+    // stops being live when its experiment ends, even without a final receipt.
+    const pending = [...attempts.values()].some((run) =>
+      isEvolutionInProgress(run.status),
+    );
+    const ended =
+      pending &&
+      ['failed', 'cancelled', 'succeeded', 'degraded'].includes(
+        String((await this.experiment(id)).status),
+      );
+    for (const run of attempts.values()) {
+      const interrupted = ended && isEvolutionInProgress(run.status);
       records.push({
         id: run.evolutionId ?? null,
         binding: memory ? 'memory' : null,
@@ -637,15 +651,24 @@ export class ObservationQueries {
             }
           : {}),
         ...details(run),
+        ...(interrupted && { inProgress: false }),
         parentRef: run.parentRef ?? null,
         parentArtifactRef: run.parentArtifactRef ?? null,
         resourceRef: null,
-        reason: run.reason ?? null,
+        reason: interrupted
+          ? [
+              'Experiment ended before this attempt recorded a final outcome.',
+              run.reason,
+            ]
+              .filter(Boolean)
+              .join(' ')
+          : (run.reason ?? null),
         status: run.status ?? 'unknown',
         path: run.triggerPath ?? null,
         callId: run.callId ?? null,
         startedAt: run.startedAt ?? null,
       });
+    }
     records.sort(
       (a, b) =>
         String(b.startedAt ?? '').localeCompare(String(a.startedAt ?? '')) ||
@@ -1379,7 +1402,7 @@ export class ObservationQueries {
     const directory = this.agentCallDirectory(id, callId, call);
     if (!directory)
       return {
-        ...page([], offset, limit),
+        ...page([], offset, limit, callTracePageLimit),
         unavailable: 'Agent record storage is unavailable',
         recording: 'unavailable',
         incomplete: false,
@@ -1416,7 +1439,7 @@ export class ObservationQueries {
     } catch (error) {
       if (missing(error))
         return {
-          ...page([], offset, limit),
+          ...page([], offset, limit, callTracePageLimit),
           unavailable: 'No agent record has been saved for this call',
           recording: 'unavailable',
           incomplete: false,

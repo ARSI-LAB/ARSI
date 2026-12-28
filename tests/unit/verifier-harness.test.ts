@@ -127,6 +127,66 @@ test('Behavior grades require visible evidence and unknown comparisons stay unas
   );
 });
 
+test('DSH recovers only the opening ATIF user prompt and keeps native session steps', async () => {
+  const config = parseConfig<VerifierConfig>(configSchema, {
+    agentRef: 'reviewer',
+  });
+  const doc = {
+    schema_version: 'ATIF-v1.7',
+    session_id: 'selected',
+    agent: { name: 'dsh' },
+    extra: { task_id: 'x', native_events: ['PRIVATE'] },
+    steps: [
+      { source: 'system', message: 'PRIVATE', extra: { type: 'start' } },
+      { source: 'user', message: 'Reconcile the totals' },
+      { source: 'agent', message: 'PRIVATE', reasoning_content: 'PRIVATE' },
+      { source: 'user', message: 'PRIVATE' },
+    ],
+  };
+  const ctx = new RuntimeContext().extend({
+    async readMeasurement() {
+      return { comparisonKey: 'test', coverage: 'complete' };
+    },
+    async readEvidence(): Promise<JsonObject> {
+      return {
+        measurements: [
+          {
+            items: [{ id: 'x', evaluation: { attemptId: 'selected' } }],
+            entries: [
+              {
+                kind: 'trajectory',
+                itemId: 'x',
+                attemptId: 'selected',
+                files: [
+                  { path: 'raw', source: { path: 'session.jsonl' } },
+                  { path: 'doc', source: { path: 'trajectory.json' } },
+                ],
+              },
+            ],
+          },
+        ],
+        files: {
+          raw: JSON.stringify({ type: 'tool_call', tool: 'reopen' }),
+          doc: JSON.stringify(doc),
+        },
+      };
+    },
+  });
+  const read = () => readRun(ctx, 'm', config.rollout);
+  const run = (await read()).tasks.get('x')!;
+  assert.equal(run.evidence.taskPrompt, 'Reconcile the totals');
+  assert.equal(run.facts.toolCalls, 1);
+  assert.doesNotMatch(JSON.stringify(run.evidence), /PRIVATE/);
+  doc.session_id = 'other';
+  await assert.rejects(read(), /Missing public task prompt/);
+  doc.session_id = 'selected';
+  doc.extra.task_id = 'other';
+  await assert.rejects(read(), /Missing public task prompt/);
+  doc.extra.task_id = 'x';
+  doc.steps.splice(1, 1);
+  await assert.rejects(read(), /Missing public task prompt/);
+});
+
 test('A constrained trajectory keeps the failure, retry, skill and verification with original step numbers', async () => {
   const config = parseConfig<VerifierConfig>(configSchema, {
     agentRef: 'reviewer',

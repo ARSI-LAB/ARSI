@@ -24,6 +24,8 @@ Reflection is off by default. Choose one of these settings in the Recipe.
 
 ## Configuration file reference
 
+Default discovery inspects business plugin bindings. Marking a field in the Policy's own configuration schema does not make it an editable plugin setting. If no targets are available, the Runtime records a skipped cycle with `no editable configuration`.
+
 Omitting `targets` allows edits to settings marked `x-rsi-tunable: true`. Setting `targets` replaces this default. Include `config: '*'` to keep all tunable settings editable. Paths resolve relative to the configuration file. See the [configuration schema](../../../src/contracts/runtime-evolution.ts).
 
 This example grants access to the local resources of both Harness² Proposers.

@@ -2,6 +2,8 @@
 
 Use this workflow for new optimization campaigns and follow-up stages. Reviewing a skill does not authorize executing its example campaign.
 
+Estimate the wall time of a complete decision from the pilot. Include evaluator work, proposals, verification, recommendation, consolidation, reflection and recovery. Count nested calls once and account for concurrency. Before each new batch reserve time for the final checkpoint, pending consolidation and frozen confirmation. If time runs short, reduce exploratory trials first and report missing pairs. See [evaluation stability](evaluation-stability.md).
+
 ## Translate the request
 
 Extract the target, baseline, allowed edits, execution environment, correctness gate, final metrics, workload, resource limits and stopping conditions. Separate hard requirements from goals whose feasibility must be measured. Ask only for consequential missing information unavailable from authorized inspection.
@@ -45,6 +47,8 @@ Run `arsi doctor recipe.yaml` with the final settings on the intended host when 
 
 Report the command, host, configuration identity, exit code, passed/failed/unchecked counts and actionable findings. Exit code 0 can include unchecked results. If full doctor was not run, state why and which readiness questions remain unanswered. Configuration-only requests or unavailable execution hosts can still produce validated materials and a useful readiness report; do not invent a host prerequisite to replace a missing check.
 
+When `sdk.network` is unchecked, inspect the individual probes in `sdk-doctor.details.network.probes`. Cached layers can leave `image-acquisition` and `docker-from` unverified even when `docker-run` passes. Report which task images remain untested. If several tasks fail at the same `FROM` step, group them by image digest and error, check the builder's registry and proxy access, and distinguish a host pull from a successful task build. Keep preparation failures out of quality comparisons. Recheck the original Recipe with `arsi doctor` and the same plugin directories. SDK commands referring to a temporary `evaluator.json` expire when doctor cleans up.
+
 Address observed failures within scope, then rerun the affected checks. Full doctor may fetch probe assets and build temporary images; it does not establish a completed warmup or scored run. When native warmup is available and authorized, prepare the exact task selection through the SDK, preserve its ready/failed counts and exit status, and reuse matching valid caches. Run model-route inference probes within the authorized preparation scope and budget. Keep model requests, data access, image preparation and scored execution as separate evidence.
 
 ## Review the prepared experiment with the user
@@ -77,6 +81,8 @@ The CLI `run` command remains independent of doctor. This review is the skill's 
 ## Run bounded stages
 
 After the readiness review and execution authorization, establish a measured, correct baseline before search. Use small stages for feasibility, baseline/profile, a specific bottleneck, combination/regression checks and final end-to-end acceptance. Set explicit per-stage rounds, evaluation and model budgets, elapsed bounds and cleanup reserve; include baseline and failed evaluations in estimates.
+
+When Memory is enabled, allow time for pending calls to be consolidated at Policy completion. Estimate this separately from resource cleanup using observed consolidation durations. A Policy can return its decision before the experiment finishes. If the deadline interrupts that last cycle, check the experiment status, Policy result, Memory receipt and individual write outcomes separately. An unfinished receipt does not establish that no writes occurred. Reconcile those effects before considering replay.
 
 Before each attempt read historical evidence and write the bottleneck, hypothesis, proposed change and expected effect. Prefer one interpretable change or a justified coupled set. Record candidate lineage, change, profile, correctness, performance, environment, usage and conclusion. After failure, classify infrastructure, correctness, capacity, noise or hypothesis failure; refine within a bounded budget. Revisit a failed approach only with a stated changed condition or new evidence.
 

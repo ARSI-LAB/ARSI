@@ -20,6 +20,7 @@ import {
   type JsonValue,
   type OperationDefinition,
 } from '../../src/contracts/index.js';
+import { inferenceSelectorDefinition } from '../../src/plugins/selector-inference/index.js';
 import { metricSelectorDefinition } from '../../src/plugins/selector-metrics/index.js';
 import type { MetricSelectorConfig } from '../../src/plugins/selector-metrics/schema.js';
 import {
@@ -138,6 +139,7 @@ async function selectionFixture() {
   measured('before', 10);
   measured('after', 8);
   const services = new RuntimeContext().extend({
+    signal: new AbortController().signal,
     experimentId: 'experiment',
     artifacts: {
       putJson: put,
@@ -862,4 +864,201 @@ test('delivery selector can accept equality while requiring a configured improve
     ).accepted,
     true,
   );
+});
+
+test('repeated selectors retain evidence, pair in order and enforce per-run constraints', async () => {
+  const f = await selectionFixture();
+  f.measured('b2', 14, 1, { candidateRef: 'candidate-before' });
+  f.measured('c2', 10, 1, { candidateRef: 'candidate-after' });
+  const input = {
+    incumbentMeasurementRefs: ['before', 'b2'],
+    candidateMeasurementRefs: ['after', 'c2'],
+  };
+  for (const plugin of [
+    metricSelectorDefinition,
+    inferenceSelectorDefinition,
+  ]) {
+    const op = await plugin.create(
+      {
+        metric: 'latencyMs',
+        direction: 'minimize',
+        statistic: 'p50',
+        ...correctness,
+      },
+      f.services,
+    );
+    try {
+      const result = await op.execute(input, f.services);
+      validate(plugin.contract.output_schema, result);
+      assert.equal(result.accepted, true);
+      assert.equal(result.incumbentValue, 12);
+      assert.equal(result.selectedValue, 9);
+      assert.equal(result.statistics?.incumbent.variance, 8);
+      assert.equal(result.statistics?.paired?.wins, 2);
+      assert.equal(result.statistics?.paired?.relativeImprovement, 0.25);
+      assert.deepEqual(result.selectedMeasurementRefs, ['after', 'c2']);
+      const decision = object(await f.read(result.decisionRef));
+      assert.deepEqual(decision.input, input);
+      assert.equal(decision.kind, 'repeated-metric-decision');
+      const alone = await op.execute(
+        { incumbentMeasurementRefs: ['before'] },
+        f.services,
+      );
+      assert.equal(alone.statistics?.incumbent.standardDeviation, null);
+      assert.equal(alone.accepted, false);
+      const unpaired = await op.execute(
+        { ...input, candidateMeasurementRefs: ['after'] },
+        f.services,
+      );
+      assert.equal(unpaired.accepted, false);
+      assert.equal(unpaired.statistics?.paired?.unpairedIncumbent, 1);
+      f.measured('bad', 1, 0, { candidateRef: 'candidate-after' });
+      const blocked = await op.execute(
+        { ...input, candidateMeasurementRefs: ['after', 'bad'] },
+        f.services,
+      );
+      assert.equal(blocked.accepted, false);
+      assert.equal(blocked.candidateValue, null);
+    } finally {
+      await op.dispose();
+    }
+  }
+});
+test('repeated inputs reject reused measurements, mixed candidates, drift and incomplete data', async () => {
+  const f = await selectionFixture();
+  const op = await metricSelectorDefinition.create(
+    { metric: 'candidateValid' },
+    f.services,
+  );
+  try {
+    for (const refs of [
+      ['before', 'before'],
+      ['before', 'after'],
+    ])
+      await assert.rejects(
+        op.execute({ incumbentMeasurementRefs: refs }, f.services),
+      );
+    await assert.rejects(
+      op.execute(
+        {
+          incumbentMeasurementRefs: ['before'],
+          candidateMeasurementRefs: ['before'],
+        },
+        f.services,
+      ),
+    );
+    const invalid: JsonObject[] = [
+      { comparisonKey: 'other' },
+      { status: 'cancelled' },
+      { coverage: 'partial' },
+      { experimentId: 'other' },
+    ];
+    for (const overrides of invalid) {
+      f.measured('diff', 8, 1, {
+        candidateRef: 'candidate-before',
+        ...overrides,
+      });
+      await assert.rejects(
+        op.execute(
+          { incumbentMeasurementRefs: ['before', 'diff'] },
+          f.services,
+        ),
+      );
+    }
+  } finally {
+    await op.dispose();
+  }
+});
+
+test('item diagnostics align IDs, locate unstable runs and guard non-additive objectives', async () => {
+  const f = await selectionFixture();
+  async function record(
+    ref: string,
+    candidateRef: string,
+    values: number[],
+    mean = (values[0]! + values[1]!) / 2,
+  ) {
+    const items = values.map((v, i) => ({
+      id: 'q' + i,
+      subject: { kind: 'task', id: 'q' + i, parameters: null },
+      status: 'succeeded',
+      coverage: 'complete',
+      comparisonKey: 'fixed',
+      metrics: { candidateValid: f.validity(v) },
+      evaluation: null,
+      evidenceIndexRef: f.metadata.artifactRef,
+      details: f.metadata,
+    }));
+    f.measured(ref, 1, mean, {
+      candidateRef,
+      itemsRef: await f.put({
+        schemaVersion: 'rsi.measurement-items/v1',
+        items: ref === 'a1' ? items.reverse() : items,
+      }),
+    });
+  }
+  const op = await metricSelectorDefinition.create(
+    { metric: 'candidateValid' },
+    f.services,
+  );
+  const input = {
+    incumbentMeasurementRefs: ['a0', 'a1'],
+    candidateMeasurementRefs: ['b0', 'b1'],
+    itemMetric: 'candidateValid',
+  };
+  try {
+    await record('a0', 'a', [0, 1]);
+    await record('a1', 'a', [1, 1]);
+    await record('b0', 'b', [1, 0.75]);
+    await record('b1', 'b', [1, 0.75]);
+    const result = await op.execute(input, f.services);
+    assert.equal(result.accepted, true);
+    assert.equal(result.items?.[0]?.varianceShare, 1);
+    assert.equal(result.items?.[0]?.leaveOneOutDifference, -0.25);
+    assert.equal(result.items?.[0]?.incumbent.bestMeasurementRef, 'a1');
+    assert.equal(result.items?.[0]?.incumbent.worstMeasurementRef, 'a0');
+    assert.equal(result.statistics?.paired?.losses, 1);
+    await record('a0', 'a', [0, 1], 0);
+    const nonlinear = await op.execute(input, f.services);
+    assert.equal(nonlinear.items?.[0]?.leaveOneOutDifference, null);
+    const zero = await op.execute(
+      { incumbentMeasurementRefs: ['a0'], candidateMeasurementRefs: ['b0'] },
+      f.services,
+    );
+    assert.equal(zero.statistics?.paired?.relativeImprovement, null);
+    await record('a1', 'a', [1, 1, 1]);
+    await assert.rejects(op.execute(input, f.services), /sets differ/);
+  } finally {
+    await op.dispose();
+  }
+});
+
+test('repeated inference accepts reduced violations only when every aligned constraint is protected', async () => {
+  const f = await selectionFixture();
+  const input = {
+    incumbentMeasurementRefs: ['before', 'b2'],
+    candidateMeasurementRefs: ['after', 'c2'],
+  };
+  const op = await inferenceSelectorDefinition.create(
+    {
+      metric: 'latencyMs',
+      direction: 'minimize',
+      statistic: 'p50',
+      constraints: [{ metric: 'candidateValid', min: 1 }],
+    },
+    f.services,
+  );
+  try {
+    f.measured('before', 10, 0);
+    f.measured('b2', 10, 1, { candidateRef: 'candidate-before' });
+    f.measured('after', 15, 0.8);
+    f.measured('c2', 15, 1, { candidateRef: 'candidate-after' });
+    const better = await op.execute(input, f.services);
+    assert.equal(better.accepted, true);
+    assert.equal(better.candidateFeasible, false);
+    f.measured('c2', 15, 0.9, { candidateRef: 'candidate-after' });
+    assert.equal((await op.execute(input, f.services)).accepted, false);
+  } finally {
+    await op.dispose();
+  }
 });

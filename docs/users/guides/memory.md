@@ -55,11 +55,33 @@ The Runtime reuses the saved mapping on replay and index rebuild. A missing or c
 | `global_index` | `{"category":"Evaluation & Debugging"}` | The experiment's pinned directory. Search by `keyword` or paginate with `page`. |
 | `global_query` | `{"model":"HSTU","hardware":"910B4"}` | Findings across topics. Combine filters with `topic`, `keyword`, `framework`, `dtype`, `shape` or `environment`. Use `findingId` for a full finding. |
 | `global_query` | `{"topicId":"I09","evidenceId":"E01"}` | A saved evidence snapshot and its full source references. |
+| `global_query` | `{"topicId":"I09","candidateId":"C13"}` | Linked evidence IDs, snapshot mode, omitted count and one page of file paths. |
+| `global_query` | `{"topicId":"I09","candidateId":"C13","path":"model/hstu.py"}` | A page of one source file. Add `file: true` for a temporary copy within the budget. |
 | `global_query` | `{"source":"history","experimentId":"batch-01","keyword":"P99"}` | Authorized original records. Supply `experimentId`, `sessionId` and `id` together for details. |
 
 Follow `nextPage` or `nextOffset` when present. Set `file: true` on a Session detail or Global evidence request for a temporary copy within the evidence limit. The Runtime removes it when the Agent round ends. Native filesystem permissions remain those of the backend. See [Agent permissions](configuration.md#agent-permissions).
 
 The Runtime applies the branch, visibility boundary and evidence view before filtering results. Parallel siblings cannot see each other's new work. The next call can read delivered work. An execution-only view hides scores, selection outcomes and free-form notes. A shared topic summary is withheld if it could reveal a hidden finding. The experiment pins its Global version and the authorized history snapshots at startup. A newer reader with history access can see `pendingReview` and `newMeasurements` for a previously cited candidate. Follow those references through `source: "history"` before changing a conclusion.
+
+### Share candidate source on demand
+
+In the local dashboard, select a linked candidate such as **C13** in a finding. Open **Changes** or **Evaluation** to check the cited records. **Files** opens the saved source list. Filter by path and select one file to load it. The public read-only dashboard hides evidence.
+
+An Agent can use `global_query` with a `findingId` to inspect `candidateLinks`, then use the topic and candidate IDs above. Use a returned `evidenceId` with the topic to read a diff or measurement. If several sources use the same short ID, add the chosen `evidenceId` to the candidate query. A query for a path cannot select an ambiguous source. Check the receipts and applicability conditions before relying on the finding.
+
+To include source files, set this option in the publishing experiment's Memory configuration or its backfill configuration.
+
+```yaml
+evidence:
+  view: training
+  candidateSnapshots: full
+```
+
+- Omit `candidateSnapshots` to keep source capture off. Existing structured diffs and evaluation receipts can still provide links. A diff can include an entire new file. To add missing snapshots, backfill from the original experiment with capture enabled.
+- `changed` saves the complete current contents of eligible files added or modified against the parent. `full` also saves unchanged source files. Capture is limited to candidates referenced by verified training evidence. It reads sealed artifacts only.
+- Capture selects UTF-8 source files, scripts, patches and Markdown. It skips binary files, hidden paths, weight and dataset files, cache directories and unsupported formats. It applies Memory redaction and marks altered files. Check source content before sharing. A snapshot can contain proprietary code and is not a runnable copy of the experiment.
+- Identical file contents are stored once. The per-material limit applies to each file and its index. The evidence budget also bounds capture. Check `omitted` and `snapshot` before assuming coverage. A missing snapshot leaves the receipt available.
+- Export and Git sharing include the referenced indexes and files. Use a reader that supports candidate snapshots before enabling them on a shared branch. Recipients can read the saved files without access to the original experiment. No raw history permission is added. Queries load source text only when a file is requested.
 
 ### Choose Session boundaries in TypeScript
 

@@ -375,6 +375,40 @@
   color: var(--primary);
   overflow-wrap: anywhere;
 }
+.memory-candidate {
+  color: var(--primary);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.memory-candidate-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.memory-candidate-actions button {
+  white-space: normal;
+  max-width: 100%;
+}
+.memory-candidate-actions [aria-pressed='true'] {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--muted);
+}
+.memory-file-list {
+  display: grid;
+  gap: 12px;
+}
+.memory-file-list button {
+  color: var(--primary);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.memory-material .memory-editor-body > * {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .memory-material pre {
   border-radius: 6px;
   background: var(--muted);

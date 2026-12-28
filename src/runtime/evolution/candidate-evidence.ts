@@ -99,7 +99,7 @@ function patch(
 
 type Snapshot = { candidate: Candidate; files: Map<string, FileTreeFile> };
 
-function textFile(file: FileTreeFile): string | null {
+export function textFile(file: FileTreeFile): string | null {
   const bytes = Buffer.from(file.base64, 'base64');
   if (bytes.includes(0)) return null;
   try {
@@ -204,7 +204,7 @@ async function artifactDecision(
 type CandidateEvidence =
   | Snapshot
   | { candidate: Candidate; omission: JsonObject };
-function candidateReader(
+export function candidateReader(
   context: RuntimeContext,
   budget: { remaining: number },
 ): (ref: string) => Promise<CandidateEvidence> {
@@ -213,7 +213,10 @@ function candidateReader(
     const cached = snapshots.get(ref);
     if (cached) return cached;
     const candidate = await context.readCandidate(ref);
-    if (candidate.experimentId !== context.experimentId)
+    if (
+      candidate.experimentId !== context.experimentId ||
+      candidate.ref !== ref
+    )
       throw new Error('Observed candidate belongs to another experiment');
     let artifact;
     try {

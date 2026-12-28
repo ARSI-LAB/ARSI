@@ -62,6 +62,9 @@ export type MemoryWriters = {
   reflection?: boolean;
   watchdog?: boolean;
 };
+export const candidateSnapshotModes = ['changed', 'full'] as const;
+export type CandidateSnapshotMode = (typeof candidateSnapshotModes)[number];
+
 export type MemoryConfiguration = Omit<
   RuntimeEvolutionFile,
   'trigger' | 'budget'
@@ -79,7 +82,10 @@ export type MemoryConfiguration = Omit<
     step?: string;
   };
   budget?: { timeoutSeconds?: number; evidenceBytes?: number; tokens?: number };
-  evidence?: EvidenceDeclaration & { maxMaterialBytes?: number };
+  evidence?: EvidenceDeclaration & {
+    maxMaterialBytes?: number;
+    candidateSnapshots?: CandidateSnapshotMode;
+  };
   targets?: { include?: string[]; exclude?: string[] };
 };
 export type ResourceSelection = Record<string, string[] | '*'>;
@@ -258,7 +264,10 @@ export function runtimeEvolutionFileSchema(
           view: { enum: [...runtimeEvolutionEvidenceViews] },
           ...(kind === 'reflection'
             ? { window: { enum: [...runtimeEvolutionEvidenceWindows] } }
-            : { maxMaterialBytes: positive }),
+            : {
+                maxMaterialBytes: positive,
+                candidateSnapshots: { enum: [...candidateSnapshotModes] },
+              }),
           includeBindings: runtimeEvolutionNames,
           excludeBindings: runtimeEvolutionNames,
           includeSteps: runtimeEvolutionNames,

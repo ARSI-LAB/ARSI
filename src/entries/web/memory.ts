@@ -54,13 +54,13 @@ export function registerMemoryRoutes(
   );
   // The public server's global hook rejects all mutations, even malformed requests.
   if (!publicReadOnly) {
-    app.get<{ Params: { ref: string }; Querystring: { library?: string } }>(
-      '/api/memory/materials/:ref',
-      async ({ params, query }, reply) => {
-        reply.header('Cache-Control', 'no-store');
-        return libraryMaterial(directory, query.library, params.ref);
-      },
-    );
+    app.get<{
+      Params: { ref: string };
+      Querystring: { library?: string; candidateId?: string; path?: string };
+    }>('/api/memory/materials/:ref', async ({ params, query }, reply) => {
+      reply.header('Cache-Control', 'no-store');
+      return libraryMaterial(directory, query.library, params.ref, query);
+    });
     app.post('/api/memory', async ({ body }, reply) => {
       try {
         return editLibrary(directory, body);

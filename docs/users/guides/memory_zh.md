@@ -55,11 +55,33 @@ arsi dashboard
 | `global_index` | `{"category":"Evaluation & Debugging"}` | 本实验绑定版本的目录。可用 `keyword` 搜索，用 `page` 翻页。 |
 | `global_query` | `{"model":"HSTU","hardware":"910B4"}` | 跨主题查发现。可叠加 `topic`、`keyword`、`framework`、`dtype`、`shape` 或 `environment`。传 `findingId` 展开完整发现。 |
 | `global_query` | `{"topicId":"I09","evidenceId":"E01"}` | 已保存的证据快照和完整来源引用。 |
+| `global_query` | `{"topicId":"I09","candidateId":"C13"}` | 关联的证据编号、快照模式、跳过的文件数和一页文件路径。 |
+| `global_query` | `{"topicId":"I09","candidateId":"C13","path":"model/hstu.py"}` | 单个源码文件的一页内容。加 `file: true` 可在预算内获取临时副本。 |
 | `global_query` | `{"source":"history","experimentId":"batch-01","keyword":"P99"}` | 授权实验的原始记录。查详情时同时传 `experimentId`、`sessionId` 和 `id`。 |
 
 有后续内容时，沿 `nextPage` 或 `nextOffset` 继续读取。查询 Session 详情或 Global 证据时，可以传 `file: true` 获取证据上限内的临时副本。框架在 Agent 回合结束时清理副本。原生文件系统权限仍由后端决定，详见 [Agent 权限](configuration_zh.md#agent-权限)。
 
 框架先限定分支、可见时间和证据权限，再匹配过滤条件。并行分支看不到彼此刚产生的内容，后续调用可以查已交付的工作。仅开放执行材料时隐藏分数、选择结果和自由文本笔记。主题摘要可能泄露受限发现时也会隐藏。实验启动时绑定 Global 版本和授权历史快照。获准读取原实验的新读者可以在 `pendingReview` 和 `newMeasurements` 中看到相同候选后来补入的测量。修订判断前，用 `source: "history"` 沿引用复核。
+
+### 按需共享候选源码
+
+在本地 Dashboard 点击经验正文中有链接的候选编号，例如 **C13**。打开 **Changes** 或 **Evaluation** 核对引用的记录。点击 **Files** 查看已保存的源码列表，按路径筛选后选择文件才会加载内容。公开只读模式隐藏证据。
+
+Agent 可以给 `global_query` 传入 `findingId` 查看 `candidateLinks`，再用上表中的主题和候选编号查询。给主题传入返回的 `evidenceId` 可以读取变更或评测记录。如果多个来源使用相同的短编号，在候选查询中加上选定的 `evidenceId`。来源有歧义时不能直接读取文件。采用经验前应先核对证据和适用条件。
+
+需要附带源码时，在发布方实验的 Memory 配置或补录配置中加入以下设置。
+
+```yaml
+evidence:
+  view: training
+  candidateSnapshots: full
+```
+
+- 省略 `candidateSnapshots` 时默认不采集源码。旧版的结构化 diff 和评测记录仍可以提供关联。新增文件的 diff 可能包含完整源码。需要补齐缺失的快照时，开启采集后从原实验重新补录。
+- `changed` 保存相对父候选新增或修改的合规文件的完整当前内容。`full` 还保存未修改的源码。采集范围限于已核验的训练证据涉及的候选，只读取封存的实验产物。
+- 采集范围包括 UTF-8 源码、脚本、补丁和 Markdown。跳过二进制文件、隐藏路径、权重、数据集、缓存目录和不支持的格式。沿用 Memory 脱敏规则并标记内容有变化的文件。共享前应检查源码，快照可能包含专有代码，无法保证仅凭快照就能复现实验。
+- 内容相同的文件只保存一次。每个文件和索引均受单份证据大小限制，采集总量也受证据预算限制。通过 `omitted` 和 `snapshot` 确认覆盖范围。即使快照缺失，原证据依然可读。
+- 导出和 Git 共享都会携带引用的索引及文件。在共享分支启用前，请确认接收端版本支持候选快照。接收方无需原实验即可读取保存的文件，原始历史权限保持不变。只有明确请求单个文件时，查询才返回源码。
 
 ### 在 TypeScript 中划分 Session
 

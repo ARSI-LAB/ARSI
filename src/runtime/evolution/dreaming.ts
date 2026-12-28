@@ -26,6 +26,7 @@ import { Policy } from '../policy/policy.js';
 import { runtimeTools } from '../services/agent-execution/runtime-tools.js';
 import { MemoryBindingError } from '../storage/memory-git.js';
 import { PersistenceError } from '../storage/persistence-error.js';
+import { CandidateSnapshots } from './candidate-snapshots.js';
 import { MemoryTools } from './memory-tools.js';
 import { memoryProject } from './memory-project.js';
 import { memoryProjection } from './memory-visibility.js';
@@ -129,6 +130,7 @@ export class Dreaming implements MemoryRuntime {
       config,
       base,
     );
+    const snapshots = new CandidateSnapshots(reader.history);
     const findings: JsonObject[] = [];
     let tasks: Map<string, JsonObject> | undefined;
     const analyzed = new Set<string>();
@@ -216,7 +218,7 @@ export class Dreaming implements MemoryRuntime {
         for (const finding of objects(output.findings, 'findings')) {
           const refs: string[] = [];
           for (const id of strings(finding.evidence)) {
-            const evidence = await tools.evidence(id);
+            const evidence = await tools.evidence(id, snapshots);
             refs.push(lib.saveMaterial(evidence, config.maxMaterialBytes));
           }
           const record = { ...finding, evidence: refs };

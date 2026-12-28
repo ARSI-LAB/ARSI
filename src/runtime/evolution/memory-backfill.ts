@@ -91,6 +91,9 @@ export function backfillMemory(
       source: file ?? (original ? 'experiment' : 'default'),
       library: config.library,
       shared: config.shared ?? null,
+      ...(config.candidateSnapshots
+        ? { candidateSnapshots: config.candidateSnapshots }
+        : {}),
       sharedBranch: config.shared
         ? (config.sharedBranch ?? defaultSharedBranch)
         : null,

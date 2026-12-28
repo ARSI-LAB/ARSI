@@ -33,6 +33,7 @@ import {
 import { memoryTools } from './memory-tool-definitions.js';
 import { memoryProjection } from './memory-visibility.js';
 import { excerpt, type SessionReader } from './session-reader.js';
+import type { CandidateSnapshots } from './candidate-snapshots.js';
 import type { GlobalReader } from './global-reader.js';
 
 export type Writer = {
@@ -107,7 +108,10 @@ export class MemoryTools implements RuntimeTools {
       this.proofs.set(key, object(value));
   }
   /** Proofs are created only by reading an authorized object. Re-resolve them before publication. */
-  async evidence(id: string): Promise<MemoryMaterial> {
+  async evidence(
+    id: string,
+    snapshots?: CandidateSnapshots,
+  ): Promise<MemoryMaterial> {
     const query = this.proofs.get(id);
     if (!query)
       throw new Error(
@@ -116,7 +120,9 @@ export class MemoryTools implements RuntimeTools {
     const material = await this.reader.detail(query);
     if (id !== this.proofId(material))
       throw new Error('The cited material changed');
-    return material;
+    return snapshots
+      ? snapshots.attach(this.reader, query, material)
+      : material;
   }
   private proofId(material: MemoryMaterial): string {
     return 'proof-' + digest(material).slice(0, 24);

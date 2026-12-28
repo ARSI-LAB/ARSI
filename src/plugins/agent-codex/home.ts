@@ -15,9 +15,9 @@
 import { mkdir } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, parse } from 'node:path';
-import type { JsonObject, RuntimeContext } from '../../../contracts/index.js';
-import { object, string } from '../../../shared/json.js';
-import { optionalFact } from '../../../shared/optional-fact.js';
+import type { JsonObject, RuntimeContext } from '../../contracts/index.js';
+import { object, string } from '../../shared/json.js';
+import { optionalFact } from '../../shared/optional-fact.js';
 
 function selectedHome(definition?: JsonObject | null): string {
   // Before isolation, every Codex thread used the launching environment.

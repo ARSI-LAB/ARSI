@@ -113,6 +113,8 @@ export function builtinSourceDefinitions(): [string, OperationDefinition][] {
   ];
 }
 
+export { lockCodexHome } from '../plugins/agent-codex/home.js';
+
 // Offline application operations do not require an experiment or a running evaluator.
 export * as nativeDelivery from '../plugins/application-harness/native/index.js';
 export {

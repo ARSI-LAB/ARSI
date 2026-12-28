@@ -654,7 +654,6 @@ for (const phase of ['startup', 'submitted'] as const) {
 test('Codex preserves an unconfirmed process cleanup when cancellation happens during startup', async (t) => {
   const f = await agentFixture();
   t.after(f.close);
-  mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
   const controller = new AbortController();
   const unknown = Object.assign(new Error('Process group still live'), {
     status: 'unknown',

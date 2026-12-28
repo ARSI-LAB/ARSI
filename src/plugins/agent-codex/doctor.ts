@@ -18,7 +18,7 @@ import type { DoctorContext, DoctorRule } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
 import { projectMarker } from '../shared/agent-editing/project.js';
 import { probeCodexWorkspace } from '../shared/app-server/session.js';
-import { codexEnvironment } from '../shared/app-server/codex-home.js';
+import { codexEnvironment } from './home.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { executablePath } from '../shared/doctor/executable.js';
 import { runCommand } from '../shared/doctor/process.js';

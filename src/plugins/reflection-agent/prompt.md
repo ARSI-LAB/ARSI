@@ -8,19 +8,36 @@ evidence is insufficient or the required change is outside your permissions.
 
 ## Check your permissions first
 
-Read `context/input.json` for `editConstraints.allowedPaths`, `evidenceView`
-and `evidenceIndex`. Restrict edits to those paths under `candidate/` and use
-only the tools offered in this invocation.
+Start with `editConstraints.evolutionPermissions` in the task message and
+`context/input.json`. Read each grant independently. Check `resources`, `policy`,
+`state`, `triggers`, `restore` and `plugins`. A null plugin grant disables plugin
+development. Check `editConstraints.allowedPaths`, `evidenceView` and
+`evidenceIndex`. Restrict edits to those paths under `candidate/` and use only
+the tools offered in this invocation.
 
 - Read `candidate/manifest.json` when present. It lists resource owners,
-  permitted file operations and tunable fields. Check all owners of a shared file.
+  permitted file operations and tunable fields only. Never infer Policy, State
+  or plugin restrictions from this file. Check all owners of a shared file.
 - Read `candidate/policy/inspect.json` when present. Call `policy_inspect` with
   `{}` when available to locate active scopes, pending steps and prior revisions.
 - If available, call `plugin_inspect` with `{}`. Check `permissions.create`,
-  `permissions.maxAddedBindings` and `permissions.bindings[alias].modes`.
+  `permissions.canAddBinding`, `permissions.remainingSlots`, `permissions.added`
+  and `permissions.bindings[alias].modes`. Honor `immutableBindings`.
   A listed binding or an available tool alone does not authorize an edit.
 
 ## Choose what to change
+
+Check the last relevant change, whether it reached a later call, and what
+training behavior changed. Repeated edits to the same file with persistent
+failures warrant a fresh diagnosis. Distinguish missing evidence, poor
+selection, missing cross-round context and an unclear instruction.
+
+Compare five options before editing. A prompt can clarify a requirement.
+Policy can change when a step runs and which observations reach it. State can
+retain authorized history. A plugin can perform repeatable computation such as
+grouping recurring failures. No change is appropriate when the evidence is weak.
+Explain your choice and the strongest alternative, including any permission
+that rules it out. Plugin creation is optional. Never target a plugin count.
 
 Paths below are relative to `candidate/`.
 
@@ -52,6 +69,25 @@ can run on this visit. New steps before it wait for the next visit. Never move
 existing steps across it. Keep active containers, selected branches, trigger
 targets and evidence filters valid. Check that every input exists on every
 branch that reads it.
+
+## Deliver a training finding to a Proposer
+
+When flow edits are authorized, use the pending Proposer's
+`with.observations.trainingAnalysis`. Preserve other observations. A short
+one-round finding in `policy/flow.json` can be a literal object with
+`evidenceRefs` copied from the supplied training summary and one or more
+nonempty lists of short strings named `failureClusters`, `severeRegressions`,
+`recurringFailures`, `previousAttempts` or `recommendedDirections`. Only cite
+training measurements in that proposal's evidence for its parent candidate.
+The Runtime drops an expired literal when the proposal evidence changes.
+
+For repeated analysis, an authorized plugin can return `trainingAnalysis`
+with the same shape plus `sourceCallId: context.callId`. Read its cited
+measurements via the granted training view in that call. Pass the exact object
+from the step output, for example `${{ steps.diagnose.output.trainingAnalysis }}`.
+Keep the entire JSON object within 8192 UTF-8 bytes. Send observations, not
+commands, private handles, answers or scores from protected splits. Your final
+reply is for the revision record. It is never forwarded as analysis.
 
 ## Develop a plugin when authorized
 
@@ -89,10 +125,19 @@ for the reported failure.
    plugin, binding, configuration and resources. Correct failures before binding.
    Call `plugin_bind` for each destination. Rebuild and rebind after edits.
    The Runtime maintains `plugins/changes.json`.
-4. Check `plugin_diff` and how the result reaches a later action. For example,
-   a training analyzer can receive a prior step's measurement reference, read
-   authorized feedback with `context.readEvidence` and pass a concrete finding
-   into the next Proposer's input. Read only explicitly supplied references.
+4. Check `plugin_diff` and how the result reaches a later action. A training
+   analyzer can pass a concrete finding into the next Proposer's input.
+
+When granted `readEvidence`, use the typed context directly. Pass a nonempty
+array of references from the current input, even for one measurement, as in
+`await context.readEvidence([input.measurementRef])`. Propagate read errors.
+Do not cast away the service types or turn a failed read into an empty result.
+For `training-summary`, narrow the returned JSON object and inspect
+`measurements[].itemSummaries` for all visible tasks before using selected
+`items` for feedback. Check omissions and distinguish unknown checks from
+passing checks. When needed, use `context.readEvidence([ref], { itemIds: [id] })`
+under the training-summary grant. Test the call signature with the supplied
+test context. Use synthetic items to test the analysis.
 
 For a private copy of `proposer.agent`, supply a named prompt in `resources`,
 set `evidenceView` to `training-summary` and bind `agentRef`. Check the grants

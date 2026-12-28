@@ -21,7 +21,7 @@ import {
   libraryMaterial,
 } from '../../runtime/services/experience-library.js';
 
-/** The data directory comes exclusively from the running Manager. */
+/** Only the server selects the data directory, including for offline viewing. */
 export function registerMemoryRoutes(
   app: FastifyInstance,
   directory: string,

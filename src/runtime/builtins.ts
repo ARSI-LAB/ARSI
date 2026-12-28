@@ -27,6 +27,7 @@ import { proposerDefinition } from '../plugins/proposer-agent/index.js';
 import { operatorProposerDefinition } from '../plugins/proposer-operator/index.js';
 import { operatorSummaryEvidence } from '../plugins/summarizer-operator/evidence.js';
 import { operatorSummarizerDefinition } from '../plugins/summarizer-operator/index.js';
+import { harnessVerifierDefinition } from '../plugins/verifier-harness/index.js';
 import { gridProposerDefinition } from '../plugins/proposer-grid/index.js';
 import { optunaProposerDefinition } from '../plugins/proposer-optuna/index.js';
 import { paretoEvolutionProposerDefinition } from '../plugins/proposer-pareto-evolution/index.js';
@@ -61,9 +62,9 @@ export async function registerWorkerWatchdog(
 /** Startup code is the sole built-in registration list. Registration never runs an experiment. */
 export async function registerBuiltins(registry: Registry): Promise<void> {
   registry.context.provide('rsiSummaryEvidence', operatorSummaryEvidence);
-  registry.registerApplication(harnessDefinition);
-  registry.registerApplication(inferenceDefinition);
-  registry.registerApplication(kernelApplicationDefinition);
+  registry.registerOperation(harnessDefinition);
+  registry.registerOperation(inferenceDefinition);
+  registry.registerOperation(kernelApplicationDefinition);
   for (const [, definition] of builtinSourceDefinitions())
     registry.registerOperation(definition);
   registry.registerOperation(reflectionDefinition);
@@ -97,6 +98,7 @@ export function builtinSourceDefinitions(): [string, OperationDefinition][] {
     ['proposer-agent', proposerDefinition],
     ['proposer-operator', operatorProposerDefinition],
     ['summarizer-operator', operatorSummarizerDefinition],
+    ['verifier-harness', harnessVerifierDefinition],
     ['proposer-grid', gridProposerDefinition],
     ['proposer-optuna', optunaProposerDefinition],
     ['proposer-pareto-evolution', paretoEvolutionProposerDefinition],

@@ -65,65 +65,89 @@ const materialPath = tool(
 );
 
 function writeTool(organizer: boolean): AgentTool {
-  const change = {
+  const operation = (
+    op: string,
+    properties: JsonObject,
+    required = Object.keys(properties),
+  ): JsonObject => ({
     type: 'object',
     additionalProperties: false,
-    required: ['op'],
-    properties: {
-      op: {
-        type: 'string',
-        enum: [
-          'update_topic',
-          'add_observation',
+    required: ['op', ...required],
+    properties: { op: { type: 'string', enum: [op] }, ...properties },
+  });
+  const observationId = field(text, 'Existing finding ID.');
+  const fromId = field(
+    text,
+    'Read the source topic first. The target is the outer id.',
+  );
+  const to = field(text, 'Target topic ID. Read both endpoints.');
+  const change = {
+    anyOf: [
+      operation('update_topic', {
+        set: {
+          type: 'object',
+          minProperties: 1,
+          additionalProperties: false,
+          properties: { topic: text, keywords: list },
+        },
+      }),
+      operation('add_observation', {
+        observation: {
+          type: 'object',
+          description: 'New finding for add_observation.',
+          additionalProperties: false,
+          required: ['finding'],
+          properties: {
+            finding: field(
+              text,
+              'Observed result and any decisive comparison.',
+            ),
+            conditions: field({ type: 'object' }, 'Scope and limits.'),
+            advice: field(text, 'Next step supported by evidence.'),
+            evidence: field(
+              list,
+              'Supporting refs, ideally both sides of a comparison.',
+            ),
+          },
+        },
+      }),
+      {
+        ...operation(
           'update_observation',
-          'remove_observation',
-          ...(organizer ? ['move_observation', 'merge_experience'] : []),
-          'upsert_relation',
-          'remove_relation',
+          {
+            observationId,
+            set: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                finding: text,
+                conditions: { type: ['object', 'null'] },
+                advice: { type: ['string', 'null'] },
+              },
+            },
+            addEvidence: list,
+            removeEvidence: list,
+          },
+          ['observationId'],
+        ),
+        anyOf: [
+          { required: ['set'], properties: { set: { minProperties: 1 } } },
+          ...['addEvidence', 'removeEvidence'].map((key) => ({
+            required: [key],
+            properties: { [key]: { minItems: 1 } },
+          })),
         ],
       },
-      set: {
-        type: 'object',
-        description:
-          'Changed topic or finding fields. Null clears conditions or advice.',
-        additionalProperties: false,
-        properties: {
-          topic: text,
-          keywords: list,
-          finding: text,
-          conditions: { type: ['object', 'null'] },
-          advice: { type: ['string', 'null'] },
-        },
-      },
-      observation: {
-        type: 'object',
-        description: 'New finding for add_observation.',
-        additionalProperties: false,
-        required: ['finding'],
-        properties: {
-          finding: field(text, 'Observed result and any decisive comparison.'),
-          conditions: field({ type: 'object' }, 'Scope and limits.'),
-          advice: field(text, 'Next step supported by evidence.'),
-          evidence: field(
-            list,
-            'Supporting refs, ideally both sides of a comparison.',
-          ),
-        },
-      },
-      observationId: field(text, 'Existing finding ID.'),
-      addEvidence: field(list, 'Additional refs for update_observation.'),
-      removeEvidence: field(list, 'Refs to detach.'),
+      operation('remove_observation', { observationId }),
       ...(organizer
-        ? {
-            fromId: field(
-              text,
-              'Read the source topic first. Moves require observationId. Merges require an existing target.',
-            ),
-          }
-        : {}),
-      to: field(text, 'Target topic ID. Read both endpoints.'),
-      reason: field(text, 'Link rationale for upsert_relation only.'),
-    },
+        ? [
+            operation('move_observation', { fromId, observationId }),
+            operation('merge_experience', { fromId }),
+          ]
+        : []),
+      operation('upsert_relation', { to, reason: text }),
+      operation('remove_relation', { to }),
+    ],
   };
   return tool(
     'memory_write',

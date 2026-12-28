@@ -20,86 +20,95 @@ import {
   defineContract,
   RuntimeContext,
   type OperationDefinition,
+  type ApplicationInput,
+  type ApplicationOutput,
 } from '../../src/contracts/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { withBindingInstance } from '../../src/runtime/manager/instances.js';
 import { FileFacts } from '../../src/runtime/storage/index.js';
-import { unusedApplicationActions } from '../helpers/application.js';
 
-test('Application registration rejects missing handlers before creating an instance', async (t) => {
+test('an initialize-only Application uses the ordinary operation lifecycle', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
-  const unexpected = async (): Promise<never> => {
-    throw new Error('Unexpected Application creation or execution');
-  };
-  const actions = {
-    initialize: unexpected,
-    validate: unexpected,
-    commit: unexpected,
-    acquire: unexpected,
-    release: unexpected,
-  };
-  Reflect.deleteProperty(actions, 'validate');
-  assert.throws(
-    () =>
-      registry.registerApplication({
-        id: 'custom.application',
-        configSchema: {},
-        create: unexpected,
-        actions,
-      }),
-    /custom\.application.*validate/,
-  );
-  assert.throws(
-    () =>
-      registry.registerOperation({
-        id: 'custom.application',
-        contract: applicationContract,
-        configSchema: {},
-        create: unexpected,
-      }),
-    /custom\.application.*registerApplication/,
-  );
-  assert.deepEqual(registry.catalog().plugins, []);
+  const calls: string[] = [];
+  registry.registerOperation({
+    id: 'custom.application',
+    contract: applicationContract,
+    configSchema: { type: 'object' },
+    async create() {
+      calls.push('create');
+      return {
+        async execute(input, context) {
+          calls.push(context.callId);
+          if (input.action !== 'initialize')
+            throw new Error('Read-only Application');
+          return {
+            action: 'initialize',
+            initialCandidateRef: 'initial',
+            target: {},
+            capabilities: [],
+          };
+        },
+        async dispose() {
+          calls.push('dispose');
+        },
+      };
+    },
+  } satisfies OperationDefinition<ApplicationInput, ApplicationOutput>);
+  assert.deepEqual(calls, []);
+  const context = new RuntimeContext().extend({ callId: 'run' });
+  const operation = await registry
+    .get('custom.application')
+    .create({}, context);
+  try {
+    const init = { action: 'initialize' };
+    const controller = new AbortController();
+    controller.abort(new Error('cancelled'));
+    await assert.rejects(
+      operation.execute(init, context.extend({ signal: controller.signal })),
+      /cancelled/,
+    );
+    assert.deepEqual(await operation.execute(init, context), {
+      action: 'initialize',
+      initialCandidateRef: 'initial',
+      target: {},
+      capabilities: [],
+    });
+    await assert.rejects(
+      operation.execute({ action: 'release', instanceId: 'test' }, context),
+      /Read-only Application/,
+    );
+  } finally {
+    await operation.dispose();
+  }
+  assert.deepEqual(calls, ['create', 'run', 'run', 'dispose']);
 });
 
-test('registered Application identity follows the handlers used for dispatch', async (t) => {
+test('Application output must match the requested action even when both schemas pass', async (t) => {
   const registry = new Registry();
   t.after(() => registry.dispose());
-  const actions = {
-    ...unusedApplicationActions,
-    async validate() {
-      return { action: 'validate' } as const;
+  registry.registerOperation({
+    id: 'wrong.action',
+    contract: applicationContract,
+    configSchema: {},
+    async create() {
+      return {
+        async execute() {
+          return { action: 'validate' };
+        },
+        async dispose() {},
+      };
     },
-  };
-  const definition = { id: 'custom.application', configSchema: {}, actions };
-  const unregister = registry.registerApplication(definition);
-  const identity = registry.identity(definition.id);
-  actions.validate = async () => {
-    throw new Error('Updated validator');
-  };
+  });
   const context = new RuntimeContext();
-  const input = {
-    action: 'validate',
-    parentCandidateRef: 'parent',
-    artifactRef: 'tree',
-  };
-  const original = await registry.get(definition.id).create({}, context);
+  const operation = await registry.get('wrong.action').create({}, context);
   try {
-    assert.deepEqual(await original.execute(input, context), {
-      action: 'validate',
-    });
+    await assert.rejects(
+      operation.execute({ action: 'initialize' }, context),
+      /wrong action/,
+    );
   } finally {
-    await original.dispose();
-  }
-  unregister();
-  registry.registerApplication(definition);
-  assert.notEqual(registry.identity(definition.id), identity);
-  const updated = await registry.get(definition.id).create({}, context);
-  try {
-    await assert.rejects(updated.execute(input, context), /Updated validator/);
-  } finally {
-    await updated.dispose();
+    await operation.dispose();
   }
 });
 

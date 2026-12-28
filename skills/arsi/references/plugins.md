@@ -1,10 +1,12 @@
 # Implement a compatible plugin
 
-Use the complete [external implementations](../assets/minimal/extension/operations.mjs) and [registration entry](../assets/minimal/extension/index.mjs). They import only the two public package entrypoints and run through real Manager calls.
+First [check existing implementations and compatible Policy slots](plugin-selection.md). Use this guide only for a missing operation or Application lifecycle.
+
+Use the complete [external implementations](../assets/minimal/extension/operations.mjs) and [registration entry](../assets/minimal/extension/index.mjs). The CLI passes the public contract module to `register(registry, contracts)`. Use `contracts.proposerContract`, `contracts.agentbenchContract` and `contracts.typedArtifact` from there. Pass them to local factories without importing a package in the user project. The installed CLI resolves `arsi/policy` inside Policy files. Other dependencies of an extension must be shipped or installed separately.
 
 An OperationDefinition has `id`, a **contract object** such as imported `proposerContract` (not the string `contract.proposer`), `configSchema`, async `create(config, services)` returning `{ execute(input, context), dispose() }`, and optional `description` and `implementationDigest`. Contract owns input/output schemas; implementation owns config. Historical `display`/`presentation` metadata is unsupported. Keep configuration validation at the public boundary and treat model results as untrusted until validated.
 
-Register Applications with `registry.registerApplication({ id, configSchema, actions, ... })`. The Registry supplies `contract.application`. Provide `initialize`, `validate`, `commit`, `acquire`, and `release` handlers. Each receives its action-specific input, the current RuntimeContext, and instance state, and returns the matching action output. For per-instance state, implement `create(config, services)` and release owned resources in `dispose(state)`. Stateless implementations can omit both. `ApplicationDefinition<Config, State>` and `ApplicationActions<State>` are exported by `arsi` and `arsi/contracts`.
+Register every plugin with `registry.registerOperation(definition)`. For Applications use `OperationDefinition<ApplicationInput, ApplicationOutput, Config>` with `contract: applicationContract`. In `execute`, dispatch on `input.action` (`initialize`, `validate`, `commit`, `acquire`, or `release`). Return a matching action or explicitly reject unsupported requests. Keep per-instance state inside `create` and release owned resources in `dispose()`.
 
 A Policy's `require` uses the **contract ID string**, e.g. `proposer: { contract: contract.proposer }`. A Recipe binding chooses your implementation ID. Register in the executing host before validation; see [external extensions](external-plugins.md).
 
@@ -16,7 +18,23 @@ The SDK adapter's runner-injection helpers are internal, not exported package AP
 
 Verify invalid inputs/config, actual outputs, relevant side effects, no-change behavior, cancellation, repeat/unknown-effect handling and owned-resource cleanup. Do not count a registration-only or schema-only test as successful plugin execution.
 
-In `create(config, ctx)`, subscribe to `rsi/doctor` for preflight or `rsi/cleanup` for manual cleanup. Both are optional. A doctor handler returns ordered `DoctorRule[]` definitions with local `id`, lazy boolean `check(signal)` and failure/fix `reason`. Omit `check` for unsupported diagnostic scope. RSI runs checks before disposing the instance and marks remaining checks `unchecked` after the first failure. A missing handler leaves the plugin check `unchecked`.
+Inside `create(config, ctx)`, use `ctx.event.on` to subscribe to `rsi/doctor` for preflight or `rsi/cleanup` for manual cleanup. Both are optional. A doctor handler returns ordered `DoctorRule[]` definitions with local `id`, lazy boolean `check(signal)` and failure/fix `reason`. Omit `check` for unsupported diagnostic scope. RSI runs checks before disposing the instance and marks remaining checks `unchecked` after the first failure. A missing handler leaves the plugin check `unchecked`.
+
+For a local module with an adjacent fixed JSON workload, import `readFile` from `node:fs/promises` and register this before returning the operation.
+
+```js
+ctx.event.on('rsi/doctor', () => [{
+  id: 'workload',
+  reason: 'Supply a nonempty JSON array in cases.json next to the extension.',
+  async check(signal) {
+    const text = await readFile(new URL('./cases.json', import.meta.url), {
+      encoding: 'utf8', signal,
+    });
+    const cases = JSON.parse(text);
+    return Array.isArray(cases) && cases.length > 0;
+  },
+}]);
+```
 
 Reuse preparation or bounded local lifecycle operations without running Agents, model inference or benchmarks. SDK-backed Evaluators adapt normal configuration and delegate to SDK doctor rather than duplicating its probes. Use `context.directory` or the isolated Runtime for temporary writes, propagate each check's signal, and release owned resources on success, failure and interruption. Verify a working input, a concrete broken prerequisite and relevant cancellation/cleanup boundaries.
 
@@ -24,7 +42,9 @@ For example, an editor configured with `config: { prompt: ./prompt.md, agentRef:
 
 ## Discover schemas through public APIs
 
-`arsi list plugins` and `arsi list policies` expose descriptions, Schemas and contract-compatible bindings. Add a concise `description` to your OperationDefinition so installed users can discover its purpose. An omitted description is reported as null. Compatibility describes declared Policy requirements, not measured suitability.
+For bounded edits of top-level JSON values, use `proposer.grid` with `path` and `searchSpace: [{ name, values }]`. Require `contract.proposer-grid`, call it with `{ parent, cursor }` starting at zero, and handle `candidate` and `exhausted`. Skip the unchanged baseline. Check whether `selector.metric` can enforce the evaluator's scalar constraints before writing another selector. The public exports for these contracts are `gridProposerContract` and `metricSelectorContract`.
+
+`arsi list plugins` exposes descriptions, Schemas and contract-compatible bindings. Add a concise `description` to your OperationDefinition so installed users can discover its purpose. An omitted description is reported as null. Compatibility describes declared Policy requirements, not measured suitability.
 
 `arsi catalog` and GET `/api/catalog` return only `{ plugins: string[], policies: string[] }`. They confirm registered IDs, not configuration validity or full schemas. In an embedded host, query public definitions without inspecting implementation functions:
 

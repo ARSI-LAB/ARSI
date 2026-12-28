@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
 import { readWatchdog } from '../watchdog/records.js';
 import {
   callScope,
@@ -560,6 +561,7 @@ export class Manager {
     let resourceOrigins: Record<string, Record<string, string>> = {};
     const stopping = new AbortController();
     let failureCause: unknown;
+    let failedCall: { callId: string; attemptId: string } | undefined;
     // Validate persisted identity under the lock before changing experiment facts.
     let resumedRecord: JsonObject | undefined;
     let definition: JsonObject | undefined;
@@ -664,6 +666,7 @@ export class Manager {
               );
           }
         }
+        const runtimeLock = savedRuntime(locked);
         recipe = await Recipe.fromJSON(proposed, this.options.registry, {
           policy: lockedProgram,
           sourcePath: recipePath,
@@ -671,7 +674,7 @@ export class Manager {
           rootDirectory: this.rootDirectory,
           runtimeDirectory: this.directory,
           nativeInputs,
-          ...(locked.program ? { lockedProgram: object(locked.program) } : {}),
+          ...(runtimeLock && { runtimeLock }),
           ...lockedEvolution(locked),
           ...(locked.strategyOrigin
             ? {
@@ -832,6 +835,7 @@ export class Manager {
     };
     const registrations = new Map<string, () => void>();
     const budget = new BudgetLedger(records, recipe.budget, (error) => {
+      failedCall = undefined;
       failureCause = error;
       stopping.abort(error);
     });
@@ -1033,8 +1037,7 @@ export class Manager {
       const protocol = recipe.security.evaluationProtocol;
       const grader = protocol?.evaluator;
       const permittedTraining =
-        protocol?.splits.train ??
-        (limits ? trainingTasks(recipe.policyConfig.dataset) : []);
+        protocol?.splits.train ?? trainingTasks(recipe.policyConfig.dataset);
       const policy = recipe.policy;
       const bindings = experimentBindings(recipe);
       const { reflection, memory } = recipe;
@@ -1075,7 +1078,10 @@ export class Manager {
         return wall;
       };
       const sources =
-        memory || reflection || limits
+        memory ||
+        reflection ||
+        limits ||
+        Object.values(bindings).some((b) => b.plugin === 'verifier.harness')
           ? new Map<string, CallSources>()
           : undefined;
       const {
@@ -1088,6 +1094,7 @@ export class Manager {
         bindings: activation.bindings,
         adaptive: {
           policyRejections: policy.isTypescript,
+          trainingScope: { protocol, training: permittedTraining },
           sources,
           repairs,
           ...(protocol ? { protocolDigest: digest(protocol) } : {}),
@@ -1151,8 +1158,9 @@ export class Manager {
         retryRef,
         onReusedCall: reportReused && ((call) => reportReused([call])),
         assertBusiness,
-        onFailure: (error, caller) => {
+        onFailure: (error, caller, receipt) => {
           if (!caller.scope && !signal.aborted) {
+            failedCall = receipt;
             failureCause = error;
             stopping.abort(error);
           }
@@ -1703,6 +1711,7 @@ export class Manager {
           : undefined;
       // A retry may have stopped before it could confirm the prior attempt's projection.
       if (recipe.policy.partialOutput) delete previous.partialOutput;
+      delete previous.failedCall;
       await cleanup.markPending();
       terminalSaveAttempted = true;
       await records.saveExperiment({
@@ -1725,6 +1734,7 @@ export class Manager {
             ? previous.evolution
             : evolutionSummary(recipe, activeEvolution),
         error: records.describeError(error),
+        ...(failedCall && { failedCall }),
         ...(budgetMetric === undefined
           ? {}
           : { stopReason: 'budget-exhausted', budgetMetric }),

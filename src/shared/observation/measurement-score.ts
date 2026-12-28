@@ -15,7 +15,7 @@
 import type {
   MeasurementSummary,
   MetricObservation,
-} from '../../api/observation-client.js';
+} from '../../contracts/observation.js';
 
 const primaryNames = [
   'score',
@@ -41,6 +41,18 @@ export function primaryMetric(
     available[0] ??
     metrics[0]
   );
+}
+
+export function deliveryScores(
+  measurements: readonly MeasurementSummary[],
+  refs: readonly string[],
+): { scores: MeasurementSummary[]; metric: MetricObservation | undefined } {
+  const byRef = new Map(measurements.map((item) => [item.ref, item]));
+  const scores = refs.flatMap((ref) => byRef.get(ref) ?? []);
+  return {
+    scores,
+    metric: primaryMetric(scores.flatMap((item) => item.metrics)),
+  };
 }
 
 export function metricLabel(

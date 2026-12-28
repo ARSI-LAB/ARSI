@@ -21,6 +21,17 @@ export async function executablePath(
   command: string,
   cwd: string,
 ): Promise<string> {
+  const path = await findExecutable(command, cwd);
+  if (path) return path;
+  throw new Error(
+    `ENOENT: Executable is unavailable in the launch environment: ${command}`,
+  );
+}
+
+export async function findExecutable(
+  command: string,
+  cwd: string,
+): Promise<string | undefined> {
   const explicit = isAbsolute(command) || /[/\\]/.test(command);
   const extensions =
     process.platform === 'win32'
@@ -55,7 +66,5 @@ export async function executablePath(
       }
     }
   }
-  throw new Error(
-    `ENOENT: Executable is unavailable in the launch environment: ${command}`,
-  );
+  return undefined;
 }

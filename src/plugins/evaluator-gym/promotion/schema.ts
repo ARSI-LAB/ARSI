@@ -70,7 +70,13 @@ export const promotionConfigSchema: JsonObject = {
         timeoutMs: { type: 'integer', minimum: 1000 },
       },
     },
-    minDelta: { type: 'number', minimum: 0, default: 0 },
+    minDelta: {
+      type: 'number',
+      minimum: 0,
+      default: 0,
+      description:
+        'The comparable holdout metric must improve by strictly more than minDelta. Equality keeps the original incumbent.',
+    },
     metric: {
       enum: ['successRate', 'meanReward'],
       default: 'successRate',

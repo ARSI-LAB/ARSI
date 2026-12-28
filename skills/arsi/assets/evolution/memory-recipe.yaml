@@ -1,4 +1,5 @@
 schemaVersion: rsi.recipe/v1
+description: Model-assisted instruction editing with Memory and text scoring.
 id: recipe.skill-memory
 application:
   plugin: application.harness

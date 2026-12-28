@@ -181,10 +181,10 @@ export async function applyDraftEdits(
     for (const file of files) {
       const target = join(staging, file.path);
       await mkdir(dirname(target), { recursive: true });
-      await writeFile(target, Buffer.from(file.base64, 'base64'), {
-        flag: 'wx',
-        mode: file.mode,
-      });
+      await using output = await open(target, 'wx', file.mode);
+      await output.writeFile(Buffer.from(file.base64, 'base64'));
+      // Draft digests include the declared mode, which umask can narrow on creation.
+      if (process.platform !== 'win32') await output.chmod(file.mode);
     }
     const plugins = join(root, 'candidate', 'plugins');
     await verifiedRoot(join(root, 'candidate'));
@@ -199,7 +199,7 @@ export async function applyDraftEdits(
   }
 }
 
-/** Remove siblings independently so a denied file cannot hide a second I/O failure. */
+/** Remove siblings independently so a locked entry cannot hide a second I/O failure. */
 export async function removeSealedSession(
   owner: string,
 ): Promise<string | undefined> {
@@ -209,7 +209,11 @@ export async function removeSealedSession(
     if (
       !(error instanceof Error) ||
       !('code' in error) ||
-      (error.code !== 'EPERM' && error.code !== 'EACCES')
+      // A Windows process can keep its working directory busy past the
+      // removal retries. The sealed delivery is already durable at this point.
+      (error.code !== 'EPERM' &&
+        error.code !== 'EACCES' &&
+        error.code !== 'EBUSY')
     )
       throw error;
     denied ??= error.code;
@@ -240,7 +244,14 @@ export async function removeSealedSession(
       if (!empty) return false;
     }
     // At this point only a leaf, a link, or an empty directory remains.
-    await removePrivateTree(path);
+    // Windows helpers can outlive the Agent. Give only the task directory
+    // six linear backoffs (100 + 200 + ... + 600 ms) for its cwd lock to clear.
+    const taskDirectory =
+      process.platform === 'win32' &&
+      info.isDirectory() &&
+      dirname(path) === owner &&
+      basename(path).startsWith('agent-task-');
+    await removePrivateTree(path, taskDirectory ? 6 : undefined);
     return true;
   };
   try {

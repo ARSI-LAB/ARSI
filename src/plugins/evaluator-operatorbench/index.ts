@@ -32,6 +32,8 @@ export const operatorbenchDefinition: OperationDefinition<
   OperatorbenchConfig
 > = {
   id: 'evaluator.operatorbench',
+  description:
+    'Evaluate kernel-source instances against an operator task with the Evaluator SDK kernel benchmark.',
   contract: operatorbenchContract,
   configSchema: operatorbenchConfigSchema,
   create: createOperatorbench,

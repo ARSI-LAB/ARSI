@@ -14,7 +14,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, readFile, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -49,18 +49,21 @@ async function fixture(): Promise<string> {
     join(root, 'extension/index.mjs'),
     `
 import { fileURLToPath } from 'node:url';
-const unexpected = async () => { throw Error('Unexpected Application action'); };
 export async function register(registry) {
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'external.application',
+    contract: registry.contract('contract.application'),
     configSchema: { type: 'object', additionalProperties: false },
-    actions: {
-      async initialize(input, context) {
-        const artifact = await context.artifacts.putJson({ kind: 'file-tree', files: [] });
-        return { action: input.action, capabilities: [], target: {},
-          initialCandidateRef: await context.recordCandidate(artifact, null) };
-      },
-      validate: unexpected, commit: unexpected, acquire: unexpected, release: unexpected
+    async create() {
+      return {
+        async execute(input, context) {
+          if (input.action !== 'initialize') throw Error('Unexpected Application action');
+          const artifact = await context.artifacts.putJson({ kind: 'file-tree', files: [] });
+          return { action: input.action, capabilities: [], target: {},
+            initialCandidateRef: await context.recordCandidate(artifact, null) };
+        },
+        async dispose() {},
+      };
     },
   });
   registry.registerPolicy('external.policy', fileURLToPath(new URL('./policy.yaml', import.meta.url)));
@@ -92,7 +95,125 @@ budget: { operations: 5, elapsedWallMs: 30000 }
   return root;
 }
 
-test('CLI reports a missing Application action while loading an external plugin', async (t) => {
+test('a CLI-only workspace can export an offline starter and inspect its measurements', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-starter-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const run = async (...args: string[]) =>
+    (await runCli(root, ...args)) as Record<string, unknown>;
+  const catalog = await runCli(root, 'list', 'recipes');
+  assert.ok(Array.isArray(catalog));
+  const id = 'recipe.skill-search';
+  const starter = catalog.find((entry) => entry.id === id);
+  assert.equal(starter.policy, 'policy.skill-search');
+  assert.equal(starter.output_schema.properties.measurementRef.type, 'string');
+
+  const directory = join(root, 'my experiment');
+  const recipe = join(directory, 'recipe.yaml');
+  const extension = join(directory, 'extension');
+  const exportArgs = ['recipe', 'export', id, '--to', directory];
+  assert.deepEqual(await run(...exportArgs), {
+    id,
+    recipe,
+    pluginDirs: [extension],
+  });
+  const flags = ['--plugin-dir', extension];
+  const inspected = await run('recipe', 'inspect', recipe, ...flags);
+  assert.equal(inspected.policy, starter.policy);
+  assert.equal(inspected.application, 'application.harness');
+  assert.equal(inspected.watchdog, 'basic');
+  assert.equal(inspected.memory, false);
+  assert.equal(inspected.reflection, false);
+  assert.deepEqual(inspected.bindings, {
+    proposer: 'proposer.skill-fixed',
+    evaluator: 'evaluator.skill-text',
+    selector: 'selector.metric',
+  });
+  assert.deepEqual(inspected.budget, starter.budget);
+  assert.deepEqual(await runCli(root, 'list'), []);
+  const executed = await run('run', recipe, '--id', 'offline', ...flags);
+  assert.equal(executed.status, 'succeeded');
+  const summary = await run('show', 'offline', '--summary');
+  assert.equal(summary.status, 'succeeded');
+  assert.equal(summary.policyRef, starter.policy);
+  assert.equal(summary.recipe, undefined);
+  const page = await run('measurements', 'offline', '--limit', '1');
+  assert.equal(page.total, 2);
+  assert.equal(page.nextOffset, 1);
+  const last = await run('measurements', 'offline', '--offset', '1');
+  assert.equal(last.nextOffset, null);
+  assert.ok(Array.isArray(page.items) && Array.isArray(last.items));
+  assert.deepEqual(
+    [page.items[0], last.items[0]].map((item) => item.metrics[0].values.value),
+    [0, 1],
+  );
+  assert.deepEqual(executed.output, {
+    candidateRef: last.items[0].candidateRef,
+    measurementRef: last.items[0].ref,
+  });
+  const items = await run(
+    'measurements',
+    'offline',
+    '--items',
+    last.items[0].ref,
+  );
+  assert.equal(items.total, 1);
+  assert.ok(Array.isArray(items.items));
+  assert.equal(items.items[0].item.id, 'prompt-check');
+  assert.equal(items.items[0].metrics[0].values.value, 1);
+  await assert.rejects(run('measurements', 'offline', '--items', 'missing'));
+
+  await writeFile(recipe, 'user edits');
+  await assert.rejects(
+    run('recipe', 'inspect', recipe, ...flags),
+    /expected object/,
+  );
+  await assert.rejects(run(...exportArgs), /EEXIST|already exists/);
+  assert.equal(await readFile(recipe, 'utf8'), 'user edits');
+  await assert.rejects(
+    run('recipe', 'export', '../unknown', '--to', 'other'),
+    /Unknown bundled Recipe/,
+  );
+});
+
+test('the exported TS example checks and executes the selected local Policy', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-ts-starter-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await runCli(root, 'recipe', 'export', 'recipe.skill-search', '--to', 'demo');
+  const flags = ['--plugin-dir', 'demo/extension'];
+  const check = ['policy', 'check', 'demo/policy.ts', '--recipe'];
+  const recipe = 'demo/recipe-ts.yaml';
+  const checked = await runCli(root, ...check, recipe, ...flags);
+  assert.partialDeepStrictEqual(checked, {
+    valid: true,
+    id: 'policy.prompt-check',
+  });
+  await assert.rejects(
+    runCli(root, ...check, 'demo/recipe.yaml', ...flags),
+    /different Policy/,
+  );
+  assert.deepEqual(await runCli(root, 'list'), []);
+  const result = await runCli(root, 'run', recipe, '--id', 'ts-demo', ...flags);
+  const page = await runCli(root, 'measurements', 'ts-demo');
+  assert.ok(page && typeof page === 'object' && 'items' in page);
+  assert.ok(Array.isArray(page.items));
+  const [baseline, winner] = page.items;
+  assert.deepEqual(
+    page.items.map((row) => row.metrics[0].values.value),
+    [0, 1],
+  );
+  assert.partialDeepStrictEqual(result, {
+    status: 'succeeded',
+    recipe: { policy: { id: 'policy.prompt-check' } },
+    usage: { evaluationRuns: 2 },
+    output: {
+      baselineMeasurementRef: baseline.ref,
+      measurementRef: winner.ref,
+      candidateRef: winner.candidateRef,
+    },
+  });
+});
+
+test('CLI reports a missing operation factory while loading an external plugin', async (t) => {
   const directory = await mkdtemp(
     join(tmpdir(), 'rsi-incomplete-application-'),
   );
@@ -101,17 +222,15 @@ test('CLI reports a missing Application action while loading an external plugin'
     join(directory, 'index.mjs'),
     `
 export function register(registry) {
-  const unexpected = async () => { throw Error('Unexpected instance creation'); };
-  registry.registerApplication({
-    id: 'external.incomplete', configSchema: {}, create: unexpected,
-    actions: { initialize: unexpected, commit: unexpected, acquire: unexpected, release: unexpected }
+  registry.registerOperation({
+    id: 'external.incomplete', contract: registry.contract('contract.application'), configSchema: {}
   });
 }
 `,
   );
   await assert.rejects(
     runCli(directory, 'catalog', '--plugin-dir', directory),
-    /external\.incomplete.*missing handler for validate/,
+    /external\.incomplete.*create must be a function/,
   );
 });
 
@@ -272,24 +391,64 @@ test('home discovery loads extensions once and CLI describes schemas', async () 
     const run = (...args: string[]): Promise<unknown> => runCli(root, ...args);
     const plugins = (await run('list', 'plugins')) as {
       id: string;
+      description: string | null;
       contract: string;
       input_schema: unknown;
       output_schema: unknown;
       config_schema: unknown;
-      compatiblePolicies: unknown[];
+      compatiblePolicies: { policy: string; binding: string }[];
     }[];
     const plugin = plugins.find((entry) => entry.id === 'external.application');
     assert.equal(plugin?.contract, 'contract.application');
     assert.ok(
       plugin?.input_schema && plugin.output_schema && plugin.config_schema,
     );
-    const proposer = plugins.find((entry) => entry.id === 'proposer.agent');
-    assert.ok(proposer?.compatiblePolicies.length);
+    assert.equal(plugin?.description, null);
     const policies = (await run('list', 'policies')) as {
       id: string;
-      require: unknown;
+      description: string | null;
+      defaultedInputs: string[];
+      require: Record<
+        string,
+        {
+          contract: string;
+          plugins: string[];
+          binding_schema?: unknown;
+        }
+      >;
     }[];
-    assert.ok(policies.length && policies.every((entry) => entry.require));
+    for (const entry of [...plugins, ...policies]) {
+      if (!entry.id.startsWith('external.'))
+        assert.ok(entry.description?.trim(), entry.id);
+    }
+    for (const policy of policies) {
+      for (const [binding, slot] of Object.entries(policy.require)) {
+        for (const id of slot.plugins) {
+          const impl = plugins.find((entry) => entry.id === id);
+          assert.equal(impl?.contract, slot.contract);
+          assert.ok(
+            impl?.compatiblePolicies.some(
+              (match) =>
+                match.policy === policy.id && match.binding === binding,
+            ),
+          );
+        }
+      }
+    }
+    const grid = policies.find((entry) => entry.id === 'policy.parameter-grid');
+    assert.deepEqual(grid?.defaultedInputs, ['candidateRef']);
+    assert.deepEqual(grid?.require.proposer?.plugins, ['proposer.grid']);
+    const harness = policies.find((entry) => entry.id === 'policy.harness2');
+    assert.deepEqual(harness?.defaultedInputs, []);
+    const operator = policies.find(
+      (entry) => entry.id === 'policy.operator-search',
+    );
+    assert.partialDeepStrictEqual(
+      operator?.require.deliverySelector?.binding_schema,
+      {
+        properties: { plugin: { const: 'selector.metric' } },
+      },
+    );
     assert.deepEqual(await run('list'), []);
     await assert.rejects(run('list', 'typo'), /invalid.*kind|Allowed choices/);
   } finally {

@@ -12,20 +12,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ApplicationDefinition } from '../../contracts/index.js';
 import {
-  disposeFileApplication,
-  fileApplicationActions,
-  type FileApplication,
-} from '../shared/file-application/files.js';
+  applicationContract,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type OperationDefinition,
+} from '../../contracts/index.js';
 import { configSchema, type InferenceConfig } from './schema.js';
 import { createApplicationInference } from './service.js';
-export const inferenceDefinition = {
+export const inferenceDefinition: OperationDefinition<
+  ApplicationInput,
+  ApplicationOutput,
+  InferenceConfig
+> = {
   id: 'application.inference',
   description:
     'Manage inference configuration candidates and inference instances.',
+  contract: applicationContract,
   configSchema,
   create: createApplicationInference,
-  actions: fileApplicationActions,
-  dispose: disposeFileApplication,
-} satisfies ApplicationDefinition<InferenceConfig, FileApplication>;
+};

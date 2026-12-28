@@ -16,8 +16,8 @@ import type {
   CallSummary,
   MeasurementSummary,
   MetricRecord,
-} from '../../../api/observation-client.js';
-import { candidateLabel, evaluationOrdinals } from '../record-identifiers.js';
+} from '../../contracts/observation.js';
+import { candidateLabel, evaluationOrdinals } from './record-identifiers.js';
 type ChartMeasurement = MeasurementSummary &
   Partial<Pick<MetricRecord, 'item'>>;
 function scopeKey(record: ChartMeasurement): string {
@@ -35,6 +35,7 @@ export interface ScorePoint {
   sequence: number;
   measurementRef: string;
   callId: string;
+  attemptId?: string;
   candidateRef: string;
   candidateLabel: string;
   startedAt: string | null;
@@ -146,6 +147,7 @@ export function scorePoints(
         sequence,
         measurementRef: measurement.ref,
         callId: measurement.callId,
+        ...(measurement.attemptId && { attemptId: measurement.attemptId }),
         candidateRef: measurement.candidateRef,
         candidateLabel: candidateLabel(measurement.candidateRef),
         startedAt: measurement.startedAt,

@@ -29,6 +29,7 @@ import {
   applicationContract,
   type ApplicationInput,
   type Candidate,
+  type JsonObject,
 } from '../../src/contracts/index.js';
 import {
   FileArtifacts,
@@ -44,6 +45,10 @@ import { resourceFiles } from '../../src/plugins/shared/agent-editing/index.js';
 
 async function fixture(
   edit: (cwd: string, slots: string[], message: string) => Promise<string>,
+  evidence?: {
+    read: RuntimeContext['readEvidence'];
+    check: (agent: RuntimeContext) => Promise<void>;
+  },
 ) {
   const root = await mkdtemp(join(tmpdir(), 'rsi-proposer-recovery-'));
   const artifacts = new FileArtifacts(join(root, 'artifacts'));
@@ -80,10 +85,11 @@ async function fixture(
   const controller = new AbortController();
   let requests = 0;
   const managed = managedAgentOperation({
-    async execute(raw) {
+    async execute(raw, agent) {
       const input = object(raw);
       requests++;
-      assert.equal(input.tools, undefined);
+      if (evidence) await evidence.check(agent);
+      else assert.equal(input.tools, undefined);
       return {
         text: await edit(
           string(input.cwd),
@@ -102,6 +108,7 @@ async function fixture(
     directory: root,
     rootDirectory: root,
     dataDirectory: root,
+    grantedServices: ['readEvidence'],
     signal: controller.signal,
     cleanup: new AbortController().signal,
     artifacts,
@@ -118,7 +125,7 @@ async function fixture(
       return ref;
     },
     applicationMetadata: async () => ({ target }),
-    readEvidence: async () => ({}),
+    readEvidence: evidence?.read ?? (async () => ({})),
     invokeAgent: async (_binding, input, options) => {
       const result = object(
         await managed.execute(
@@ -175,7 +182,7 @@ async function fixture(
         {
           parent: 'base',
           goal: 'Improve instructions',
-          evidenceRefs: [],
+          evidenceRefs: evidence ? ['measurement-train'] : [],
           ...(maxCandidates === undefined ? {} : { maxCandidates }),
         },
         execution,
@@ -188,6 +195,38 @@ async function fixture(
     },
   };
 }
+
+test('a proposer narrows a truncated training summary without changing the source or confirming delivery', async (t) => {
+  let reads = 0;
+  const f = await fixture(async () => 'Keep the current skill', {
+    async read(refs, options): Promise<JsonObject> {
+      assert.deepEqual(refs, ['measurement-train']);
+      assert.equal(options?.view, 'training-summary');
+      reads++;
+      if (reads === 1) return { truncated: true };
+      assert.deepEqual(options?.itemIds, ['task-19']);
+      return { matched: true };
+    },
+    async check(agent) {
+      await assert.rejects(
+        agent.callAgentTool('training_detail', {
+          measurementRef: 'measurement-test',
+          itemId: 'task-19',
+        }),
+      );
+      assert.deepEqual(
+        await agent.callAgentTool('training_detail', {
+          measurementRef: 'measurement-train',
+          itemId: 'task-19',
+        }),
+        { matched: true },
+      );
+    },
+  });
+  t.after(f.close);
+  assert.equal((await f.execute()).status, 'no-change');
+  assert.equal(reads, 2);
+});
 
 test('a single file proposal can replace, create and delete authorized files', async (t) => {
   const f = await fixture(async (cwd, slots) => {

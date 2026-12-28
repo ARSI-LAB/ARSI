@@ -14,7 +14,7 @@
 
 schemaVersion: rsi.policy/v1
 id: policy.gym-rsi
-description: Run the Gym-RSI closed loop. WikiSkill search uses train_full training and validation tasks, then Gym holdout promotion compares the final candidate with the original incumbent.
+description: Search on disjoint Gym train_full training and validation tasks. Feasible validation ties advance even when the selector retains the incumbent. Gym compares the final challenger with the original on the locked holdout.
 input_schema:
   $ref: ../../contracts/policies/candidate-input.yaml
 input:

@@ -30,17 +30,23 @@ export type BindingNode = {
   grant: PluginGrant;
 };
 type Resolved = { status: 'pending' | 'ready'; dependencies: string[] };
-export function consumers(body: JsonObject): Set<string> {
-  const names = new Set<string>();
+export function forEachInvocation(
+  body: JsonObject,
+  run: (binding: string, step: JsonObject) => void,
+): void {
   function visit(block: JsonValue): void {
     if (!block || typeof block !== 'object' || Array.isArray(block)) return;
     if (block.type === 'invoke' && typeof block.use === 'string')
-      names.add(block.use);
+      run(block.use, block);
     if (Array.isArray(block.steps)) block.steps.forEach(visit);
     if (block.then) visit(block.then);
     if (block.else) visit(block.else);
   }
   visit(body);
+}
+export function consumers(body: JsonObject): Set<string> {
+  const names = new Set<string>();
+  forEachInvocation(body, (name) => names.add(name));
   return names;
 }
 export function resolvePluginBindings(

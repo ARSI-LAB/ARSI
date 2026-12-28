@@ -89,6 +89,7 @@ type DispatchOptions = Pick<
     | 'sources'
     | 'repairs'
     | 'protocolDigest'
+    | 'trainingScope'
     | 'policyRevision'
     | 'grantedFields'
     | 'context'

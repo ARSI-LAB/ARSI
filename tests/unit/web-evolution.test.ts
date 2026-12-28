@@ -24,6 +24,7 @@ import {
 } from '../../src/entries/web/server.js';
 import { seedEvolution } from '../fixtures/evolution/seed.js';
 import {
+  completedEvolution,
   parseEvolution,
   parseApplication,
   applySnapshot,
@@ -172,6 +173,12 @@ test('evolution HTTP projects owned records, previews changes and applies throug
     /evolution-secret-value|base64|sourceResources/,
   );
   assert.match(revisions.body, /REDACTED/);
+  const experiment = await f.facts.read('experiments', 'evolution-run');
+  await f.facts.write('experiments', 'evolution-run', {
+    ...experiment,
+    status: 'running',
+    finishedAt: null,
+  });
   const attemptStatuses = [
     ['started', true],
     ['evidence-prepared', true],
@@ -226,6 +233,21 @@ test('evolution HTTP projects owned records, previews changes and applies throug
   assert.equal(memory?.parentRef, 'memory-initial');
   assert.equal(memory?.parentArtifactRef, f.memoryBefore);
   assert.equal(memory?.callId, 'memory-update');
+  for (const status of ['failed', 'cancelled', 'succeeded']) {
+    await f.facts.write('experiments', 'evolution-run', {
+      ...experiment,
+      status,
+    });
+    for (const kind of ['memories', 'revisions']) {
+      const rows = parseEvolution(
+        (await server.inject(`${base}/${kind}`)).json(),
+      );
+      const interrupted = rows.find((row) => row.status === 'prepared');
+      assert.equal(interrupted?.inProgress, false);
+      assert.match(interrupted?.reason ?? '', /ended before/);
+      assert.ok(interrupted && !completedEvolution(interrupted));
+    }
+  }
   const application = `${base}/memories/memory-next/application`;
   assert.match(
     (await server.inject(application)).body,
@@ -415,4 +437,19 @@ test('application client never retries a failed write and rejects invalid respon
     }),
   );
   assert.throws(() => parseEvolution([{ id: 42 }]));
+});
+
+test('only known completed outcomes contribute to the dashboard application rate', () => {
+  const history = [
+    { kind: 'revision', status: 'activated', inProgress: false },
+    { kind: 'unavailable', status: 'unknown', inProgress: false },
+    { kind: 'attempt', status: 'prepared', inProgress: true },
+    { kind: 'initial', status: 'activated', inProgress: false },
+    { kind: 'attempt', status: 'skipped', inProgress: false },
+  ];
+  assert.deepEqual(history.filter(completedEvolution), [history[0]]);
+  for (const status of ['updated', 'no-change', 'rejected'])
+    assert.ok(
+      completedEvolution({ kind: 'attempt', status, inProgress: false }),
+    );
 });

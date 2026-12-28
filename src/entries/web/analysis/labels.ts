@@ -21,45 +21,29 @@ import type {
   CandidateSummary,
   MeasurementSummary,
   MetricRecord,
-} from '../../api/observation-client.js';
-import { readIterationScopes } from '../../../src/shared/iterations.js';
-import { evaluationOrdinals } from './record-identifiers.js';
+} from '../../../contracts/observation.js';
+import {
+  roundLabel,
+  evaluationPathLabel,
+  evaluationGroup,
+  type HarnessStage,
+} from '../../../shared/observation/round-label-model.js';
+import { evaluationOrdinals } from '../../../shared/observation/record-identifiers.js';
 
-export function roundLabel(path: string | null | undefined): string | null {
-  const scopes = readIterationScopes(path);
-  if (!scopes.length) return null;
-  return scopes
-    .map((scope, index) => {
-      const candidate =
-        index > 0 && scopes[index - 1]?.suffix[0] === 'evaluate_batch';
-      return `${candidate ? 'Candidate' : 'Round'} ${scope.index + 1}`;
-    })
-    .join(
-      scopes.some((scope) => scope.suffix[0] === 'evaluate_batch')
-        ? ' · '
-        : ' / ',
+export function taskLabels(
+  records: MetricRecord[],
+): Map<string, string | null> {
+  const tasks = new Map<string, string | null>();
+  for (const { ref, item } of records) {
+    if (item?.subjectKind !== 'task') continue;
+    const prior = tasks.get(ref);
+    tasks.set(
+      ref,
+      prior === undefined || prior === item.subjectId ? item.subjectId : null,
     );
+  }
+  return tasks;
 }
-export function evaluationPathLabel(path: string): string | null {
-  const round = roundLabel(path);
-  const stage = /(?:^|\/)train(?:\/|$)/.test(path)
-    ? 'Training'
-    : /(?:^|\/)validate(?:\/|$)/.test(path)
-      ? 'Validation'
-      : /(?:^|\/)(?:test|final_test)(?:\/|$)/.test(path)
-        ? 'Final test'
-        : null;
-  return round
-    ? `${round} · ${stage ?? 'Evaluation'}`
-    : /(?:^|\/)baseline(?:\/|$)/.test(path)
-      ? 'Baseline evaluation'
-      : stage;
-}
-export interface HarnessStage {
-  round: string;
-  variant: 'Base' | 'Invariant' | 'Domain' | 'Composed';
-}
-
 export function buildRoundLabels(
   candidates: CandidateSummary[],
   calls: CallSummary[],
@@ -84,6 +68,11 @@ export function buildRoundLabels(
     records,
   );
   const names = new Map<string, string>();
+  const fallback = new Map(
+    [...candidates]
+      .sort((a, b) => a.ref.localeCompare(b.ref))
+      .map((c, index) => [c.ref, `Candidate ${index + 1}`]),
+  );
   const groups = new Map<string, CandidateSummary[]>();
   for (const candidate of candidates) {
     const origin = comparison?.candidates.get(candidate.ref);
@@ -114,6 +103,7 @@ export function buildRoundLabels(
   const ordinals = evaluationOrdinals(measurements);
   const evaluations = new Map<string, string>();
   const harness = new Map<string, HarnessStage>();
+  const phases = new Map<string, string>();
   for (const measurement of measurements) {
     let call = byId.get(measurement.callId);
     const seen = new Set<string>();
@@ -129,6 +119,14 @@ export function buildRoundLabels(
       const label = evaluationPathLabel(path);
       if (label) {
         evaluations.set(measurement.ref, label);
+        const phase = path
+          .split('/')
+          .find((part) =>
+            ['baseline', 'train', 'validate', 'test', 'final_test'].includes(
+              part,
+            ),
+          );
+        if (phase) phases.set(measurement.ref, phase);
         break;
       }
       call = call.parentCallId ? byId.get(call.parentCallId) : undefined;
@@ -137,17 +135,8 @@ export function buildRoundLabels(
   const duplicates = new Map<string, number>();
   for (const label of evaluations.values())
     duplicates.set(label, (duplicates.get(label) ?? 0) + 1);
-  const tasks = new Map<string, Set<string>>();
-  for (const record of records) {
-    if (record.item?.subjectKind !== 'task') continue;
-    const names = tasks.get(record.ref) ?? new Set<string>();
-    names.add(record.item.subjectId);
-    tasks.set(record.ref, names);
-  }
-  const task = (ref: string): string | null => {
-    const names = [...(tasks.get(ref) ?? [])];
-    return names.length === 1 ? names[0]! : null;
-  };
+  const tasks = taskLabels(records);
+  const task = (ref: string) => tasks.get(ref) ?? null;
   const repeated = new Map<string, string[]>();
   for (const measurement of [...measurements].sort(
     (a, b) =>
@@ -163,38 +152,21 @@ export function buildRoundLabels(
     candidateStage: (ref) => comparison?.candidates.get(ref) ?? null,
     harness: (ref) => harness.get(ref) ?? null,
     task,
-    evaluationGroup: (refs) => {
-      if (!refs.length || refs.some((ref) => !harness.has(ref))) return null;
-      const rounds = [...new Set(refs.map((ref) => harness.get(ref)!.round))];
-      const taskNames = [
-        ...new Set(
-          refs.map(task).filter((name): name is string => name !== null),
-        ),
-      ];
-      return (
-        rounds.join(' / ') +
-        (taskNames.length === 1
-          ? ` · ${taskNames[0]!.replace(/^workbuddy\//, '')}`
-          : '')
-      );
-    },
-    candidate: (ref) =>
-      names.get(ref) ??
-      (candidates.some((c) => c.ref === ref)
-        ? `Candidate ${[...candidates].sort((a, b) => a.ref.localeCompare(b.ref)).findIndex((c) => c.ref === ref) + 1}`
-        : 'Candidate'),
+    evaluationGroup: (refs) =>
+      evaluationGroup(refs, (ref) => harness.get(ref) ?? null, task),
+    candidate: (ref) => names.get(ref) ?? fallback.get(ref) ?? 'Candidate',
     stage: (ref, policyRef) => {
       const variant = harness.get(ref)?.variant;
       if (variant) return variant;
-      const label = evaluations.get(ref);
+      const phase = phases.get(ref);
       if (
-        label?.endsWith('Validation') ||
-        (label === 'Baseline evaluation' &&
+        phase === 'validate' ||
+        (phase === 'baseline' &&
           (policyRef === 'policy.wikiskill' || policyRef === 'policy.gym-rsi'))
       )
         return 'Validation set';
-      if (label?.endsWith('Training')) return 'Optimization set';
-      if (label?.endsWith('Final test')) return 'Final test';
+      if (phase === 'train') return 'Optimization set';
+      if (phase === 'test' || phase === 'final_test') return 'Final test';
       return 'Other';
     },
     evaluation: (ref) => {

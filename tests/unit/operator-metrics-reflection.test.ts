@@ -148,7 +148,7 @@ test('entered metrics rounds use Reflection edits before proposing and stop with
   await writeFile(
     join(fixture.root, 'example', 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'before_metrics_proposal' },
+      trigger: { on: 'after-step', step: 'before_metrics_proposal', every: 1 },
       evidence: { window: 'cumulative' },
       targets: { config: '*', include: { proposer: ['promptsDirectory'] } },
     }),

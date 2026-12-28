@@ -27,6 +27,8 @@ export const operatorSummarizerDefinition: OperationDefinition<
   OperatorSummarizerConfig
 > = {
   id: 'summarizer.operator',
+  description:
+    'Summarize kernel attempts and evidence for subsequent operator search rounds using an Agent.',
   contract: operatorSummarizerContract,
   configSchema,
   create: createOperatorSummarizer,

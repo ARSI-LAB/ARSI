@@ -26,7 +26,7 @@
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | 按网格搜索顺序生成参数候选。                 | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | 管理有状态搜索、请求工作并接收反馈。         | `iterativeProposerContract` |
 
-每个插件实现一个公共契约。Application 通过 `registry.registerApplication(definition)` 注册，其他插件通过 `registry.registerOperation(definition)` 注册。
+每个插件实现一个公共契约。所有插件统一通过 `registry.registerOperation(definition)` 注册。
 
 - 输入、输出类型及 Schema 见表中的定义文件，插件只需声明自己的配置 Schema。
 
@@ -34,24 +34,27 @@ Policy 的 `require` 指定所需契约，绑定时需要选择满足该契约�
 
 ## 注册 Application
 
-Application 在 `actions` 中提供全部五个处理函数。每个函数接收对应动作的输入、当前调用的 RuntimeContext 和该 Application 实例的状态，并返回包含对应 `action` 字段的输出。Registry 自动关联 `contract.application`。
+Application 使用 `OperationDefinition<ApplicationInput, ApplicationOutput, Config>` 定义，并显式指定 `contract: applicationContract`。在 `create` 中初始化实例状态，在返回的实例上实现 `execute` 和 `dispose`。
 
-需要实例状态时，用 `create(config, services)` 为每个实例初始化一次状态，用 `dispose(state)` 释放实例持有的资源。无状态的 Application 可以省略两者。`ApplicationDefinition<Config, State>` 和 `ApplicationActions<State>` 都可以从 `arsi` 或 `arsi/contracts` 导入。
+`execute(input, ctx)` 根据 `input.action` 选择行为，返回结果中的 `action` 必须与输入一致。只支持部分动作的插件在收到其他请求时应明确报错，注册时无需提供占位函数。
 
 下面的扩展将基线目录保存为不可变制品，拒绝编辑，供请求 `artifact` 能力的 Evaluator 读取。
 
 ```ts
 import type { Registry } from 'arsi';
-import { OperationRejectedError, type ApplicationDefinition } from 'arsi/contracts';
+import {
+  applicationContract,
+  OperationRejectedError,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type OperationDefinition,
+} from 'arsi/contracts';
 
 type Config = { baseline: string };
 
-async function rejectEdit(): Promise<never> {
-  throw new OperationRejectedError('This Application accepts only its baseline.');
-}
-
-const application: ApplicationDefinition<Config, string> = {
+const application: OperationDefinition<ApplicationInput, ApplicationOutput, Config> = {
   id: 'application.baseline',
+  contract: applicationContract,
   configSchema: {
     type: 'object',
     properties: { baseline: { type: 'string', 'x-rsi-path': 'local-directory' } },
@@ -59,29 +62,34 @@ const application: ApplicationDefinition<Config, string> = {
     additionalProperties: false,
   },
   async create(config) {
-    return config.baseline;
-  },
-  actions: {
-    async initialize({ action }, ctx, directory) {
-      const ref = await ctx.artifacts.capture(directory);
-      const initialCandidateRef = await ctx.recordCandidate(ref, null);
-      return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
-    },
-    validate: rejectEdit,
-    commit: rejectEdit,
-    async acquire({ action, candidateRef, instanceId, capability }, ctx) {
-      if (capability !== 'artifact') throw new Error('Expected artifact capability.');
-      const { artifactRef } = await ctx.readCandidate(candidateRef);
-      return { action, instanceId, execution: { artifactRef } };
-    },
-    async release({ action, instanceId }) {
-      return { action, instanceId, status: 'released' };
-    },
+    return {
+      async execute(input, ctx) {
+        const { action } = input;
+        switch (action) {
+          case 'initialize': {
+            const ref = await ctx.artifacts.capture(config.baseline);
+            const initialCandidateRef = await ctx.recordCandidate(ref, null);
+            return { action, initialCandidateRef, target: {}, capabilities: ['artifact'] };
+          }
+          case 'validate':
+          case 'commit':
+            throw new OperationRejectedError('This Application accepts only its baseline.');
+          case 'acquire': {
+            if (input.capability !== 'artifact') throw new Error('Expected artifact capability.');
+            const { artifactRef } = await ctx.readCandidate(input.candidateRef);
+            return { action, instanceId: input.instanceId, execution: { artifactRef } };
+          }
+          case 'release':
+            return { action, instanceId: input.instanceId, status: 'released' };
+        }
+      },
+      async dispose() {},
+    };
   },
 };
 
 export function register(registry: Registry): void {
-  registry.registerApplication(application);
+  registry.registerOperation(application);
 }
 ```
 
@@ -89,7 +97,7 @@ export function register(registry: Registry): void {
 
 ## 插件定义包含什么
 
-其他插件用 `OperationDefinition<I, O, C>` 描述操作，三个类型参数分别是输入、输出和配置，详见[接口定义](../../../src/contracts/operation.ts)。
+所有插件用 `OperationDefinition<I, O, C>` 描述操作，三个类型参数分别是输入、输出和配置，详见[接口定义](../../../src/contracts/operation.ts)。
 
 | 字段                   | 含义                            | 填写方式                                                                             |
 | ---------------------- | ------------------------------- | ------------------------------------------------------------------------------------ |
@@ -284,12 +292,14 @@ Runtime 通过注册 ID 查找插件。创建文件或在 Recipe 中填写 ID �
    }
    ```
 
-3. CLI 启动时会自动按目录名称顺序扫描 `~/.arsi/plugins/` 的直接子目录，加载各目录的 `index.mjs` 并调用 `register(registry)`。
+3. CLI 启动时会自动按目录名称顺序扫描 `~/.arsi/plugins/` 的直接子目录，加载各目录的 `index.mjs` 并调用 `register(registry, contracts)`。
    - 放在此处的扩展无需额外参数；一个入口可以注册多个插件和 Policy，已有入口时将代码加入现有的 `register` 即可。
 
    - 扩展也可以保留在项目目录或其他位置，通过 `--plugin-dir ./my-extension` 显式加载；
      - 该选项应指向包含 `index.mjs` 的扩展目录，相对路径以命令的工作目录为准。
      - CLI 先加载用户级扩展，再按参数顺序加载 `--plugin-dir` 指定的目录；
+
+加载器通过 `register(registry, contracts)` 的第二个参数提供 `arsi/contracts` 的公开导出。仅接收 registry 的扩展仍可使用。只安装了 CLI 时，将 `contracts.proposerContract` 或 `contracts.typedArtifact` 传给本地工厂函数即可，无需从项目中解析 ARSI 包。参见[离线扩展](../../../skills/arsi/assets/minimal/extension/index.mjs)。其他依赖仍需自行提供。注册时会执行代码，请只加载可信目录。
 
 #### 需要新契约时
 
@@ -366,7 +376,7 @@ arsi run my-experiment/recipe.yaml --id custom-run --plugin-dir ./my-extension
 
 ## 使用 RuntimeContext
 
-Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数和其他插件的 `execute`。插件通过它读取候选、保存结果、调用其他插件和响应取消，完整接口见[上下文字段](../../../src/contracts/runtime/execution.ts)与[服务接口](../../../src/contracts/runtime/services.ts)。
+Runtime 将 `context` 传给插件的 `create` 和每次调用的 `execute`。插件通过它读取候选、保存结果、调用其他插件和响应取消，完整接口见[上下文字段](../../../src/contracts/runtime/execution.ts)与[服务接口](../../../src/contracts/runtime/services.ts)。
 
 | 需要做什么         | 使用的字段或方法                                         | 作用                                                                     |
 | ------------------ | -------------------------------------------------------- | ------------------------------------------------------------------------ |
@@ -385,7 +395,11 @@ Runtime 将 `context` 传给 `create`、每次 Application 动作的处理函数
 | 记录用量           | `charge(metric, amount)`                                 | 用 `await` 记录用量并检查预算。`scopes` 为保留名称。                     |
 | 订阅事件           | `event`                                                  | 监听运行事件，结束时取消订阅；见 [Runtime 事件](runtime-events_zh.md)。  |
 
-`context.readEvidence(refs)` 默认以 JSON 模式使用 `view: 'execution'`（返回有界预览）。传入 `{ format: 'files', view: 'training' }` 可同时读取完整脱敏执行文件、已授权的指标和逐项判题反馈；`format: 'files'` 仅支持 `'execution'` 和 `'training'`。JSON 模式下，`'training-summary'`（以及 `'training'`）返回带已授权反馈的有界预览，`'delivery'` 返回匿名交付物预览。Memory 和 Reflection 默认使用 `training`，对评判结果盲测的 Policy 必须显式设置 `evidence: { view: execution }`。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
+`context.readEvidence(refs)` 默认以 JSON 模式使用 `view: 'execution'`（返回有界预览）。传入 `{ format: 'files', view: 'training' }` 可同时读取完整脱敏执行文件、已授权的指标和逐项判题反馈；`format: 'files'` 仅支持 `'execution'` 和 `'training'`。JSON 模式下，`'training-summary'`（以及 `'training'`）返回带已授权反馈的有界预览，`'delivery'` 返回匿名交付物预览。执行和训练的 JSON 预览会将超过 64 MiB 的归档标为 `uninspected`、`omitted: true` 和 `truncated: true`，即使只预览小日志也会省略。完整文件读取按请求的文件预算执行。存储的交付物归档超过 64 MiB 时，预览提取前就会报错并中止比较，即使报告本身符合预览预算。Memory 和 Reflection 默认使用 `training`，对评判结果盲测的 Policy 必须显式设置 `evidence: { view: execution }`。详见 [Evidence](../concepts/architecture_zh.md#evidence)。
+
+读取 `training-summary` 时，JSON 默认每次最多 60,000 字节。每条测量的 `itemSummaries` 简表给出任务 ID、状态、可用分数，并在空间允许时附上已报告的检查统计。通过 `totalItems`、`omittedSummaries` 和 `omittedItems` 区分任务总数、简表省略数和明细省略数。原始反馈若已截断，检查统计可能只覆盖部分检查。未知分数保留为 null。
+
+Runtime 原则上为概览、详细反馈和执行预览分别分配约 20%、50% 和 30% 的空间。优先保证简表覆盖，各层可以借用空余空间。明细优先覆盖低分、退化和不同类型的失败检查。仅当同一次授权请求中有更早、比较键匹配且评分指标定义相同的测量时，才提供 `scoreDelta`。按题补读可调用 `await context.readEvidence([ref], { view: 'training-summary', itemIds: [id] })`。筛选只影响这条测量的明细和预览，不扩大可读取的测量或私有文件范围。
 
 在 `execute` 中，使用 `arsi` 导出的 `prepareAgentProject` 创建受 Runtime 管理的工作目录。第二个参数传指令，第三个参数传授权的文本文件，最后两个参数分别传 Skill 目录和角色定义。每次独立调用都应准备工作目录。同一次插件执行内，如果多个 Agent 调用需要隔离本地修改，需提供不同的项目内容。
 
@@ -462,7 +476,7 @@ const choice = await invokeAgentWithResult(
 
 ### 调用与资源清理
 
-- 加载 Recipe 时只装配定义。运行时，Runtime 创建实例、校验调用的输入输出，并调用对应的 Application 动作处理函数或其他插件的 `execute`。
+- 加载 Recipe 时只装配定义。运行时，Runtime 创建实例、校验调用的输入输出，并调用插件实例的 `execute`。
 - 同一实例可服务多次调用，也可能被并行调用。每次调用的数据和临时资源放在本次调用内，使用当前处理函数收到的上下文。`create` 收到的上下文用于实例资源。
 - 将取消信号传给外部请求和耗时操作。调用创建的工作区、文件及临时进程在 `finally` 中释放；长期资源在 `dispose` 中释放。`create` 返回前失败时，自行清理已经创建的资源。
 

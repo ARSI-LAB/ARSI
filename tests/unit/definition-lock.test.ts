@@ -12,13 +12,18 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { unusedApplicationActions } from '../helpers/application.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, writeFile, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { defineContract } from '../../src/contracts/index.js';
+import {
+  applicationContract,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type Operation,
+  defineContract,
+} from '../../src/contracts/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { PolicyCheckpoints } from '../../src/runtime/policy/checkpoint.js';
@@ -36,20 +41,26 @@ test('retry preserves completed steps and locks updated resources for unfinished
   const controller = new AbortController();
   let initializations = 0;
   let calls = 0;
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'application.test',
     configSchema: { type: 'object' },
-    actions: {
-      ...unusedApplicationActions,
-      async initialize() {
-        initializations++;
-        return {
-          action: 'initialize',
-          target: {},
-          capabilities: [],
-          initialCandidateRef: 'baseline',
-        };
-      },
+    contract: applicationContract,
+    async create(): Promise<Operation<ApplicationInput, ApplicationOutput>> {
+      return {
+        async execute(input) {
+          if (input.action === 'initialize') {
+            initializations++;
+            return {
+              action: 'initialize',
+              target: {},
+              capabilities: [],
+              initialCandidateRef: 'baseline',
+            };
+          }
+          throw Error('Unexpected Application action');
+        },
+        async dispose() {},
+      };
     },
   });
   registry.registerOperation({

@@ -22,7 +22,6 @@ import {
   createServer,
   type ServerRuntime,
 } from '../../src/entries/web/server.js';
-import { Registry } from '../../src/runtime/registry/index.js';
 import { FileArtifacts, FileFacts } from '../../src/runtime/storage/index.js';
 import { digest, object } from '../../src/shared/json.js';
 import { parsePolicyStructure } from '../../web/api/observation-client.js';
@@ -217,42 +216,25 @@ test('Policy structure HTTP reads only the saved definition and redacts all proj
   assert.deepEqual((await server.inject(endpoint)).json(), response.json());
 });
 
-test('Policy structure HTTP describes saved effective plugin IDs when registered', async (t) => {
-  const registry = new Registry();
-  t.after(() => registry.dispose());
+test('Policy structure uses saved plugin descriptions and never consults the live registry', async (t) => {
   const experimentSecret = 'experiment-private-key';
-  const contract = {
-    id: 'contract.saved',
-    input_schema: true,
-    output_schema: true,
-  };
-  for (const [id, description] of [
-    [
-      'worker.saved',
-      `  Evaluate candidates with ${privateValue} and ${experimentSecret}.  `,
-    ],
-    ['worker.default', 'Default plugin description'],
-    ['worker.undescribed', undefined],
-    ['worker.blank', ' \t\n '],
-    ['worker.oversized', 'x'.repeat(4 * 1024 * 1024)],
-  ] as const) {
-    registry.registerOperation({
-      id,
-      description,
-      contract,
-      configSchema: true,
-      async create() {
-        throw new Error('A description lookup must not instantiate plugins');
-      },
-    });
-  }
-  const { directory, facts, server } = await fixture(t, registry);
+  const { directory, facts, server } = await fixture(t, {
+    catalog() {
+      throw new Error('Offline viewer');
+    },
+  });
   await facts.write('experiments', experimentId, {
     id: experimentId,
     status: 'interrupted',
     config: { apiKey: experimentSecret },
   });
   const lock = savedDefinition(directory);
+  lock.pluginDescriptions = {
+    'worker.saved': ` Evaluate candidates with ${privateValue} and ${experimentSecret}. `,
+    'worker.default': 'Default plugin description',
+    'worker.blank': '  ',
+  };
+
   const bindings = object(object(lock.recipe).bindings);
   const policy = object(lock.policy);
   const requirements = object(policy.require);

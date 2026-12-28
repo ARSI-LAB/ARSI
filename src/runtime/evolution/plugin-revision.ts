@@ -137,9 +137,19 @@ async function validateResult(
   if (contract === 'contract.selector-metrics') {
     const source = object(input),
       result = object(output);
-    const ref = result.accepted
-      ? source.candidateMeasurementRef
-      : source.incumbentMeasurementRef;
+    const group = result.accepted
+      ? source.candidateMeasurementRefs
+      : source.incumbentMeasurementRefs;
+    const ref = Array.isArray(group)
+      ? group[0]
+      : result.accepted
+        ? source.candidateMeasurementRef
+        : source.incumbentMeasurementRef;
+    if (
+      Array.isArray(group) &&
+      digest(group) !== digest(result.selectedMeasurementRefs)
+    )
+      throw new Error('Denied unrelated repeated selection');
     const selected = await ctx.facts.read('measurements', string(ref));
     if (
       result.selectedCandidateRef !== selected.candidateRef ||

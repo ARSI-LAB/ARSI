@@ -16,6 +16,7 @@ import { useLoadBoundary } from '../../hooks/use-load-boundary';
 import React, { useMemo, useState, useRef } from 'react';
 import type { JsonValue } from '../../../src/contracts/json.js';
 import { readAgentCollaboration } from '../../../src/shared/observation/agent-collaboration.js';
+import { callTracePageLimit } from '../../../src/shared/observation/pagination.js';
 import {
   parseCallTrace,
   parseAgentPayload,
@@ -29,12 +30,11 @@ import {
   eventText,
   type TraceRow,
 } from './trace-model';
-import { scoreLabel } from './record-identifiers';
+import { scoreLabel } from '../../../src/shared/observation/record-identifiers.js';
 import { TraceInputs } from './trace-inputs';
 import { TraceResults } from './trace-results';
 
 type Filter = 'Activity' | 'Model' | 'Tools' | 'Errors' | 'All events';
-const traceBatchSize = 300;
 const rowsPerPage = 100;
 export function TraceInspector({
   callPath,
@@ -45,7 +45,7 @@ export function TraceInspector({
 }): React.JSX.Element | null {
   const [offset, setOffset] = useState(0);
   const result = useObservation(
-    `${callPath}/trace?offset=${offset}&limit=${traceBatchSize}`,
+    `${callPath}/trace?offset=${offset}&limit=${callTracePageLimit}`,
     parseCallTrace,
     finished ? null : 4000,
     finished,

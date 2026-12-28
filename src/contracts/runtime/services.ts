@@ -128,6 +128,8 @@ declare module './context.js' {
         view?: RuntimeEvolutionEvidenceView | 'delivery';
         /** Requested serialized-output budget. JSON projections and scoped reads may apply a lower limit. */
         maxBytes?: number;
+        /** Focus detail and previews on these item IDs within one training-summary measurement. */
+        itemIds?: string[];
       },
     ): Promise<JsonValue>;
     invoke(

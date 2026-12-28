@@ -1,4 +1,5 @@
 schemaVersion: rsi.recipe/v1
+description: Evaluate DSH on TerminalBench with Docker, task assets and model services.
 id: recipe.skill-terminalbench
 memory: false
 reflection: false

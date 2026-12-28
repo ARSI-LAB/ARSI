@@ -60,6 +60,12 @@ import type { Registry } from '../registry/index.js';
 import { matchesRepair } from '../evolution/plugin-repair.js';
 import { matchesAgentAttempt } from './retry.js';
 import {
+  currentAnalysis,
+  verifierContext,
+  verifyTrainingAnalysis,
+  type TrainingScope,
+} from './training-analysis.js';
+import {
   agentDeliveryKey,
   sealedAgentReplay,
 } from '../services/agent-execution/delivery-key.js';
@@ -77,6 +83,7 @@ export interface CallExecutorOptions {
   evidenceTime?: () => number;
   records: ExperimentRecords;
   protocolDigest?: string;
+  trainingScope?: TrainingScope;
   registry: Registry;
   revisionRefs: Readonly<JsonObject>;
   policyRevision?(): string | null;
@@ -99,7 +106,11 @@ export interface CallExecutorOptions {
     publish: (operation?: OperationCharge) => Promise<void>,
   ): Promise<void>;
   diagnose(event: string, error: unknown): void;
-  onFailure(error: unknown, context: RuntimeContext): void;
+  onFailure(
+    error: unknown,
+    context: RuntimeContext,
+    receipt?: { callId: string; attemptId: string },
+  ): void;
 }
 export interface CallExecutor {
   invoke(
@@ -247,6 +258,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       throw new Error('Call belongs to another experiment');
     let definition: OperationDefinition;
     let agentInput: JsonObject | undefined;
+    let analysis: JsonObject | undefined;
     let project: string | undefined;
     const instanceId = options.aliases?.get(bindingId) ?? bindingId;
     try {
@@ -257,6 +269,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       input = structuredClone(input);
       if (metadata !== undefined) metadata = structuredClone(metadata);
       validate(definition.contract.input_schema, input, `${bindingId} input`);
+      if (definition.contract.id === 'contract.proposer')
+        analysis = currentAnalysis(object(input));
       if (
         optionalCalls.has(caller.callId) &&
         definition.contract.id === 'contract.application' &&
@@ -344,6 +358,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           : new OperationRejectedError(message);
       return Object.assign(error, { name });
     }
+    let failedReceipt: { callId: string; attemptId: string } | undefined;
     const job = (async (): Promise<JsonValue> => {
       let ctx = scopeEvolutionCall(context(bindingId, callId, caller));
       const parentSignal = ctx.signal;
@@ -510,6 +525,22 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       const freshAttempt =
         prior && options.retryRef && options.retryRef !== prior.retryRef;
       try {
+        if (analysis) {
+          if (!options.trainingScope || caller.callId !== 'root' || !path)
+            throw new Error(
+              'trainingAnalysis requires an authorized Policy call',
+            );
+          await verifyTrainingAnalysis(
+            ctx,
+            options.trainingScope,
+            binding,
+            object(input).parent!,
+            analysis,
+            policyRevisionRef,
+            options.sources?.get(path)?.policySources ?? [],
+          );
+          ctx.signal.throwIfAborted();
+        }
         // A preflight runs inside its caller's budget and may repeat after a rejected delivery.
         if (
           bindingId === '_application' &&
@@ -737,6 +768,15 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             if (Array.isArray(tasks))
               await ctx.charge('evaluationTasks', tasks.length);
           }
+          if (definition.contract.id === 'contract.verifier') {
+            if (!options.trainingScope || caller.callId !== 'root' || !path)
+              throw new Error('Verifier requires an authorized Policy call');
+            ctx = await verifierContext(
+              ctx,
+              options.trainingScope,
+              object(input),
+            );
+          }
           const result = await lease.operation.execute(input, ctx);
           output = checkedOutput(result);
           if (ctx.scope) ctx.signal.throwIfAborted();
@@ -782,6 +822,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             })
           ) {
             if (rejected) handledRejection = rejection(error.name, message);
+            else if (status !== 'cancelled')
+              failedReceipt = { callId, attemptId: recoveredFrom ?? callId };
             const details = {
               ...info,
               label,
@@ -908,7 +950,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           path?.startsWith('steps/') &&
           error instanceof AgentDeliveryIncompleteError);
       if (!optionalCalls.has(callId) && !callerCanHandle)
-        options.onFailure(error, caller);
+        options.onFailure(error, caller, failedReceipt);
       throw error;
     });
     active.set(callId, supervised);

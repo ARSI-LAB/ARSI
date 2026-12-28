@@ -193,6 +193,30 @@ test('Dreaming sends each role its own prompt, task data and authorized tools', 
   );
   const write = validator(analyzer, 'memory_write');
   const organize = validator(organizer, 'memory_write');
+  const update = { op: 'update_observation', observationId: 'a' };
+  for (const validate of [write, organize]) {
+    for (const empty of [
+      {},
+      { set: {} },
+      { addEvidence: [], removeEvidence: [] },
+    ]) {
+      assert.throws(
+        () => validate({ id: 'topic', changes: [{ ...update, ...empty }] }),
+        SchemaValidationError,
+      );
+    }
+    validate({ id: 'topic', changes: [{ ...update, set: { advice: null } }] });
+    validate({
+      id: 'topic',
+      changes: [{ ...update, removeEvidence: ['ref'] }],
+    });
+  }
+  const link = { op: 'upsert_relation', to: 'other', reason: 'related' };
+  organize({ id: 'topic', changes: [link] });
+  assert.throws(
+    () => organize({ id: 'topic', changes: [{ ...link, fromId: 'topic' }] }),
+    SchemaValidationError,
+  );
   const conflict = { conflictRef: 'conflict' };
   write({ ...conflict, resolution: 'local' });
   write({
@@ -259,6 +283,135 @@ test('an exhausted Lead never launches a partial review, even with a complete te
   assert.match(string(results[0].reason), /after 3 supplements/);
 });
 
+test('Organizer can correct a targetless batch by reading and editing each topic separately', async (t) => {
+  const ids: string[] = [];
+  const f = await memoryFixture(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      const data = messageData(request.message);
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
+      if (data.task) {
+        await inspectAssignment(data, ctx);
+        for (const topic of ['First', 'Second']) {
+          const row = object(
+            await ctx.callAgentTool('memory_write', {
+              topic,
+              changes: [
+                { op: 'add_observation', observation: { finding: topic } },
+              ],
+            }),
+          );
+          ids.push(string(row.id));
+        }
+        return reviewed(ctx);
+      }
+      const changes = ids.map((_, i) => ({
+        op: 'update_topic',
+        set: { topic: 'Revised ' + i },
+      }));
+      await assert.rejects(
+        ctx.callAgentTool('memory_write', { changes }),
+        /id|topic/i,
+      );
+      await assert.rejects(ctx.callAgentTool('memory_remove', {}));
+      for (const [index, id] of ids.entries()) {
+        await ctx.callAgentTool('memory_read', { id });
+        await ctx.callAgentTool('memory_write', {
+          id,
+          changes: [changes[index]],
+        });
+      }
+      return reviewed(ctx);
+    },
+    {},
+    1,
+  );
+  await f.run();
+  const { results, warnings } = await batch(f);
+  assert.equal(results[0].status, 'processed', String(results[0].reason));
+  assert.doesNotMatch(JSON.stringify(warnings), /Unconfirmed Memory write/);
+  assert.deepEqual(
+    snapshotLibrary(f.lib)
+      .experiences.map((item) => item.topic)
+      .sort(),
+    ['Revised 0', 'Revised 1'],
+  );
+});
+
+test('only retrying the original write clears a storage failure across a delivery checkpoint', async (t) => {
+  const edit = {
+    topic: 'memory_write',
+    changes: [{ op: 'add_observation', observation: { finding: 'First' } }],
+  };
+  let interrupted = false;
+  let replayed = false;
+  const f = await memoryFixture(
+    t,
+    async () => ({}),
+    async (request, ctx) => {
+      if (
+        interrupted &&
+        (request.message.includes('Delivery supplement') ||
+          messageData(request.message).task)
+      ) {
+        replayed = true;
+        await assert.rejects(reviewed(ctx), /Unconfirmed Memory write/);
+        const another = object(
+          await ctx.callAgentTool('memory_write', {
+            topic: edit.topic,
+            changes: [
+              { op: 'add_observation', observation: { finding: 'Second' } },
+            ],
+          }),
+        );
+        await assert.rejects(reviewed(ctx), /Unconfirmed Memory write/);
+        const id = string(another.id);
+        await ctx.callAgentTool('memory_read', { id });
+        await ctx.callAgentTool('memory_write', {
+          id,
+          changes: [{ op: 'update_topic', set: { topic: 'Other' } }],
+        });
+        await assert.rejects(reviewed(ctx), /Unconfirmed Memory write/);
+        await ctx.callAgentTool('memory_write', edit);
+        return reviewed(ctx);
+      }
+      const data = messageData(request.message);
+      if (data.calls) return submit(ctx, { tasks: assignments(data) });
+      if (!data.task) return reviewed(ctx);
+      await inspectAssignment(data, ctx);
+      await assert.rejects(
+        ctx.callAgentTool('memory_write', edit),
+        /storage unavailable/,
+      );
+      f.lib.write((db) => db.exec('DROP TRIGGER reject_write'));
+      interrupted = true;
+      throw new PersistenceError(new Error('pause after failed write'));
+    },
+    {},
+    1,
+  );
+  rejectWrites(f.lib);
+  await assert.rejects(f.run(), /pause after failed write/);
+  await f.manager.run(join(f.manager.rootDirectory, 'recipe.yaml'), {
+    id: 'test',
+    resume: true,
+  });
+  const { results } = await batch(f);
+  assert.ok(replayed);
+  assert.equal(results[0].status, 'processed', String(results[0].reason));
+  assert.equal(snapshotLibrary(f.lib).experiences.length, 2);
+});
+
+function rejectWrites(lib: Awaited<ReturnType<typeof memoryFixture>>['lib']) {
+  lib.write((db) =>
+    db.exec(`
+    CREATE TRIGGER reject_write BEFORE INSERT ON experiences
+    BEGIN SELECT RAISE(ABORT, 'storage unavailable'); END
+  `),
+  );
+}
+
 for (const role of ['analyzer', 'organizer']) {
   test(
     role + ' can report incomplete work without concealing a failed write',
@@ -271,7 +424,18 @@ for (const role of ['analyzer', 'organizer']) {
           const data = messageData(request.message);
           if (data.calls) return submit(ctx, { tasks: assignments(data) });
           if ((role === 'analyzer') === Boolean(data.task)) {
-            await assert.rejects(ctx.callAgentTool('memory_write', {}));
+            await assert.rejects(
+              ctx.callAgentTool('memory_write', {
+                topic: 'Attempt',
+                changes: [
+                  {
+                    op: 'add_observation',
+                    observation: { finding: 'Evidence' },
+                  },
+                ],
+              }),
+              /storage unavailable/,
+            );
             await assert.rejects(reviewed(ctx), /Unconfirmed Memory write/);
             await assert.rejects(
               submit(ctx, { reviewed: false, report: ' ' }),
@@ -285,6 +449,7 @@ for (const role of ['analyzer', 'organizer']) {
         {},
         1,
       );
+      rejectWrites(f.lib);
       await f.run();
       const { results, warnings } = await batch(f);
       assert.equal(results[0].status, 'pending');

@@ -11,7 +11,7 @@ arsi run ./recipe.yaml --plugin-dir ./my-extension --id experiment-01
 arsi dashboard --plugin-dir ./my-extension --port 4317
 ```
 
-Each explicitly selected directory contains `index.mjs` exporting `register(registry)`. Synchronous and asynchronous registration are supported. A directory can register several implementations and Policies. RSI does not recursively scan subdirectories or auto-import arbitrary files. Compiled plugin modules and their dependencies must be available to Node.
+Each explicitly selected directory contains `index.mjs` exporting `register(registry, contracts)`. The second argument supplies the CLI’s public `arsi/contracts` exports. Existing extensions using only the registry still work. Check the installed `arsi --help` for this signature. Older releases may require a locally resolvable package for imports. Synchronous and asynchronous registration are supported. A directory can register several implementations and Policies. RSI does not recursively scan subdirectories or auto-import arbitrary files. Compiled plugin modules and their dependencies must be available to Node.
 
 ```text
 my-extension/
@@ -27,8 +27,8 @@ Example `index.mjs`, with an implementation exporting its existing OperationDefi
 import { fileURLToPath } from 'node:url';
 import { myDefinition } from './implementation.mjs';
 
-export function register(registry) {
-  registry.registerOperation(myDefinition);
+export function register(registry, contracts) {
+  registry.registerOperation({ ...myDefinition, contract: contracts.proposerContract });
   registry.registerPolicy(
     'policy.my-search',
     fileURLToPath(new URL('./policies/search.yaml', import.meta.url)),
@@ -36,7 +36,7 @@ export function register(registry) {
 }
 ```
 
-Recipe refs use registered IDs. Policies use `rsi.policy/v1` and registered contract IDs. Use `registry.registerOperation` for operations and `registry.registerApplication` for Applications with named lifecycle handlers. See [plugin definitions](plugins.md). Defining a file alone does not enable it.
+Recipe refs use registered IDs. Policies use `rsi.policy/v1` and registered contract IDs. Use `registry.registerOperation` for all plugins, including Applications. See [plugin definitions](plugins.md). Defining a file alone does not enable it.
 
 Directory arguments resolve against the process working directory. Use `import.meta.url` for extension-local resources. Policy-local resource origins retain existing loader semantics. Programmatic hosts may set `homeDirectory` to another home or `false` for isolation, and use `createRuntime({ pluginDirectories: ['./my-extension'] })`.
 

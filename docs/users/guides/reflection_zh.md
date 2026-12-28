@@ -17,12 +17,14 @@ Reflection 默认关闭。在 Recipe 中选择一种开启方式。
 | --- | --- |
 | `policy.wikiskill` | 训练证据排除 `baseline`、`baseline_score`、`validate` 和 `test`。 |
 | `policy.gym-rsi` | 训练证据排除 `baseline`、`baseline_score`、`validate` 和 `promotion`。 |
-| `policy.harness2` | 每个任务结束后使用执行证据，超时为 3600 秒。 |
+| `policy.harness2` | 每完成三个任务使用一次执行证据，超时为 3600 秒。 |
 | `policy.gepa` | 仅使用 `proposal` 和 `proposal_evaluation` 的训练证据。 |
-| `policy.operator-search` | 从指标优化第 2 轮起，在 `before_metrics_proposal` 后使用累计训练证据。可调整 `historyWindow`（非负整数）和 `embedding.similarityThreshold`（0 至 1）。 |
+| `policy.operator-search` | 从指标优化第 2 轮起计数，每完成三次 `before_metrics_proposal` 使用一次累计训练证据。可调整 `historyWindow`（非负整数）和 `embedding.similarityThreshold`（0 至 1）。 |
 | `policy.parameter-agent`、`policy.parameter-grid`、`policy.parameter-optuna` | 使用 Runtime 默认值，包括 `loop` 和训练证据。 |
 
 ## 配置文件字段说明
+
+默认情况下，Runtime 从业务插件绑定中查找可调字段。在 Policy 自身的配置 Schema 中标记字段不会使其成为可编辑的插件配置。如果没有可用目标，Runtime 会跳过本轮修订并记录 `no editable configuration`。
 
 省略 `targets` 时，只有标记为 `x-rsi-tunable: true` 的配置可修改。指定 `targets` 会替换默认范围，加入 `config: '*'` 可保留全部可调配置。路径相对于配置文件所在目录解析。详见[配置 Schema](../../../src/contracts/runtime-evolution.ts)。
 
@@ -43,7 +45,7 @@ budget: { timeoutSeconds: 3600 }
 | 字段 | 必填 | 类型 / 取值 | 默认值 | 用途 |
 | --- | --- | --- | --- | --- |
 | `targets` | 否 | 对象 | 插件可调配置 | 显式授权清单不能为空。 |
-| `trigger` | 否 | 对象 | `{ on: 'loop', every: 1 }` | 触发 Reflection 的串行 Policy 边界与频次。 |
+| `trigger` | 否 | 对象 | `{ on: 'loop', every: 3 }` | 触发 Reflection 的串行 Policy 边界与频次。 |
 | `evidence` | 否 | 对象 | `{ view: 'training' }` | 证据视图及每次反思窗口的绑定/步骤过滤条件。 |
 | `goal` | 否 | 非空路径字符串 | 内置 [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 非空文本文件，说明 Reflection 应改进什么问题。 |
 | `implementation` | 否 | 对象 | `reflection.agent`（`contract.reflection`） | 选择并配置负责生成修订提案的插件实现。 |
@@ -115,16 +117,33 @@ targets:
 
 在 `policy/flow.json` 中，插在 `boundary` 之后的步骤本次即可执行，插在之前的步骤下次进入时执行。已完成步骤的结果保留。修改过的触发规则从下个边界重新计数。
 
-用 `policy_inspect`、`policy_validate` 和 `policy_diff` 检查草稿。修改插件时，先用 `plugin_inspect` 查看权限，用 `plugin_scaffold` 准备源码，再依次运行 `plugin_build`、`plugin_test` 和 `plugin_validate`。最后一次编辑后调用 `plugin_bind`，用 `plugin_diff` 检查变更。
+Runtime 在每次 Reflection 输入中提供初始权限 `editConstraints.evolutionPermissions`，内置 Agent 也会在任务消息和 `context/input.json` 中收到。分别查看资源操作、Policy、State、触发器、回退和插件权限。`candidate/manifest.json` 仅描述资源与配置。正式评测始终不可修改。
+
+用 `policy_inspect`、`policy_validate` 和 `policy_diff` 检查草稿。`plugins` 为 null 时禁用插件开发。可用时，`plugin_inspect` 会列出允许的契约、各绑定的编辑模式、服务和证据权限、不可变绑定以及扣除已保留和草稿新增绑定后的 `remainingSlots`。查看 `canAddBinding`，每次调用 `plugin_scaffold` 和 `plugin_bind` 前都要刷新草稿 ID 和快照。绑定前对源码运行 `plugin_build`、`plugin_test` 和 `plugin_validate`。绑定后查看 `plugin_diff`。提交时 Runtime 再次校验实际变更和授权。
+
+在 POSIX 系统上可以保留 `umask 077` 等严格设置。Runtime 写入插件草稿时会按声明设置文件权限，校验时会同时检查 `candidate/plugins/changes.json` 的内容和权限。请保持该文件不变，修改插件源码后重新调用 `plugin_bind`。
 
 回滚时，将 `policy/restore.json` 的 `revisionRef` 设为 `policy/inspect.json` 列出的祖先版本，不同时提交其他修改。回滚保留已完成的工作、用量和 Memory。重新启用的 State 字段沿用上次的值。
 
+### 向 Proposer 传递训练分析
+
+内置 Reflection 提示词要求 Agent 检查之前的变更是否影响了后续行为，并比较调整提示词、修改 Policy、增加 State、开发插件和保持不变这几种方案。是否创建插件由 Agent 自主决定。
+
+Policy 调用 `contract.proposer` 时，可传入 `observations.trainingAnalysis`。其中必须包含 `evidenceRefs`，并从 `failureClusters`、`severeRegressions`、`recurringFailures`、`previousAttempts` 和 `recommendedDirections` 中提供至少一个非空字符串列表。整个对象的 UTF-8 JSON 上限为 8192 字节。每个引用必须属于当前实验，指向本次提案父候选的成功训练测量，并出现在提案自己的 `evidenceRefs` 中。Runtime 校验训练集划分和接收方的证据权限。观察结果不会授予额外访问权限。
+
+- 单次分析时，拥有流程编辑权限的 Reflection 可在 `policy/flow.json` 的 `with.observations.trainingAnalysis` 中直接填写对象，原样引用本轮 Reflection 训练摘要中可见的测量。Runtime 校验当前生效的修订。如果后续提案不再使用其中任何测量，Runtime 会移除这份分析，保留其他观察结果。
+- 重复分析时，动态插件可读取引用的证据并返回 `{ trainingAnalysis: { sourceCallId: context.callId, evidenceRefs, failureClusters } }`。若步骤名为 `diagnose`，可通过 `${{ steps.diagnose.output.trainingAnalysis }}` 传递完整对象。Runtime 会校验上游调用、Policy 修订、原始输出及该次尝试的授权读取回执。
+
+文件编辑型 Agent 从 `context/input.json` 读取分析，并应结合训练证据复核结论。Reflection 的最终答复保留在修订记录中。导出策略时会移除直接填写的本实验分析，保留能重新计算分析的表达式。Runtime 校验来源与权限，无法判断分析结论是否正确。
+
 ### `trigger` 字段
+
+默认在第 3 次匹配时首次触发 Reflection。短实验可能直到结束都没有触发。对于 TypeScript Policy，`loop` 统计已完成的检查点。如果只想统计名为 `round-end` 的检查点，可在 Reflection 配置文件中写 `trigger: { on: after-step, step: round-end }`，省略 `every` 即使用默认值 3。
 
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
 | `trigger.on` | 否 | `loop` \| `before-step` \| `after-step` | `loop` | `loop` 跨顶层循环累计完成的轮次，包括以 `break` 或 `continue` 结束的轮次。若未声明顶层循环，在最终输出求值前匹配一次。已声明但执行零轮时不匹配。步骤触发分别在输入求值前和结果提交后执行。 |
-| `trigger.every` | 否 | `>= 1` 的整数 | `1` | 每匹配 *N* 次边界执行一次（如 `every: 2` 在第 2、4、6 等次匹配时执行）。 |
+| `trigger.every` | 否 | `>= 1` 的整数 | `3` | 每匹配 *N* 次边界执行一次（如 `every: 2` 在第 2、4、6 等次匹配时执行）。 |
 | `trigger.step` | 条件必填 | 非空步骤 ID 字符串 | 无 | `before-step` 和 `after-step` 必填，`loop` 禁止填写。必须唯一定位一个串行步骤。并行 `foreach` 只能监听整体。 |
 
 Memory 和 Reflection 在同一边界同时命中时，先执行 Memory。
@@ -170,9 +189,11 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 | 字段 | 必填 | 可选值 | 默认值 | 行为 |
 | --- | --- | --- | --- | --- |
 | `budget.timeoutSeconds` | 否 | `1`–`2147483` 的整数 | 无局部上限 | 单次 Reflection 调用的墙钟时长上限（秒）。 |
-| `budget.evidenceBytes` | 否 | `>= 1` 的整数 | 无模块级上限 | 单次证据投影的最大字节数。 |
+| `budget.evidenceBytes` | 否 | `>= 1` 的整数 | 无模块级上限 | 单次证据投影的最大字节数。运行时将投影文件总量限制在 64 MiB 以内，过大的产物不展开预览。配置更小时以配置为准，原始产物仍保留。 |
 
 Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效，见[限制与预算](configuration_zh.md#限制与预算)。
+
+Reflection 逐个处理已授权的执行文件。默认的 `training` 视图保留预算内的文件，并在证据索引中记录省略项。`training-summary` 视图的预览、反馈和索引共享投影预算，可用 `budget.evidenceBytes` 调低 64 MiB 上限。续跑同一次调用时直接复用已保存的快照。后续调用根据历史快照确定已经观察过的调用记录。
 
 ## 自定义插件如何接入 Reflection
 

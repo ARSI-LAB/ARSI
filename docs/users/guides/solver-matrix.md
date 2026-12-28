@@ -15,13 +15,19 @@ For managed runtimes choose the latest release or pin `runtime.version`. Use `ru
 | `pi`, `simpleagent` | Use a Pi SDK release, a built SDK or a supported Pi workspace. |
 | `dsh` | Release or CLI project. Keep pnpm available at runtime for local plugins. |
 | `hermes`, `deepagents` | Release or compatible Python project. Preserve the package layout and dependencies. |
-| `jiuwenswarm` | Local installation or project with a headless entry. No managed version selector. |
-| `custom` | Supply an executable or project with `runtime.path`. The host must consume the resources. |
+| `jiuwenswarm` | Defaults to the latest stable `workswarm` release on PyPI. Pin a release with `runtime.version` (minimum `0.2.11`), select a checkout with `runtime.path` or request local discovery with `runtime.source: local`. |
+| `custom` | Point `runtime.path` at an executable or a project. For a project, set `runtime.entry` to the launch command. The program must load any supplied resources. |
 | `dify`, `choice-logprobs` | Remote workflow or model scoring respectively. No local Harness to install. |
+
+Evaluator checks the program for the selected Solver. With `runtime.source: local` a discovered package remains fixed. To edit a project, select the project explicitly and grant source permissions in the Recipe. For JiuwenSwarm, keep the installed launcher and its Python environment together. Evaluator checks the launcher and interpreter digests and the distribution version on retry. A local replay requests discovery on the receiving host. Point `JIUWENSWARM_BIN` at the matching `jiuwenswarm-process`. Use a release or a checkout for Docker.
+
+With an explicit Application baseline, ARSI merges Policy defaults and Recipe overrides before asking Evaluator to inspect the runtime. An omitted version inherits the Policy selection. An explicit Recipe version takes precedence. When the Application owns source files, you can declare `runtime.entry` and `runtime.build` without repeating a project path. Evaluator checks the entry when ARSI supplies the candidate.
+
+For a local JiuwenSwarm checkout, set `JIUWENSWARM_CHECKOUT` to the prepared original checkout or `JIUWENSWARM_BIN` to its matching launcher. The source snapshot excludes `.venv`. Keep the environment for retries and follow the exported requirements on the replay host. Preserve any generated `runtime.releaseLock` in TRAE and ZCode exports.
 
 ## Resources loaded for evaluation
 
-These are declarations from `solverCapabilities(name)` in Evaluator 0.0.9. MCP lists transports for `mcpServers`. A dash means this adapter exposes no such option. Upstream support can vary by version. Loading a resource does not grant edit or installation rights.
+The table lists the resource keys and `mcpServers` transports declared by the installed Evaluator SDK's `solverCapabilities(name)`. A dash means the adapter exposes no such option. Loading a resource does not grant permission to edit or install it.
 
 | Solver | Evaluator resource keys | MCP |
 | --- | --- | --- |
@@ -38,7 +44,8 @@ These are declarations from `solverCapabilities(name)` in Evaluator 0.0.9. MCP l
 | `dify` | nativeConfig, plugins | — |
 | `choice-logprobs` | — | — |
 
-* Except for Hermes, Custom, Dify and choice-logprobs, the adapters declare `tools`, `webSearch`, `webFetch`, `subagent`, `mcp` and `skills`. A switch can restrict a facility only when the underlying runtime exposes it. `tools: none` leaves separately declared MCP services available. Disable MCP explicitly if required. Network and filesystem isolation depend on the environment.
+* Most Solvers support `tools`, `webSearch`, `webFetch`, `subagent`, `mcp` and `skills` under `capabilities`. Codex also supports `shell`. Hermes supports only `webSearch` and `webFetch`. Custom, Dify and choice-logprobs expose no capability switches. A switch only affects features the runtime provides.
+* `tools: none` leaves separately declared MCP services available. Disable MCP explicitly if required. Network and filesystem isolation depend on the environment.
 
 * Qwen's `extensions` select plugins. Pi and SimpleAgent map `plugins` and `packages` to extensions. JiuwenSwarm maps plugin, agent template and agent group aliases to packages. An editable server needs a matching file in the snapshot. For Pi and SimpleAgent, this applies to captured `mcp/<name>.json` files. DSH uses supported Cordis fields under `nativeConfig`. Other server declarations stay fixed in the Evaluator configuration. Changing a service description leaves the server implementation intact.
 

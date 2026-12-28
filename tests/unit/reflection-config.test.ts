@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { registerMemory } from '../helpers/memory-agent.js';
-import { unusedApplicationActions } from '../helpers/application.js';
 import assert from 'node:assert/strict';
 import {
   mkdtemp,
@@ -28,6 +27,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test, { type TestContext } from 'node:test';
 import {
+  applicationContract,
   agentContract,
   memoryContract,
   proposerContract,
@@ -98,10 +98,10 @@ async function fixture(t: TestContext, agents = ['backend']) {
       },
     });
   }
-  registry.registerApplication({
+  registry.registerOperation({
     id: 'application.test',
     configSchema: { type: 'object', additionalProperties: false },
-    actions: unusedApplicationActions,
+    contract: applicationContract,
     async create() {
       throw new Error('Recipe loading must not create any instances');
     },
@@ -252,6 +252,7 @@ test('a custom Policy enables Memory by default and leaves Reflection off until 
   assert.equal(recipe.reflection?.config.agentRef, 'backend');
   assert.equal(recipe.bindings._evolutionAgent, undefined);
   assert.deepEqual(recipe.memory?.trigger, { on: 'loop', every: 1 });
+  assert.deepEqual(recipe.reflection?.trigger, { on: 'loop', every: 3 });
   assert.deepEqual(recipe.reflection?.targets, {});
   assert.deepEqual(recipe.memory?.consumers, ['proposer', 'backend']);
   assert.ok(recipe.memory);

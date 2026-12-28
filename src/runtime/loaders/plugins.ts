@@ -16,6 +16,7 @@ import { readdir, realpath } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
+import * as contracts from '../../contracts/index.js';
 import type { Registry } from '../registry/index.js';
 
 /** Explicit startup modules register capabilities; Recipe refs never import code. */
@@ -40,7 +41,8 @@ export async function loadPluginDirectories(
       ) {
         throw new Error('index.mjs must export a register(registry) function');
       }
-      await module.register(registry);
+      // A global CLI is outside the extension's Node module resolution tree.
+      await module.register(registry, contracts);
       loaded.add(canonical);
     } catch (cause) {
       throw new Error(`Failed to load plugin directory ${absolute}`, { cause });

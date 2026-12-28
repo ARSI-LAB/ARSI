@@ -1,4 +1,5 @@
 schemaVersion: rsi.recipe/v1
+description: Offline demonstration of an instruction edit scored by a text predicate.
 id: recipe.skill-search
 memory: false
 reflection: false

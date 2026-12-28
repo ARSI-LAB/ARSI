@@ -165,12 +165,23 @@ export default definePolicy({
     join(root, 'reflection.yaml'),
     JSON.stringify({
       implementation: { config: { agentRef: 'editor' } },
-      trigger: { on: 'after-step', step: 'after-propose' },
+      trigger: { on: 'after-step', step: 'after-propose', every: 1 },
       evidence: { includeBindings: ['driver'] },
       targets: { policy: true },
     }),
   );
   await assert.rejects(f.run(), /interrupt evaluation/);
+  const failure = await f.manager.observations.overview('test');
+  const interruptedCall = (
+    await f.manager.observations.calls('test')
+  ).items.find(
+    (item) => item.bindingId === 'driver' && item.status === 'failed',
+  );
+  assert.ok(interruptedCall);
+  assert.deepEqual(failure.failedCall, {
+    callId: interruptedCall.callId,
+    attemptId: interruptedCall.attemptId,
+  });
   assert.equal(await readFile(join(root, 'policy.ts'), 'utf8'), inferred);
   await unlink(join(root, 'policy.ts'));
   const result = await f.manager.run(join(root, 'recipe.yaml'), {
@@ -209,6 +220,10 @@ export default definePolicy({
     ],
   );
   assert.deepEqual(result.output, { label: 'C7' });
+  assert.equal(
+    (await f.manager.observations.overview('test')).failedCall,
+    undefined,
+  );
   assert.equal(calls.length, 3);
   for (const ref of [undefined, revisionRef]) {
     const graph = await f.manager.observations.policyStructure('test', ref);
@@ -312,7 +327,7 @@ for (const scenario of [
       join(root, 'reflection.yaml'),
       JSON.stringify({
         implementation: { config: { agentRef: 'editor' } },
-        trigger: { on: 'after-step', step: 'after-propose' },
+        trigger: { on: 'after-step', step: 'after-propose', every: 1 },
         targets: { policy: true },
       }),
     );
@@ -337,11 +352,25 @@ for (const scenario of [
 
 test('TS checkpoints can trigger evolution but cannot filter evidence by step', async (t) => {
   const f = await managerFixture(async () => ({}), {
-    plugins: [editor(async () => {})],
+    plugins: [reflectionDefinition, editor(async () => {})],
   });
   t.after(f.dispose);
   const root = f.manager.rootDirectory;
   await writeFile(join(root, 'policy.ts'), source);
+  await writeFile(
+    join(root, 'config.yaml'),
+    'trigger: { on: after-step, step: after-propose }\n',
+  );
+  const loaded = await Recipe.fromJSON(
+    { ...recipe, reflection: { configFile: './config.yaml' } },
+    f.manager.options.registry,
+    { sourcePath: join(root, 'recipe.yaml') },
+  );
+  assert.deepEqual(loaded.reflection?.trigger, {
+    on: 'after-step',
+    step: 'after-propose',
+    every: 3,
+  });
   for (const [kind, prefix] of [
     ['reflection', 'include'],
     ['memory', 'exclude'],
@@ -1205,6 +1234,9 @@ test('TS Promise.any and allSettled handle confirmed Manager rejections and pres
   const result = await f.run();
   const output = object(result.output);
   assert.deepEqual(output.winner, { ok: true });
+  const overview = await f.manager.observations.overview('test');
+  assert.equal(overview.status, 'succeeded');
+  assert.equal(overview.failedCall, undefined);
   assert.ok(Array.isArray(output.statuses));
   assert.deepEqual([...output.statuses].sort(), [
     'OperationRejectedError: no candidate',

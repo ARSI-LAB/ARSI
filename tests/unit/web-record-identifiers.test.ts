@@ -17,7 +17,7 @@ import assert from 'node:assert/strict';
 import {
   candidateLabel,
   scoreLabel,
-} from '../../web/features/experiments/record-identifiers.js';
+} from '../../src/shared/observation/record-identifiers.js';
 test('candidate labels derive from immutable IDs, including human-readable mock IDs', () => {
   assert.equal(
     candidateLabel('mock-web-showcase-20261031-candidate-07'),

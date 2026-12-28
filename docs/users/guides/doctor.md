@@ -14,6 +14,18 @@ arsi doctor my-experiment/recipe.yaml
 - For `baseline.artifactRef`, copy the baseline to the target experiment (`readJson` from the source, `putJson` in the target) and use the same `--id` for `arsi doctor` and `arsi run`. Alternatively, point `baseline.directory` to an exported snapshot.
 - `doctor` combines Recipe validation with component-specific checks. It can catch missing prompts or baselines, incompatible bindings, proposal model connection failures, and evaluator configuration, runtime or download-route problems reported by the SDK.
 
+### Discover Agents before writing a Recipe
+
+```sh
+arsi doctor agents
+arsi doctor agent codex --model
+arsi doctor agent codex --model <id> --json
+```
+
+`doctor agents` lists registered Agent plugins and looks up their default executables on the current PATH. `found` and `missing` describe that lookup. Pi uses an SDK (`sdk`). Other plugins without a default command are `unchecked`. The inventory succeeds even when some commands are missing.
+
+Use a short name or full ID such as `codex` or `agent.codex`. For a single Agent, `--executable <path>` selects a trusted CLI. Codex alone supports `--model`, which reads visible IDs from `codex debug models`. An optional ID checks exact membership. A missing selected executable, an unlisted ID or a failed catalog lookup returns nonzero. Both commands support `--json`. Neither establishes login, quota or inference access. Run Recipe doctor in the execution environment for configuration checks.
+
 ### Node.js SDK
 
 ```js
@@ -113,8 +125,8 @@ The following built-in implementations provide a `rsi/doctor` handler. Doctor ch
 | `application.harness` | 1. Check that the target definition, baseline and required files are readable.<br>2. Initialize the application and validate the Harness contents.<br>3. Acquire a temporary instance, read its contents, release it and confirm cleanup.                        |
 | `application.kernel`      | 1. Check the target definition, baseline and kernel source files.<br>2. Initialize the application and validate the kernel source structure.<br>3. Acquire a temporary instance, read its source, release it and confirm cleanup.                                    |
 | `application.inference`   | 1. Check the target definition and baseline inputs.<br>2. Check the local launch command, working directory and resources, or the remote controller interpreter, script and parameter file.<br>3. Validate the credential environment variables and launch settings. |
-| `agent.pi`                | 1. Validate the model, service address, credentials and token limits.<br>2. Connect to the model service from the RSI process and confirm that its model list contains the selected model. A proxy may accept aliases absent from its model list. This check queries the list without sending an inference request. |
-| `agent.codex`             | 1. Check the Codex command and detect JSON diagnostic support.<br>2. Validate the CLI arguments in `options`.<br>3. When supported, run native diagnostics in an isolated project using the `-c` / `--config` overrides. |
+| `agent.pi`                | 1. Validate the model, endpoint, credentials and token limits.<br>2. Query the model list without sending an inference request. A valid list that omits the model leaves access `unchecked` because gateways may support aliases or dynamic routes. An inaccessible endpoint, denied credentials or a malformed list fails the check. |
+| `agent.codex`             | 1. Check the Codex command and detect JSON diagnostic support.<br>2. Check CLI options. For a file-editing `proposer.agent`, `edit-workspace` opens a temporary Codex session and checks the effective sandbox and approval policy without submitting a model turn.<br>3. When supported, run native diagnostics in an isolated project using the `-c` / `--config` overrides. |
 | `agent.claudecode`        | Check CLI options and native JSON authentication status. Text-only installation diagnostics remain `unchecked`; run `claude doctor` manually. Model access is not verified.                                                                                          |
 | `agent.dsh`               | Check CLI options and compose the headless configuration to detect composition errors. This may refresh native caches; dynamic model routes, stored credentials and model access are not verified.                                                                   |
 | `agent.opencode`          | Check the V2 CLI version, required options, and composition of native configuration with the RSI read-only Agent. Uses a private instance and may refresh native caches.                                                                                             |
@@ -123,6 +135,8 @@ The following built-in implementations provide a `rsi/doctor` handler. Doctor ch
 For `application.inference`, Recipe loading checks that `healthcheck.path` and `endpoint.basePath` begin with a single `/`. Remote mode requires paths without query strings or fragments. These rules apply to both `doctor` and `run` before launch.
 
 ### Proposers, Memory, Reflection and Selectors
+
+When Reflection has no editable bindings, strategy or plugins, `reflection.targets` reports `unchecked`. The trigger can still fire, but the Runtime skips generation. This warning does not grant edit permissions or block the experiment.
 
 Doctor checks the configurations of enabled runtime evolution modules, the selected local Memory library, and the selected Agent. When `memory.experience` or `reflection.agent` omits `implementation.config.agentRef`, Doctor checks the Policy’s sole declared `contract.agent` binding. If the Policy declares zero or multiple Agent bindings, Doctor checks the synthesized `_evolutionAgent` (`agent.pi`) used by that module. Disabled modules skip resource loading. For Reflection, `proposer: '*'` selects the named binding's configured local resources, including `prompt`, `skills` directories and `subagents` prompt files. When the selection includes a built-in resource, Doctor adds an export note to `reflection.targets`.
 
@@ -145,6 +159,8 @@ Doctor checks the configurations of enabled runtime evolution modules, the selec
 All three Evaluators use their configuration adapters to call the installed Evaluator SDK doctor. Configuration and output paths stay in the isolated temporary directory.
 
 Read `sdk-doctor.details` for native checks and network evidence. `sdk.coverage` and `sdk.network` report prerequisite coverage and network readiness.
+
+For an incomplete network check, inspect `sdk-doctor.details.network.probes`. Cached Docker layers can leave image downloads unverified. ARSI omits SDK retry commands that depend on its temporary configuration. Rerun `arsi doctor` with the original Recipe and plugin directories.
 
 | Implementation             | Checks performed                                                                                                                                                                     |
 | -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -170,7 +186,7 @@ Import `OperationDoctor<C>`, `DoctorContext<C>` and `DoctorRule` from `arsi/cont
 | -------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
 | `OperationDoctor<C>` | Returns `DoctorRule[]` or `Promise<DoctorRule[]>`.                                                                                              |
 | `DoctorContext<C>`   | Effective configuration, isolated Runtime, temporary directory and command cancellation.                                                        |
-| `DoctorRule`         | `id`, a lazy boolean `check(signal)`, and failure/fix `reason`. Omit `check` for unsupported diagnosis. Optional `details` stores observations. |
+| `DoctorRule`         | `id`, a lazy `check(signal)` returning a boolean or `'unchecked'`, and a `reason` for failure or uncertainty. An inconclusive check allows subsequent checks to run. Omit `check` for unsupported diagnosis. Optional `details` stores observations. |
 
 - `C` is the component configuration type. Here `schema.ts` exports `type CustomConfig = { inputFile: string }`, so TypeScript infers `context.binding.config.inputFile` as `string`.
 
@@ -236,7 +252,7 @@ Doctor checks bindings sequentially. The command's total duration depends on the
 | Operation or check ID                               | Limit                                                                  | Scope                                                                                                                                                  |
 | --------------------------------------------------- | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | Framework check execution                           | 60 seconds per check by default                                        | Local paths, SDK configuration preparation and Application verification/acquisition have separate timers; operations within one check share its limit. |
-| `agent.codex` `executable` and `doctor`             | 60 seconds each                                                        | CLI help and native doctor help share the `executable` timer; native JSON diagnostics are separate.                                                    |
+| `agent.codex` `executable`, `edit-workspace` and `doctor`             | 60 seconds each                                                        | CLI help and native doctor help share the `executable` timer; native JSON diagnostics are separate.                                                    |
 | `agent.claudecode` / `agent.dsh` / `agent.opencode` | 60 seconds per check                                                   | CLI compatibility, Claude authentication and DSH/OpenCode configuration.                                                                               |
 | `agent.trae` | 60 seconds per check | CLI compatibility, options, local configuration and credential status. |
 | Pi `model-access` HTTP request                      | 10 seconds per request                                                 | Covers the HTTP request and complete response body within the outer 60-second check.                                                                   |

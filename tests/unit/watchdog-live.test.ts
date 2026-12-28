@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { evolutionObserver } from '../../src/runtime/evolution/health.js';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { setImmediate } from 'node:timers/promises';
@@ -69,4 +70,34 @@ test('parallel admission waits for the parent fallback, sibling checkpoint and o
   answer.abort();
   await Promise.all([sibling, ...queued]);
   assert.deepEqual(log.slice(3).sort(), ['next 1', 'next 2']);
+});
+
+test('Watchdog checks consecutive module failures across unrelated cycles and resets after success', async () => {
+  const signals: string[] = [];
+  const signal = new AbortController().signal;
+  const dispatch = new WatchdogDispatch(async (incident) => {
+    signals.push(String(incident.trigger));
+    assert.deepEqual(incident.interruptedCalls, []);
+  });
+  let n = 0;
+  const cycle = async (kind: 'memory' | 'reflection', failed: boolean) => {
+    await dispatch.run(
+      async () =>
+        evolutionObserver.getStore()?.({
+          kind,
+          failed,
+          evolutionId: 'run-' + ++n,
+        }),
+      signal,
+    );
+    await dispatch.check(signal);
+  };
+  await cycle('memory', true);
+  await cycle('memory', false);
+  await cycle('reflection', true);
+  await cycle('memory', true);
+  assert.equal(signals.length, 0);
+  await cycle('reflection', true);
+  await cycle('memory', true);
+  assert.deepEqual(signals, ['evolution-failed', 'evolution-failed']);
 });

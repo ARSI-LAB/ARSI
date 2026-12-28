@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { finalResults } from '../../src/entries/web/analysis/final-results.js';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
@@ -46,7 +47,7 @@ function render(records, references) {
     createElement(HarnessResultsView, {
       id: 'experiment',
       measurements: records,
-      references,
+      deliveries: finalResults(references, records),
       labels: {
         harness: (ref) => ({
           round: 'Round 1',

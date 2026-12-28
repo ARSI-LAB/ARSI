@@ -245,7 +245,7 @@ test('a direct inference evaluation fails and releases a rejected remote instanc
   const registry = new Registry();
   const manager = new Manager({ registry, rootDirectory: f.root });
   try {
-    registry.registerApplication(inferenceDefinition);
+    registry.registerOperation(inferenceDefinition);
     registry.registerOperation({
       id: 'test.inference-evaluator',
       contract: inferencebenchContract,
@@ -880,7 +880,7 @@ test('a handled startup rejection leaves the real Manager alive for later trials
   const registry = new Registry();
   const manager = new Manager({ registry, rootDirectory: f.root });
   try {
-    registry.registerApplication(inferenceDefinition);
+    registry.registerOperation(inferenceDefinition);
     registry.registerOperation({
       id: 'test.inference-evaluator',
       contract: inferencebenchContract,

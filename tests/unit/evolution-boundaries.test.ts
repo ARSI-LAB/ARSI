@@ -126,7 +126,7 @@ async function runResourceEdits(t: TestContext, correctInvalid: boolean) {
   t.after(f.dispose);
   const root = f.manager.rootDirectory;
   await writeFile(join(root, 'guidance.md'), 'Original guidance');
-  const trigger = { on: 'after-step', step: 'work' };
+  const trigger = { on: 'after-step', step: 'work', every: 1 };
   for (const [file, definition, fields] of [
     [
       'memory.yaml',
@@ -264,7 +264,7 @@ test('Reflection repairs a blocked directory and an unportable name before expor
   await writeFile(
     join(root, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'work' },
+      trigger: { on: 'after-step', step: 'work', every: 1 },
       targets: { include: { editable: ['guidance', 'nested'] } },
       implementation: {
         ref: reflectionDefinition.id,
@@ -385,6 +385,7 @@ test('independent trigger counters survive a failure between Memory and Reflecti
   await writeFile(
     join(manager.rootDirectory, 'reflection.yaml'),
     JSON.stringify({
+      trigger: { every: 1 },
       targets: { include: { editable: ['prompt'] } },
       implementation: { ref: reflection.id },
     }),
@@ -504,8 +505,10 @@ test('loop defaults and explicit rules agree across continue, break and multiple
     };
   };
   const defaults = await run();
-  const explicit = { on: 'loop', every: 1 };
-  assert.deepEqual(await run(explicit, explicit), defaults);
+  assert.deepEqual(
+    await run({ on: 'loop', every: 1 }, { on: 'loop', every: 3 }),
+    defaults,
+  );
   const visits = [
     [1, 'steps/prepare/iteration-0'],
     [2, 'steps/search/iteration-0'],
@@ -513,9 +516,9 @@ test('loop defaults and explicit rules agree across continue, break and multiple
     [4, 'steps/search/iteration-2'],
   ];
   assert.deepEqual(defaults, {
-    order: visits.flatMap(() => ['memory', 'reflection']),
+    order: ['memory', 'memory', 'memory', 'reflection', 'memory'],
     memory: visits,
-    reflection: visits,
+    reflection: [visits[2]],
   });
   assert.deepEqual(await run(undefined, { every: 2 }), {
     order: ['memory', 'memory', 'reflection', 'memory', 'memory', 'reflection'],
@@ -523,7 +526,8 @@ test('loop defaults and explicit rules agree across continue, break and multiple
     reflection: [visits[1], visits[3]],
   });
   assert.deepEqual(
-    (await run(undefined, { on: 'after-step', step: 'select' })).reflection,
+    (await run(undefined, { on: 'after-step', step: 'select', every: 1 }))
+      .reflection,
     [
       [1, 'steps/search/iteration-0/select'],
       [2, 'steps/search/iteration-2/select'],
@@ -531,6 +535,11 @@ test('loop defaults and explicit rules agree across continue, break and multiple
   );
   assert.deepEqual(
     (await run(undefined, { on: 'after-step', step: 'search' })).reflection,
+    [],
+  );
+  assert.deepEqual(
+    (await run(undefined, { on: 'after-step', step: 'search', every: 1 }))
+      .reflection,
     [[1, 'steps/search']],
   );
 });

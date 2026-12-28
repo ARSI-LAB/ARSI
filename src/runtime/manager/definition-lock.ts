@@ -111,13 +111,13 @@ export async function lockDefinition(
       harnessBinding(declaration)?.name,
       signal,
     );
-  const program = await lockHarnessRuntime(
+  const runtimeLock = await lockHarnessRuntime(
     declaration,
     attemptDirectory,
     previous,
     signal,
     dirname(recipe.sourcePath),
-    recipe.programSelector,
+    recipe.requestedRuntime,
   );
   const capture = async (
     id: string,
@@ -302,9 +302,15 @@ export async function lockDefinition(
     recipeSourcePath: recipe.sourcePath,
     policySourcePath: recipe.policy.sourcePath,
     plugins,
+    pluginDescriptions: Object.fromEntries(
+      Object.keys(plugins).flatMap((id) => {
+        const description = registry.get(id).description;
+        return description?.trim() ? [[id, description]] : [];
+      }),
+    ),
     bindingVersions,
     resources,
-    ...(program ? { program } : {}),
+    ...(runtimeLock ? { runtimeLock } : {}),
     ...(installation ? { installation } : {}),
     resourceOrigins,
     ...evolution,

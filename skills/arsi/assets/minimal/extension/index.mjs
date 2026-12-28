@@ -13,10 +13,13 @@
 // limitations under the License.
 
 import { fileURLToPath } from 'node:url';
-import { proposer, evaluator } from './operations.mjs';
-export function register(registry) {
-  registry.registerOperation(proposer);
-  registry.registerOperation(evaluator);
+import { proposer, createEvaluator } from './operations.mjs';
+export function register(registry, contracts) {
+  registry.registerOperation({
+    ...proposer,
+    contract: contracts.proposerContract,
+  });
+  registry.registerOperation(createEvaluator(contracts));
   registry.registerPolicy(
     'policy.skill-search',
     fileURLToPath(new URL('../policy.yaml', import.meta.url)),

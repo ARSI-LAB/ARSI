@@ -17,11 +17,66 @@ import { join } from 'node:path';
 import type { DoctorContext, DoctorRule } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
 import { projectMarker } from '../shared/agent-editing/project.js';
+import { probeCodexWorkspace } from '../shared/app-server/session.js';
+import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { executablePath } from '../shared/doctor/executable.js';
 import { runCommand } from '../shared/doctor/process.js';
 import { resolveNativeOptions } from '../shared/native-agent/options.js';
 import { codexCommand } from './executable.js';
 import { configSchema, type AgentCodexConfig } from './schema.js';
+
+/** Read only visible model IDs. Never forward native diagnostics or prompt text. */
+export async function codexModelIds(
+  executable: string,
+  signal: AbortSignal,
+): Promise<string[]> {
+  const command = codexCommand(executable);
+  const probe = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
+  const read = async (...args: string[]): Promise<string> => {
+    try {
+      return (
+        await runCommand(command.executable, [...command.args, ...args], {
+          signal: probe,
+          // The catalog also embeds the full instructions for every model.
+          maxOutputBytes: 8 * 1024 * 1024,
+        })
+      ).stdout;
+    } catch {
+      signal.throwIfAborted();
+      throw new Error(
+        probe.aborted
+          ? 'Codex model discovery timed out'
+          : 'Cannot read the Codex catalog. Check codex debug models and your Codex configuration.',
+      );
+    }
+  };
+  // Older CLIs can treat an unknown subcommand as a prompt.
+  if (
+    !/^\s+debug\s+/m.test(await read('--help')) ||
+    !/^\s+models\s+/m.test(await read('debug', '--help'))
+  )
+    throw new Error('This Codex CLI does not advertise codex debug models');
+  const stdout = await read('debug', 'models');
+  try {
+    const { models } = object(JSON.parse(stdout));
+    if (!Array.isArray(models)) throw new Error();
+    const ids = new Set<string>();
+    for (const entry of models) {
+      const { slug, visibility } = object(entry);
+      if (visibility !== undefined && visibility !== 'list') continue;
+      if (
+        typeof slug !== 'string' ||
+        !slug.trim() ||
+        /[\x00-\x1f\x7f]/.test(slug)
+      )
+        throw new Error();
+      ids.add(slug);
+    }
+    return [...ids];
+  } catch {
+    throw new Error('Invalid Codex model catalog');
+  }
+}
 
 interface CodexDiagnostics {
   executable: string;
@@ -35,6 +90,7 @@ export function checkCodexAgent(
 ): DoctorRule[] {
   let command: CodexDiagnostics | undefined;
   let options: string[] | undefined;
+  let diagnosticValues: string[] = [];
   let diagnosis: Awaited<ReturnType<typeof runCodexDiagnostics>> | undefined;
   const isExecutableAvailable = async (
     signal: AbortSignal,
@@ -48,6 +104,40 @@ export function checkCodexAgent(
     return true;
   };
 
+  const needsEdits = Object.values(context.recipe.bindings).some(
+    ({ pluginId, config }) =>
+      pluginId === 'proposer.agent' &&
+      (config.agentRef ?? 'agent.default') === context.binding.name &&
+      config.delivery !== 'skill',
+  );
+  const workspaceRule: DoctorRule = {
+    id: 'edit-workspace',
+    reason:
+      'Codex must accept a non-interactive workspace-write session for file delivery.',
+    async check(signal) {
+      if (!command || !options) return false;
+      const directory = await mkdtemp(join(context.directory, 'codex-edit-'));
+      try {
+        await writeFile(join(directory, projectMarker), '', { flag: 'wx' });
+        const runtime = context.runtime.extend({
+          signal,
+          agentProject: directory,
+        });
+        await probeCodexWorkspace({
+          command,
+          options,
+          directory,
+          context: runtime,
+          signal,
+          ...nativeDiagnostics(runtime, diagnosticValues),
+        });
+        return true;
+      } finally {
+        await rm(directory, { recursive: true, force: true });
+      }
+    },
+  };
+
   return [
     {
       id: 'executable',
@@ -59,15 +149,18 @@ export function checkCodexAgent(
       id: 'options',
       check(signal) {
         signal.throwIfAborted();
-        options = resolveNativeOptions(
+        const resolved = resolveNativeOptions(
           context.binding.config.options,
           configSchema.properties.options,
           `${context.binding.name}.config.options`,
-        ).args;
+        );
+        options = resolved.args;
+        diagnosticValues = resolved.diagnosticValues;
         return true;
       },
       reason: 'Correct the Codex CLI options and their environment references.',
     },
+    ...(needsEdits ? [workspaceRule] : []),
     {
       id: 'doctor',
       get check() {

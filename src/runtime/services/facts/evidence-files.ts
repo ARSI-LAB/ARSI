@@ -25,20 +25,35 @@ import { parseFileTree } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import { secretValues } from '../../../shared/secrets.js';
 import {
+  evidenceReadLimit,
   projectMeasurementTrainingFeedback,
   type EvidenceView,
 } from './evidence.js';
 
-/** Returns complete sanitized files and, for training, the authorized Measurement feedback. */
+import { ArtifactSizeError } from '../../storage/index.js';
+
+/** Execution consumers can take each sanitized file as it arrives and keep only the index here. */
 export async function projectEvidenceFiles(options: {
   measurements: JsonObject[];
   artifacts: ArtifactStore;
+  signal?: AbortSignal;
   view: EvidenceView;
   maxBytes?: number;
   directory?: string;
+  onFile?: (path: string, content: string, source: JsonObject) => void;
+  /** Evolution may omit large files with provenance. Full file requests remain strict. */
+  projectionBudget?: { remaining: number };
 }): Promise<JsonObject> {
   if (options.view !== 'execution' && options.view !== 'training')
     throw new Error('File evidence requires the execution or training view');
+  // Training and byte-limited projections account for the whole serialized result.
+  if (
+    options.onFile &&
+    (options.view !== 'execution' || options.maxBytes !== undefined)
+  )
+    throw new Error(
+      'Streaming requires execution evidence with caller-owned budgeting',
+    );
   const files: JsonObject = {};
   const measurements: JsonObject[] = [];
   const result: JsonObject = {
@@ -54,17 +69,32 @@ export async function projectEvidenceFiles(options: {
   )
     throw new Error('Evidence budget must be a positive safe integer');
   let bytes = 0;
-  const store = (path: string, content: string): void => {
+  const budget = options.projectionBudget;
+  const store = (
+    path: string,
+    content: string,
+    entry: JsonObject,
+    source: JsonObject,
+  ): boolean => {
+    const length = Buffer.byteLength(content);
+    if (budget && length > budget.remaining) {
+      entry.truncated = true;
+      return false;
+    }
+    if (budget) budget.remaining -= length;
     if (maxBytes !== undefined) {
-      bytes += Buffer.byteLength(content);
+      bytes += length;
       if (bytes > maxBytes)
         throw new Error(
           'Full execution evidence exceeds virtual-file byte limit',
         );
     }
-    files[path] = content;
+    if (options.onFile) options.onFile(path, content, source);
+    else files[path] = content;
+    return true;
   };
   for (let mi = 0; mi < options.measurements.length; mi++) {
+    options.signal?.throwIfAborted();
     const m = options.measurements[mi];
     if (
       m.schemaVersion !== 'rsi.measurement/v1' ||
@@ -85,6 +115,7 @@ export async function projectEvidenceFiles(options: {
       entries,
     });
     for (let ei = 0; ei < catalog.entries.length; ei++) {
+      options.signal?.throwIfAborted();
       const e = object(catalog.entries[ei]);
       if (
         !['execution', 'delivery'].includes(String(e.access)) ||
@@ -94,6 +125,9 @@ export async function projectEvidenceFiles(options: {
       const entryFiles: JsonObject[] = [];
       const entry: JsonObject = {
         kind: e.kind,
+        ...(e.kind === 'trajectory' && e.id === e.itemId + '/task-input'
+          ? { taskInput: true }
+          : {}),
         itemId: e.itemId ?? null,
         attemptId: e.attemptId ?? null,
         integrity: e.integrity ?? 'unknown',
@@ -110,8 +144,21 @@ export async function projectEvidenceFiles(options: {
       }
       let raw: JsonValue;
       try {
-        raw = await options.artifacts.readJson(e.artifactRef);
+        if (budget && budget.remaining <= 0) {
+          entry.inspection = 'uninspected';
+          entry.truncated = true;
+          continue;
+        }
+        raw = await options.artifacts.readJson(
+          e.artifactRef,
+          budget ? evidenceReadLimit : undefined,
+        );
       } catch (error) {
+        if (budget && error instanceof ArtifactSizeError) {
+          entry.inspection = 'uninspected';
+          entry.truncated = true;
+          continue;
+        }
         if (
           error &&
           typeof error === 'object' &&
@@ -141,10 +188,14 @@ export async function projectEvidenceFiles(options: {
               : 'text';
         const safe = fullEvidenceText(content, format);
         const path = `${options.directory ?? 'context/evidence'}/${mi}/${ei}/record.txt`;
-        store(path, safe.text);
+        const sourceRef = { artifactRef: e.artifactRef, pointer: '' };
+        if (!store(path, safe.text, entry, sourceRef)) {
+          entry.inspection = 'uninspected';
+          continue;
+        }
         entryFiles.push({
           path,
-          source: { artifactRef: e.artifactRef, pointer: '' },
+          source: sourceRef,
           inspection: 'text',
           redacted: safe.redacted,
           truncated: safe.truncated,
@@ -152,6 +203,7 @@ export async function projectEvidenceFiles(options: {
         continue;
       }
       for (let fi = 0; fi < tree.length; fi++) {
+        options.signal?.throwIfAborted();
         const f = tree[fi]!;
         const originalPath = f.path;
         const content = Buffer.from(f.base64, 'base64');
@@ -183,7 +235,15 @@ export async function projectEvidenceFiles(options: {
             : 'text';
         const safe = fullEvidenceText(decoded, format);
         const path = `${options.directory ?? 'context/evidence'}/${mi}/${ei}/${fi}.txt`;
-        store(path, safe.text);
+        if (!store(path, safe.text, entry, sourceRef)) {
+          entryFiles.push({
+            source: sourceRef,
+            inspection: 'uninspected',
+            sizeBytes: content.length,
+            truncated: true,
+          });
+          continue;
+        }
         entryFiles.push({
           path,
           source: sourceRef,

@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type { HarnessStage, ViewPage } from '../../src/contracts/dashboard.js';
 import type {
   AisbenchObservation,
   NativeDataTable,
@@ -101,7 +102,7 @@ function numbers(value: unknown): Record<string, number> {
     Object.entries(record(value)).map(([key, item]) => [key, number(item)]),
   );
 }
-function preview(value: unknown): JsonPreview | null {
+export function preview(value: unknown): JsonPreview | null {
   if (value === null) return null;
   const data = record(value);
   if (typeof data.truncated !== 'boolean')
@@ -145,6 +146,14 @@ export function parseOverview(raw: unknown): ExperimentOverview {
     config === undefined || config === false ? config : record(config);
   return {
     ...parseExperiment(data),
+    ...(data.failedCall === undefined
+      ? {}
+      : {
+          failedCall: {
+            callId: text(record(data.failedCall).callId),
+            attemptId: text(record(data.failedCall).attemptId),
+          },
+        }),
     ...(official &&
     typeof official.score === 'number' &&
     typeof official.adoptionCount === 'number' &&
@@ -200,7 +209,6 @@ export function parseOverview(raw: unknown): ExperimentOverview {
     observedAt: text(data.observedAt),
     usage: data.usage === null ? null : numbers(data.usage),
     limits: numbers(data.limits),
-    output: preview(data.output),
   };
 }
 function parseCall(raw: unknown): CallSummary {
@@ -344,7 +352,7 @@ export function parseMeasurement(raw: unknown): MeasurementSummary {
     metrics: array(data.metrics, parseMetric),
   };
 }
-export const parseMetricRecords = parsePage((raw: unknown): MetricRecord => {
+function parseMetricRecord(raw: unknown): MetricRecord {
   const data = record(raw);
   const item = data.item === null ? null : record(data.item);
   return {
@@ -359,7 +367,8 @@ export const parseMetricRecords = parsePage((raw: unknown): MetricRecord => {
         }
       : null,
   };
-});
+}
+export const parseMetricRecords = parsePage(parseMetricRecord);
 export function parseExperiments(raw: unknown): ExperimentPage {
   return {
     ...parsePage(parseExperiment)(raw),
@@ -886,5 +895,102 @@ export function parseUpdates(raw: unknown): ExperimentUpdates {
     calls: array(data.calls, parseCall),
     candidates: array(data.candidates, parseCandidate),
     measurements: array(data.measurements, parseMeasurement),
+  };
+}
+
+function flag(value: unknown): boolean {
+  if (typeof value !== 'boolean') throw new Error('Invalid Dashboard flag');
+  return value;
+}
+function parseStage(raw: unknown): HarnessStage | null {
+  if (raw === null) return null;
+  const data = record(raw);
+  const variant = text(data.variant);
+  if (
+    variant !== 'Base' &&
+    variant !== 'Invariant' &&
+    variant !== 'Domain' &&
+    variant !== 'Composed'
+  )
+    throw new Error('Invalid version');
+  return { variant, round: text(data.round) };
+}
+export function parseView(raw: unknown): ViewPage {
+  const data = record(raw);
+  const group = data.scoreGroup === null ? null : record(data.scoreGroup);
+  const delivery = record(data.delivery);
+  return {
+    ...parseUpdates(raw),
+    delivery: {
+      candidates: array(delivery.candidates, text),
+      measurementRefs: array(delivery.measurementRefs, text),
+      missingMeasurements: array(delivery.missingMeasurements, text),
+      conflict:
+        delivery.conflict === undefined ? undefined : flag(delivery.conflict),
+      noFeasible:
+        delivery.noFeasible === undefined
+          ? undefined
+          : flag(delivery.noFeasible),
+      finalFeasible:
+        delivery.finalFeasible === undefined
+          ? undefined
+          : flag(delivery.finalFeasible),
+      confirmation:
+        delivery.confirmation === undefined
+          ? undefined
+          : text(delivery.confirmation),
+      baselineRef:
+        delivery.baselineRef === undefined
+          ? undefined
+          : text(delivery.baselineRef),
+      searchBest:
+        delivery.searchBest === undefined
+          ? undefined
+          : text(delivery.searchBest),
+      retestRef:
+        delivery.retestRef === undefined ? undefined : text(delivery.retestRef),
+    },
+    generated: number(data.generated),
+    total: number(data.total),
+    offset: number(data.offset),
+    visible: array(data.visible, text),
+    components: array(data.components, text),
+    rounds: array(data.rounds, text),
+    statuses: array(data.statuses, text),
+    stages: array(data.stages, text),
+    isHarness: flag(data.isHarness),
+    columns: array(data.columns, parseMetric),
+    scoreGroup: group && {
+      name: text(group.name),
+      unit: text(group.unit),
+      comparable: flag(group.comparable),
+    },
+    candidateNames: array(data.candidateNames, (value) => {
+      const row = record(value);
+      return {
+        ref: text(row.ref),
+        name: text(row.name),
+        score: row.score === null ? null : number(row.score),
+        scoreRef: row.scoreRef === undefined ? undefined : text(row.scoreRef),
+        harness: parseStage(row.harness),
+      };
+    }),
+    evaluationNames: array(data.evaluationNames, (value) => {
+      const row = record(value);
+      return {
+        ref: text(row.ref),
+        name: text(row.name),
+        task: nullable(row.task),
+        stage: text(row.stage),
+        harness: parseStage(row.harness),
+      };
+    }),
+    details:
+      data.details === undefined ? undefined : parseDetails(data.details),
+    metrics:
+      data.metrics === undefined
+        ? undefined
+        : array(data.metrics, parseMetricRecord),
+    warning: data.warning === undefined ? undefined : text(data.warning),
   };
 }

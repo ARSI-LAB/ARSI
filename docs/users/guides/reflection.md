@@ -17,12 +17,14 @@ Reflection is off by default. Choose one of these settings in the Recipe.
 | --- | --- |
 | `policy.wikiskill` | Training evidence excludes `baseline`, `baseline_score`, `validate` and `test`. |
 | `policy.gym-rsi` | Training evidence excludes `baseline`, `baseline_score`, `validate` and `promotion`. |
-| `policy.harness2` | Execution evidence after each task with a 3600-second timeout. |
+| `policy.harness2` | Execution evidence after every third task with a 3600-second timeout. |
 | `policy.gepa` | Training evidence from `proposal` and `proposal_evaluation`. |
-| `policy.operator-search` | After `before_metrics_proposal` from metrics round 2 onward, use cumulative training evidence. Tune `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
+| `policy.operator-search` | Use cumulative training evidence after every third `before_metrics_proposal` match. Counting starts in metrics round 2. Tune `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
 | `policy.parameter-agent`, `policy.parameter-grid`, `policy.parameter-optuna` | Runtime defaults, including `loop` and training evidence. |
 
 ## Configuration file reference
+
+Default discovery inspects business plugin bindings. Marking a field in the Policy's own configuration schema does not make it an editable plugin setting. If no targets are available, the Runtime records a skipped cycle with `no editable configuration`.
 
 Omitting `targets` allows edits to settings marked `x-rsi-tunable: true`. Setting `targets` replaces this default. Include `config: '*'` to keep all tunable settings editable. Paths resolve relative to the configuration file. See the [configuration schema](../../../src/contracts/runtime-evolution.ts).
 
@@ -43,7 +45,7 @@ budget: { timeoutSeconds: 3600 }
 | Field | Required | Type / Values | Default | Purpose |
 | --- | --- | --- | --- | --- |
 | `targets` | No | Object | Tunable plugin settings | Explicit grants must be nonempty. |
-| `trigger` | No | Object | `{ on: 'loop', every: 1 }` | Serial Policy boundary and cadence for running Reflection. |
+| `trigger` | No | Object | `{ on: 'loop', every: 3 }` | Serial Policy boundary and cadence for running Reflection. |
 | `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each reflection window. |
 | `goal` | No | Nonempty path string | Built-in [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 nonempty text file describing what Reflection should improve. |
 | `implementation` | No | Object | `reflection.agent` (`contract.reflection`) | Select and configure the Reflection generator plugin. |
@@ -115,16 +117,33 @@ targets:
 
 In `policy/flow.json`, steps inserted after `boundary` can run on the current visit. Steps inserted before it run on the next visit. Completed results are retained. Changed triggers start counting at the next boundary.
 
-Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. For plugin changes, check grants with `plugin_inspect`, prepare the source with `plugin_scaffold`, then run `plugin_build`, `plugin_test` and `plugin_validate`. Call `plugin_bind` after the last edit and inspect `plugin_diff`.
+The Runtime supplies initial `editConstraints.evolutionPermissions` in each Reflection input. The built-in Agent also sees it in the task message and `context/input.json`. Check resource operations, Policy, State, triggers, restore and plugin grants independently. `candidate/manifest.json` describes only resources and configuration. Official evaluation stays immutable.
+
+Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. A null `plugins` disables development. When available, `plugin_inspect` reports permitted contracts, per-binding modes, service and evidence grants, immutable bindings and `remainingSlots` after retained and staged additions. Check `canAddBinding` and refresh the draft ID and snapshot before each `plugin_scaffold` and `plugin_bind`. Run `plugin_build`, `plugin_test` and `plugin_validate` on the source before binding it. Inspect `plugin_diff` after binding. The Runtime rechecks the actual edits and grants at submission.
+
+On POSIX systems you can keep a restrictive `umask` such as `077`. The Runtime applies the declared file modes when it stages a plugin draft. It checks both the contents and the mode of `candidate/plugins/changes.json`. Leave this file unchanged and run `plugin_bind` again after editing the plugin source.
 
 To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
 
+### Share training analysis with a Proposer
+
+The built-in Reflection prompt asks the Agent to check whether earlier edits changed later behavior and compare prompts, Policy, State, plugins and leaving the draft unchanged. Creating a plugin is optional.
+
+For a Policy call to `contract.proposer`, the optional `observations.trainingAnalysis` object accepts `evidenceRefs` and at least one nonempty list of strings from `failureClusters`, `severeRegressions`, `recurringFailures`, `previousAttempts` and `recommendedDirections`. The whole object has an 8192-byte UTF-8 JSON limit. Every reference must identify a successful training measurement of the proposal parent, belong to the experiment and occur in the proposal's own `evidenceRefs`. The Runtime checks the training split and recipient's evidence permissions. Observations grant no new access.
+
+- For one proposal, Reflection with flow access can set the literal object in `policy/flow.json` under `with.observations.trainingAnalysis`. Copy exact references visible in the current Reflection training summary. The Runtime checks the active revision and drops the literal when none of its references apply to a later proposal. Other observations remain available.
+- For repeated analysis, a dynamic plugin can read the cited evidence and return `{ trainingAnalysis: { sourceCallId: context.callId, evidenceRefs, failureClusters } }`. Pass the entire value through `${{ steps.diagnose.output.trainingAnalysis }}` if the step is named `diagnose`. The Runtime checks the upstream call, Policy revision, exact output and authorized read receipts for that attempt.
+
+The file-editing Agent reads the object in `context/input.json`. It should verify findings against training evidence. Reflection's final reply stays in the revision record. Strategy export removes experiment-specific literal findings and preserves expressions that compute fresh analysis. The Runtime verifies provenance and access. It cannot establish that an interpretation is correct.
+
 ### `trigger` fields
+
+With the default cadence, Reflection first runs on the third matching boundary. A shorter run can finish without a revision. For a TypeScript Policy, `loop` counts completed checkpoints. To count only a named checkpoint, set `trigger: { on: after-step, step: round-end }` in the Reflection file. Omit `every` to keep the default of 3.
 
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
 | `trigger.on` | No | `loop` \| `before-step` \| `after-step` | `loop` | `loop` counts completed iterations across top-level loops, including `break` and `continue`. With no top-level loop it matches once before final output evaluation. Declared loops with zero iterations contribute no matches. Step triggers run before input evaluation or after the step result commits, respectively. |
-| `trigger.every` | No | Integer `>= 1` | `1` | Run on every *N*-th matching boundary (for example, `every: 2` runs on matches 2, 4, 6, ...). |
+| `trigger.every` | No | Integer `>= 1` | `3` | Run on every *N*-th matching boundary (for example, `every: 2` runs on matches 2, 4, 6, ...). |
 | `trigger.step` | Conditional | Nonempty step ID string | None | Required for `before-step` and `after-step`, forbidden for `loop`. Must identify one unique serial step. A parallel `foreach` can only be targeted as a whole. |
 
 Memory runs before Reflection when both match the same boundary.
@@ -170,9 +189,11 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
 | `budget.timeoutSeconds` | No | Integer `1`–`2147483` | No local cap | Maximum wall time in seconds for one Reflection invocation. |
-| `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. |
+| `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. The runtime limits projected files to 64 MiB and omits oversized artifacts from inline previews. Smaller configured limits take precedence. Original artifacts remain stored. |
 
 Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Limits and budgets](configuration.md#limits-and-budgets).
+
+Reflection processes authorized execution files one at a time. The default `training` view includes files that fit and records omissions in the evidence index. In `training-summary`, previews share the projection budget with feedback and the index. Use `budget.evidenceBytes` to lower the 64 MiB ceiling. On resume, Reflection reuses the saved snapshot for the same invocation. Later invocations use earlier snapshots to identify calls already observed.
 
 ## Integrate a custom plugin with Reflection
 

@@ -15,11 +15,10 @@
 import type {
   CallSummary,
   CandidateSummary,
-  JsonPreview,
   MeasurementSummary,
   MetricRecord,
-} from '../../api/observation-client.js';
-import type { HarnessStage } from './round-label-model.js';
+} from '../../../contracts/observation.js';
+import type { HarnessStage } from '../../../shared/observation/round-label-model.js';
 
 const policies = new Set([
   'policy.harness2',
@@ -29,39 +28,28 @@ const policies = new Set([
 export interface ComparisonPolicy {
   taskIds: string[];
 }
-export function comparisonPolicy(
-  configuration: JsonPreview | null | undefined,
-): ComparisonPolicy | null {
-  if (!configuration || configuration.truncated) return null;
-  try {
-    const value: unknown = JSON.parse(configuration.text);
-    if (!value || typeof value !== 'object' || !('policy' in value))
-      return null;
-    const policy = value.policy;
-    if (!policy || typeof policy !== 'object' || !('config' in policy))
-      return null;
-    const id = 'id' in policy ? policy.id : 'ref' in policy ? policy.ref : null;
-    if (typeof id !== 'string' || !policies.has(id)) return null;
-    const config = policy.config;
-    if (!config || typeof config !== 'object' || !('dataset' in config))
-      return null;
-    const dataset = config.dataset;
-    if (!dataset || typeof dataset !== 'object' || !('taskIds' in dataset))
-      return null;
-    const ids = dataset.taskIds;
-    if (
-      !Array.isArray(ids) ||
-      !ids.length ||
-      !ids.every(
-        (id): id is string => typeof id === 'string' && id.length > 0,
-      ) ||
-      new Set(ids).size !== ids.length
-    )
-      return null;
-    return { taskIds: ids };
-  } catch {
+export function comparisonFromRecipe(value: unknown): ComparisonPolicy | null {
+  if (!value || typeof value !== 'object' || !('policy' in value)) return null;
+  const policy = value.policy;
+  if (!policy || typeof policy !== 'object' || !('config' in policy))
     return null;
-  }
+  const id = 'id' in policy ? policy.id : 'ref' in policy ? policy.ref : null;
+  if (typeof id !== 'string' || !policies.has(id)) return null;
+  const config = policy.config;
+  if (!config || typeof config !== 'object' || !('dataset' in config))
+    return null;
+  const dataset = config.dataset;
+  if (!dataset || typeof dataset !== 'object' || !('taskIds' in dataset))
+    return null;
+  const ids = dataset.taskIds;
+  if (
+    !Array.isArray(ids) ||
+    !ids.length ||
+    !ids.every((id): id is string => typeof id === 'string' && id.length > 0) ||
+    new Set(ids).size !== ids.length
+  )
+    return null;
+  return { taskIds: ids };
 }
 
 /** Paths are opaque execution-scope keys; step and branch names carry no UI semantics. */

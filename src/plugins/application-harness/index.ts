@@ -12,23 +12,23 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { ApplicationDefinition } from '../../contracts/index.js';
 import {
-  disposeFileApplication,
-  fileApplicationActions,
-  type FileApplication,
-} from '../shared/file-application/files.js';
+  applicationContract,
+  type ApplicationInput,
+  type ApplicationOutput,
+  type OperationDefinition,
+} from '../../contracts/index.js';
 import { configSchema, type HarnessConfig } from './schema.js';
 import { createHarness } from './service.js';
-export const harnessDefinition: ApplicationDefinition<
-  HarnessConfig,
-  FileApplication
+export const harnessDefinition: OperationDefinition<
+  ApplicationInput,
+  ApplicationOutput,
+  HarnessConfig
 > = {
   id: 'application.harness',
   description:
     'Freeze a native resource tree or source checkout and isolate each evaluation.',
+  contract: applicationContract,
   configSchema,
   create: createHarness,
-  actions: fileApplicationActions,
-  dispose: disposeFileApplication,
 };

@@ -48,6 +48,7 @@ export async function describeCatalog(
       id,
       description: policy.description ?? null,
       input_schema: policy.inputSchema,
+      defaultedInputs: Object.keys(policy.inputDefaults),
       output_schema: policy.outputSchema,
       config_schema: policy.configSchema ?? {
         type: 'object',
@@ -58,6 +59,9 @@ export async function describeCatalog(
           binding,
           {
             contract: contract.id,
+            ...(Object.hasOwn(policy.bindingSchemas, binding) && {
+              binding_schema: policy.bindingSchemas[binding],
+            }),
             plugins: catalog.plugins.filter(
               (id) => registry.get(id).contract.id === contract.id,
             ),

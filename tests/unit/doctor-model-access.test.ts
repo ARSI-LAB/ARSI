@@ -127,21 +127,20 @@ for (const status of [401, 403]) {
   });
 }
 
-test('model access distinguishes invalid JSON, invalid lists and an absent model', async (t) => {
+test('model access rejects invalid JSON and malformed model lists', async (t) => {
   const bodies = [
     'not JSON',
     '{}',
     JSON.stringify({ data: [{ id: 'fixture-model' }, { id: 7 }] }),
     JSON.stringify({ data: [{ id: 'fixture-model' }, { id: '   ' }] }),
     JSON.stringify({ data: [{ id: 'fixture-model' }, null] }),
-    JSON.stringify({ data: [] }),
-    JSON.stringify({ data: [{ id: 'another-model' }] }),
   ];
   const baseUrl = await serve(t, (_request, response) =>
     response.end(bodies.shift()),
   );
   const results = [];
-  for (let index = 0; index < 7; index++) {
+  const count = bodies.length;
+  for (let index = 0; index < count; index++) {
     results.push(await probeModelAccess(input(baseUrl)));
   }
   assert.deepEqual(
@@ -152,17 +151,29 @@ test('model access distinguishes invalid JSON, invalid lists and an absent model
       'invalid-model-list',
       'invalid-model-list',
       'invalid-model-list',
-      'model-absent',
-      'model-absent',
     ],
   );
   assert.ok(results.every((result) => result.status === 'failed'));
   assert.match(results[0].reason, /invalid JSON.*base_url/);
   assert.match(results[1].reason, /invalid model list.*data\[\]\.id/);
-  assert.match(
-    results[6].reason,
-    /did not contain "fixture-model".*model name/,
-  );
+});
+
+test('a valid list can omit an alias without proving it unusable', async (t) => {
+  const lists = [[], [{ id: 'another-model' }], [{ id: 'fixture-*' }]];
+  const calls: string[] = [];
+  const baseUrl = await serve(t, (request, response) => {
+    calls.push(request.method + ' ' + request.url);
+    response.end(JSON.stringify({ data: lists.shift() }));
+  });
+  for (const count of [0, 1, 1]) {
+    const result = await probeModelAccess(input(baseUrl));
+    assert.equal(result.status, 'unchecked');
+    assert.equal(result.details.modelCount, count);
+    assert.equal(result.details.modelListed, false);
+    assert.equal(result.details.failure, undefined);
+    assert.match(result.reason, /did not list "fixture-model".*alias/);
+  }
+  assert.deepEqual(calls, Array(3).fill('GET /v1/models'));
 });
 
 test('model access bounds response reading and keeps partial HTTP facts on timeout', async (t) => {

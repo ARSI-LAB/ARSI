@@ -28,7 +28,7 @@ export const gymDefinition: OperationDefinition<
 > = {
   id: 'evaluator.gym',
   description:
-    'Run mode-restricted Gym training evaluations or holdout promotions.',
+    'Use separate evaluate and promote bindings. One promotion can charge two evaluationRuns for sequential challenger and original holdouts. Both modes expand environment references such as ${GYM_BASE_URL} in baseUrl.',
   contract: gymContract,
   configSchema: gymPluginConfigSchema,
   create: (config, context) => createGymOperation(config, context),

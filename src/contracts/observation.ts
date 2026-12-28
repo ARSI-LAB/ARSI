@@ -51,6 +51,7 @@ export interface WatchdogIncident {
   error: string | null;
 }
 export interface ExperimentOverview extends ExperimentSummary {
+  failedCall?: { callId: string; attemptId: string };
   official?: {
     score: number;
     testScore: number | null;
@@ -68,7 +69,6 @@ export interface ExperimentOverview extends ExperimentSummary {
   observedAt: string;
   usage: Record<string, number> | null;
   limits: Record<string, number>;
-  output: JsonPreview | null;
 }
 export interface CallSummary {
   /** Full history key for the attempt currently represented by this row. */

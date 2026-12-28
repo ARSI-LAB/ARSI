@@ -17,24 +17,20 @@ import type { JsonObject } from '../json.js';
 import type { AgentTool } from './agent.js';
 import type { RuntimeContext } from '../runtime/context.js';
 
-export type MemoryCallRef = { origin: string; callId: string };
 export type MemoryInput = {
   origin: string;
   library: string;
-  trigger: 'loop' | 'after-step' | 'experiment-end' | 'backfill';
+  trigger: 'loop' | 'after-step' | 'policy-completed' | 'backfill';
   constraints: JsonObject;
-  callIds?: string[];
-};
-export type MemoryCallResult = MemoryCallRef & {
-  status: 'processed' | 'pending';
-  reason: string;
-  fingerprint: string;
+  sourceSnapshot: string;
+  overview: JsonObject[];
 };
 export type MemoryOutput = {
   status: 'updated' | 'no-change' | 'skipped' | 'failed';
   reason: string;
-  processedRefs: MemoryCallRef[];
-  results?: MemoryCallResult[];
+  taskCount: number;
+  findingCount: number;
+  globalMemoryVersion: string | null;
   warnings?: string[];
 };
 export type MemoryStage = {
@@ -57,60 +53,54 @@ export interface MemoryRuntime {
     invoke: (stage: MemoryStage) => Promise<JsonObject>,
   ): Promise<MemoryOutput>;
 }
-const reference = { type: 'string', minLength: 1 };
-const refFields = { origin: reference, callId: reference };
-export const memoryCallRefSchema = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['origin', 'callId'],
-  properties: refFields,
-};
+
+const text = { type: 'string', minLength: 1 };
+const count = { type: 'integer', minimum: 0 };
+const records = { type: 'array', items: { type: 'object' } };
 export const memoryContract = defineContract({
   id: 'contract.memory',
   input_schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['origin', 'library', 'trigger', 'constraints'],
+    required: [
+      'origin',
+      'library',
+      'trigger',
+      'constraints',
+      'sourceSnapshot',
+      'overview',
+    ],
     properties: {
-      origin: reference,
-      library: reference,
-      trigger: { enum: ['loop', 'after-step', 'experiment-end', 'backfill'] },
+      origin: text,
+      library: text,
+      trigger: { enum: ['loop', 'after-step', 'policy-completed', 'backfill'] },
       constraints: { type: 'object' },
-      callIds: { type: 'array', items: reference, uniqueItems: true },
+      sourceSnapshot: text,
+      overview: records,
     },
   },
   output_schema: {
     type: 'object',
     additionalProperties: false,
-    required: ['status', 'reason', 'processedRefs'],
+    required: [
+      'status',
+      'reason',
+      'taskCount',
+      'findingCount',
+      'globalMemoryVersion',
+    ],
     properties: {
       status: { enum: ['updated', 'no-change', 'skipped', 'failed'] },
-      reason: { type: 'string' },
-      processedRefs: {
-        type: 'array',
-        uniqueItems: true,
-        items: memoryCallRefSchema,
-      },
-      results: {
-        type: 'array',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['origin', 'callId', 'status', 'reason', 'fingerprint'],
-          properties: {
-            ...refFields,
-            status: { enum: ['processed', 'pending'] },
-            reason: { type: 'string' },
-            fingerprint: reference,
-          },
-        },
-      },
-      warnings: { type: 'array', items: { type: 'string' } },
+      reason: text,
+      taskCount: count,
+      findingCount: count,
+      globalMemoryVersion: { type: ['string', 'null'] },
+      warnings: { type: 'array', items: text },
     },
   },
 });
 
-/** Internal Policy calls are executed in the parent Memory scope, without registering tools as plugins. */
+/** Internal stage invocations remain within the parent Memory budget. */
 export const memoryStageContract = defineContract({
   id: 'contract.memory.stage',
   input_schema: {
@@ -120,15 +110,16 @@ export const memoryStageContract = defineContract({
     properties: {
       role: { enum: ['lead', 'analyzer', 'organizer'] },
       task: { type: 'object' },
-      reports: { type: 'array', items: { type: 'object' } },
+      reports: records,
     },
   },
   output_schema: {
     type: 'object',
     properties: {
-      tasks: { type: 'array', items: { type: 'object' } },
-      reviewed: { type: 'boolean' },
-      report: { type: 'string' },
+      tasks: records,
+      findings: records,
+      topics: records,
+      report: text,
     },
   },
 });

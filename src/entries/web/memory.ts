@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { MemoryConflict } from '../../runtime/services/experience-graph.js';
+import { MemoryConflict } from '../../runtime/services/experience-edits.js';
 import type { FastifyInstance } from 'fastify';
 import type { MemoryQuery } from '../../contracts/models/experience.js';
 import {

@@ -199,7 +199,12 @@ test('An unknown terminal call cannot continue', async (t) => {
 test('A crash during a call restarts from the checkpoint and confirms the interrupted receipt', async (t) => {
   const { manager, run, root } = await watchdogFixture(t, {
     step: step('crash'),
+    memory: { configFile: './memory.yaml' },
   });
+  await writeFile(
+    join(root, 'memory.yaml'),
+    JSON.stringify({ dreaming: false }),
+  );
   assert.equal((await run()).status, 'succeeded');
   const incident = await onlyIncident(manager);
   assert.equal(incident.trigger, 'process-exit');
@@ -208,6 +213,15 @@ test('A crash during a call restarts from the checkpoint and confirms the interr
   assert.deepEqual(incident.actions, []);
   assert.equal(incident.settings, undefined);
   assert.equal(incident.replayProgress, 'previous calls succeeded');
+  const dir = join(manager.directory, 'experiments/wd/memory/sessions/default');
+  const index = await readFile(join(dir, 'index.md'), 'utf8');
+  assert.equal(index.match(/\| WatchDogMemory \|/g)?.length, 1);
+  assert.match(
+    index,
+    /WatchDogMemory \| W1 .*retry .*succeeded .*previous calls succeeded/,
+  );
+  const { refs } = JSON.parse(await readFile(join(dir, 'refs.json'), 'utf8'));
+  assert.deepEqual(refs.W1, { type: 'incident', incidentId: incident.id });
   assert.equal(
     await readFile(join(root, 'business.log'), 'utf8'),
     'prepare\nevaluate\nevaluate\n',
@@ -222,7 +236,6 @@ async function memoryFixture(t, config = {}, triggerStep = 'second') {
     join(fixture.root, 'memory.yaml'),
     JSON.stringify({
       trigger: { on: 'after-step', step: triggerStep },
-      recommendation: false,
       evidence: { view: 'execution' },
       implementation: { ref: 'test.watchdog-memory', config },
     }),
@@ -237,7 +250,7 @@ test('A rejected Memory proposal is persisted without invoking the Watchdog Agen
   assert.equal(updates.length, 1);
   const [update] = updates;
   assert.equal(update.status, 'rejected');
-  assert.match(update.result.reason, /out-of-scope/);
+  assert.match(update.result.reason, /Missing verified Memory publication/);
   assert.equal(
     (await manager.facts.read('calls', update.callId)).status,
     'succeeded',

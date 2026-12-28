@@ -32,7 +32,6 @@ const config: MemoryConfig = {
   trigger: { on: 'loop', every: 1 },
   budget: {},
   consumers: [],
-  recommendation: false,
   library: 'test',
   maxMaterialBytes: 1024,
   evidenceView: 'training',

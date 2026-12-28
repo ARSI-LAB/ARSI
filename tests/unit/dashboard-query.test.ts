@@ -154,11 +154,8 @@ test('offline views keep official validation separate from Policy delivery and r
   };
   const memory = {
     library: 'training',
-    status: 'succeeded',
-    reason: 'matched',
-    durationMs: 12,
-    toolCalls: 1,
-    injected: 2,
+    sessionId: 'round-4',
+    version: 'f'.repeat(64),
   };
   await files.write('experiments', 'run', {
     ...experiment,
@@ -174,7 +171,12 @@ test('offline views keep official validation separate from Policy delivery and r
     ...call,
     revisionRef: 'active',
     policyRevisionRef: 'started',
-    metadata: { memory },
+    metadata: {
+      memory,
+      memoryQueries: [
+        { name: 'session_index', status: 'succeeded', input: {}, bytes: 32 },
+      ],
+    },
   });
   const server = await createServer(
     {

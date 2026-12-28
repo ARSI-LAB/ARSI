@@ -96,6 +96,8 @@ import {
 } from '../evolution/activation.js';
 import { exportStrategy, portableRevision } from '../evolution/portable.js';
 import { projectionTransitions } from '../evolution/strategy.js';
+import { PolicySessions } from '../policy/session.js';
+import { SessionStore } from '../storage/session-memory.js';
 import { RuntimeEvolutionCoordinator } from '../evolution/coordinator.js';
 import {
   experimentBindings,
@@ -1041,6 +1043,13 @@ export class Manager {
       const policy = recipe.policy;
       const bindings = experimentBindings(recipe);
       const { reflection, memory } = recipe;
+      const sessionStore = new SessionStore(this.directory, id);
+      const policySessions = new PolicySessions(
+        memory
+          ? (group, command, slot) =>
+              sessionStore.control(facts, group, command, slot)
+          : undefined,
+      );
       const controlAgent =
         limits && reflection && typeof reflection.config.agentRef === 'string'
           ? reflection.config.agentRef
@@ -1094,6 +1103,7 @@ export class Manager {
         bindings: activation.bindings,
         adaptive: {
           policyRejections: policy.isTypescript,
+          sessionId: () => policySessions.current,
           trainingScope: { protocol, training: permittedTraining },
           sources,
           repairs,
@@ -1140,10 +1150,24 @@ export class Manager {
         application: recipe.application.toJSON(),
         ...prepareEvolutionAgents(
           recipe,
-          this.directory,
           events,
-          activation,
-          retryCalls,
+          () => root,
+          (path) => {
+            const prefix = sources?.get(path);
+            const paths = new Set(prefix?.policySources);
+            let base = prefix?.policySourceBase;
+            while (base) {
+              const values = sources?.get(base);
+              for (const key of values?.policySources ?? []) paths.add(key);
+              base = values?.policySourceBase;
+            }
+            return {
+              current: policySessions.current,
+              path,
+              sources: [...paths],
+              branches: prefix?.memoryBranches,
+            };
+          },
         ),
         dispatch,
         deadline:
@@ -1547,12 +1571,14 @@ export class Manager {
       }
       const result = await businessWait(
         executeControlledPolicy(policy, {
+          sessions: policySessions,
           policyExecution: recipe.policyExecution,
           continuation: evolution.strategy?.progress,
           traceSources: sources
-            ? (path, paths, base) => {
+            ? (path, paths, base, branches) => {
                 sources.set(path, {
                   policySources: paths,
+                  ...(memory && branches ? { memoryBranches: branches } : {}),
                   ...(base ? { policySourceBase: base } : {}),
                 });
               }
@@ -1612,6 +1638,7 @@ export class Manager {
       signal.throwIfAborted();
       if (failureCause !== undefined) throw failureCause;
       await dispatch?.wait();
+      await evolution.recordSessions('closed');
       closeBusiness();
       const complete: JsonObject = {
         ...(await this.get(id)),
@@ -1681,7 +1708,7 @@ export class Manager {
       }
       closeBusiness();
       if (terminalSaveAttempted) throw error;
-      await activeCoordinator?.recordPending();
+      await activeCoordinator?.recordSessions('incomplete');
       let previous: JsonObject = {
         id,
         recipeId: recipe.id,

@@ -331,7 +331,7 @@ test('Cargo restores saved task scores, handles a receipt ahead of its checkpoin
   const workspace = fixture.manager.rootDirectory;
   await writeFile(
     join(workspace, 'memory.yaml'),
-    'recommendation: false\ntrigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
+    'trigger: { on: after-step, step: validate }\nimplementation: { ref: test.memory }\n',
   );
   const run = (...flags: string[]) =>
     fixtureCommand(fixture, logging)(

@@ -51,7 +51,7 @@ Before launch, verify that the evaluator actually reruns tasks without cached an
 
 For each task, average its paired differences across repeats. Recompute the overall lift after leaving out each task in turn, removing all its repeats from both sides. If the sign changes, report which task dominates and inspect its baseline variation. Keep the original full-set decision rule. Never drop tasks to improve a score. For example, two positive aggregate pairs can both depend on the same unusually low control score on one task.
 
-Separate confirmation from optimization when Memory or Reflection can consume evaluator calls. Use a fresh evaluation-only experiment with both modules disabled and the frozen resources. Disjoint IDs alone do not prevent automatic consolidation at checkpoints. Count consolidation, diagnosis and recommendation time when reserving the remaining budget.
+Separate confirmation from optimization when Memory or Reflection can consume evaluator calls. Use a fresh evaluation-only experiment with both modules disabled and the frozen resources. Disjoint IDs alone do not prevent automatic consolidation at checkpoints. Count consolidation and diagnosis time when reserving the remaining budget.
 
 The maximum is 13 development batches plus 8 optional held-out batches. Multiply each by its split size. Allow for 4 proposals, per-run and repeated selection, checkpoint overhead and any enabled evolution. Adapt repeat counts and acceptance criteria before observing the results. If the budget is tight, reduce the number of proposals first.
 

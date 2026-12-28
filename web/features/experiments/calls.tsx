@@ -117,75 +117,34 @@ function MemoryActivity({
 }): React.JSX.Element | null {
   const memory = detail?.memory ?? current.memory;
   const queries = detail?.memoryQueries;
-  const findings = detail?.memoryFindings;
-  const reviewing = current.bindingId === '_recommender';
-  if (!memory && !reviewing) return null;
+  if (!memory) return null;
   return (
-    <section
-      aria-label={reviewing ? 'Recommender queries' : 'Memory recommendation'}
-      className="call-metadata call-memory"
-    >
-      {memory ? (
-        <>
-          <h4>Memory recommendation · {memory.status}</h4>
-          <p>{memory.reason}</p>
-          <p className="muted">
-            <a
-              className="text-link"
-              href={route(null, 'memory', undefined, undefined, {
-                library: memory.library,
-              })}
-            >
-              {memory.library}
-            </a>
-            {' · '}
-            {memory.injected} injected · {memory.toolCalls} tool calls ·{' '}
-            {memory.durationMs} ms
-          </p>
-          {findings?.length ? (
-            <details>
-              <summary>Injected findings ({findings.length})</summary>
-              <ol>
-                {findings.map((item) => (
-                  <li key={item.id}>
-                    <a
-                      className="text-link"
-                      href={route(null, 'memory', undefined, undefined, {
-                        library: memory.library,
-                        topic: item.experienceId,
-                      })}
-                    >
-                      {item.topic}
-                    </a>
-                    {item.total !== undefined ? (
-                      <span className="muted">
-                        {' '}
-                        · {item.injected} of {item.total} findings
-                      </span>
-                    ) : null}
-                    <p>{item.finding}</p>
-                    {item.conditions ? <pre>{item.conditions}</pre> : null}
-                    {item.advice ? <p>{item.advice}</p> : null}
-                    <span className="muted">
-                      Updated <Timestamp value={item.updatedAt} />
-                    </span>
-                  </li>
-                ))}
-              </ol>
-            </details>
-          ) : null}
-        </>
-      ) : null}
+    <section aria-label="Memory activity" className="call-metadata call-memory">
+      <h4>Session · {memory.sessionId}</h4>
+      <p className="muted">
+        Global Memory ·{' '}
+        <a
+          className="text-link"
+          href={route(null, 'memory', undefined, undefined, {
+            library: memory.library,
+          })}
+        >
+          {memory.library}
+        </a>
+        {' · '}
+        {memory.version ? (
+          <code title={memory.version}>{memory.version.slice(0, 12)}</code>
+        ) : (
+          'Empty at startup'
+        )}
+      </p>
       <details>
-        <summary>
-          {reviewing ? 'Recommender queries' : 'Agent lookups'} (
-          {queries?.length ?? 0})
-        </summary>
+        <summary>Memory tool calls ({queries?.length ?? 0})</summary>
         {queries?.length ? (
           <ol>
             {queries.map((query, index) => (
               <li key={index}>
-                <code>{query.name}</code> · {query.status}
+                <code>{query.name}</code> · {query.status} · {query.bytes} bytes
                 {query.input !== '{}' ? <pre>{query.input}</pre> : null}
               </li>
             ))}
@@ -214,9 +173,7 @@ function AgentSession({
     ownerAttemptId,
   );
   const memory = useObservation(
-    agent.memory || agent.bindingId === '_recommender' || attempt?.memory
-      ? callPath
-      : null,
+    agent.memory || attempt?.memory ? callPath : null,
     parseCallDetail,
     agent.finishedAt ? null : 4000,
     !!agent.finishedAt,
@@ -277,9 +234,7 @@ function CallPayload({
   const [agentId, setAgentId] = React.useState('');
   const agent = isAgentCall(summary)
     ? summary
-    : (children.find((item) => item.callId === agentId) ??
-      children.find((item) => item.bindingId !== '_recommender') ??
-      children[0]);
+    : (children.find((item) => item.callId === agentId) ?? children[0]);
   const summaryPayload =
     !!summary && /^(selector|application)\./.test(summary.pluginId);
   const result = useObservation(
@@ -415,21 +370,15 @@ function CallPayload({
                   (parent) =>
                     parent.callId === item.parentCallId && isAgentCall(parent),
                 );
-                const reviewing = item.bindingId === '_recommender';
                 const siblings = children.filter(
                   (child) =>
-                    (child.bindingId === '_recommender') === reviewing &&
                     calls.some(
                       (parent) =>
                         parent.callId === child.parentCallId &&
                         isAgentCall(parent),
                     ) === isSubagent,
                 );
-                const label = reviewing
-                  ? 'Recommender'
-                  : isSubagent
-                    ? 'Sub-agent'
-                    : 'Main agent';
+                const label = isSubagent ? 'Sub-agent' : 'Main agent';
                 return (
                   <button
                     key={item.callId}

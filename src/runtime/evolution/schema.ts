@@ -20,6 +20,8 @@ import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import type { JsonSchema } from '../../contracts/index.js';
 import {
   runtimeEvolutionNames,
+  memoryWritersSchema,
+  type MemoryWriters,
   type StrategyPermissions,
   strategyPermissionFields,
   reflectionParameterRulesSchema,
@@ -55,6 +57,7 @@ type RuntimeEvolutionConfig = {
   budget: {
     elapsedWallMs?: number;
     evidenceBytes?: number;
+    tokens?: number;
   };
 };
 export type MemoryConfig = RuntimeEvolutionConfig & {
@@ -63,14 +66,10 @@ export type MemoryConfig = RuntimeEvolutionConfig & {
   shared?: string;
   sharedBranch?: string;
   maxMaterialBytes: number;
-  recommendation:
-    | false
-    | {
-        agentRef: string;
-        limit: number;
-        timeoutSeconds: number;
-        maxToolCalls?: number;
-      };
+  writers?: MemoryWriters;
+  history?: string[];
+  categories?: string[];
+  dreaming?: boolean;
   policy?: JsonObject;
 };
 export type ReflectionConfig = RuntimeEvolutionConfig & {
@@ -144,7 +143,7 @@ export function parseLockedConfig(
         'evidenceView',
         'budget',
         ...(kind === 'memory'
-          ? ['consumers', 'library', 'maxMaterialBytes', 'recommendation']
+          ? ['consumers', 'library', 'maxMaterialBytes']
           : ['targets', 'goal', 'goalFile']),
       ],
       properties: {
@@ -183,6 +182,7 @@ export function parseLockedConfig(
           properties: {
             elapsedWallMs: number,
             evidenceBytes: number,
+            ...(kind === 'memory' ? { tokens: number } : {}),
           },
         },
         ...(kind === 'memory'
@@ -193,22 +193,10 @@ export function parseLockedConfig(
               sharedBranch: text,
               maxMaterialBytes: number,
               policy: { type: 'object' },
-              recommendation: {
-                oneOf: [
-                  { const: false },
-                  {
-                    type: 'object',
-                    additionalProperties: false,
-                    required: ['agentRef', 'limit', 'timeoutSeconds'],
-                    properties: {
-                      agentRef: text,
-                      limit: number,
-                      timeoutSeconds: number,
-                      maxToolCalls: number,
-                    },
-                  },
-                ],
-              },
+              writers: memoryWritersSchema,
+              history: runtimeEvolutionNames,
+              categories: runtimeEvolutionNames,
+              dreaming: { type: 'boolean' },
             }
           : {
               plugins: pluginTargetsSchema,
@@ -242,6 +230,14 @@ export function parseLockedConfig(
     raw,
     'locked ' + kind,
   );
+  const trigger = (raw as MemoryConfig | ReflectionConfig).trigger;
+  if (
+    trigger.on === 'policy-completed' &&
+    (kind !== 'memory' || trigger.every !== 1)
+  )
+    throw new Error('Invalid locked policy-completed trigger');
+  if (kind === 'memory' && trigger.on === 'before-step')
+    throw new Error('Invalid locked Memory trigger');
   if (kind === 'memory') {
     const memory = raw as MemoryConfig;
     if (memory.sharedBranch !== undefined)

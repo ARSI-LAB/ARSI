@@ -23,6 +23,8 @@ import {
   analysisPlanToolSchema,
   parseAnalysisPlan,
   parseReview,
+  organizerToolSchema,
+  parseOrganization,
   reviewToolSchema,
   type MemoryAgentConfig,
 } from './schema.js';
@@ -43,10 +45,7 @@ export const createMemoryAgent: OperationDefinition<
       id: 'prompts',
       reason: 'Restore the bundled Memory role prompts.',
       async check() {
-        const recommender = await prompt('recommender_system');
-        return [...Object.values(prompts), recommender].every((value) =>
-          Boolean(value?.trim()),
-        );
+        return Object.values(prompts).every((value) => Boolean(value?.trim()));
       },
     },
   ]);
@@ -65,7 +64,7 @@ export const createMemoryAgent: OperationDefinition<
             message: [
               prompts[role],
               JSON.stringify({
-                constraints: input.constraints,
+                ...(role === 'lead' ? { constraints: input.constraints } : {}),
                 ...stage.request,
               }),
             ].join('\n\n'),
@@ -89,10 +88,11 @@ export const createMemoryAgent: OperationDefinition<
             {
               description:
                 role === 'analyzer'
-                  ? 'Submit the review of the assigned calls.'
-                  : 'Submit the reconciliation report.',
-              inputSchema: reviewToolSchema,
-              parse: parseReview,
+                  ? 'Report supported findings or return an empty list.'
+                  : 'Submit topic placements and optional category edits.',
+              inputSchema:
+                role === 'organizer' ? organizerToolSchema : reviewToolSchema,
+              parse: role === 'organizer' ? parseOrganization : parseReview,
               validateResult,
             },
           );

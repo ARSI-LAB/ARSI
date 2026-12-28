@@ -807,7 +807,7 @@ test('invalid free-form Agent backend results fail before candidate evaluation',
   }
 });
 
-test('GEPA attaches custom Memory and Reflection from its Recipe and delivers the resulting Memory to the Proposer', async (t) => {
+test('GEPA attaches custom Memory and Reflection from its Recipe and offers optional queries to the Proposer', async (t) => {
   const run = await runGepa({
     evolution: 'custom',
     seed: 11,
@@ -825,15 +825,16 @@ test('GEPA attaches custom Memory and Reflection from its Recipe and delivers th
     await run.manager.dispose();
     await rm(run.root, { recursive: true, force: true });
   });
-  const memory = run.agentCalls[0]!.request.memory;
-  assert.equal(memory?.findings[0]?.finding, 'Compare observed outcomes.');
+  const request = run.agentCalls[0]!.request;
+  assert.ok(!('memory' in request));
+  assert.ok(request.tools?.some((t) => t.name === 'global_index'));
   const calls = await run.manager.facts.list('calls');
   assert.ok(
     calls.some(
       (call) =>
         call.metadata &&
         object(call.metadata).memory &&
-        object(object(call.metadata).memory).status === 'delivered',
+        object(object(call.metadata).memory).sessionId === 'default',
     ),
   );
   assert.equal(
@@ -883,7 +884,9 @@ test('built-in GEPA evolution Agents with authorized prompt access receive only 
   assert.equal(memory.status, 'succeeded', String(memory.error ?? ''));
   const memoryOutput = object(memory.output);
   assert.equal(memoryOutput.status, 'updated');
-  const library = snapshotLibrary(new ExperienceLibrary(run.manager.directory));
+  const library = snapshotLibrary(
+    new ExperienceLibrary(run.manager.directory, 'Harness'),
+  );
   const lesson = library.experiences[0].observations[0];
   assert.equal(
     lesson.finding,
@@ -893,9 +896,7 @@ test('built-in GEPA evolution Agents with authorized prompt access receive only 
   assert.match(sources, /train-example/);
   assert.doesNotMatch(sources, /held-out-example/);
   for (const call of heldOut) {
-    assert.ok(
-      !JSON.stringify(memoryOutput.processedRefs).includes(string(call.callId)),
-    );
+    assert.ok(!sources.includes(string(call.callId)));
     assert.ok(!sources.includes(string(object(call.output).measurementRef)));
   }
   {
@@ -926,20 +927,13 @@ test('built-in GEPA evolution Agents with authorized prompt access receive only 
     );
     assert.match(evidence, /train-example/);
     assert.doesNotMatch(evidence, /held-out-example/);
-    {
-      const receiptPath = `context/evolution/calls/${memory.callId}.json`;
-      assert.ok(
-        Object.hasOwn(project, receiptPath),
-        'Reflection receives the Memory update receipt',
-      );
-      const receipt = object(JSON.parse(string(project[receiptPath])));
-      assert.equal(receipt.callId, memory.callId);
-      assert.equal(receipt.bindingId, '_memory');
-      assert.equal(receipt.status, 'succeeded');
-      const delivered = object(object(agent!.input).memory).findings;
-      assert.ok(Array.isArray(delivered));
-      assert.equal(object(delivered[0]).id, lesson.id);
-    }
+    assert.ok(!evidence.includes(string(memory.callId)));
+    const request = object(agent!.input);
+    assert.equal(request.memory, undefined);
+    assert.ok(
+      Array.isArray(request.tools) &&
+        request.tools.some((t) => object(t).name === 'session_query'),
+    );
     for (const call of heldOut) {
       assert.ok(!evidence.includes(string(call.callId)));
       assert.ok(!evidence.includes(string(object(call.output).measurementRef)));

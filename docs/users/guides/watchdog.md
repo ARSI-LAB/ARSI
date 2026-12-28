@@ -6,6 +6,8 @@ Watchdog is on by default for CLI and SDK runs. If a step fails, the outcome of 
 
 Two consecutive Reflection errors or two rejected Memory runs in one worker trigger a check for that module. Skipped runs and checkpoint replays do not count. The local parser accepts trailing commas without another Agent call. Duplicate fields or other malformed JSON block recovery.
 
+When [Memory](memory.md) is enabled, the Runtime records the incident, decision and replay status in `WatchDogMemory`. An exact historical match adds no advice to the incident prompt. The diagnostic Agent can query authorized records. Only `session.writers.watchdog: true` enables optional notes. A retry decision alone cannot prove recovery.
+
 ## Choose a recovery mode
 
 Set `watchdog` at the top level of the Recipe.

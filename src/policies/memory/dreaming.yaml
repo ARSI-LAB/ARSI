@@ -14,7 +14,7 @@
 
 schemaVersion: rsi.policy/v1
 id: policy.memory.dreaming
-description: Assign committed calls, review related findings concurrently, and organize changes.
+description: Investigate selected Session questions and publish supported findings.
 input_schema: { type: object }
 output_schema: { type: object }
 require:
@@ -29,7 +29,7 @@ steps:
     foreach: ${{ steps.assign.output.tasks }}
     as: task
     key: ${{ task.id }}
-    concurrency: 4
+    concurrency: 1
     steps:
       - id: analyze
         type: invoke
@@ -38,10 +38,19 @@ steps:
           role: analyzer
           task: ${{ task }}
     output: ${{ steps.analyze.output }}
-  - id: organize
-    type: invoke
-    use: stage
-    with:
-      role: organizer
-      reports: ${{ steps.review.output }}
-output: ${{ steps.organize.output }}
+  - id: publish
+    type: if
+    if: ${{ size(steps.assign.output.findings) > 0 || size(steps.review.output) > 0 }}
+    then:
+      steps:
+        - id: organize
+          type: invoke
+          use: stage
+          with:
+            role: organizer
+            reports: ${{ steps.review.output }}
+      output: ${{ steps.organize.output }}
+    else:
+      steps: []
+      output: {}
+output: ${{ steps.publish.output }}

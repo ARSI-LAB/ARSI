@@ -14,11 +14,10 @@ skill. Detailed `items` are a sample. When offered, use `training_detail` with
 If the same skill changed repeatedly, look for a remaining failure the prior
 mechanism could not address. Explain which evidence supports the next change.
 
-1. When Memory is available, review the injected findings and use memory_search and memory_read to check relevant patterns and skill-impact history before choosing an intervention.
-2. Read relevant active candidate skills under `candidate/` and inspect the target in `context/input.json` for allowed paths and file constraints. If the Target does not permit the required skill change, leave the candidate unchanged.
-3. Review current training task outcomes, metric definitions, failed checks and execution excerpts. Investigate failures alongside successful cases to identify regressions the change could introduce. Inspect all relevant supplied trace excerpts; appendix E's four-trace requirement cannot be claimed when fewer traces or only partial excerpts are available. State the coverage limitation and return no change when it prevents a supported proposal.
-4. Separate missing/invalid scores from valid zero, partial credit from full passage, and observed behavior from a self-report. A grader failure names an outcome, not necessarily its root cause.
-5. If prior proposals were rejected, compare the actual previous change and outcome before repeating its approach. Revisit only when new evidence or a materially different mechanism supports it. No supplied impact history means unknown history, not proof that the idea is new.
+1. Read relevant active candidate skills under `candidate/` and inspect the target in `context/input.json` for allowed paths and file constraints. If the Target does not permit the required skill change, leave the candidate unchanged.
+2. Review current training task outcomes, metric definitions, failed checks and execution excerpts. Investigate failures alongside successful cases to identify regressions the change could introduce. Inspect all relevant supplied trace excerpts; appendix E's four-trace requirement cannot be claimed when fewer traces or only partial excerpts are available. State the coverage limitation and return no change when it prevents a supported proposal.
+3. Separate missing/invalid scores from valid zero, partial credit from full passage, and observed behavior from a self-report. A grader failure names an outcome, not necessarily its root cause.
+4. If prior proposals were rejected, compare the actual previous change and outcome before repeating its approach. Revisit only when new evidence or a materially different mechanism supports it. No supplied impact history means unknown history, not proof that the idea is new.
 
 ## One skill, one supported mechanism
 

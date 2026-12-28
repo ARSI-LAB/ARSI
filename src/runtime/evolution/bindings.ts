@@ -18,8 +18,8 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { runtimeEvolutionKinds } from '../../contracts/runtime-evolution.js';
-import { digest, object } from '../../shared/json.js';
-import type { RuntimeEvolutionActivation } from './activation.js';
+import { object } from '../../shared/json.js';
+import type { ReadScope } from './session-reader.js';
 import type { Recipe } from '../loaders/recipe.js';
 import type { ManagedEvents } from '../services/events.js';
 import { MemoryDelivery } from './memory-delivery.js';
@@ -27,9 +27,7 @@ import type { MemoryConfig, ReflectionConfig } from './schema.js';
 import { evolutionAgentBinding } from './validation.js';
 
 export function isEvolutionBinding(name: string): boolean {
-  return (
-    name === '_memory' || name === '_reflection' || name === '_recommender'
-  );
+  return name === '_memory' || name === '_reflection';
 }
 
 /** Only the consolidation plugin receives the scoped stage runner, never its child Agents. */
@@ -85,36 +83,23 @@ export function* savedEvolutionBindings(
   }
 }
 
-/** Keep a distinct receipt for recommendations while using the referenced Agent's live instance. */
 export function prepareEvolutionAgents(
   recipe: Recipe,
-  directory: string,
   events: ManagedEvents,
-  activation: Pick<RuntimeEvolutionActivation, 'bindings' | 'revisionRefs'>,
-  retries?: ReadonlyMap<string, JsonObject>,
-): { preparation?: MemoryDelivery; aliases?: ReadonlyMap<string, string> } {
-  const { memory } = recipe;
-  if (!memory) return {};
+  root: () => RuntimeContext,
+  scope: (path: string) => ReadScope,
+): { preparation?: MemoryDelivery } {
+  if (!recipe.memory) return {};
   const delivery = new MemoryDelivery(
-    memory,
-    directory,
-    (ref) =>
-      digest({
-        ref,
-        binding: activation.bindings[ref],
-        revision: activation.revisionRefs[ref] ?? null,
-      }),
-    retries,
+    recipe.memory,
+    recipe.evidenceDataset,
+    root,
+    scope,
   );
-  const scope = events.prepare('_memoryDelivery', 'last');
-  scope.event.on('rsi/before-agent-invoke', (event, next) =>
+  const hook = events.prepare('_memoryDelivery', 'last');
+  hook.event.on('rsi/before-agent-invoke', (event, next) =>
     delivery.prepare(event, next),
   );
-  events.activate(scope);
-  return {
-    preparation: delivery,
-    aliases: memory.recommendation
-      ? new Map([['_recommender', memory.recommendation.agentRef]])
-      : undefined,
-  };
+  events.activate(hook);
+  return { preparation: delivery };
 }

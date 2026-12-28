@@ -219,11 +219,8 @@ function parseCall(raw: unknown): CallSummary {
       ? {
           memory: {
             library: text(memory.library),
-            status: text(memory.status),
-            reason: text(memory.reason),
-            durationMs: number(memory.durationMs),
-            toolCalls: number(memory.toolCalls),
-            injected: number(memory.injected),
+            version: nullable(memory.version),
+            sessionId: text(memory.sessionId),
           },
         }
       : {}),
@@ -267,31 +264,13 @@ export function parseCallDetail(raw: unknown): CallDetail {
   const data = record(raw);
   return {
     ...parseCall(data),
-    ...(data.memoryFindings
-      ? {
-          memoryFindings: array(data.memoryFindings, (raw) => {
-            const item = record(raw);
-            return {
-              id: text(item.id),
-              experienceId: text(item.experienceId),
-              topic: text(item.topic),
-              finding: text(item.finding),
-              updatedAt: text(item.updatedAt),
-              conditions: nullable(item.conditions),
-              advice: nullable(item.advice),
-              ...(item.total !== undefined
-                ? { total: number(item.total), injected: number(item.injected) }
-                : {}),
-            };
-          }),
-        }
-      : {}),
     ...(data.memoryQueries
       ? {
           memoryQueries: array(data.memoryQueries, (raw) => {
             const query = record(raw);
             return {
               name: text(query.name),
+              bytes: number(query.bytes),
               status: text(query.status),
               input: text(query.input),
             };

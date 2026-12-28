@@ -23,7 +23,7 @@ import { createAgentOpenCode } from '../../src/plugins/agent-opencode/service.js
 import { createAgentDsh } from '../../src/plugins/agent-dsh/service.js';
 import { object, string } from '../../src/shared/json.js';
 import { runtimeTools } from '../../src/runtime/services/agent-execution/runtime-tools.js';
-import { MemoryTools } from '../../src/runtime/evolution/memory-tools.js';
+import { fixtureMemory, fileRequest } from '../helpers/memory-tools.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import {
   agentFixture,
@@ -128,8 +128,8 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
           const listed = await client.listTools();
           assert.deepEqual(listed.tools, [tool, ...memory.tools]);
           const opened = await client.callTool({
-            name: 'material_path',
-            arguments: { ref },
+            name: 'global_query',
+            arguments: fileRequest,
           });
           assert.ok(!opened.isError && Array.isArray(opened.content));
           const file = object(
@@ -200,12 +200,7 @@ for (const backend of ['claude', 'opencode', 'dsh'] as const) {
         view: 'execution',
         text: 'visible evidence',
       });
-      const memory = new MemoryTools({
-        role: 'consumer',
-        lib,
-        config: { evidenceView: 'execution', maxMaterialBytes: 1024 },
-      });
-      memory.grant({ evidence: [ref] });
+      const memory = await fixtureMemory(f.context, [ref]);
       const create = {
         claude: createAgentClaudeCode,
         opencode: createAgentOpenCode,
@@ -256,11 +251,7 @@ for (const [backend, create, option] of [
     async (t) => {
       const f = await agentFixture();
       t.after(f.close);
-      const memory = new MemoryTools({
-        role: 'recommender',
-        lib: new ExperienceLibrary(f.manager.directory, 'fixture'),
-        config: { evidenceView: 'execution', maxMaterialBytes: 1024 },
-      });
+      const memory = await fixtureMemory(f.context, [], 'independent');
       const agent = await create(
         { executable: process.execPath, options: [option] },
         f.context,
@@ -309,11 +300,7 @@ test('concurrent DSH Memory stages start independent sessions with the same bind
   });
   t.after(f.close);
   const run = async (callId: string) => {
-    const memory = new MemoryTools({
-      role: 'analyzer',
-      lib: new ExperienceLibrary(f.manager.directory, 'fixture'),
-      config: { evidenceView: 'execution', maxMaterialBytes: 1024 },
-    });
+    const memory = await fixtureMemory(f.context, [], 'independent');
     const directory = join(f.root, callId);
     await mkdir(directory);
     const scope = f.context.extend({

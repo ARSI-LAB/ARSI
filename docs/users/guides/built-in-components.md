@@ -118,7 +118,7 @@ Before committing a new candidate, the Application checks the actual file change
 
 ### Memory
 
-`memory.experience` runs the Dreaming Policy to consolidate business calls in a project library. Later Agents can receive recommended findings and look up evidence. WikiSkill reviews after `train`. Harness² selects execution material and excludes the selector from delivery. See the [Memory guide](memory.md).
+`memory.experience` runs Dreaming at normal completion by default. Agents can query Session records and the pinned Global library on demand. WikiSkill excludes held-out steps. Harness² uses execution material and excludes its selector from tool delivery. See the [Memory guide](memory.md).
 
 ### Reflection
 

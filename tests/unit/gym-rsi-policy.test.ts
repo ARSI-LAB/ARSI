@@ -87,10 +87,13 @@ test('WikiSkill and Gym defaults exclude held-out evidence without granting Prop
     const recipe = await Recipe.fromJSON(declaration, registry, { sourcePath });
     assert.deepEqual(recipe.reflection?.targets, {});
     assert.deepEqual(recipe.memory?.trigger, {
-      on: 'after-step',
-      step: 'train',
+      on: 'policy-completed',
       every: 1,
     });
+    assert.equal(recipe.memory?.library, 'Harness');
+    assert.ok(
+      recipe.memory?.categories?.includes('Troubleshooting & Recovery'),
+    );
     for (const capability of [recipe.memory, recipe.reflection]) {
       assert.equal(capability?.evidenceView, 'training');
       const excluded = new Set(

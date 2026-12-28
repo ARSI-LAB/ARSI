@@ -163,7 +163,7 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 
 **Memory 与留出集隔离**
 
-`excludeBindings: [memory]` 从证据窗口中排除整理回执。Memory 开启时，无论是否收到推荐，Reflection 都会获得相同的使用指导和只读工具。需要隔离时请分库。Reflection 的证据窗口为空时跳过本次生成。
+`excludeBindings: [memory]` 从证据窗口中排除整理回执。启用 Memory 时，Reflection 可以主动查询两层记录。框架自动记录生效的修改。在 Memory 配置中设置 `session.writers.reflection: true` 可授权补充笔记。需要隔离的工作负载使用不同经验库。Reflection 证据窗口为空时跳过生成。
 
 算子搜索的训练视图会提供获准访问的轮次摘要正文。摘要生成器、提案、修复、测量和决定都需在授权范围内。可通过调用索引中的 `summaryPath` 查阅。完成的性能采集通过 `OPERATOR_PROFILE` 诊断提供实测内核信息。
 

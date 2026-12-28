@@ -80,7 +80,7 @@ Plugins can use [Runtime evidence services](../../../src/runtime/services/facts/
 
 ## Plugin self-evolution
 
-Memory consolidates findings in a named project library and provides recommendations and lookup tools to eligible Agents. Reflection revises selected plugin resources. Policies and Recipes can select external files for triggers, evidence and targets.
+Memory derives Session indexes from experiment facts and publishes supported findings to a versioned Global library. Eligible Agents query both on demand. Reflection revises selected plugin resources. Policies and Recipes can select files for triggers, evidence and targets.
 
 Follow the [Memory guide](../guides/memory.md) and [Reflection guide](../guides/reflection.md) for configuration and how updates affect later execution. See [built-in components](../guides/built-in-components.md) for available implementations.
 

@@ -91,6 +91,8 @@ Reflection 直接修改授权的草稿 `candidate/policy/policy.ts`，用户工�
 
 配置 Reflection 和 Memory 时，在 `after-step` 触发器中用检查点名称指定运行时机。用 `evidence.includeBindings` 或 `evidence.excludeBindings` 按绑定筛选调用。`includeSteps` 和 `excludeSteps` 只接受 YAML 步骤 ID。
 
+用 `await ctx.session.start('round-4')` 和 `await ctx.session.end()` 将调用分组，分组与 checkpoint 相互独立。不标记时整个 Policy 共用一个默认 Session。`await ctx.memory.write({ id: 'plan', text: 'Check short requests.' })` 可以追加确定性的笔记。切换 Session 状态前，先等待并发调用完成。详见 [Memory](memory_zh.md#在-typescript-中划分-session)。
+
 Dashboard 在修订历史中将源码变更标为 `policy.ts`。TS Policy 暂不支持流程图和数据图。
 
 ### 用自己的 Agent 编写并检查
@@ -168,7 +170,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # 当前共享状态
 - 通过 `steps.<id>.status` 判断能否读取步骤输出。`unavailable` 状态会提供 `reason`；`foreach` 的状态为 `partial` 时，可按索引读取成功项。
 - `application.initialCandidate` 标识初始候选，`application.config` 提供已校验的 Application 配置，`loop.index` 表示当前迭代索引。续跑时可以修改 Application 配置，但由该配置决定的 Policy 初始状态值须保持一致。
 
-配置 `after-step` 时使用串行步骤 ID。Runtime 登记业务调用并从[所选经验库](memory_zh.md)交付发现，Policy 无需记录 Memory 状态或输出字段。
+配置 `after-step` 时使用串行步骤 ID。Runtime 记录业务调用并提供[所选经验库](memory_zh.md)的查询工具。Policy 无需记录 Memory 状态或输出字段。
 
 ### 保存状态与并行执行
 

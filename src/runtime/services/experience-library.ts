@@ -32,7 +32,7 @@ import {
   MemoryReads,
   writeExperience,
   type WriteReceipt,
-} from './experience-graph.js';
+} from './experience-edits.js';
 
 export { browseLibrary } from '../storage/experience-library.js';
 
@@ -44,13 +44,10 @@ export function libraryMaterial(
 ): MemoryMaterial {
   const lib = new ExperienceLibrary(directory, library);
   if (
-    !lib.read((db) =>
-      db
-        .prepare(
-          `SELECT 1 FROM experiences, json_each(observations) AS obs,
-      json_each(obs.value,'$.evidence') AS evidence WHERE evidence.value=? LIMIT 1`,
-        )
-        .get(ref),
+    !lib.read((state) =>
+      state.topics.some((t) =>
+        t.observations.some((f) => f.evidence?.includes(ref)),
+      ),
     )
   )
     throw new Error(
@@ -64,12 +61,17 @@ function dashboardWrite(reads: MemoryReads, raw: unknown): MemoryWrite {
   const { op, library, ...item } = fields(raw);
   if (library !== undefined) nonempty(library, 'Library');
   if (op === 'create') {
-    fields(item, ['topic', 'keywords', 'first']);
+    fields(item, ['topic', 'keywords', 'category', 'summary', 'first']);
     const observation = readFinding(item.first);
     if (observation.evidence)
       throw new Error('Do not add evidence in the editor.');
     return {
-      ...readTopic({ topic: item.topic, keywords: item.keywords }),
+      ...readTopic({
+        topic: item.topic,
+        keywords: item.keywords,
+        category: item.category,
+        summary: item.summary,
+      }),
       changes: [{ op: 'add_observation', observation }],
     };
   }
@@ -117,44 +119,6 @@ function dashboardWrite(reads: MemoryReads, raw: unknown): MemoryWrite {
         set: readFindingPatch(patch),
         removeEvidence: value.evidence?.filter((ref) => !keep.includes(ref)),
       };
-      break;
-    }
-    case 'link': {
-      fields(item, ['id', 'to', 'newTo', 'before', 'after']);
-      const to = nonempty(item.to, 'Link target');
-      reads.observe(id, {
-        relations:
-          before === undefined
-            ? []
-            : [{ to, reason: nonempty(before, 'Original reason') }],
-      });
-      if (item.newTo !== undefined) {
-        if (before === undefined || after === undefined)
-          throw new Error(
-            'Retarget an existing link with its original and new reason.',
-          );
-        const newTo = nonempty(item.newTo, 'New link target');
-        if (newTo === to) throw new Error('Choose a different target.');
-        return {
-          id,
-          changes: [
-            { op: 'remove_relation', to },
-            {
-              op: 'upsert_relation',
-              to: newTo,
-              reason: nonempty(after, 'Reason').trim(),
-            },
-          ],
-        };
-      }
-      change =
-        after === undefined
-          ? { op: 'remove_relation', to }
-          : {
-              op: 'upsert_relation',
-              to,
-              reason: nonempty(after, 'Reason').trim(),
-            };
       break;
     }
     default:

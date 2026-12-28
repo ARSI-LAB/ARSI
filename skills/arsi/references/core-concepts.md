@@ -11,7 +11,7 @@
 
 A Candidate identifies immutable content (`artifactRef`) and parent lineage. An Instance leases execution resources for that Candidate. A Measurement identifies candidate, evaluation conditions, metric definitions/values and evidence; existence of a candidate does not mean it has been evaluated. Keep selected candidate and measurement together.
 
-Memory consolidates experiment calls into findings in a named project library. Eligible `ctx.invokeAgent` calls receive recommendations and can search that library. Reflection proposes revisions to plugin resources. The Runtime records per-call consolidation results and validates and activates revisions. Verify improvement with comparable evaluations.
+Memory records Session facts and exposes on-demand queries over a pinned Global library. Default Dreaming reviews Session overviews when the Policy completes. Reflection proposes plugin revisions. The Runtime verifies publication and activates accepted changes. Check actual use and compare evaluations.
 
 In an embedded host, load or register extensions, assemble the Recipe with `Recipe.load`, and await `manager.run()`. Inspect the result, facts and cleanup before disposing the host. Use `arsi doctor` in the intended execution environment for prerequisite checks. The [SDK](programmatic.md) can supervise the experiment using the same Recipe as [`arsi run`](cli.md). The [dashboard](web.md) reads the experiment records. There are no saved-Recipe CRUD, preview tokens, pause/continue or `runs.start` APIs.
 

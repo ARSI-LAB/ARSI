@@ -59,14 +59,18 @@ export function stringList(value: unknown, label: string): string[] {
   return value.map((item) => nonempty(item, label));
 }
 
-/** Match the ASCII-only case folding of SQLite's NOCASE unique index. */
+/** Use the same ASCII case folding for local writes, imports and Git merges. */
 export function topicKey(topic: string): string {
-  return topic.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+  return topic.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 }
 
 export function readTopicPatch(value: unknown): Partial<Topic> {
-  const item = fields(value, ['topic', 'keywords']);
+  const item = fields(value, ['topic', 'keywords', 'category', 'summary']);
   const result: Partial<Topic> = {};
+  if (item.category !== undefined)
+    result.category = nonempty(item.category, 'Category').trim();
+  if (item.summary !== undefined)
+    result.summary = nonempty(item.summary, 'Summary').trim();
   if (item.topic !== undefined)
     result.topic = nonempty(item.topic, 'Topic').trim();
   if (item.keywords !== undefined)
@@ -78,9 +82,11 @@ export function readTopicPatch(value: unknown): Partial<Topic> {
   return result;
 }
 export function readTopic(value: unknown): Topic {
-  const { topic, keywords } = readTopicPatch(value);
+  const { topic, keywords, category, summary } = readTopicPatch(value);
   return {
     topic: nonempty(topic, 'Topic'),
+    ...(category ? { category } : {}),
+    ...(summary ? { summary } : {}),
     ...(keywords?.length ? { keywords } : {}),
   };
 }

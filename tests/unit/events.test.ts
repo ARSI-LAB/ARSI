@@ -385,7 +385,10 @@ test('asynchronous Memory consolidation observer failures are diagnostics', asyn
     experimentId: 'experiment',
     evolutionId: 'run',
     library: 'default',
-    processedRefs: [{ origin: 'experiment', callId: 'call' }],
+    sourceSnapshot: 'snapshot',
+    taskCount: 1,
+    findingCount: 1,
+    globalMemoryVersion: 'v1',
   };
   add('observer', (event) => {
     event.on('rsi/memory-consolidated', async (info) => {

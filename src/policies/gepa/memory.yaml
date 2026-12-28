@@ -1,2 +1,10 @@
+library: Harness
+categories:
+  - Task Understanding
+  - Planning & Execution
+  - Context Management
+  - Verification & Delivery
+  - Agent Collaboration
+  - Troubleshooting & Recovery
 evidence:
   includeSteps: [proposal, proposal_evaluation]

@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import type { JsonObject } from '../../contracts/index.js';
-import type { MemoryCallRef } from '../../contracts/plugin-types/memory.js';
 import { parseConfig } from '../../shared/schema.js';
 
 export type MemoryAgentConfig = { agentRef: string; policyRef: string };
@@ -28,119 +27,109 @@ export const configSchema: JsonObject = {
   },
 };
 
-type Task = {
-  calls: MemoryCallRef[];
-  focus: string;
-  compare?: MemoryCallRef[];
-  experienceIds?: string[];
-  observationIds?: string[];
+const ids = { type: 'array', items: text, uniqueItems: true };
+const loadTask = {
+  type: 'object',
+  required: ['id', 'question', 'sessions'],
+  additionalProperties: false,
+  properties: { id: text, question: text, sessions: { ...ids, minItems: 1 } },
 };
-
-function field(description: string, strict: boolean) {
-  return { ...(strict ? text : { type: 'string' }), description };
-}
-
-// Keep constraints unsupported by some tool backends in the local parser.
-function analysisPlanSchema(strict: boolean): JsonObject {
-  const reference = {
+const findings = {
+  type: 'array',
+  items: {
     type: 'object',
     additionalProperties: false,
-    required: ['origin', 'callId'],
+    required: ['finding', 'conditions', 'evidence'],
     properties: {
-      origin: field('Experiment ID copied from the current batch.', strict),
-      callId: field(
-        'Call ID paired with that origin in the current batch.',
-        strict,
-      ),
-    },
-  };
-  const ids = (description: string) => ({
-    type: 'array',
-    description,
-    items: strict ? text : { type: 'string' },
-    ...(strict ? { uniqueItems: true } : {}),
-  });
-  return {
-    type: 'object',
-    additionalProperties: false,
-    required: ['tasks'],
-    properties: {
-      tasks: {
-        type: 'array',
+      finding: text,
+      conditions: {
+        type: 'object',
+        minProperties: 1,
         description:
-          'Review tasks covering every supplied call. Reuse calls across tasks only for distinct questions.',
-        items: {
-          type: 'object',
-          additionalProperties: false,
-          required: ['calls', 'focus'],
-          properties: {
-            calls: {
-              type: 'array',
-              description:
-                'Calls assigned to this Analyzer for evidence review. Assign at least one.',
-              items: reference,
-              ...(strict ? { minItems: 1 } : {}),
-            },
-            focus: field(
-              'The question and conditions the Analyzer should verify.',
-              strict,
-            ),
-            compare: {
-              type: 'array',
-              description:
-                'Other calls in this batch used only for comparison. They do not count as assigned.',
-              items: reference,
-            },
-            experienceIds: ids(
-              'Existing topics relevant to this investigation.',
-            ),
-            observationIds: ids(
-              'Existing findings to compare with the assigned calls.',
-            ),
+          'Observed conditions such as model, framework, hardware, dtype, shape or scope.',
+      },
+      advice: text,
+      evidence: {
+        ...ids,
+        minItems: 1,
+        description:
+          'Evidence keys returned by session_query for actual reads.',
+      },
+    },
+  },
+};
+export const analysisPlanToolSchema: JsonObject = {
+  type: 'object',
+  required: ['tasks', 'findings'],
+  additionalProperties: false,
+  properties: { tasks: { type: 'array', items: loadTask }, findings },
+};
+export const reviewToolSchema: JsonObject = {
+  type: 'object',
+  required: ['findings'],
+  additionalProperties: false,
+  properties: { findings, report: text },
+};
+export const organizerToolSchema: JsonObject = {
+  type: 'object',
+  required: ['topics', 'report'],
+  additionalProperties: false,
+  properties: {
+    report: text,
+    categories: {
+      ...ids,
+      description: 'Optional complete list of categories after reorganization.',
+    },
+    topics: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['id', 'topic', 'summary', 'category', 'findings'],
+        properties: {
+          id: text,
+          topic: text,
+          category: text,
+          summary: text,
+          keywords: ids,
+          findings: {
+            ...ids,
+            description:
+              'IDs of supplied findings to add here. Omit duplicates.',
+          },
+          move: {
+            ...ids,
+            description:
+              'Existing finding IDs to move here without changing evidence.',
+          },
+          merge: {
+            ...ids,
+            description:
+              'Existing topic IDs to merge into this topic, retaining every finding.',
           },
         },
       },
     },
-  };
-}
-function reviewSchema(strict: boolean): JsonObject {
-  return {
-    type: 'object',
-    additionalProperties: false,
-    required: ['reviewed', 'report'],
-    properties: {
-      reviewed: {
-        type: 'boolean',
-        description:
-          'True when complete, even without edits. False leaves work pending.',
-      },
-      report: field(
-        'Summarize what you verified or changed and why any work remains.',
-        strict,
-      ),
-    },
-  };
-}
-export const analysisPlanToolSchema = analysisPlanSchema(false);
-export const reviewToolSchema = reviewSchema(false);
-const strictPlan = analysisPlanSchema(true);
-const strictReview = reviewSchema(true);
-
-export function parseAnalysisPlan(input: JsonObject): {
-  tasks: (Task & { id: string })[];
-} {
-  const { tasks } = parseConfig<{ tasks: Task[] }>(
-    strictPlan,
+  },
+};
+export function parseAnalysisPlan(input: JsonObject): JsonObject {
+  return parseConfig<JsonObject>(
+    analysisPlanToolSchema,
     input,
     'Memory Lead plan',
   );
-  return {
-    tasks: tasks.map((task, index) => ({ ...task, id: 'task-' + (index + 1) })),
-  };
 }
-
-type Review = { reviewed: boolean; report: string };
-
-export function parseReview(input: JsonObject): Review {
-  return parseConfig<Review>(strictReview, input, 'Memory review');
+export function parseReview(input: JsonObject): JsonObject {
+  return parseConfig<JsonObject>(
+    reviewToolSchema,
+    input,
+    'Memory investigation',
+  );
+}
+export function parseOrganization(input: JsonObject): JsonObject {
+  return parseConfig<JsonObject>(
+    organizerToolSchema,
+    input,
+    'Memory publication',
+  );
 }

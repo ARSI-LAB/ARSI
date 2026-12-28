@@ -2,7 +2,7 @@
 
 Use this workflow for new optimization campaigns and follow-up stages. Reviewing a skill does not authorize executing its example campaign.
 
-Estimate the wall time of a complete decision from the pilot. Include evaluator work, proposals, verification, recommendation, consolidation, reflection and recovery. Count nested calls once and account for concurrency. Before each new batch reserve time for the final checkpoint, pending consolidation and frozen confirmation. If time runs short, reduce exploratory trials first and report missing pairs. See [evaluation stability](evaluation-stability.md).
+Estimate the wall time of a complete decision from the pilot. Include evaluator work, proposals, verification, consolidation, reflection and recovery. Count nested calls once and account for concurrency. Before each new batch reserve time for the final checkpoint, final consolidation and frozen confirmation. If time runs short, reduce exploratory trials first and report missing pairs. See [evaluation stability](evaluation-stability.md).
 
 ## Translate the request
 
@@ -82,13 +82,13 @@ The CLI `run` command remains independent of doctor. This review is the skill's 
 
 After the readiness review and execution authorization, establish a measured, correct baseline before search. Use small stages for feasibility, baseline/profile, a specific bottleneck, combination/regression checks and final end-to-end acceptance. Set explicit per-stage rounds, evaluation and model budgets, elapsed bounds and cleanup reserve; include baseline and failed evaluations in estimates.
 
-When Memory is enabled, allow time for pending calls to be consolidated at Policy completion. Estimate this separately from resource cleanup using observed consolidation durations. A Policy can return its decision before the experiment finishes. If the deadline interrupts that last cycle, check the experiment status, Policy result, Memory receipt and individual write outcomes separately. An unfinished receipt does not establish that no writes occurred. Reconcile those effects before considering replay.
+When Dreaming is enabled, reserve time for the final review separately from cleanup. If interrupted, inspect the recorded source snapshot, completed stages and publication receipt before a retry. A failed review does not advance the last successful snapshot.
 
 Before each attempt read historical evidence and write the bottleneck, hypothesis, proposed change and expected effect. Prefer one interpretable change or a justified coupled set. Record candidate lineage, change, profile, correctness, performance, environment, usage and conclusion. After failure, classify infrastructure, correctness, capacity, noise or hypothesis failure; refine within a bounded budget. Revisit a failed approach only with a stated changed condition or new evidence.
 
 Across stages explicitly materialize the selected candidate as the next baseline with its provenance and Target scope. Do not assume unrelated experiments share incumbent state. Preserve the best correct implementation and its comparable measurement, even when the latest attempt fails. Keep final acceptance workloads separate from learning feedback when the chosen algorithm requires it.
 
-For enabled Memory or Reflection, observe the effective triggers and evidence filters. Change them only on [explicit request](recipes.md#memory-and-reflection). Check that subsequent calls received the intended findings or plugin revision. Verify writing, loading, delivery and actual later use before claiming online evolution. An outer agent may read persisted experience between stages without claiming the inner Policy performs Memory or Reflection.
+For enabled Memory or Reflection, observe the effective triggers and evidence filters. Change them only on [explicit request](recipes.md#memory-and-reflection). Check that subsequent calls queried the intended finding or received the plugin revision. Verify writing, loading, delivery and actual later use before claiming online evolution. An outer agent may read persisted experience between stages without claiming the inner Policy performs Memory or Reflection.
 
 ## Stop and deliver
 

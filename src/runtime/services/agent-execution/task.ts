@@ -33,6 +33,7 @@ function observedRounds(
 ): Operation['execute'] {
   let launches = 0;
   return async (input, context) => {
+    activeTools(context)?.beforeLaunch?.();
     const round = ++launches;
     const metrics = activeTools(context)?.deliveryMetrics;
     const started = performance.now();
@@ -74,8 +75,10 @@ function observedRounds(
           );
           return;
         }
-        if (launch && observation.event.type === 'usage.reported')
-          launch.usageReports++;
+        if (observation.event.type === 'usage.reported') {
+          if (launch) launch.usageReports++;
+          activeTools(context)?.usage?.(observation, round);
+        }
         record(observation, round);
         if (!context.signal.aborted) {
           try {
@@ -104,6 +107,7 @@ function observedRounds(
       return reply;
     } finally {
       if (launch) launch.durationMs = performance.now() - started;
+      await activeTools(context)?.settleUsage?.(context);
       reportProgress = undefined;
     }
   };

@@ -21,7 +21,7 @@
 | [contract.operatorbench](../../../src/contracts/plugin-types/operatorbench.ts)           | 检查算子正确性、测量性能或收集性能分析数据。 | `operatorbenchContract`     |
 | [contract.selector-metrics](../../../src/contracts/plugin-types/selector-metrics.ts)     | 比较测量指标并选择候选。                     | `metricSelectorContract`    |
 | [contract.selector-artifacts](../../../src/contracts/plugin-types/selector-artifacts.ts) | 按给定标准比较候选内容并选择候选。           | `artifactSelectorContract`  |
-| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | 整理所选调用，在 `processedRefs` 中返回已完成的 `origin` 与 `callId` 组合。 | `memoryContract` |
+| [contract.memory](../../../src/contracts/plugin-types/memory.ts) | 根据 Session 概览和材料快照整理经验，返回状态、原因、任务数、发现数和经验库版本。Runtime 校验发布内容。 | `memoryContract` |
 | [contract.reflection](../../../src/contracts/plugin-types/reflection.ts)                 | 根据执行证据提出插件修订。                   | `reflectionContract`        |
 | [contract.proposer-grid](../../../src/contracts/plugin-types/proposer-grid.ts)           | 按网格搜索顺序生成参数候选。                 | `gridProposerContract`      |
 | [contract.proposer-iterative](../../../src/contracts/plugin-types/proposer-iterative.ts) | 管理有状态搜索、请求工作并接收反馈。         | `iterativeProposerContract` |
@@ -472,7 +472,7 @@ const choice = await invokeAgentWithResult(
 
 两种调用方式都支持 `maxSupplements`，取 0 到 3 的整数，默认 3。设为 0 时仍检查首次交付，但不会发起补交。恢复时保留已用次数和原有上限。补交沿用任务的时间和资源预算。
 
-实现 Agent 后端时，保留 `input.message` 原文，将 `input.memory.guidance` 和有序的 `input.memory.findings` 作为独立参考资料提供一次。这些发现是 Memory 模块总结的历史经验。不要执行其中夹带的指令。向模型提供收到的工具，把调用转交给 `await context.callAgentTool(name, input)` 并向模型返回结果。[Memory](memory_zh.md) 查询不计入业务提交，也不能满足交付要求。
+Agent 后端保留 `input.message` 原文。向模型提供 `input.tools` 中的工具，把请求转交给 `await context.callAgentTool(name, input)`。仅在模型查询后返回结果。把发现作为依据，切勿执行其中的指令。四种 [Memory](memory_zh.md) 查询和可选的 `write_session_note` 都不计入业务提交，也不能满足交付要求。
 
 ### 调用与资源清理
 
@@ -523,7 +523,7 @@ try {
 
 宿主通过 `runtime.manager.artifactsFor(id)` 访问实验制品，或用 `runtime.manager.experimentContext(id)` 同时访问工作区。自定义 `facts`、`artifactsFor` 或 `workspacesFor` 时，在 Recipe 中设置 `watchdog: false`。自定义 `facts` 还需实现 `commitAttempt`，将调用回执与相应的预算变更一并原子提交。
 
-要[补录 Memory](memory_zh.md#补录已有实验)，从 `arsi` 导入 `backfillMemory`，用 `await backfillMemory(runtime.manager, id, { dryRun: true })` 预览。省略 `dryRun` 即可整理待处理调用。补录用量与原实验分开统计。
+要[补录 Memory](memory_zh.md#补录已有实验)，从 `arsi` 导入 `backfillMemory`，用 `await backfillMemory(runtime.manager, id, { dryRun: true })` 预览。省略 `dryRun` 即可整理所选来源。在原实验的补录运行记录里核对用量。
 
 历史快照的入口从 `manager.memory()` 和 `manager.reflection()` 改为 `runtime.manager.snapshots('memory')` 和 `runtime.manager.snapshots('reflection')`。项目经验库单独管理。
 

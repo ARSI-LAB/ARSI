@@ -143,7 +143,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `bindings`      | 否   | 指定流程中各动作使用的插件与配置。       | 键名与所选 Policy 的 `require` 一致。Policy 按这些名称使用插件，Recipe 通过对应条目的 `plugin` 和 `config` 指定具体实现与参数。                                                                                                             |
 | `delivery` | 否 | 要求最终候选有对应的测量结果。 | 用 JSON 指针指定输出中的候选及其测量结果，如 `{ candidateRef: /candidateRef, measurementRef: /measurementRef }`。 |
 | `budget`        | 否   | 设置实验的调用次数、运行时长等上限。     | 如 `evaluationRuns: 20`、`elapsedWallMs: 21600000`；详细字段见[限制与预算](#限制与预算)。                                                                                                                                                   |
-| `memory`        | 否   | 按边界更新经验。                         | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。                                                                                                                                                                   |
+| `memory`        | 否   | 启用 Session 记录和 Global 查询。                         | 使用布尔值或 `{ configFile: ./memory.yaml }`。见 [Memory](memory_zh.md)。                                                                                                                                                                   |
 | `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
 | `reflection` | 否 | 启用 [Reflection](reflection_zh.md)。 | 默认关闭。设为 `true` 可修改插件标记为可调的配置，或用 `{ configFile: ./reflection.yaml }` 指定修改范围。 |
 | `evolutionScope` | 否 | 限定插件修改范围。 | 用 `plugins.create` 和 `plugins.bindings` 授权新增和修改，用 `plugins.immutable` 冻结绑定或实现。 |
@@ -318,7 +318,7 @@ Codex 和 TRAE CLI 的原生参数分别见 `codex app-server --help` 和 `traec
 
 交付文件时，Agent 在准备好的工作区启动新会话。请省略续接会话或切换工作区的原生参数，例如 DSH 的 `--session-id`、OpenCode 的 `--session` 和 Claude Code 的 `--worktree`。
 
-整理和推荐经验时，Claude Code、DSH 和 OpenCode 分别启动独立会话。它们在解析参数值之前就会忽略绑定中指定的会话，因此无需设置只用于旧会话 ID 的环境变量。同一次调用需要补交结果时，Runtime 仍可续接该调用自己的会话。
+Dreaming 整理经验时，Claude Code、DSH 和 OpenCode 分别启动独立会话。它们在解析参数值之前就会忽略绑定中指定的会话，因此无需设置只用于旧会话 ID 的环境变量。同一次调用需要补交结果时，Runtime 仍可续接该调用自己的会话。
 
 启用 Memory 工具后，即使任务只读，Claude Code 和 OpenCode 也需要使用准备好的工作区。请移除 `--worktree`、`--dir` 等切换工作区的参数。接入 Memory 的业务任务还应省略 `--resume`、`--session` 等续接会话的参数，即使旧会话属于同一项目。
 
@@ -376,7 +376,7 @@ arsi run path/to/recipe.yaml
 其他情况为 `null`。预算耗尽原因记录在实验顶层，并通过 `partialOutput` 保留最后
 已提交的当前最优结果。
 
-Parameter Agent 的 Proposer 默认用 `training-summary` 读取吞吐量和延迟。默认情况下，Memory 每轮执行，显式启用的 Reflection 每三轮执行一次。两者复用声明的 `agent` 绑定，默认使用 `training`。要限制为纯执行材料，可像 Harness² 一样设置 `evidence: { view: execution }`。Memory 的 `training-summary` 只提供训练反馈汇总。需要隔离经验正文时应分库。Recipe 可用 `memory: false` 或 `reflection: false` 单独禁用。详见 [Memory](memory_zh.md) 和 [Reflection](reflection_zh.md)。
+Parameter Agent 的 Proposer 默认用 `training-summary` 读取吞吐量和延迟。默认情况下，Memory 记录每次调用，在正常结束时执行一次 Dreaming，显式启用的 Reflection 每三轮执行一次。两者复用声明的 `agent` 绑定，默认使用 `training`。要限制为纯执行材料，可像 Harness² 一样设置 `evidence: { view: execution }`。Memory 的 `training-summary` 只提供训练反馈汇总。需要隔离经验正文时应分库。Recipe 可用 `memory: false` 或 `reflection: false` 单独禁用。详见 [Memory](memory_zh.md) 和 [Reflection](reflection_zh.md)。
 
 这是可复用的单文件配置搜索编排；目标、研究方法和专家角色由 Recipe 及其资源提供。
 Evaluator 绑定仍要求 `contract.inferencebench`，selector 要求

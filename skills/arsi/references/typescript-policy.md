@@ -74,6 +74,10 @@ export default definePolicy({
 - Bound concurrency to actual plugin capacity. Native `Promise.race` and `Promise.any` leave other calls running. Keep their promises and join every call before returning a result or checkpoint. Only confirmed business rejections are catchable.
 - Return the checkpoint token immediately. The shorthand `ctx.checkpoint(state)` uses `round-end`. Use `ctx.checkpoint('after-propose', state)` for another fixed name. The next call gets an owned copy as its second argument. Use `ctx.resume?.name` to distinguish stages. Preserve pending work, candidate/measurement pairs, counts and termination conditions. Plan checkpoints before work that should benefit from Reflection. Configure `targets: { policy: true }` and an `after-step` trigger naming a checkpoint in the Reflection configuration when requested.
 
+## Session Memory
+
+A checkpoint preserves the current Session. Use `await ctx.session.start('round-4')` and `await ctx.session.end()` to label rounds, or leave the whole run in the default Session. Await concurrent work before a marker. Use `await ctx.memory.write({ id: 'baseline', text: 'Use the retained parent.', refs: [parentRef, measurementRef] })` for a fixed Policy note. References must identify committed objects in this experiment. Replays retain the same IDs.
+
 ## Online Reflection
 
 This section applies inside a running experiment. Work only within the authorized draft. Read `context/input.json`, `candidate/policy/inspect.json`, the current `candidate/policy/policy.ts` and the evidence. The inspection file lists the checkpoint and binding contracts. When the TS file is editable, directly revise its remaining algorithm in place. Leave it unchanged if the evidence is insufficient. Keep the Policy identity, all declarations, bindings, checkpoint names, state schema and state meaning intact. Start from the saved state without repeating completed work. Leave the user's original files and Recipe untouched.

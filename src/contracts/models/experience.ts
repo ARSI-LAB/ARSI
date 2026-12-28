@@ -28,25 +28,19 @@ export interface Observation extends Finding {
 export interface Topic {
   topic: string;
   keywords?: string[];
-}
-export interface Relation {
-  to: string;
-  reason: string;
+  category?: string;
+  summary?: string;
 }
 export interface Experience extends Topic {
   id: string;
   observations: Observation[];
-  relations: Relation[];
-}
-export interface TopicLink extends Relation {
-  topic: string;
 }
 export interface ExperienceDetail extends Experience {
-  relations: TopicLink[];
-  incoming: { sourceId: string; topic: string; reason: string }[];
   materialNames: Record<string, string>;
 }
 export interface MemoryMaterial {
+  /** Runtime-resolved, experiment-qualified references to an immutable projected receipt. */
+  source?: JsonObject;
   name: string;
   view: RuntimeEvolutionEvidenceView;
   text: string;
@@ -58,6 +52,7 @@ export interface MemoryQuery {
   offset?: number;
 }
 export interface MemoryHit {
+  category?: string;
   id: string;
   topic: string;
   summary: string;
@@ -91,31 +86,19 @@ export type MemoryChange =
     }
   | { op: 'remove_observation'; observationId: string }
   | { op: 'move_observation'; fromId: string; observationId: string }
-  | { op: 'merge_experience'; fromId: string }
-  | { op: 'upsert_relation'; to: string; reason: string }
-  | { op: 'remove_relation'; to: string };
-export type MemoryWrite = {
+  | { op: 'merge_experience'; fromId: string };
+export type MemoryWrite = Partial<Topic> & {
   id?: string;
-  topic?: string;
-  keywords?: string[];
   changes: MemoryChange[];
 };
 /** Dashboard mutations carry only the edited object's original value and changed fields. */
 export type MemoryEdit = { library: string } & (
-  | { op: 'create'; topic: string; keywords?: string[]; first: Finding }
+  | (Topic & { op: 'create'; first: Finding })
   | { op: 'topic'; id: string; before: Topic; after: Partial<Topic> }
   | {
       op: 'finding';
       id: string;
       before?: Omit<Observation, 'updatedAt'>;
       after?: FindingPatch & { evidence?: string[] };
-    }
-  | {
-      op: 'link';
-      id: string;
-      to: string;
-      newTo?: string;
-      before?: string;
-      after?: string;
     }
 );

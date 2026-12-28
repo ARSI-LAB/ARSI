@@ -26,7 +26,7 @@ arsi dashboard --port 4317 --plugin-dir .rsi/skill-demo/extension
 
 Use `doctor agents` for registered Agents and local executable discovery before creating a Recipe. Codex supports `doctor agent codex --model [id]` for visible catalog IDs or an exact ID check. Neither check proves login, quota or inference access.
 
-Preview pending calls with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
+Preview the authorized source records with `arsi memory backfill <experiment-id> --dry-run`. For Reflection, use a revision ID from the list to preview and apply changes.
 
 ```sh
 arsi memory backfill <experiment-id> [--config <file>] [--call <id>] [--dry-run]

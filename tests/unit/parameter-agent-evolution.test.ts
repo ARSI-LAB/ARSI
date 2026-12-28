@@ -163,6 +163,11 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
             const instructions = await readFile(join(cwd, 'AGENTS.md'), 'utf8');
             if (string(request.message).includes(reflectionGoal)) {
               reflections++;
+              const names = Array.isArray(request.tools)
+                ? request.tools.map((tool) => object(tool).name)
+                : [];
+              assert.ok(names.includes('session_query'));
+              assert.ok(!names.includes('write_session_note'));
               events.push('reflection');
               assert.equal(
                 metadata.evidenceView,
@@ -186,7 +191,7 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
               assert.ok(
                 Array.isArray(request.tools) &&
                   request.tools.some(
-                    (tool) => object(tool).name === 'memory_read',
+                    (tool) => object(tool).name === 'session_query',
                   ),
               );
               if (reflections !== 1)
@@ -210,9 +215,19 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
               assert.equal(Object.hasOwn(metadata, 'memory'), false);
               return { text: 'Need a different supported mechanism.' };
             } else {
-              const findings = object(request.memory).findings;
-              assert.ok(Array.isArray(findings));
-              assert.equal(object(findings[0]).finding, lesson);
+              assert.equal(request.memory, undefined);
+              const prior = object(
+                await ctx.callAgentTool('session_query', {}),
+              );
+              assert.ok(Array.isArray(prior.items) && prior.items.length);
+              const published = object(
+                await ctx.callAgentTool('global_query', {}),
+              );
+              assert.deepEqual(
+                published.items,
+                [],
+                'The experiment keeps its startup version.',
+              );
               assert.match(
                 instructions,
                 /Revised method: distinguish graph coverage/,
@@ -246,6 +261,7 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
         join(root, 'scene/memory.yaml'),
         JSON.stringify({
           evidence: { view: 'training-summary' },
+          trigger: { on: 'loop', every: 1 },
           implementation: {
             config: { agentRef: 'agent' },
           },
@@ -327,24 +343,43 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
     assert.equal(Array.isArray(output.trials) && output.trials.length, 3);
     assert.equal(Object.hasOwn(output, 'memoryRef'), false);
     assert.notEqual(output.candidateRef, output.baselineCandidateRef);
-    assert.deepEqual(events, [
-      'evaluate:1',
-      'propose',
-      'memory',
-      'reflection',
-      'propose',
-      'evaluate:2',
-      'memory',
-      'reflection',
-      'propose',
-      'evaluate:3',
-      'memory',
-      'reflection',
-      'propose',
-      'evaluate:4',
-      'memory',
-      'reflection',
-    ]);
+    assert.deepEqual(
+      events,
+      customized
+        ? [
+            'evaluate:1',
+            'propose',
+            'memory',
+            'reflection',
+            'propose',
+            'evaluate:2',
+            'memory',
+            'reflection',
+            'propose',
+            'evaluate:3',
+            'memory',
+            'reflection',
+            'propose',
+            'evaluate:4',
+            'memory',
+            'reflection',
+          ]
+        : [
+            'evaluate:1',
+            'propose',
+            'reflection',
+            'propose',
+            'evaluate:2',
+            'reflection',
+            'propose',
+            'evaluate:3',
+            'reflection',
+            'propose',
+            'evaluate:4',
+            'reflection',
+            'memory',
+          ],
+    );
     assert.equal(
       await readFile(join(root, 'propose.md'), 'utf8'),
       'Research supported configuration changes.',
@@ -362,16 +397,35 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
     const runs = (await runtime.manager.facts.list('evolution-runs')).filter(
       (run) => run.kind === 'memory',
     );
-    assert.ok(runs.some((run) => run.status === 'rejected'));
-    assert.ok(runs.some((run) => run.status === 'no-change'));
+    if (customized) {
+      assert.ok(runs.some((run) => run.status === 'rejected'));
+      assert.ok(runs.some((run) => run.status === 'no-change'));
+    } else assert.equal(runs.length, 1);
     assert.ok(runs.some((run) => run.status === 'updated'));
+    const sessions = join(
+      runtime.manager.directory,
+      'experiments/evolution/memory/sessions/default',
+    );
+    const index = await readFile(join(sessions, 'index.md'), 'utf8');
+    assert.equal(index.match(/\| ReflectionMemory \|/g)?.length, 1);
+    assert.match(index, /ReflectionMemory \| R1 .*proposer/);
+    const { refs } = JSON.parse(
+      await readFile(join(sessions, 'refs.json'), 'utf8'),
+    );
+    assert.deepEqual(refs.R1, {
+      type: 'revision',
+      revisionRef: subsequent[0]!.revisionRef,
+    });
     assert.equal(
       calls.filter(
         (call) =>
           call.contractId === 'contract.agent' &&
           call.metadata &&
           object(call.metadata).memory &&
-          object(object(call.metadata).memory).status === 'delivered' &&
+          Array.isArray(object(call.metadata).memoryQueries) &&
+          JSON.stringify(object(call.metadata).memoryQueries).includes(
+            'session_query',
+          ) &&
           calls.some(
             (parent) =>
               parent.callId === call.parentCallId &&

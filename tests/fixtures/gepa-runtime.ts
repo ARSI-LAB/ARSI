@@ -16,7 +16,6 @@ import { FileWorkspaces } from '../../src/runtime/storage/index.js';
 import assert from 'node:assert/strict';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { registerMemory, reviewMeasurements } from '../helpers/memory-agent.js';
-import { editLibrary } from '../../src/runtime/services/experience-library.js';
 import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -511,7 +510,10 @@ function fakeAgentPlugin(
           );
           if (metadata.evidenceIndex === 'context/evolution/index.json') {
             assert.deepEqual(input.capture, ['candidate']);
-            assert.ok(input.memory);
+            assert.ok(
+              input.tools?.some((tool) => tool.name === 'session_query'),
+            );
+            assert.ok(!('memory' in input));
             return { text: 'No evolution edit for this window' };
           }
           const evidence = object(
@@ -710,19 +712,14 @@ export async function runGepa(options: {
       configSchema: { type: 'object' },
       async create() {
         return {
-          async execute(input, context) {
-            const { library, origin, callIds } = object(input);
-            assert.ok(Array.isArray(callIds));
-            editLibrary(context.dataDirectory, {
-              op: 'create',
-              topic: 'Evaluation',
-              library,
-              first: { finding: 'Compare observed outcomes.' },
-            });
+          async execute(input) {
+            assert.ok(Array.isArray(object(input).overview));
             return {
-              status: 'updated',
-              processedRefs: callIds.map((callId) => ({ origin, callId })),
-              reason: 'Record a measured procedure',
+              status: 'no-change',
+              taskCount: 0,
+              findingCount: 0,
+              globalMemoryVersion: null,
+              reason: 'No reusable finding.',
             };
           },
           async dispose() {},

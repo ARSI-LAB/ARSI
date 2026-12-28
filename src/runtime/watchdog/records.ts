@@ -16,7 +16,7 @@ import { attemptKey } from '../storage/history.js';
 import { scopeFacts } from '../storage/experiments.js';
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import { optionalFact } from '../../shared/optional-fact.js';
-import { object, string } from '../../shared/json.js';
+import { canonical, object, string, strings } from '../../shared/json.js';
 import type {
   WorkerExit,
   WorkerRequest,
@@ -92,9 +92,34 @@ export async function saveIncident(
 ): Promise<void> {
   const incidents = await readWatchdog(facts, id);
   const previous = incidents.find((row) => row.id === incident.id);
-  if (previous) Object.assign(previous, incident);
-  else incidents.push(incident);
+  const scoped = scopeFacts(facts, id);
+  const index = await scoped.index?.();
+  const receipts: JsonObject = {};
+  for (const callId of new Set([
+    ...strings(incident.interruptedCalls ?? []),
+    ...Object.keys(object(incident.interruptedAttempts ?? {})),
+  ])) {
+    const receipt = index?.calls.get(callId);
+    if (receipt && receipt.experimentId === id)
+      receipts[callId] = attemptKey(receipt);
+  }
+  const progress = {
+    receipts,
+    outcome: incident.outcome ?? null,
+    decision: incident.decision ?? null,
+    replayProgress: incident.replayProgress ?? null,
+    attemptId: incident.attemptId ?? null,
+  };
+  const updates = Array.isArray(previous?.recoveryHistory)
+    ? previous.recoveryHistory
+    : [];
+  if (!updates.length || canonical(updates.at(-1)!) !== canonical(progress))
+    updates.push(progress);
+  if (previous) Object.assign(previous, incident, { recoveryHistory: updates });
+  else incidents.push({ ...incident, recoveryHistory: updates });
   await facts.write('watchdog', id, { experimentId: id, incidents });
+  const { projectIncident } = await import('../evolution/session-history.js');
+  await projectIncident(scoped, id);
 }
 
 async function finishAttempt(

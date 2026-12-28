@@ -15,19 +15,17 @@
 import type {
   Experience,
   Observation,
-  Relation,
   Topic,
 } from '../../contracts/models/experience.js';
 import { digest } from '../../shared/json.js';
 import { topicKey } from '../../shared/experience.js';
-import { findingContent, MemoryConflict } from './experience-graph.js';
-import { validateGraph } from './memory-transfer.js';
+import { findingContent, MemoryConflict } from './experience-edits.js';
+import { validateTopics } from './memory-transfer.js';
 
 type Atom =
   | { kind: 'topic'; id: string; value: Topic }
-  | { kind: 'observation'; id: string; value: Observation }
-  | { kind: 'relation'; id: string; value: Relation };
-type Graph = Map<string, Atom>;
+  | { kind: 'observation'; id: string; value: Observation };
+type Parts = Map<string, Atom>;
 export interface SharedConflict {
   ref: string;
   reason: string;
@@ -36,18 +34,12 @@ export interface SharedConflict {
   remote: Atom[];
 }
 
-function parts(items: Experience[]): Graph {
-  const map: Graph = new Map();
-  for (const { id, observations, relations, ...topic } of items) {
+function parts(items: Experience[]): Parts {
+  const map: Parts = new Map();
+  for (const { id, observations, ...topic } of items) {
     map.set('topic/' + id, { kind: 'topic', id, value: topic });
     for (const value of observations)
       map.set('observation/' + value.id, { kind: 'observation', id, value });
-    for (const value of relations)
-      map.set('relation/' + id + '/' + value.to, {
-        kind: 'relation',
-        id,
-        value,
-      });
   }
   return map;
 }
@@ -68,39 +60,35 @@ function latest(a?: Atom, b?: Atom): Atom | undefined {
     return b;
   return a;
 }
-function experiences(graph: Graph): Experience[] {
+function experiences(partsById: Parts): Experience[] {
   const result = new Map<string, Experience>();
-  for (const item of graph.values())
+  for (const item of partsById.values())
     if (item.kind === 'topic')
       result.set(item.id, {
         ...item.value,
         id: item.id,
         observations: [],
-        relations: [],
       });
-  for (const item of graph.values()) {
+  for (const item of partsById.values()) {
     const owner = result.get(item.id);
     if (!owner) throw new Error('Missing Memory topic ' + item.id);
     if (item.kind === 'observation') owner.observations.push(item.value);
-    if (item.kind === 'relation') owner.relations.push(item.value);
   }
   const items = [...result.values()].sort((a, b) => a.id.localeCompare(b.id));
-  validateGraph(items);
+  validateTopics(items);
   return items;
 }
-function assign(map: Graph, key: string, value: Atom | undefined): void {
+function assign(map: Parts, key: string, value: Atom | undefined): void {
   if (value) map.set(key, value);
   else map.delete(key);
 }
-function invalidTopics(graph: Graph): Set<string> {
+function invalidTopics(partsById: Parts): Set<string> {
   const invalid = new Set<string>();
   const owners = new Set<string>();
   const names = new Map<string, string>();
-  for (const { id, kind, value } of graph.values()) {
-    if (!graph.has('topic/' + id)) invalid.add(id);
+  for (const { id, kind, value } of partsById.values()) {
+    if (!partsById.has('topic/' + id)) invalid.add(id);
     if (kind === 'observation') owners.add(id);
-    if (kind === 'relation' && !graph.has('topic/' + value.to))
-      invalid.add(value.to);
     if (kind === 'topic') {
       const name = topicKey(value.topic);
       const existing = names.get(name);
@@ -108,12 +96,12 @@ function invalidTopics(graph: Graph): Set<string> {
       names.set(name, id);
     }
   }
-  for (const item of graph.values())
+  for (const item of partsById.values())
     if (item.kind === 'topic' && !owners.has(item.id)) invalid.add(item.id);
   return invalid;
 }
-function selected(graph: Graph, keys: string[]): Atom[] {
-  return keys.flatMap((key) => graph.get(key) ?? []);
+function selected(partsById: Parts, keys: string[]): Atom[] {
+  return keys.flatMap((key) => partsById.get(key) ?? []);
 }
 
 /** Three-way reconciliation by stable object identity, including moves between topic files. */
@@ -128,37 +116,34 @@ export function mergeMemory(
   const keys = [
     ...new Set([...here.keys(), ...there.keys(), ...original.keys()]),
   ];
-  const graph: Graph = new Map();
+  const partsById: Parts = new Map();
   const conflicts = new Set<string>();
   for (const key of keys) {
     const a = here.get(key),
       b = there.get(key),
       prior = original.get(key);
-    if (hash(a) === hash(b)) assign(graph, key, latest(a, b));
-    else if (hash(a) === hash(prior)) assign(graph, key, b);
-    else if (hash(b) === hash(prior)) assign(graph, key, a);
+    if (hash(a) === hash(b)) assign(partsById, key, latest(a, b));
+    else if (hash(a) === hash(prior)) assign(partsById, key, b);
+    else if (hash(b) === hash(prior)) assign(partsById, key, a);
     else {
       conflicts.add(key);
-      assign(graph, key, a);
+      assign(partsById, key, a);
     }
   }
-  // If accepting a deletion or move would break the graph, defer the connected changes together.
+  // If accepting a deletion or move would break the partsById, defer the connected changes together.
   const blocked = new Set<string>();
   for (
-    let invalid = invalidTopics(graph);
+    let invalid = invalidTopics(partsById);
     invalid.size;
-    invalid = invalidTopics(graph)
+    invalid = invalidTopics(partsById)
   ) {
     const count = blocked.size;
     for (const key of keys) {
       const touches = [here.get(key), there.get(key), original.get(key)].some(
-        (item) =>
-          item &&
-          (invalid.has(item.id) ||
-            (item.kind === 'relation' && invalid.has(item.value.to))),
+        (item) => item && invalid.has(item.id),
       );
       if (!touches || hash(here.get(key)) === hash(there.get(key))) continue;
-      assign(graph, key, here.get(key));
+      assign(partsById, key, here.get(key));
       conflicts.delete(key);
       blocked.add(key);
     }
@@ -183,32 +168,31 @@ export function mergeMemory(
         'Changes would leave a duplicate, missing or empty topic.',
       ),
     );
-  return { items: experiences(graph), conflicts: result };
+  return { items: experiences(partsById), conflicts: result };
 }
 
 function keyOf(item: Atom): string {
   if (item.kind === 'topic') return 'topic/' + item.id;
-  if (item.kind === 'observation') return 'observation/' + item.value.id;
-  return 'relation/' + item.id + '/' + item.value.to;
+  return 'observation/' + item.value.id;
 }
 export function resolveShared(
   items: Experience[],
   conflict: SharedConflict,
   choice: 'local' | 'remote',
 ): Experience[] {
-  const graph = parts(items);
+  const partsById = parts(items);
   const local = new Map(conflict.local.map((value) => [keyOf(value), value]));
   const keys = new Set(
     [...conflict.base, ...conflict.local, ...conflict.remote].map(keyOf),
   );
   for (const key of keys) {
-    if (hash(graph.get(key)) !== hash(local.get(key)))
+    if (hash(partsById.get(key)) !== hash(local.get(key)))
       throw new MemoryConflict(
         'The local side of this shared conflict changed. Read it again.',
       );
-    if (choice === 'remote') graph.delete(key);
+    if (choice === 'remote') partsById.delete(key);
   }
   if (choice === 'remote')
-    for (const item of conflict.remote) graph.set(keyOf(item), item);
-  return experiences(graph);
+    for (const item of conflict.remote) partsById.set(keyOf(item), item);
+  return experiences(partsById);
 }

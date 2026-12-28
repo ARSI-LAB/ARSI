@@ -26,7 +26,7 @@ import {
 import { syncBuiltinESMExports } from 'node:module';
 import { dirname, join } from 'node:path';
 import test from 'node:test';
-import { MemoryTools } from '../../src/runtime/evolution/memory-tools.js';
+import { fixtureMemory, fileRequest } from '../helpers/memory-tools.js';
 import { memoryProjection } from '../../src/runtime/evolution/memory-visibility.js';
 import { deliverAgentTask } from '../../src/runtime/services/agent-execution/delivery.js';
 import { executeAgentRound } from '../../src/runtime/services/agent-execution/execute-round.js';
@@ -81,12 +81,7 @@ for (const outcome of ['unknown', 'success']) {
         view: 'execution',
         text: 'evidence',
       });
-      const memory = new MemoryTools({
-        role: 'consumer',
-        lib,
-        config: { evidenceView: 'execution', maxMaterialBytes: 1024 },
-      });
-      memory.grant({ evidence: [ref] });
+      const memory = await fixtureMemory(f.context, [ref]);
       const primary = Object.assign(new Error('Agent may still be running'), {
         status: 'unknown',
       });
@@ -113,7 +108,7 @@ for (const outcome of ['unknown', 'success']) {
           {
             async execute(input, scope) {
               const file = object(
-                await scope.callAgentTool('material_path', { ref }),
+                await scope.callAgentTool('global_query', fileRequest),
               );
               copy = join(string(object(input).cwd), string(file.path));
               if (outcome === 'unknown') throw primary;
@@ -160,7 +155,7 @@ for (const outcome of ['success', 'failure', 'cancelled']) {
       const cwd = await realpath(f.directory);
       const before = await readdir(cwd);
       const controller = new AbortController();
-      const lib = new ExperienceLibrary(f.manager.directory, 'imported');
+      const lib = new ExperienceLibrary(f.manager.directory, 'fixture');
       const credential = 'fixture-access-value';
       mockAgentEnvironment(t, { ARSI_TEST_SECRET: credential });
       const original = {
@@ -180,12 +175,7 @@ for (const outcome of ['success', 'failure', 'cancelled']) {
       const ref = lib.saveMaterial(original);
       const restricted = lib.saveMaterial({ ...original, view: 'training' });
       const ungranted = lib.saveMaterial({ ...original, text: 'ungranted' });
-      const memory = new MemoryTools({
-        role: 'consumer',
-        config: { evidenceView: 'execution', maxMaterialBytes: 1 },
-        lib,
-      });
-      memory.grant({ evidence: [ref, restricted] });
+      const memory = await fixtureMemory(f.context, [ref, restricted]);
       const context = f.context.extend({
         [runtimeTools]: memory,
         agentProject: cwd,
@@ -196,23 +186,42 @@ for (const outcome of ['success', 'failure', 'cancelled']) {
         {
           async execute(_input, scope) {
             await assert.rejects(
-              scope.callAgentTool('material_path', { ref: ungranted }),
-              /restricted/,
+              scope.callAgentTool('global_query', {
+                ...fileRequest,
+                evidenceId: ungranted,
+              }),
+              /Evidence unavailable/,
             );
             await assert.rejects(
-              scope.callAgentTool('material_path', { ref: restricted }),
-              /evidence.view/,
+              scope.callAgentTool('global_query', {
+                ...fileRequest,
+                evidenceId: 'E02',
+              }),
+              /Evidence unavailable/,
             );
             await assert.rejects(
-              scope.callAgentTool('material_path', { ref, path: '../outside' }),
+              scope.callAgentTool('global_query', {
+                ...fileRequest,
+                path: '../outside',
+              }),
             );
             await assert.rejects(
-              scope.callAgentTool('memory_write', {}),
+              scope.callAgentTool('write_session_note', {}),
               /Unknown Agent tool/,
             );
             assert.deepEqual(await readdir(cwd), before);
+            const catalog = object(
+              await scope.callAgentTool('global_index', {}),
+            );
+            assert.doesNotMatch(string(catalog.index), /Example 1/);
+            const visible = object(
+              await scope.callAgentTool('global_query', { topicId: 'I01' }),
+            );
+            assert.ok(Array.isArray(visible.items));
+            assert.equal(visible.items.length, 1);
+            assert.equal(object(visible.items[0]).topic, 'I01');
             const file = object(
-              await scope.callAgentTool('material_path', { ref }),
+              await scope.callAgentTool('global_query', fileRequest),
             );
             assert.equal(file.ref, ref);
             assert.doesNotMatch(
@@ -238,13 +247,13 @@ for (const outcome of ['success', 'failure', 'cancelled']) {
             );
             assert.equal(file.bytes, Buffer.byteLength(content));
             assert.deepEqual(
-              await scope.callAgentTool('material_path', { ref }),
+              await scope.callAgentTool('global_query', fileRequest),
               file,
             );
             if (outcome === 'failure') throw new Error('Fixture failure');
             if (outcome === 'cancelled') {
               controller.abort(new Error('Fixture cancelled'));
-              await scope.callAgentTool('material_path', { ref });
+              await scope.callAgentTool('global_query', fileRequest);
             }
             return { text: 'ok' };
           },

@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import type { JsonObject } from '../../contracts/index.js';
-import { canonical, object } from '../../shared/json.js';
+import { canonical, object, digest } from '../../shared/json.js';
 import {
   allExperiences,
   ExperienceLibrary,
@@ -25,7 +25,7 @@ import {
   type SharedConflict,
 } from './memory-merge.js';
 import {
-  applyGraph,
+  applyTopics,
   parseBundle,
   snapshotLibrary,
   type MemoryBundle,
@@ -33,6 +33,10 @@ import {
 
 function files(bundle: MemoryBundle): Map<string, unknown> {
   const data = new Map<string, unknown>();
+  data.set('catalog/index.json', {
+    categories: bundle.categories,
+    version: digest(bundle),
+  });
   for (const item of bundle.experiences)
     data.set('experiences/' + item.id + '.json', item);
   for (const [ref, material] of Object.entries(bundle.materials))
@@ -40,11 +44,13 @@ function files(bundle: MemoryBundle): Map<string, unknown> {
   return data;
 }
 async function load(git: MemoryGit, rev: string | null): Promise<MemoryBundle> {
+  let catalog: JsonObject | undefined;
   const experiences: unknown[] = [],
     materials: Record<string, unknown> = {};
   if (rev)
     for (const [path, content] of await git.files(rev)) {
-      if (path.startsWith('evidence/'))
+      if (path === 'catalog/index.json') catalog = object(content);
+      else if (path.startsWith('evidence/'))
         materials[path.slice('evidence/'.length, -5)] = content;
       else {
         if (path !== 'experiences/' + object(content).id + '.json')
@@ -52,10 +58,19 @@ async function load(git: MemoryGit, rev: string | null): Promise<MemoryBundle> {
         experiences.push(content);
       }
     }
-  return parseBundle({ experiences, materials });
+  const bundle = parseBundle({
+    experiences,
+    materials,
+    categories: catalog?.categories ?? [],
+  });
+  if (rev && digest(bundle) !== catalog?.version)
+    throw new Error(
+      'Shared Global Memory version mismatch. Use a dedicated versioned branch.',
+    );
+  return bundle;
 }
 
-/** One sync session per trigger. The Organizer never runs under a Git or SQLite lock. */
+/** One sync session per trigger. No model runs under the publication lock. */
 export class MemorySync {
   readonly warnings: string[] = [];
   readonly conflicts = new Map<string, SharedConflict>();
@@ -97,13 +112,22 @@ export class MemorySync {
       }
       const result = this.lib.write((db) => {
         const local = allExperiences(db);
+        if (canonical(db.categories) === canonical(original.categories))
+          db.categories = remote.categories;
+        else if (
+          canonical(remote.categories) !== canonical(original.categories) &&
+          canonical(db.categories) !== canonical(remote.categories)
+        )
+          throw new Error(
+            'Conflicting Global Memory category edits. Local version retained.',
+          );
         const merged = mergeMemory(
           original.experiences,
           local,
           remote.experiences,
         );
         this.signal?.throwIfAborted();
-        applyGraph(db, this.lib, local, merged.items);
+        applyTopics(db, this.lib, local, merged.items);
         return merged;
       });
       for (const conflict of result.conflicts)
@@ -129,7 +153,7 @@ export class MemorySync {
       this.signal?.throwIfAborted();
       const local = allExperiences(db);
       const after = resolveShared(local, conflict, choice);
-      applyGraph(db, this.lib, local, after);
+      applyTopics(db, this.lib, local, after);
     });
     this.conflicts.delete(ref);
   }

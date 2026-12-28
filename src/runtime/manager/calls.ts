@@ -76,10 +76,12 @@ const logger = getLogger(['arsi', 'runtime', 'manager']);
 export interface CallSources {
   policySources: string[];
   policySourceBase?: string;
+  memoryBranches?: string[];
 }
 
 export interface CallExecutorOptions {
   policyRejections?: boolean;
+  sessionId?(): string;
   evidenceTime?: () => number;
   records: ExperimentRecords;
   protocolDigest?: string;
@@ -344,6 +346,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         throw new Error('Application returned wrong action');
       return output;
     };
+    const sessionId = options.sessionId?.();
     const evolutionCall =
       isEvolutionBinding(bindingId) || optionalCalls.has(caller.callId);
     const canReject =
@@ -583,6 +586,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const toolKey = agentInput && activeTools(ctx)?.replayKey;
         const receipt: JsonObject = {
           ...info,
+          ...(sessionId ? { sessionId: prior?.sessionId ?? sessionId } : {}),
           ...(options.protocolDigest
             ? { protocolDigest: options.protocolDigest }
             : {}),
@@ -729,6 +733,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         };
         if (traceAttemptId) await startAttempt();
         else await admit(ctx, startAttempt);
+        if (agentInput) activeTools(ctx)?.bindAttempt?.(receipt);
         logger.debug('Running {label}', { ...info, label, activeTask });
         let output: JsonValue;
         try {

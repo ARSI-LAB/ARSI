@@ -25,15 +25,14 @@ import {
   writeExperience,
   removeExperience,
   MemoryReads,
-} from '../../src/runtime/services/experience-graph.js';
-import { parseMemoryWrite } from '../../src/runtime/services/experience-changes.js';
+} from '../../src/runtime/services/experience-edits.js';
 import type {
   Finding,
   MemoryChange,
 } from '../../src/contracts/models/experience.js';
 
 async function library(t: TestContext) {
-  const directory = await mkdtemp(join(tmpdir(), 'arsi-graph-'));
+  const directory = await mkdtemp(join(tmpdir(), 'arsi-edits-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
   const lib = new ExperienceLibrary(directory);
   const read = (id: string) => lib.read((db) => lib.detail(db, id))!;
@@ -62,7 +61,7 @@ async function library(t: TestContext) {
   return { lib, read, create, edit, search, session };
 }
 
-test('FTS ranks one finding before joint and topic hits, distinguishes punctuation and mixed units, and pages by topic', async (t) => {
+test('File search ranks one finding before joint and topic hits, distinguishes punctuation and mixed units, and pages by topic', async (t) => {
   const { create, search } = await library(t);
   const a = create('Success', [
     {
@@ -177,33 +176,9 @@ test('Editing different observations commutes, conflicting edits and stale mater
     () => writeExperience(lib, z, { id, changes: [change] }),
     /Read topic/,
   );
-  assert.throws(
-    () =>
-      parseMemoryWrite(
-        {
-          topic: 'Self',
-          changes: [
-            {
-              op: 'add_observation',
-              observation: { id: 'bad', finding: 'text' },
-            },
-          ],
-        },
-        false,
-      ),
-    /Unexpected field/,
-  );
-  assert.throws(
-    () =>
-      parseMemoryWrite(
-        { id, changes: [{ op: 'merge_experience', fromId: 'other' }] },
-        false,
-      ),
-    /Organizer/,
-  );
 });
 
-test('Organizer merges incoming and outgoing edges atomically and preserves observations, timestamps and evidence on split', async (t) => {
+test('Merging and splitting topics preserves observations, timestamps and evidence while rejecting stale edits', async (t) => {
   const { read, lib, create, edit, search, session } = await library(t);
   const ref = lib.saveMaterial({
     view: 'execution',
@@ -218,34 +193,20 @@ test('Organizer merges incoming and outgoing edges atomically and preserves obse
   const target = create('Target', [{ finding: 'later' }]);
   const neighbor = create('Neighbor', [{ finding: 'extra' }]);
   const stale = session(source, target);
-  const link = (to: string, reason: string): MemoryChange => ({
-    op: 'upsert_relation',
-    to,
-    reason,
-  });
-  edit(neighbor, link(source, 'details'), link(target, 'another reason'));
-  edit(source, link(neighbor, 'related'), link(target, 'duplicate'));
-  edit(target, link(source, 'obsolete'));
+  edit(source, { op: 'update_topic', set: { summary: 'A new summary' } });
   const merge = {
     id: target,
     changes: [{ op: 'merge_experience' as const, fromId: source }],
   };
   assert.throws(() => writeExperience(lib, stale, merge), /changed/);
-  assert.throws(
-    () => writeExperience(lib, session(source, target), merge),
-    /Conflicting/,
-  );
   const original = read(source).observations[0];
   assert.equal(read(target).observations.length, 1);
-  edit(neighbor, link(target, 'details'));
   writeExperience(lib, session(source, target), merge);
   assert.equal(read(source), null);
   assert.equal(search('alias').items[0].id, target);
   const result = read(target);
   assert.deepEqual(result.observations[1], original);
-  assert.equal(result.relations.length, 1);
-  assert.equal(result.incoming.length, 1);
-  assert.equal(read(neighbor).relations[0].to, target);
+  assert.ok(!('relations' in result) && !('incoming' in result));
   const { id } = writeExperience(lib, session(target), {
     topic: 'Split',
     changes: [
@@ -258,5 +219,5 @@ test('Organizer merges incoming and outgoing edges atomically and preserves obse
   assert.equal(search('earlier').matches, 0);
   assert.equal(lib.material(ref).text, 'ok');
   removeExperience(lib, session(target), target);
-  assert.deepEqual(read(neighbor).relations, []);
+  assert.equal(read(neighbor).observations[0].finding, 'extra');
 });

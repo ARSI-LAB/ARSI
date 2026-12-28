@@ -401,7 +401,38 @@ test('doctor checks declared paths and continues with component diagnostics', as
   }
 });
 
-test('doctor accepts native tools for both Memory roles, including separate Agent bindings', async (t) => {
+test('read-only Memory checks the library without probing an unused fallback model', async (t) => {
+  const f = await fixture();
+  t.after(f.dispose);
+  let probes = 0;
+  f.doctors({
+    'agent.pi': () => {
+      probes++;
+      return [];
+    },
+  });
+  const recipe = object(JSON.parse(await readFile(f.path, 'utf8')));
+  recipe.memory = { configFile: './memory.yaml' };
+  recipe.reflection = false;
+  await writeFile(f.path, JSON.stringify(recipe));
+  await writeFile(join(f.root, 'memory.yaml'), 'dreaming: false\n');
+  const { checks } = await doctorRecipe(f.runtime, f.path);
+  assert.equal(checks.find((c) => c.id === 'memory.library')?.status, 'passed');
+  assert.equal(
+    checks.find((c) => c.id === 'memory.dreaming')?.status,
+    'unchecked',
+  );
+  assert.equal(probes, 0);
+  await writeFile(join(f.root, 'memory.yaml'), 'dreaming: true\n');
+  const active = await doctorRecipe(f.runtime, f.path);
+  assert.equal(
+    active.checks.find((c) => c.id === 'memory.prompts')?.status,
+    'passed',
+  );
+  assert.equal(probes, 1);
+});
+
+test('doctor accepts native tools for read-only Memory and a separate Dreaming binding', async (t) => {
   const f = await fixture();
   t.after(f.dispose);
   f.doctors({
@@ -436,7 +467,11 @@ test('doctor accepts native tools for both Memory roles, including separate Agen
   const implementation = { config: { agentRef: 'reviewer' } };
   await writeFile(
     memoryPath,
-    JSON.stringify({ implementation, recommendation: { agentRef: 'agent' } }),
+    JSON.stringify({
+      implementation,
+      dreaming: false,
+      targets: { include: ['agent'] },
+    }),
   );
   assert.deepEqual(await failures(), []);
   await writeFile(memoryPath, JSON.stringify({ implementation }));

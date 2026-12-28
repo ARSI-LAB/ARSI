@@ -266,11 +266,16 @@ export async function validateRuntimeEvolution(
     // Validate the file format, but do not resolve online steps or delivery bindings.
     delete parsed.declaration.trigger;
     parsed.declaration.targets = { include: [] };
-    parsed.declaration.recommendation = false;
+    delete parsed.declaration.session;
   }
   const { declaration } = parsed;
   const directory = file ? dirname(file) : source.recipeDirectory;
   const historical = source.importedTriggers?.[kind];
+  if (
+    declaration.trigger?.on === 'policy-completed' &&
+    declaration.trigger.every !== undefined
+  )
+    throw new Error('trigger.every does not apply to policy-completed');
   const trigger = compileTrigger(
     kind,
     historical
@@ -396,22 +401,14 @@ export async function validateRuntimeEvolution(
     checkNames(include ?? [], names, 'memory.targets.include');
     checkNames(exclude ?? [], names, 'memory.targets.exclude');
     const consumers = (include ?? names).filter((n) => !exclude?.includes(n));
-    const rec =
-      typeof memory.recommendation === 'object' ? memory.recommendation : {};
-    const recommendation: MemoryConfig['recommendation'] =
-      memory.recommendation === false
-        ? false
-        : {
-            agentRef:
-              rec.agentRef === undefined && typeof config.agentRef === 'string'
-                ? config.agentRef
-                : agentRef(rec.agentRef, 'memory.recommendation.agentRef'),
-            limit: rec.limit ?? 12,
-            ...(rec.maxToolCalls === undefined
-              ? {}
-              : { maxToolCalls: rec.maxToolCalls }),
-            timeoutSeconds: rec.timeoutSeconds ?? 600,
-          };
+    const writers = memory.session?.writers;
+    checkNames(
+      writers?.bindings ?? [],
+      consumers,
+      'memory.session.writers.bindings',
+    );
+    if (memory.history?.some((id) => !/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(id)))
+      throw new Error('Invalid memory.history experiment ID');
     let internal: Policy | undefined;
     if (plugin === 'memory.experience') {
       const policyRef = string(
@@ -442,7 +439,10 @@ export async function validateRuntimeEvolution(
       maxMaterialBytes: memory.evidence?.maxMaterialBytes ?? 262144,
       ...(internal ? { policy: internal.toJSON() } : {}),
       ...(agentBinding ? { agentBinding } : {}),
-      recommendation,
+      ...(writers ? { writers } : {}),
+      ...(memory.history ? { history: memory.history } : {}),
+      ...(memory.categories ? { categories: memory.categories } : {}),
+      ...(memory.dreaming === false ? { dreaming: false } : {}),
     };
     return { ...result, digest: digest(result) };
   }

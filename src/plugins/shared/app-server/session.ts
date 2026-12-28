@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { watchdogAccess } from '../../../shared/agent-delivery.js';
-import { nativeTask } from '../../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../native-agent/session.js';
 import { setTimeout as delay } from 'node:timers/promises';
 import { observeNative } from '../native-agent/observe.js';
@@ -363,7 +362,7 @@ async function runSessionAttempt(
           native: { sessionId: threadId },
           event: {
             type: 'task.submitted',
-            text: nativeTask(request),
+            text: request.message,
           },
         });
         send({
@@ -371,7 +370,7 @@ async function runSessionAttempt(
           method: 'turn/start',
           params: {
             threadId,
-            input: [{ type: 'text', text: nativeTask(request) }],
+            input: [{ type: 'text', text: request.message }],
             cwd: options.directory,
           },
         });

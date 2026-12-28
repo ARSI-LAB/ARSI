@@ -13,7 +13,6 @@
 // limitations under the License.
 
 import { watchdogAccess } from '../../shared/agent-delivery.js';
-import { memoryInstructions } from '../../shared/agent-memory.js';
 import { shouldRetainAgentSession } from '../shared/native-agent/session.js';
 import { observeNative } from '../shared/native-agent/observe.js';
 import {
@@ -205,9 +204,6 @@ export async function createPiSession(
                   'You are a text-only editor. All input is in the user message. You have no tools, workspace access or network. Return the requested JSON object as plain text. Do not emit tool calls or markup.',
               }
             : {}),
-          appendSystemPrompt: request.memory
-            ? [memoryInstructions(request.memory)]
-            : [],
         });
         await resourceLoader.reload();
         if (config.textOnly && (request.role || request.tools?.length))

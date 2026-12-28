@@ -1044,6 +1044,7 @@ test('Gym stages an active resource directory and removes it after a failed requ
   };
   const invalid: JsonObject[] = [
     { root: 'source' },
+    { resourceContract: 'legacy/v1' },
     {
       resourceContract: 'directory/v1',
       resourceDigest: 'sha256:' + '0'.repeat(64),

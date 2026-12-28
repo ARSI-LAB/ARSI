@@ -34,15 +34,17 @@ export async function gymTransport(
   execution: JsonObject,
   options: GymTransportOptions = {},
 ): Promise<GymTransfer> {
-  if (execution.root !== 'resources')
-    throw new Error('Gym requires a materialized resource directory');
+  if (
+    execution.root !== 'resources' ||
+    execution.resourceContract !== DIRECTORY_RESOURCE_CONTRACT
+  )
+    throw new Error(
+      `Gym requires a materialized ${DIRECTORY_RESOURCE_CONTRACT} resource directory`,
+    );
   const workspace = string(execution.directory);
   const active = string(execution.activeResources ?? workspace);
   const sourceDigest = await canonicalDirectoryDigest(active);
-  if (
-    execution.resourceContract === DIRECTORY_RESOURCE_CONTRACT &&
-    execution.resourceDigest !== sourceDigest
-  )
+  if (execution.resourceDigest !== sourceDigest)
     throw new Error(
       `Candidate digest mismatch: expected=${String(execution.resourceDigest)}, actual=${sourceDigest}`,
     );

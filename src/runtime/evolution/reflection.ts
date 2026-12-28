@@ -19,7 +19,7 @@ import { pluginSnapshot, type PluginInstaller } from './plugin-revision.js';
 import { PluginDraft, type PluginEnvironment } from './plugin-tools.js';
 import { strategyChanges } from './strategy-diff.js';
 import type { PreparedStrategy } from './strategy.js';
-import { mkdir, mkdtemp, readFile, lstat, rename, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, lstat, rm } from 'node:fs/promises';
 import { dirname, join, posix } from 'node:path';
 import {
   parseFileTree,
@@ -43,6 +43,7 @@ import { errorText, redactConfiguration } from '../../shared/errors.js';
 import { validate } from '../../shared/schema.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { readArtifactFiles, safeId } from '../storage/index.js';
+import { renameFileWithRetry } from '../storage/rename-file.js';
 import { persistFact } from '../storage/persistence-error.js';
 import type { RuntimeEvolutionResult } from './records.js';
 import { validateSnapshotFile } from './snapshot-paths.js';
@@ -416,11 +417,13 @@ async function materializeRevision(
     safeId(ref),
     'resources',
   );
-  const exists = await lstat(permanent).catch((error: unknown) => {
-    if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
-      return null;
-    throw error;
-  });
+  const destination = () =>
+    lstat(permanent).catch((error: unknown) => {
+      if (error instanceof Error && 'code' in error && error.code === 'ENOENT')
+        return null;
+      throw error;
+    });
+  const exists = await destination();
   if (exists) {
     if (!exists.isDirectory())
       throw new Error('Invalid Reflection revision directory');
@@ -456,7 +459,13 @@ async function materializeRevision(
           await mkdir(join(staging, memberPath(root, member)), {
             recursive: true,
           });
-    await rename(staging, permanent);
+    await renameFileWithRetry(staging, permanent, async () => {
+      // A destination that appeared while the staging directory was busy may
+      // belong to another publisher. Never replace even an empty directory.
+      if (await destination())
+        throw new Error('Reflection revision destination changed: ' + ref);
+      options.context.signal.throwIfAborted();
+    });
   } finally {
     await rm(staging, { recursive: true, force: true });
   }

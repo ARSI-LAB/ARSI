@@ -14,8 +14,10 @@
 
 import assert from 'node:assert/strict';
 import { mkdir, readFile, writeFile, readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
-import test from 'node:test';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
+import { dirname, join } from 'node:path';
+import test, { type TestContext } from 'node:test';
 import {
   agentContract,
   defineContract,
@@ -1223,7 +1225,7 @@ test('an unknown business outcome blocks automatic replay and keeps the charge',
   );
 });
 
-test('resume verifies generated prompts and restores a missing projection from its committed tree', async (t) => {
+async function generatedProjection(t: TestContext) {
   const loaded: string[] = [];
   const worker: OperationDefinition = {
     id: 'test.resource',
@@ -1285,8 +1287,17 @@ test('resume verifies generated prompts and restores a missing projection from i
     string(run.reflectionRevisionRef),
     'resources',
   );
-  const resume = () =>
-    f.manager.run(join(root, 'recipe.yaml'), { id: 'test', resume: true });
+  const resume = (signal?: AbortSignal) =>
+    f.manager.run(join(root, 'recipe.yaml'), {
+      id: 'test',
+      resume: true,
+      signal,
+    });
+  return { root, dir, loaded, resume };
+}
+
+test('resume verifies generated prompts and restores a missing projection from its committed tree', async (t) => {
+  const { root, dir, loaded, resume } = await generatedProjection(t);
   await writeFile(join(dir, 'resources/worker/prompt'), 'changed on disk');
   await assert.rejects(resume(), /differ from the committed snapshot/);
   await rm(dir, { recursive: true });
@@ -1295,6 +1306,65 @@ test('resume verifies generated prompts and restores a missing projection from i
   assert.deepEqual(loaded, ['new', 'new']);
   assert.equal(await readFile(join(root, 'instructions.md'), 'utf8'), 'old');
 });
+
+for (const [scenario, expected, count] of [
+  ['transient', undefined, 3],
+  ['persistent', /busy projection/, 7],
+  ['occupied', /Reflection revision destination changed/, 1],
+  ['cancelled', /cancelled projection/, 1],
+] as const) {
+  test(`Reflection projection publication handles a busy destination (${scenario})`, async (t) => {
+    const { dir, loaded, resume } = await generatedProjection(t);
+    await rm(dir, { recursive: true });
+    const controller = new AbortController();
+    const rename = fs.promises.rename;
+    const attempts: string[] = [];
+    const mocked = t.mock.method(
+      fs.promises,
+      'rename',
+      async (...args: Parameters<typeof rename>): Promise<void> => {
+        if (args[1] === dir) {
+          const staging = String(args[0]);
+          attempts.push(staging);
+          assert.equal(
+            await readFile(join(staging, 'resources/worker/prompt'), 'utf8'),
+            'new',
+          );
+          if (scenario === 'occupied' && attempts.length === 1)
+            await mkdir(dir);
+          if (scenario === 'cancelled')
+            controller.abort(new Error('cancelled projection'));
+          if (scenario === 'persistent' || attempts.length <= 2)
+            throw Object.assign(new Error('busy projection'), {
+              code: attempts.length === 1 ? 'EPERM' : 'EBUSY',
+            });
+        }
+        await rename(...args);
+      },
+    );
+    syncBuiltinESMExports();
+    try {
+      const result = resume(controller.signal);
+      if (expected) {
+        await assert.rejects(result, expected);
+        assert.deepEqual(loaded, ['new']);
+      } else {
+        assert.deepEqual((await result).output, { text: 'new' });
+        assert.deepEqual(loaded, ['new', 'new']);
+      }
+      assert.equal(attempts.length, count);
+      assert.equal(new Set(attempts).size, 1);
+      if (scenario === 'occupied') assert.deepEqual(await readdir(dir), []);
+      assert.deepEqual(
+        await readdir(dirname(dir)),
+        expected && scenario !== 'occupied' ? [] : ['resources'],
+      );
+    } finally {
+      mocked.mock.restore();
+      syncBuiltinESMExports();
+    }
+  });
+}
 
 test('a lost State artifact and local copy fall back to previous progress without repeating later effects', async (t) => {
   let calls = 0;

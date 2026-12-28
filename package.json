@@ -59,7 +59,7 @@
     "@modelcontextprotocol/sdk": "1.32.1",
     "@types/node": "24.10.1",
     "ajv": "8.20.0",
-    "arsi-evaluator": "git+https://github.com/ARSI-LAB/ARSI-Evaluator.git#c39b9cee2bf44878d2bd77a413fa67aa7fa46599",
+    "arsi-evaluator": "git+https://github.com/ARSI-LAB/ARSI-Evaluator.git#develop",
     "boxen": "9.0.0",
     "commander": "15.0.0",
     "esbuild": "0.28.2",

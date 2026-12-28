@@ -35,11 +35,14 @@ function count(value: unknown): number {
 
 function parseDetail(raw: unknown): ExperienceDetail {
   const item = fields(raw);
-  if (!Array.isArray(item.relations) || !Array.isArray(item.incoming))
-    throw new Error('Invalid Memory links.');
   return {
     id: nonempty(item.id, 'ID'),
-    ...readTopic({ topic: item.topic, keywords: item.keywords }),
+    ...readTopic({
+      topic: item.topic,
+      keywords: item.keywords,
+      category: item.category,
+      summary: item.summary,
+    }),
     observations: readFindings(item.observations),
     materialNames: Object.fromEntries(
       Object.entries(fields(item.materialNames)).map(([ref, name]) => [
@@ -47,22 +50,6 @@ function parseDetail(raw: unknown): ExperienceDetail {
         nonempty(name, 'Material name'),
       ]),
     ),
-    incoming: item.incoming.map((value) => {
-      const link = fields(value);
-      return {
-        sourceId: nonempty(link.sourceId, 'Source'),
-        topic: nonempty(link.topic, 'Source topic'),
-        reason: nonempty(link.reason, 'Reason'),
-      };
-    }),
-    relations: item.relations.map((value) => {
-      const link = fields(value);
-      return {
-        to: nonempty(link.to, 'Target'),
-        topic: nonempty(link.topic, 'Linked topic'),
-        reason: nonempty(link.reason, 'Reason'),
-      };
-    }),
   };
 }
 
@@ -89,6 +76,9 @@ export function readMemory(
           const item = fields(value);
           return {
             id: nonempty(item.id, 'ID'),
+            ...(item.category
+              ? { category: nonempty(item.category, 'Category') }
+              : {}),
             topic: nonempty(item.topic, 'Topic'),
             summary: nonempty(item.summary, 'Summary'),
             count: count(item.count),
@@ -142,19 +132,11 @@ export function reviewedEdit(
   if (edit.op === 'create' || edit.id !== latest.id)
     throw new Error('Check the selected topic before saving.');
   if (edit.op === 'topic') {
-    const { topic, keywords } = latest;
-    return { ...edit, before: { topic, keywords } };
-  }
-  if (edit.op === 'link') {
-    const link = latest.relations.find(({ to }) => to === edit.to);
-    if ((edit.before === undefined) !== (link === undefined))
-      throw new Error('The link was added or removed. Check the latest links.');
-    // Retargeting a link alone must preserve a concurrent edit to the reason.
-    const unchanged =
-      edit.after?.replace(/\r\n?/g, '\n') ===
-      edit.before?.replace(/\r\n?/g, '\n');
-    const after = unchanged ? link?.reason : edit.after;
-    return { ...edit, before: link?.reason, after };
+    const { topic, keywords, category, summary } = latest;
+    return {
+      ...edit,
+      before: readTopic({ topic, keywords, category, summary }),
+    };
   }
   // The library deduplicates complete findings, including their conditions.
   if (!edit.before) return edit;

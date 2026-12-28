@@ -103,9 +103,9 @@ export function register(registry) {
           if (failCall) throw new Error('Learning service unavailable');
           return {
             status: 'updated',
-            processedRefs: [
-              { origin: input.origin, callId: 'outside-this-batch' },
-            ],
+            taskCount: 0,
+            findingCount: 1,
+            globalMemoryVersion: null,
             reason: 'Incorrect completion claim',
           };
         },

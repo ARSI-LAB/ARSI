@@ -62,11 +62,15 @@ export function inside(root: string, path: string): string {
   return target;
 }
 export async function atomic(path: string, value: unknown): Promise<void> {
+  await atomicText(path, canonical(value));
+}
+
+export async function atomicText(path: string, text: string): Promise<void> {
   await mkdir(dirname(path), { recursive: true });
   const temp = `${path}.${randomUUID()}.tmp`;
   let published = false;
   try {
-    await writeFile(temp, canonical(value), { mode: 0o600, flag: 'wx' });
+    await writeFile(temp, text, { mode: 0o600, flag: 'wx' });
     await renameFileWithRetry(temp, path);
     published = true;
   } finally {

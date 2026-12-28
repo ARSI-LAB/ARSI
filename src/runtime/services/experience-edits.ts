@@ -13,21 +13,19 @@
 // limitations under the License.
 
 import { randomUUID } from 'node:crypto';
-import type { DatabaseSync } from 'node:sqlite';
+import type { LibraryState } from '../storage/experience-library.js';
 import type {
   Experience,
   ExperienceDetail,
   Finding,
   MemoryWrite,
   Observation,
-  Relation,
   Topic,
 } from '../../contracts/models/experience.js';
-import { readFinding, readTopic } from '../../shared/experience.js';
+import { readFinding, readTopic, topicKey } from '../../shared/experience.js';
 import { digest } from '../../shared/json.js';
 import {
   ExperienceLibrary,
-  incomingRelations,
   readExperience,
   saveExperiences,
 } from '../storage/experience-library.js';
@@ -53,25 +51,26 @@ export function findingContent(item: Finding): Finding {
   });
 }
 function topicHash(topic: Topic): string {
-  return digest(readTopic({ topic: topic.topic, keywords: topic.keywords }));
+  return digest(
+    readTopic({
+      topic: topic.topic,
+      keywords: topic.keywords,
+      category: topic.category,
+      summary: topic.summary,
+    }),
+  );
 }
-function incidentHash(
-  item: Experience,
-  incoming: ExperienceDetail['incoming'],
-): string {
+function incidentHash(item: Experience): string {
   return digest({
     topic: topicHash(item),
     observations: item.observations
       .map((o) => [o.id, digest(findingContent(o))])
       .sort(),
-    relations: item.relations.map((e) => [e.to, e.reason]).sort(),
-    incoming: incoming.map((e) => [e.sourceId, e.reason]).sort(),
   });
 }
 interface Seen {
   topic?: string;
   observations: Map<string, string>;
-  edges: Map<string, string>;
   whole?: string;
 }
 
@@ -83,7 +82,6 @@ export class MemoryReads {
     original: {
       topic?: Topic;
       observations?: Omit<Observation, 'updatedAt'>[];
-      relations?: Relation[];
     },
     whole?: string,
   ): void {
@@ -91,9 +89,6 @@ export class MemoryReads {
       topic: original.topic && topicHash(original.topic),
       observations: new Map(
         original.observations?.map((o) => [o.id, digest(findingContent(o))]),
-      ),
-      edges: new Map(
-        original.relations?.map((edge) => [edge.to, digest(edge.reason)]),
       ),
       whole,
     });
@@ -104,9 +99,8 @@ export class MemoryReads {
       {
         topic: item,
         observations: item.observations,
-        relations: item.relations,
       },
-      incidentHash(item, item.incoming),
+      incidentHash(item),
     );
   }
   get(id: string): Seen {
@@ -124,22 +118,15 @@ export interface WriteReceipt {
   observationIds: string[];
   changed: boolean;
 }
-function requireTopic(db: DatabaseSync, id: string): Experience {
+function requireTopic(db: LibraryState, id: string): Experience {
   return (
     readExperience(db, id) ??
     conflict('This topic no longer exists. Refresh the library.')
   );
 }
-function checkWhole(
-  db: DatabaseSync,
-  item: Experience,
-  reads: MemoryReads,
-): void {
-  if (
-    reads.get(item.id).whole !==
-    incidentHash(item, incomingRelations(db, item.id))
-  )
-    conflict('The topic, its findings or its links changed. Read it again.');
+function checkWhole(item: Experience, reads: MemoryReads): void {
+  if (reads.get(item.id).whole !== incidentHash(item))
+    conflict('The topic or its findings changed. Read it again.');
 }
 export function removeExperience(
   lib: ExperienceLibrary,
@@ -150,7 +137,7 @@ export function removeExperience(
   try {
     lib.write((db) => {
       const item = requireTopic(db, id);
-      checkWhole(db, item, reads);
+      checkWhole(item, reads);
       verify?.();
       saveExperiences(db, [item], []);
     });
@@ -159,7 +146,7 @@ export function removeExperience(
   }
 }
 
-/** Resolve evidence before entering this short transaction. Reads and comparisons use the latest committed graph. */
+/** Resolve evidence before entering this short transaction. Reads and comparisons use the latest committed version. */
 export function writeExperience(
   lib: ExperienceLibrary,
   reads: MemoryReads,
@@ -186,9 +173,13 @@ export function writeExperience(
         ? load(id)
         : {
             id,
-            ...readTopic({ topic: write.topic, keywords: write.keywords }),
+            ...readTopic({
+              topic: write.topic,
+              keywords: write.keywords,
+              category: write.category,
+              summary: write.summary,
+            }),
             observations: [],
-            relations: [],
           };
       current.set(id, target);
       const seen = write.id ? reads.get(id) : undefined;
@@ -212,19 +203,6 @@ export function writeExperience(
           );
         return item;
       };
-      const moveLink = (
-        owner: Experience,
-        to: string,
-        reason: string,
-      ): void => {
-        if (owner.id === to) return;
-        const edge = owner.relations.find((e) => e.to === to);
-        if (edge && edge.reason !== reason)
-          conflict(
-            'Conflicting link reasons. Resolve the links before merging.',
-          );
-        if (!edge) owner.relations.push({ to, reason });
-      };
       for (const change of write.changes) {
         switch (change.op) {
           case 'update_topic': {
@@ -233,6 +211,8 @@ export function writeExperience(
             const next = readTopic({
               topic: change.set.topic ?? target.topic,
               keywords: change.set.keywords ?? target.keywords,
+              category: change.set.category ?? target.category,
+              summary: change.set.summary ?? target.summary,
             });
             delete target.keywords;
             Object.assign(target, next);
@@ -303,7 +283,7 @@ export function writeExperience(
               target.observations.push(item);
               break;
             }
-            checkWhole(db, before.get(source.id)!, reads);
+            checkWhole(before.get(source.id)!, reads);
             if (!seen || seen.topic !== topicHash(before.get(id)!))
               conflict('The merge target changed.');
             target.keywords = [
@@ -315,52 +295,15 @@ export function writeExperience(
             ];
             observationIds.push(...source.observations.map((item) => item.id));
             target.observations.push(...source.observations);
-            for (const edge of source.relations)
-              moveLink(target, edge.to, edge.reason);
-            for (const incoming of incomingRelations(db, source.id)) {
-              if (!deleted.has(incoming.sourceId)) load(incoming.sourceId);
-            }
             current.delete(source.id);
             deleted.add(source.id);
-            for (const owner of current.values()) {
-              const edge = owner.relations.find((e) => e.to === source.id);
-              if (!edge) continue;
-              owner.relations = owner.relations.filter((e) => e !== edge);
-              moveLink(owner, id, edge.reason);
-              touched.add(owner.id);
-            }
-            break;
-          }
-          case 'upsert_relation':
-          case 'remove_relation': {
-            if (id === change.to) throw new Error('Choose a different topic.');
-            if (
-              deleted.has(change.to) ||
-              !db.prepare('SELECT 1 FROM experiences WHERE id=?').get(change.to)
-            )
-              conflict('The linked topic no longer exists.');
-            const original = before
-              .get(id)
-              ?.relations.find((e) => e.to === change.to);
-            if (
-              seen?.edges.get(change.to) !==
-              (original ? digest(original.reason) : undefined)
-            )
-              conflict('This link changed. Read it again.');
-            const edge = target.relations.find((e) => e.to === change.to);
-            if (change.op === 'remove_relation') {
-              if (!edge) conflict('This link no longer exists.');
-              target.relations = target.relations.filter((e) => e !== edge);
-            } else if (edge) edge.reason = change.reason;
-            else
-              target.relations.push({ to: change.to, reason: change.reason });
             break;
           }
         }
       }
-      const duplicate = db
-        .prepare('SELECT id FROM experiences WHERE topic=? AND id<>?')
-        .get(target.topic, id);
+      const duplicate = db.topics.find(
+        (t) => t.id !== id && topicKey(t.topic) === topicKey(target.topic),
+      );
       if (duplicate && !deleted.has(String(duplicate.id)))
         throw new MemoryConflict(
           'A topic with this name already exists. Read the existing topic.',

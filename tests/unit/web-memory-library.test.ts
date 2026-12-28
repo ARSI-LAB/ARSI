@@ -29,7 +29,7 @@ import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.
 import {
   MemoryReads,
   writeExperience,
-} from '../../src/runtime/services/experience-graph.js';
+} from '../../src/runtime/services/experience-edits.js';
 
 const first = {
   finding: '8 workers completed the batch.',
@@ -158,7 +158,7 @@ test('Dashboard selects the original library, edits by stable ID, and protects e
   assert.equal(lib.material(ref).text, 'Out of memory.');
 });
 
-test('Reviewed additions compare complete findings and retargets preserve a concurrently edited multiline reason', async (t) => {
+test('Reviewed additions compare complete findings and preserve unrelated category edits', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-retry-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { id } = editLibrary(root, create);
@@ -177,28 +177,32 @@ test('Reviewed additions compare complete findings and retargets preserve a conc
     [16, 32],
   );
 
-  const to = editLibrary(root, { ...create, topic: 'Source' }).id;
-  const newTo = editLibrary(root, { ...create, topic: 'Destination' }).id;
-  const link = { library: 'team', id, op: 'link' as const, to };
-  const before = 'First\r\nSecond';
-  editLibrary(root, { ...link, after: before });
-  editLibrary(root, { ...link, before, after: 'Concurrent change' });
-  editLibrary(
-    root,
-    reviewedEdit({ ...link, before, newTo, after: 'First\nSecond' }, read()),
-  );
-  assert.equal(read().relations[0].to, newTo);
-  assert.equal(read().relations[0].reason, 'Concurrent change');
+  const old = { topic: create.topic, keywords: create.keywords };
+  editLibrary(root, {
+    library: 'team',
+    id,
+    op: 'topic',
+    before: old,
+    after: { category: 'Environment' },
+  });
+  const patch = {
+    library: 'team',
+    id,
+    op: 'topic' as const,
+    before: old,
+    after: { summary: 'Concurrency limits' },
+  };
+  assert.throws(() => editLibrary(root, patch), /changed/);
+  editLibrary(root, reviewedEdit(patch, read()));
+  assert.equal(read().category, 'Environment');
+  assert.equal(read().summary, 'Concurrency limits');
 });
 
 test('Dashboard compares original objects, preserves unrelated edits, and keeps typed conditions', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-edit-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { id } = editLibrary(root, create);
-  const { id: to } = editLibrary(root, {
-    ...create,
-    topic: 'Check parameters',
-  });
+
   const update = (change: object) =>
     editLibrary(root, { library: 'team', id, ...change });
   const read = () =>
@@ -215,13 +219,7 @@ test('Dashboard compares original objects, preserves unrelated edits, and keeps 
       }),
     /changed/,
   );
-  update({ op: 'link', to, after: 'Check logs' });
   assert.deepEqual(read().observations[0], original);
-  assert.equal(
-    browseLibrary(root, { library: 'team', selected: to }, true).detail!
-      .incoming[0].sourceId,
-    id,
-  );
   update({ op: 'finding', after: second });
   update({ op: 'finding', after: second });
   const before = { ...first, id: original.id };
@@ -274,51 +272,6 @@ test('Dashboard compares original objects, preserves unrelated edits, and keeps 
       }),
     /at least one/,
   );
-  assert.throws(
-    () => update({ op: 'link', to: id, after: 'Self' }),
-    /different/,
-  );
-  assert.throws(
-    () => update({ op: 'link', to, after: 'Different reason' }),
-    /changed/,
-  );
-  assert.throws(
-    () => update({ op: 'link', to: 'missing', after: 'Missing' }),
-    /exists/,
-  );
-  update({ op: 'link', to, before: 'Check logs', after: 'Read logs' });
-  assert.equal(read().relations[0].reason, 'Read logs');
-  const other = editLibrary(root, { ...create, topic: 'Alternative' }).id;
-  assert.throws(
-    () =>
-      update({
-        op: 'link',
-        to,
-        before: 'Read logs',
-        newTo: 'missing',
-        after: 'New link',
-      }),
-    /exists/,
-  );
-  assert.equal(read().relations[0].to, to);
-  update({
-    op: 'link',
-    to,
-    before: 'Read logs',
-    newTo: other,
-    after: 'Updated',
-  });
-  assert.equal(read().relations[0].to, other);
-  assert.deepEqual(
-    browseLibrary(root, { library: 'team', selected: to }, true).detail!
-      .incoming,
-    [],
-  );
-  assert.equal(
-    browseLibrary(root, { library: 'team', selected: other }, true).detail!
-      .incoming[0].sourceId,
-    id,
-  );
-  update({ op: 'link', to: other, before: 'Updated' });
-  assert.deepEqual(read().relations, []);
+  assert.throws(() => update({ op: 'link', to: id, after: 'Removed' }));
+  assert.ok(!('relations' in read()) && !('incoming' in read()));
 });

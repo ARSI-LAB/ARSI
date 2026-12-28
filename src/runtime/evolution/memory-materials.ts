@@ -43,7 +43,7 @@ import {
 } from './memory-history.js';
 import type { MemoryConfig } from './schema.js';
 
-async function expand(
+export async function expand(
   ctx: RuntimeContext,
   record: JsonObject,
 ): Promise<JsonObject> {
@@ -249,7 +249,7 @@ async function attemptMaterials(
       add('execution failure', 'execution', record.error);
     if (String(contractId).startsWith('contract.selector')) {
       const { selectedCandidateRef, accepted, decisionRef } = result;
-      add('selection', 'execution', {
+      add('selection', 'training', {
         selectedCandidateRef:
           selectedCandidateRef ?? result.candidateRef ?? null,
         accepted: accepted ?? null,

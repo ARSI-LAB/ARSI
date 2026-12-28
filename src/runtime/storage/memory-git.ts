@@ -326,7 +326,7 @@ export class MemoryGit {
     };
     for (const entry of entries) {
       const match =
-        /^100644 blob ([0-9a-f]+) +(\d+)\t((?:experiences\/[0-9a-fA-F-]{36}|evidence\/[0-9a-f]{64})\.json)$/.exec(
+        /^100644 blob ([0-9a-f]+) +(\d+)\t((?:catalog\/index|experiences\/[A-Za-z0-9][A-Za-z0-9_-]{0,95}|evidence\/[0-9a-f]{64})\.json)$/.exec(
           entry,
         );
       if (!match || !oid.test(match[1]))
@@ -344,7 +344,7 @@ export class MemoryGit {
     parent: string | null,
   ): Promise<string> {
     const directories: string[] = [];
-    for (const name of ['evidence', 'experiences']) {
+    for (const name of ['catalog', 'evidence', 'experiences']) {
       const blobs: string[] = [];
       for (const [file, data] of files) {
         if (!file.startsWith(name + '/')) continue;

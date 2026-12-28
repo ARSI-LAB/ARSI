@@ -68,7 +68,6 @@
 .memory-topic-heading,
 .memory-topic-row > div,
 .memory-editor header,
-.memory-link,
 .memory-match-count {
   display: flex;
   align-items: center;
@@ -376,17 +375,6 @@
   color: var(--primary);
   overflow-wrap: anywhere;
 }
-.memory-direction {
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted-foreground);
-  margin: 5px 0;
-}
-.memory-link a.memory-action {
-  font-size: 14px;
-  font-weight: 500;
-  flex-shrink: 0;
-}
 .memory-material pre {
   border-radius: 6px;
   background: var(--muted);
@@ -403,33 +391,14 @@
   color: #425775;
   font-variant-numeric: tabular-nums;
 }
-.memory-related {
-  border-top: 1px solid var(--border);
-}
-.memory-link {
-  align-items: flex-start;
-  padding: 5px 0 12px;
-}
-.memory-link a,
 .memory-back {
   align-items: center;
   gap: 10px;
   color: var(--primary);
   font-weight: 600;
 }
-.memory-link a {
-  display: inline-flex;
-  font-size: 16px;
-}
-.memory-link a:hover,
 .memory-back:hover {
   text-decoration: underline;
-}
-.memory-link p {
-  color: var(--muted-foreground);
-  margin: 5px 0 0 27px;
-  line-height: 1.65;
-  white-space: pre-wrap;
 }
 .memory-editor {
   width: min(740px, calc(100vw - 32px));

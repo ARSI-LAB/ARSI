@@ -2,19 +2,25 @@
 
 [English](memory.md) | 简体中文 · [快速入门](../getting-started_zh.md)
 
-Memory 把实验中的发现、适用条件和依据保存在项目经验库。后续 Agent 可以在动手前收到相关发现，也可以自己检索。
-
-原始记录按实验分开保存，整理出的发现按主题存入**经验库**。一个项目可以有多个库。选择同一个库的实验，就能查到彼此积累的发现。
+Agent 可以按需查本次实验之前发生的事情，也可以查看其他实验积累的经验。默认只提供工具定义。Agent 可以一次也不查。任务消息、工作区指令和原生评测反馈保持原样，即使 Watchdog 遇到和历史完全相同的故障也不会收到主动提示。
 
 ## 第一次使用
 
-如果 Recipe 没写 `memory`，ARSI 会沿用 Policy 的 `defaults.memory`。**两处都没写时，Memory 自动开启，无需新建配置文件。** 按[内置默认配置](#内置默认配置)运行时，经验保存在项目的 `.rsi/memory/default/` 目录中。`default` 是库名，经验只保存在本机。
+在 Recipe 中设置 `memory: { configFile: ./memory.yaml }`。先把下面的 `memory.yaml` 放在 Recipe 旁边，即可记录 Session、开放查询，并关闭自动整理。
 
-1. **库里还没有经验时**，Agent 直接执行原任务，Memory 跳过主动推荐。
-2. **每轮结束后**，Memory 核对本轮的执行记录和训练反馈，把可复用的发现写进库。实验正常结束时还会检查剩余记录。
-3. **下次调用 Agent 时**，如果库里已有相关发现，Memory 可以主动推荐，Agent 也可以自行查询。同一实验的下一轮就能用到这些经验。
+```yaml
+library: Infra
+dreaming: false
+categories:
+  - Model & Algorithm
+  - Operator & Kernel
+  - Memory & Data Movement
+  - Runtime & Scheduling
+  - Evaluation & Debugging
+  - Troubleshooting & Recovery
+```
 
-先按[配置指南](configuration_zh.md)准备支持工具调用的 Agent，再在项目目录运行以下命令。`doctor` 检查配置和前置条件。`run` 会实际调用模型，整理和推荐可能产生额外用量。
+[配置支持工具调用的 Agent](configuration_zh.md)，在项目目录执行以下命令。
 
 ```sh
 arsi doctor ./recipe.yaml
@@ -22,200 +28,114 @@ arsi run ./recipe.yaml --id batch-01
 arsi dashboard
 ```
 
-在 Dashboard 的 **Workspace → Memory** 查看积累的发现。在实验的 **Reflection & Memory → Memory** 查看每次整理的结果。核对后没有新发现也算整理完成。
+移除 `dreaming: false`，实验正常结束时就可以整理并发布长期经验。**另开一次实验**，选择同一经验库即可读取发布的版本。若还想查 `batch-01` 的原始记录，在新实验的 Memory 配置中加上 `history: [batch-01]`。只指定库名不会授予其他实验原件的访问权。
 
 ## 经验如何产生和使用
 
-### 整理实验记录
+| 范围 | 保存什么 | 费用 |
+| --- | --- | --- |
+| Session Memory | 每次调用尝试、候选和测量引用、可选笔记、Reflection 已生效的修改决策、Watchdog 恢复结果 | 框架从现有记录生成目录和预览，默认写入和维护目录额外模型调用数和模型 Token 均为 0。 |
+| Global Memory | 跨实验复用的主题、发现、适用条件和不可变证据 | Dreaming 需要调用模型。普通读者不启动推荐模型，工具定义、查询和回包会占用上下文。 |
 
-```mermaid
-flowchart LR
-    P["待整理调用 · pending"]
-    P --> L["Lead 分配任务"]
-    L --> A["Analyzer 核对证据"]
-    A --> O["Organizer 审查主题并解决冲突"]
-    A --> K[("项目经验库")]
-    O --> K
+### 沿引用查回原件
+
+每个 Session 在 `.rsi/experiments/<id>/memory/sessions/<sessionId>/` 下有 `index.md`、`calls.jsonl` 和 `refs.json`。调用表列出绑定、路径、状态、输入和输出引用。笔记列出来源、编号、关联对象和 Preview。框架直接从已记录文本中取预览，合并空白并截断，无需模型写摘要。
+
+短编号只在一个实验的一个 Session 内有效。后续 Session 可以引用早先的确切测量。例如，打开 `K1` 找到比较基准，沿引用查看 `M1` 和 `C1`。先核对测量的 `candidateRef` 和 `callId`，再核对候选的 `parentRef` 和 `artifactRef`。重试有单独的尝试编号。即使 `E2` 恢复成功，`E1` 仍指向首次执行。要判断当时使用的版本，查看该次回执里的修订引用。
+
+重放和重建目录都沿用已保存的映射。映射丢失或冲突时，对应引用不可用，框架不会改查最近一次尝试。保留实验时要一并保留映射和原始产物。
+
+### 只查询任务需要的内容
+
+| 工具 | 参数示例 | 返回内容 |
+| --- | --- | --- |
+| `session_index` | `{}` 或 `{"list":true}` | 当前目录或可见 Session 列表。传 `sessionId` 可以查看其他轮次。 |
+| `session_query` | `{"sessionId":"round-4","outcome":"rejected"}` | 匹配的记录。支持 `binding`、`keyword`、`status`、`source` 和 `outcome`。 |
+| `session_query` | `{"sessionId":"round-4","id":"P1","view":"diff"}` | 相对父本的实际差异。省略 `view` 读取详情，使用 `view: "materials"` 列出材料，再传 `material` 读取一份。 |
+| `global_index` | `{"category":"Evaluation & Debugging"}` | 本实验绑定版本的目录。可用 `keyword` 搜索，用 `page` 翻页。 |
+| `global_query` | `{"model":"HSTU","hardware":"910B4"}` | 跨主题查发现。可叠加 `topic`、`keyword`、`framework`、`dtype`、`shape` 或 `environment`。传 `findingId` 展开完整发现。 |
+| `global_query` | `{"topicId":"I09","evidenceId":"E01"}` | 已保存的证据快照和完整来源引用。 |
+| `global_query` | `{"source":"history","experimentId":"batch-01","keyword":"P99"}` | 授权实验的原始记录。查详情时同时传 `experimentId`、`sessionId` 和 `id`。 |
+
+有后续内容时，沿 `nextPage` 或 `nextOffset` 继续读取。查询 Session 详情或 Global 证据时，可以传 `file: true` 获取证据上限内的临时副本。框架在 Agent 回合结束时清理副本。原生文件系统权限仍由后端决定，详见 [Agent 权限](configuration_zh.md#agent-权限)。
+
+框架先限定分支、可见时间和证据权限，再匹配过滤条件。并行分支看不到彼此刚产生的内容，后续调用可以查已交付的工作。仅开放执行材料时隐藏分数、选择结果和自由文本笔记。主题摘要可能泄露受限发现时也会隐藏。实验启动时绑定 Global 版本和授权历史快照。获准读取原实验的新读者可以在 `pendingReview` 和 `newMeasurements` 中看到相同候选后来补入的测量。修订判断前，用 `source: "history"` 沿引用复核。
+
+### 在 TypeScript 中划分 Session
+
+没有标记时整个实验使用 `default`。checkpoint 保留打开的 Session，不自动换轮。以已知父本和对照测量为例，在 [TypeScript Policy](writing-policies_zh.md) 的 `run` 内可以调用下面的函数。
+
+```ts
+import type { PolicyContext } from 'arsi/policy';
+
+async function proposeRound(
+  ctx: PolicyContext<{ proposer: 'contract.proposer' }>,
+  parentRef: string,
+  incumbentMeasurementRef: string,
+) {
+  await ctx.session.start('round-4');
+  await ctx.memory.write({
+    id: 'comparison-base',
+    text: 'Compare against the parent retained in round 3.',
+    refs: [parentRef, incumbentMeasurementRef],
+  });
+  const result = await ctx.invoke('proposer', {
+    parent: parentRef,
+    goal: 'Reduce latency without a tail regression.',
+    evidenceRefs: [incumbentMeasurementRef],
+  });
+  await ctx.session.end();
+  return result;
+}
 ```
 
-- 每批结束后，Runtime 按实验 ID 和业务 `callId` **登记调用**。失败调用也保留，重试和子 Agent 轨迹归入原调用。原始记录留在 `.rsi/experiments/<id>/`。
-- 内置 [Dreaming Policy](../../../src/policies/memory/dreaming.yaml) 允许跨轮对照，最多并行执行 4 个 Analyzer。每个主题可以有别名、多条独立发现和带理由的有向关联。每条发现有稳定 ID，可附条件、建议和完整可见依据。
-- Lead 优先调查能帮助后续 Agent 选择方案、检查前置条件或避免重复错误的线索。即使某个错误只在特定输入长度下出现过一次，也可能值得调查。Analyzer 核对证据后决定是否新增或修订发现。
-- Lead 提交的计划必须把本批每个调用至少分配一次。只列入 `compare` 不算分配。同一调用可以由不同任务分别审查。计划补交耗尽后，整批保留为 `pending`，Analyzer 不会启动。
-- 四个角色都通过 `submit_result` 提交结果。Lead、Analyzer 和 Organizer 最多各补交 3 次。经验修改仍由原有写入工具完成。Analyzer 和 Organizer 可以用 `reviewed: false` 说明未完成原因。局部冲突只影响关联任务的调用，共享冲突会暂停发布。
-- 参数校验失败后可修正并重新提交，多个已有主题须按 ID 分别编辑。进入持久化阶段后写入失败，应先核对当前状态，再尝试原操作。对同一主题的其他编辑不能确认该操作。续跑时未确认的写入仍会阻止 `reviewed: true`。无法安全确认原操作时，应报告未完成。
-- Analyzer 根据实际操作和测量结果独立核实 Lead 的假设。仅凭没达到验收门槛，不能判定方法无效。新证据可以补强已有发现，条件不同时也可以单独保留发现。Analyzer 可以重试一次自己发生冲突的修改。
-- Organizer 统筹各任务的修改。回答同一问题的主题可以合并，适用条件或结果不同的发现仍分别保留。拆分或关联主题应有助于后续查找和使用，已有条目清晰实用时可以保持原样。只有 Organizer 能移动发现、合并或删除主题、解决共享冲突。
-- 同一调用的所有分析任务都已完成核实，且写入冲突已解决，才记为 `processed`。确认无需改动也算完成。遗漏、失败或超时的调用保留为 `pending`，已提交的修改保留。材料有变化时重新纳入整理。
-
-### 向下一次 Agent 调用提供经验
-
-接入的业务组件和 Reflection 每次调用 `ctx.invokeAgent` 最多触发一次推荐。子 Agent、后续工具轮次、Dreaming 和 Recommender 自己都不会再次触发。
-
-```mermaid
-sequenceDiagram
-    participant R as Runtime
-    participant M as Recommender
-    participant K as 经验库
-    participant A as 业务 Agent 或 Reflection
-    opt 推荐开启且库非空
-        R->>M: 当前任务和可见条件
-        M->>K: 检索主题，读取发现
-        K-->>M: 发现原文、条件和依据引用
-        M-->>R: 按相关性排列的发现 ID
-    end
-    R->>A: 原任务、使用指导、入选发现（如有）和只读工具
-    A->>K: 按需补查反例和依据
-```
-
-Recommender 围绕当前任务主动检索经验，关注容易忽略的前置条件、风险和反例。调用者收到的是发现原文，不包含推荐者的额外解释。提示词引导 Recommender 跳过容易误导或重复的发现，只保留能补充决策信息的内容。推荐数量可以少于上限，同一主题可以推荐多条，也可以不推荐。
-
-未读、重复或超出上限的 ID 会触发纠错。Runtime 按提交顺序注入本次实际读到的原文。每个主题首次出现时注明注入数和总数。
-
-无论是否收到推荐，接入的 Agent 都会获得相同的使用指导和只读工具。Memory 模块总结以往的经验，供 Agent 参考。条件匹配时，Agent 可以直接采用相关经验，部分匹配时可以作为线索。查询和核实均可按需进行。方法或条件改变、出现新证据时，可以重新尝试曾经失败的方案。应区分历史观察和本次结果。
-
-推荐关闭、跳过、超时、失败或无匹配结果时，发现列表为空。具体原因只保留在调用记录中。
-
-| 工具 | 用途 |
-| --- | --- |
-| `memory_search` | 空格分词检索，每页最多 5 个主题。省略查询词可浏览全库。 |
-| `memory_read` | 按 `id` 读一个主题，或传 `ids` 一次读 1–5 个不同主题，查看全部发现和关联。 |
-| `material_path` | 传入已注入发现、已读主题或材料清单中的可见 `ref`，获得材料的名称、字节数和临时文件路径。 |
-
-整理经验时，`memory_read({origin,callId})` 只列出授权材料的 `ref`、名称和字节数，不写入临时文件。Agent 选中一份材料并调用 `material_path({ref})` 后，ARSI 才会创建脱敏的只读副本，返回相对于当前工作目录的 `path`。Agent 自行使用原生工具搜索、控制单次读取量和管理上下文。
-
-Analyzer 必须逐个列出所分配调用的材料。每份非空清单至少要成功取得一个材料路径，否则这次整理会留待补录。要确认 Agent 是否查看了副本，请检查后续的读取或搜索记录。
-
-引用依据时使用 `ref`。当前 Agent 执行轮次结束时，临时路径就会失效，ARSI 随后才会保存交付检查点。如果同一次调用还需要 Agent 补交结果，请在补交时重新调用 `material_path`。即使原生工具改动了副本，ARSI 仍按原始记录保存依据。清单中的 `readOnly` 表示材料超过入库大小限制，只能查阅。
-
-一次 `memory_read` 列出的执行文件在各次尝试和评测之间共享 64 MiB 预算。若已配置更小的证据上限，则按更小值执行。索引保留被省略归档的引用。
-
-**Agent 保留原生工具和权限。** 副本只能控制 Memory 主动提供的内容。Shell 能否访问工作目录外的文件，取决于 Agent 及其宿主环境。需要隔离原始记录时，请在合适的沙盒里运行 Agent。详见 [Agent 权限](configuration_zh.md#agent-权限)。
+等并行调用结束后再开始或结束 Session、写 Policy 笔记。Session 名称不可重复，不可嵌套。`ctx.memory.write` 追加 `PolicyMemory`，接收本实验的候选和测量完整引用。相同编号和内容重复提交不重复落盘。编号相同但内容冲突时拒绝写入。未处于显式 Session 的调用进入 `default`。
 
 ## 配置 Memory
 
-在 Recipe 顶层选择是否开启 Memory 和使用哪份配置。需要调整行为时，再编辑 `memory.yaml`。
-
-| 需求            | 在 Recipe 顶层设置                                             |
-| ------------- | --------------------------------------------------------- |
-| 沿用 Policy      | 省略 `memory`。Policy 也未设置时使用内置默认配置                          |
-| 显式开启          | `memory: true`，优先复用 Policy 指定的配置文件                        |
-| 全部关闭，避免额外模型调用 | `memory: false`，同时关闭整理、推荐和 Memory 工具                      |
-| 换库或调整行为       | `memory: { configFile: ./memory.yaml }`，整份替换 Policy 的配置文件 |
-
-相对路径从声明它的文件所在目录解析。Recipe 自己指定 `configFile` 后，文件中省略的字段使用内置默认值。若要保留 Policy 对材料范围等选项的限制，先复制它的配置文件再改。
-
-### 内置默认配置
-
-启用 Memory 且 Recipe 和 Policy 均未指定配置文件时，效果等同于下面这份 `memory.yaml`。所有字段都可省略。
+Recipe 省略 `memory` 时继承 `defaults.memory`。两处都没指定时默认开启。`memory: false` 关闭 Memory。`memory: true` 使用内置设置，指定 `configFile` 则整体替换 Policy 的设置。内置库名为 `default`，默认证据视图为 `training`，每份新材料默认上限为 262,144 字节。
 
 ```yaml
-library: default
-targets: {}
-recommendation:
-  limit: 12
-  timeoutSeconds: 600
-trigger: { on: loop, every: 1 }
+library: Harness
+categories:
+  - Task Understanding
+  - Planning & Execution
+  - Context Management
+  - Verification & Delivery
+  - Agent Collaboration
+  - Troubleshooting & Recovery
+trigger: { on: policy-completed }
+targets: { include: [proposer] }
 evidence:
   view: training
   maxMaterialBytes: 262144
-implementation:
-  contract: contract.memory
-  ref: memory.experience
-  config:
-    policyRef: policy.memory.dreaming
-budget: {}
+session:
+  writers:
+    bindings: [proposer]
+    reflection: false
+    watchdog: false
 ```
 
-- **接收范围**由 `targets` 控制。空对象 `{}` 表示所有调用 Agent 的业务组件都能接收经验。
-- **整理**在每轮顶层循环结束后执行，可以读取训练反馈和执行记录。`budget: {}` 表示单次整理不额外限时，实验预算仍然生效。
-- **推荐**每次最多注入 12 条发现，时限为 600 秒，默认不限制工具调用次数。
-- **整理和推荐默认共用同一个 Agent**。Policy 只声明了一个 Agent 时直接复用，未声明或声明了多个时使用内置的 `agent.pi`。
-- **选择 Agent 时**，请确认它能调用 Memory 工具并读取本地文件。DSH 和 OpenCode 也可以用于整理和推荐。
-- **共享**默认关闭。同时省略 `shared` 和 `sharedBranch` 时，Memory 只读写本机库。
+- `categories` 只用于初始化空库。负责人确定首版结构，Organizer 后续可调整分类和摘要、移动发现或合并主题。按解决的问题归类，在适用条件中记录模型和硬件。空分类无需创建占位主题。
+- `targets.include` 和 `targets.exclude` 控制获得工具的业务绑定，`include: []` 表示不向业务绑定开放。另用 `evidence.includeBindings`、`excludeBindings`、`includeSteps` 和 `excludeSteps` 限制材料范围。步骤过滤只支持 YAML。`training-summary` 限制候选与反馈范围，`execution` 限制训练反馈。
+- 所有写权限默认关闭。仅获授权的调用者收到 `write_session_note` 和一句可选写入说明。业务 Agent 追加 `AgentMemory`。Reflection 和 Watchdog 授权后可以另加笔记。框架只将生效的修改记为 Reflection 决策，按事故记录和重放回执补全 Watchdog 恢复结果，不需要 Agent 写总结。笔记中的推测无法覆盖框架事实。
+- 内置插件 `memory.experience` 使用 `policy.memory.dreaming`。通过 `implementation.config.agentRef` 指定已声明的 Agent。未指定时优先复用唯一的 Agent 绑定，否则使用默认 Pi Agent。替换插件需实现 [Memory 契约](../../../src/contracts/plugin-types/memory.ts)。
 
-### 自定义配置
+### 整理时机和频率
 
-在 Recipe 中设置 `memory: { configFile: ./memory.yaml }`，再在同目录新建 `memory.yaml`。下例把经验存入 `batch-tuning` 库，每两轮整理一次。业务组件中只有 `proposer` 接收经验，请换成所用 Policy 声明的绑定名。
-
-```yaml
-library: batch-tuning
-targets: { include: [proposer] }
-trigger: { on: loop, every: 2 }
-```
-
-下例关闭主动推荐，保留自主查询。每次训练步骤结束后，只整理该步骤的纯执行材料。将 `train` 换成实际步骤 ID。
-
-```yaml
-recommendation: false
-trigger: { on: after-step, step: train }
-evidence:
-  view: execution
-  includeSteps: [train]
-budget: { timeoutSeconds: 300 }
-```
-
-| 配置项                                                                             | 用法                                                                                                                          |
-| ------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `library`、`shared`、`sharedBranch`                                              | 库名只能填单个目录名。仓库和分支的设置见[开启共享](#开启共享)。                                                                                         |
-| `targets.include`、`targets.exclude`                                             | 用业务绑定名，先包含再排除。`include: []` 不接入任何业务绑定。已启用的 Reflection 单独接入。                                                                 |
-| `trigger`                                                                       | 设置[整理时机与频率](#整理时机与频率)。默认每轮顶层循环结束后整理一次。                                                                |
-| `evidence.view`                                                                 | `training` 允许训练反馈和执行材料。`training-summary` 只提供训练反馈汇总。`execution` 只提供纯执行材料。                                                   |
-| `evidence` 下的 `includeSteps`、`excludeSteps`、`includeBindings`、`excludeBindings` | 用步骤 ID 或绑定名数组限定整理来源，排除优先。`targets` 只控制谁收到经验。                                                                                |
-| `evidence.maxMaterialBytes`                                                     | 每份新依据默认最多 256 KiB，按名称、视图和正文合计。超限的材料仍可查阅，不会截断入库。                                                                             |
-| `implementation.contract`、`implementation.ref`                                  | 替换内置插件时需实现 `contract.memory` 并完成注册。                                                                                         |
-| `implementation.config` 下的 `policyRef`、`agentRef`                               | `policyRef` 选择整理流程，`agentRef` 指定 Policy 声明的 Agent 绑定。                                                                       |
-| `budget.timeoutSeconds`                                                         | 给单次整理增加时限，单位为秒。                                                                                                             |
-
-同一批 Memory 分析中，多个分析器同时读取同一条已授权的调用记录时，ARSI 只读取一次证据，分别返回独立的材料列表。读取成功或失败后，后续请求都会重新读取产物。ARSI 在共享的证据预算内逐个处理执行文件。`evidence.maxMaterialBytes` 单独限制每份写入 Memory 的材料大小。
-
-### 整理时机与频率
-
-`trigger` 决定**什么时候整理**。省略它等同于 `trigger: { on: loop, every: 1 }`，即每轮顶层循环结束后整理一次。`on` 选择计数方式，`every` 是正整数，默认值为 `1`。
-
-| `trigger.on` | 怎样计数 | `trigger.step` |
-| --- | --- | --- |
-| `loop`（默认） | 每完成 `every` 轮顶层循环整理一次。没有顶层循环时，在实验正常结束时整理。 | 不能填写 |
-| `after-step` | 指定步骤每完成 `every` 次整理一次。选中循环步骤本身时，整个循环退出才计一次。 | 必填。用步骤 ID 唯一定位一个串行步骤，不能选并行 `foreach` 分支内的步骤。 |
-
-- **每两轮整理一次**。写 `trigger: { on: loop, every: 2 }`。如果总共运行 5 轮，第 2、4 轮结束后会整理，实验结束时再检查第 5 轮剩余的调用。
-- **每训练三次整理一次**。写 `trigger: { on: after-step, step: train, every: 3 }`。请把 `train` 换成实际步骤 ID。若还要限定只整理该步骤的记录，在 `evidence` 下设置 `includeSteps: [train]`。
-- **只在结束时整理**。没有顶层循环时保留默认配置。有顶层循环时，可以用 `after-step` 指向所有执行路径都会经过且只执行一次的最后一个业务步骤。如果没有这样的步骤，就无法保证只在结束时触发。
-
-**实验正常结束时会独立检查待整理调用**。即使未达到 `every`，也会在生成最终输出前检查。若与最后一次触发重合，只整理一次。常规触发会跳过材料未变且上次失败或漏分配的调用，结束时再试一次。仍未完成的可[手动补录](#补录已有实验)。
-
-### 单独调整主动推荐（Recommender）
-
-主动推荐默认开启，沿用整理经验的 Agent。要让 Recommender 单独使用另一个 Agent，在 `recommendation.agentRef` 填写 Policy 的 `require` 中声明的 `contract.agent` 绑定名。模型、后端和凭证都从该绑定读取。
-
-假设 Policy 声明了 `agent` 和 `reviewer` 两个 Agent。下面的 `memory.yaml` 让 `agent` 负责整理、`reviewer` 负责推荐。如果只想调整推荐数量和时限，省略 `recommendation.agentRef` 即可。
-
-```yaml
-implementation:
-  config:
-    agentRef: agent
-recommendation:
-  agentRef: reviewer
-  limit: 6
-  timeoutSeconds: 60
-  maxToolCalls: 4
-```
-
-| 选项 | 含义 |
+| `memory.yaml` 触发配置 | 执行时机 |
 | --- | --- |
-| `recommendation` | 省略、设为 `true` 或填写配置对象时开启。设为 `false` 只关闭主动推荐，保留整理和只读工具。 |
-| `agentRef` | 省略时复用整理用的 Agent。绑定不存在或类型不符时，启动会报错。 |
-| `limit` | 最多注入多少条发现，默认 12 条。 |
-| `timeoutSeconds` | 单次推荐时限，默认 600 秒，最多占原任务剩余时间的一半。 |
-| `maxToolCalls` | 单次推荐调用 Memory 工具的次数上限。省略时不限制次数，推荐时限仍然生效。一次批量读取计一次，并行请求分别计数，翻页和失败请求也计数。原生工具由 Agent 单独管理。 |
+| `trigger: { on: policy-completed }` | 默认正常结束后一次，包含提前成功退出。省略 `every`。取消时不做收尾整理。 |
+| `trigger: { on: loop, every: 3 }` | 每完成三次顶层迭代或到达三个 TypeScript checkpoint 边界执行一次。 |
+| `trigger: { on: after-step, step: select, every: 2 }` | 每完成两次指定的串行 YAML 步骤或 TypeScript checkpoint 执行一次。 |
 
-Recommender 最多补交一次，仍受原有时限约束。`submit_result` 不占 `maxToolCalls`。业务调用记录的 `metadata.memory.delivery` 给出各轮启动、会话续用和 Runtime 交付日志的写入次数、序列化字节数与耗时。根据 `callId` 和 `round` 在推荐调用的轨迹中查找 `usage.reported`，按后端上报的累计或增量口径核对 Token。后端未上报时，用量未知。
+配置定期触发后，实验结束时还会检查剩余变更。上次成功整理后材料快照不变就跳过，包括上次正常判断没有新发现的情况。早先 Session 后来补入测量时可以再次进入概览。显式补录允许重新查看相同材料。
 
-次数、大小和时限都填正整数，单次超时最多 `2147483` 秒。旧配置中的 `recommendation.config` 已移除。要换模型，请先配置对应的 Agent 绑定，再用 `agentRef` 引用。
+Lead 先看到实验标识、可用的简短目标和指标，以及最多 20 个有变化的 Session 的统计。完整 Policy 输入和调用清单不随首条提示发送。Lead 可以通过 `session_index` 翻页查看所有可见 Session。没有任务也没有发现时只运行 Lead。直接提交发现时进入 Organizer。有委派时，多道问题可以共享部分 Session，也可以跳过其他 Session。每个 Analyzer 只读取分配给自己的 Session。只要有发现，Organizer 统一整理一次。每条发现都需要适用条件和实际读取详情获得的证据。引用不可用或交付格式错误时拒绝交付。未选中的材料不会被标成已核验。
+
+`budget.timeoutSeconds`、`budget.evidenceBytes` 和 `budget.tokens` 作用于本次整理。原生调用可能在结束时才上报用量。Token 上限按包含缓存读取的总量判断，在继续派发和发布前检查。设置 Token 上限后，缺少用量时停止派发。演进记录分别提供 `knownTokens`、`unknownRounds`、`cachedInputTokens` 和 `uncachedTokens`。缺少缓存明细时保持未知。回包字节只作诊断，不重复计入 Token。中断后按已持久化的阶段回执恢复，已经确认发布的版本不会重复发布。
 
 ## 补录已有实验
-
-原实验关闭了 Memory、整理中断或想把记录整理到另一个库时，可以手动补录，无需重跑实验。
 
 ```sh
 arsi memory backfill batch-01 --dry-run
@@ -223,63 +143,16 @@ arsi memory backfill batch-01
 arsi memory backfill batch-01 --config ./memory.yaml --call "$CALL_ID"
 ```
 
-先用 `--dry-run` 核对配置来源、库、共享仓库、实际分支、Agent 和待整理调用。预览不写库、不调模型、不访问 Git。本机库已绑定其他仓库或分支时，预览会在 `warnings` 中提示，跳过该库的处理状态检查，`pending` 留空。此时启动实验或正式补录都会报错停止。正式补录仅处理目标库中待整理的调用，不重跑业务步骤，也不调用 Recommender。
-
-默认使用实验锁定的 Memory 配置。原实验关闭了 Memory 时采用内置默认值。`--config` 相对当前目录，整份替换本次配置。`CALL_ID` 取预览中的业务调用编号，可重复传 `--call`。补录遵守 `evidence` 和 `budget`，不受 `trigger` 或 `targets` 限制。
-
-按 Ctrl+C 取消补录，命令以退出码 `130` 结束。未完成的调用保留为 `pending`。用相同配置和调用范围重试时，材料未变的调用可复用已完成的审核。
+先预览 `sources` 和使用的 Agent。实际补录可以调用模型并发布新版本。默认沿用实验保存的配置，原实验关闭 Memory 时使用内置设置。`--config` 替换配置，`--call` 限定复核范围。
 
 ## 开启共享
 
-要在多台机器间复用经验，让各自的 `memory.yaml` 指向同一个 Git 仓库的同一分支。`library` 选择本机库，`shared` 指定已有仓库的地址。只填 `shared` 时默认使用 `arsi-memory` 分支。要指定其他分支，在 `sharedBranch` 中填分支短名，省略 `refs/heads/` 前缀。设置 `sharedBranch` 时必须同时填写 `shared`。
+离线迁移可使用 `arsi memory export ./team.json --library team` 和 `arsi memory import ./team.json --library review`。旧 SQLite 经验库先用旧版 CLI 导出并保留备份，再导入新库。导入时忽略旧的关系边。`--replace` 会替换本地库，绑定 Git 的库不允许替换。
 
-**首次推送会上传所选库已有的全部主题、关联和仍被引用的完整依据。** 如果历史经验应留在本机，先选一个全新的库名。
-
-```yaml
-library: team
-shared: git@github.com:my-team/my-project.git
-sharedBranch: memory/team
-```
-
-```mermaid
-flowchart LR
-    G["Git · memory/team"] -->|"启动及整理前拉取"| M["三方合并"]
-    M -->|"无冲突"| K[("本机库")]
-    M -->|"冲突"| O["Organizer 核对依据"]
-    O -->|"确认取舍"| K
-    K -->|"无冲突时推送变更"| G
-```
-
-- 使用本机 Git 的非交互式 SSH 或 HTTPS 凭证。HTTPS 也可设置环境变量 `ARSI_MEMORY_GIT_TOKEN`。指定分支不存在时，首次推送会创建该分支。不要把令牌写进 URL 或 YAML。
-- 每个分支各自保存一张经验图谱。一个本机库只绑定一个仓库和分支。要更换仓库或分支，请改用新的 `library`。需要把已有经验复制到新库时，见[离线传递](#离线传递)。
-- 如果无法核实本机绑定，ARSI 会中止启动。确认绑定后，即使网络中断，也能继续在本机整理。
-- 以上次同步为基准，不同发现独立合并。同一发现被改成不同内容时，由 Organizer 核对取舍。未解决的冲突会暂停推送，Git 失败时保留本机改动。即使没有待整理调用，补录也能同步手动编辑。
-- 分支只保存 `experiences/` 和被引用的 `evidence/`，不上传 SQLite、整理状态或整个实验目录。远端已有的超限依据会保留并告警，超限的新依据会暂停推送。
-
-### 离线传递
-
-```sh
-arsi memory export ./team.json --library team
-arsi memory import ./team.json --library review
-```
-
-省略 `--library` 时使用 `default`。普通导入遇到同 ID 不同内容会整批拒绝。只有从未绑定共享仓库的本机库能用 `--replace` 整库替换。导入不改变各实验的整理状态。
+Git 共享可配置 `shared: git@github.com:my-team/my-project.git` 和独立分支 `sharedBranch: memory/team`。默认分支为 `arsi-memory`。各机器使用相同库名和分支。首次推送前检查主题和证据内容。共享内容包含 `catalog/index.json`、主题和被引用的证据。发生冲突时保留本地工作，解决冲突后再发布。旧格式迁移请使用新分支。
 
 ## 浏览和编辑项目经验库
 
-运行 `arsi dashboard`，进入 **Workspace → Memory**。检索优先展示单条发现命中全部词的结果，其次是同一条发现与主题或别名联合命中，最后是仅主题或别名命中。不同发现之间不会拼接命中。
+Dashboard 展示主题、摘要、发现和证据。通过每次调用的 Memory 元数据区分是否获得工具、是否发起查询和是否收到内容。仅有阅读记录无法证明经验改变了决策。
 
-下图使用演示数据。选择 `team`，搜索 `Concurrency 116`。别名命中第一个词，单条发现命中第二个词。勾选 **Matches only** 保留原编号，点击 **Evidence** 下的[执行日志](../assets/memory-evidence.png)核对条件。
-
-![Dashboard 联合检索别名和发现，展示条件、建议、依据及双向关联](../assets/memory-search.png)
-
-- 用 **New topic** 创建主题和首条发现，**Add finding** 补充发现，**Add link** 关联其他主题。入边到来源主题编辑。点 **Save changes** 保存到所选库。保存冲突时保留草稿，先对照最新内容。每个主题至少留一条发现。
-- 在实验的 **Reflection & Memory → Memory** 查看每次整理的结果和待处理原因，点 **Open project Memory** 进入对应库。
-- 在 **Call history** 打开 Agent，展开 [Injected findings 和 Agent lookups](../assets/memory-delivery.png)。**Recommender** 单独显示推荐时的查询。如果推荐被跳过或失败，可查看原因和 Agent 是否主动检索。交付记录只能证明收到经验，实际采用还要核对后续操作、候选差异和测量。
-
-## 注意事项
-
-- `evidence.view` 限制材料回查，经验正文仍在同库共享。训练和留出评测需要隔离时，请分库并使用不同仓库或关闭共享。公开只读 Dashboard 隐藏依据引用和编辑入口，经验正文仍可见。
-- 优先比较实测模型、版本、硬件和负载。`updatedAt` 是编辑时间。
-- 库位于 `.rsi/memory/<library>/`。同时省略 `shared` 和 `sharedBranch` 只暂停本次同步。以后重新开启会包含期间的本机改动。移除最后一个引用会在下次同步时从分支最新内容删除文件，Git 历史仍保留。
-- 迁移旧配置时，从 `memory.yaml` 移除 `goal`、`directory` 和 `implementation.config.prompt`。整理时会结合实验描述、Policy 输入和可见的业务记录判断任务目标。
+Global 库位于 `.rsi/memory/<library>/`。`HEAD.json` 指向不可变版本，版本目录包含 `index.md`、`manifest.json`、`sources.json` 和 `topics/<id>.md`。证据存放在 `evidence/`。`I09/E01` 定位该版本主题中的一份证据，Session 的 `E1` 定位一次调用尝试。目录变更通过 Dashboard 或经过校验的发布完成。手工改写已发布文件会使版本校验失败。

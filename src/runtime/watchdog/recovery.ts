@@ -12,6 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import { watchdogMemory } from '../evolution/memory-delivery.js';
 import { loadStrategy } from '../loaders/strategy.js';
 import { shorthandWorker } from '../../policies/greedy/preset.js';
 import {
@@ -282,7 +283,13 @@ export async function diagnose(
             [watchdogAccess]: mode,
           });
           try {
-            const result = await op.execute(input, scope);
+            const attached = locked?.memory
+              ? await watchdogMemory(scope, input, locked, incident)
+              : undefined;
+            const result = await op.execute(
+              attached?.input ?? input,
+              attached?.context ?? scope,
+            );
             scope.signal.throwIfAborted();
             return result;
           } catch (error) {

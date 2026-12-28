@@ -21,7 +21,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { memoryTools } from '../../src/runtime/evolution/memory-tool-definitions.js';
-import { MemoryTools } from '../../src/runtime/evolution/memory-tools.js';
+import { fixtureMemory, fileRequest } from '../helpers/memory-tools.js';
 import { ExperienceLibrary } from '../../src/runtime/storage/experience-library.js';
 import {
   runtimeTools,
@@ -177,7 +177,7 @@ async function modelFixture(
   const invoke = async (
     project: string,
     message: string,
-    extra: Pick<AgentInput, 'tools' | 'capture' | 'memory'> = {},
+    extra: Pick<AgentInput, 'tools' | 'capture'> = {},
     agentDelivery?: AgentDeliveryOptions,
     review?: RuntimeTools,
   ) => {
@@ -236,12 +236,10 @@ async function modelFixture(
       invoke(
         cwd,
         agentTaskMessage,
-        { tools: memoryTools('recommender') },
+        { tools: memoryTools(false) },
         undefined,
         review,
       ),
-    runWithMemory: (memory: AgentInput['memory']) =>
-      invoke(cwd, agentTaskMessage, { memory, tools: memoryTools('consumer') }),
     runFreeForm: (message: string, capture?: string[]) =>
       invoke(cwd, message, capture ? { capture } : {}),
     run: (agentDelivery?: AgentDeliveryOptions, tools?: AgentInput['tools']) =>
@@ -459,26 +457,25 @@ test('Pi text-only workers expose no native tools and reject Memory tools before
   assert.equal((await fixture.runFreeForm('Return JSON.')).text, '{"ok":true}');
   assert.deepEqual(fixture.requests[0]!.tools ?? [], []);
   await assert.rejects(
-    fixture.run(undefined, memoryTools('analyzer')),
+    fixture.run(undefined, memoryTools(false)),
     /Text-only workers reject delegated tools/,
   );
   assert.equal(fixture.requests.length, 1);
 });
 
-test('Pi retains native tools during review and adds reference findings to the business system prompt once', async (t) => {
+test('Pi exposes optional Memory tools without injecting findings into a new task', async (t) => {
   const fixture = await modelFixture([
-    { tool: { name: 'memory_search', arguments: '{"query":"batch"}' } },
+    { tool: { name: 'global_query', arguments: '{"keyword":"batch"}' } },
     { content: '[]' },
     { content: 'done' },
   ]);
   t.after(() => fixture.close());
   const output = await fixture.runReview({
-    handles: (name) =>
-      memoryTools('recommender').some((tool) => tool.name === name),
+    handles: (name) => memoryTools(false).some((tool) => tool.name === name),
     async execute(name, input, validate) {
       validate(input);
-      assert.equal(name, 'memory_search');
-      assert.deepEqual(input, { query: 'batch' });
+      assert.equal(name, 'global_query');
+      assert.deepEqual(input, { keyword: 'batch' });
       return [{ topic: 'concurrency limits' }];
     },
   });
@@ -490,24 +487,15 @@ test('Pi retains native tools during review and adds reference findings to the b
   assert.deepEqual(names(0), [
     'bash',
     'edit',
-    'material_path',
-    'memory_read',
-    'memory_search',
+    'global_index',
+    'global_query',
     'read',
+    'session_index',
+    'session_query',
     'write',
   ]);
   assert.match(JSON.stringify(fixture.requests[1]), /concurrency limits/);
-  await fixture.runWithMemory({
-    guidance: 'Review these conditions',
-    findings: [
-      {
-        topic: 'Batch size',
-        finding: 'try a lower value',
-        total: 3,
-        injected: 1,
-      },
-    ],
-  });
+  await fixture.run(undefined, memoryTools(false));
   const messages = fixture.requests[2]!.messages as JsonObject[];
   assert.deepEqual(messages.find((m) => m.role === 'user')?.content, [
     { type: 'text', text: agentTaskMessage },
@@ -515,13 +503,12 @@ test('Pi retains native tools during review and adds reference findings to the b
   const instructions = JSON.stringify(
     messages.filter((m) => m.role === 'system' || m.role === 'developer'),
   );
-  assert.equal(instructions.match(/Review these conditions/g)?.length, 1);
-  assert.equal(instructions.match(/try a lower value/g)?.length, 1);
+  assert.doesNotMatch(instructions, /concurrency limits|reference findings/i);
   assert.deepEqual(names(2), names(0));
 });
 
 test('Pi can page past an oversized line and a limited read in a complete Memory file', async (t) => {
-  const lookup = { name: 'material_path', arguments: '' };
+  const lookup = { name: 'global_query', arguments: '' };
   const first = { name: 'read', arguments: '' };
   const page = { name: 'read', arguments: '' };
   const last = { name: 'read', arguments: '' };
@@ -533,7 +520,7 @@ test('Pi can page past an oversized line and a limited read in a complete Memory
     { content: '[]' },
   ]);
   t.after(() => f.close());
-  const lib = new ExperienceLibrary(f.directory, 'fixture');
+  const lib = new ExperienceLibrary(f.services.dataDirectory, 'fixture');
   const text =
     'oversized-'.repeat(140000) +
     '\n' +
@@ -541,13 +528,13 @@ test('Pi can page past an oversized line and a limited read in a complete Memory
     'match later\n'.repeat(150000) +
     'Final evidence marker';
   const ref = lib.saveMaterial({ name: 'trace', view: 'training', text });
-  const review = new MemoryTools({
-    role: 'recommender',
-    lib,
-    config: { evidenceView: 'training', maxMaterialBytes: 32768 },
-  });
-  review.grant({ evidence: [ref] });
-  lookup.arguments = JSON.stringify({ ref });
+  const review = await fixtureMemory(
+    f.services,
+    [ref],
+    'independent',
+    'training',
+  );
+  lookup.arguments = JSON.stringify(fileRequest);
   const result = await f.runReview({
     handles: (name) => review.handles(name),
     async execute(...args) {

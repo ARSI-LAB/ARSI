@@ -784,7 +784,7 @@ for(const [id,template] of [
 assert.equal(runtime.context.traceId,'consumer');
 const authoring = await import('arsi/policy');
 assert.equal(typeof authoring.definePolicy,'function');
-const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},config:{value:9},async run(ctx,state?:{value:number}){if(state)return state;return ctx.checkpoint({value:ctx.config.value});}});"});
+const tsPolicy=new Policy({typescript:"import {definePolicy} from 'arsi/policy'; export default definePolicy({id:'installed.ts',require:{},config:{value:9},async run(ctx,state?:{value:number}){if(state)return state;await ctx.session.start('first');await ctx.memory.write({id:'plan',text:'Test the public SDK.'});await ctx.session.end();return ctx.checkpoint({value:ctx.config.value});}});"});
 assert.deepEqual(await tsPolicy.execute({policyExecution:{trust:'cooperative'},application:{initialCandidate:'C0'},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:9},'installed TypeScript SDK, compiler and Runtime run outside the source checkout');
 const standalonePolicy=new Policy({schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},steps:[],output:{value:7}});
 assert.deepEqual(await standalonePolicy.execute({application:{},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:7},'installed Policy supports direct construction and execution');
@@ -925,7 +925,7 @@ try {
   assert.equal(policy.toJSON().schemaVersion,'rsi.policy/v1');
   if(id==='policy.memory.dreaming'){
    assert.equal(policy.requirements.stage.id,'contract.memory.stage');
-   for(const name of ['lead_system','analyzer_system','organizer_system','recommender_system']){
+   for(const name of ['lead_system','analyzer_system','organizer_system']){
     const file=await packageResource(fileURLToPath(new URL('plugins/memory-agent/'+name+'.md',installed)));
     assert.ok((await readFile(file,'utf8')).trim());
    }
@@ -1127,7 +1127,12 @@ export const memory:RuntimeEvolutionDeclaration = { configFile:'./memory.yaml' }
 export const reflection:RuntimeEvolutionDeclaration = true;
 export const modules:Pick<RecipeDeclaration,'memory'|'reflection'>={memory,reflection};
 export function retain(event:MemoryConsolidatedEvent):string { return event.library; }
-export const proposal:MemoryOutput = {status:'updated', processedRefs:[{origin:'one',callId:'example'}],reason:'saved'};
+export async function group(ctx:import('arsi/policy').PolicyContext<{}>):Promise<void>{
+ await ctx.session.start('first');
+ await ctx.memory.write({id:'goal',text:'Check the candidate.',refs:[ctx.application.initialCandidate]});
+ await ctx.session.end();
+}
+export const proposal:MemoryOutput = {status:'updated', taskCount:0,findingCount:1,globalMemoryVersion:'version',reason:'saved'};
 declare module 'arsi/contracts' {
  interface RuntimeContext { contractsOnlyTrace?: string; }
 }

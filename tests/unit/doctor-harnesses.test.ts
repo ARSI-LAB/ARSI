@@ -544,7 +544,7 @@ test('Doctor checks a named Memory library without creating it and warns about e
   const path = join(f.runtime.manager.directory, 'memory', 'team');
   await assert.rejects(access(path), { code: 'ENOENT' });
   await mkdir(path, { recursive: true });
-  await writeFile(join(path, 'memory.sqlite'), 'invalid database');
+  await writeFile(join(path, 'HEAD.json'), 'invalid version');
   const failure = await doctorRecipe(f.runtime, f.path);
   assert.equal(
     failure.checks.find((check) => check.id === 'memory.library')?.status,

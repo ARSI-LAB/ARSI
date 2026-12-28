@@ -25,7 +25,7 @@
 | `arsi cancel <experiment-id>`          | 向指定实验发送取消请求。                                                                      |
 | `arsi cleanup [experiment-id]`         | [预览或清理实验资源](#清理实验资源)。                                                         |
 | `arsi dashboard`                       | 在本机提供网页版的实验观察界面。                                                              |
-| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | 预览或补录待整理的业务调用。可重复指定 `--call`。详见 [Memory](memory_zh.md)。 |
+| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | 预览或补录选定的来源记录。可重复指定 `--call`。详见 [Memory](memory_zh.md)。 |
 | `arsi memory export <file> [--library <name>]` | 将单个经验库和被引用的依据导出为 JSON。 |
 | `arsi memory import <file> [--library <name>] [--replace]` | 导入经验和依据。只有从未绑定 Git 仓库的库允许替换。 |
 | `arsi reflection list [experiment-id]` | 列出持久化版本，可按实验筛选。                                                                |
@@ -152,7 +152,7 @@ arsi show terminal-skills-01
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。重试中断的 Agent 调用时，如果实际获准执行的请求、Agent 绑定和推荐设置都没变，就保留原先交付的发现。主动查询读取当前经验库。
+Runtime 恢复预算用量、兼容的 Reflection 修订、调用回执和检查点，校验传入的 Policy 结构后执行未完成的步骤。Memory 查询使用实验绑定的经验库版本和授权历史。恢复时先检查保存的工具范围再复用结果。
 
 恢复实验要求保存的定义锁版本为 `rsi.definition-lock/v3`。使用 v1 或 v2 定义锁的实验需要用新的实验 ID 重新运行。
 
@@ -238,4 +238,4 @@ arsi dashboard --port <端口号>
 | 未知插件、Policy 或未声明绑定          | 检查当前 catalog，在此进程加载扩展，并匹配 Policy 的 `require`。注意只有文件时并不构成注册。                                 |
 | 预算耗尽或请求超时                     | 检查操作调用次数、评测次数、墙钟时长、单次请求时长、整个 Agent 执行时长和基准时长。参见 [限制](configuration_zh.md#限制与预算)。 |
 | 工作台提示缺少 `.rsi` 或展示了其他实验 | 从原实验工作区启动，使用同一存储；                                                                                           |
-| Memory 或 Reflection 更新被拒绝 | 查看保存的原因。Memory 保留已提交的修改，未完成的调用仍待整理。Reflection 继续使用先前修订。取消或耗尽实验级预算仍会终止实验。 |
+| Memory 或 Reflection 更新被拒绝 | 检查记录的原因、预算和证据权限。失败的整理不推进成功快照。Reflection 继续使用先前修订。取消实验或耗尽实验级预算仍会停止执行。 |

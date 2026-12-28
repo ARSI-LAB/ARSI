@@ -19,6 +19,7 @@ import type {
   RuntimeContext,
 } from '../../contracts/index.js';
 import { parseFileTree } from '../../contracts/index.js';
+import { diffIndices } from 'node-diff3';
 import { canonical, object, string } from '../../shared/json.js';
 import { secretValues, redactText } from '../../shared/secrets.js';
 import { excerpt } from '../../shared/excerpt.js';
@@ -27,7 +28,7 @@ import { evidenceReadLimit } from '../services/facts/evidence.js';
 import { ArtifactSizeError } from '../storage/index.js';
 
 const lines = (text: string): string[] => text.match(/[^\n]*\n|[^\n]+$/g) ?? [];
-/** A single exact hunk per changed region; avoids a runtime dependency on Git or quadratic LCS. */
+/** Keep distant edits separate. Bound the LCS work for very large or repetitive inputs. */
 function patch(
   path: string,
   before: string | null,
@@ -46,23 +47,53 @@ function patch(
     a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
   )
     suffix++;
-  const start = Math.max(0, prefix - 3),
-    endA = Math.min(a.length, a.length - suffix + 3),
-    endB = Math.min(b.length, b.length - suffix + 3);
+  const left = a.length - prefix - suffix,
+    right = b.length - prefix - suffix;
+  const changes =
+    left * right <= 4_000_000 && left && right
+      ? diffIndices(
+          a.slice(prefix, a.length - suffix),
+          b.slice(prefix, b.length - suffix),
+        ).map(({ buffer1: [i, n], buffer2: [j, m] }) => ({
+          i: i + prefix,
+          j: j + prefix,
+          n,
+          m,
+        }))
+      : [{ i: prefix, j: prefix, n: left, m: right }];
   const render = (mark: string, value: string): string =>
     mark +
     value +
     (value.endsWith('\n') ? '' : '\n\\ No newline at end of file\n');
   const header = (name: string): string =>
     /[\t\n"\\ ]/.test(name) ? JSON.stringify(name) : name;
-  let result = `--- ${before === null ? '/dev/null' : header('a/' + path)}\n+++ ${after === null ? '/dev/null' : header('b/' + path)}\n@@ -${endA === start ? start : start + 1},${endA - start} +${endB === start ? start : start + 1},${endB - start} @@\n`;
-  for (const value of a.slice(start, prefix)) result += render(' ', value);
-  for (const value of a.slice(prefix, a.length - suffix))
-    result += render('-', value);
-  for (const value of b.slice(prefix, b.length - suffix))
-    result += render('+', value);
-  for (const value of a.slice(a.length - suffix, endA))
-    result += render(' ', value);
+  let result = `--- ${before === null ? '/dev/null' : header('a/' + path)}\n+++ ${after === null ? '/dev/null' : header('b/' + path)}\n`;
+  const range = (start: number, end: number) =>
+    `${start === end ? start : start + 1},${end - start}`;
+  for (let k = 0; k < changes.length; ) {
+    const start = changes[k]!;
+    let last = k;
+    while (
+      last + 1 < changes.length &&
+      changes[last + 1]!.i - changes[last]!.i - changes[last]!.n <= 6
+    )
+      last++;
+    const stop = changes[last]!;
+    const x = Math.max(0, start.i - 3),
+      y = Math.max(0, start.j - 3);
+    const endA = Math.min(a.length, stop.i + stop.n + 3),
+      endB = Math.min(b.length, stop.j + stop.m + 3);
+    result += `@@ -${range(x, endA)} +${range(y, endB)} @@\n`;
+    let pos = x;
+    for (; k <= last; k++) {
+      const { i, j, n, m } = changes[k]!;
+      while (pos < i) result += render(' ', a[pos++]!);
+      for (const line of a.slice(i, i + n)) result += render('-', line);
+      for (const line of b.slice(j, j + m)) result += render('+', line);
+      pos = i + n;
+    }
+    while (pos < endA) result += render(' ', a[pos++]!);
+  }
   return result;
 }
 
@@ -78,7 +109,11 @@ function textFile(file: FileTreeFile): string | null {
   }
 }
 
-function diffTrees(before: Snapshot, after: Snapshot): string {
+function diffTrees(
+  before: Snapshot,
+  after: Snapshot,
+  files?: string[],
+): string {
   let result = '';
   for (const path of [
     ...new Set([...before.files.keys(), ...after.files.keys()]),
@@ -86,6 +121,7 @@ function diffTrees(before: Snapshot, after: Snapshot): string {
     const a = before.files.get(path);
     const b = after.files.get(path);
     if (a?.base64 === b?.base64 && a?.mode === b?.mode) continue;
+    files?.push(path);
     result += `diff --git ${JSON.stringify('a/' + path)} ${JSON.stringify('b/' + path)}\n`;
     const mode = (file: FileTreeFile) =>
       `100${(file.mode & 0o777).toString(8).padStart(3, '0')}`;
@@ -234,6 +270,7 @@ export async function candidatePatch(
   context: RuntimeContext,
   ref: string,
   budget = { remaining: evidenceReadLimit },
+  files?: string[],
 ): Promise<string | JsonObject | undefined> {
   const read = candidateReader(context, budget);
   const after = await read(ref);
@@ -241,7 +278,9 @@ export async function candidatePatch(
   const parent = after.candidate.parentRef;
   if (!parent) return undefined;
   const before = await read(parent);
-  return 'omission' in before ? before.omission : diffTrees(before, after);
+  return 'omission' in before
+    ? before.omission
+    : diffTrees(before, after, files);
 }
 
 /** Project only candidates referenced by selected calls and their explicit diff anchors. */

@@ -12,258 +12,53 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { DatabaseSync } from 'node:sqlite';
 import type {
-  Experience,
   MemoryHit,
   Observation,
+  Experience,
 } from '../../contracts/models/experience.js';
-import {
-  memoryPageSize as pageSize,
-  nonempty,
-  readFindings,
-} from '../../shared/experience.js';
-import { canonical } from '../../shared/json.js';
-
-export const searchSchema = `
-  CREATE VIRTUAL TABLE topic_fts USING fts5(
-    owner UNINDEXED, topic, keywords, exactTopic UNINDEXED, exactKeywords UNINDEXED);
-  CREATE VIRTUAL TABLE finding_fts USING fts5(
-    owner UNINDEXED, finding, conditions, advice, exactFinding UNINDEXED,
-    exactConditions UNINDEXED, exactAdvice UNINDEXED, observationId UNINDEXED);
-`;
-const han = /\p{Script=Han}/u;
-function tokenize(text: string): string {
-  return text
-    .replace(/\p{Script=Han}/gu, ' $& ')
-    .replace(/(?<![\p{L}\p{N}])(\d+)(?=[a-z])/giu, '$1 ');
-}
-function exact(text: string): string {
-  return text
-    .replace(
-      /(?<=\p{Script=Han})\s+(?=[A-Za-z0-9])|(?<=[A-Za-z0-9])\s+(?=\p{Script=Han})/gu,
-      '',
-    )
-    .replace(/(?<![A-Za-z0-9])(\d+)\s+(?=[a-z])/gi, '$1');
-}
-function conditions(item: Observation): string {
-  return Object.entries(item.conditions ?? {})
-    .map(
-      ([name, value]) =>
-        name + '=' + (typeof value === 'string' ? value : canonical(value)),
-    )
-    .join('\n');
-}
-function projection(values: string[]): string[] {
-  return [...values.map(tokenize), ...values.map(exact)];
-}
-
-/** FTS is local and derived. Updating a relation or timestamp never reindexes text. */
-export function indexExperience(
-  db: DatabaseSync,
-  before?: Experience,
-  after?: Experience,
-): void {
-  const id = (after ?? before)!.id;
-  if (
-    before?.topic !== after?.topic ||
-    canonical(before?.keywords ?? []) !== canonical(after?.keywords ?? [])
-  ) {
-    if (before) db.prepare('DELETE FROM topic_fts WHERE owner=?').run(id);
-    if (after)
-      db.prepare('INSERT INTO topic_fts VALUES(?,?,?,?,?)').run(
-        id,
-        ...projection([after.topic, after.keywords?.join('\n') ?? '']),
-      );
-  }
-  const old = new Map(before?.observations.map((item) => [item.id, item]));
-  const next = new Map(after?.observations.map((item) => [item.id, item]));
-  const remove = db.prepare(
-    'DELETE FROM finding_fts WHERE owner=? AND observationId=?',
-  );
-  const insert = db.prepare('INSERT INTO finding_fts VALUES(?,?,?,?,?,?,?,?)');
-  for (const key of new Set([...old.keys(), ...next.keys()])) {
-    const a = old.get(key),
-      b = next.get(key);
-    if (
-      a &&
-      b &&
-      a.finding === b.finding &&
-      a.advice === b.advice &&
-      conditions(a) === conditions(b)
-    )
-      continue;
-    if (a) remove.run(id, key);
-    if (b)
-      insert.run(
-        id,
-        ...projection([b.finding, conditions(b), b.advice ?? '']),
-        key,
-      );
-  }
-}
-
-type Field = 'topic' | 'keywords' | 'finding' | 'conditions' | 'advice';
-interface Match {
-  score: number;
-  terms: Map<string, Field[]>;
-}
-interface Rank {
-  id: string;
-  priority: number;
-  score: number;
-  observationId?: string;
-  topic?: Match;
-  finding?: Match;
-  matchedIds: string[];
-}
-function compare(a: Rank, b: Rank): number {
-  return (
-    a.priority - b.priority ||
-    b.score - a.score ||
-    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
-  );
-}
-function rank(db: DatabaseSync, query: string): Rank[] {
-  const terms = [
-    ...new Set(
-      query
-        .toLowerCase()
-        .split(/\s+/u)
-        .filter((word) => /[\p{L}\p{N}]/u.test(word)),
-    ),
-  ];
-  if (!terms.length) return [];
-  const topics = new Map<string, Match>();
-  const findings = new Map<string, Map<string, Match>>();
-  for (const isTopic of [true, false]) {
-    const table = isTopic ? 'topic_fts' : 'finding_fts';
-    const names: Field[] = isTopic
-      ? ['topic', 'keywords']
-      : ['finding', 'conditions', 'advice'];
-    // Phrase matching alone would also match Chinese words separated by punctuation.
-    const marks = names.map(
-      (field, index) =>
-        '((?1 IS NULL OR instr(lower(exact' +
-        field +
-        '),lower(?1))>0) AND instr(highlight(' +
-        table +
-        ',' +
-        (index + 1) +
-        ',char(1),char(2)),char(1))>0) AS ' +
-        field,
-    );
-    const stmt = db.prepare(
-      'SELECT owner, ' +
-        (isTopic ? '' : 'observationId, ') +
-        '-bm25(' +
-        table +
-        ') AS score,' +
-        marks.join(',') +
-        ' FROM ' +
-        table +
-        ' WHERE ' +
-        table +
-        ' MATCH ?2',
-    );
-    for (const term of terms) {
-      const phrase = '"' + tokenize(term).replaceAll('"', '""') + '"';
-      for (const row of stmt.iterate({
-        '?1': han.test(term) ? exact(term) : null,
-        '?2': phrase,
-      })) {
-        const matched = names.filter((field) => row[field] === 1);
-        if (!matched.length) continue;
-        const id = String(row.owner);
-        const entries = isTopic
-          ? topics
-          : (findings.get(id) ?? new Map<string, Match>());
-        if (!isTopic) findings.set(id, entries);
-        const key = isTopic ? id : String(row.observationId);
-        const item = entries.get(key) ?? {
-          score: 0,
-          terms: new Map<string, Field[]>(),
-        };
-        item.terms.set(term, matched);
-        item.score += Number(row.score);
-        entries.set(key, item);
-      }
-    }
-  }
-  const result: Rank[] = [];
-  for (const id of new Set([...topics.keys(), ...findings.keys()])) {
-    const topic = topics.get(id);
-    let best: Rank | undefined;
-    const matchedIds: string[] = [];
-    for (const [observationId, finding] of findings.get(id) ?? []) {
-      if (!terms.every((t) => finding.terms.has(t) || topic?.terms.has(t)))
-        continue;
-      matchedIds.push(observationId);
-      const hit = {
-        id,
-        priority: finding.terms.size === terms.length ? 1 : 2,
-        score: finding.score,
-        observationId,
-        topic,
-        finding,
-        matchedIds,
-      };
-      if (
-        !best ||
-        compare(hit, best) < 0 ||
-        (compare(hit, best) === 0 && observationId < best.observationId!)
-      )
-        best = hit;
-    }
-    if (best) result.push(best);
-    else if (topic?.terms.size === terms.length)
-      result.push({ id, priority: 3, score: topic.score, topic, matchedIds });
-  }
-  return result.sort(compare);
-}
-
-function excerpt(text: string, terms: string[]): string {
-  const lower = text.toLowerCase();
-  const pos =
-    terms.map((term) => lower.indexOf(term)).find((index) => index >= 0) ?? 0;
-  const start = Math.max(0, pos - 60);
-  return (
-    (start ? '…' : '') +
-    text.slice(start, start + 220) +
-    (text.length > start + 220 ? '…' : '')
-  );
-}
-function summary(hit: Rank | undefined, observations: Observation[]): string {
-  const count =
-    observations.length + ' finding' + (observations.length === 1 ? '' : 's');
-  if (!hit) return count + ' · ' + excerpt(observations[0].finding, []);
-  const sections: string[] = [];
-  for (const [word, fields] of hit.topic?.terms ?? []) {
-    if (!hit.finding?.terms.has(word))
-      sections.push(
-        (fields.includes('topic') ? 'Topic' : 'Alias') + ' “' + word + '”',
-      );
-  }
-  if (!hit.finding) return [...sections, count].join(' · ');
-  const item = observations.find((obs) => obs.id === hit.observationId)!;
-  const words = (field: Field): string[] =>
-    [...hit.finding!.terms]
-      .filter(([, fields]) => fields.includes(field))
-      .map(([word]) => word);
-  const result = excerpt(item.finding, words('finding'));
-  sections.push(hit.priority === 2 ? 'Finding: ' + result : result);
-  if (words('conditions').length)
-    sections.push(
-      'Conditions: ' + excerpt(conditions(item), words('conditions')),
-    );
-  if (words('advice').length)
-    sections.push('Advice: ' + excerpt(item.advice!, words('advice')));
-  return sections.join(' · ');
-}
+import { memoryPageSize as pageSize } from '../../shared/experience.js';
+import type { LibraryState } from './experience-library.js';
 
 export { pageSize };
+export function findingText(item: Observation): string {
+  const conditions = Object.entries(item.conditions ?? {}).map(
+    ([key, value]) =>
+      key + '=' + (typeof value === 'string' ? value : JSON.stringify(value)),
+  );
+  return [item.finding, ...conditions, item.advice].filter(Boolean).join(' · ');
+}
+export function summaryOf(item: Experience): string {
+  return (item.summary ?? item.observations[0]?.finding ?? '')
+    .replace(/\s+/g, ' ')
+    .slice(0, 240);
+}
+// Keep Han adjacent to numbers and normalize units such as "32 GB". Latin
+// fragments must start and end at a word boundary ("100" cannot match "A100").
+function searchable(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(
+      /(?<=\p{Script=Han})\s+(?=[a-z0-9])|(?<=[a-z0-9])\s+(?=\p{Script=Han})/gu,
+      '',
+    )
+    .replace(/(?<![a-z0-9])(\d+)\s+(?=[a-z])/g, '$1');
+}
+function matches(text: string, term: string): boolean {
+  for (let i = text.indexOf(term); i >= 0; i = text.indexOf(term, i + 1)) {
+    const before = text[i - 1] ?? '',
+      after = text[i + term.length] ?? '';
+    if (/^[a-z0-9]/.test(term) && /[a-z]/.test(before)) continue;
+    if (/^\d/.test(term) && /\d/.test(before)) continue;
+    if (/[a-z]$/.test(term) && /[a-z0-9]/.test(after)) continue;
+    if (/\d$/.test(term) && /\d/.test(after)) continue;
+    return true;
+  }
+  return false;
+}
+
 export function searchExperiences(
-  db: DatabaseSync,
+  state: LibraryState,
   query: string | undefined,
   offset: number,
   selected?: string,
@@ -272,36 +67,69 @@ export function searchExperiences(
   items: (MemoryHit & { count: number })[];
   matchedIds: string[];
 } {
-  const ranked = query === undefined ? undefined : rank(db, query);
-  const lookup = db.prepare(
-    'SELECT id,topic,observations FROM experiences WHERE id=?',
-  );
-  const hits = ranked?.slice(offset, offset + pageSize);
-  const rows = hits
-    ? hits.map((hit) => lookup.get(hit.id)!)
-    : db
-        .prepare(
-          'SELECT id,topic,observations FROM experiences ORDER BY topic,id LIMIT ? OFFSET ?',
-        )
-        .all(pageSize, offset);
-  const items = rows.map((row, index) => {
-    const observations = readFindings(
-      JSON.parse(nonempty(row.observations, 'Observations')),
+  const terms = [
+    ...new Set(
+      (query ?? '')
+        .toLowerCase()
+        .split(/\s+/u)
+        .filter((t) => /[\p{L}\p{N}]/u.test(t)),
+    ),
+  ];
+  const ranked = state.topics
+    .flatMap((item) => {
+      if (!terms.length)
+        return query === undefined
+          ? [{ item, rank: 0, summary: summaryOf(item), matchedIds: [] }]
+          : [];
+      const fields = [
+        item.topic,
+        item.category,
+        item.summary,
+        item.id,
+        ...(item.keywords ?? []),
+      ].map((x) => searchable(x ?? ''));
+      const missing = terms.filter(
+        (t) => !fields.some((field) => matches(field, t)),
+      );
+      // Never combine evidence from two unrelated observations to make one hit.
+      const hits = item.observations
+        .flatMap((obs) => {
+          const text = findingText(obs);
+          const body = searchable(text);
+          const count = terms.filter((t) => matches(body, t)).length;
+          if (!count || !missing.every((t) => matches(body, t))) return [];
+          return [{ id: obs.id, count, text }];
+        })
+        .sort((a, b) => b.count - a.count);
+      if (!hits.length && missing.length) return [];
+      const best = hits[0];
+      const rank = best?.count === terms.length ? 3 : best ? 2 : 1;
+      const aliases = terms.filter((t) =>
+        fields.slice(4).some((field) => matches(field, t)),
+      );
+      const alias = aliases.length ? 'Alias ' + aliases.join(', ') + ' · ' : '';
+      const summary = best
+        ? (alias + 'Finding ' + best.text).slice(0, 340)
+        : summaryOf(item);
+      return [{ item, rank, summary, matchedIds: hits.map((h) => h.id) }];
+    })
+    .sort(
+      (a, b) => b.rank - a.rank || a.item.topic.localeCompare(b.item.topic),
     );
-    return {
-      id: String(row.id),
-      topic: String(row.topic),
-      count: observations.length,
-      summary: summary(hits?.[index], observations),
-    };
-  });
+  const items = ranked
+    .slice(offset, offset + pageSize)
+    .map(({ item, summary }) => ({
+      id: item.id,
+      topic: item.topic,
+      summary,
+      count: item.observations.length,
+      ...(item.category ? { category: item.category } : {}),
+    }));
   return {
-    matches:
-      ranked?.length ??
-      Number(db.prepare('SELECT count(*) AS n FROM experiences').get()!.n),
     items,
+    matches: ranked.length,
     matchedIds:
-      ranked?.find((hit) => hit.id === (selected ?? items[0]?.id))
+      ranked.find((r) => r.item.id === (selected ?? items[0]?.id))
         ?.matchedIds ?? [],
   };
 }

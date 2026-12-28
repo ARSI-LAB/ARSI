@@ -80,7 +80,7 @@ Memory 和 Reflection 默认使用 `training`。需要对评判结果盲测时�
 
 ## 插件级自进化
 
-Memory 将发现整理到项目内指定的经验库，为接入的 Agent 提供推荐和查询工具。Reflection 修订选定的插件资源。Policy 和 Recipe 可通过外部文件配置触发时机、证据范围和目标。
+Memory 根据实验事实生成 Session 目录，将有证据的发现发布到按版本保存的 Global 经验库。获授权的 Agent 按需查询两层记录。Reflection 修订选定的插件资源。Policy 和 Recipe 可通过文件配置触发时机、证据和目标。
 
 具体配置与更新生效方式见 [Memory 使用指南](../guides/memory_zh.md)和 [Reflection 使用指南](../guides/reflection_zh.md)；可用实现见[内置组件](../guides/built-in-components_zh.md)。
 

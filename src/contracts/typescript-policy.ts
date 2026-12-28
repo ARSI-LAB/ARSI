@@ -89,6 +89,19 @@ export interface PolicyContext<
   readonly application: { readonly initialCandidate: string };
   readonly signal: AbortSignal;
   readonly resume?: { readonly name: Name; readonly state: Readonly<State> };
+  /** Group subsequent managed calls. Await all operations before changing groups. */
+  readonly session: {
+    start(id: string): Promise<void>;
+    end(): Promise<void>;
+  };
+  /** Journal a deterministic note. Only candidate and measurement references from this experiment are accepted. */
+  readonly memory: {
+    write(note: {
+      id: string;
+      text: string;
+      refs?: readonly string[];
+    }): Promise<void>;
+  };
   /** Calls settle independently. Join all outstanding calls before checkpoint or return. */
   invoke<K extends keyof R & string>(
     binding: K,

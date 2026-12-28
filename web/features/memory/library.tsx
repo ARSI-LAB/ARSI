@@ -134,7 +134,6 @@ function TopicDetail({
   topic,
   matchedIds,
   library,
-  offset,
   local,
   query,
   edit,
@@ -142,7 +141,6 @@ function TopicDetail({
   topic: ExperienceDetail;
   matchedIds: string[];
   library: string;
-  offset: number;
   local: boolean;
   query: string;
   edit?: (target: Target) => void;
@@ -161,9 +159,18 @@ function TopicDetail({
     <>
       <header className="memory-topic-heading">
         <div>
+          <small className="muted">
+            {topic.id}
+            {topic.category ? ' · ' + topic.category : ''}
+          </small>
           <h2>
             <Highlight text={topic.topic} query={query} />
           </h2>
+          {topic.summary ? (
+            <p>
+              <Highlight text={topic.summary} query={query} />
+            </p>
+          ) : null}
           {topic.keywords?.map((keyword) => (
             <span key={keyword} className="memory-alias">
               <Highlight text={keyword} query={query} />
@@ -241,69 +248,6 @@ function TopicDetail({
             ),
           )}
         </ol>
-      </section>
-      <section aria-label="Related topics" className="memory-related">
-        <div className="memory-section-title">
-          <h3>Related topics</h3>
-          {edit ? (
-            <button
-              className="memory-action"
-              onClick={() => edit({ kind: 'link', topic })}
-            >
-              <Icon name="add" />
-              Add link
-            </button>
-          ) : null}
-        </div>
-        {topic.relations.length ? (
-          <h4 className="memory-direction">Outgoing</h4>
-        ) : null}
-        {topic.relations.map((link) => (
-          <div key={link.to} className="memory-link">
-            <div>
-              <a href={memoryRoute(library, link.to, query, offset)}>
-                <Icon name="arrow" />
-                {link.topic}
-              </a>
-              <p>{link.reason}</p>
-            </div>
-            {edit ? (
-              <button
-                className="memory-action"
-                aria-label={`Edit link to ${link.topic}`}
-                onClick={() => edit({ kind: 'link', topic, link })}
-              >
-                <Icon name="edit" />
-                Edit
-              </button>
-            ) : null}
-          </div>
-        ))}
-        {topic.incoming.length ? (
-          <h4 className="memory-direction">Incoming</h4>
-        ) : null}
-        {topic.incoming.map((link) => (
-          <div key={link.sourceId} className="memory-link">
-            <div>
-              <a href={memoryRoute(library, link.sourceId, query, offset)}>
-                <Icon name="arrow" />
-                {link.topic}
-              </a>
-              <p>{link.reason}</p>
-            </div>
-            {edit ? (
-              <a
-                className="memory-action"
-                href={memoryRoute(library, link.sourceId, query, offset)}
-              >
-                Edit at source
-              </a>
-            ) : null}
-          </div>
-        ))}
-        {!topic.incoming.length && !topic.relations.length ? (
-          <p className="muted">No linked topics.</p>
-        ) : null}
       </section>
       {material ? (
         <Material
@@ -455,6 +399,9 @@ export default function Library(): React.JSX.Element {
                   >
                     <div>
                       <strong>
+                        {item.category ? (
+                          <small className="muted">{item.category} · </small>
+                        ) : null}
                         <Highlight text={item.topic} query={query} />
                       </strong>
                       <small>{plural(item.count, 'finding')}</small>
@@ -523,7 +470,6 @@ export default function Library(): React.JSX.Element {
                 key={JSON.stringify([library, data.detail.id, query])}
                 matchedIds={data.matchedIds}
                 library={library}
-                offset={offset}
                 local={data.writable}
                 topic={data.detail}
                 query={query}

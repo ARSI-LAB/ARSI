@@ -91,6 +91,8 @@ Keep declarations, checkpoint names, state schema and triggers fixed. The defaul
 
 For Reflection and Memory, use a checkpoint name in an `after-step` trigger to choose when to run. Filter calls with `evidence.includeBindings` or `evidence.excludeBindings`. The `includeSteps` and `excludeSteps` filters require YAML step IDs.
 
+Use `await ctx.session.start('round-4')` and `await ctx.session.end()` to group calls independently of checkpoints. A Policy without markers uses one default Session. `await ctx.memory.write({ id: 'plan', text: 'Check short requests.' })` appends a deterministic note. Await concurrent calls before changing Session state. See [Memory](memory.md#choose-session-boundaries-in-typescript).
+
 The Dashboard lists source changes as `policy.ts` in the revision history. Flow and data graphs are unavailable for TypeScript Policies.
 
 ### Author with your Agent and check the result
@@ -168,7 +170,7 @@ bestCandidateRef: ${{ state.bestCandidateRef }} # Current shared state
 - Use `steps.<id>.status` to guard access to step output. `unavailable` exposes a `reason`. For a `partial` `foreach`, read successful items by index.
 - `application.initialCandidate` identifies the initial candidate. `application.config` provides the validated Application configuration. `loop.index` is the current iteration index. On resume, Application configuration changes must preserve the initial state values derived from that configuration.
 
-Use serial step IDs when configuring `after-step`. The Runtime registers business calls and delivers findings from the [selected library](memory.md). The Policy needs no Memory state or output field.
+Use serial step IDs when configuring `after-step`. The Runtime records business calls and exposes tools for the [selected library](memory.md). The Policy needs no Memory state or output field.
 
 ### Shared state and parallel execution
 

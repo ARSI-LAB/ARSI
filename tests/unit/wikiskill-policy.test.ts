@@ -35,7 +35,7 @@ test('WikiSkill Memory observes training and excludes baseline and held-out step
   const memory = object(
     parse(await readFile('src/policies/wikiskill/memory.yaml', 'utf8')),
   );
-  assert.deepEqual(memory.trigger, { on: 'after-step', step: 'train' });
+  assert.deepEqual(memory.trigger, { on: 'policy-completed' });
   assert.deepEqual(object(memory.evidence).excludeSteps, [
     'baseline',
     'baseline_score',

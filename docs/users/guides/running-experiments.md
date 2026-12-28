@@ -25,7 +25,7 @@ Use `arsi --help` to list commands and `arsi <command> --help` for a command's s
 | `arsi cancel <experiment-id>`          | Send a cancellation request to the specified experiment.                                                                                  |
 | `arsi cleanup [experiment-id]`         | [Preview or release experiment resources](#clean-up-experiment-resources).                                                                |
 | `arsi dashboard`                       | Serve a local web dashboard for inspecting experiments.                                                                                   |
-| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | Preview or consolidate pending business calls. Repeat `--call` to select several. See [Memory](memory.md). |
+| `arsi memory backfill <experiment-id> [--dry-run] [--config <file>] [--call <id>]` | Preview or consolidate selected source records. Repeat `--call` to select several. See [Memory](memory.md). |
 | `arsi memory export <file> [--library <name>]` | Export one library and its referenced evidence as JSON. |
 | `arsi memory import <file> [--library <name>] [--replace]` | Import a bundle. Replacement requires a library that has never been bound to a Git repository. |
 | `arsi reflection list [experiment-id]` | List persisted revisions, optionally for one experiment.                                                                                  |
@@ -152,7 +152,7 @@ To continue a failed, cancelled, or interrupted experiment, use the same workspa
 arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
 ```
 
-The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Retrying an interrupted Agent call preserves the original Memory delivery if the admitted request, Agent bindings and recommendation settings match. New lookups read the current library.
+The Runtime restores budget usage, compatible Reflection revisions, call receipts and checkpoints. It checks the supplied Policy shape before executing unfinished steps. Memory queries use the experiment’s pinned library version and authorized history. Recovery checks the saved tool scope before reusing results.
 
 Resume requires an experiment saved with `rsi.definition-lock/v3`. For an experiment with a v1 or v2 definition lock, start a run with a new experiment ID.
 
@@ -238,4 +238,4 @@ Metrics that share a display label include their recorded metric names so distin
 | Unknown plugin, Policy, or undeclared binding                     | Inspect the current catalog, load the extension in this process, and match the Policy's `require`. File presence alone does not register it.                                |
 | Budget exceeded or request timed out                              | Check the operation and evaluation counts, wall time, individual request time, full Agent time and benchmark time. See [limits](configuration.md#limits-and-budgets). |
 | Dashboard reports a missing `.rsi` or shows different experiments | Start it from the original experiment workspace and use the same data store.                                                                                                |
-| Memory or Reflection rejected an update | Check the saved reason. Committed Memory edits survive and unresolved calls remain pending. Reflection keeps the previous revision. Cancellation and experiment-wide budget exhaustion still stop execution. |
+| Memory or Reflection rejected an update | Check the saved reason, budget and evidence access. An unsuccessful review does not advance the completed snapshot. Reflection keeps the previous revision. Experiment-wide cancellation and budget exhaustion still stop execution. |

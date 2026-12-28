@@ -357,7 +357,7 @@ export async function runCommand(
   );
   memory
     .command('backfill <experiment-id>')
-    .description('Consolidate pending calls from a saved experiment')
+    .description('Review selected Sessions from a saved experiment')
     .option(
       '--config <file>',
       'Replace the saved Memory settings for this backfill',
@@ -369,7 +369,7 @@ export async function runCommand(
     )
     .option(
       '--dry-run',
-      'Preview settings and pending calls without writing, contacting Git, or running Agents',
+      'Preview settings and source calls without writing, contacting Git, or running Agents',
     )
     .action(
       (
@@ -401,14 +401,14 @@ export async function runCommand(
       .command(action + ' <file>')
       .description(
         action === 'export'
-          ? 'Export the graph and its referenced materials as JSON'
+          ? 'Export versioned topics and their referenced materials as JSON'
           : 'Import an exported experience library',
       )
       .option('--library <name>', 'Select the local library', 'default');
     if (action === 'import')
       transfer.option(
         '--replace',
-        'Replace the graph in a library that has never been shared',
+        'Replace topics in a library that has never been shared',
       );
     transfer.action(
       (

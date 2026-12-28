@@ -1182,19 +1182,13 @@ export class ObservationQueries {
       typeof memory === 'object' &&
       !Array.isArray(memory) &&
       typeof memory.library === 'string' &&
-      typeof memory.status === 'string' &&
-      typeof memory.reason === 'string' &&
-      typeof memory.durationMs === 'number' &&
-      typeof memory.toolCalls === 'number' &&
-      typeof memory.injected === 'number'
+      typeof memory.sessionId === 'string' &&
+      (typeof memory.version === 'string' || memory.version === null)
         ? {
             memory: {
               library: memory.library,
-              status: memory.status,
-              reason: redactText(memory.reason, secrets),
-              durationMs: memory.durationMs,
-              toolCalls: memory.toolCalls,
-              injected: memory.injected,
+              version: memory.version,
+              sessionId: memory.sessionId,
             },
           }
         : {}),
@@ -1540,35 +1534,15 @@ export class ObservationQueries {
       await this.secrets(id),
     );
     const summary = this.call(record, secrets, await this.evolutionPaths(id));
-    const memory: Pick<CallDetail, 'memoryFindings' | 'memoryQueries'> = {};
-    if (summary.memory || record.bindingId === '_recommender') {
-      const input = object(record.input ?? {});
-      const findings = object(input.memory ?? {}).findings;
-      if (Array.isArray(findings))
-        memory.memoryFindings = findings.map((raw) => {
-          const item = object(this.clean(raw, secrets));
-          return {
-            id: string(item.id),
-            experienceId: string(item.experienceId),
-            topic: string(item.topic),
-            finding: string(item.finding),
-            updatedAt: string(item.updatedAt),
-            conditions: item.conditions
-              ? JSON.stringify(item.conditions, null, 2)
-              : null,
-            advice: optionalText(item.advice),
-            ...(typeof item.total === 'number' &&
-            typeof item.injected === 'number'
-              ? { injected: item.injected, total: item.total }
-              : {}),
-          };
-        });
+    const memory: Pick<CallDetail, 'memoryQueries'> = {};
+    if (summary.memory) {
       const queries = object(record.metadata ?? {}).memoryQueries;
       if (Array.isArray(queries))
         memory.memoryQueries = queries.map((raw) => {
           const query = object(raw);
           return {
             name: string(query.name),
+            bytes: typeof query.bytes === 'number' ? query.bytes : 0,
             status: string(query.status),
             input: JSON.stringify(this.clean(query.input ?? {}, secrets)),
           };

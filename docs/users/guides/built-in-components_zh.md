@@ -118,7 +118,7 @@ Application 在提交新候选前检查实际文件改动，超出范围、包�
 
 ### Memory
 
-`memory.experience` 运行 Dreaming Policy，把业务调用中的经验整理到项目库。后续 Agent 可以接收相关发现并查询依据。WikiSkill 在 `train` 后整理，Harness² 只使用执行材料并排除向 selector 交付。参见 [Memory 使用指南](memory_zh.md)。
+`memory.experience` 默认在正常结束时运行 Dreaming。Agent 可以按需查询 Session 记录和绑定版本的 Global 库。WikiSkill 排除留出集步骤，Harness² 使用执行材料并且不向选择器开放工具。详见 [Memory 指南](memory_zh.md)。
 
 ### Reflection
 

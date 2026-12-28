@@ -22,6 +22,7 @@ export interface BudgetScope {
   limits: {
     elapsedWallMs?: number;
     evidenceBytes?: number;
+    tokens?: number;
   };
 }
 declare module './context.js' {

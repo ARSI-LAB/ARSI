@@ -64,6 +64,19 @@ export function compileTrigger(
         'Runtime evolution trigger inside a parallel foreach: ' + trigger.step,
       );
   }
+  if (kind === 'memory' && trigger.on === 'before-step')
+    throw new Error('Memory cannot run before a step');
+  if (
+    trigger.on === 'policy-completed' ||
+    (kind === 'memory' && !trigger.on && trigger.every === undefined)
+  ) {
+    if (
+      kind !== 'memory' ||
+      (trigger.every !== undefined && trigger.every !== 1)
+    )
+      throw new Error('Invalid policy-completed trigger');
+    return { on: 'policy-completed', every: 1 };
+  }
   return { on: 'loop', every: kind === 'reflection' ? 3 : 1, ...trigger };
 }
 /** Match a canonical AST location, preserving IDs even when they resemble runtime path segments. */

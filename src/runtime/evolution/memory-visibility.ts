@@ -19,17 +19,15 @@ import type {
   RuntimeEvolutionEvidenceView,
 } from '../../contracts/index.js';
 import {
+  isPrivateRecord,
   payloadSecrets,
   redactText,
   secretField,
   secretValues,
 } from '../../shared/secrets.js';
-import { optionalFact } from '../../shared/optional-fact.js';
 import { redactToolFilePaths } from '../services/agent-execution/tool-files.js';
 import { containsFeedback } from '../storage/experience-library.js';
 import { asObject } from './evidence-window.js';
-import { observesMemoryCall } from './memory-history.js';
-import type { MemoryConfig } from './schema.js';
 
 const privateField =
   /^(?:thinking.*|reasoning(?:content|text|summary)?|chainofthought|analysis|private.*|groundtruth.*|referenceanswers?|expected(?:answers?|outputs?)?|answers?|answerkey|gold(?:en)?answers?|hidden.*|judgeanswers?|correctanswers?|systemprompt|cwd|homedirectory|datadirectory|rootdirectory|env|environmentvariables|base64|host(?:name)?|endpoint|baseurl|headers|auth|cookies?)$/i;
@@ -51,16 +49,6 @@ function cleanText(text: string, secrets: string[]): string {
       /(?:^|[\n\r])(?=[^\n\r]*(?:ground[_ -]?truth|reference[_ -]?answer|expected[_ -]?(?:answer|output)|(?:judge|correct)[_ -]?answer|private[_ -]?key|answer[_ -]?key|hidden[_ -]?answer)["']?\s*[:=])[^\r\n]*/gi,
       '\n[private content omitted]',
     );
-}
-function isPrivate(value: JsonObject): boolean {
-  return (
-    value.access === 'private' ||
-    value.visibility === 'private' ||
-    value.private === true ||
-    value.role === 'system' ||
-    value.type === 'thinking' ||
-    value.type === 'reasoning'
-  );
 }
 function scrubText(value: string, secrets: string[], indent?: number): string {
   if (/^\s*[\[{]/.test(value)) {
@@ -100,7 +88,7 @@ function scrub(value: JsonValue, secrets: string[]): JsonValue {
   if (typeof value === 'string') return scrubText(value, secrets);
   if (Array.isArray(value)) return value.map((v) => scrub(v, secrets));
   if (!value || typeof value !== 'object') return value;
-  if (isPrivate(value)) return '[private content omitted]';
+  if (isPrivateRecord(value)) return '[private content omitted]';
   const result: JsonObject = {};
   for (const [key, entry] of Object.entries(value)) {
     if (
@@ -135,7 +123,7 @@ function observed(value: JsonValue): JsonValue | undefined {
     const items = value.map(observed).filter((v) => v !== undefined);
     return items.length ? items : undefined;
   }
-  if (!value || typeof value !== 'object' || isPrivate(value)) return;
+  if (!value || typeof value !== 'object' || isPrivateRecord(value)) return;
   const result: JsonObject = {};
   for (const [key, item] of Object.entries(value)) {
     if (
@@ -203,57 +191,4 @@ export async function measuredEnvironment(
     if (value !== undefined) result[key] = value;
   }
   return result;
-}
-
-function linkedMeasurements(value: JsonValue, refs: Set<string>): void {
-  if (Array.isArray(value))
-    for (const item of value) linkedMeasurements(item, refs);
-  else if (value && typeof value === 'object' && !isPrivate(value)) {
-    for (const [key, item] of Object.entries(value)) {
-      if (/(?:measurement|^evidence)Refs?$/i.test(key)) {
-        for (const ref of Array.isArray(item) ? item : [item])
-          if (typeof ref === 'string' && /^measurement-[\w-]+$/.test(ref))
-            refs.add(ref);
-      } else if (!privateField.test(key.replace(/[-_\s]/g, '')))
-        linkedMeasurements(item, refs);
-    }
-  }
-}
-
-/** Follow only references in this admitted caller's input, within its own experiment and observation scope. */
-export async function recommendationContext(
-  context: RuntimeContext,
-  config: MemoryConfig,
-): Promise<JsonValue> {
-  const record = await context.facts.read('calls', context.callId);
-  const input = record.input ?? null;
-  const current: JsonObject = {
-    path: record.path ?? null,
-    input: memoryProjection(input, config.evidenceView),
-  };
-  if (config.evidenceView === 'training-summary') return current;
-  const refs = new Set<string>();
-  linkedMeasurements(input, refs);
-  const measured: JsonObject[] = [];
-  for (const ref of refs) {
-    context.signal.throwIfAborted();
-    const item = await optionalFact(context.facts, 'measurements', ref);
-    if (
-      !item ||
-      item.experimentId !== context.experimentId ||
-      typeof item.callId !== 'string'
-    )
-      continue;
-    const source = await optionalFact(context.facts, 'calls', item.callId);
-    if (!source || !observesMemoryCall(config, source)) continue;
-    const known = await measuredEnvironment(
-      context,
-      await context.readMeasurement(ref),
-    );
-    if (Object.keys(known).length)
-      measured.push({ measurementRef: ref, ...known });
-  }
-  if (measured.length)
-    current.measured = memoryProjection(measured, config.evidenceView);
-  return current;
 }

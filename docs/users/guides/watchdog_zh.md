@@ -6,6 +6,8 @@
 
 同一 Worker 内，Reflection 连续两次执行出错或 Memory 连续两次被拒绝会触发诊断。跳过和检查点回放不计入次数。本地解析器允许 JSON 末尾多余的逗号，无需再次调用 Agent。字段重复或其他 JSON 语法错误会阻止恢复。
 
+启用 [Memory](memory_zh.md) 后，Runtime 将事故、处理决策和重放状态记入 `WatchDogMemory`。即使历史故障完全匹配，也不向故障提示追加建议。诊断 Agent 可以主动查询获准的记录。只有 `session.writers.watchdog: true` 才允许补充笔记。仅作出重试决策不能证明已恢复。
+
 ## 选择恢复模式
 
 在 Recipe 顶层设置 `watchdog`。

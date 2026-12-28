@@ -22,6 +22,7 @@ import {
   DIRECTORY_RESOURCE_CONTRACT,
 } from '../../src/plugins/application-harness/directory-contract.js';
 import { candidateResourceDigest } from '../../src/plugins/application-harness/resources.js';
+import { validateHarnessInputs } from '../../src/plugins/application-harness/project.js';
 
 const FIXED_DIGEST =
   'sha256:b930fb28fc2c52e05611563e9ee13eac72b7e9014d5b0f4a9bba4c597aff005e';
@@ -68,3 +69,29 @@ test('directory resource contract rejects nested links and non-UTF-8 content', (
     );
     await assert.rejects(canonicalDirectoryDigest(root), /UTF-8/);
   }));
+
+test('harness input validation honors the directory resource contract', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'harness-directory-namespaces-'));
+  try {
+    await mkdir(join(root, 'prompt_files', 'agent'), { recursive: true });
+    await mkdir(join(root, 'skills'), { recursive: true });
+    await mkdir(join(root, 'agents'), { recursive: true });
+    await mkdir(join(root, 'tools'), { recursive: true });
+    await writeFile(
+      join(root, 'prompt_files', 'agent', 'system.md'),
+      'Use evidence only.\n',
+      'utf8',
+    );
+    await writeFile(join(root, 'skills', 'npu.md'), 'NPU skill.\n', 'utf8');
+    await writeFile(join(root, 'agents', 'source.md'), 'Source.\n', 'utf8');
+    await writeFile(join(root, 'tools', 'kb.md'), 'KB.\n', 'utf8');
+
+    await validateHarnessInputs({
+      root: 'resources',
+      baseline: { directory: root },
+      resourceContract: DIRECTORY_RESOURCE_CONTRACT,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

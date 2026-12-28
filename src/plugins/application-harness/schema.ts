@@ -18,11 +18,16 @@ import {
   fileConfigProperties,
   type FileApplicationConfig,
 } from '../shared/file-application/files.js';
+import {
+  DIRECTORY_RESOURCE_CONTRACT,
+  type DirectoryResourceContract,
+} from './directory-contract.js';
 export type HarnessConfig = Pick<FileApplicationConfig, 'target'> & {
   baseline?: FileApplicationConfig['baseline'];
   root?: 'resources' | 'source' | 'project';
   resources?: string;
   harness?: string;
+  resourceContract?: DirectoryResourceContract;
   editSource?: boolean;
   authoredResources?: boolean;
   fieldScope?: JsonObject;
@@ -43,6 +48,7 @@ export const configSchema: JsonSchema = {
         return capabilities.snapshot || capabilities.resourceTree;
       }),
     },
+    resourceContract: { enum: [DIRECTORY_RESOURCE_CONTRACT] },
     editSource: { type: 'boolean' },
     authoredResources: { type: 'boolean' },
     fieldScope: { type: 'object', additionalProperties: { type: 'object' } },

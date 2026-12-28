@@ -68,8 +68,10 @@ export async function createGym(
         'harness',
         async (execution): Promise<AgentbenchOutput> => {
           context.signal.throwIfAborted();
-          await using transfer = await gymTransport(execution);
-          const { directory, candidateKind, candidateDigest } = transfer;
+          await using transfer = await gymTransport(execution, {
+            stagingRoot: context.dataDirectory,
+          });
+          const { directory, candidateDigest } = transfer;
           const key = submissionKey(candidateRef, settings, taskIds);
           const saved = await readGymSubmission(context.facts, key);
           const existing =
@@ -135,7 +137,6 @@ export async function createGym(
                   settings,
                   {
                     directory,
-                    kind: candidateKind,
                   },
                 ),
                 context.signal,
@@ -236,14 +237,13 @@ function nativeRequest(
   candidateDigest: string,
   taskIds: string[],
   settings: GymConfig,
-  candidate: { directory: string; kind: string },
+  candidate: { directory: string },
 ): GymEvalRequest {
   const defaults = settings.requestDefaults;
   return {
     candidateId: candidateRef,
     candidateDigest,
     candidateDir: candidate.directory,
-    candidateKind: candidate.kind,
     adapter: defaults.adapter,
     benchmark: defaults.benchmark,
     split: defaults.split,

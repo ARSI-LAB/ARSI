@@ -12,60 +12,54 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { cp, mkdtemp, readdir, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
 import type { JsonObject } from '../../contracts/index.js';
 import { string } from '../../shared/json.js';
+import {
+  canonicalDirectoryDigest,
+  DIRECTORY_RESOURCE_CONTRACT,
+} from '../application-harness/directory-contract.js';
 
-// The remote Gym adapter accepts DSH plugins only. Its temporary envelope
-// must never be written into the candidate, the active SDK cache or an export.
-export async function gymTransport(execution: JsonObject) {
-  if (execution.root !== 'resources' || execution.harness !== 'dsh')
-    throw new Error('Gym requires DSH plugin resources');
+interface GymTransfer extends AsyncDisposable {
+  directory: string;
+  candidateDigest: string;
+}
+
+interface GymTransportOptions {
+  stagingRoot?: string;
+}
+
+export async function gymTransport(
+  execution: JsonObject,
+  options: GymTransportOptions = {},
+): Promise<GymTransfer> {
+  if (execution.root !== 'resources')
+    throw new Error('Gym requires a materialized resource directory');
   const workspace = string(execution.directory);
   const active = string(execution.activeResources ?? workspace);
-  const artifact = string(execution.artifactDigest);
-  if (!/^artifact:[0-9a-f]{64}$/.test(artifact))
-    throw new Error('Invalid candidate digest');
+  const sourceDigest = await canonicalDirectoryDigest(active);
   if (
-    execution.resourceDigest === null ||
-    (await readdir(active)).some((name) => name !== 'plugins')
+    execution.resourceContract === DIRECTORY_RESOURCE_CONTRACT &&
+    execution.resourceDigest !== sourceDigest
   )
-    throw new Error('Gym requires only active DSH plugins');
-  const entries = await readdir(join(active, 'plugins'), {
-    withFileTypes: true,
-  });
-  const names = entries
-    .map((entry) => {
-      if (!entry.isDirectory() || !/^[a-z0-9][a-z0-9._-]*$/iu.test(entry.name))
-        throw new Error('Invalid Gym plugin directory');
-      return entry.name;
-    })
-    .sort();
-  if (!names.length) throw new Error('Missing DSH plugins');
-  const candidateKind = 'dsh-agent-bundle';
-  const envelope = {
-    kind: candidateKind,
-    plugins: names.map((name) => ({ path: 'plugins/' + name })),
-  };
-  const directory = await mkdtemp(join(workspace, 'gym-'));
+    throw new Error(
+      `Candidate digest mismatch: expected=${String(execution.resourceDigest)}, actual=${sourceDigest}`,
+    );
+
+  const parent = resolve(options.stagingRoot ?? dirname(workspace));
+  await mkdir(parent, { recursive: true, mode: 0o700 });
+  const directory = await mkdtemp(join(parent, 'rsi-gym-'));
   const dispose = () => rm(directory, { recursive: true, force: true });
   try {
-    await cp(join(active, 'plugins'), join(directory, 'plugins'), {
-      recursive: true,
-    });
-    await writeFile(
-      join(directory, 'bundle.yaml'),
-      JSON.stringify(envelope) + '\n',
-      {
-        flag: 'wx',
-        mode: 0o600,
-      },
-    );
+    for (const name of (await readdir(active)).sort())
+      await cp(join(active, name), join(directory, name), { recursive: true });
+    const candidateDigest = await canonicalDirectoryDigest(directory);
+    if (candidateDigest !== sourceDigest)
+      throw new Error('Candidate changed while staging for Gym');
     return {
       directory,
-      candidateDigest: artifact.replace(/^artifact:/, 'sha256:'),
-      candidateKind,
+      candidateDigest,
       [Symbol.asyncDispose]: dispose,
     };
   } catch (error) {

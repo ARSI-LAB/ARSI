@@ -50,7 +50,10 @@ import {
 } from '../../src/plugins/evaluator-gym/evaluate/service.js';
 import type { GymConfig } from '../../src/plugins/evaluator-gym/evaluate/schema.js';
 
-const CANDIDATE_DIGEST = `sha256:${'c'.repeat(64)}`;
+const CANDIDATE_DIGEST =
+  'sha256:b930fb28fc2c52e05611563e9ee13eac72b7e9014d5b0f4a9bba4c597aff005e';
+const INCUMBENT_DIGEST =
+  'sha256:76751659f2d270607d9a7a422455925382bbc2882db73248b4ead2de2e4e0eec';
 const ENVIRONMENT_DIGEST = `sha256:${'b'.repeat(64)}`;
 const MANIFEST_DIGEST = `sha256:${'a'.repeat(64)}`;
 
@@ -95,8 +98,9 @@ test('gym config rejects a missing environment reference', () => {
 
 interface Execution {
   root: string;
-  harness: string;
   directory: string;
+  resourceContract: string;
+  resourceDigest: string;
   artifactDigest: string;
 }
 
@@ -402,15 +406,20 @@ function reply(
 
 async function resources(root: string): Promise<Execution> {
   const directory = join(root, 'resources');
-  await mkdir(join(directory, 'plugins', 'fixture'), { recursive: true });
+  await mkdir(join(directory, 'prompt_files', 'agent'), { recursive: true });
   await writeFile(
-    join(directory, 'plugins', 'fixture', 'instruction.md'),
-    'v1',
+    join(directory, 'prompt_files', 'agent', 'system.md'),
+    'Use evidence only.\n',
+  );
+  await writeFile(
+    join(directory, 'prompt_files', 'agent', 'source-trace.md'),
+    'Trace from source.\n',
   );
   return {
     directory,
     root: 'resources',
-    harness: 'dsh',
+    resourceContract: 'directory/v1',
+    resourceDigest: CANDIDATE_DIGEST,
     artifactDigest: CANDIDATE_DIGEST.replace('sha256:', 'artifact:'),
   };
 }
@@ -429,7 +438,7 @@ function config(baseUrl: string): GymConfig {
   };
 }
 
-test('gym evaluator sends the candidate directory and kind, submits its digest, and records comparable metrics', async () => {
+test('gym evaluator stages a directory candidate, submits its digest, and records comparable metrics', async () => {
   const root = await mkdtemp(join(tmpdir(), 'rsi-gym-evaluator-'));
   const gym = await fakeGym();
   const execution = await resources(root);
@@ -447,10 +456,7 @@ test('gym evaluator sends the candidate directory and kind, submits its digest, 
     const transport = String(gym.submissions[0]!.candidate_dir);
     assert.notEqual(transport, execution.directory);
     await assert.rejects(access(transport), { code: 'ENOENT' });
-    await assert.rejects(access(join(execution.directory, 'bundle.yaml')), {
-      code: 'ENOENT',
-    });
-    assert.equal(gym.submissions[0]!.candidate_kind, 'dsh-agent-bundle');
+    assert.equal(Object.hasOwn(gym.submissions[0]!, 'candidate_kind'), false);
     assert.deepEqual(charges, ['evaluationRuns']);
     const measurement = measurements[0]!;
     assert.equal(measurement.status, 'succeeded');
@@ -1019,37 +1025,54 @@ test('a prepared submission remains retryable when eval-id persistence fails', a
   }
 });
 
-test('Gym stages only active DSH plugins and removes the envelope after a failed request', async (t) => {
+test('Gym stages an active resource directory and removes it after a failed request', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'gym-active-'));
   t.after(() => rm(root, { recursive: true, force: true }));
   const execution = await resources(root);
   const activeResources = join(root, 'active');
-  await mkdir(join(activeResources, 'plugins', 'on'), { recursive: true });
-  await writeFile(join(activeResources, 'plugins', 'on', 'note.txt'), 'active');
-  const input = { ...execution, activeResources };
+  await mkdir(join(activeResources, 'prompt_files', 'agent'), {
+    recursive: true,
+  });
+  await writeFile(
+    join(activeResources, 'prompt_files', 'agent', 'system.md'),
+    'Use alternate evidence.\n',
+  );
+  const input = {
+    ...execution,
+    activeResources,
+    resourceDigest: INCUMBENT_DIGEST,
+  };
   const invalid: JsonObject[] = [
     { root: 'source' },
-    { harness: 'hermes' },
-    { resourceDigest: null },
+    {
+      resourceContract: 'directory/v1',
+      resourceDigest: 'sha256:' + '0'.repeat(64),
+    },
   ];
   for (const bad of invalid)
-    await assert.rejects(gymTransport({ ...input, ...bad }), /DSH/);
+    await assert.rejects(
+      gymTransport({ ...input, ...bad }),
+      /resource directory|digest mismatch/,
+    );
   let staged = '';
   await assert.rejects(async () => {
-    await using transport = await gymTransport(input);
+    await using transport = await gymTransport(input, { stagingRoot: root });
     staged = transport.directory;
-    assert.deepEqual(
-      JSON.parse(await readFile(join(staged, 'bundle.yaml'), 'utf8')),
-      { kind: 'dsh-agent-bundle', plugins: [{ path: 'plugins/on' }] },
-    );
+    assert.equal(transport.candidateDigest, INCUMBENT_DIGEST);
     assert.equal(
-      await readFile(join(staged, 'plugins', 'on', 'note.txt'), 'utf8'),
-      'active',
+      await readFile(
+        join(staged, 'prompt_files', 'agent', 'system.md'),
+        'utf8',
+      ),
+      'Use alternate evidence.\n',
     );
-    assert.deepEqual(await readdir(join(staged, 'plugins')), ['on']);
-    assert.deepEqual(await readdir(activeResources), ['plugins']);
+    await assert.rejects(access(join(staged, 'bundle.yaml')), {
+      code: 'ENOENT',
+    });
+    assert.deepEqual(await readdir(staged), ['prompt_files']);
+    assert.deepEqual(await readdir(activeResources), ['prompt_files']);
     throw new Error('request cancelled');
   }, /request cancelled/);
   await assert.rejects(access(staged), { code: 'ENOENT' });
-  assert.deepEqual(await readdir(execution.directory), ['plugins']);
+  assert.deepEqual(await readdir(execution.directory), ['prompt_files']);
 });

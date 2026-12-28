@@ -26,7 +26,6 @@ export interface GymPromotionRequest {
   candidateId: string;
   candidateDigest: string;
   candidateDir: string;
-  candidateKind: string;
   adapter: string;
   benchmark: string;
   seed: number;
@@ -212,7 +211,6 @@ function body(request: GymPromotionRequest): JsonObject {
     candidate_id: request.candidateId,
     candidate_digest: request.candidateDigest,
     candidate_dir: request.candidateDir,
-    candidate_kind: request.candidateKind,
     adapter: request.adapter,
     benchmark: request.benchmark,
     tier: 'full',

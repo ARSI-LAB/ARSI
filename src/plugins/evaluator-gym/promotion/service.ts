@@ -183,8 +183,10 @@ async function evaluateRole(
   context.signal.throwIfAborted();
   return context.withInstance(ref, 'harness', async (execution) => {
     context.signal.throwIfAborted();
-    await using transfer = await gymTransport(execution);
-    const { directory, candidateKind, candidateDigest: digest } = transfer;
+    await using transfer = await gymTransport(execution, {
+      stagingRoot: context.dataDirectory,
+    });
+    const { directory, candidateDigest: digest } = transfer;
     const defaults = settings.promotionDefaults;
     reportTaskProgress(
       logger,
@@ -196,7 +198,6 @@ async function evaluateRole(
         candidateId: ref,
         candidateDigest: digest,
         candidateDir: directory,
-        candidateKind,
         adapter: defaults.adapter,
         benchmark: defaults.benchmark,
         seed: defaults.seed,

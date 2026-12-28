@@ -19,7 +19,7 @@ import {
   type IncomingMessage,
   type ServerResponse,
 } from 'node:http';
-import { mkdtemp, mkdir, rm } from 'node:fs/promises';
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
@@ -31,8 +31,10 @@ import {
 } from '../../src/plugins/evaluator-gym/promotion/schema.js';
 import { validate } from '../../src/shared/schema.js';
 
-const CANDIDATE_DIGEST = `sha256:${'c'.repeat(64)}`;
-const INCUMBENT_DIGEST = `sha256:${'d'.repeat(64)}`;
+const CANDIDATE_DIGEST =
+  'sha256:b930fb28fc2c52e05611563e9ee13eac72b7e9014d5b0f4a9bba4c597aff005e';
+const INCUMBENT_DIGEST =
+  'sha256:76751659f2d270607d9a7a422455925382bbc2882db73248b4ead2de2e4e0eec';
 const HARNESS_DIGEST = `sha256:${'a'.repeat(64)}`;
 const ENVIRONMENT_DIGEST = `sha256:${'b'.repeat(64)}`;
 const EVALUATION_DIGEST = `sha256:${'e'.repeat(64)}`;
@@ -338,12 +340,31 @@ function harness(): {
       instances.push({ ref });
       const directory = await mkdtemp(join(tmpdir(), 'release-resources-'));
       try {
-        await mkdir(join(directory, 'plugins', 'fixture'), { recursive: true });
+        const digest = digestFor(ref);
+        await mkdir(join(directory, 'prompt_files', 'agent'), {
+          recursive: true,
+        });
+        if (digest === CANDIDATE_DIGEST) {
+          await writeFile(
+            join(directory, 'prompt_files', 'agent', 'system.md'),
+            'Use evidence only.\n',
+          );
+          await writeFile(
+            join(directory, 'prompt_files', 'agent', 'source-trace.md'),
+            'Trace from source.\n',
+          );
+        } else {
+          await writeFile(
+            join(directory, 'prompt_files', 'agent', 'system.md'),
+            'Use alternate evidence.\n',
+          );
+        }
         return await use({
           directory,
           root: 'resources',
-          harness: 'dsh',
-          artifactDigest: digestFor(ref).replace('sha256:', 'artifact:'),
+          resourceContract: 'directory/v1',
+          resourceDigest: digest,
+          artifactDigest: digest.replace('sha256:', 'artifact:'),
         });
       } finally {
         await rm(directory, { recursive: true, force: true });
@@ -413,7 +434,6 @@ test('gym promotion compares both holdouts and reports each pending state', asyn
         'candidate_digest',
         'candidate_dir',
         'candidate_id',
-        'candidate_kind',
         'seed',
         'tier',
       ]);
@@ -457,7 +477,7 @@ test('gym promotion compares both holdouts and reports each pending state', asyn
   }
 });
 
-test('gym promotion carries each candidate directory and kind to every promotion', async () => {
+test('gym promotion carries each candidate directory and digest to every promotion', async () => {
   const gym = await gymFixture({
     [CANDIDATE_DIGEST]: 0.8,
     [INCUMBENT_DIGEST]: 0.5,
@@ -476,7 +496,7 @@ test('gym promotion carries each candidate directory and kind to every promotion
     );
     for (const entry of gym.posted) {
       assert.equal(typeof entry.body.candidate_dir, 'string');
-      assert.equal(entry.body.candidate_kind, 'dsh-agent-bundle');
+      assert.equal(Object.hasOwn(entry.body, 'candidate_kind'), false);
       assert.equal(Object.hasOwn(entry.body, 'split'), false);
       assert.equal(Object.hasOwn(entry.body, 'task_ids'), false);
     }

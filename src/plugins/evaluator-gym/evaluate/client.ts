@@ -28,8 +28,6 @@ export interface GymEvalRequest {
   candidateDigest: string;
   /** Host path to the temporary Gym submission directory. */
   candidateDir: string;
-  /** Transport kind expected by the Gym adapter. */
-  candidateKind: string;
   adapter: string;
   benchmark: string;
   split: string;
@@ -275,7 +273,6 @@ function body(request: GymEvalRequest): JsonObject {
     candidate_id: request.candidateId,
     candidate_digest: request.candidateDigest,
     candidate_dir: request.candidateDir,
-    candidate_kind: request.candidateKind,
     adapter: request.adapter,
     benchmark: request.benchmark,
     split: request.split,

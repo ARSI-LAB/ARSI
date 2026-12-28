@@ -73,7 +73,7 @@ An Application initializes candidate versions, validates and commits changes, an
 
 `application.kernel` requires `application.config.format` to be `triton-ascend` or `ascendc`. Both formats use the Python `entryFile` in the baseline to expose a callable `kernel_function`. For Ascend C, this adapter builds or loads the implementation and launches the device kernel according to the task's calling convention.
 
-A recorded kernel task accepts `float16`, `bfloat16`, `float32`, `int32`, and `int64` inputs. Declare each input’s recorded dtype. The output contract accepts `float16`, `bfloat16`, and `float32`.
+A recorded kernel task accepts `float16`, `bfloat16`, `float32`, `int32`, and `int64` inputs. Declare each input’s recorded dtype. The output can be one tensor or an ordered tuple of tensors. Each output accepts `float16`, `bfloat16`, `float32`, or `int8`. See the [OperatorBench configuration](configuration.md) for precision checks.
 
 `policy.operator-search` loads prompts from `prompts-triton/` or `prompts-ascendc/` according to the kernel format. To override the Proposer or Summarizer prompts, set `bindings.proposer.config.promptsDirectory` or `bindings.summarizer.config.promptFile` in the Recipe.
 

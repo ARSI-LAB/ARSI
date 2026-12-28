@@ -16,5 +16,3 @@ overrides:
   '@earendil-works/pi-coding-agent@1.1.0>@earendil-works/pi-tui': 1.1.0
 nodeLinker: hoisted
 blockExoticSubdeps: false
-patchedDependencies:
-  arsi-evaluator@0.1.0: patches/arsi-evaluator@0.1.0.patch

@@ -252,6 +252,7 @@ test('a custom Policy enables Memory by default and leaves Reflection off until 
   assert.equal(recipe.reflection?.config.agentRef, 'backend');
   assert.equal(recipe.bindings._evolutionAgent, undefined);
   assert.deepEqual(recipe.memory?.trigger, { on: 'loop', every: 1 });
+  assert.deepEqual(recipe.reflection?.trigger, { on: 'loop', every: 3 });
   assert.deepEqual(recipe.reflection?.targets, {});
   assert.deepEqual(recipe.memory?.consumers, ['proposer', 'backend']);
   assert.ok(recipe.memory);

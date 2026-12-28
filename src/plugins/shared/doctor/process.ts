@@ -25,6 +25,7 @@ export async function runCommand(
     env?: NodeJS.ProcessEnv;
     input?: string;
     acceptedExitCodes?: readonly number[];
+    maxOutputBytes?: number;
   },
 ): Promise<{ stdout: string; stderr: string }> {
   options.signal.throwIfAborted();
@@ -38,6 +39,8 @@ export async function runCommand(
     });
     let stdout = '';
     let stderr = '';
+    let bytes = 0;
+    const limit = options.maxOutputBytes ?? 1024 * 1024;
     let failure: Error | undefined;
     let terminating: Promise<void> | undefined;
     const kill = (): void => {
@@ -77,8 +80,9 @@ export async function runCommand(
     const collect = (stream: 'stdout' | 'stderr', data: Buffer): void => {
       if (stream === 'stdout') stdout += data.toString('utf8');
       else stderr += data.toString('utf8');
-      if (stdout.length + stderr.length > 1024 * 1024) {
-        failure = new Error(`${command}: probe output exceeded 1 MiB`);
+      bytes += data.byteLength;
+      if (bytes > limit) {
+        failure = new Error(`${command}: probe output exceeded ${limit} bytes`);
         kill();
       }
     };

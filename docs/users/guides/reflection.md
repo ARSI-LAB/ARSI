@@ -17,12 +17,14 @@ Reflection is off by default. Choose one of these settings in the Recipe.
 | --- | --- |
 | `policy.wikiskill` | Training evidence excludes `baseline`, `baseline_score`, `validate` and `test`. |
 | `policy.gym-rsi` | Training evidence excludes `baseline`, `baseline_score`, `validate` and `promotion`. |
-| `policy.harness2` | Execution evidence after each task with a 3600-second timeout. |
+| `policy.harness2` | Execution evidence after every third task with a 3600-second timeout. |
 | `policy.gepa` | Training evidence from `proposal` and `proposal_evaluation`. |
-| `policy.operator-search` | After `before_metrics_proposal` from metrics round 2 onward, use cumulative training evidence. Tune `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
+| `policy.operator-search` | Use cumulative training evidence after every third `before_metrics_proposal` match. Counting starts in metrics round 2. Tune `historyWindow` (nonnegative integer) and `embedding.similarityThreshold` (0–1). |
 | `policy.parameter-agent`, `policy.parameter-grid`, `policy.parameter-optuna` | Runtime defaults, including `loop` and training evidence. |
 
 ## Configuration file reference
+
+Default discovery inspects business plugin bindings. Marking a field in the Policy's own configuration schema does not make it an editable plugin setting. If no targets are available, the Runtime records a skipped cycle with `no editable configuration`.
 
 Omitting `targets` allows edits to settings marked `x-rsi-tunable: true`. Setting `targets` replaces this default. Include `config: '*'` to keep all tunable settings editable. Paths resolve relative to the configuration file. See the [configuration schema](../../../src/contracts/runtime-evolution.ts).
 
@@ -43,7 +45,7 @@ budget: { timeoutSeconds: 3600 }
 | Field | Required | Type / Values | Default | Purpose |
 | --- | --- | --- | --- | --- |
 | `targets` | No | Object | Tunable plugin settings | Explicit grants must be nonempty. |
-| `trigger` | No | Object | `{ on: 'loop', every: 1 }` | Serial Policy boundary and cadence for running Reflection. |
+| `trigger` | No | Object | `{ on: 'loop', every: 3 }` | Serial Policy boundary and cadence for running Reflection. |
 | `evidence` | No | Object | `{ view: 'training' }` | Evidence view and binding/step filters for each reflection window. |
 | `goal` | No | Nonempty path string | Built-in [`reflection-agent/goals/generic/prompt.md`](../../../src/plugins/reflection-agent/goals/generic/prompt.md) | UTF-8 nonempty text file describing what Reflection should improve. |
 | `implementation` | No | Object | `reflection.agent` (`contract.reflection`) | Select and configure the Reflection generator plugin. |
@@ -134,10 +136,12 @@ The file-editing Agent reads the object in `context/input.json`. It should verif
 
 ### `trigger` fields
 
+With the default cadence, Reflection first runs on the third matching boundary. A shorter run can finish without a revision. For a TypeScript Policy, `loop` counts completed checkpoints. To count only a named checkpoint, set `trigger: { on: after-step, step: round-end }` in the Reflection file. Omit `every` to keep the default of 3.
+
 | Field | Required | Allowed values | Default | Behavior |
 | --- | --- | --- | --- | --- |
 | `trigger.on` | No | `loop` \| `before-step` \| `after-step` | `loop` | `loop` counts completed iterations across top-level loops, including `break` and `continue`. With no top-level loop it matches once before final output evaluation. Declared loops with zero iterations contribute no matches. Step triggers run before input evaluation or after the step result commits, respectively. |
-| `trigger.every` | No | Integer `>= 1` | `1` | Run on every *N*-th matching boundary (for example, `every: 2` runs on matches 2, 4, 6, ...). |
+| `trigger.every` | No | Integer `>= 1` | `3` | Run on every *N*-th matching boundary (for example, `every: 2` runs on matches 2, 4, 6, ...). |
 | `trigger.step` | Conditional | Nonempty step ID string | None | Required for `before-step` and `after-step`, forbidden for `loop`. Must identify one unique serial step. A parallel `foreach` can only be targeted as a whole. |
 
 Memory runs before Reflection when both match the same boundary.

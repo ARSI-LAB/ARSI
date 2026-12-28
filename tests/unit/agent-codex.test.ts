@@ -23,6 +23,70 @@ import {
 import { object } from '../../src/shared/json.js';
 import { readAgentRecords } from '../../src/runtime/storage/agent-records.js';
 
+for (const mode of [
+  'default',
+  'explicit-read-only',
+  'effective-read-only',
+] as const) {
+  test(`Codex file delivery checks the sandbox before submitting a turn: ${mode}`, async (t) => {
+    const sent: JsonObject[] = [];
+    const f = await agentFixture(async (_spec, consume) => {
+      const emit = (message: JsonObject) =>
+        consume(JSON.stringify(message), (value) => sent.push(object(value)));
+      await emit({ id: 1, result: {} });
+      const read = sent.at(-1)!;
+      assert.equal(read.method, 'config/read');
+      await emit({
+        id: read.id!,
+        result: {
+          config: {
+            sandbox_mode: mode === 'explicit-read-only' ? 'read-only' : null,
+          },
+        },
+      });
+      const start = sent.at(-1)!;
+      assert.equal(start.method, 'thread/start');
+      assert.equal(object(start.params).sandbox, 'workspace-write');
+      assert.equal(object(start.params).approvalPolicy, 'never');
+      await emit({
+        id: start.id!,
+        result: {
+          thread: { id: 't' },
+          approvalPolicy: 'never',
+          sandbox: {
+            type:
+              mode === 'effective-read-only' ? 'readOnly' : 'workspaceWrite',
+          },
+        },
+      });
+      await emit({
+        method: 'item/completed',
+        params: { threadId: 't', item: { type: 'agentMessage', text: 'done' } },
+      });
+      await emit({
+        method: 'turn/completed',
+        params: { threadId: 't', turn: { status: 'completed' } },
+      });
+    });
+    t.after(() => f.close());
+    const agent = await createAgentCodex(
+      { executable: process.execPath },
+      f.context,
+    );
+    const execution = f.execute(agent, {
+      ...f.request,
+      capture: ['candidate'],
+    });
+    if (mode === 'default') {
+      assert.equal((await execution).text, 'done');
+      assert.equal(sent.at(-1)?.method, 'turn/start');
+    } else {
+      await assert.rejects(execution, /writable workspace/);
+      assert(!sent.some((m) => m.method === 'turn/start'));
+    }
+  });
+}
+
 test('Codex records commentary and tool calls and returns the main thread’s final text', async (t) => {
   const sent: JsonValue[] = [];
   const f = await agentFixture(async (spec, consume) => {

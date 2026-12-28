@@ -20,6 +20,7 @@ import type { RuntimeContext } from '../../contracts/index.js';
 import type { Runtime } from '../context.js';
 import { FileWorkspaces } from '../storage/index.js';
 import { Manager } from '../manager/index.js';
+import { agentProcessLauncher } from '../services/agent-execution/process.js';
 
 interface CleanupFailure {
   id: string;
@@ -81,6 +82,12 @@ function createProbeContext(
     experimentId,
     facts: probeManager.records(experimentId),
     callId: 'doctor',
+    runAgentProcess(this: RuntimeContext, spec, onLine) {
+      return agentProcessLauncher({
+        project: this.agentProject ?? this.directory,
+        signal: this.signal,
+      })(spec, onLine);
+    },
     artifacts,
     workspaces: new FileWorkspaces(
       join(probeManager.directory, 'workspaces'),

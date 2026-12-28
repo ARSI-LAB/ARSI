@@ -122,7 +122,7 @@ export function sdkDoctorRules(
           : undefined;
       },
       reason:
-        'SDK network readiness was not established. Inspect the probe evidence and correct the download or proxy fields named in its guidance.',
+        'SDK network readiness was not established. Inspect the probe evidence and guidance, then rerun arsi doctor with the original Recipe and plugin directories.',
       get details() {
         return report?.network;
       },
@@ -170,7 +170,10 @@ function parseSdkDoctorReport(value: unknown): SdkReport {
       throw new Error('SDK doctor check has an unsupported status');
     return { name, status, detail };
   });
-  const network = object(native.network, 'SDK doctor network');
+  // Native retry commands reference the temporary evaluator.json removed after doctor.
+  const network = { ...object(native.network, 'SDK doctor network') };
+  delete network.retryCommand;
+  delete network.recommendedCommand;
   if (
     !['passed', 'failed', 'incomplete', 'not-checked'].includes(
       string(network.status),

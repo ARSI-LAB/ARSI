@@ -12,7 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import type { RuntimeEvolutionTrigger } from '../../contracts/runtime-evolution.js';
+import type {
+  RuntimeEvolutionKind,
+  RuntimeEvolutionTrigger,
+} from '../../contracts/runtime-evolution.js';
 import type { Step } from '../policy/steps.js';
 
 export interface StepLocation {
@@ -31,6 +34,7 @@ export function stepLocations(index: FlowIndex, id: string): StepLocation[] {
   return matches;
 }
 export function compileTrigger(
+  kind: RuntimeEvolutionKind,
   trigger: Partial<RuntimeEvolutionTrigger>,
   index: FlowIndex,
 ): RuntimeEvolutionTrigger {
@@ -49,9 +53,7 @@ export function compileTrigger(
       throw new Error(
         'Expected after-step with a declared TS checkpoint: ' + trigger.step,
       );
-    return { on: 'after-step', every: 1, ...trigger };
-  }
-  if (trigger.step !== undefined) {
+  } else if (trigger.step !== undefined) {
     const matches = stepLocations(index, trigger.step);
     if (matches.length !== 1)
       throw new Error(
@@ -62,7 +64,7 @@ export function compileTrigger(
         'Runtime evolution trigger inside a parallel foreach: ' + trigger.step,
       );
   }
-  return { on: 'loop', every: 1, ...trigger };
+  return { on: 'loop', every: kind === 'reflection' ? 3 : 1, ...trigger };
 }
 /** Match a canonical AST location, preserving IDs even when they resemble runtime path segments. */
 export function matchesStepPath(path: string, location: string): boolean {

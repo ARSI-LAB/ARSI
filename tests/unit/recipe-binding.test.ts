@@ -781,7 +781,7 @@ test('Recipe merges Reflection overrides and restores locked definitions after s
   const recipe = await Recipe.load(recipePath, registry);
   assert.deepEqual(recipe.reflection?.trigger, {
     on: 'loop',
-    every: 1,
+    every: 3,
   });
   assert.equal(recipe.reflection?.goal, 'Improve the selected resources.');
   assert.deepEqual(recipe.reflection?.config, { mode: 'safe' });

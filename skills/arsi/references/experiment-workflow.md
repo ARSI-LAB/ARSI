@@ -2,6 +2,8 @@
 
 Use this workflow for new optimization campaigns and follow-up stages. Reviewing a skill does not authorize executing its example campaign.
 
+Estimate the wall time of a complete decision from the pilot. Include evaluator work, proposals, verification, recommendation, consolidation, reflection and recovery. Count nested calls once and account for concurrency. Before each new batch reserve time for the final checkpoint, pending consolidation and frozen confirmation. If time runs short, reduce exploratory trials first and report missing pairs. See [evaluation stability](evaluation-stability.md).
+
 ## Translate the request
 
 Extract the target, baseline, allowed edits, execution environment, correctness gate, final metrics, workload, resource limits and stopping conditions. Separate hard requirements from goals whose feasibility must be measured. Ask only for consequential missing information unavailable from authorized inspection.
@@ -45,19 +47,23 @@ Run `arsi doctor recipe.yaml` with the final settings on the intended host when 
 
 Report the command, host, configuration identity, exit code, passed/failed/unchecked counts and actionable findings. Exit code 0 can include unchecked results. If full doctor was not run, state why and which readiness questions remain unanswered. Configuration-only requests or unavailable execution hosts can still produce validated materials and a useful readiness report; do not invent a host prerequisite to replace a missing check.
 
+When `sdk.network` is unchecked, inspect the individual probes in `sdk-doctor.details.network.probes`. Cached layers can leave `image-acquisition` and `docker-from` unverified even when `docker-run` passes. Report which task images remain untested. If several tasks fail at the same `FROM` step, group them by image digest and error, check the builder's registry and proxy access, and distinguish a host pull from a successful task build. Keep preparation failures out of quality comparisons. Recheck the original Recipe with `arsi doctor` and the same plugin directories. SDK commands referring to a temporary `evaluator.json` expire when doctor cleans up.
+
 Address observed failures within scope, then rerun the affected checks. Full doctor may fetch probe assets and build temporary images; it does not establish a completed warmup or scored run. When native warmup is available and authorized, prepare the exact task selection through the SDK, preserve its ready/failed counts and exit status, and reuse matching valid caches. Run model-route inference probes within the authorized preparation scope and budget. Keep model requests, data access, image preparation and scored execution as separate evidence.
 
 ## Review the prepared experiment with the user
 
 Complete authorized preparation before asking for a launch decision. Read back the saved files, effective defaults and validation results. Lead with a short editable summary in everyday language. Use actual numbers and units, and link detailed settings and diagnostics for inspection.
 
-| Decision | What the user should be able to verify |
-| --- | --- |
-| What will change? | Current method, alternatives, permitted edits, isolated copies, what stays live and what they will receive. |
-| What counts as better? | Scope and counts, selection versus held-out data, metric direction, hard rejection rules and what happens if nothing wins. |
-| Who does the work? | Host, chosen Agent, role, model and destination or local calculation without extra model calls. State what is shared, quota and possible cost. |
-| How much work? | Variants or rounds, total evaluations including baseline and final comparison, parallelism, hard time and usage limits. Label estimates and uncapped costs. |
-| What remains uncertain? | Checks passed, failures, skipped checks, practical implications, execution lifetime and stop conditions. |
+| Decision                       | What the user should be able to verify                                                                                                                                                                                                                                                                                |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| What informed the Policy?      | Verify the [required research](policy-design.md#research-strategies) before launch. Show source links, mechanisms adopted or rejected, reasons and planned local tests. If nothing applicable was found, summarize the search. If skipped, state the [allowed exception](../SKILL.md#design-the-search-autonomously). |
+| What will change?              | Current method, alternatives, permitted edits, isolated copies, what stays live and what they will receive.                                                                                                                                                                                                           |
+| What guides the next proposal? | Identify the [target](../SKILL.md#choose-the-optimization-target), the [permitted feedback](policy-design.md#choose-proposal-evidence), the parent or control and how final acceptance data stays isolated. For fixed search, describe the selection rule.                                                            |
+| What counts as better?         | Scope and counts, selection versus held-out data, metric direction, hard rejection rules and what happens if nothing wins.                                                                                                                                                                                            |
+| Who does the work?             | Host, chosen Agent, role, model and destination or local calculation without extra model calls. State what is shared, quota and possible cost.                                                                                                                                                                        |
+| How much work?                 | Variants or rounds, total evaluations including baseline and final comparison, parallelism, hard time and usage limits. Label estimates and uncapped costs.                                                                                                                                                           |
+| What remains uncertain?        | Checks passed, failures, skipped checks, practical implications, execution lifetime and stop conditions.                                                                                                                                                                                                              |
 
 Keep the following details available alongside that summary:
 
@@ -76,11 +82,13 @@ The CLI `run` command remains independent of doctor. This review is the skill's 
 
 After the readiness review and execution authorization, establish a measured, correct baseline before search. Use small stages for feasibility, baseline/profile, a specific bottleneck, combination/regression checks and final end-to-end acceptance. Set explicit per-stage rounds, evaluation and model budgets, elapsed bounds and cleanup reserve; include baseline and failed evaluations in estimates.
 
+When Memory is enabled, allow time for pending calls to be consolidated at Policy completion. Estimate this separately from resource cleanup using observed consolidation durations. A Policy can return its decision before the experiment finishes. If the deadline interrupts that last cycle, check the experiment status, Policy result, Memory receipt and individual write outcomes separately. An unfinished receipt does not establish that no writes occurred. Reconcile those effects before considering replay.
+
 Before each attempt read historical evidence and write the bottleneck, hypothesis, proposed change and expected effect. Prefer one interpretable change or a justified coupled set. Record candidate lineage, change, profile, correctness, performance, environment, usage and conclusion. After failure, classify infrastructure, correctness, capacity, noise or hypothesis failure; refine within a bounded budget. Revisit a failed approach only with a stated changed condition or new evidence.
 
 Across stages explicitly materialize the selected candidate as the next baseline with its provenance and Target scope. Do not assume unrelated experiments share incumbent state. Preserve the best correct implementation and its comparable measurement, even when the latest attempt fails. Keep final acceptance workloads separate from learning feedback when the chosen algorithm requires it.
 
-Configure serial triggers and evidence filters for Memory and Reflection. Check that subsequent calls received the intended findings or plugin revision. Verify writing, loading, delivery and actual later use before claiming online evolution. An outer agent may read persisted experience between stages without claiming the inner Policy performs Memory or Reflection.
+For enabled Memory or Reflection, observe the effective triggers and evidence filters. Change them only on [explicit request](recipes.md#memory-and-reflection). Check that subsequent calls received the intended findings or plugin revision. Verify writing, loading, delivery and actual later use before claiming online evolution. An outer agent may read persisted experience between stages without claiming the inner Policy performs Memory or Reflection.
 
 ## Stop and deliver
 

@@ -12,12 +12,81 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, mkdtemp, rm, writeFile, readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
+import assert from 'node:assert/strict';
 import { pathToFileURL } from 'node:url';
+import { compileTypescript } from '../../src/runtime/policy/typescript-compiler.js';
 import { createRuntime, Recipe } from '../../src/index.js';
+
+test('paired repeats rejects comparison drift within each split and keeps splits separate', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-pairs-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({
+      name: 'arsi',
+      type: 'module',
+      exports: { './policy': './sdk.ts' },
+    }),
+  );
+  await cp('src/contracts/typescript-policy.ts', join(root, 'sdk.ts'));
+  const file = join(root, 'policy.ts');
+  await cp(
+    'skills/arsi/assets/policies/harness/paired-repeats/policy.ts',
+    file,
+  );
+  compileTypescript(await readFile(file, 'utf8'));
+  const { default: policy } = await import(pathToFileURL(file).href);
+  async function run(driftAt) {
+    const records = new Map();
+    const ctx = {
+      config: { tasks: 'dev', heldOut: 'test', goal: 'Improve', minLift: 0.05 },
+      application: { initialCandidate: 'base' },
+      checkpoint: (name, state) => ({ state }),
+      async invoke(binding, input) {
+        if (binding === 'proposer')
+          return { status: 'created', candidateRef: 'edit-' + records.size };
+        if (binding === 'evaluator') {
+          const measurementRef = 'm' + (records.size + 1);
+          records.set(measurementRef, {
+            key: measurementRef === driftAt ? 'changed' : input.taskIds[0],
+            score: input.candidateRef === 'base' ? 0.5 : 0.6,
+          });
+          return { measurementRef };
+        }
+        if (input.incumbentMeasurementRefs) {
+          const refs = [
+            ...input.incumbentMeasurementRefs,
+            ...(input.candidateMeasurementRefs ?? []),
+          ];
+          if (new Set(refs.map((r) => records.get(r).key)).size !== 1)
+            throw new Error('incomparable measurements');
+          return {
+            accepted: true,
+            incumbentValue: 0.5,
+            statistics: { incumbent: { mean: 0.5, range: 0 } },
+          };
+        }
+        const before = records.get(input.incumbentMeasurementRef);
+        const after = records.get(input.candidateMeasurementRef);
+        if (before.key !== after.key)
+          throw new Error('incomparable measurements');
+        return { candidateFeasible: true, candidateValue: after.score };
+      },
+    };
+    let result;
+    do {
+      result = await policy.run(ctx, result?.state);
+    } while (result.state && records.size <= 21);
+    return result.decision;
+  }
+  assert.equal(await run(), 'confirmed');
+  for (const ref of ['m2', 'm4', 'm8', 'm13', 'm14', 'm16', 'm21'])
+    await assert.rejects(run(ref), /incomparable measurements/);
+});
 
 test('ARSI Skill recipes load with their documented extensions', async (t) => {
   const root = await mkdtemp(join(tmpdir(), 'arsi-skill-'));
@@ -79,4 +148,111 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
       await import(pathToFileURL(join(root, 'minimal/run.mjs')).href);
     },
   );
+});
+
+test('adaptive and reliability examples resume within their caps and only diagnose volatile development runs', async (t) => {
+  const root = await mkdtemp(join(tmpdir(), 'arsi-repeats-'));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({
+      name: 'arsi',
+      type: 'module',
+      exports: { './policy': './sdk.ts' },
+    }),
+  );
+  await cp('src/contracts/typescript-policy.ts', join(root, 'sdk.ts'));
+  for (const name of ['adaptive-repeats', 'reliability-guided-search']) {
+    const file = join(root, name + '.ts');
+    await cp(
+      'skills/arsi/assets/policies/harness/' + name + '/policy.ts',
+      file,
+    );
+    const { declaration } = compileTypescript(await readFile(file, 'utf8'));
+    const { default: policy } = await import(pathToFileURL(file).href);
+    const reliability = name.startsWith('reliability');
+    for (const scenario of ['stable', 'volatile', 'ineligible']) {
+      const volatile = scenario !== 'stable';
+      const blocked = scenario === 'ineligible';
+      let evaluations = 0,
+        diagnoses = 0,
+        proposals = 0;
+      const ctx = {
+        config: {
+          ...policy.config,
+          goal: 'Improve',
+          tasks: 'dev',
+          rounds: 1,
+          maxPairs: 3,
+        },
+        application: { initialCandidate: 'base' },
+        checkpoint: (step, state) => ({ step, state: structuredClone(state) }),
+        async invoke(binding, input) {
+          if (binding === 'evaluator') {
+            assert.deepEqual(input.taskIds, ['dev']);
+            return { measurementRef: 'm' + ++evaluations };
+          }
+          if (binding === 'verifier') {
+            diagnoses++;
+            assert.deepEqual(input.subject, {
+              candidateRef: 'base',
+              measurementRefs: ['m2'],
+            });
+            assert.deepEqual(input.comparisons.previous, {
+              candidateRef: 'base',
+              measurementRefs: ['m1'],
+            });
+            return { trainingAnalysis: { evidenceRefs: ['m2', 'm1'] } };
+          }
+          if (binding === 'proposer') {
+            proposals++;
+            assert.equal(
+              !!input.observations?.trainingAnalysis,
+              reliability && volatile,
+            );
+            return { status: 'created', candidateRef: 'edit' };
+          }
+          assert.equal(binding, 'selector');
+          const n = input.candidateMeasurementRefs?.length ?? 0;
+          const incumbent = {
+            mean: 0.5,
+            range: volatile ? 0.4 : 0,
+            bestMeasurementRef: 'm1',
+            worstMeasurementRef: 'm2',
+          };
+          if (blocked && n)
+            return {
+              accepted: false,
+              candidateFeasible: false,
+              candidateValue: null,
+              statistics: { incumbent, paired: null },
+            };
+          const paired = { wins: n, losses: 0, meanDifference: 0.1 };
+          return {
+            accepted: true,
+            candidateFeasible: true,
+            candidateValue: 0.6,
+            measurementRef: input.candidateMeasurementRefs?.[0] ?? 'm1',
+            selectedCandidateRef: 'edit',
+            statistics: { incumbent, paired },
+            items: [{ itemId: 'dev', incumbent, paired }],
+          };
+        },
+      };
+      let result;
+      for (let step = 0; step < 12; step++) {
+        result = await policy.run(ctx, result?.state);
+        if (!result.step) break;
+        assert.ok(declaration.state_schema);
+      }
+      assert.equal(result.candidateRef, blocked ? 'base' : 'edit');
+      assert.equal(result.decision, 'development-only');
+      assert.equal(proposals, 1);
+      assert.equal(diagnoses, Number(reliability && volatile));
+      assert.equal(
+        evaluations,
+        volatile ? (reliability ? 7 : blocked ? 5 : 9) : 5,
+      );
+    }
+  }
 });

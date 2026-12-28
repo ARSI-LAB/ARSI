@@ -138,7 +138,7 @@ try {
   );
   assert.match(help, /reflection/);
   assert.match(help, /memory/);
-  assert.match(help, /^\s+doctor \[options\] <recipe\.yaml>/m);
+  assert.match(help, /^\s+doctor \[options\] <target> \[name\]/m);
   assert.doesNotMatch(help, /^\s+validate(?:\s|$)/m);
   assert.throws(
     () =>
@@ -549,6 +549,7 @@ export function register(registry) {
       'selector.inference',
       'selector.metric',
       'summarizer.operator',
+      'verifier.harness',
     ],
     'all built-in plugin definitions ship in the archive',
   );

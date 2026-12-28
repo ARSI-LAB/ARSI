@@ -488,7 +488,7 @@ test('trigger-only revision resets the changed rule after the current hit and re
     JSON.stringify({
       implementation: { config: { agentRef: 'editor' } },
       targets: { triggers: ['reflection'] },
-      trigger: { on: 'after-step', step: 'work' },
+      trigger: { on: 'after-step', step: 'work', every: 1 },
     }),
   );
   await f.run();
@@ -704,6 +704,7 @@ test('whole-version rollback and reactivation preserve state, contracts and the 
     join(f.manager.rootDirectory, 'reflection.yaml'),
     JSON.stringify({
       implementation: { config: { agentRef: 'editor' } },
+      trigger: { every: 1 },
       targets: { policy: true, state: true, config: '*' },
     }),
   );
@@ -775,7 +776,7 @@ test('resume uses a committed switch without repeating the proposal or initializ
     JSON.stringify({
       implementation: { config: { agentRef: 'editor' } },
       targets: { policy: true, state: true },
-      trigger: { on: 'after-step', step: 'drive' },
+      trigger: { on: 'after-step', step: 'drive', every: 1 },
     }),
   );
   await assert.rejects(f.run(), /interrupted revised work/);
@@ -884,6 +885,7 @@ test('renamed validation data, whole State and derived summaries stay out of Ref
     join(f.manager.rootDirectory, 'reflection.yaml'),
     JSON.stringify({
       implementation: { config: { agentRef: 'editor' } },
+      trigger: { every: 1 },
       targets: { policy: true },
     }),
   );
@@ -936,7 +938,7 @@ for (const at of ['before', 'after'])
         JSON.stringify({
           implementation: { config: { agentRef: 'editor' } },
           targets: { policy: true },
-          trigger: { on: 'after-step', step: 'drive' },
+          trigger: { on: 'after-step', step: 'drive', every: 1 },
         }),
       );
       const records = f.manager.records('test');
@@ -1088,7 +1090,7 @@ test('independent experiments reuse the same strategy from a committed revision 
         config: { worker: ['/size'] },
         include: { worker: ['prompt', 'skills'] },
       },
-      trigger: { on: 'after-step', step: 'drive' },
+      trigger: { on: 'after-step', step: 'drive', every: 1 },
     }),
   );
   const source = await original.run();
@@ -1270,7 +1272,7 @@ test('resume verifies generated prompts and restores a missing projection from i
   await writeFile(
     join(root, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'before-step', step: 'work' },
+      trigger: { on: 'before-step', step: 'work', every: 1 },
       targets: { include: { worker: ['prompt'] } },
     }),
   );

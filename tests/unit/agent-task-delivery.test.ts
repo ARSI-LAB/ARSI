@@ -16,6 +16,8 @@ import { agentFixture } from '../helpers/agent-delivery.js';
 import { parseProposal } from '../../src/plugins/proposer-agent/skill.js';
 import { createProposerAgent } from '../../src/plugins/proposer-agent/service.js';
 import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import { syncBuiltinESMExports } from 'node:module';
 import { getLogger } from '@logtape/logtape';
@@ -324,6 +326,48 @@ test('sealed cleanup leaves a linked session entry target intact', async (t) => 
   );
 });
 
+test(
+  'sealed cleanup waits for a Windows child to release its working directory',
+  {
+    skip: process.platform !== 'win32',
+  },
+  async (t) => {
+    const { directory, execute } = await agentFixture(t);
+    let owner: string | undefined;
+    let closed: Promise<unknown> | undefined;
+    try {
+      const result = await execute(
+        {
+          async execute(input) {
+            const cwd = string(object(input).cwd);
+            owner = dirname(cwd);
+            // Keep the directory busy beyond the ordinary 300 ms cleanup window.
+            const child = spawn(
+              process.execPath,
+              ['-e', 'setTimeout(() => {}, 500)'],
+              {
+                cwd,
+                windowsHide: true,
+                stdio: 'ignore',
+              },
+            );
+            closed = once(child, 'close');
+            await once(child, 'spawn');
+            return { text: 'Finished.' };
+          },
+          async dispose() {},
+        },
+        { cwd: directory, message: 'Read the candidate.' },
+      );
+      assert.equal(result.text, 'Finished.');
+      assert.ok(owner);
+      await assert.rejects(access(owner), { code: 'ENOENT' });
+    } finally {
+      await closed;
+    }
+  },
+);
+
 test('sealed cleanup recovers a denied first directory listing', async (t) => {
   const { directory, execute } = await agentFixture(t);
   const original = fs.promises.readdir;
@@ -366,6 +410,7 @@ test('sealed cleanup recovers a denied first directory listing', async (t) => {
 for (const [code, target] of [
   ['EPERM', 'workspace'],
   ['EACCES', 'owner'],
+  ['EBUSY', 'workspace'],
   ['EIO', 'workspace'],
   ['EIO', 'sibling'],
   ['EIO', 'nested'],

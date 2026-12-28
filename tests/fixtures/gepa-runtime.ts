@@ -679,6 +679,7 @@ export async function runGepa(options: {
     await writeFile(
       join(root, 'reflection.yaml'),
       stringify({
+        trigger: { on: 'loop', every: 1 },
         evidence: { includeSteps: ['proposal', 'proposal_evaluation'] },
         targets: { include: { proposer: '*' } },
       }),
@@ -699,7 +700,7 @@ export async function runGepa(options: {
       join(root, 'reflection.yaml'),
       stringify({
         implementation: { ref: 'test.gepa-reflection' },
-        trigger: { on: 'after-step', step: 'optimize' },
+        trigger: { on: 'after-step', step: 'optimize', every: 1 },
         targets: { include: { proposer: ['prompt'] } },
       }),
     );

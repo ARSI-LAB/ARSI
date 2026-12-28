@@ -27,3 +27,4 @@ export * from './selector-metrics.js';
 export * from './proposer-iterative.js';
 export * from './proposer-operator.js';
 export * from './summarizer-operator.js';
+export * from './verifier.js';

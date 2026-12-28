@@ -107,6 +107,9 @@ export async function projectEvidenceFiles(options: {
       const entryFiles: JsonObject[] = [];
       const entry: JsonObject = {
         kind: e.kind,
+        ...(e.kind === 'trajectory' && e.id === e.itemId + '/task-input'
+          ? { taskInput: true }
+          : {}),
         itemId: e.itemId ?? null,
         attemptId: e.attemptId ?? null,
         integrity: e.integrity ?? 'unknown',

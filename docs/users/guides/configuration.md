@@ -217,6 +217,8 @@ The AgentBench Binding preserves fixed evaluation conditions and binds complete 
 
 When the optimizer needs the public task prompt, set `evaluation.includeTaskAnswer: true` in the Evaluator configuration so the SDK records task data. RSI publishes the public prompt as `task-input` execution evidence for later plugins; reference answers remain in private native records.
 
+To review each question alongside its trajectory and grading feedback before proposing edits, [configure the Harness verifier](verifier.md) with a separate Agent.
+
 InferenceBench takes the workload in `evaluation.workload`, concurrency points in `evaluation.concurrency`, and load-generator settings in `evaluation.target.load`. ARSI supplies the model, endpoint and credential reference in `evaluation.target.service` from the active Application instance. The AISBench load generator is reached over SSH. Put additional service options in `evaluation.target.service` and configure the credential reference under `application.config.credentials.apiKeyEnv`. The [grid Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) shows AgentX replay at concurrency 4.
 
 OperatorBench takes an SDK `kernel` benchmark and an RSI `task.directory`. The built-in operator search sets `task.requireReplay: true` for this evaluator. Doctor and evaluator initialization check the `task.json` replay declaration and read the adapter before any evaluation. Standalone assessments can omit this setting and the adapter. After selecting the case, RSI builds and checks the final SDK configuration before acquiring the candidate. Kernel replay runs in operator mode. Omit `services` entirely, including empty maps. Put kernel options such as `repeat`, `python`, and `profiling` under `benchmark.config`. OperatorBench includes the kernel format (`triton-ascend` or `ascendc`) in the SDK task manifest, the `evaluate` response and the measurement conditions for completed evaluations. RSI builds the manifest from the candidate and reference, binds the selected case and seed, and stores the run index and output in the call directory. A `profile` action enables profiling and disables its cache. See the [operator Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml).
@@ -329,7 +331,9 @@ RSI reserves the shared tokens `-`, `--`, `-h`, `--help`, `-V`, and `--version`.
 
 ### Agent permissions
 
-Native clients retain their configured sandbox, network access and approval policies during normal work, Memory review, file delivery and Watchdog modes `basic` and `repair`. In `dangerous` mode, ARSI requests `danger-full-access` without interactive approval for Codex and TRAE. ARSI runs non-interactively and cannot grant a permission requested by the client. A denied action can fail the task. Verify that the chosen Agent can read the supplied files and perform the required operations under its own policy.
+For Codex calls that deliver files, ARSI requests a non-interactive `workspace-write` session in the prepared project. It checks the effective sandbox and approval policy before submitting a turn. Explicit read-only settings block delivery. A native permission profile must permit a writable workspace. On Windows, ARSI requests the unelevated sandbox for that session if no Windows sandbox or permission profile is configured. This does not edit the user's Codex settings.
+
+Other calls retain native settings unless Watchdog selects a dedicated access mode. In `dangerous` mode, ARSI requests `danger-full-access` without interactive approval for Codex and TRAE. ARSI cannot answer interactive permission requests.
 
 Codex and TRAE CLI receive task tools through their app servers. Claude Code, DSH and OpenCode receive an authenticated local MCP endpoint. ARSI registers these tools without adding permission grants and validates each request against the task schema.
 
@@ -372,7 +376,7 @@ is `max-trials` when the candidate limit is reached, `max-proposal-rounds` when
 the round limit is reached first, otherwise `null`. Budget exhaustion is recorded
 at experiment level and preserves the last committed incumbent in `partialOutput`.
 
-The Parameter Agent Proposer reads throughput and latency using `training-summary`. After each iteration, Memory and any explicitly enabled Reflection reuse the declared `agent` binding and default to `training`. For execution-only material, set `evidence: { view: execution }` as Harness² does. Memory’s `training-summary` includes only training feedback summaries. Use separate libraries for workloads that must not share findings. To disable a module, set `memory: false` or `reflection: false` in the Recipe. See [Memory](memory.md) and [Reflection](reflection.md).
+The Parameter Agent Proposer reads throughput and latency using `training-summary`. By default, Memory runs every iteration and explicitly enabled Reflection runs every third iteration. Both reuse the declared `agent` binding and default to `training`. For execution-only material, set `evidence: { view: execution }` as Harness² does. Memory’s `training-summary` includes only training feedback summaries. Use separate libraries for workloads that must not share findings. To disable a module, set `memory: false` or `reflection: false` in the Recipe. See [Memory](memory.md) and [Reflection](reflection.md).
 
 This is reusable single-file configuration-search orchestration: objectives,
 research methods and specialist roles come from the Recipe and its resources.

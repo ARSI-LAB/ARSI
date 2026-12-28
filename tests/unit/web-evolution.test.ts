@@ -173,6 +173,12 @@ test('evolution HTTP projects owned records, previews changes and applies throug
     /evolution-secret-value|base64|sourceResources/,
   );
   assert.match(revisions.body, /REDACTED/);
+  const experiment = await f.facts.read('experiments', 'evolution-run');
+  await f.facts.write('experiments', 'evolution-run', {
+    ...experiment,
+    status: 'running',
+    finishedAt: null,
+  });
   const attemptStatuses = [
     ['started', true],
     ['evidence-prepared', true],
@@ -227,6 +233,21 @@ test('evolution HTTP projects owned records, previews changes and applies throug
   assert.equal(memory?.parentRef, 'memory-initial');
   assert.equal(memory?.parentArtifactRef, f.memoryBefore);
   assert.equal(memory?.callId, 'memory-update');
+  for (const status of ['failed', 'cancelled', 'succeeded']) {
+    await f.facts.write('experiments', 'evolution-run', {
+      ...experiment,
+      status,
+    });
+    for (const kind of ['memories', 'revisions']) {
+      const rows = parseEvolution(
+        (await server.inject(`${base}/${kind}`)).json(),
+      );
+      const interrupted = rows.find((row) => row.status === 'prepared');
+      assert.equal(interrupted?.inProgress, false);
+      assert.match(interrupted?.reason ?? '', /ended before/);
+      assert.ok(interrupted && !completedEvolution(interrupted));
+    }
+  }
   const application = `${base}/memories/memory-next/application`;
   assert.match(
     (await server.inject(application)).body,

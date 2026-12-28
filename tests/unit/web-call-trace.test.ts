@@ -24,6 +24,26 @@ import { ObservationQueries } from '../../src/runtime/services/observation.js';
 import { traceRows } from '../../web/features/experiments/trace-model.js';
 import { parseCallTrace } from '../../web/api/observation-client.js';
 
+test('trace inspector page size also works before any agent records are available', async (t) => {
+  const directory = await mkdtemp(join(tmpdir(), 'rsi-empty-trace-'));
+  t.after(() => rm(directory, { recursive: true, force: true }));
+  const { facts, artifacts } = await seedObservation(directory);
+  for (const root of [undefined, directory]) {
+    const query = new ObservationQueries(facts, artifacts, root);
+    const trace = parseCallTrace(
+      await query.callTrace('run-alpha', 'call-first', 0, 300),
+    );
+    assert.equal(trace.recording, 'unavailable');
+    assert.ok(trace.unavailable);
+    assert.deepEqual(trace.items, []);
+    assert.equal(trace.nextOffset, null);
+    await assert.rejects(
+      query.callTrace('run-alpha', 'call-first', 0, 301),
+      /Invalid observation page/,
+    );
+  }
+});
+
 test('agent records preserve content without redaction and enforce call ownership', async (t) => {
   const directory = await mkdtemp(join(tmpdir(), 'rsi-trace-'));
   t.after(() => rm(directory, { recursive: true, force: true }));

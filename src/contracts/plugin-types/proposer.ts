@@ -17,6 +17,7 @@ import { defineContract } from '../contract.js';
 
 const maxProposalBatchSize = 6;
 
+export const maxTrainingAnalysisBytes = 8192;
 const findingFields = [
   'failureClusters',
   'severeRegressions',

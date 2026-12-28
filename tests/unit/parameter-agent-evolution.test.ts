@@ -254,6 +254,7 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
       await writeFile(
         join(root, 'scene/reflection.yaml'),
         JSON.stringify({
+          trigger: { every: 1 },
           goal: './reflection.md',
           evidence: { view: 'training-summary' },
           targets: { include: { proposer: ['prompt'] } },
@@ -264,7 +265,10 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
     if (!customized)
       await writeFile(
         join(root, 'scene/reflection.yaml'),
-        JSON.stringify({ targets: { include: { proposer: ['prompt'] } } }),
+        JSON.stringify({
+          trigger: { every: 1 },
+          targets: { include: { proposer: ['prompt'] } },
+        }),
       );
     const recipe = join(root, 'recipe.json');
     await writeFile(

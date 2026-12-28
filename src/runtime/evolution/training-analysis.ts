@@ -17,7 +17,10 @@ import type {
   JsonValue,
   RuntimeContext,
 } from '../../contracts/index.js';
-import { trainingAnalysisSchema } from '../../contracts/plugin-types/proposer.js';
+import {
+  maxTrainingAnalysisBytes,
+  trainingAnalysisSchema,
+} from '../../contracts/plugin-types/proposer.js';
 import { digest, object, string, strings } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import { forEachInvocation } from './plugin-bindings.js';
@@ -27,8 +30,10 @@ export function trainingView(view: JsonValue | undefined): boolean {
 }
 
 export function checkAnalysisSize(analysis: JsonObject): void {
-  if (Buffer.byteLength(JSON.stringify(analysis)) > 8192)
-    throw new Error('trainingAnalysis exceeds 8192 bytes');
+  if (Buffer.byteLength(JSON.stringify(analysis)) > maxTrainingAnalysisBytes)
+    throw new Error(
+      'trainingAnalysis exceeds ' + maxTrainingAnalysisBytes + ' bytes',
+    );
 }
 
 function field(

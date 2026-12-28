@@ -203,7 +203,7 @@ async function verifyRevisionEvents(t: test.TestContext) {
   await writeFile(
     join(root, 'reflection.yaml'),
     JSON.stringify({
-      trigger: { on: 'after-step', step: 'retain' },
+      trigger: { on: 'after-step', step: 'retain', every: 1 },
       evidence: { includeBindings: ['worker'] },
       targets: { include: { worker: ['prompt'], unused: ['prompt'] } },
       goal: './reflection-goal.md',

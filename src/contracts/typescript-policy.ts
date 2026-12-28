@@ -31,9 +31,11 @@ import type {
   OperatorbenchOutput,
 } from './plugin-types/operatorbench.js';
 import type { AgentInput, AgentOutput } from './plugin-types/agent.js';
+import type { VerifierInput, VerifierOutput } from './plugin-types/verifier.js';
 export type { JsonObject, JsonSchema, JsonValue };
 
 type Contracts = {
+  'contract.verifier': [VerifierInput, VerifierOutput];
   'contract.proposer': [ProposerInput, ProposerOutput];
   'contract.selector-metrics': [MetricSelectorInput, MetricSelectorOutput];
   'contract.inferencebench': [InferencebenchInput, InferencebenchOutput];

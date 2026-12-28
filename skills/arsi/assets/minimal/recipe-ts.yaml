@@ -1,8 +1,6 @@
 schemaVersion: rsi.recipe/v1
 description: Compare a prompt edit with its baseline using a local TypeScript Policy.
 id: recipe.skill-search-ts
-memory: false
-reflection: false
 application:
   plugin: application.harness
   config:

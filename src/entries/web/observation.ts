@@ -19,7 +19,10 @@ import {
 } from '../../contracts/dashboard.js';
 import { ExperimentAnalysis } from './analysis/experiment.js';
 import type { AisbenchSection } from '../../contracts/aisbench-observation.js';
-import { callSummaryPageLimit } from '../../shared/observation/pagination.js';
+import {
+  callSummaryPageLimit,
+  callTracePageLimit,
+} from '../../shared/observation/pagination.js';
 import type { FastifyInstance } from 'fastify';
 import type { ObservationQueries } from '../../runtime/services/observation.js';
 
@@ -395,7 +398,10 @@ export function registerObservationRoutes(
             ...pagination,
             properties: {
               ...pagination.properties,
-              limit: { ...pagination.properties.limit, maximum: 300 },
+              limit: {
+                ...pagination.properties.limit,
+                maximum: callTracePageLimit,
+              },
             },
           },
         },

@@ -44,7 +44,7 @@ For example, an editor configured with `config: { prompt: ./prompt.md, agentRef:
 
 For bounded edits of top-level JSON values, use `proposer.grid` with `path` and `searchSpace: [{ name, values }]`. Require `contract.proposer-grid`, call it with `{ parent, cursor }` starting at zero, and handle `candidate` and `exhausted`. Skip the unchanged baseline. Check whether `selector.metric` can enforce the evaluator's scalar constraints before writing another selector. The public exports for these contracts are `gridProposerContract` and `metricSelectorContract`.
 
-`arsi list plugins` and `arsi list policies` expose descriptions, Schemas and contract-compatible bindings. Add a concise `description` to your OperationDefinition so installed users can discover its purpose. An omitted description is reported as null. Compatibility describes declared Policy requirements, not measured suitability.
+`arsi list plugins` exposes descriptions, Schemas and contract-compatible bindings. Add a concise `description` to your OperationDefinition so installed users can discover its purpose. An omitted description is reported as null. Compatibility describes declared Policy requirements, not measured suitability.
 
 `arsi catalog` and GET `/api/catalog` return only `{ plugins: string[], policies: string[] }`. They confirm registered IDs, not configuration validity or full schemas. In an embedded host, query public definitions without inspecting implementation functions:
 

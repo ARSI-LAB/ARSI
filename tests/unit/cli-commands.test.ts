@@ -15,7 +15,7 @@
 import test, { after, type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { CommanderError } from 'commander';
@@ -26,6 +26,8 @@ import type {
 import { runCommand } from '../../src/entries/cli/commands.js';
 import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
+import { codexDefinition } from '../../src/plugins/agent-codex/index.js';
+import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 
 const home = await mkdtemp(join(tmpdir(), 'rsi-cli-commands-'));
 after(async () => {
@@ -77,6 +79,66 @@ function commandFixture(t: TestContext, facts?: FactStore) {
     },
   };
 }
+
+test('doctor discovers registered Agents and filters the native Codex catalog without a Recipe', async (t) => {
+  const { context, openRuntime } = commandFixture(t);
+  const { registry } = await openRuntime([]);
+  const cli = join(home, 'catalog.mjs');
+  await writeFile(
+    cli,
+    `
+    const args = process.argv.slice(2).join(' ');
+    if (args === '--help') console.log('  debug  Tools');
+    else if (args === 'debug --help') console.log('  models  Catalog');
+    else if (args === 'debug models') console.log(JSON.stringify({ models: [
+      {slug: 'visible', visibility: 'list', instructions: 'private'},
+      {slug: 'hidden', visibility: 'hide'},
+    ] }));
+    else process.exitCode = 1;
+  `,
+    { mode: 0o755 },
+  );
+  registry.registerOperation(piDefinition);
+  registry.registerOperation(codexDefinition);
+  const result = await runCommand(['doctor', 'agents', '--json'], context);
+  assert.equal(result.exitCode, 0);
+  assert.deepEqual(
+    JSON.parse(result.stdout ?? '')
+      .agents.map((a: { id: string }) => a.id)
+      .sort(),
+    ['agent.codex', 'agent.pi'],
+  );
+  const args = [
+    'doctor',
+    'agent',
+    'codex',
+    '--executable',
+    cli,
+    '--json',
+    '--model',
+  ];
+  const report = await runCommand(args, context);
+  assert.equal(report.exitCode, 0);
+  assert.deepEqual(JSON.parse(report.stdout ?? '').agents[0].models, [
+    'visible',
+  ]);
+  assert.doesNotMatch(report.stdout ?? '', /private|hidden/);
+  assert.equal((await runCommand([...args, 'absent'], context)).exitCode, 1);
+  await writeFile(
+    cli,
+    "console.log('  debug  Tools\\n  models  Catalog\\nprivate')",
+  );
+  await assert.rejects(
+    runCommand(args, context),
+    /Invalid Codex model catalog/,
+  );
+  await rm(cli);
+  assert.equal((await runCommand(args, context)).exitCode, 1);
+  await assert.rejects(
+    runCommand(['doctor', 'agent', 'unknown'], context),
+    /Unknown agent/,
+  );
+});
 
 test('workspace cleanup uses the Manager to list experiments in a custom fact store', async (t) => {
   const experiment = { id: 'saved', status: 'failed' };

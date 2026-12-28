@@ -22,9 +22,11 @@ import {
 import { mkdtemp, mkdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setImmediate } from 'node:timers/promises';
 import { configureSync, resetSync, type LogRecord } from '@logtape/logtape';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { createGymPromotion } from '../../src/plugins/evaluator-gym/promotion/service.js';
+import { GymPromotionClient } from '../../src/plugins/evaluator-gym/promotion/client.js';
 import {
   promotionConfigSchema,
   type GymPromotionConfig,
@@ -371,6 +373,48 @@ function withSeed(value: GymPromotionConfig, seed: number): GymPromotionConfig {
     promotionDefaults: { ...value.promotionDefaults, seed },
   };
 }
+
+test('gym promotion aborts an in-flight holdout poll at the deadline', async (t) => {
+  t.mock.timers.enable({ apis: ['Date', 'setTimeout'] });
+  const { signal } = new AbortController();
+  let aborted = false;
+  const client = new GymPromotionClient({
+    baseUrl: 'http://gym.test',
+    intervalMs: 400,
+    timeoutMs: 1000,
+    fetch: async (_, init) => {
+      if (init?.method === 'POST')
+        return Response.json({ promotion_id: 'p1', state: 'queued' });
+      t.mock.timers.tick(600);
+      aborted = init?.signal?.aborted === true;
+      return Response.json({ promotion_id: 'p1', state: 'completed' });
+    },
+  });
+  const pending = client.promote(
+    {
+      ...config('http://gym.test').promotionDefaults,
+      candidateId: 'candidate:final',
+      candidateDigest: CANDIDATE_DIGEST,
+      candidateDir: '/fixture',
+      candidateKind: 'dsh-agent-bundle',
+    },
+    signal,
+  );
+  await setImmediate();
+  t.mock.timers.tick(400);
+  await assert.rejects(pending, {
+    name: 'GymPromotionError',
+    message: /did not finish within 1000ms/,
+    details: {
+      phase: 'poll',
+      promotionId: 'p1',
+      submitted: true,
+      outcomeUnknown: true,
+    },
+  });
+  assert.equal(aborted, true);
+  assert.equal(signal.aborted, false);
+});
 
 test('gym promotion compares both holdouts and reports each pending state', async (t) => {
   const gym = await gymFixture(

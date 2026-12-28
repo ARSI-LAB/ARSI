@@ -308,9 +308,7 @@ export class MemoryTools implements RuntimeTools {
     }
     signal.throwIfAborted();
     const writing = name === 'memory_write' || name === 'memory_remove';
-    const target = String(
-      input?.conflictRef ?? input?.id ?? input?.topic ?? name,
-    );
+    let pendingWrite: string | undefined;
     try {
       if (!this.handles(name)) throw new Error('Unauthorized Memory tool.');
       validate(input);
@@ -322,11 +320,15 @@ export class MemoryTools implements RuntimeTools {
       const key = writing ? digest({ name, input }) : undefined;
       if (key && this.priorWrites.has(key))
         return structuredClone(this.writes.get(key)!);
-      const result = await this.run(name, input, signal, publish);
+      // Use the same exact operation identity as the successful receipt.
+      // A rejected input has no uncertain effect to confirm on a later turn.
+      const result = await this.run(name, input, signal, publish, () => {
+        pendingWrite = key;
+      });
       query.status = 'succeeded';
       json(result);
       if (key) {
-        this.failedWrites.delete(digest(target));
+        this.failedWrites.delete(key);
         this.writes.set(key, structuredClone(object(result)));
       }
       return result;
@@ -334,7 +336,10 @@ export class MemoryTools implements RuntimeTools {
       if (
         error instanceof MemoryConflict &&
         this.options.work &&
-        !this.options.work.sync?.conflicts.has(target)
+        !(
+          typeof input.conflictRef === 'string' &&
+          this.options.work.sync?.conflicts.has(input.conflictRef)
+        )
       ) {
         const work = this.options.work;
         const ref =
@@ -359,11 +364,13 @@ export class MemoryTools implements RuntimeTools {
           ...(error.existingId ? { existingId: error.existingId } : {}),
         };
       }
-      if (writing)
+      if (pendingWrite) {
+        this.writes.delete(pendingWrite);
         this.failedWrites.set(
-          digest(target),
+          pendingWrite,
           error instanceof Error ? error.message : String(error),
         );
+      }
       throw error;
     }
   }
@@ -379,6 +386,7 @@ export class MemoryTools implements RuntimeTools {
     input: JsonObject,
     signal: AbortSignal,
     publish: PublishToolFile,
+    beginWrite: () => void,
   ): Promise<unknown> {
     const { lib, config, work, role } = this.options;
     if (name === 'memory_search') {
@@ -510,6 +518,7 @@ export class MemoryTools implements RuntimeTools {
         throw new Error(
           'Confirm a shared conflict with resolution local or remote.',
         );
+      beginWrite();
       work.sync.resolve(ref, resolution);
       work.changes.push({ taskId: work.taskId, conflictRef: ref, resolution });
       return { resolved: ref };
@@ -535,12 +544,20 @@ export class MemoryTools implements RuntimeTools {
     }
     if (resolution !== undefined)
       throw new Error('Resolution requires a matching conflict.');
+    // The graph invokes this guard after validating reads, changes and
+    // conflicts, immediately before persisting the transaction.
+    const commitGuard = async () => {
+      const verify = await work.verify(this.queried);
+      signal.throwIfAborted();
+      return () => {
+        verify();
+        beginWrite();
+      };
+    };
     let receipt: WriteReceipt;
     if (name === 'memory_remove') {
       const id = string(raw.id);
-      const verify = await work.verify(this.queried);
-      signal.throwIfAborted();
-      removeExperience(lib, this.reads, id, verify);
+      removeExperience(lib, this.reads, id, await commitGuard());
       receipt = { id, changed: true, observationIds: [] };
     } else {
       const write = parseMemoryWrite(raw, role === 'organizer');
@@ -564,9 +581,7 @@ export class MemoryTools implements RuntimeTools {
         if (change.op === 'update_observation' && change.addEvidence)
           change.addEvidence = change.addEvidence.map(attach);
       }
-      const verify = await work.verify(this.queried);
-      signal.throwIfAborted();
-      receipt = writeExperience(lib, this.reads, write, verify);
+      receipt = writeExperience(lib, this.reads, write, await commitGuard());
     }
     if (ref) work.conflicts.delete(ref);
     const entry = { ...receipt, taskId: work.taskId, tool: name };

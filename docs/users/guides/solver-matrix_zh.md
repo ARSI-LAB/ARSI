@@ -15,13 +15,19 @@
 | `pi`, `simpleagent` | 使用 Pi SDK 发行版、已构建的 SDK 或受支持的 Pi 工作区。 |
 | `dsh` | 发行版或 CLI 工程。使用本地插件时确保运行阶段可用 pnpm。 |
 | `hermes`, `deepagents` | 发行版或兼容的 Python 工程，保留包结构与依赖。 |
-| `jiuwenswarm` | 本地安装或带无头入口的工程，未适配托管版本选择。 |
-| `custom` | 用 `runtime.path` 提供程序或工程，由宿主读取资源。 |
+| `jiuwenswarm` | 默认选择 PyPI 上最新的 `workswarm` 正式版。可用 `runtime.version` 固定版本（最低 `0.2.11`），用 `runtime.path` 指向源码目录，或用 `runtime.source: local` 显式选择本地运行时。 |
+| `custom` | 用 `runtime.path` 指向可执行文件或工程。使用工程时，用 `runtime.entry` 指定启动命令。提供的资源由程序自行加载。 |
 | `dify`, `choice-logprobs` | 分别对应远程工作流和模型选项评分，不涉及本地 Harness 安装。 |
+
+Evaluator 根据所选 Solver 检查程序。`runtime.source: local` 发现的程序保持固定。编辑工程时请显式选择工程并在 Recipe 中授权源码范围。JiuwenSwarm 的本地安装需要保留启动器及配套 Python 环境。续跑时 Evaluator 校验启动器和解释器摘要、发行版本。回放 YAML 会在回放机上重新查找本地安装，可用 `JIUWENSWARM_BIN` 指向匹配的 `jiuwenswarm-process`。Docker 请使用发行版或源码工程。
+
+显式提供 Application 基线时，ARSI 先合并 Policy 默认值和 Recipe 覆盖项，再交给 Evaluator 检查运行时。省略版本时继承 Policy 的选择，Recipe 显式版本优先。应用提供源码时，可只声明 `runtime.entry` 和 `runtime.build`，无需重复填写工程路径。ARSI 传入候选后，Evaluator 再检查入口文件。
+
+JiuwenSwarm 本地源码模式下，将 `JIUWENSWARM_CHECKOUT` 指向已准备好环境的原工程，或用 `JIUWENSWARM_BIN` 指定配套启动器。源码快照不含 `.venv`，请保留环境供续跑，回放机按导出说明准备依赖。TRAE 和 ZCode 的导出配置如有 `runtime.releaseLock`，请原样保留。
 
 ## 评测时可加载的资源
 
-下表依据 Evaluator 0.0.9 的 `solverCapabilities(name)` 声明。MCP 列列出 `mcpServers` 的传输方式。横线表示当前适配器未提供该项，上游客户端的能力以实际版本为准。加载资源不会自动授予编辑或写回权限。
+下表列出已安装的 Evaluator SDK 通过 `solverCapabilities(name)` 声明的资源字段和 `mcpServers` 传输方式。横线表示当前适配器未提供该项。加载资源不会自动授予编辑或写回权限。
 
 | Solver | Evaluator 资源字段 | MCP |
 | --- | --- | --- |
@@ -38,7 +44,8 @@
 | `dify` | nativeConfig, plugins | — |
 | `choice-logprobs` | — | — |
 
-* 除 Hermes、Custom、Dify 和 choice-logprobs 外，各适配器声明 `tools`、`webSearch`、`webFetch`、`subagent`、`mcp`、`skills`。运行时实际提供相应工具时，开关才有控制对象。`tools: none` 仍保留单独声明的 MCP 服务，如需关闭须另行禁用 MCP。网络和文件系统隔离由执行环境负责。
+* 大多数 Solver 支持在 `capabilities` 下设置 `tools`、`webSearch`、`webFetch`、`subagent`、`mcp` 和 `skills`。Codex 还支持 `shell`。Hermes 只支持 `webSearch` 和 `webFetch`。Custom、Dify 和 choice-logprobs 不提供这些开关。开关仅对运行时实际提供的能力生效。
+* `tools: none` 仍保留单独声明的 MCP 服务，如需关闭须另行禁用 MCP。网络和文件系统隔离由执行环境负责。
 
 * Qwen 的 `extensions` 指向插件。Pi 和 SimpleAgent 将 `plugins`、`packages` 映射为扩展。JiuwenSwarm 把插件、Agent 模板和 Agent 组的别名映射为包。可编辑的服务需要在快照中有对应文件。Pi 和 SimpleAgent 可选择捕获的 `mcp/<name>.json`，DSH 通过 `nativeConfig` 选择已适配的 Cordis 字段。其他声明在评测配置中保持固定。修改服务描述不会改变服务端实现。
 

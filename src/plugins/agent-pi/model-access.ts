@@ -23,7 +23,7 @@ export interface ModelAccessInput {
 }
 
 export interface ModelAccessResult {
-  status: 'passed' | 'failed';
+  status: 'passed' | 'failed' | 'unchecked';
   reason: string;
   details: JsonObject;
 }
@@ -145,10 +145,11 @@ export async function probeModelAccess(
     }
     details.modelCount = body.data.length;
     if (!body.data.some((model: { id: string }) => model.id === input.model)) {
-      return result.failed(
-        'model-absent',
-        `${input.side} connected to the model service but its model list did not contain ${JSON.stringify(input.model)}; check the ${side} model name.`,
-      );
+      return {
+        status: 'unchecked',
+        reason: `${input.side} model service did not list ${JSON.stringify(input.model)}. Check the model name or gateway alias. Inference was not tested.`,
+        details: { ...details, modelListed: false },
+      };
     }
     return {
       status: 'passed',

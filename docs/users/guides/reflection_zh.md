@@ -121,6 +121,8 @@ Runtime 在每次 Reflection 输入中提供初始权限 `editConstraints.evolut
 
 用 `policy_inspect`、`policy_validate` 和 `policy_diff` 检查草稿。`plugins` 为 null 时禁用插件开发。可用时，`plugin_inspect` 会列出允许的契约、各绑定的编辑模式、服务和证据权限、不可变绑定以及扣除已保留和草稿新增绑定后的 `remainingSlots`。查看 `canAddBinding`，每次调用 `plugin_scaffold` 和 `plugin_bind` 前都要刷新草稿 ID 和快照。绑定前对源码运行 `plugin_build`、`plugin_test` 和 `plugin_validate`。绑定后查看 `plugin_diff`。提交时 Runtime 再次校验实际变更和授权。
 
+在 POSIX 系统上可以保留 `umask 077` 等严格设置。Runtime 写入插件草稿时会按声明设置文件权限，校验时会同时检查 `candidate/plugins/changes.json` 的内容和权限。请保持该文件不变，修改插件源码后重新调用 `plugin_bind`。
+
 回滚时，将 `policy/restore.json` 的 `revisionRef` 设为 `policy/inspect.json` 列出的祖先版本，不同时提交其他修改。回滚保留已完成的工作、用量和 Memory。重新启用的 State 字段沿用上次的值。
 
 ### 向 Proposer 传递训练分析
@@ -190,6 +192,8 @@ Runtime 根据数据集划分核对 `taskId` 和 `taskIds`。经其他步骤、S
 | `budget.evidenceBytes` | 否 | `>= 1` 的整数 | 无模块级上限 | 单次证据投影的最大字节数。运行时将投影文件总量限制在 64 MiB 以内，过大的产物不展开预览。配置更小时以配置为准，原始产物仍保留。 |
 
 Recipe 的实验级预算及 Agent 后端自身的超时设置仍会同时生效，见[限制与预算](configuration_zh.md#限制与预算)。
+
+Reflection 逐个处理已授权的执行文件。默认的 `training` 视图保留预算内的文件，并在证据索引中记录省略项。`training-summary` 视图的预览、反馈和索引共享投影预算，可用 `budget.evidenceBytes` 调低 64 MiB 上限。续跑同一次调用时直接复用已保存的快照。后续调用根据历史快照确定已经观察过的调用记录。
 
 ## 自定义插件如何接入 Reflection
 

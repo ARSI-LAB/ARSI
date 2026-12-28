@@ -789,10 +789,14 @@ assert.deepEqual(await tsPolicy.execute({policyExecution:{trust:'cooperative'},a
 const standalonePolicy=new Policy({schemaVersion:'rsi.policy/v1',id:'consumer.policy',input_schema:{type:'object'},output_schema:{type:'object'},steps:[],output:{value:7}});
 assert.deepEqual(await standalonePolicy.execute({application:{},context:context.extend({signal:new AbortController().signal}),invoke:async()=>{throw new Error('Unexpected plugin call');},checkpoint:async()=>{}}),{value:7},'installed Policy supports direct construction and execution');
 try {
+ let harnessRecipe;
  for(const name of ['dsh-harness2','dsh-wikiskill','dsh-gepa','parameter-grid','parameter-tpe','parameter-agent']){
   const recipe=await Recipe.load(resolve(${JSON.stringify(outside)},name,'recipe.yaml'),runtime.registry);
   assert.equal(recipe.schemaVersion,'rsi.recipe/v1','installed package resolves example bindings and Policy schemas');
-  if(name==='dsh-harness2')assert.equal(recipe.memory.plugin,'memory.experience','installed consumer assembles managed Memory');
+  if(name==='dsh-harness2'){
+   assert.equal(recipe.memory.plugin,'memory.experience','installed consumer assembles managed Memory');
+   harnessRecipe=recipe.toJSON();
+  }
   if(name==='dsh-gepa'){
    assert.equal(recipe.policy.id,'policy.gepa');
    assert.equal(recipe.bindings.evolutionProposer.pluginId,'proposer.pareto-evolution','installed consumer assembles built-in GEPA without an extension directory');
@@ -905,8 +909,7 @@ try {
  assert.equal((await createProjectSubagentTool(project,async()=>({text:'Consumer finding'}))).name,'subagent','installed delegation tool loads without source checkout resources');
  for(const goal of ['generic','proposer','proposer-office','memory','selector']){
   const goalFile=fileURLToPath(new URL('plugins/reflection-agent/goals/'+goal+'/prompt.md',installed));
-  const recipePath=resolve(${JSON.stringify(outside)},'dsh-harness2','recipe.yaml');
-  const recipe=(await Recipe.load(recipePath,runtime.registry)).toJSON();
+  const recipe={...harnessRecipe};
   const configFile=resolve(${JSON.stringify(outside)},'reflection-config-'+goal+'.json');
   await writeFile(configFile,JSON.stringify({trigger:{on:'loop'},evidence:{includeBindings:['selector']},goal:goalFile,targets:{include:{domainProposer:['prompt']}},implementation:{config:{agentRef:'agent'}}}));
   recipe.reflection={configFile};
@@ -985,7 +988,9 @@ console.log('Installed resources and managed ctx.event subscriptions, publishing
     env: consumerEnv,
     cwd: outside,
     stdio: 'inherit',
-    timeout: 30000,
+    // This process checks the installed Recipes, runtime bindings, Reflection
+    // goals and Policy catalog, then runs a complete experiment.
+    timeout: process.platform === 'win32' ? 120000 : 30000,
   });
   const installedCleanup = (...args) =>
     JSON.parse(

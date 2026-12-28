@@ -38,7 +38,10 @@ export interface DoctorResult {
 
 export interface DoctorRule {
   id: string;
-  check?: (signal: AbortSignal) => boolean | Promise<boolean>;
+  /** A completed probe may still lack evidence for either success or failure. */
+  check?: (
+    signal: AbortSignal,
+  ) => boolean | 'unchecked' | Promise<boolean | 'unchecked'>;
   reason: string;
   details?: JsonObject;
   /** null delegates time limits to a native diagnostic workflow. */

@@ -6,9 +6,12 @@
 
 可以从 [Codex Skill 示例](../../../examples/harness/codex-greedy/runtime/recipe.yaml) 开始。在 `evaluator.yaml` 中指定任务、模型、Solver、`runtime`、`capabilities` 和 `resources`。在 `recipe.yaml` 中引用它，选择算法、优化用的 Agent、迭代次数和编辑权限。选择资源格式前，先查阅 [Solver 能力表](solver-matrix_zh.md)。
 
-使用托管发行版时，省略 `evaluation.solver.config.runtime` 或填写 `version: latest`，每个实验只解析一次版本。用 `runtime.version` 固定版本。单文件程序填写 `runtime.path`，恢复实验时沿用锁定的副本。程序依赖配套文件时请提供完整工程。若版本查询失败，恢复网络后可用原实验 ID 加 `--resume` 重试。
+省略 `environment` 时，Evaluator 在检查、锁定和执行时都使用评测 Profile 的默认环境。例如 GPQA 和 TerminalBench 默认使用 Docker。使用只能在本机运行的安装时，请选择支持本机执行的题库并明确填写 `environment: local`。
 
-- 已安装的程序使用 `runtime: { source: local }`。发行版可默认使用最新版或指定版本。普通运行自动从当前用户的原生目录捕获可支持的资源，包括未授权修改的评测输入。只在可信环境运行，插件可能执行代码。指定版本与已识别的本地版本不一致时跳过发现。没有安装资源时从空基线或内置资源开始。
+使用托管发行版时，可省略 `evaluation.solver.config.runtime` 或设置 `runtime.version: latest`。Evaluator 在 ARSI 首次锁定实验时解析版本，后续各轮和续跑均沿用该版本。需要指定发行版时，直接填写 `runtime.version`。若版本查询失败，可用原实验 ID 加 `--resume` 重试。
+
+- 已适配的本地安装使用 `runtime.source: local`，自备可执行文件或工程使用 `runtime.path`。程序依赖配套文件时，请提供完整工程。
+- ARSI 自动从当前用户的原生目录捕获支持的资源，包括未授权修改的评测输入。只在可信环境运行，插件可能执行代码。指定版本与已识别的本地版本不一致时跳过发现。没有安装资源时从空基线或内置资源开始。
 - 用 `optimization.discovery: false` 关闭简写 Recipe 的本机发现。显式基线、Artifact 或 Evaluator 的 `resources` 优先。指定源码工程时，只使用指定的工程和资源，源码编辑还要求授权并指定 `source.include`。恢复实验沿用锁定的自动捕获快照。
 - 需要指定其他安装时，为 Doctor 和 Run 传相同的 `--home`、`--scope` 和 `--executable`。DSH 默认选择 headless 配置，其他配置可直接指定其目录。Custom 没有约定目录，可指定资源路径或显式提供安装目录。
 

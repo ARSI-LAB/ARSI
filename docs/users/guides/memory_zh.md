@@ -43,6 +43,7 @@ flowchart LR
 - Lead 优先调查能帮助后续 Agent 选择方案、检查前置条件或避免重复错误的线索。即使某个错误只在特定输入长度下出现过一次，也可能值得调查。Analyzer 核对证据后决定是否新增或修订发现。
 - Lead 提交的计划必须把本批每个调用至少分配一次。只列入 `compare` 不算分配。同一调用可以由不同任务分别审查。计划补交耗尽后，整批保留为 `pending`，Analyzer 不会启动。
 - 四个角色都通过 `submit_result` 提交结果。Lead、Analyzer 和 Organizer 最多各补交 3 次。经验修改仍由原有写入工具完成。Analyzer 和 Organizer 可以用 `reviewed: false` 说明未完成原因。局部冲突只影响关联任务的调用，共享冲突会暂停发布。
+- 参数校验失败后可修正并重新提交，多个已有主题须按 ID 分别编辑。进入持久化阶段后写入失败，应先核对当前状态，再尝试原操作。对同一主题的其他编辑不能确认该操作。续跑时未确认的写入仍会阻止 `reviewed: true`。无法安全确认原操作时，应报告未完成。
 - Analyzer 根据实际操作和测量结果独立核实 Lead 的假设。仅凭没达到验收门槛，不能判定方法无效。新证据可以补强已有发现，条件不同时也可以单独保留发现。Analyzer 可以重试一次自己发生冲突的修改。
 - Organizer 统筹各任务的修改。回答同一问题的主题可以合并，适用条件或结果不同的发现仍分别保留。拆分或关联主题应有助于后续查找和使用，已有条目清晰实用时可以保持原样。只有 Organizer 能移动发现、合并或删除主题、解决共享冲突。
 - 同一调用的所有分析任务都已完成核实，且写入冲突已解决，才记为 `processed`。确认无需改动也算完成。遗漏、失败或超时的调用保留为 `pending`，已提交的修改保留。材料有变化时重新纳入整理。
@@ -165,6 +166,8 @@ budget: { timeoutSeconds: 300 }
 | `implementation.contract`、`implementation.ref`                                  | 替换内置插件时需实现 `contract.memory` 并完成注册。                                                                                         |
 | `implementation.config` 下的 `policyRef`、`agentRef`                               | `policyRef` 选择整理流程，`agentRef` 指定 Policy 声明的 Agent 绑定。                                                                       |
 | `budget.timeoutSeconds`                                                         | 给单次整理增加时限，单位为秒。                                                                                                             |
+
+同一批 Memory 分析中，多个分析器同时读取同一条已授权的调用记录时，ARSI 只读取一次证据，分别返回独立的材料列表。读取成功或失败后，后续请求都会重新读取产物。ARSI 在共享的证据预算内逐个处理执行文件。`evidence.maxMaterialBytes` 单独限制每份写入 Memory 的材料大小。
 
 ### 整理时机与频率
 

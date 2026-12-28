@@ -121,6 +121,8 @@ The Runtime supplies initial `editConstraints.evolutionPermissions` in each Refl
 
 Use `policy_inspect`, `policy_validate` and `policy_diff` to review the draft. A null `plugins` disables development. When available, `plugin_inspect` reports permitted contracts, per-binding modes, service and evidence grants, immutable bindings and `remainingSlots` after retained and staged additions. Check `canAddBinding` and refresh the draft ID and snapshot before each `plugin_scaffold` and `plugin_bind`. Run `plugin_build`, `plugin_test` and `plugin_validate` on the source before binding it. Inspect `plugin_diff` after binding. The Runtime rechecks the actual edits and grants at submission.
 
+On POSIX systems you can keep a restrictive `umask` such as `077`. The Runtime applies the declared file modes when it stages a plugin draft. It checks both the contents and the mode of `candidate/plugins/changes.json`. Leave this file unchanged and run `plugin_bind` again after editing the plugin source.
+
 To restore an earlier revision, set `revisionRef` in `policy/restore.json` to an ancestor listed in `policy/inspect.json` and make no other edits. Rollback preserves completed work, usage and Memory. Reactivated State fields retain their last values.
 
 ### Share training analysis with a Proposer
@@ -190,6 +192,8 @@ Built-in `reflection.agent` accepts these fields under `implementation.config` (
 | `budget.evidenceBytes` | No | Integer `>= 1` | No module-level cap | Maximum bytes in the projected evidence snapshot. The runtime limits projected files to 64 MiB and omits oversized artifacts from inline previews. Smaller configured limits take precedence. Original artifacts remain stored. |
 
 Experiment-level Recipe budgets and Agent backend timeouts still apply; see [Limits and budgets](configuration.md#limits-and-budgets).
+
+Reflection processes authorized execution files one at a time. The default `training` view includes files that fit and records omissions in the evidence index. In `training-summary`, previews share the projection budget with feedback and the index. Use `budget.evidenceBytes` to lower the 64 MiB ceiling. On resume, Reflection reuses the saved snapshot for the same invocation. Later invocations use earlier snapshots to identify calls already observed.
 
 ## Integrate a custom plugin with Reflection
 

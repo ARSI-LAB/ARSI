@@ -6,9 +6,12 @@ English | [简体中文](configuration_zh.md) · [Getting started](../getting-st
 
 Use [Codex with a Skill](../../../examples/harness/codex-greedy/runtime/recipe.yaml) to start. Set the task, model, Solver, `runtime`, `capabilities` and `resources` in `evaluator.yaml`. Reference it from `recipe.yaml` and choose the algorithm, worker, iterations and edit permissions. Check the [Solver matrix](solver-matrix.md) before choosing a resource format.
 
-For a managed release, omit `evaluation.solver.config.runtime` or use `version: latest`. ARSI resolves the version once per experiment. Set `runtime.version` to pin it. For a single executable, set `runtime.path`. Resume reuses the locked copy. Supply the entire project if the program needs companion files. Use the same experiment ID and `--resume` after a failed release lookup.
+When you omit `environment`, Evaluator applies the benchmark profile during inspection, locking and execution. For example, GPQA and TerminalBench default to Docker. Set `environment: local` when using a local-only installation on a benchmark that supports it.
 
-- Choose `runtime: { source: local }` for an installed program or select a release by version or the latest default. ARSI snapshots supported user resources, including read-only evaluation inputs. Use trusted installations because plugins can execute code. A pinned release skips a known mismatched local installation. With no resources the run starts from an empty tree or packaged defaults.
+For a managed release, omit `evaluation.solver.config.runtime` or set `runtime.version: latest`. Evaluator resolves the release when ARSI first locks the experiment. Subsequent rounds and retries reuse the pinned version. To choose a specific release, set `runtime.version` explicitly. If the lookup fails, retry with the same experiment ID and `--resume`.
+
+- Use `runtime.source: local` for a supported installation or `runtime.path` for an executable or project. Include the full project if the program needs companion files.
+- ARSI snapshots supported user resources, including read-only evaluation inputs. Use trusted installations because plugins can execute code. A pinned release skips a known mismatched local installation. With no resources the run starts from an empty tree or packaged defaults.
 - Set `optimization.discovery: false` in a short Recipe for a clean start. Explicit baselines, artifacts and Evaluator `resources` take precedence. Source projects use only supplied paths. Editing code also requires a source grant and `source.include`. Resume reuses the locked automatic snapshot.
 - Override an installation with the same `--home`, `--scope` and `--executable` on Doctor and Run. DSH uses the headless profile by default. Pass another profile directory directly. Custom has no conventional home. Supply resource paths or select its installation explicitly.
 

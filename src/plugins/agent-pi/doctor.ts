@@ -29,7 +29,9 @@ export function checkPiAgent(
     model = resolveModelConfig(context.binding.config);
     return isHttpUrl(model.base_url);
   }
-  async function isModelAccessible(signal: AbortSignal): Promise<boolean> {
+  async function isModelAccessible(
+    signal: AbortSignal,
+  ): Promise<boolean | 'unchecked'> {
     access = await probeModelAccess(
       {
         side: 'Proposal',
@@ -39,7 +41,9 @@ export function checkPiAgent(
       },
       signal,
     );
-    return access.status === 'passed';
+    return access.status === 'unchecked'
+      ? 'unchecked'
+      : access.status === 'passed';
   }
   return [
     {

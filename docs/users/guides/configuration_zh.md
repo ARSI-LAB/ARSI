@@ -187,6 +187,8 @@ RSI 不会自动加载 `.env` 文件，需要在启动 CLI 的进程中导出变
 
 ### Evaluator
 
+从源码安装 ARSI 时，请先检查 `pnpm store path`。如果路径位于 `node_modules` 内，请将 `PNPM_CONFIG_STORE_DIR` 设为 `node_modules` 之外的目录，再运行 `pnpm install --frozen-lockfile`。否则，Evaluator SDK 生成的类型声明可能会引用临时源码，导致 ARSI 构建失败。
+
 Evaluator 插件使用已安装的 Evaluator SDK 的配置类型和解析器。RSI 绑定候选实例、选定任务和本次调用的输出目录，将 SDK 解析后的配置写入文件，再扣除评测预算。凭据使用环境变量引用。SDK 在评测启动时应用默认值并校验 benchmark 专属参数，此时出错会消耗一次 `evaluationRuns` 预算。
 
 当 `application.harness` 使用 `evaluator.agentbench` 时，ARSI 会在保存恢复设置或导出回放配置前检查 Evaluator 配置。API Key 请写成 `${MODEL_API_KEY}`，也可以按 Solver 的支持情况使用原生登录。Watchdog 恢复时不能覆盖这些凭证变量。Policy、优化用的 Agent 和其他插件按各自的规则校验配置。
@@ -225,6 +227,16 @@ AgentBench Binding 保持评测条件固定，按需把完整的候选资源目�
 InferenceBench 通过 `evaluation.workload` 接收推理负载，通过 `evaluation.concurrency` 接收并发点，通过 `evaluation.target.load` 接收压测机设置。ARSI 从当前 Application 实例取得模型、端点和凭据引用，填入 `evaluation.target.service`。AISBench 通过 SSH 连接压测机。其他服务选项写在 `evaluation.target.service` 中，凭据引用在 `application.config.credentials.apiKeyEnv` 中配置。[网格搜索 Recipe](../../../examples/artifacts/inference/parameter-grid/recipe.yaml) 展示了并发数为 4 的 AgentX 回放配置。
 
 OperatorBench 使用 SDK 的 `kernel` benchmark 和 RSI 的 `task.directory`。内置算子搜索会为该评测器设置 `task.requireReplay: true`。Doctor 和评测器初始化都会在首次评测前检查 `task.json` 中的回放声明并读取适配器。独立的常规评测可以省略该设置和回放适配器。选定 case 后，RSI 会在获取候选实例前生成并校验本次评测的完整 SDK 配置。kernel replay 使用 operator 模式。Recipe 必须省略整个 `services` 字段，填写空对象也会报错。`repeat`、`python`、`profiling` 等算子参数直接写在 `benchmark.config` 下。OperatorBench 在 SDK 任务清单、`evaluate` 响应和已完成评测的测量条件中显式记录算子格式（`triton-ascend` 或 `ascendc`）。RSI 用候选源码和参考实现生成清单，绑定选定的 case 和 seed，并在调用目录内保存索引和结果。执行 `profile` 时会开启采集并禁用缓存。参见[算子 Recipe](../../../examples/artifacts/kernel/transpose-copy-triton/recipe.search.yaml)。
+
+在 `task.json` 中，`contract.output` 可以是单个张量契约，也可以是非空张量契约数组。使用数组时，参考实现和候选都要按声明顺序返回 Python 元组。每个输出均声明 `shape`、`dtype`（`float16`、`bfloat16`、`float32` 或 `int8`）、`contiguous` 和 `independent`。SDK 逐个校验张量，整数值须完全相同。
+
+严格张量检查默认要求数值有限。若某个用例专门测试 NaN 或无穷值，请在该用例的 `contract` 中将 `nonFinite` 设为 `"match-reference"`。输入保护和输出比较会要求 NaN 的位置相同，无穷值的位置和正负号也相同。有限值沿用配置的容差，整数必须精确匹配。`replay.py` 中也要采用相同规则。
+
+在 `policy.config.caseIds` 中按顺序列出 `task.json` 中的用例 ID，不能重复。每个用例使用自己的 `seed` 独立运行。用例可用完整的 `contract` 覆盖任务默认契约，并用 `group` 标注性能分析和耗时反馈的分组。请确保 `problem.py` 能根据每个种子生成对应输入，`replay.py` 支持相应的用例和种子。多用例评测时，提议器可从 `context/task/case-metrics.json` 读取逐例耗时。每轮完成性能评测后，搜索历史会在 `experience.evidence.caseGroups` 中分组保存当前最佳版本与候选的耗时和精度判定，包含未采纳的候选。RSI 在复用历史前会根据原始测量核对这些数据。
+
+所有选中的用例都必须通过精度检查。多用例的 `latencyMeanMs` 取各计分用例 SDK 平均耗时的几何平均值。设置 `validationOnly: true` 可让该用例退出搜索排名，至少保留一个计分用例。若要报告 `speedupVsBenchmark`，请为所有计分用例设置正数 `benchmarkUs`，单位为微秒。该指标先将每个用例的固定参考耗时除以相同单位的实测耗时，再取几何平均。`speedupVsReference` 使用 SDK 的参考实现。交付检查的完整调用耗时取所有选中用例平均耗时的几何平均值，包含验证用例。
+
+使用 NGO 启动器时，若编译器将错误定位到生成的核函数源码，候选检查会失败，修复步骤会收到编译诊断。工具链或设备故障仍会中止评测。一次搜索应使用同一个评测器构建版本。若更换了构建版本，请从冻结基线启动新实验，确保所有测量使用同一版本。
 
 ### 选择并配置 Agent 后端
 

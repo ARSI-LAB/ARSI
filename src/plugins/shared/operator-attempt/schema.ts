@@ -326,6 +326,16 @@ export const operatorActionReportSchema = recordSchema({
     items: operatorProposerContract.output_schema,
   },
 });
+export type CaseGroup = {
+  group: string | null;
+  cases: {
+    id: string;
+    validationOnly: boolean;
+    incumbentMs: number;
+    candidateMs: number | null;
+    passed: boolean;
+  }[];
+};
 export type MetricsExperience = {
   condition: {
     comparisonKey: string;
@@ -339,7 +349,9 @@ export type MetricsExperience = {
     candidateRefs: string[];
   };
   result: MetricsAttemptFacts;
-  evidence: Pick<SummaryContent, 'measurementRefs' | 'decisionRef'>;
+  evidence: Pick<SummaryContent, 'measurementRefs' | 'decisionRef'> & {
+    caseGroups?: CaseGroup[];
+  };
 };
 export type MetricsSummary = SummaryContent & {
   schemaVersion: 'rsi.operator-metrics-summary/v1';
@@ -462,7 +474,30 @@ const metricsSummaryProperties: JsonObject = {
       candidateRefs: refs(0),
     }),
     result: metricsFactsSchema,
-    evidence: recordSchema(summaryReferenceProperties),
+    evidence: recordSchema(
+      {
+        ...summaryReferenceProperties,
+        caseGroups: {
+          type: 'array',
+          minItems: 1,
+          items: recordSchema({
+            group: { anyOf: [text, { type: 'null' }] },
+            cases: {
+              type: 'array',
+              minItems: 1,
+              items: recordSchema({
+                id: text,
+                validationOnly: { type: 'boolean' },
+                incumbentMs: positive,
+                candidateMs: { anyOf: [positive, { type: 'null' }] },
+                passed: { type: 'boolean' },
+              }),
+            },
+          }),
+        },
+      },
+      Object.keys(summaryReferenceProperties),
+    ),
   }),
   facts: metricsFactsSchema,
   summaryStatus: { enum: ['available', 'unavailable'] },

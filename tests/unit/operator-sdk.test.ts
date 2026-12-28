@@ -183,7 +183,7 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
   };
   await assert.rejects(
     operation.execute({ ...input, caseIds: ['fixed', 'other'] }, context),
-    /one case/,
+    /Unknown SDK operator case/,
   );
   assert.equal(charges, 0);
   const output = await operation.execute(input, context);
@@ -462,6 +462,14 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
   source = '# fixture:wait\ndef kernel_function(x): return x\n';
   await writeFile(join(sourceDirectory, sourcePath), source);
   const controller = new AbortController();
+  async function waitForWorker(): Promise<void> {
+    const deadline = Date.now() + 20000;
+    while (Date.now() < deadline) {
+      if ((await readdir(directory)).includes('worker.started')) return;
+      await delay(10);
+    }
+    assert.fail('Cancellation requires an active device worker');
+  }
   const cancelDirectory = join(directory, 'cancel-call');
   const pending = operation
     .execute(
@@ -477,20 +485,7 @@ test('operator SDK configuration runs the actual kernel SDK with only the device
       (error) => error,
     );
   try {
-    const deadline = Date.now() + 10000;
-    let started = false;
-    while (!started && Date.now() < deadline) {
-      const files = await readdir(directory).catch((error) => {
-        if (error.code === 'ENOENT') return [];
-        throw error;
-      });
-      started = files.some((file) => file === 'worker.started');
-      if (!started) await delay(10);
-    }
-    assert.ok(
-      started,
-      'Cancellation must interrupt an actually started device worker',
-    );
+    await waitForWorker();
   } finally {
     controller.abort();
   }
@@ -729,6 +724,159 @@ setInterval(() => {}, 1000);
     firstReadonly.comparisonKey,
     secondReadonly.comparisonKey,
     'Explicit readonly single entries must contribute their locked bytes',
+  );
+  await t.test(
+    'one assessment covers every requested shape and gates both ranking and replay',
+    async () => {
+      const caseIds = ['a', 'b', 'guard'];
+      const wide = {
+        ...contract,
+        inputs: [{ shape: [9], dtype: 'float16' }],
+        output: { ...contract.output, shape: [9] },
+      };
+      await writeFile(join(taskDirectory, 'replay.py'), '# fixture replay\n');
+      await writeFile(
+        join(taskDirectory, 'task.json'),
+        JSON.stringify({
+          schemaVersion: 'rsi.kernel-task/v1',
+          id: 'mixed',
+          contract,
+          replay: 'replay.py',
+          cases: [
+            { id: 'a', seed: 4, group: 'short', benchmarkUs: 8000 },
+            {
+              id: 'b',
+              seed: 9,
+              group: 'wide',
+              benchmarkUs: 36000,
+              contract: wide,
+            },
+            { id: 'guard', seed: 25, validationOnly: true },
+            { id: 'missing', seed: 5 },
+          ],
+        }),
+      );
+      const multi = await createOperatorbench(config, context);
+      const measurements: JsonObject[] = [];
+      const env = () =>
+        context.extend({
+          directory: join(directory, 'multi-' + measurements.length),
+          async recordMeasurement(value) {
+            const ref = 'measurement:' + measurements.length;
+            measurements.push({ ...value, ref });
+            return ref;
+          },
+          async readMeasurement(ref) {
+            return measurements[Number(ref.split(':')[1])]!;
+          },
+        });
+      const before = charges;
+      for (const ids of [['guard'], ['a', 'missing'], ['a', 'a']])
+        await assert.rejects(
+          multi.execute({ ...input, caseIds: ids }, env()),
+          /validationOnly|benchmarkUs|unique/,
+        );
+      assert.equal(charges, before);
+      source = '# fixture:by-seed\ndef kernel_function(x): return x\n';
+      await writeFile(join(sourceDirectory, sourcePath), source);
+      const result = await multi.execute({ ...input, caseIds }, env());
+      assert.equal(charges, before + 3);
+      assert.equal(measurements.length, 1);
+      const metric = (index: number, name: string) =>
+        object(object(measurements[index]!.metrics)[name]);
+      assert.equal(object(metric(0, 'candidateValid').value).value, 1);
+      assert.ok(
+        Math.abs(Number(object(metric(0, 'latencyMeanMs').value).value) - 6) <
+          1e-10,
+      );
+      assert.ok(
+        Math.abs(
+          Number(object(metric(0, 'speedupVsBenchmark').value).value) -
+            Math.sqrt(8),
+        ) < 1e-10,
+      );
+      const items = object(
+        await artifacts.readJson(String(measurements[0]!.itemsRef)),
+      ).items;
+      assert.ok(Array.isArray(items));
+      assert.deepEqual(
+        items.map((i) => object(i).id),
+        caseIds,
+      );
+      const info = object(
+        await artifacts.readJson(
+          String(object(measurements[0]!.conditions).artifactRef),
+        ),
+      );
+      const contracts = object(object(info.evaluation).contract).cases;
+      assert.ok(Array.isArray(contracts));
+      assert.deepEqual(object(contracts[1]).output, wide.output);
+      await assert.rejects(
+        multi.execute(
+          {
+            ...input,
+            action: 'profile',
+            caseIds: ['b', 'a', 'guard'],
+            assessmentMeasurementRef: result.measurementRef,
+          },
+          env(),
+        ),
+        /case/,
+      );
+      assert.equal(charges, before + 3);
+      const replay = await multi.execute(
+        { ...input, action: 'full-call', caseIds },
+        env(),
+      );
+      assert.ok(replay.action === 'full-call' && replay.precisionPassed);
+      assert.ok(
+        Math.abs(
+          Number(object(metric(1, 'fullCallMeanMs').value).value) -
+            Math.cbrt(4 * 9 * 25),
+        ) < 1e-10,
+      );
+      source += '# fixture:bad-guard\n';
+      await writeFile(join(sourceDirectory, sourcePath), source);
+      await multi.execute({ ...input, caseIds }, env());
+      assert.equal(object(metric(2, 'candidateValid').value).value, 0);
+      assert.equal(metric(2, 'latencyMeanMs').status, 'unavailable');
+      assert.equal(measurements[2]!.comparisonKey, null);
+      source += '# fixture:infrastructure\n';
+      await writeFile(join(sourceDirectory, sourcePath), source);
+      await assert.rejects(
+        multi.execute({ ...input, caseIds }, env()),
+        /assessment failed/,
+      );
+      assert.equal(measurements[3]!.status, 'failed');
+      assert.equal(metric(3, 'candidateValid').status, 'unavailable');
+      assert.equal(charges, before + 10);
+      await rm(join(directory, 'worker.started'));
+      source = '# fixture:stall-second\ndef kernel_function(x): return x\n';
+      await writeFile(join(sourceDirectory, sourcePath), source);
+      const stop = new AbortController();
+      const inProgress = multi
+        .execute({ ...input, caseIds }, env().extend({ signal: stop.signal }))
+        .catch((error: unknown) => error);
+      try {
+        await waitForWorker();
+      } finally {
+        stop.abort();
+      }
+      assert.match(String(await inProgress), /assessment cancelled/);
+      assert.equal(measurements[4]!.status, 'cancelled');
+      assert.equal(measurements[4]!.comparisonKey, null);
+      assert.equal(metric(4, 'latencyMeanMs').status, 'unavailable');
+      const partial = object(
+        await artifacts.readJson(String(measurements[4]!.itemsRef)),
+      ).items;
+      assert.ok(Array.isArray(partial));
+      assert.deepEqual(
+        partial.map((v) => object(v).status),
+        ['succeeded', 'cancelled'],
+      );
+      assert.equal(charges, before + 12);
+      await multi.dispose();
+    },
   );
   await invalid.dispose();
   await profileOperation.dispose();

@@ -35,7 +35,10 @@ import { compareFilePaths } from '../../shared/paths.js';
 import { sourceIdentity } from '../shared/evaluator-adapter/identity.js';
 import { archiveItemExecution } from '../shared/evaluator-adapter/measurement.js';
 import { prepareOperatorCase } from './kernel-input.js';
-import { loadOperatorTask } from '../shared/operator-task.js';
+import {
+  loadOperatorTask,
+  selectOperatorCases,
+} from '../shared/operator-task.js';
 import {
   canModifyTargetFile,
   parseTarget,
@@ -52,6 +55,7 @@ import {
 import { plain } from '../shared/evaluator-adapter/data.js';
 import { adaptSdkResult, type SdkOperatorResult } from './result.js';
 import { profileConditions, readProfileAssessment } from './conditions.js';
+import type { CaseRun } from './case-summary.js';
 import { recordSdkMeasurement } from './measurement.js';
 import type { OperatorbenchConfig } from './schema.js';
 import { cleanupEvaluatorBinding } from '../shared/evaluator-adapter/cleanup.js';
@@ -78,6 +82,7 @@ export async function createOperatorbench(
     './conditions',
     './result',
     './measurement',
+    './case-summary',
     './measurement-schema',
     '../shared/operator-task',
     '../shared/evaluator-adapter/configuration',
@@ -88,22 +93,28 @@ export async function createOperatorbench(
   const sdkBuildDigest = await sdkBuildIdentity();
   return {
     async execute(input, context): Promise<OperatorbenchOutput> {
-      if (input.caseIds.length !== 1)
-        throw new Error('M1 SDK supports exactly one case per call');
-      const selected = cases.find((c) => c.id === input.caseIds[0]);
-      if (!selected) throw new Error('Unknown SDK operator case');
-      const manifest = join(context.directory, 'sdk-input', 'manifest.json');
-      const evaluationConfig = prepareEvaluationConfig(config, {
-        selected,
-        operation: input.action,
-        directory: context.directory,
-        manifest,
+      const selection = selectOperatorCases(cases, input.caseIds);
+      const grouped =
+        selection.length > 1 || selection[0]!.benchmarkUs !== undefined;
+      const plans = selection.map((selected, index) => {
+        const directory =
+          selection.length > 1
+            ? join(context.directory, 'case-' + index)
+            : context.directory;
+        const manifest = join(directory, 'sdk-input', 'manifest.json');
+        const evaluationConfig = prepareEvaluationConfig(config, {
+          selected,
+          operation: input.action,
+          directory,
+          manifest,
+        });
+        return { selected, directory, manifest, evaluationConfig };
       });
       if ((await sdkBuildIdentity()) !== sdkBuildDigest)
         throw new Error(
           'Operator SDK build changed after loading; start a new experiment',
         );
-      const assessment =
+      const assessments =
         input.action === 'profile'
           ? await readProfileAssessment(
               input.assessmentMeasurementRef,
@@ -112,8 +123,7 @@ export async function createOperatorbench(
                 taskDigest,
                 sdkBuildDigest,
                 adapterDigest,
-                caseId: selected.id,
-                seed: selected.seed,
+                selection,
               },
               context,
             )
@@ -133,8 +143,8 @@ export async function createOperatorbench(
             execution.sourceFiles,
           );
           if (
-            assessment &&
-            assessment.sourceBundleDigest !== sourceBundleDigest
+            assessments &&
+            assessments[0]!.sourceBundleDigest !== sourceBundleDigest
           )
             throw new Error(
               'Diagnostic source differs from its precision assessment',
@@ -142,128 +152,137 @@ export async function createOperatorbench(
           const target = parseTarget(
             (await context.applicationMetadata()).target,
           );
-          const assessedHotspots =
-            assessment && execution.format === 'ascendc'
-              ? object(assessment.hotspots, 'assessment hotspots')
-              : undefined;
-          const prepared = await prepareOperatorCase({
-            ...(assessedHotspots && { assessedHotspots }),
-            task,
-            selected,
-            execution,
-            manifest,
-            operation: input.action,
-            editablePaths: execution.sourceFiles
-              .map((file) => file.path)
-              .filter((path) => canModifyTargetFile(target, path)),
-          });
-          const configPath = join(context.directory, 'sdk-config.json');
-          await writeFile(configPath, JSON.stringify(evaluationConfig), {
-            mode: 0o600,
-          });
-          context.signal.throwIfAborted();
-          await context.charge('evaluationRuns', 1);
-          let native: JsonObject = { status: 'not-returned' };
-          let result: SdkOperatorResult;
-          let entries: JsonValue[] = [];
-          try {
+          const runs: CaseRun[] = [];
+          for (const [
+            index,
+            { selected, directory, manifest, evaluationConfig },
+          ] of plans.entries()) {
+            context.signal.throwIfAborted();
+            const assessment = assessments?.[index];
+            const assessedHotspots =
+              assessment && execution.format === 'ascendc'
+                ? object(assessment.hotspots, 'assessment hotspots')
+                : undefined;
+            const prepared = await prepareOperatorCase({
+              ...(assessedHotspots && { assessedHotspots }),
+              task,
+              selected,
+              execution,
+              manifest,
+              operation: input.action,
+              editablePaths: execution.sourceFiles
+                .map((file) => file.path)
+                .filter((path) => canModifyTargetFile(target, path)),
+            });
+            const configPath = join(directory, 'sdk-config.json');
+            await writeFile(configPath, JSON.stringify(evaluationConfig), {
+              mode: 0o600,
+            });
+            context.signal.throwIfAborted();
+            await context.charge('evaluationRuns', 1);
+            let native: JsonObject = { status: 'not-returned' };
+            let result: SdkOperatorResult;
+            let entries: JsonValue[] = [];
             try {
-              native = object(
-                await runner(
-                  {
-                    configPath,
-                    signal: context.signal,
-                    env: process.env,
-                  },
-                  { context, cleanup: { kind: 'kernel' } },
-                ),
-              );
-            } catch (error) {
+              try {
+                native = object(
+                  await runner(
+                    {
+                      configPath,
+                      signal: context.signal,
+                      env: process.env,
+                    },
+                    { context, cleanup: { kind: 'kernel' } },
+                  ),
+                );
+              } catch (error) {
+                if (
+                  !(error instanceof EvaluatorRunError) ||
+                  error.result === null
+                )
+                  throw error;
+                native = {
+                  ...object(error.result),
+                  exitCode: error.exitCode,
+                  sdkFailure: { phase: error.phase, message: error.message },
+                };
+              }
+              if ((await sdkBuildIdentity()) !== sdkBuildDigest)
+                throw new Error('Operator SDK build changed during execution');
+              const snapshot = object(native.snapshot);
               if (
-                !(error instanceof EvaluatorRunError) ||
-                error.result === null
-              )
-                throw error;
-              native = {
-                ...object(error.result),
-                exitCode: error.exitCode,
-                sdkFailure: { phase: error.phase, message: error.message },
+                Array.isArray(snapshot.records) &&
+                snapshot.records.length === 1
+              ) {
+                const key = object(object(snapshot.records[0]).key);
+                if (
+                  (key.unitId ?? key.taskId) === selected.id &&
+                  key.runId === native.runId
+                )
+                  ({ entries } = await archiveItemExecution(
+                    context,
+                    native,
+                    selected.id,
+                    string(key.attemptId),
+                    null,
+                    null,
+                  ));
+              }
+              result = adaptSdkResult(native, prepared);
+              if (assessment && result.status === 'completed')
+                result.conditions = profileConditions(result, assessment);
+            } catch (error) {
+              result = {
+                status: context.signal.aborted ? 'cancelled' : 'unknown',
+                cleanup: 'unknown',
+                valid: null,
+                native,
+                assessment: null,
+                conditions: null,
+                profile: null,
+                candidateMs: null,
+                referenceMs: null,
+                speedup: null,
+                runId: typeof native.runId === 'string' ? native.runId : null,
+                attemptId: null,
+                diagnostics: [
+                  {
+                    code: 'SDK_ASSESSMENT_UNCONFIRMED',
+                    message:
+                      error instanceof Error ? error.message : String(error),
+                  },
+                ],
               };
             }
-            if ((await sdkBuildIdentity()) !== sdkBuildDigest)
-              throw new Error('Operator SDK build changed during execution');
-            const snapshot = object(native.snapshot);
-            if (
-              Array.isArray(snapshot.records) &&
-              snapshot.records.length === 1
-            ) {
-              const key = object(object(snapshot.records[0]).key);
-              if (
-                (key.unitId ?? key.taskId) === selected.id &&
-                key.runId === native.runId
-              )
-                ({ entries } = await archiveItemExecution(
-                  context,
-                  native,
-                  selected.id,
-                  string(key.attemptId),
-                  null,
-                  null,
-                ));
-            }
-            result = adaptSdkResult(native, prepared);
-            if (assessment && result.status === 'completed')
-              result.conditions = profileConditions(result, assessment);
-          } catch (error) {
-            result = {
-              status: context.signal.aborted ? 'cancelled' : 'unknown',
-              cleanup: 'unknown',
-              valid: null,
-              native,
-              assessment: null,
-              conditions: null,
-              profile: null,
-              candidateMs: null,
-              referenceMs: null,
-              speedup: null,
-              runId: typeof native.runId === 'string' ? native.runId : null,
-              attemptId: null,
-              diagnostics: [
-                {
-                  code: 'SDK_ASSESSMENT_UNCONFIRMED',
-                  message:
-                    error instanceof Error ? error.message : String(error),
-                },
-              ],
-            };
+            runs.push({ selected, result, entries });
+            if (result.status !== 'completed' || result.cleanup !== 'confirmed')
+              break;
           }
-          const conditions = {
-            mode: 'sdk',
-            taskDigest,
-            adapterDigest,
-            sdkBuildDigest,
-            evaluation: result.conditions,
-          };
+          const last = runs.at(-1)!;
           const measurementRef = await recordSdkMeasurement(
-            result,
+            runs,
             input.candidateRef,
-            selected.id,
             {
               artifactRef: execution.artifactRef,
-              sourceDigest: prepared.candidateSha256,
+              sourceDigest: string(
+                execution.sourceFiles.find(
+                  (file) => file.path === execution.sourcePath,
+                )?.sha256,
+              ),
               sourceBundleDigest,
             },
-            conditions,
-            entries,
+            { mode: 'sdk', taskDigest, adapterDigest, sdkBuildDigest },
             context,
             input.action,
+            grouped,
           );
+          const { result } = last;
           if (result.status !== 'completed' || result.cleanup !== 'confirmed')
             throw Object.assign(
               new Error(
                 input.action === 'full-call'
                   ? `Full-call infrastructure ${result.status}: ${result.diagnostics[0]?.message ?? 'No confirmed SDK verdict'}`
-                  : `Operator SDK assessment ${result.status}`,
+                  : `Operator SDK assessment ${result.status} (${last.selected.id})`,
               ),
               { measurementRef, status: result.status },
             );
@@ -271,16 +290,19 @@ export async function createOperatorbench(
             ? {
                 action: 'profile',
                 measurementRef,
-                collectionStatus:
-                  result.profile?.status === 'completed'
-                    ? 'completed'
-                    : 'unavailable',
+                collectionStatus: runs.every(
+                  (run) => run.result.profile?.status === 'completed',
+                )
+                  ? 'completed'
+                  : 'unavailable',
               }
             : input.action === 'full-call'
               ? {
                   action: 'full-call',
                   measurementRef,
-                  precisionPassed: result.valid === true,
+                  precisionPassed: runs.every(
+                    (run) => run.result.valid === true,
+                  ),
                 }
               : {
                   action: 'evaluate',

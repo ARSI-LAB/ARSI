@@ -87,32 +87,38 @@ for (const sdkStatus of ['completed', 'cancelled', 'unknown'] as const)
       },
     });
     await recordSdkMeasurement(
-      {
-        status: sdkStatus,
-        cleanup: sdkStatus === 'unknown' ? 'unknown' : 'confirmed',
-        valid: null,
-        candidateMs: null,
-        referenceMs: null,
-        speedup: null,
-        native: {},
-        assessment: null,
-        conditions: sdkStatus === 'completed' ? { operation: 'profile' } : null,
-        profile: {
-          status: 'completed',
-          kernels: [
-            {
-              name: 'kernel',
-              metrics: { '0|vector0': { aiv_vec_ratio: 0.4 } },
+      [
+        {
+          selected: { id: 'fixed', seed: 42 },
+          entries: [],
+          result: {
+            status: sdkStatus,
+            cleanup: sdkStatus === 'unknown' ? 'unknown' : 'confirmed',
+            valid: null,
+            candidateMs: null,
+            referenceMs: null,
+            speedup: null,
+            native: {},
+            assessment: null,
+            conditions:
+              sdkStatus === 'completed' ? { operation: 'profile' } : null,
+            profile: {
+              status: 'completed',
+              kernels: [
+                {
+                  name: 'kernel',
+                  metrics: { '0|vector0': { aiv_vec_ratio: 0.4 } },
+                },
+              ],
+              metadata: {},
             },
-          ],
-          metadata: {},
+            runId: 'run',
+            attemptId: 'attempt',
+            diagnostics: [],
+          },
         },
-        runId: 'run',
-        attemptId: 'attempt',
-        diagnostics: [],
-      },
+      ],
       'candidate',
-      'fixed',
       {
         artifactRef: 'source',
         sourceDigest: 'a'.repeat(64),
@@ -123,11 +129,10 @@ for (const sdkStatus of ['completed', 'cancelled', 'unknown'] as const)
         taskDigest: 'b'.repeat(64),
         adapterDigest: 'c'.repeat(64),
         sdkBuildDigest: 'd'.repeat(64),
-        evaluation: { operation: 'profile' },
       },
-      [],
       context,
       'profile',
+      false,
     );
     assert.ok(recorded);
     assert.deepEqual(recorded.metrics, {});
@@ -178,8 +183,7 @@ test('diagnostic calls reject assessments of another source or experiment', asyn
         taskDigest: 't',
         sdkBuildDigest: 's',
         adapterDigest: 'a',
-        caseId: 'fixed',
-        seed: 42,
+        selection: [{ id: 'fixed', seed: 42 }],
       },
       context,
     ),
@@ -221,21 +225,25 @@ test('a passing assessment cannot certify a different case or seed of the same t
     taskDigest: 't',
     sdkBuildDigest: 's',
     adapterDigest: 'a',
-    caseId: 'case-a',
-    seed: 42,
+    selection: [{ id: 'case-a', seed: 42 }],
   };
   await readProfileAssessment('m', 'candidate', identity, context);
   await assert.rejects(
     readProfileAssessment(
       'm',
       'candidate',
-      { ...identity, caseId: 'case-b' },
+      { ...identity, selection: [{ id: 'case-b', seed: 42 }] },
       context,
     ),
     /case|seed/,
   );
   await assert.rejects(
-    readProfileAssessment('m', 'candidate', { ...identity, seed: 0 }, context),
+    readProfileAssessment(
+      'm',
+      'candidate',
+      { ...identity, selection: [{ id: 'case-a', seed: 0 }] },
+      context,
+    ),
     /case|seed/,
   );
 });

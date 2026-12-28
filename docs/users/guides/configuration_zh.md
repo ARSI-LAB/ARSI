@@ -184,6 +184,8 @@ RSI 不会自动加载 `.env` 文件，需要在启动 CLI 的进程中导出变
 
 ### Evaluator
 
+从源码安装 ARSI 时，请先检查 `pnpm store path`。如果路径位于 `node_modules` 内，请将 `PNPM_CONFIG_STORE_DIR` 设为 `node_modules` 之外的目录，再运行 `pnpm install --frozen-lockfile`。否则，Evaluator SDK 生成的类型声明可能会引用临时源码，导致 ARSI 构建失败。
+
 Evaluator 插件使用已安装的 Evaluator SDK 的配置类型和解析器。RSI 绑定候选实例、选定任务和本次调用的输出目录，将 SDK 解析后的配置写入文件，再扣除评测预算。凭据使用环境变量引用。SDK 在评测启动时应用默认值并校验 benchmark 专属参数，此时出错会消耗一次 `evaluationRuns` 预算。
 
 当 `application.harness` 使用 `evaluator.agentbench` 时，ARSI 会在保存恢复设置或导出回放配置前检查 Evaluator 配置。API Key 请写成 `${MODEL_API_KEY}`，也可以按 Solver 的支持情况使用原生登录。Watchdog 恢复时不能覆盖这些凭证变量。Policy、优化用的 Agent 和其他插件按各自的规则校验配置。

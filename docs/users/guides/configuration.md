@@ -184,6 +184,8 @@ RSI does not automatically load `.env` files. Export variables in the process th
 
 ### Evaluator
 
+When installing ARSI from source, check `pnpm store path`. If it points inside `node_modules`, set `PNPM_CONFIG_STORE_DIR` to a directory outside `node_modules` before running `pnpm install --frozen-lockfile`. Otherwise, the Evaluator SDK's generated type declarations can import temporary source files and break the ARSI build.
+
 Evaluator plugins use the installed Evaluator SDK's configuration types and parser. RSI binds the candidate, selected tasks, and per-call output directory, then writes the SDK-parsed configuration before charging the evaluation budget. Use environment references for credentials. The SDK applies defaults and validates benchmark-specific options when evaluation starts. An error at that stage consumes one `evaluationRuns` charge.
 
 When `application.harness` uses `evaluator.agentbench`, ARSI checks the Evaluator configuration before saving recovery settings or exporting a replay. Reference an API key as `${MODEL_API_KEY}` or use native login if the Solver supports it. Watchdog cannot override these credential variables during recovery. The Policy, optimization Agent and other plugins validate their own settings.

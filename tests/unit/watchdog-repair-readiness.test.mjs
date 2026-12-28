@@ -18,6 +18,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { parse } from 'yaml';
 import { doctorRecipe } from '../../src/runtime/doctor/index.js';
+import { mockAgentEnvironment } from '../fixtures/agent-execution.js';
 import { watchdogFixture } from '../helpers/watchdog-fixture.mjs';
 
 test('Preflight reads a Recipe-relative prompt and checks the effective Policy Agent', async (t) => {
@@ -28,6 +29,7 @@ test('Preflight reads a Recipe-relative prompt and checks the effective Policy A
       promptFile: 'instructions.md',
     },
   });
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(root, 'codex-home') });
   const policy = parse(
     await readFile(runtime.registry.policy(recipe.policy.id), 'utf8'),
   );

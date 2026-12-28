@@ -24,6 +24,7 @@ import { createAgentOpenCode } from '../../src/plugins/agent-opencode/service.js
 import {
   agentFixture,
   claudeAgentFixture,
+  mockAgentEnvironment,
 } from '../fixtures/agent-execution.js';
 
 test('a standalone Registry Agent deadline releases pending tool validation', async (t) => {
@@ -109,6 +110,7 @@ for (const [name, create] of [
       context.signal.throwIfAborted();
     });
     t.after(() => f.close());
+    if (name === 'Codex') mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
     const operation = await create(
       { executable: process.execPath, timeoutMs: 50 },
       f.context,

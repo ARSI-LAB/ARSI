@@ -17,7 +17,7 @@ import {
   harnessCredentials,
   harnessEvaluator,
 } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
-import { validateHarnessInputs } from '../builtins.js';
+import { lockCodexHome, validateHarnessInputs } from '../builtins.js';
 import {
   harnessBinding,
   lockHarnessRuntime,
@@ -285,6 +285,7 @@ export async function lockDefinition(
     schemaVersion: definitionLockVersion,
     ...(credentialVariables.length ? { credentialVariables } : {}),
     policyApplicationConfig: true,
+    ...lockCodexHome(plugins, previous),
     ...(recipe.trust ? { trust: recipe.trust } : {}),
     recipe: declaration,
     policy: recipe.policy.toJSON(),

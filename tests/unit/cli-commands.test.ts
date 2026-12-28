@@ -28,6 +28,7 @@ import { Manager } from '../../src/runtime/manager/index.js';
 import { Registry } from '../../src/runtime/registry/index.js';
 import { codexDefinition } from '../../src/plugins/agent-codex/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
+import { mockAgentEnvironment } from '../fixtures/agent-execution.js';
 
 const home = await mkdtemp(join(tmpdir(), 'rsi-cli-commands-'));
 after(async () => {
@@ -84,9 +85,11 @@ test('doctor discovers registered Agents and filters the native Codex catalog wi
   const { context, openRuntime } = commandFixture(t);
   const { registry } = await openRuntime([]);
   const cli = join(home, 'catalog.mjs');
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: join(home, 'codex-home') });
   await writeFile(
     cli,
     `
+    if(process.env.CODEX_HOME !== process.env.ARSI_CODEX_HOME || process.env.CODEX_SQLITE_HOME !== process.env.CODEX_HOME) process.exit(2);
     const args = process.argv.slice(2).join(' ');
     if (args === '--help') console.log('  debug  Tools');
     else if (args === 'debug --help') console.log('  models  Catalog');

@@ -26,6 +26,8 @@ arsi doctor agent codex --model <id> --json
 
 Use a short name or full ID such as `codex` or `agent.codex`. For a single Agent, `--executable <path>` selects a trusted CLI. Codex alone supports `--model`, which reads visible IDs from `codex debug models`. An optional ID checks exact membership. A missing selected executable, an unlisted ID or a failed catalog lookup returns nonzero. Both commands support `--json`. Neither establishes login, quota or inference access. Run Recipe doctor in the execution environment for configuration checks.
 
+Codex catalog queries, workspace checks and native diagnostics use the [Codex home for new experiments](configuration.md#codex-session-storage). If your desktop login works but Doctor fails, check the configuration and sign-in in that directory.
+
 ### Node.js SDK
 
 ```js

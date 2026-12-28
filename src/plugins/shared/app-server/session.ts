@@ -31,7 +31,7 @@ import type {
 } from '../../../contracts/index.js';
 import { object, string } from '../../../shared/json.js';
 import { isUnknownOutcome } from '../../../shared/errors.js';
-import { runAppServerProcess } from './process.js';
+import { type AppServerCommand, runAppServerProcess } from './process.js';
 
 const backendNames = { 'agent.codex': 'Codex', 'agent.trae': 'TRAE CLI' };
 
@@ -49,9 +49,9 @@ function nativeError(value: unknown): string {
 class RequestRejectedError extends Error {}
 
 /** The CLI owns native tools and session history. ARSI validates task tools. */
-interface SessionOptions {
+export interface SessionOptions {
   backend: keyof typeof backendNames;
-  command: { executable: string; args: string[] };
+  command: AppServerCommand;
   directory: string;
   options: string[];
   request: AgentInput;

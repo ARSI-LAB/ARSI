@@ -69,6 +69,7 @@ for (const mode of [
       });
     });
     t.after(() => f.close());
+    mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
     const agent = await createAgentCodex(
       { executable: process.execPath },
       f.context,
@@ -221,6 +222,7 @@ test('Codex records commentary and tool calls and returns the main thread’s fi
       await consume(JSON.stringify(message), send);
   });
   t.after(() => f.close());
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
   const agent = await createAgentCodex(
     { executable: process.execPath },
     f.context,
@@ -368,6 +370,7 @@ test('Codex preserves whitespace and empty replies from the main turn', async (t
     assert(!Object.hasOwn(object(turn.params), 'outputSchema'));
   });
   t.after(() => f.close());
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
   const agent = await createAgentCodex(
     { executable: process.execPath },
     f.context,
@@ -437,6 +440,7 @@ for (const model of [undefined, 'explicit model']) {
       );
     });
     t.after(() => f.close());
+    mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
     const agent = await createAgentCodex(
       {
         executable: process.execPath,
@@ -507,6 +511,7 @@ for (const [message, pattern] of [
       await consume(JSON.stringify(message), () => {});
     });
     t.after(() => f.close());
+    mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
     const agent = await createAgentCodex(
       { executable: process.execPath },
       f.context,
@@ -564,6 +569,7 @@ for (const sandbox of ['elevated', 'unelevated'] as const) {
           await consume(JSON.stringify(message), send);
       });
       t.after(() => f.close());
+      mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
       const previous = process.env.CODEX_WINDOWS_REGISTERED_CORE;
       process.env.CODEX_WINDOWS_REGISTERED_CORE = '1';
       t.after(() => {
@@ -632,6 +638,7 @@ for (const phase of ['startup', 'submitted'] as const) {
       );
     });
     t.after(() => f.close());
+    mockAgentEnvironment(t, { ARSI_CODEX_HOME: f.root });
     const agent = await createAgentCodex(
       { executable: process.execPath },
       f.context,
@@ -675,6 +682,7 @@ test('Codex preserves an unconfirmed process cleanup when cancellation happens d
 });
 
 test('Codex fails permanent startup errors without relaunching', async (t) => {
+  mockAgentEnvironment(t, { ARSI_CODEX_HOME: 'inherit' });
   for (const failure of ['missing executable', -32600, -32601, -32602]) {
     let launches = 0;
     const f = await agentFixture(async (_spec, consume) => {

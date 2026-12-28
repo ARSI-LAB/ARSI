@@ -18,6 +18,7 @@ import type { DoctorContext, DoctorRule } from '../../contracts/index.js';
 import { object, string } from '../../shared/json.js';
 import { projectMarker } from '../shared/agent-editing/project.js';
 import { probeCodexWorkspace } from '../shared/app-server/session.js';
+import { codexEnvironment } from './home.js';
 import { nativeDiagnostics } from '../shared/native-agent/diagnostics.js';
 import { executablePath } from '../shared/doctor/executable.js';
 import { runCommand } from '../shared/doctor/process.js';
@@ -31,12 +32,14 @@ export async function codexModelIds(
   signal: AbortSignal,
 ): Promise<string[]> {
   const command = codexCommand(executable);
+  const env = await codexEnvironment();
   const probe = AbortSignal.any([signal, AbortSignal.timeout(15000)]);
   const read = async (...args: string[]): Promise<string> => {
     try {
       return (
         await runCommand(command.executable, [...command.args, ...args], {
           signal: probe,
+          env,
           // The catalog also embeds the full instructions for every model.
           maxOutputBytes: 8 * 1024 * 1024,
         })
@@ -79,6 +82,7 @@ export async function codexModelIds(
 }
 
 interface CodexDiagnostics {
+  env: NodeJS.ProcessEnv;
   executable: string;
   args: string[];
   supportsDoctor: boolean;
@@ -206,10 +210,12 @@ async function inspectCodexExecutable(
     command.executable,
     context.runtime.rootDirectory,
   );
-  const launch = { executable, args: command.args };
+  const env = await codexEnvironment();
+  const launch = { executable, args: command.args, env };
   try {
     const help = await runCommand(executable, [...command.args, '--help'], {
       signal,
+      env,
       cwd: context.runtime.rootDirectory,
     });
     // Older CLIs can interpret an unknown subcommand as a prompt.
@@ -218,7 +224,7 @@ async function inspectCodexExecutable(
     const doctorHelp = await runCommand(
       executable,
       [...command.args, 'doctor', '--help'],
-      { signal, cwd: context.runtime.rootDirectory },
+      { signal, env, cwd: context.runtime.rootDirectory },
     );
     return {
       ...launch,
@@ -273,13 +279,13 @@ async function runCodexDiagnostics(
         '--json',
         ...(command.supportsNetworkOnly ? ['--network-only'] : []),
       ],
-      { signal, cwd: directory },
+      { signal, env: command.env, cwd: directory },
     ));
   } catch {
     throw new Error(
       signal.aborted
         ? 'Proposal-side Codex doctor timed out or was cancelled; check the model-service address and proposal environment network.'
-        : 'Proposal-side Codex doctor could not complete; check Codex configuration, credentials and the proposal environment network.',
+        : 'Proposal-side Codex doctor could not complete. Check the login and configuration in the ARSI Codex home (ARSI_CODEX_HOME, default ~/.arsi/codex) and the proposal network.',
     );
   } finally {
     await rm(directory, { recursive: true, force: true });
@@ -311,7 +317,7 @@ async function runCodexDiagnostics(
     Object.values(checks).some((check) => object(check).status === 'error')
   )
     throw new Error(
-      'Proposal-side Codex doctor reported a health or model-service failure; check Codex configuration, credentials and network.',
+      'Proposal-side Codex doctor reported a health or model-service failure. Check the login and configuration in the ARSI Codex home (ARSI_CODEX_HOME, default ~/.arsi/codex) and the proposal network.',
     );
   const reachability = checks['network.provider_reachability'];
   if (reachability && object(reachability).status === 'ok') {

@@ -294,12 +294,12 @@ settings:
 
 ### 原生 CLI 后端
 
-- **用户负责准备环境**：安装或更新所选 CLI，并在 Recipe 中选择对应的 Agent 后端。使用启动 RSI 的同一系统用户完成 CLI 登录或模型服务配置，再通过 CLI 确认模型可用。已有配置可直接沿用，无需在 Recipe 中重复填写 API 地址和密钥。
+- **用户负责准备环境**：安装或更新所选 CLI，并在 Recipe 中选择对应的 Agent 后端。使用启动 RSI 的同一系统用户完成 CLI 登录或模型服务配置，再通过 CLI 确认模型可用。API 地址和密钥由 CLI 配置管理。
 - **RSI** 准备工作区、提示词和会话，运行 CLI，校验结果，并清理临时文件和进程。
 
 | 后端                           | 安装与配置说明                                                                   | 登录或验证                                                                        | Recipe 的 `plugin` |
 | ------------------------------ | -------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- | ------------------ |
-| Codex                          | [官方文档](https://developers.openai.com/codex/cli/)                             | `codex login` 登录，`codex login status` 检查；运行 `codex` 验证模型              | `agent.codex`      |
+| Codex                          | [官方文档](https://developers.openai.com/codex/cli/)                             | [配置 ARSI 的 Codex 会话目录](#codex-会话目录) 并在该目录验证模型可用             | `agent.codex`      |
 | Claude Code 2.1.248 或更高版本 | [官方文档](https://code.claude.com/docs/en/setup)                                | `claude auth login` 登录，`claude auth status` 检查；运行 `claude` 验证模型       | `agent.claudecode` |
 | DSH                            | [官方文档](https://github.com/deepseek-ai/deepseek-harness/tree/master/apps/cli) | 配置 headless profile 后，运行 `dsh --profile headless "Reply with OK."` 验证模型 | `agent.dsh`        |
 | OpenCode V2                    | [官方文档](https://opencode.ai/docs/cli/)；`npm install -g @opencode/cli`        | 运行 `opencode` 配置并验证模型                                                    | `agent.opencode`   |
@@ -343,6 +343,46 @@ RSI 保留共有的 `-`、`--`、`-h`、`--help`、`-V` 和 `--version`。下列
 | DSH         | `--profile`、`--from-default-profile`、`--patch`、`--json`、`--dump-config`、`--dump-config-schema`、`--dump-default-config`。                                                                                                                                                                                                                                                                                                                                                                   |
 | OpenCode V2 | `--standalone` / `--no-standalone`、`--server`、`--format`、`--archived` / `--no-archived`、`--wizard`、`--completions`、`-v`。帮助和版本选项也不能通过短参数组合传入。                                                                                                                                                                                                                                                                                                                          |
 | TRAE CLI    | `-v`、`-w` / `--worktree`、`--stdio`、`--listen`、`--ws-*`、`--session-source`、`--code-mode-host` 以及 `daemon`、`proxy`、`generate-ts`、`generate-json-schema` 和 `help` 子命令。配置覆盖中保留 `approval_policy`、`sandbox_mode`、`sandbox_workspace_write`、`project_root_markers`、`agents` 及其子项。                                                                                                                                                                                      |
+
+#### Codex 会话目录
+
+新实验中的 `agent.codex` 默认把原生会话保存在 `~/.arsi/codex`。ARSI 只为自己启动的 Codex 子进程设置 `CODEX_HOME` 和 `CODEX_SQLITE_HOME`，包括 Doctor 检查。这样，Memory、Watchdog 等会话不会出现在你平时使用的 Codex 桌面端。已有的桌面会话保留原样。评测端 Solver 单独配置。
+
+**首次运行前**，请用启动 ARSI 的系统用户，在该目录配置模型服务或登录。ARSI 不会从个人 Codex 目录复制凭据、配置或技能。如果使用自定义目录，请替换下面命令里的默认路径。
+
+macOS 或 Linux 用户可以执行以下命令。
+
+```sh
+(
+  export CODEX_HOME="$HOME/.arsi/codex"
+  export CODEX_SQLITE_HOME="$CODEX_HOME"
+  umask 077
+  mkdir -p "$CODEX_HOME"
+  codex login
+  codex login status
+)
+```
+
+PowerShell 用户可以执行以下命令。
+
+```powershell
+$previousHome = $env:CODEX_HOME
+$previousDb = $env:CODEX_SQLITE_HOME
+try {
+  $env:CODEX_HOME = Join-Path $HOME '.arsi/codex'
+  $env:CODEX_SQLITE_HOME = $env:CODEX_HOME
+  New-Item -ItemType Directory -Force -Path $env:CODEX_HOME | Out-Null
+  codex login
+  codex login status
+} finally {
+  $env:CODEX_HOME = $previousHome
+  $env:CODEX_SQLITE_HOME = $previousDb
+}
+```
+
+如需更换目录，请在启动 ARSI 的环境中把 `ARSI_CODEX_HOME` 设为绝对路径。要沿用日常 Codex 配置并共享会话列表，请在新实验开始前设置 `ARSI_CODEX_HOME=inherit`。
+
+ARSI 锁定实验时会记录选定的目录或 `inherit`。请保留该目录，供重试和补交使用。升级前已锁定的实验恢复时沿用 `inherit`。使用该模式时，请保留原系统用户的 Codex 环境。
 
 ### Agent 权限
 
@@ -456,4 +496,4 @@ Recipe 中省略的绑定配置会先继承 Policy 默认值。下表的“缺�
 | Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedBytes`     | 契约支持时，限制这次编辑的变更文件内容总大小，单位字节。                                                | 不增加这次编辑的字节数上限；Target 等已有约束仍生效。                             |
 | Policy 调用步骤                                 | `steps[].with.editConstraints.maxChangedSubtrees`  | 候选编辑最多涉及多少个 Target 条目对应的文件或目录范围。                                                | 不限制这次编辑涉及的 Target 条目数量。                                            |
 
-搜索行为沿用 Codex 原生配置。含专家角色的调用保留父 rollout，供完整上下文的原生委派使用；无角色调用仍使用临时线程。已确认且清理完成的起服失败可被拒绝后继续；SDK 评测失败、取消或清理不明会停止实验。
+搜索行为沿用 Codex 原生配置。含专家角色的调用会保留父线程，供原生委派使用。需要恢复或可能触发补交的调用也会保留线程。其余调用使用临时线程。已确认且清理完成的起服失败可被拒绝后继续；SDK 评测失败、取消或清理不明会停止实验。

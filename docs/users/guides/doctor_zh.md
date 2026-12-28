@@ -26,6 +26,8 @@ arsi doctor agent codex --model <id> --json
 
 可以使用 `codex` 或 `agent.codex` 等短名或完整 ID。检查单个 Agent 时可通过 `--executable <path>` 指定可信的 CLI。仅 Codex 支持 `--model`，从 `codex debug models` 读取可见模型 ID。可追加 ID 检查是否精确匹配。指定的可执行文件缺失、指定 ID 未列出或模型目录查询失败时，退出码非零。两条命令都支持 `--json`，均不验证登录状态、额度或推理权限。检查具体配置时，请在执行环境中对 Recipe 运行 doctor。
 
+Codex 模型目录查询、工作区检查和原生诊断都使用[新实验的 Codex 会话目录](configuration_zh.md#codex-会话目录)。如果桌面端已登录但 Doctor 报错，请检查该目录下的配置和登录状态。
+
 ### Node.js SDK
 
 ```js

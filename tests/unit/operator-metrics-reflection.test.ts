@@ -90,7 +90,7 @@ test('metrics proposals use Strategy revisions after each measured Session', asy
             join(strategy, 'prompts-triton/diagnose-metrics.md'),
             advice[summaries.length - 1]!,
           );
-          const parameters = join(strategy, 'strategy.bindings.json');
+          const parameters = join(strategy, 'config.json');
           const values = object(JSON.parse(await readFile(parameters, 'utf8')));
           const config = object(
             object(object(values.bindings).proposer).config,

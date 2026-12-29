@@ -28,7 +28,11 @@ import {
   defineContract,
   type PluginContract,
 } from '../../contracts/contract.js';
-import { parseConfig, validate } from '../../shared/schema.js';
+import {
+  parseConfig,
+  validate,
+  validateResolved,
+} from '../../shared/schema.js';
 import { json, digest, object } from '../../shared/json.js';
 import {
   agentExecutionTimeoutMs,
@@ -143,12 +147,14 @@ export class Registry {
     const create = async (
       config: JsonObject,
       services: RuntimeContext,
+      resolved = false,
     ): Promise<Operation> => {
       json(config);
       const configuration = parseConfig<C>(
         definition.configSchema,
         config,
         'plugin config',
+        resolved ? validateResolved : validate,
       );
       const timeoutMs =
         contract.id === agentContract.id
@@ -198,7 +204,12 @@ export class Registry {
     };
     const registration: Registration = {
       definition: registered,
-      createManaged: create,
+      createManaged: (config, context) =>
+        create(
+          config,
+          context,
+          !!context.bindingId && !context.bindingId.startsWith('_'),
+        ),
       implementationId:
         definition.implementationDigest ??
         digest({

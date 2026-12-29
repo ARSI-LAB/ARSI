@@ -12,30 +12,16 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import {
-  lstat,
-  realpath,
-  mkdir,
-  mkdtemp,
-  readFile,
-  rename,
-  rm,
-} from 'node:fs/promises';
-import { basename, dirname, join, posix, resolve, sep } from 'node:path';
-import type { JsonObject, JsonSchema } from '../../contracts/json.js';
+import { mkdir, mkdtemp, readFile, rename, rm } from 'node:fs/promises';
+import { basename, dirname, join, resolve } from 'node:path';
+import type { JsonObject } from '../../contracts/json.js';
 import type { StrategyPermissionsDeclaration } from '../../contracts/recipe.js';
 import { digest, object, string, freezeSnapshot } from '../../shared/json.js';
 import { readPolicyDocument } from './document.js';
 import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
-import {
-  compareFilePaths,
-  configPathFields,
-  isResourceUrl,
-} from '../../shared/paths.js';
-import { readArtifactFiles } from '../storage/index.js';
-import { pointerParent } from './config.js';
-import { mergeDeclarations, type Binding } from './binding.js';
+import { mergeDeclarations } from './binding.js';
+import { readStrategyConfig } from './strategy-config.js';
 import {
   checkDependencyEdit,
   checkStrategyTypes,
@@ -48,8 +34,6 @@ import {
   materializeStrategy,
   readStrategyFiles,
   strategyLayout,
-  strategyFile,
-  privateFile,
 } from './strategy-files.js';
 import type { StrategySource } from './strategy.js';
 export {
@@ -64,6 +48,7 @@ export interface StrategyDirectoryOptions {
   runtimeDirectory?: string;
   include?: readonly string[];
   exclude?: readonly string[];
+  systemPaths?: readonly string[];
   permissions?: StrategyPermissionsDeclaration;
   locked?: StrategySource;
   /** Retry with a caller-supplied directory must identify the original selection. */
@@ -79,6 +64,7 @@ export interface LoadedStrategy {
   registry: Registry;
   source: StrategySource;
   config: JsonObject;
+  resolved: boolean;
 }
 
 function strategyRequest(
@@ -93,10 +79,6 @@ function strategyRequest(
   });
 }
 
-export function logicalPluginId(id: string): string {
-  return id.replace(/^local\.(.+)\.[0-9a-f]{16}$/, '$1');
-}
-
 function fields(data: unknown, label: string): Record<string, unknown> {
   if (!data || typeof data !== 'object' || Array.isArray(data))
     throw new Error(label + ' must be an object');
@@ -108,6 +90,7 @@ async function defaultsFor(
   registry: Registry,
   revision: string,
   application: JsonObject,
+  implementations: Map<string, string>,
 ): Promise<JsonObject> {
   const raw =
     typeof source === 'function'
@@ -158,6 +141,7 @@ async function defaultsFor(
         registerStrategyPlugin(registry, id, plugin, revision);
       local.set(id, plugin);
     }
+    implementations.set('local.' + logical, id);
     result[name] = { plugin: id, config };
   }
   return result;
@@ -185,7 +169,12 @@ async function loadDefinition(
   registry: Registry,
   content: string,
   options: StrategyDirectoryOptions,
-): Promise<{ policy: Policy; config: JsonObject; declarationDigest: string }> {
+): Promise<{
+  policy: Policy;
+  config: JsonObject;
+  resolved: boolean;
+  declarationDigest: string;
+}> {
   const path = join(root, entry);
   const directory = dirname(path);
   const configFile = join(directory, 'definition.yaml');
@@ -203,17 +192,24 @@ async function loadDefinition(
   };
   const embedded = policy.bindings ?? defaults.bindings;
   const application = options.application ?? {};
-  const inline = await defaultsFor(embedded, registry, content, application);
+  const implementations = new Map<string, string>();
+  const inline = await defaultsFor(
+    embedded,
+    registry,
+    content,
+    application,
+    implementations,
+  );
   const bindings = await defaultsFor(
     module.bindings,
     registry,
     content,
     application,
+    implementations,
   );
-  const effectiveFile = join(directory, 'strategy.bindings.json');
-  const saved = (await exists(effectiveFile))
-    ? object(JSON.parse(await readFile(effectiveFile, 'utf8')))
-    : {};
+  const saved = await readStrategyConfig(directory, implementations);
+  if (options.parent && !saved)
+    throw new Error('A Strategy revision requires config.json');
   // Explicit module and exported overrides originate at the entry, even when
   // a static default came from a nested schema document.
   const refreshOrigins = (value: JsonObject, path: string): void => {
@@ -233,7 +229,9 @@ async function loadDefinition(
   )
     refreshOrigins(inline, '/defaults/bindings');
   refreshOrigins(bindings, '/defaults/bindings');
-  refreshOrigins(object(saved.bindings ?? {}), '/defaults/bindings');
+  if (saved)
+    for (const key of origins.keys())
+      if (key.startsWith('/defaults/bindings/')) origins.delete(key);
   // A locked source may include additional Recipe overrides. Check the module's
   // evaluated declarations separately so they cannot drift on the next import.
   const evaluated = mergeBindings(inline, bindings);
@@ -246,7 +244,7 @@ async function loadDefinition(
   const declarationDigest = digest(
     object({ ...values, defaults: { ...defaults, bindings: evaluated } }),
   );
-  const selected = mergeBindings(evaluated, object(saved.bindings ?? {}));
+  const selected = saved?.bindings ?? evaluated;
   const required = object(policy.require ?? metadata.require ?? {});
   for (const [name, raw] of Object.entries(selected)) {
     const binding = object(raw);
@@ -263,18 +261,17 @@ async function loadDefinition(
         ...metadata,
         ...definition,
         require: required,
+        ...(options.locked?.manifest.declaration
+          ? object(options.locked.manifest.declaration)
+          : {}),
         defaults: { ...defaults, bindings: selected },
       },
       path,
       registry,
       origins,
     ),
-    config: mergeDeclarations(
-      object(policy.config ?? {}),
-      object(saved.config ?? {}),
-      directory,
-      directory,
-    ).value,
+    resolved: !!saved,
+    config: saved?.policy ?? object(policy.config ?? {}),
   };
 }
 
@@ -302,7 +299,12 @@ export async function loadStrategyDirectory(
     );
   const layout = options.locked
     ? strategyLayout(options.locked)
-    : await readStrategyFiles(directory, options.include, options.exclude);
+    : await readStrategyFiles(
+        directory,
+        options.include,
+        options.exclude,
+        options.systemPaths,
+      );
   const { entry, tree } = layout;
   const permission = options.permissions?.dependencies ?? 'locked';
   if (options.locked && options.locked.manifest.permission !== permission)
@@ -365,19 +367,15 @@ export async function loadStrategyDirectory(
     const implementation = digest(
       tree.files.filter(
         (f) =>
-          !f.path.endsWith('strategy.bindings.json') &&
+          !f.path.endsWith('config.json') &&
           !f.path.split('/').includes('recipe-resources'),
       ),
     );
-    const { policy, config, declarationDigest } = await loadDefinition(
-      root,
-      entry,
-      view,
-      implementation,
-      options,
-    );
+    const { policy, config, resolved, declarationDigest } =
+      await loadDefinition(root, entry, view, implementation, options);
     if (
       options.locked &&
+      !options.locked.manifest.declaration &&
       options.locked.manifest.declarationDigest !== declarationDigest
     )
       throw new Error(
@@ -403,7 +401,13 @@ export async function loadStrategyDirectory(
       throw new Error(
         'Strategy identity or dependency permission differs from the locked version',
       );
-    return { policy, registry: view, source: freezeSnapshot(source), config };
+    return {
+      policy,
+      registry: view,
+      source: freezeSnapshot(source),
+      config,
+      resolved,
+    };
   } catch (error) {
     await view.dispose();
     throw error;
@@ -427,114 +431,5 @@ export async function restoreStrategyDirectory(
     runtimeDirectory,
     locked: source,
     permissions: { dependencies: permission },
-  });
-}
-
-/** Keep Recipe overrides editable alongside the original default declarations.
- * Only schema-marked resources from business bindings and Policy are captured.
- */
-export async function recordStrategyOverrides(
-  source: StrategySource,
-  directory: string,
-  policy: Policy,
-  configuration: JsonObject,
-  bindings: Readonly<Record<string, Binding>>,
-  overrides: JsonObject,
-): Promise<StrategySource> {
-  if (!Object.keys(configuration).length && !Object.keys(overrides).length)
-    return source;
-  const { entry, tree } = strategyLayout(source);
-  const path = posix.join(posix.dirname(entry), 'strategy.bindings.json');
-  const files = new Map(tree.files.map((file) => [file.path, file]));
-  const prior = files.get(path);
-  const previous = prior
-    ? object(JSON.parse(Buffer.from(prior.base64, 'base64').toString('utf8')))
-    : {};
-  async function capture(
-    name: string,
-    config: JsonObject,
-    schema: JsonSchema,
-  ): Promise<void> {
-    for (const field of configPathFields(schema, config)) {
-      if (isResourceUrl(field.reference) || field.reference.includes('${'))
-        continue;
-      const original = resolve(directory, field.reference);
-      // Missing paths are reported by definition locking, when resources are required.
-      if (!(await exists(original))) continue;
-      if (
-        (await realpath(original)) !== original ||
-        privateFile(basename(original)) ||
-        original
-          .split(sep)
-          .some((name) =>
-            ['.ssh', '.aws', '.kube', '.docker', '.gnupg'].includes(name),
-          ) ||
-        /(?:^|[\\/])\.rsi[\\/](?:experiments|workspaces|artifacts)(?:[\\/]|$)/.test(
-          original,
-        )
-      )
-        throw new Error('Invalid Strategy resource ' + name + field.pointer);
-      const stat = await lstat(original);
-      if (field.kind === 'file' ? !stat.isFile() : !stat.isDirectory())
-        throw new Error('Invalid Strategy resource ' + name + field.pointer);
-      const items = stat.isDirectory()
-        ? await readArtifactFiles(original)
-        : [
-            {
-              path: basename(original),
-              mode: stat.mode & 0o777,
-              base64: (await readFile(original)).toString('base64'),
-            },
-          ];
-      const folder = posix.join(
-        'recipe-resources',
-        digest({ name, pointer: field.pointer }).slice(0, 24),
-      );
-      const prefix = posix.join(posix.dirname(entry), folder);
-      for (const key of files.keys())
-        if (key.startsWith(prefix + '/')) files.delete(key);
-      for (const item of items) {
-        if (item.path.split('/').some(privateFile)) continue;
-        const target = posix.join(prefix, item.path);
-        files.set(
-          target,
-          strategyFile(target, Buffer.from(item.base64, 'base64'), item.mode),
-        );
-      }
-      const { parent, key } = pointerParent(config, field.pointer);
-      const reference = stat.isDirectory()
-        ? folder
-        : posix.join(folder, basename(original));
-      if (Array.isArray(parent)) parent[Number(key)] = reference;
-      else parent[key] = reference;
-    }
-  }
-  const config = structuredClone(configuration);
-  await capture('policy', config, policy.configSchema);
-  const supplied = structuredClone(overrides);
-  for (const [name, entry] of Object.entries(supplied)) {
-    await capture(
-      name,
-      object(object(entry).config ?? {}),
-      bindings[name]!.definition.configSchema,
-    );
-  }
-  const data = {
-    config: mergeDeclarations(object(previous.config ?? {}), config, '.', '.')
-      .value,
-    bindings: mergeBindings(object(previous.bindings ?? {}), supplied),
-  };
-  files.set(
-    path,
-    strategyFile(path, Buffer.from(JSON.stringify(data, null, 2) + '\n')),
-  );
-  const { revision: _revision, ...body } = source.manifest;
-  body.tree = {
-    kind: 'file-tree',
-    files: [...files.values()].sort(compareFilePaths),
-  };
-  return freezeSnapshot({
-    request: source.request,
-    manifest: { ...body, revision: 'revision-' + digest(body) },
   });
 }

@@ -164,7 +164,9 @@ permissions: { dependencies: locked }
 
 目录只需提供 `policy.ts`。可用 `bindings.ts` 声明业务插件，`definition.yaml` 仅存放静态元数据。`include` 加入共享文件或目录，`exclude` 支持路径模式。Runtime 不读取 `.gitignore` 来选择文件，自动跳过版本控制、安装目录、构建产物和常见凭据文件。不要放入实验数据或密钥，使用环境变量引用。禁止符号链接。
 
-Recipe 覆盖在创建初始版本时合并一次。对象逐字段合并，数组、标量和 `null` 整体替换，更换插件会清空旧配置。资源路径相对于声明它的文件。导出目录内的 `strategy.bindings.json` 保存可修改的覆盖项。共享目录存在时，`strategy.layout.json` 指向入口。
+Recipe 覆盖在创建初始版本时合并一次。对象逐字段合并，数组、标量和 `null` 整体替换，更换插件会清空旧配置。资源路径相对于声明它的文件。共享目录存在时，`strategy.layout.json` 指向入口。
+
+Runtime 将完整生效配置写入 `policy.ts` 旁的 `config.json`。`policy` 保存策略配置，`bindings` 下的每个绑定包含 `plugin` 和 `config`。本地插件使用 `local.<id>`，已注册插件使用注册 ID。修改导出的 Strategy 或 Reflection 草稿时，直接编辑 `config.json`。TypeScript 和 Schema 默认值仅用于初始化，删除的配置项不会自动补回。更换实现时同步调整绑定和配置。本地资源必须位于导出的目录树内。
 
 在 Strategy 自己的 `package.json` 内声明 npm 依赖。Node.js 内置模块和 `arsi/policy` 无需声明。默认按冻结的 `pnpm-lock.yaml` 安装。使用 `registry` 允许从已配置的仓库更新依赖，使用 `unrestricted` 进一步允许其他来源及生命周期脚本。每个版本独立安装。安装权限不限制 Node.js 的原生文件、网络和子进程访问。
 

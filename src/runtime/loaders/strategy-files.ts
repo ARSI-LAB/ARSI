@@ -127,7 +127,7 @@ function checkContent(
   bytes: Buffer,
   secrets: readonly string[],
 ): void {
-  if (/(?:^|\/)strategy\.bindings\.json$/.test(name))
+  if (/(?:^|\/)config\.json$/.test(name))
     checkOverrides(JSON.parse(bytes.toString('utf8')));
   if (
     secrets.some((s) => bytes.includes(s)) ||
@@ -168,6 +168,7 @@ export async function readStrategyFiles(
   path: string,
   include: readonly string[] = [],
   exclude: readonly string[] = [],
+  systemPaths: readonly string[] = [],
 ): Promise<SourceLayout> {
   const directory = resolve(path);
   if (
@@ -207,7 +208,7 @@ export async function readStrategyFiles(
   const files: FileTreeFile[] = [];
   const secrets = secretValues();
   const visit = async (file: string): Promise<void> => {
-    if (seen.has(file)) return;
+    if (seen.has(file) || systemPaths.some((base) => child(base, file))) return;
     seen.add(file);
     const path = local(base, file);
     const rel = local(directory, file);

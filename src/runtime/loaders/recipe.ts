@@ -23,6 +23,7 @@ import {
   isHarnessEvaluation,
 } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
 import type { NativeInputs } from './native-inputs.js';
+import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { basename, dirname, resolve } from 'node:path';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
@@ -46,18 +47,17 @@ import {
 import type { RuntimeEvolutionKind } from '../../contracts/runtime-evolution.js';
 import { selectAgentRef } from './agent-binding.js';
 import type { StrategySource } from './strategy.js';
-import { Binding, mergeDeclarations } from './binding.js';
-import { resolveConfig, resolvePaths } from './config.js';
+import { Binding } from './binding.js';
+import { resolveConfig } from './config.js';
 import {
   inspectHarnessBinding,
   prepareHarnessRecipe,
 } from './harness-recipe.js';
 import { shorthandIdentity } from './greedy-recipe.js';
 import { readYaml } from '../../shared/yaml.js';
-import {
-  loadStrategyDirectory,
-  recordStrategyOverrides,
-} from './strategy-directory.js';
+import { loadStrategyDirectory } from './strategy-directory.js';
+
+import { resolveStrategyConfig, sealStrategy } from './strategy-config.js';
 
 export interface RecipeLoadOptions {
   localRegistry?: Registry;
@@ -289,6 +289,37 @@ export class Recipe {
       resolve(location) !== resolve(options.expectedStrategyDirectory)
     )
       throw new Error('The Recipe selects a different Policy');
+    // A Policy may share a directory with the Recipe. System inputs never belong
+    // in the editable source tree handed to a Reflection agent or exported.
+    const systemPaths = [sourcePath];
+    for (const [section, field] of [
+      ['watchdog', 'promptFile'],
+      ['memory', 'configFile'],
+      ['reflection', 'configFile'],
+    ] as const) {
+      const item = data[section];
+      if (item && typeof item === 'object') {
+        const file = object(item)[field];
+        if (typeof file === 'string')
+          systemPaths.push(resolve(directory, file));
+      }
+    }
+    for (const declaration of [
+      data.application,
+      data.evaluationProtocol && object(data.evaluationProtocol).evaluator,
+    ]) {
+      if (!declaration) continue;
+      const { plugin, config } = object(declaration);
+      const definition = trustedRegistry.get(string(plugin));
+      const params = object(config ?? {});
+      for (const field of [
+        ...configPathFields(definition.configSchema, params),
+        ...(definition.evaluationResources?.(params) ?? []),
+      ]) {
+        if (!isResourceUrl(field.reference))
+          systemPaths.push(resolve(directory, field.reference));
+      }
+    }
     const loaded = options.policy
       ? undefined
       : await loadStrategyDirectory(location, registry, {
@@ -296,6 +327,7 @@ export class Recipe {
           runtimeDirectory: runtime,
           application: object(data.application),
           provided,
+          systemPaths,
           permissions,
           locked: options.lockedStrategy,
           verifySelection: selectedPolicy.path !== undefined,
@@ -318,24 +350,20 @@ export class Recipe {
         throw new Error(
           `recipe.policy.id: registered ${policyId} selects Policy ${policy.id}`,
         );
-      const policyConfig = mergeDeclarations(
-        loaded?.config ?? {},
-        object(selectedPolicy.config ?? {}, 'recipe.policy.config'),
-        policy.directory,
-        directory,
-      );
-      validate(policy.configSchema, policyConfig.value, 'recipe.policy.config');
-      const resolvedPolicyConfig = resolvePaths(
-        policyConfig.value,
-        policy.configSchema,
-        policyConfig.directory,
-      );
+      const { policyConfig: resolvedPolicyConfig, bindings } =
+        resolveStrategyConfig(
+          policy,
+          registry,
+          loaded?.config ?? {},
+          loaded?.resolved ?? !!options.lockedStrategy,
+          {
+            config: object(selectedPolicy.config ?? {}, 'recipe.policy.config'),
+            bindings: provided,
+            directory,
+          },
+        );
       const policyInput = structuredClone(
         object(selectedPolicy.input ?? {}, 'recipe.policy.input'),
-      );
-      const defaults = object(
-        policy.defaults.bindings ?? {},
-        'policy.defaults.bindings',
       );
       const security: TrustOptions = {};
       if (data.evaluationProtocol !== undefined)
@@ -360,12 +388,6 @@ export class Recipe {
       const graderResources = protocol
         ? await graderDigest(protocol, trustedRegistry)
         : undefined;
-      for (const name of [...Object.keys(defaults), ...Object.keys(provided)]) {
-        if (!Object.hasOwn(policy.requirements, name))
-          throw new Error(
-            `Binding ${name} is not declared in Policy ${policy.id} require`,
-          );
-      }
       const application = Binding.resolve({
         name: 'application',
         required: applicationContract,
@@ -373,16 +395,6 @@ export class Recipe {
         override: { declaration: data.application, directory },
       });
       const applicationData = application.toJSON();
-      const bindings: Record<string, Binding> = {};
-      for (const name of Object.keys(policy.requirements)) {
-        bindings[name] = Binding.fromPolicy(
-          name,
-          policy,
-          registry,
-          provided,
-          directory,
-        );
-      }
       // Policy defaults and Recipe overrides have now been merged.
       const evaluator = bindings.evaluator;
       if (
@@ -452,13 +464,13 @@ export class Recipe {
       });
       const strategySource =
         loaded && !options.lockedStrategy && !options.diagnoseResources
-          ? await recordStrategyOverrides(
+          ? await sealStrategy(
               loaded.source,
-              directory,
               policy,
-              object(selectedPolicy.config ?? {}),
+              registry,
+              resolvedPolicyConfig,
               bindings,
-              provided,
+              true,
             )
           : options.lockedStrategy;
       return new Recipe({

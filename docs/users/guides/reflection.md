@@ -16,7 +16,7 @@ reflection: true
 
 This authorizes trusted code, including generated revisions, to run in the experiment worker with its native host permissions. Use an isolated host for code you cannot trust. The dependency installer defaults to `permissions.dependencies: locked`. Changing the install policy requires a separate explicit grant in the Recipe. See [configuration](configuration.md).
 
-Business bindings can reuse the managed services authorized at startup. Runtime checks their addresses and credential references together when checking, activating or restoring a revision. Binding factories must return the same declarations for a locked version. These checks apply to managed calls. Native Node.js access still runs with host permissions.
+Business bindings can reuse the managed services authorized at startup. Runtime checks their addresses and credential references together when checking, activating or restoring a revision. Reloading modules must provide the selected implementations. Runtime uses the saved configuration even if a factory now returns different defaults. These checks apply to managed calls. Native Node.js access still runs with host permissions.
 
 ## Configure timing and evidence
 

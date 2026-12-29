@@ -707,3 +707,76 @@ test('the same source cannot silently re-evaluate its binding factory with diffe
     /declarations changed/,
   );
 });
+
+test('a sealed Strategy uses the editable config even when defaults and factory output change', async (t) => {
+  const { root, directory, load, registry, runtimeDirectory } = await setup(t);
+  const setting = join(root, 'current-value');
+  await writeFile(setting, 'original');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+ export default {id:'policy.config',config:{count:2},configSchema:{type:'object',properties:{count:{type:'number'},enabled:{type:'boolean',default:true}}},async run(){return {}}};
+ `,
+  );
+  await writeFile(
+    join(directory, 'bindings.ts'),
+    `
+ import {readFileSync} from 'node:fs';
+ export default ()=>({worker:{plugin:{id:'worker',configSchema:{type:'object',properties:{size:{type:'number',default:4}}},async execute(){return {}}},config:{model:readFileSync(${JSON.stringify(setting)},'utf8')}}});
+ `,
+  );
+  const created = await load({
+    policy: { path: './search', config: { count: 3 } },
+  });
+  const { exportStrategyDirectory, restoreStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  const { directory: copy } = await exportStrategyDirectory(
+    created.strategySource!,
+    join(root, 'copy'),
+  );
+  const config = join(copy, 'config.json');
+  assert.deepEqual(JSON.parse(await readFile(config, 'utf8')), {
+    policy: { count: 3, enabled: true },
+    bindings: {
+      worker: {
+        plugin: 'local.worker',
+        config: { size: 4, model: 'original' },
+      },
+    },
+  });
+  await writeFile(setting, 'new');
+  const restored = await restoreStrategyDirectory(
+    created.strategySource!,
+    registry,
+    runtimeDirectory,
+  );
+  t.after(() => restored.registry.dispose());
+  assert.deepEqual(restored.config, { count: 3, enabled: true });
+  assert.equal(
+    JSON.stringify(restored.policy.defaults.bindings).includes('original'),
+    true,
+  );
+  await writeFile(
+    config,
+    JSON.stringify({
+      policy: {},
+      bindings: { other: { plugin: 'local.worker', config: {} } },
+    }),
+  );
+  const edited = await load({ policy: { path: copy } });
+  assert.deepEqual(edited.policyConfig, {});
+  assert.deepEqual(Object.keys(edited.bindings), ['other']);
+  assert.deepEqual(edited.bindings.other.config, {});
+  await writeFile(
+    config,
+    JSON.stringify({
+      policy: {},
+      bindings: { other: { plugin: 'local.unknown', config: {} } },
+    }),
+  );
+  await assert.rejects(
+    load({ policy: { path: copy } }),
+    /missing local implementation/,
+  );
+});

@@ -188,7 +188,7 @@ for (const scenario of ['generic', 'scenario', 'clock rollback']) {
               if (reflections !== 1)
                 return { text: 'No further prompt changes' };
               const strategy = join(cwd, 'candidate/parameter/agent');
-              const file = join(strategy, 'strategy.bindings.json');
+              const file = join(strategy, 'config.json');
               const settings = object(JSON.parse(await readFile(file, 'utf8')));
               const bindings = object(settings.bindings);
               const proposer = object((bindings.proposer ??= {}));

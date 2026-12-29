@@ -274,13 +274,21 @@ test('changing a business Evaluator during a Session handoff preserves the locke
               const tree = {
                 ...original,
                 files: original.files.filter(
-                  (file) =>
-                    !['policy.ts', 'strategy.bindings.json'].includes(
-                      file.path,
-                    ),
+                  (file) => !['policy.ts', 'config.json'].includes(file.path),
                 ),
               };
+              assert.ok(
+                !original.files.some((f) =>
+                  ['recipe.yaml', 'reflection.yaml'].includes(f.path),
+                ),
+              );
               const sources = {
+                'config.json': JSON.stringify({
+                  policy: {},
+                  bindings: {
+                    evaluator: { plugin: 'local.evaluator', config: {} },
+                  },
+                }),
                 'policy.ts': `import { definePolicy } from 'arsi/policy';
                 export default definePolicy({
                   id: 'test.policy',

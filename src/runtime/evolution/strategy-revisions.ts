@@ -25,13 +25,15 @@ import {
 } from '../../contracts/models/file-tree.js';
 import { object, string, digest, json } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
-import { Binding } from '../loaders/binding.js';
-import { resolvePaths } from '../loaders/config.js';
+import {
+  pluginSelector,
+  resolveStrategyConfig,
+  sealStrategy,
+} from '../loaders/strategy-config.js';
 import type { Recipe } from '../loaders/recipe.js';
 import type { StrategySource } from '../loaders/strategy.js';
 import {
   loadStrategyDirectory,
-  logicalPluginId,
   type LoadedStrategy,
 } from '../loaders/strategy-directory.js';
 import {
@@ -71,35 +73,37 @@ export class StrategyRevisions {
     strategyLayout(source);
     return source;
   }
-  private resolve(loaded: LoadedStrategy) {
+  private async resolve(loaded: LoadedStrategy) {
     const { policy, registry } = loaded;
     if (policy.id !== this.recipe.policy.id)
       throw new Error('Changing the registered Policy ID is not allowed');
-    const bindings: Record<string, BindingData> = {};
-    for (const name of Object.keys(policy.requirements)) {
-      const binding = Binding.fromPolicy(
+    const { policyConfig: config, bindings: resolved } = resolveStrategyConfig(
+      policy,
+      registry,
+      loaded.config,
+      loaded.resolved,
+    );
+    const bindings: Record<string, BindingData> = Object.fromEntries(
+      Object.entries(resolved).map(([name, binding]) => [
         name,
-        policy,
-        registry,
-        {},
-        policy.directory,
-      );
-      bindings[name] = binding.toJSON();
-    }
+        binding.toJSON(),
+      ]),
+    );
     assertServiceAuthority(this.recipe, bindings, registry);
-    const value = structuredClone(loaded.config);
-    validate(policy.configSchema, value, 'policy.config');
     validate(
       policy.inputSchema,
       { ...policy.inputDefaults, ...this.recipe.policyInput },
       'policy.input',
     );
-    const config = resolvePaths(
-      value,
-      policy.configSchema,
-      () => policy.directory,
+    const source = await sealStrategy(
+      loaded.source,
+      policy,
+      registry,
+      config,
+      resolved,
+      false,
     );
-    return { bindings, config };
+    return { bindings, config, source };
   }
 
   async check(
@@ -133,8 +137,8 @@ export class StrategyRevisions {
         application: object(this.recipe.application.toJSON()),
       });
       try {
-        this.resolve(loaded);
-        return { source: loaded.source, changes };
+        const { source } = await this.resolve(loaded);
+        return { source, changes };
       } finally {
         await loaded.registry.dispose();
       }
@@ -160,7 +164,7 @@ export class StrategyRevisions {
     });
     try {
       const { policy } = loaded;
-      const { bindings, config } = this.resolve(loaded);
+      const { bindings, config } = await this.resolve(loaded);
       if (policy.implementation.kind !== 'strategy')
         throw new Error('Expected a Strategy');
       let snapshot: StrategySnapshot;
@@ -183,7 +187,7 @@ export class StrategyRevisions {
           const old = object(structuredClone(previous.bindings[name] ?? {}));
           const same =
             prior &&
-            logicalPluginId(prior.plugin) === logicalPluginId(binding.plugin);
+            pluginSelector(prior.plugin) === pluginSelector(binding.plugin);
           migrated[name] = migrate
             ? object(migrate(old), 'plugin state')
             : same

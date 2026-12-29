@@ -19,7 +19,7 @@ import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import type { PluginContract } from '../../contracts/contract.js';
 import type { OperationDefinition } from '../../contracts/operation.js';
 import { object, string, freezeSnapshot } from '../../shared/json.js';
-import { validate } from '../../shared/schema.js';
+import { validate, validateResolved } from '../../shared/schema.js';
 import type { Policy } from '../policy/policy.js';
 import { injectedBindings } from '../registry/strategy-plugin.js';
 import type { Registry } from '../registry/index.js';
@@ -39,6 +39,7 @@ export interface ResolveBindingOptions {
   registry: Registry;
   defaults?: BindingSource;
   override?: BindingSource;
+  resolved?: boolean;
 }
 
 const pointerPart = (part: string): string =>
@@ -140,6 +141,7 @@ export class Binding {
     registry: Registry,
     provided: JsonObject,
     recipeDirectory: string,
+    resolved = false,
   ): Binding {
     if (
       [
@@ -154,6 +156,7 @@ export class Binding {
     const defaults = object(policy.defaults.bindings ?? {});
     const binding = Binding.resolve({
       name,
+      resolved,
       required: policy.requirements[name]!,
       registry,
       ...(Object.hasOwn(defaults, name) && {
@@ -229,7 +232,11 @@ export class Binding {
         : (options.defaults?.resourceDirectory ?? fallbackDirectory),
       options.override?.directory ?? fallbackDirectory,
     );
-    validate(definition.configSchema, merged.value, `${label}.config`);
+    (options.resolved ? validateResolved : validate)(
+      definition.configSchema,
+      merged.value,
+      `${label}.config`,
+    );
     const config = resolvePaths(
       merged.value,
       definition.configSchema,

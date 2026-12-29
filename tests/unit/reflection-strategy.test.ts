@@ -55,7 +55,7 @@ for (const scenario of [
         : scenario === 'shared import'
           ? 'plugins/shared.ts'
           : scenario === 'business config'
-            ? 'strategy.bindings.json'
+            ? 'config.json'
             : 'policy.ts';
     const content =
       scenario === 'new plugin'
@@ -64,6 +64,7 @@ for (const scenario of [
           ? 'export const initial=10'
           : scenario === 'business config'
             ? JSON.stringify({
+                policy: {},
                 bindings: {
                   driver: { plugin: 'test.driver', config: { extra: true } },
                 },
@@ -95,6 +96,20 @@ for (const scenario of [
                   mode: 420,
                   base64: Buffer.from(content).toString('base64'),
                 });
+                if (scenario === 'new plugin') {
+                  const config = tree.files.find(
+                    (file) => file.path === 'config.json',
+                  )!;
+                  config.base64 = Buffer.from(
+                    JSON.stringify({
+                      policy: {},
+                      bindings: {
+                        driver: { plugin: 'test.driver', config: {} },
+                        newWorker: { plugin: 'local.extra', config: {} },
+                      },
+                    }),
+                  ).toString('base64');
+                }
                 if (scenario === 'unchecked') {
                   const bad = structuredClone(tree);
                   bad.files.at(-1)!.base64 = Buffer.from(

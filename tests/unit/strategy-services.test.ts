@@ -18,7 +18,10 @@ import test from 'node:test';
 import type { JsonObject } from '../../src/contracts/index.js';
 import { piDefinition } from '../../src/plugins/agent-pi/index.js';
 import { codexDefinition } from '../../src/plugins/agent-codex/index.js';
-import { assertServiceAuthority } from '../../src/runtime/evolution/strategy-services.js';
+import {
+  assertServiceAuthority,
+  serviceGrants,
+} from '../../src/runtime/evolution/strategy-services.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import type { Registry } from '../../src/runtime/registry/index.js';
 import { registerStrategyPlugin } from '../../src/runtime/registry/strategy-plugin.js';
@@ -54,7 +57,7 @@ test('R0 authorizes reuse of managed services without new credentials, endpoints
   const command = recipe.bindings.command!.toJSON();
   const driver = recipe.bindings.driver!.toJSON();
   const check = (binding: typeof model) =>
-    assertServiceAuthority(recipe, { renamed: binding }, view);
+    assertServiceAuthority(serviceGrants(recipe), { renamed: binding }, view);
   check({
     ...model,
     config: { ...model.config, model: 'alternate', timeoutMs: 20000 },

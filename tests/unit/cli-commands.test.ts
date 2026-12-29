@@ -204,6 +204,11 @@ test('CLI forwards run options and repeatable global plugin directories', async 
     resolve('recipe.yaml'),
     { id: undefined, resume: false, signal: context.signal },
   ]);
+  await runCommand(['run', '--id', 'experiment', '--resume'], context);
+  assert.deepEqual(run.mock.calls[2].arguments, [
+    '',
+    { id: 'experiment', resume: true, signal: context.signal },
+  ]);
 });
 
 test('CLI preserves errors thrown by command actions', async (t) => {

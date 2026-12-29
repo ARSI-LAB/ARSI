@@ -39,6 +39,7 @@ import { Registry } from '../../src/runtime/registry/index.js';
 import { configSchema as agentPiSchema } from '../../src/plugins/agent-pi/schema.js';
 import { Recipe } from '../../src/runtime/loaders/recipe.js';
 import { FileArtifacts } from '../../src/runtime/storage/index.js';
+import { restoreDefinition } from '../../src/runtime/manager/restore-definition.js';
 import { lockDefinition } from '../../src/runtime/manager/definition-lock.js';
 import { parseLockedConfig } from '../../src/runtime/evolution/schema.js';
 import { object } from '../../src/shared/json.js';
@@ -526,21 +527,18 @@ test('definition locks preserve evolution configurations, the library, Dreaming 
     f.registry.identity('agent.pi'),
   );
   await rm(join(f.recipeDir, 'memory.yaml'));
-  const recovered = await Recipe.fromJSON(locked.recipe, f.registry, {
-    sourcePath: recipe.sourcePath,
-    policy: recipe.policy,
-    lockedEvolution: true,
-    memory,
-    reflection,
-  });
-  const retried = await lockDefinition(
-    recovered,
+  const { recipe: recovered, definition: retried } = await restoreDefinition(
+    locked,
+    undefined,
+    undefined,
     f.registry,
     store,
+    join(f.root, '.rsi'),
     dir,
     { ref: 'retry-probe' },
-    locked,
+    new AbortController().signal,
   );
+  t.after(() => recovered.localRegistry?.dispose());
   assert.deepEqual(retried.memory, locked.memory);
   assert.equal(recovered.reflection?.evidenceView, 'training');
   assert.equal(recovered.reflection?.evidenceWindow, 'cumulative');

@@ -60,18 +60,23 @@ function authorities(
   return grants;
 }
 
-/** Only R0 business services may authorize a checked, activated or restored binding. */
-export function assertServiceAuthority(
-  recipe: Recipe,
-  bindings: Record<string, BindingData>,
-  registry: Registry,
-): void {
+/** Capture grants once. Later revisions can remove a binding without losing the original grant. */
+export function serviceGrants(recipe: Recipe): string[] {
   const allowed = new Set<string>();
   for (const [name, binding] of Object.entries(recipe.bindings)) {
     if (name.startsWith('_')) continue;
     for (const grant of authorities(binding.definition, binding.config))
       allowed.add(grant);
   }
+  return [...allowed].sort();
+}
+
+export function assertServiceAuthority(
+  grants: readonly string[],
+  bindings: Record<string, BindingData>,
+  registry: Registry,
+): void {
+  const allowed = new Set(grants);
   for (const [name, binding] of Object.entries(bindings)) {
     const requested = authorities(registry.get(binding.plugin), binding.config);
     if (requested.some((grant) => !allowed.has(grant)))

@@ -147,12 +147,10 @@ test('Manager locks startup resources and resumes completed or interrupted runs 
       /pause after resource read/,
     );
     assert.equal((await manager.get('interrupted')).status, 'cancelled');
-    await writeFile(prompt, 'edited before resume');
-    await assert.rejects(
-      manager.run(recipePath, { id: 'interrupted', resume: true }),
-      /cannot change bindings/,
-    );
-    await writeFile(prompt, 'after');
+    await rm(prompt);
+    await rm(recipePath);
+    await rm(strategy, { recursive: true });
+    await rm(join(root, '.rsi', 'strategies'), { recursive: true });
     const continued = await manager.run(recipePath, {
       id: 'interrupted',
       resume: true,

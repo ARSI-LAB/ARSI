@@ -14,7 +14,7 @@
 
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { writeFile, rm } from 'node:fs/promises';
+import { readFile, writeFile, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { StrategyHead } from '../../src/runtime/policy/strategy-head.js';
 import { digest, object } from '../../src/shared/json.js';
@@ -175,4 +175,66 @@ test('the committed Session wins over an interrupted attempt projection on resta
     'interrupted',
   );
   assert.equal((await StrategyHead.open(facts, 'test')).active?.completed, 1);
+});
+
+test('manual revisions validate resources and resume only the active implementation and configuration', async (t) => {
+  const f = await managerFixture(async () => ({}));
+  t.after(f.dispose);
+  const { manager } = f;
+  const root = manager.rootDirectory;
+  const file = join(root, 'recipe.yaml');
+  const target = join(root, 'replacement');
+  const marker = join(root, 'r0-loaded');
+  await writeFile(
+    join(root, 'policy.ts'),
+    `import {writeFileSync} from 'node:fs';
+ writeFileSync(${JSON.stringify(marker)},'loaded');
+ export default {id:'test.policy',require:{driver:'contract.test-driver'},async run(ctx){await ctx.checkpoint();throw new Error('end R0')}}`,
+  );
+  await assert.rejects(f.run(), /end R0/);
+  await manager.exportStrategy('test', target);
+  const resume = (replaceStrategy?: string) =>
+    manager.run(file, { id: 'test', resume: true, replaceStrategy });
+  await writeFile(
+    join(target, 'policy.ts'),
+    `import {definePolicy} from 'arsi/policy';
+ export default definePolicy({id:'test.policy',config:{count:21},state:{ran:false},async run(ctx){
+    if(!ctx.state.ran){ctx.state.ran=true;await ctx.checkpoint();throw new Error('end R1 attempt')}
+    return {policy:ctx.config,worker:await ctx.invoke('worker',{})};
+ }})`,
+  );
+  await writeFile(
+    join(target, 'bindings.ts'),
+    `import {definePlugin} from 'arsi/policy';
+ import {readFile} from 'node:fs/promises';
+ export default {worker:definePlugin({id:'reader',configSchema:{type:'object',required:['prompt'],properties:{prompt:{type:'string','x-rsi-path':'file'},limit:{type:'integer',default:10}}},
+   async execute(_input,ctx){return {prompt:await readFile(String(ctx.config.prompt),'utf8'),limit:ctx.config.limit??null}}
+ })}`,
+  );
+  const config = join(target, 'config.json');
+  const update = (prompt: string) =>
+    writeFile(
+      config,
+      JSON.stringify({
+        policy: {},
+        bindings: { worker: { plugin: 'local.reader', config: { prompt } } },
+      }),
+    );
+  await update('absent.md');
+  await assert.rejects(resume(target), /Invalid Strategy resource.*missing/);
+  await update(file);
+  await assert.rejects(resume(target), /outside the Strategy/);
+  await update('revised.md');
+  await writeFile(join(target, 'revised.md'), 'saved revision');
+  await assert.rejects(resume(target), /end R1 attempt/);
+  await rm(marker);
+  await rm(file);
+  await rm(join(root, 'policy.ts'));
+  await rm(target, { recursive: true });
+  await rm(join(root, '.rsi', 'strategies'), { recursive: true });
+  assert.deepEqual((await resume()).output, {
+    policy: {},
+    worker: { limit: null, prompt: 'saved revision' },
+  });
+  await assert.rejects(readFile(marker), { code: 'ENOENT' });
 });

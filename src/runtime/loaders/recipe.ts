@@ -34,7 +34,13 @@ import {
   type RecipeDeclaration,
 } from '../../contracts/recipe.js';
 import { applicationContract } from '../../contracts/plugin-types/application.js';
-import { object, string, strings, freezeSnapshot } from '../../shared/json.js';
+import {
+  object,
+  string,
+  strings,
+  freezeSnapshot,
+  digest,
+} from '../../shared/json.js';
 import { parseConfig, validate } from '../../shared/schema.js';
 import type { Policy } from '../policy/index.js';
 import type { Registry } from '../registry/index.js';
@@ -82,6 +88,16 @@ export interface RecipeLoadOptions {
   reflection?: ReflectionConfig;
 }
 
+export function recipeRequest(data: JsonObject): string {
+  const {
+    budget: _budget,
+    id: _id,
+    description: _description,
+    ...fixed
+  } = data;
+  return digest(fixed);
+}
+
 function parseBudget(value: unknown): Record<string, number> {
   const budget: Record<string, number> = {};
   for (const [key, limit] of Object.entries(
@@ -122,6 +138,7 @@ export class Recipe {
   readonly id: string;
   readonly description: string | undefined;
   readonly sourcePath: string;
+  readonly request: string;
   readonly requestedRuntime: JsonObject | undefined;
   readonly application: Binding;
   readonly policyExecution?: RecipeDeclaration['policyExecution'];
@@ -160,6 +177,7 @@ export class Recipe {
     id: string;
     description?: string;
     sourcePath: string;
+    request: string;
     application: Binding;
     policyExecution?: RecipeDeclaration['policyExecution'];
     permissions?: RecipeDeclaration['permissions'];
@@ -185,6 +203,7 @@ export class Recipe {
     this.id = options.id;
     this.description = options.description;
     this.sourcePath = options.sourcePath;
+    this.request = options.request;
     this.application = options.application;
     this.policyExecution = freezeSnapshot(options.policyExecution);
     this.permissions = freezeSnapshot(options.permissions);
@@ -226,6 +245,7 @@ export class Recipe {
     const trustedRegistry = registry;
     const sourcePath = resolve(options.sourcePath ?? 'recipe.yaml');
     const raw = object(structuredClone(value), 'recipe');
+    const request = recipeRequest(raw);
     const selection: { previous?: JsonObject; requested?: JsonObject } =
       options.runtimeLock ? { previous: options.runtimeLock } : {};
     const short = shorthandIdentity(raw);
@@ -359,6 +379,7 @@ export class Recipe {
           {
             config: object(selectedPolicy.config ?? {}, 'recipe.policy.config'),
             bindings: provided,
+            complete: !!options.policy && !!options.lockedStrategy,
             directory,
           },
         );
@@ -413,7 +434,11 @@ export class Recipe {
         }
       }
       const watchdog = data.watchdog as WatchdogConfig | false;
-      if (watchdog && watchdog.agentRef !== undefined)
+      if (
+        !options.lockedEvolution &&
+        watchdog &&
+        watchdog.agentRef !== undefined
+      )
         selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
       const budget = parseBudget(data.budget);
       const source = {
@@ -474,6 +499,7 @@ export class Recipe {
             )
           : options.lockedStrategy;
       return new Recipe({
+        request,
         security,
         policyExecution: execution,
         permissions,

@@ -54,6 +54,7 @@ import type { RuntimeEvolutionActivation } from './activation.js';
 export class StrategyRevisions {
   constructor(
     private readonly recipe: Recipe,
+    private readonly grants: readonly string[],
     private readonly registry: Registry,
     private readonly activation: RuntimeEvolutionActivation,
     private readonly artifacts: ArtifactStore,
@@ -89,7 +90,7 @@ export class StrategyRevisions {
         binding.toJSON(),
       ]),
     );
-    assertServiceAuthority(this.recipe, bindings, registry);
+    assertServiceAuthority(this.grants, bindings, registry);
     validate(
       policy.inputSchema,
       { ...policy.inputDefaults, ...this.recipe.policyInput },

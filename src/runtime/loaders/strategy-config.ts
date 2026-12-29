@@ -77,7 +77,12 @@ export function resolveStrategyConfig(
   registry: Registry,
   config: JsonObject,
   resolved: boolean,
-  overrides?: { config: JsonObject; bindings: JsonObject; directory: string },
+  overrides?: {
+    config: JsonObject;
+    bindings: JsonObject;
+    directory: string;
+    complete?: boolean;
+  },
 ) {
   const directory = overrides?.directory ?? policy.directory;
   const settings = mergeDeclarations(
@@ -116,6 +121,7 @@ export function resolveStrategyConfig(
       provided,
       directory,
       resolved,
+      overrides?.complete,
     );
   }
   return { policyConfig, bindings };

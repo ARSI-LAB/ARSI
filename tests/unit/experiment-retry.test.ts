@@ -71,7 +71,7 @@ for (const priorStatus of ['unknown', 'running']) {
   );
 }
 
-test('retry continues cancelled and interrupted experiments using the current Recipe', async () => {
+test('retry continues cancelled and interrupted experiments using the sealed definition', async () => {
   const fixture = await managerFixture(async () => ({}));
   try {
     await fixture.run();

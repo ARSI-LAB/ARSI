@@ -81,7 +81,7 @@ arsi [通用选项] <命令> [位置参数] [命令选项]
 | 命令        | 选项                   | 说明                                                |
 | ----------- | ---------------------- | --------------------------------------------------- |
 | `run`       | `--id <experiment-id>` | 指定实验 ID；新实验省略时自动生成，续跑时必须提供。 |
-| `run`       | `--resume`             | 用传入的 Recipe 继续已有实验，必须同时提供 `--id`。 |
+| `run`       | `--resume`             | 从实验快照恢复，必须提供 `--id`。 |
 | `dashboard` | `--port <port>`        | 指定监听端口，默认 `4317`，取值范围为 `1`–`65535`。 |
 | `dashboard` | `--public-read-only` | 以公开只读模式监听全部 IPv4 接口。 |
 
@@ -156,18 +156,18 @@ arsi show terminal-skills-01
 
 - 在运行 CLI 的终端按一次 Ctrl+C 会请求取消，并让 CLI 继续清理。如果 CLI 仍在运行，再按一次 Ctrl+C 可强制退出。
 
-继续失败、取消或中断的实验时，沿用工作区、实验 ID 和所需扩展，并提供当前的 Recipe。
+继续失败、取消或中断的实验时，沿用工作区、实验 ID 和所需扩展。保存实验定义后，恢复时无需原 Recipe、Strategy 目录或业务资源源文件。如需调整预算，可传入 Recipe，Runtime 会校验固定设置并保留已记录用量。若初始化在保存实验定义前失败，仍需提供 Recipe 重试。
 
 ```sh
-arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
+arsi run --id terminal-skills-01 --resume
 ```
 
-恢复实验要求定义锁版本为 `rsi.definition-lock/v4`。早期实验仍可查询。迁移 Strategy 后请使用新实验 ID 运行。
+恢复实验要求 Strategy 已封存完整配置，且定义锁版本为 `rsi.definition-lock/v4`。早期实验仍可查询。迁移 Strategy 后请使用新实验 ID 运行。
 
 Runtime 加载已保存的 Strategy 修订和最近一次已发布的检查点，然后[再次调用 `run(ctx)`](writing-policies_zh.md#保存与恢复)。Policy 可以根据保存的状态选择下一步，也可以在新的尝试中继续保存的 Session。采样结果、分支选择和调用顺序都可能变化。先前的调用仍计入用量，新的调用可能重复产生外部影响。
 
 - 保留原来的信任设置和系统插件。若提示实现发生变更，请使用原来的扩展版本。Memory 使用实验绑定的经验库版本和授权历史。
-- 普通恢复会忽略本地 Strategy 文件的改动。要替换未完成实验的活动修订，先导出并审查源码，再执行 `arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`。此操作要求显式信任 Strategy。Runtime 会在切换前检查新版本能否使用已保存的状态。
+- 普通恢复会忽略本地 Strategy 文件的改动。要替换未完成实验的活动修订，先导出并审查源码，再执行 `arsi run --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`。此操作要求显式信任 Strategy。Runtime 会在切换前检查新版本能否使用已保存的状态。
 - 恢复时可以复用匹配的已封存 Agent 交付结果和原有用量。若 Agent 执行结果未知，需先核实原操作的结果，才能再次请求模型。
 - 重试保留已记录的用量和原始开始时间。若实验耗尽预算，可以增加 Recipe 中的预算。
 - 清理完成后，恢复 `succeeded` 或 `degraded` 实验会返回已保存的记录和原有用量。需要继续执行新工作的，请新建实验。

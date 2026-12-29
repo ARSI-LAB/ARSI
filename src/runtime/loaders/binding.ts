@@ -142,6 +142,7 @@ export class Binding {
     provided: JsonObject,
     recipeDirectory: string,
     resolved = false,
+    complete = false,
   ): Binding {
     if (
       [
@@ -159,16 +160,17 @@ export class Binding {
       resolved,
       required: policy.requirements[name]!,
       registry,
-      ...(Object.hasOwn(defaults, name) && {
-        defaults: {
-          declaration: defaults[name],
-          directory: dirname(policy.sourcePath),
-          resourceDirectory: (pointer) =>
-            policy.resourceDirectory(
-              '/defaults/bindings/' + pointerPart(name) + '/config' + pointer,
-            ),
-        },
-      }),
+      ...(!complete &&
+        Object.hasOwn(defaults, name) && {
+          defaults: {
+            declaration: defaults[name],
+            directory: dirname(policy.sourcePath),
+            resourceDirectory: (pointer) =>
+              policy.resourceDirectory(
+                '/defaults/bindings/' + pointerPart(name) + '/config' + pointer,
+              ),
+          },
+        }),
       ...(Object.hasOwn(provided, name) && {
         override: { declaration: provided[name], directory: recipeDirectory },
       }),

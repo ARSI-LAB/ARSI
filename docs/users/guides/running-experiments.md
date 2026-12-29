@@ -81,7 +81,7 @@ Experiments write to `.rsi/logs/<experiment-id>.log` by default. Other invocatio
 | Command     | Option                 | Description                                                                           |
 | ----------- | ---------------------- | ------------------------------------------------------------------------------------- |
 | `run`       | `--id <experiment-id>` | Set the experiment ID. New experiments generate one if omitted; resuming requires it. |
-| `run`       | `--resume`             | Continue an existing experiment with the supplied Recipe. Requires `--id`.            |
+| `run`       | `--resume`             | Resume the saved experiment. Requires `--id`.            |
 | `dashboard` | `--port <port>`        | Set the listening port. Defaults to `4317`; accepts values from `1` to `65535`.       |
 | `dashboard` | `--public-read-only` | Listen on all IPv4 interfaces in public read-only mode. |
 
@@ -156,18 +156,18 @@ A cancellation request does not stop all work immediately. Runtime propagates th
 
 - Press Ctrl+C once to request cancellation and let the CLI clean up. Press it again while the CLI is still running to force it to exit.
 
-To continue a failed, cancelled, or interrupted experiment, use the same workspace, experiment ID, and required extensions. Supply the current Recipe.
+To continue a failed, cancelled, or interrupted experiment, use the same workspace, experiment ID, and required extensions. Once initialization has saved the definition, the original Recipe, Strategy directory and business resource files are optional. Supply the Recipe only to change the budget. Runtime checks the fixed settings and preserves recorded usage. If initialization failed before a definition was saved, supply a Recipe to retry it.
 
 ```sh
-arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume
+arsi run --id terminal-skills-01 --resume
 ```
 
-Resume requires an experiment with an `rsi.definition-lock/v4` lock. Earlier records remain available for inspection. Use a new experiment ID to run a migrated Strategy.
+Resume requires a sealed Strategy with a complete configuration and an `rsi.definition-lock/v4` lock. Earlier records remain available for inspection. Use a new experiment ID to run a migrated Strategy.
 
 The Runtime loads the saved Strategy revision and the last published checkpoint, then calls [`run(ctx)` again](writing-policies.md#save-and-resume). The Policy can use the saved state to choose its next action or continue a saved Session in a new attempt. Sampling results, branches and call order may change. Earlier calls still count toward usage. A new invocation can repeat external effects.
 
 - Keep the original trust settings and system plugins. Use the same extension versions if the Runtime reports a changed implementation. Memory uses the experiment’s pinned library version and authorized history.
-- Ordinary resume ignores edits to local Strategy files. To replace the active revision of an unfinished experiment, export and review its source, then run `arsi run my-experiment/recipe.yaml --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`. This requires explicit Strategy trust. Runtime checks the replacement against saved state before switching.
+- Ordinary resume ignores edits to local Strategy files. To replace the active revision of an unfinished experiment, export and review its source, then run `arsi run --id terminal-skills-01 --resume --replace-strategy ./reviewed-strategy`. This requires explicit Strategy trust. Runtime checks the replacement against saved state before switching.
 - Resume can reuse a matching sealed Agent delivery and its original charge. An unknown Agent outcome blocks another model request until the original operation can be reconciled.
 - Retry preserves recorded usage and the original start time. Increase the Recipe budget if the experiment exhausted it.
 - Once cleanup completes, resuming a `succeeded` or `degraded` experiment returns the saved record and its usage. Start a new experiment to perform additional work.

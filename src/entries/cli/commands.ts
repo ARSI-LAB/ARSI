@@ -212,10 +212,13 @@ export async function runCommand(
         }),
     );
 
-  installationOptions(program.command('run <recipe.yaml>'))
+  installationOptions(program.command('run [recipe.yaml]'))
     .description('Run or resume an experiment')
     .option('--id <experiment-id>', 'Set the experiment ID')
-    .option('--resume', 'Resume an experiment using a compatible Recipe')
+    .option(
+      '--resume',
+      'Resume from the sealed definition and checkpoint using --id',
+    )
     .option(
       '--replace-strategy <directory>',
       'Check and replace the active Strategy on resume',
@@ -591,7 +594,8 @@ export async function runCommand(
     const name = commandPath(command);
     const experimentId =
       name === 'run' ? command.opts<{ id?: string }>().id : undefined;
-    const target = name === 'run' ? command.args[0] : name;
+    const target =
+      name === 'run' ? (command.args[0] ?? experimentId ?? name) : name;
     result = await context.dispatch(
       name,
       commandOptions(),
@@ -601,7 +605,7 @@ export async function runCommand(
   }
 
   function runExperiment(
-    file: string,
+    file: string | undefined,
     {
       id,
       resume = false,
@@ -619,10 +623,12 @@ export async function runCommand(
     command: Command,
   ): Promise<void> {
     if (resume && !id) command.error('--resume requires --id');
+    if (!resume && !file)
+      command.error("missing required argument 'recipe.yaml'");
     return runAction(command, async () => {
       const { manager } = await openRuntime();
       const { executeRun } = await import('./run/index.js');
-      const experiment = await executeRun(manager, resolve(file), {
+      const experiment = await executeRun(manager, file ? resolve(file) : '', {
         native: overrides({ home, scope, executable }),
         ...(allowNativeAuthInDocker && { allowNativeAuthInDocker }),
         id,

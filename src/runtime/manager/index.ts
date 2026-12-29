@@ -12,7 +12,7 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { savedRuntime } from '../../plugins/shared/evaluator-adapter/runtime-sdk.js';
+import { restoreDefinition } from './restore-definition.js';
 import { trainingTasks } from './capabilities.js';
 import { graderDigest } from '../loaders/trust.js';
 import { StrategyRevisions } from '../evolution/strategy-revisions.js';
@@ -51,7 +51,7 @@ import type {
 } from '../../contracts/index.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import type { ExperimentFinishedEvent } from '../../contracts/runtime/events.js';
-import { object, string, digest } from '../../shared/json.js';
+import { object, string, strings, digest } from '../../shared/json.js';
 import { readYaml } from '../../shared/yaml.js';
 import { callIdentity, type CallExecutor, type CallSources } from './calls.js';
 import { ExperimentExecution, waitForExecution } from './execution.js';
@@ -66,7 +66,6 @@ import { Recipe } from '../loaders/recipe.js';
 import { readStrategyFiles } from '../loaders/strategy-files.js';
 import {
   assertDefinitionLock,
-  restoreInstallation,
   definitionArchiveId,
   lockDefinition,
 } from './definition-lock.js';
@@ -212,7 +211,7 @@ export class Manager {
     );
     if (cleanup && this.cleanups.get(id) === cleanup) this.cleanups.delete(id);
   }
-  run(recipePath: string, options: RunOptions = {}): Promise<JsonObject> {
+  run(recipePath = '', options: RunOptions = {}): Promise<JsonObject> {
     const session: RunSession = { controller: new AbortController() };
     const execute = (attempt: AttemptOptions) =>
       dockerAuthConsent.run(attempt.allowNativeAuthInDocker === true, () => {
@@ -562,99 +561,31 @@ export class Manager {
         }
         if (!locked.strategyOrigin)
           throw new Error('Legacy experiments are read-only');
-        const proposed = options.declaration ?? (await readYaml(recipePath));
-        for (const field of ['policyExecution', 'permissions']) {
-          if (
-            digest(object(proposed)[field] ?? null) !==
-            digest(object(locked.recipe)[field] ?? null)
-          )
-            throw new Error('Cannot change locked ' + field);
-        }
         if (
           options.replaceStrategy &&
-          object(proposed.policyExecution ?? {}).trust !== 'strategy'
+          object(object(locked.recipe).policyExecution ?? {}).trust !==
+            'strategy'
         )
           throw new Error(
             'Manual replacement requires explicit Strategy trust',
           );
         retryCalls = await readRetryCalls(facts, id);
-        await restoreInstallation(locked, execution.artifacts, resources);
-        nativeInputs.previous = locked;
-        const runtimeLock = savedRuntime(locked);
-        recipe = await Recipe.fromJSON(proposed, this.options.registry, {
-          sourcePath: recipePath,
-
-          rootDirectory: this.rootDirectory,
-          runtimeDirectory: this.directory,
-          nativeInputs,
-          ...(runtimeLock && { runtimeLock }),
-          ...lockedEvolution(locked),
-          ...(locked.strategyOrigin
-            ? {
-                lockedStrategy: {
-                  request: string(object(locked.strategyOrigin).request),
-                  manifest: object(
-                    await execution.artifacts.readJson(
-                      string(object(locked.strategyOrigin).manifestRef),
-                    ),
-                  ),
-                },
-              }
-            : {}),
-        });
-        publishLogRedactor(options, recipe);
-        if (digest(locked.trust ?? null) !== digest(recipe.trust ?? null))
-          throw new Error(
-            'Retry cannot change the locked experiment trust boundary',
-          );
-        if (
-          digest(recipe.delivery ?? null) !==
-          digest(object(locked.recipe).delivery ?? null)
-        )
-          throw new Error(
-            'Retry cannot change the locked Recipe delivery requirement',
-          );
         retryRef = 'retry-' + randomUUID();
         const archiveId = definitionArchiveId(id, locked);
-        definition = await lockDefinition(
-          recipe,
-          recipe.localRegistry ?? this.options.registry,
-          execution.artifacts,
-          resources,
-          {
-            ref: retryRef,
-            previousDefinition: archiveId,
-          },
+        const restored = await restoreDefinition(
           locked,
+          (await StrategyHead.open(facts, id)).active,
+          options.declaration,
+          this.options.registry,
+          execution.artifacts,
+          this.directory,
+          resources,
+          { ref: retryRef, previousDefinition: archiveId },
           retrySignal,
-          nativeInputs.metadata,
         );
-        {
-          const before = object(locked.recipe),
-            after = object(definition.recipe);
-          for (const k of [
-            'policy',
-            'bindings',
-            'application',
-            'policyExecution',
-          ])
-            if (digest(before[k] ?? null) !== digest(after[k] ?? null))
-              throw new Error('TS Policy retry cannot change ' + k);
-        }
-        if (digest(locked.plugins) !== digest(definition.plugins))
-          throw new Error('Locked plugin implementations changed');
-        retrySignal.throwIfAborted();
-        recipe = await Recipe.fromJSON(
-          definition.recipe,
-          recipe.localRegistry ?? this.options.registry,
-          {
-            sourcePath: recipe.sourcePath,
-            policy: recipe.policy,
-            localRegistry: recipe.localRegistry,
-            lockedStrategy: recipe.strategySource,
-            ...lockedEvolution(definition),
-          },
-        );
+        recipe = restored.recipe;
+        definition = restored.definition;
+        publishLogRedactor(options, recipe);
         retrySignal.throwIfAborted();
         await archiveUnresolvedCleanup(facts, id, archiveId);
         await records.lockDefinition(definition, {
@@ -871,8 +802,6 @@ export class Manager {
           recipe.localRegistry ?? this.options.registry,
           artifacts,
           resources,
-          undefined,
-          undefined,
           signal,
           nativeInputs.metadata,
         );
@@ -1295,21 +1224,13 @@ export class Manager {
       activeCoordinator = evolution;
       const revisions = new StrategyRevisions(
         recipe,
+        strings(definition!.services),
         registry,
         activation,
         artifacts,
         this.directory,
         signal,
       );
-      if (
-        strategyHead.active &&
-        strategyHead.active.revision !== origin.revision
-      ) {
-        const restored = await revisions.prepare(strategyHead.active);
-        await restored.publish();
-        policy = restored.policy;
-        activeConfig = restored.config ?? activeConfig;
-      }
       if (options.replaceStrategy) {
         const prior = strategyHead.active;
         if (!prior) throw new Error('No saved Strategy to replace');

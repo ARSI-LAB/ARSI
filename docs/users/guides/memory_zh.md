@@ -153,7 +153,7 @@ Policy 也支持 `memory: { configFile: ./memory.yaml }`。内联设置和 `conf
 - Organizer 可调整分类和摘要、移动发现或合并主题。按解决的问题归类，在适用条件中记录模型和硬件。
 - `targets.include` 和 `targets.exclude` 控制获得工具的业务绑定，`include: []` 表示不向业务绑定开放。另用 `evidence.includeBindings`、`excludeBindings`、`includeSteps` 和 `excludeSteps` 限制材料范围。步骤过滤匹配 `ctx.step` 的名称，嵌套时用斜杠分隔。`training-summary` 限制候选与反馈范围，`execution` 限制训练反馈。
 - 所有写权限默认关闭。仅获授权的调用者收到 `write_session_note` 和一句可选写入说明。业务 Agent 追加 `AgentMemory`。Reflection 和 Watchdog 授权后可以另加笔记。框架只将生效的修改记为 Reflection 决策。查看这条决策需要具备所有来源调用的读取权限，包括此前 Session 中用于对比的调用。框架按事故记录和重放回执补全 Watchdog 恢复结果，不需要 Agent 写总结。笔记中的推测无法覆盖框架事实。
-- 内置插件 `memory.experience` 使用 `policy.memory.dreaming`。通过 `implementation.config.agentRef` 指定已声明的 Agent。未指定时优先复用唯一的 Agent 绑定，否则使用默认 Pi Agent。替换插件需实现 [Memory 契约](../../../src/contracts/plugin-types/memory.ts)。
+- 内置插件 `memory.experience` 使用 `policy.memory.dreaming`。通过 `implementation.config.agentRef` 指定使用已注册 Agent 的绑定。未指定时优先使用唯一符合条件的 Agent，否则使用默认 Pi Agent。Memory 使用独立实例，切换 Strategy 版本和实验重启后仍使用初始配置。替换插件需实现 [Memory 契约](../../../src/contracts/plugin-types/memory.ts)。
 
 ### 整理时机和频率
 

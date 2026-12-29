@@ -439,7 +439,7 @@ export class Recipe {
         watchdog &&
         watchdog.agentRef !== undefined
       )
-        selectAgentRef(policy, watchdog.agentRef, 'watchdog.agentRef');
+        selectAgentRef(bindings, watchdog.agentRef, 'watchdog.agentRef');
       const budget = parseBudget(data.budget);
       const source = {
         policy,

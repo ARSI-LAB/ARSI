@@ -37,7 +37,7 @@ budget:
 - Authorization covers the whole Strategy, including shared modules and all business plugins. A Reflection file containing the old `permissions` section is rejected. Remove that section only if you approve this scope. Evidence filters still control what the Agent can read.
 - Without a preset the default interval is three normally completed Sessions. Failed or cancelled attempts do not count. Use `on: coordination` to also consider yields, checkpoints and explicit safe points. Steps group observations. They never schedule generation.
 - The default evidence view is `training`. The other views are `training-summary` and `execution`. Include and exclude filters for bindings and Steps can only narrow authorized evidence. Exclusions win. Use `window: cumulative` for earlier material or keep the default `incremental`.
-- Set `goal` to a local instruction file. `implementation.ref` selects a Reflection plugin, defaulting to `reflection.agent`. Its `implementation.config.agentRef` selects the Agent. The local time and evidence limits above share the enclosing experiment budget.
+- Set `goal` to a local instruction file. `implementation.ref` selects a Reflection plugin, defaulting to `reflection.agent`. Its `implementation.config.agentRef` selects a binding backed by a registered Agent. Reflection keeps its initial Agent configuration even when the Strategy replaces or removes that business binding. The local time and evidence limits above share the enclosing experiment budget.
 
 ## From evidence to activation
 

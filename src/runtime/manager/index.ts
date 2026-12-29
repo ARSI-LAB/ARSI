@@ -863,19 +863,20 @@ export class Manager {
       );
       if (continuing)
         await policySessions.recover(facts, strategyHead.active?.lastSession);
-      const controlAgent =
-        reflection && typeof reflection.config.agentRef === 'string'
-          ? reflection.config.agentRef
-          : undefined;
-      if (controlAgent && bindings[controlAgent])
-        bindings._pinnedAgent = structuredClone(bindings[controlAgent]);
-      const memoryAgent = memory?.config.agentRef;
-      if (
-        reflection &&
-        typeof memoryAgent === 'string' &&
-        bindings[memoryAgent]
-      )
-        bindings._pinnedMemoryAgent = structuredClone(bindings[memoryAgent]);
+      const initialBindings = object(object(definition!.recipe).bindings);
+      for (const kind of runtimeEvolutionKinds) {
+        const target = bindings['_' + kind];
+        const ref = target?.config.agentRef;
+        if (!target || typeof ref !== 'string' || ref.startsWith('_')) continue;
+        // A system Agent keeps its initial configuration even when the Strategy
+        // replaces or removes the business binding with the same name.
+        const saved = object(initialBindings[ref], kind + ' Agent');
+        const pinned = '_' + kind + 'Agent';
+        bindings[pinned] = {
+          plugin: string(saved.plugin),
+          config: object(saved.config),
+        };
+      }
       const activation = new RuntimeEvolutionActivation({
         id,
         bindings,
@@ -940,6 +941,7 @@ export class Manager {
         application: recipe.application.toJSON(),
         ...prepareEvolutionAgents(
           recipe,
+          activation.bindings,
           events,
           () => root,
           (path) => {
@@ -991,6 +993,18 @@ export class Manager {
         return dispatchBinding(binding, input, caller, path);
       };
       const baseServices = environment.services;
+      const bindingFor = (caller: string, ref: string) => {
+        if (
+          isEvolutionBinding(caller) &&
+          ref === bindings[caller]?.config.agentRef
+        ) {
+          const pinned = caller + 'Agent';
+          return bindings[pinned] ? pinned : ref;
+        }
+        if (ref.startsWith('_'))
+          throw new Error('System binding is Runtime owned');
+        return ref;
+      };
       const admit = <T>(work: () => Promise<T>): Promise<T> =>
         dispatch ? dispatch.run(work) : work();
       const services: RuntimeContext = baseServices.extend({
@@ -1065,26 +1079,17 @@ export class Manager {
         async invoke(this: RuntimeContext, binding, input) {
           if (!acceptingBusiness)
             throw new Error('Business admission is closed');
-          if (isEvolutionBinding(binding))
-            throw new Error(
-              'Runtime evolution modules require a Policy trigger',
-            );
-          return admit(() => invokeBinding(binding, input, this));
+          return admit(() =>
+            invokeBinding(bindingFor(this.bindingId, binding), input, this),
+          );
         },
-        invokeAgent(this: RuntimeContext, ref, input, options) {
-          if (
-            this.bindingId === '_reflection' &&
-            ref === controlAgent &&
-            bindings._pinnedAgent
-          )
-            ref = '_pinnedAgent';
-          if (
-            this.bindingId === '_memory' &&
-            ref === memoryAgent &&
-            bindings._pinnedMemoryAgent
-          )
-            ref = '_pinnedMemoryAgent';
-          return baseServices.invokeAgent.call(this, ref, input, options);
+        async invokeAgent(this: RuntimeContext, ref, input, options) {
+          return baseServices.invokeAgent.call(
+            this,
+            bindingFor(this.bindingId, ref),
+            input,
+            options,
+          );
         },
         async readEvidence(this: RuntimeContext, refs, options) {
           if (protocol)

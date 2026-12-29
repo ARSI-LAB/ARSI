@@ -61,6 +61,62 @@ async function business(ctx: RuntimeContext): Promise<JsonObject> {
   };
 }
 
+test('manual replacement and cold resume keep Memory on the initial Agent while business calls use the new configuration', async (t) => {
+  const calls: string[] = [];
+  const f = await memoryFixture(
+    t,
+    async (ctx) => {
+      await assert.rejects(
+        ctx.invokeAgent('_memoryAgent', { cwd: ctx.directory, message }),
+        /System binding/,
+      );
+      return business(ctx);
+    },
+    async (input, ctx, config) => {
+      if (input.tools?.some((tool) => tool.name === 'submit_result')) {
+        calls.push('memory-' + config.model);
+        return submit(ctx, { findings: [], tasks: [] });
+      }
+      calls.push('business-' + config.model);
+      return { text: 'ok' };
+    },
+    { trigger: { on: 'session-completed', every: 1 } },
+    1,
+    "await ctx.checkpoint();throw new Error('replace current strategy');",
+  );
+  await assert.rejects(f.run(), /replace current strategy/);
+  const target = join(f.manager.rootDirectory, 'review');
+  await f.manager.exportStrategy('test', target);
+  const file = join(target, 'config.json');
+  const config = object(JSON.parse(await readFile(file, 'utf8')));
+  object(object(object(config.bindings).backend).config).model = 'revised';
+  await writeFile(file, JSON.stringify(config));
+  await writeFile(
+    join(target, 'policy.ts'),
+    `import {definePolicy} from 'arsi/policy';
+    export default definePolicy({id:'test.policy',async run(ctx){
+      await ctx.session.run('trial',async()=>{await ctx.invoke('driver',{});ctx.state.ran=Number(ctx.state.ran??0)+1});
+      if(ctx.state.ran===1)throw new Error('interrupt after Memory');
+      return {};
+    }});`,
+  );
+  await assert.rejects(
+    f.manager.run('', { id: 'test', resume: true, replaceStrategy: target }),
+    /interrupt after Memory/,
+  );
+  assert.deepEqual(calls, ['business-revised', 'memory-original']);
+  assert.equal(
+    (await f.manager.run('', { id: 'test', resume: true })).status,
+    'succeeded',
+  );
+  assert.deepEqual(calls, [
+    'business-revised',
+    'memory-original',
+    'business-revised',
+    'memory-original',
+  ]);
+});
+
 type Route = 'empty' | 'direct' | 'delegated' | 'insufficient' | 'combined';
 function stages(route: Route, events: string[]): AgentHandler {
   return async (request, ctx) => {

@@ -86,6 +86,7 @@ export function* savedEvolutionBindings(
 
 export function prepareEvolutionAgents(
   recipe: Recipe,
+  bindings: Readonly<Record<string, Binding>>,
   events: ManagedEvents,
   root: () => RuntimeContext,
   scope: (path: string) => ReadScope,
@@ -99,7 +100,7 @@ export function prepareEvolutionAgents(
   );
   const hook = events.prepare('_memoryDelivery', 'last');
   hook.event.on('rsi/before-agent-invoke', (event, next) =>
-    isTextOnlyAgent(recipe.bindings[event.agentRef])
+    isTextOnlyAgent(bindings[event.agentRef])
       ? next()
       : delivery.prepare(event, next),
   );

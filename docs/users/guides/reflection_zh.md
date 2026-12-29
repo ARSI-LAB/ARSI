@@ -37,7 +37,7 @@ budget:
 - 授权范围覆盖整个 Strategy，包括共享模块和全部业务插件。旧 Reflection 配置中的 `permissions` 字段会导致加载失败。仅在同意上述修改范围后移除该字段。证据过滤规则仍然限制 Agent 能够读取的材料。
 - 无预设时，默认每正常完成三个 Session 检查一次。失败和取消的 Attempt 不计入。使用 `on: coordination` 还可在让出执行权、保存检查点和显式安全点时检查。Step 只用于归组观测记录。
 - 默认的证据视图为 `training`，也可选 `training-summary` 和 `execution`。绑定与 Step 的包含和排除条件只能缩小已授权的范围，排除条件优先。需要查看更早的材料时使用 `window: cumulative`，默认值为 `incremental`。
-- `goal` 可指向本地目标说明文件。`implementation.ref` 选择 Reflection 插件，默认使用 `reflection.agent`。通过 `implementation.config.agentRef` 选择 Agent。示例中的局部时间和证据上限仍受实验总预算约束。
+- `goal` 可指向本地目标说明文件。`implementation.ref` 选择 Reflection 插件，默认使用 `reflection.agent`。通过 `implementation.config.agentRef` 选择使用已注册 Agent 的绑定。即使 Strategy 替换或删除该业务绑定，Reflection 仍沿用初始的 Agent 配置。示例中的局部时间和证据上限仍受实验总预算约束。
 
 ## 从证据到激活
 

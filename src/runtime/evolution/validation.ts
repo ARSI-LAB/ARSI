@@ -16,7 +16,6 @@ import { lstat, readFile } from 'node:fs/promises';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
-import { agentContract } from '../../contracts/plugin-types/agent.js';
 import {
   runtimeEvolutionFileSchema,
   type RuntimeEvolutionKind,
@@ -31,6 +30,7 @@ import {
   defaultAgentBinding,
   isTextOnlyAgent,
   selectAgentRef,
+  systemAgent,
 } from '../loaders/agent-binding.js';
 import type { Binding } from '../loaders/binding.js';
 import { resolvePaths } from '../loaders/config.js';
@@ -109,9 +109,7 @@ export async function validateRuntimeEvolution(
     // An implicit default must not introduce a model dependency for an
     // Agent-free Policy or give tools to a text-only worker.
     const canQuery = Object.values(bindings).some(
-      (binding) =>
-        binding.definition.contract.id === agentContract.id &&
-        !isTextOnlyAgent(binding),
+      (binding) => systemAgent(binding) && !isTextOnlyAgent(binding),
     );
     if (!canQuery) return undefined;
   }
@@ -232,7 +230,7 @@ export async function validateRuntimeEvolution(
   const config = structuredClone(declaration.implementation?.config ?? {});
   let agentBinding: MemoryConfig['agentBinding'];
   const agentRef = (requested: unknown, field: string): string => {
-    const ref = selectAgentRef(policy, requested, field);
+    const ref = selectAgentRef(bindings, requested, field);
     if (ref !== undefined) return ref;
     agentBinding ??= defaultAgentBinding(
       evolutionAgentBinding,

@@ -415,3 +415,102 @@ test('registry changes regenerate the lock in staging without running lifecycle 
   );
   await assert.rejects(access(marker), { code: 'ENOENT' });
 });
+
+test('Strategy tests run only on request from a frozen copy and leave the checked source untouched', async (t) => {
+  const { directory, root, load } = await setup(t);
+  const { testStrategy } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  const probe = join(root, 'observed');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+    import {definePolicy} from 'arsi/policy';
+    export default definePolicy({id:'policy.test',async run(){return {value:7}}});
+  `,
+  );
+  await writeFile(
+    join(directory, 'package.json'),
+    JSON.stringify({ scripts: { test: 'exit 1' } }),
+  );
+  const empty = await load();
+  const signal = new AbortController().signal;
+  assert.equal((await testStrategy(empty.strategySource!, signal)).ok, false);
+  const folder = join(directory, 'tests', 'basic');
+  await mkdir(folder, { recursive: true });
+  const file = join(folder, 'example.test.ts');
+  await writeFile(
+    file,
+    `
+    import test from 'node:test';
+    import assert from 'node:assert/strict';
+    import {writeFileSync} from 'node:fs';
+    import policy from '../../policy.js';
+    test('test a local policy',()=>{
+      assert.equal(policy.id,'policy.test');
+      writeFileSync(${JSON.stringify(probe)}, process.cwd());
+      writeFileSync('policy.ts','edited in temporary directory');
+    });
+  `,
+  );
+  const checked = await load();
+  await assert.rejects(access(probe), { code: 'ENOENT' });
+  await writeFile(
+    file,
+    `import test from 'node:test'; test('fails',()=>{throw new Error('private diagnostics')})`,
+  );
+  const result = await testStrategy(checked.strategySource!, signal);
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.files, ['tests/basic/example.test.ts']);
+  const workspace = await readFile(probe, 'utf8');
+  assert.notEqual(workspace, directory);
+  await assert.rejects(access(workspace), { code: 'ENOENT' });
+  assert.match(await readFile(join(directory, 'policy.ts'), 'utf8'), /value:7/);
+  const failed = await testStrategy((await load()).strategySource!, signal);
+  assert.equal(failed.ok, false);
+  assert.doesNotMatch(JSON.stringify(failed), /private diagnostics/);
+});
+
+test('Strategy tests propagate cancellation and remove the temporary workspace', async (t) => {
+  const { directory, root, load } = await setup(t);
+  const { testStrategy } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  const probe = join(root, 'started');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    "export default {id:'policy.test',async run(){return {}}};",
+  );
+  await mkdir(join(directory, 'tests'));
+  await writeFile(
+    join(directory, 'tests', 'waiting.test.ts'),
+    `
+    import test from 'node:test';
+    import {writeFileSync} from 'node:fs';
+    test('wait',async()=>{
+      writeFileSync(${JSON.stringify(probe)},process.cwd());
+      await new Promise(resolve => setTimeout(resolve,60_000));
+    });
+  `,
+  );
+  const controller = new AbortController();
+  const run = testStrategy((await load()).strategySource!, controller.signal);
+  const timer = setInterval(async () => {
+    if (
+      await access(probe).then(
+        () => true,
+        () => false,
+      )
+    )
+      controller.abort(new Error('cancel requested'));
+  }, 25);
+  try {
+    await assert.rejects(run, /cancel requested/);
+    await assert.rejects(access(await readFile(probe, 'utf8')), {
+      code: 'ENOENT',
+    });
+  } finally {
+    clearInterval(timer);
+    controller.abort();
+  }
+});

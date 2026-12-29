@@ -254,10 +254,11 @@ export interface StrategyModule {
 }
 
 /** Bundle one module graph per load, retaining native Node APIs and package imports. */
-export async function importStrategy(
+export async function bundleStrategy(
   root: string,
   entry: string,
-): Promise<StrategyModule> {
+  test?: string,
+): Promise<Uint8Array> {
   const directory = dirname(join(root, entry));
   const hasBindings = await exists(join(directory, 'bindings.ts'));
   const manifest = join(directory, 'package.json');
@@ -267,11 +268,16 @@ export async function importStrategy(
   const result = await build({
     absWorkingDir: directory,
     stdin: {
-      contents:
-        "export {default as policy} from './policy.ts';" +
-        (hasBindings
-          ? "export {default as bindings} from './bindings.ts';"
-          : ''),
+      contents: test
+        ? 'import ' +
+          JSON.stringify(
+            './' + relative(directory, join(root, test)).split(sep).join('/'),
+          ) +
+          ';'
+        : "export {default as policy} from './policy.ts';" +
+          (hasBindings
+            ? "export {default as bindings} from './bindings.ts';"
+            : ''),
       resolveDir: directory,
       sourcefile: 'strategy.ts',
       loader: 'ts',
@@ -316,7 +322,15 @@ export async function importStrategy(
       },
     ],
   });
-  const bytes = result.outputFiles[0].contents;
+  return result.outputFiles[0].contents;
+}
+
+export async function importStrategy(
+  root: string,
+  entry: string,
+): Promise<StrategyModule> {
+  const directory = dirname(join(root, entry));
+  const bytes = await bundleStrategy(root, entry);
   const moduleFile = join(
     directory,
     '.strategy-' + digest(Buffer.from(bytes).toString('base64')) + '.mjs',

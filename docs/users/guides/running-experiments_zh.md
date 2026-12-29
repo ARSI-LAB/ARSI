@@ -41,7 +41,7 @@
 
 `arsi reflection export review --to ./review-strategy` 只导出生效版本，不包含待激活的修订。检查并修改导出的源码，在新 Recipe 中设置 `policy: { path: ./review-strategy }` 并显式授权。目标和凭据由新实验单独提供。
 
-可将使用 Node 测试框架的用例放在 `policy.ts` 同级的 `tests/**/*.test.ts`。通过 `checkStrategy` 后，Reflection 可以显式请求 `testStrategy`，在临时目录按已锁定的依赖运行同一份草稿的测试。整套测试限时 30 秒，工具会报告缺失用例或失败情况，跳过包脚本。临时目录不能隔离宿主访问，请仅授权可信代码。
+可将使用 Node 测试框架的用例放在 `policy.ts` 同级的 `tests/**/*.test.ts`。通过 `checkStrategy` 后，Reflection 可以显式请求 `testStrategy`，在临时目录按已锁定的依赖运行同一份草稿的测试。整套测试限时 30 秒，工具会报告缺失用例或首个失败文件，跳过包脚本，测试原始输出不会转给 Agent。临时目录不能隔离宿主访问，请仅授权可信代码。
 
 ### 交互式 CLI
 

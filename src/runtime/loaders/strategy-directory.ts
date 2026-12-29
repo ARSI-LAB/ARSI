@@ -57,6 +57,8 @@ export {
   exportStrategyDirectory,
 } from './strategy-files.js';
 
+export { testStrategy } from './strategy-tests.js';
+
 export interface StrategyDirectoryOptions {
   trust: 'strategy';
   runtimeDirectory?: string;

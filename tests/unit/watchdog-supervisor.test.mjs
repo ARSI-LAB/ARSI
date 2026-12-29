@@ -221,6 +221,7 @@ test('A worker crash is diagnosed with stderr still open and the repaired enviro
   assert.equal(result.recipe.budget.operations, 100);
   const definition = await manager.facts.read('definitions', 'wd');
   assert.equal(definition.recipeSourcePath, join(root, 'recipe.yaml'));
+  assert.equal(definition.watchdogInstructions, 'Test instructions');
   process.kill(pid, 0);
   const registrations = (await read('registrations'))
     .trim()

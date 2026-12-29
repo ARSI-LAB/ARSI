@@ -34,7 +34,6 @@ import { configPathFields, isResourceUrl } from '../../shared/paths.js';
 import { pointerParent } from '../loaders/config.js';
 import type { Recipe } from '../loaders/recipe.js';
 import { serviceGrants } from '../evolution/strategy-services.js';
-import { readWatchdogPrompt } from '../loaders/watchdog-prompt.js';
 import type { StrategySource } from '../loaders/strategy.js';
 import type { Registry } from '../registry/index.js';
 import { runtimeEvolutionKinds } from '../../contracts/runtime-evolution.js';
@@ -105,6 +104,7 @@ export async function lockDefinition(
   directory: string,
   signal?: AbortSignal,
   installation?: JsonObject,
+  watchdogInstructions = '',
 ): Promise<JsonObject> {
   const declaration = recipe.toJSON();
   const evaluator = harnessEvaluator(declaration);
@@ -245,10 +245,7 @@ export async function lockDefinition(
     ...lockCodexHome(plugins),
     request: recipe.request,
     services: serviceGrants(recipe),
-    watchdogInstructions: await readWatchdogPrompt(
-      recipe.sourcePath,
-      recipe.watchdog,
-    ),
+    watchdogInstructions,
     ...(recipe.trust ? { trust: recipe.trust } : {}),
     recipe: declaration,
     policy: recipe.policy.toJSON(),

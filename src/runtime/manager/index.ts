@@ -804,6 +804,7 @@ export class Manager {
           resources,
           signal,
           nativeInputs.metadata,
+          attempt?.instructions,
         );
         definition = locked;
         await records.lockDefinition(locked);

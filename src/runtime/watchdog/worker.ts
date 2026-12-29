@@ -262,6 +262,7 @@ process.once('message', async (request: WorkerRequest) => {
         }),
         [workerAttempt]: {
           dispatch,
+          instructions: request.instructions,
           async prepare(signal) {
             // Cover cancellation during startup or diagnosis before the next IPC update.
             await checkCancellation(signal);

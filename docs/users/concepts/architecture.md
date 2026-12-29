@@ -2,103 +2,100 @@
 
 English | [简体中文](architecture_zh.md) · [Getting started](../getting-started.md)
 
-arsi (Recursive Self-Improvement) is a pluggable framework for recursive self-improvement experiments on agents and AI infrastructure.
-
-- Configuration specifies the optimization target, execution flow, plugins, and budgets.
-- RSI Core runs and manages an Experiment from that configuration, recording its state and results.
-- The same RSI Core can run different Experiments with different Configurations.
-
-![arsi architecture](../assets/rsi-architecture-handdrawn.png)
+ARSI runs experiments that improve agents and AI infrastructure. A search produces **Candidates**, each representing a version of the optimization target. The **Strategy** defines how to search. The Runtime records which Strategy version produced and evaluated each Candidate so that a change to the target can be distinguished from a change to the search method.
 
 ## Core concepts
 
-| Concept             | Responsibility                                                                                                                                 |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Application         | Manage the optimization object, allowed changes, candidate initialization and commits, and execution-instance acquisition/release.             |
-| Plugin              | Implement one public capability such as proposing, evaluating, selecting, maintaining Memory, or generating Reflection proposals.              |
-| Policy              | Orchestrate calls, state, conditions, loops, and stopping rules using YAML dataflow.                                                           |
-| Recipe              | Select an Application and Policy, supply configuration and bindings, and set experiment budgets.                                               |
-| Runtime and Manager | Register plugins and Policies, compile dataflow, and manage facts, budgets, call receipts, instance leases, revision activation, and recovery. |
-
-## Contract, Schema, and Binding
-
-> Contract, Schema, and Binding decouple a Policy from concrete plugin implementations, making it easier to swap plugins, adjust configuration, and reuse the same flow in experiments with different plugin implementations.
-
-A **Contract** specifies the inputs and outputs shared by a class of plugins, using schemas to define their fields, types, and constraints. Each plugin provides the logic that turns inputs into outputs.
-
-- A plugin declares the [public contract](../../../src/contracts/plugin-types/index.ts) it follows. The Runtime validates inputs and outputs against that contract, allowing the same Policy to switch between plugin implementations that follow it.
-
-- For example, [`contract.proposer`](../../../src/contracts/plugin-types/proposer.ts) defines a parent candidate, goal, and evidence references as inputs, and a candidate reference and change details as outputs.
-
-A **Schema** describes fields, types, required values, and value constraints. Schemas can be declared in JSON/YAML or defined directly as TypeScript objects; both use JSON Schema rules.
-
-- The Runtime uses schemas to validate actual data, while TypeScript types provide compile-time checks.
-- Common Schema categories:
-
-  | Schema                                  | Owner                          | Purpose                                                                       |
-  | --------------------------------------- | ------------------------------ | ----------------------------------------------------------------------------- |
-  | Plugin input/output                     | Public contract                | Define the data exchanged with every implementation of that capability.       |
-  | Plugin configuration                    | Concrete plugin implementation | Define settings accepted by that implementation, including declared defaults. |
-  | Policy input/configuration/state/output | Policy                         | Define the data accepted, maintained, and returned by the flow.               |
-
-A **Binding** connects a logical name in a Policy to a registered plugin implementation and its configuration. Its `config` field supplies the implementation's settings.
-
-- For example, `require.domainProposer` requires `contract.proposer`. This action can use `proposer.agent` to generate proposals with a model, or a custom plugin that follows the same contract and generates proposals from rules, without changing the Policy flow.
-
-## Candidate, Artifact, and Measurement
-
-The flow passes optimization objects and results through shared data models:
-
-| Concept     | Meaning                                                                                                                                                                                                                                       |
-| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Candidate   | A version of the optimization object. It links to that version's saved files or configuration and records its parent candidate and experiment.<br>The Application initializes and commits candidates; the Manager owns the candidate records. |
-| Artifact    | Immutable saved content, such as a JSON document or file-tree snapshot. Candidate files and evidence content can be stored as artifacts.                                                                                             |
-| Measurement | An evaluation record associated with a candidate, including execution status, coverage, evaluation conditions, metrics, and evidence references.                                                                                              |
-
-Steps pass identifiers such as `candidateRef`, `artifactRef`, and `measurementRef` to locate candidate records, saved content, and evaluation records. See the [Candidate model](../../../src/contracts/models/candidate.ts) and [Measurement model](../../../src/contracts/models/measurement.ts) for their data definitions.
-
-## RuntimeContext
-
-A **RuntimeContext** is a plugin's entry point to Runtime services, passed to each plugin's `execute`. It provides information about the current experiment and call, cancellation signals, and services for reading data, managing workspaces, and calling other plugins.
-
-For example, `candidateRef` identifies a candidate record, which a plugin reads through `context.readCandidate(candidateRef)`. See [Use RuntimeContext](../guides/writing-plugins.md#use-runtimecontext) and the [Runtime service interfaces](../../../src/contracts/runtime/services.ts) for the full API.
-
-## Evidence
-
-**Evidence** is material saved during execution, such as traces, logs, and deliverables. It supports later analysis, learning, and selection. The Runtime supplies different input content based on the evidence view a plugin declares:
-
-| View | Execution evidence | Evaluator feedback |
-| --- | --- | --- |
-| `training` | Full redacted traces and files, subject to the evidence budget. | Authorized measurements, metric definitions, checks and diagnostics. |
-| `execution` | Full redacted traces and files. Use for verifier-blind runs. | Scoring and grading fields are withheld. |
-| `training-summary` | Bounded JSON previews, including the head and tail of trajectories. | Authorized measurements, metric definitions, checks and diagnostics. |
-| `delivery` | Anonymous previews of deliverables for artifact selection. | None. |
-
-Memory and Reflection default to `training`. Set `evidence: { view: execution }` for verifier-blind evolution. The lower-level `context.readEvidence` service and `proposer.agent` default to `execution`.
-
-Plugins can use [Runtime evidence services](../../../src/runtime/services/facts/evidence.ts) to provide input to optimization models. See [writing plugins](../guides/writing-plugins.md) for the read interface and limits.
-
-## Plugin self-evolution
-
-Memory derives Session indexes from experiment facts and publishes supported findings to a versioned Global library. Eligible Agents query both on demand. Reflection revises selected plugin resources. Policies and Recipes can select files for triggers, evidence and targets.
-
-Follow the [Memory guide](../guides/memory.md) and [Reflection guide](../guides/reflection.md) for configuration and how updates affect later execution. See [built-in components](../guides/built-in-components.md) for available implementations.
-
-## Execution flow
+| Component           | Responsibility                                                                                                               |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| Recipe              | Select the Application and Policy, bind plugins, configure budgets and authorize execution.                                  |
+| Application         | Initialize the target, validate and commit allowed edits, and acquire and release execution instances.                       |
+| Policy              | Implement the algorithm in `policy.ts` using ordinary TypeScript functions, branches, loops and promises.                    |
+| Strategy            | Group the Policy with its business plugins, bindings, resources, tests and dependencies under a version.                     |
+| Runtime and Manager | Load and retire Cordis instances, admit calls, charge budgets, record facts, manage instance leases and publish checkpoints. |
 
 ```mermaid
 flowchart TB
-  R[Recipe] --> M[Manager]
-  P[Policy] --> PR[Policy Runtime]
-  PR --> M
-  M --> A[Application]
-  M --> B[Business plugins]
-  B --> AG[Agent backend]
-  B --> E[Evidence services]
-  B --> A
+  Recipe --> R[Runtime and Manager]
+  R --> A[Application]
+  A --> C[Candidates]
+  R --> S[Active Strategy]
+  S --> P[TypeScript Policy]
+  P --> B[Business plugins]
+  B -->|Managed calls| R
+  R --> W[Watchdog]
+  R --> M[Memory]
+  R --> F[Reflection]
+  F -->|Checked proposal| N[Pending Strategy]
+  N -->|Activation at a safe point| R
+  R --> V[Optional independent acceptance]
 ```
 
-In the [Harness² Policy](../../../src/policies/harness2/policy.yaml), `domainProposer` proposes domain-specific improvements using the `proposer.agent` plugin by default. The diagram shows the main calls from initialization through evaluation and selection:
+A [Recipe](../guides/configuration.md) can select a built-in Policy by ID or a local Strategy directory by path. YAML remains available for Recipes and static configuration. Executable Policies use TypeScript. Before loading local code or enabling Reflection, explicitly authorize `policyExecution: { trust: strategy }`. This includes future revisions. The code runs in the experiment worker with the worker’s host permissions.
+
+## Contract, Schema, and Binding
+
+A **Contract** defines the input and output shared by compatible plugins. For example, [`contract.proposer`](../../../src/contracts/plugin-types/proposer.ts) takes a parent Candidate, goal and evidence references and returns a proposal. A **Schema** describes fields, types and constraints. Runtime validation checks actual values against declared schemas.
+
+A **Binding** connects a logical name to an implementation and its configuration. The [Harness² declaration](../../../src/policies/harness2/definition.yaml) requires `contract.proposer` for `domainProposer` and defaults to `proposer.agent`. The Recipe can choose a different implementation of that contract.
+
+A Strategy can also define a local business plugin in `bindings.ts`. Local calls can exchange native TypeScript values. An optional `observe` function supplies a compact JSON record for inspection. See [Write a plugin](../guides/writing-plugins.md).
+
+## Candidate, Artifact, and Measurement
+
+| Record                                                      | What it describes                                                                                      |
+| ----------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| [Candidate](../../../src/contracts/models/candidate.ts)     | A version of the target with a reference to its content, its parent and the experiment.                |
+| Artifact                                                    | An immutable object such as a JSON document, file snapshot, log or trace.                              |
+| [Measurement](../../../src/contracts/models/measurement.ts) | An evaluation of a Candidate, including status, coverage, conditions, metrics and evidence references. |
+
+Business Evaluators provide feedback for search and can be added, changed or replaced like other business plugins. A Recipe can separately select a locked `evaluationProtocol` for [independent acceptance](../guides/configuration.md#independent-acceptance). The Runtime manages the acceptance evaluator, task splits and disclosure of validation feedback. The protocol is optional. Test scores and hidden tasks remain outside the Strategy’s query interface.
+
+## RuntimeContext
+
+A [TypeScript Policy](../guides/writing-policies.md) receives a [Policy context](../../../src/contracts/typescript-policy.ts) in `run(ctx)`. It can call a binding through `ctx.invoke`, read authorized facts, save artifacts and maintain JSON state. A registered plugin receives a `RuntimeContext` in `execute`. For example, `context.readCandidate(candidateRef)` resolves a Candidate reference. See [Use RuntimeContext](../guides/writing-plugins.md#use-runtimecontext) and the [Runtime service interfaces](../../../src/contracts/runtime/services.ts).
+
+## Sessions and recovery
+
+A **Session** groups execution and experience. A Policy can use one Session per task, batch or trial. Names can repeat. A resumed Session keeps its ID and starts another **Attempt**. An optional **Step** groups related calls and can be nested. Algorithm rounds and stopping conditions belong to the Policy. `ctx.reportProgress` can report counters such as completed trials.
+
+| Coordination point        | Reflection may generate a proposal | Save state | Allow activation |
+| ------------------------- | ---------------------------------- | ---------- | ---------------- |
+| `ctx.yield()`             | Yes                                | No         | No               |
+| `ctx.checkpoint()`        | Yes                                | Yes        | No               |
+| `ctx.safePoint()`         | Yes                                | Yes        | Yes              |
+| Normal Session completion | Yes                                | Yes        | Yes              |
+
+The trigger and available evidence determine whether generation runs. After a successful handoff the old entry exits and the new `run(ctx)` starts with migrated state. Advance the search cursor before ending the Session. If preparation fails, the current Strategy stays active.
+
+Recovery starts `run(ctx)` again with saved state. Samples, branches and call order can change. `ctx.once` checkpoints a successful initialization result. An interruption before that checkpoint can repeat the initializer. The Manager checks unresolved operations before retrying. A rollback retains spent budget and external file changes. Earlier YAML and segmented TypeScript experiments remain available for inspection only.
+
+## Evidence
+
+Evidence includes saved traces, logs, evaluation feedback and deliverables. The [evidence service](../../../src/runtime/services/facts/evidence.ts) limits access to authorized material.
+
+| View               | Execution evidence                                     | Evaluator feedback                               |
+| ------------------ | ------------------------------------------------------ | ------------------------------------------------ |
+| `training`         | Redacted traces and files within the evidence budget.  | Authorized measurements, checks and diagnostics. |
+| `execution`        | Redacted execution traces and files.                   | Scoring and grading fields are withheld.         |
+| `training-summary` | Bounded JSON previews with trajectory excerpts.        | Authorized measurements, checks and diagnostics. |
+| `delivery`         | Anonymous deliverable previews for artifact selection. | None.                                            |
+
+Memory and Reflection default to `training`. For verifier-blind evolution, set `evidence: { view: execution }`. The lower-level `context.readEvidence` service and `proposer.agent` default to `execution`.
+
+## Supervision, experience and evolution
+
+The Runtime coordinates three independent mechanisms.
+
+- [Watchdog](../guides/watchdog.md) supervises workers, diagnoses interruptions and coordinates recovery.
+- [Memory](../guides/memory.md) indexes Session facts and can publish supported findings to a versioned Global library. Eligible Agents query both on demand.
+- [Reflection](../guides/reflection.md) proposes changes to the Policy and its business plugins. Only explicit submission of a checked draft creates a pending revision. The Application, independent acceptance, Watchdog, Memory and Reflection itself stay outside that scope.
+
+Use the [dashboard](../guides/running-experiments.md) to inspect activation decisions, changed files and subsequent calls. A submitted proposal establishes that a change was prepared. A later call under that version shows where the new code ran.
+
+## Execution flow
+
+The [Harness² Policy](../../../src/policies/harness2/policy.ts) organizes search by task. The sequence below follows the domain-specific proposal through validation, evaluation and selection. It omits the parallel invariant proposal and composition for clarity.
 
 ```mermaid
 sequenceDiagram
@@ -148,7 +145,5 @@ sequenceDiagram
   Core->>Selector: Compare deliverables
   Selector-->>Core: Selected result
 ```
-
-RSI Core in the diagram includes the Policy Runtime and Manager. The Policy Runtime follows the Policy to advance the flow; the Manager checks budgets and saves candidates, evaluation results, and call records.
 
 See the [Proposer contract](../../../src/contracts/plugin-types/proposer.ts), [implementation](../../../src/plugins/proposer-agent/service.ts), and [shared editing configuration](../../../src/plugins/shared/agent-editing/schema.ts).

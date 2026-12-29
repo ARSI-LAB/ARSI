@@ -23,7 +23,7 @@ import {
   isHarnessEvaluation,
 } from '../../plugins/shared/evaluator-adapter/harness-credentials.js';
 import type { NativeInputs } from './native-inputs.js';
-import { dirname, resolve } from 'node:path';
+import { basename, dirname, resolve } from 'node:path';
 import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import {
   policyExecutionSchema,
@@ -280,8 +280,10 @@ export class Recipe {
       selectedPolicy.path !== undefined
         ? resolve(directory, string(selectedPolicy.path))
         : options.policy || options.lockedStrategy
-          ? directory
+          ? '.'
           : registry.policy(string(selectedPolicy.id));
+    if (selectedPolicy.path !== undefined && basename(location) === 'policy.ts')
+      throw new Error('policy.path selects the directory containing policy.ts');
     if (
       options.expectedStrategyDirectory &&
       resolve(location) !== resolve(options.expectedStrategyDirectory)
@@ -296,6 +298,7 @@ export class Recipe {
           provided,
           permissions,
           locked: options.lockedStrategy,
+          verifySelection: selectedPolicy.path !== undefined,
           parent: options.parentStrategy,
           include: selectedPolicy.include
             ? strings(selectedPolicy.include)
@@ -366,12 +369,24 @@ export class Recipe {
       const application = Binding.resolve({
         name: 'application',
         required: applicationContract,
-        registry,
+        registry: trustedRegistry,
         override: { declaration: data.application, directory },
       });
       const applicationData = application.toJSON();
       const bindings: Record<string, Binding> = {};
       for (const name of Object.keys(policy.requirements)) {
+        if (
+          [
+            'contract.application',
+            'contract.memory',
+            'contract.memory.stage',
+            'contract.reflection',
+            'contract.watchdog',
+          ].includes(policy.requirements[name]!.id)
+        )
+          throw new Error(
+            'System component cannot be a Strategy binding: ' + name,
+          );
         bindings[name] = Binding.fromPolicy(
           name,
           policy,

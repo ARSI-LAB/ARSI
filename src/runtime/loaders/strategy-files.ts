@@ -55,6 +55,9 @@ const excluded = new Set([
   '.git',
   '.rsi',
   '.scratch',
+  '.cache',
+  'coverage',
+  '__pycache__',
   'node_modules',
   'dist',
   '.npmrc',
@@ -100,6 +103,7 @@ function checkContent(
 ): void {
   if (
     secrets.some((s) => bytes.includes(s)) ||
+    /https?:\/\/[^\s/:@]+:[^\s/@]+@/.test(bytes.toString('utf8')) ||
     /-----BEGIN (?:[A-Z]+ )?PRIVATE KEY-----|(?:api[-_]?key|(?:access|auth)[-_]?token|password|client[-_]?secret|authorization)["']?\s*[:=]\s*["']?(?:bearer\s+)?[\w+./=-]{12,}/i.test(
       bytes.toString('utf8'),
     )
@@ -177,8 +181,7 @@ export async function readStrategyFiles(
       file === layout ||
       /^\.strategy-.*\.mjs$/.test(path.split('/').at(-1)!) ||
       (builtin &&
-        (/(?:^|\/)(?:policy\.yaml|preset\.ts|trial-steps\.yaml)$/.test(path) ||
-          /\.(?:d\.ts|js|map)$/.test(path)))
+        (/(?:^|\/)preset\.ts$/.test(path) || /\.(?:d\.ts|js|map)$/.test(path)))
     )
       return;
     if (

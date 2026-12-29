@@ -96,8 +96,7 @@ export function checkDependencyEdit(
         throw new Error(
           'permissions.dependencies: registry cannot install ' +
             name +
-            ' from ' +
-            spec,
+            ' from this source',
         );
     }
     if (
@@ -139,21 +138,42 @@ export async function installStrategyPackages(
     await rm(join(directory, 'pnpm-lock.yaml'), { force: true });
   }
   const pnpm = process.env.npm_execpath;
-  const native = pnpm && /(?:^|[/\\])pnpm\.(?:mjs|cjs|js)$/.test(pnpm);
+  const launcher =
+    pnpm && /(?:^|[/\\])pnpm(?:\.[cm]?js)?$/.test(pnpm) ? pnpm : undefined;
+  const env = {
+    ...process.env,
+    pnpm_config_manage_package_manager_versions: 'false',
+  };
+  const options = { cwd: directory, timeout: 120000, signal, env };
   try {
-    await execute(
-      native ? process.execPath : 'pnpm',
-      native ? [pnpm, ...args] : args,
-      {
-        cwd: directory,
-        timeout: 120000,
-        signal,
-        env: {
-          ...process.env,
-          pnpm_config_manage_package_manager_versions: 'false',
-        },
-      },
-    );
+    if (launcher) {
+      if (/\.[cm]?js$/.test(launcher))
+        await execute(process.execPath, [launcher, ...args], options);
+      else await execute(launcher, args, options);
+    } else {
+      // Standalone CLI invocations do not inherit the host's package manager.
+      const path = join(
+        sdk,
+        extension === '.ts' ? '..' : '../..',
+        'package.json',
+      );
+      const manager = string(
+        object(JSON.parse(await readFile(path, 'utf8'))).packageManager,
+      );
+      try {
+        await execute('corepack', [manager, ...args], options);
+      } catch (error) {
+        if (
+          !(
+            error instanceof Error &&
+            'code' in error &&
+            error.code === 'ENOENT'
+          )
+        )
+          throw error;
+        await execute('pnpm', args, options);
+      }
+    }
   } catch (error) {
     signal?.throwIfAborted();
     const code =
@@ -240,6 +260,10 @@ export async function importStrategy(
 ): Promise<StrategyModule> {
   const directory = dirname(join(root, entry));
   const hasBindings = await exists(join(directory, 'bindings.ts'));
+  const manifest = join(directory, 'package.json');
+  const declared = (await exists(manifest))
+    ? packages(await readFile(manifest, 'utf8'))
+    : new Map<string, string>();
   const result = await build({
     absWorkingDir: directory,
     stdin: {
@@ -269,7 +293,15 @@ export async function importStrategy(
             const builtin = sdkModules.get(args.path);
             if (builtin)
               return { path: pathToFileURL(builtin).href, external: true };
-            if (!args.path.startsWith('.') && !isAbsolute(args.path)) return;
+            if (!args.path.startsWith('.') && !isAbsolute(args.path)) {
+              const name = args.path
+                .split('/')
+                .slice(0, args.path.startsWith('@') ? 2 : 1)
+                .join('/');
+              if (!declared.has(name))
+                throw new Error('Undeclared Strategy package: ' + name);
+              return;
+            }
             const resolved = relative(root, join(args.resolveDir, args.path));
             if (
               isAbsolute(args.path) ||

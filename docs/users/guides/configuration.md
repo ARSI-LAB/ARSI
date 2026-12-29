@@ -166,7 +166,7 @@ Only `policy.ts` is required. Use `bindings.ts` for business plugins and optiona
 
 Recipe overrides are applied once to the initial revision. Plain objects merge recursively. Arrays, scalars and `null` replace previous values. Switching plugins drops the old configuration. Resource paths are relative to their declarations. An exported directory keeps editable overrides in `strategy.bindings.json`. With shared directories, `strategy.layout.json` locates the entry point.
 
-The default installs from a frozen `pnpm-lock.yaml`. Choose `registry` to update dependencies from configured registries. Choose `unrestricted` to allow additional sources and lifecycle scripts. Installation is separate for each revision. These settings do not restrict native Node.js file, network or subprocess access.
+Declare npm imports in the Strategy’s own `package.json`. Built-in Node modules and `arsi/policy` need no declaration. The default installs from a frozen `pnpm-lock.yaml`. Choose `registry` to update dependencies from configured registries. Choose `unrestricted` to allow additional sources and lifecycle scripts. Installation is separate for each revision. These settings do not restrict native Node.js file, network or subprocess access.
 
 ### Independent acceptance
 

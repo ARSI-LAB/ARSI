@@ -28,6 +28,8 @@ export interface BindingSource {
   /** Raw declaration data is validated before any internal merge. */
   declaration: unknown;
   directory: string;
+  /** A static metadata reference can supply an individual default from another directory. */
+  resourceDirectory?(pointer: string): string;
 }
 
 export interface ResolveBindingOptions {
@@ -147,6 +149,10 @@ export class Binding {
         defaults: {
           declaration: defaults[name],
           directory: dirname(policy.sourcePath),
+          resourceDirectory: (pointer) =>
+            policy.resourceDirectory(
+              '/defaults/bindings/' + pointerPart(name) + '/config' + pointer,
+            ),
         },
       }),
       ...(Object.hasOwn(provided, name) && {
@@ -201,7 +207,9 @@ export class Binding {
     const merged = mergeDeclarations(
       switched ? {} : object(defaults.config ?? {}),
       object(override.config ?? {}),
-      switched ? options.override!.directory : fallbackDirectory,
+      switched
+        ? options.override!.directory
+        : (options.defaults?.resourceDirectory ?? fallbackDirectory),
       options.override?.directory ?? fallbackDirectory,
     );
     validate(definition.configSchema, merged.value, `${label}.config`);

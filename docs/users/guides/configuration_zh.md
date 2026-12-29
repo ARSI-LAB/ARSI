@@ -166,7 +166,7 @@ permissions: { dependencies: locked }
 
 Recipe 覆盖在创建初始版本时合并一次。对象逐字段合并，数组、标量和 `null` 整体替换，更换插件会清空旧配置。资源路径相对于声明它的文件。导出目录内的 `strategy.bindings.json` 保存可修改的覆盖项。共享目录存在时，`strategy.layout.json` 指向入口。
 
-默认按冻结的 `pnpm-lock.yaml` 安装。使用 `registry` 允许从已配置的仓库更新依赖，使用 `unrestricted` 进一步允许其他来源及生命周期脚本。每个版本独立安装。安装权限不限制 Node.js 的原生文件、网络和子进程访问。
+在 Strategy 自己的 `package.json` 内声明 npm 依赖。Node.js 内置模块和 `arsi/policy` 无需声明。默认按冻结的 `pnpm-lock.yaml` 安装。使用 `registry` 允许从已配置的仓库更新依赖，使用 `unrestricted` 进一步允许其他来源及生命周期脚本。每个版本独立安装。安装权限不限制 Node.js 的原生文件、网络和子进程访问。
 
 ### 独立验收
 

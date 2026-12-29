@@ -138,7 +138,6 @@ async function checkCase(
       application: { initialCandidate, config: recipe.application.config },
       input: recipe.policyInput,
       config: recipe.policyConfig,
-      policyExecution: recipe.policyExecution,
       context,
       async invoke(name, input) {
         calls++;

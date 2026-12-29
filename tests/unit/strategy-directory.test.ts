@@ -308,3 +308,110 @@ test('dependency changes require permissions and a local package installs only i
     code: 'ENOENT',
   });
 });
+
+test('local declarations cannot bind a system component through another name or use a host dependency', async (t) => {
+  const { directory, load } = await setup(t);
+  const path = join(directory, 'policy.ts');
+  await writeFile(
+    path,
+    "export default {bindings:{innocent:{plugin:'application.fixture'}},async run(){return {}}}",
+  );
+  await assert.rejects(load(), /System component/);
+  await writeFile(
+    path,
+    "import {parse} from 'yaml'; export default {id:parse('test'),async run(){return {}}}",
+  );
+  await assert.rejects(load(), /Undeclared Strategy package/);
+  await writeFile(path, 'export default {async run(){return {}}}');
+  await assert.rejects(
+    load({ policy: { path: './search/policy.ts' } }),
+    /directory/,
+  );
+  await writeFile(
+    join(directory, 'config.json'),
+    JSON.stringify({ endpoint: 'https://user:secret@example.invalid/' }),
+  );
+  await assert.rejects(load(), /credential/);
+});
+
+test('a retry with a different directory or dependency level refuses the locked graph before initialization', async (t) => {
+  const {
+    root,
+    directory,
+    registry,
+    sourcePath,
+    runtimeDirectory,
+    data,
+    load,
+  } = await setup(t);
+  const marker = join(root, 'marker');
+  await writeFile(
+    join(directory, 'policy.ts'),
+    `
+   import {writeFileSync} from 'node:fs';
+   writeFileSync(${JSON.stringify(marker)},'ran');
+   export default {id:'policy.test',async run(){return {}}};
+ `,
+  );
+  const lockedStrategy = (await load()).strategySource;
+  await rm(marker);
+  for (const changes of [
+    { policy: { path: './different' } },
+    { permissions: { dependencies: 'unrestricted' } },
+  ]) {
+    await assert.rejects(
+      Recipe.fromJSON(
+        { ...data, policyExecution: { trust: 'strategy' }, ...changes },
+        registry,
+        { sourcePath, runtimeDirectory, lockedStrategy },
+      ),
+      /locked Strategy/,
+    );
+  }
+  await assert.rejects(access(marker), { code: 'ENOENT' });
+});
+
+test('registry changes regenerate the lock in staging without running lifecycle scripts', async (t) => {
+  const { root, directory, load } = await setup(t);
+  await writeFile(
+    join(directory, 'policy.ts'),
+    "export default {id:'policy.test',async run(){return {}}}",
+  );
+  const marker = join(root, 'lifecycle');
+  await writeFile(
+    join(directory, 'install.cjs'),
+    `require('fs').writeFileSync(${JSON.stringify(marker)},'installed');`,
+  );
+  await writeFile(
+    join(directory, 'package.json'),
+    JSON.stringify({
+      name: 'sample',
+      version: '1.0.0',
+      scripts: { postinstall: 'node install.cjs' },
+    }),
+  );
+  await writeFile(
+    join(directory, 'pnpm-lock.yaml'),
+    'lockfileVersion: "9.0"\n',
+  );
+  const result = await load({ permissions: { dependencies: 'registry' } });
+  assert.ok(result.strategySource);
+  const { exportStrategyDirectory } = await import(
+    '../../src/runtime/loaders/strategy-directory.js'
+  );
+  const saved = await exportStrategyDirectory(
+    result.strategySource,
+    join(root, 'copy'),
+  );
+  const restored = await load({ policy: { path: saved.directory } });
+  assert.equal(restored.policy.id, 'policy.test');
+  assert.match(
+    await readFile(join(saved.directory, 'pnpm-lock.yaml'), 'utf8'),
+    /importers:/,
+  );
+  assert.equal(
+    await readFile(join(directory, 'pnpm-lock.yaml'), 'utf8'),
+    'lockfileVersion: "9.0"\n',
+  );
+  await assert.rejects(access(marker), { code: 'ENOENT' });
+});

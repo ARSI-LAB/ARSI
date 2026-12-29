@@ -25,7 +25,7 @@ import { basename, dirname, join, posix, resolve } from 'node:path';
 import type { JsonObject, JsonSchema } from '../../contracts/json.js';
 import type { StrategyPermissionsDeclaration } from '../../contracts/recipe.js';
 import { digest, object, string, freezeSnapshot } from '../../shared/json.js';
-import { readPolicyDocument } from '../compiler/document.js';
+import { readPolicyDocument } from './document.js';
 import { Policy } from '../policy/policy.js';
 import type { Registry } from '../registry/index.js';
 import {
@@ -64,6 +64,8 @@ export interface StrategyDirectoryOptions {
   exclude?: readonly string[];
   permissions?: StrategyPermissionsDeclaration;
   locked?: StrategySource;
+  /** Retry with a caller-supplied directory must identify the original selection. */
+  verifySelection?: boolean;
   parent?: StrategySource;
   provided?: JsonObject;
   application?: JsonObject;
@@ -75,6 +77,18 @@ export interface LoadedStrategy {
   registry: Registry;
   source: StrategySource;
   config: JsonObject;
+}
+
+function strategyRequest(
+  directory: string,
+  options: StrategyDirectoryOptions,
+): string {
+  return digest({
+    path: directory,
+    include: options.include ?? [],
+    exclude: options.exclude ?? [],
+    permission: options.permissions?.dependencies ?? 'locked',
+  });
 }
 
 export function logicalPluginId(id: string): string {
@@ -240,6 +254,15 @@ export async function loadStrategyDirectory(
   const directory = resolve(
     basename(path) === 'policy.ts' ? dirname(path) : path,
   );
+  const request = strategyRequest(directory, options);
+  if (
+    options.locked &&
+    options.verifySelection &&
+    options.locked.request !== request
+  )
+    throw new Error(
+      'Retry cannot change the locked Strategy source, file selection or dependency permissions',
+    );
   const layout = options.locked
     ? strategyLayout(options.locked)
     : await readStrategyFiles(directory, options.include, options.exclude);
@@ -318,12 +341,6 @@ export async function loadStrategyDirectory(
       policyId: policy.id,
       permission,
     };
-    const request = digest({
-      path: directory,
-      include: options.include ?? [],
-      exclude: options.exclude ?? [],
-      permission,
-    });
     const source = options.locked ?? {
       manifest: { ...body, revision: 'revision-' + digest(body) },
       request,

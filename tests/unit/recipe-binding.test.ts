@@ -444,7 +444,12 @@ test('GEPA example loads through built-in registration with recipe-relative reso
   assert.equal(recipe.memory?.categories, undefined);
   assert.deepEqual(
     recipe.memory?.observe.steps?.map((path) => path.split('/').at(-1)),
-    ['proposal', 'proposal_evaluation'],
+    [
+      'evaluate_parent',
+      'evaluate_merge_parent',
+      'propose',
+      'proposal_evaluation',
+    ],
   );
   assert.equal(recipe.memory?.evidenceView, 'training');
   assert.equal(recipe.memory?.config.agentRef, 'agent');

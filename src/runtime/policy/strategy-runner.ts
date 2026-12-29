@@ -27,7 +27,11 @@ import { freezeSnapshot, json, object, string } from '../../shared/json.js';
 import { validate } from '../../shared/schema.js';
 import type { Policy } from './policy.js';
 import type { PolicyExecutionOptions } from './executor.js';
-import { PolicySessions, sessionCommand } from './session.js';
+import {
+  PolicySessions,
+  sessionCommand,
+  SessionWriteUncertain,
+} from './session.js';
 import {
   StrategyHead,
   type PendingRevision,
@@ -496,9 +500,21 @@ export async function runStrategy(
             refs: [...(note.refs ?? [])],
           });
           if (parsed)
-            await managed(() =>
-              sessions.apply(parsed, 'note/' + note.id, false),
-            );
+            await managed(async () => {
+              try {
+                await sessions.apply(
+                  parsed,
+                  'note/' + note.id,
+                  false,
+                  execution.completedPaths.filter(
+                    (path) => path !== 'initialize',
+                  ),
+                );
+              } catch (error) {
+                if (error instanceof SessionWriteUncertain) fatal = error;
+                throw error;
+              }
+            });
         },
       },
     };

@@ -131,7 +131,9 @@ async function proposeRound(
 }
 ```
 
-等并行调用结束后再开始或结束 Session、写 Policy 笔记。Session 名称可以重复，每次开始时分配新 ID，不可嵌套。若存在待续接的 Session 且希望继续，可用 `await ctx.session.resume(ctx.session.resumable.id)` 创建新的执行尝试。`ctx.memory.write` 追加 `PolicyMemory`，接收本实验的候选和测量完整引用。相同编号和内容重复提交不重复落盘。编号相同但内容冲突时拒绝写入。未处于显式 Session 的调用进入 `default`。
+写 Policy 笔记前，请等待所需调用返回。Session 名称可以重复，每次开始时分配新 ID，不可嵌套。若存在待续接的 Session 且希望继续，可用 `await ctx.session.resume(ctx.session.resumable.id)` 创建新的执行尝试。`ctx.memory.write` 追加 `PolicyMemory`，接收本实验的候选和测量完整引用。未处于显式 Session 的调用进入 `default`。
+
+笔记继承写入者已收到的结果的可见范围，包括未在 `refs` 中列出的结果。无权查看这些结果的读者无法通过编号、预览或关键词读取该笔记。引用校验失败后可修改引用并沿用原编号。重复提交相同编号和内容时保留原笔记及其可见范围。编号相同但内容冲突时拒绝写入。写入中断后，只有完全匹配的记录才能确认本次写入。Policy 写入结果无法确认时，Runtime 会停止执行，等待恢复。
 
 ## 配置 Memory
 

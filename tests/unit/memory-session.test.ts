@@ -15,6 +15,8 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { join } from 'node:path';
+import fs from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { readFile, writeFile, unlink } from 'node:fs/promises';
 import { stringify } from 'yaml';
 import { memoryFixture } from '../helpers/memory-runtime.js';
@@ -278,6 +280,107 @@ for (const [name, operations, error] of [
     assert.equal((await f.records.list('evolution-runs')).length, 0);
   });
 }
+test('Invalid Policy notes can be corrected and free text inherits each delivered call even without a citation', async (t) => {
+  const f = await setup(
+    t,
+    `const baseline = {id:'base',text:'Before work',refs:[ctx.application.initialCandidate]};
+    try {
+      await ctx.memory.write({...baseline,refs:['measurement-missing']});
+      throw new Error('Missing measurement accepted');
+    } catch (error) {
+      if (!String(error).includes('measurement-missing')) throw error;
+    }
+    await ctx.memory.write(baseline);
+    const value = await ctx.step('private',()=>ctx.invoke('driver',{}));
+    await ctx.memory.write(baseline);
+    await ctx.memory.write({id:'unlinked',text:JSON.stringify(value)});
+    await ctx.memory.write({...baseline,id:'linked',text:JSON.stringify(value)});
+    return {};`,
+    async () => ({ result: 'withheld' }),
+    undefined,
+    { dreaming: false, evidence: { excludeSteps: ['private'] } },
+  );
+  assert.equal((await f.run()).status, 'succeeded');
+  const view = await f.reader();
+  const search = view.search({ source: 'PolicyMemory' });
+  assert.ok(Array.isArray(search.items));
+  assert.equal(search.items.length, 1);
+  assert.equal(object(search.items[0]).text, 'Before work');
+  assert.doesNotMatch(JSON.stringify(view.index({})), /withheld/);
+  const visible = string(object(search.items[0]).id);
+  const pinned = await SessionReader.open(view.history, { pin: view.pin() });
+  for (const id of ['K1', 'K2', 'K3']) {
+    if (id === visible) continue;
+    await assert.rejects(
+      view.detail({ sessionId: 'default', id }),
+      /unavailable/,
+    );
+    await assert.rejects(
+      pinned.detail({ sessionId: 'default', id }),
+      /unavailable/,
+    );
+  }
+  const all = await SessionReader.open(
+    new MemoryHistory(view.history.context, {
+      ...view.history.config,
+      observe: {},
+    }),
+  );
+  const unrestricted = all.search({ source: 'PolicyMemory' });
+  assert.ok(Array.isArray(unrestricted.items));
+  assert.equal(unrestricted.items.length, 3);
+});
+
+for (const outcome of ['written', 'absent', 'unrelated']) {
+  test(
+    'Only the matching note confirms an interrupted Policy write: ' + outcome,
+    async (t) => {
+      const f = await setup(
+        t,
+        `
+      try { await ctx.memory.write({id:'test',text:'Original'}) } catch {}
+      return {};`,
+      );
+      const rename = fs.promises.rename;
+      const notes = join(f.sessionDir('default'), 'notes');
+      let interrupted = 0;
+      const mock = t.mock.method(
+        fs.promises,
+        'rename',
+        async (...args: Parameters<typeof rename>) => {
+          if (!String(args[1]).startsWith(notes)) return rename(...args);
+          interrupted++;
+          if (outcome === 'unrelated') {
+            const body = JSON.parse(await readFile(string(args[0]), 'utf8'));
+            await writeFile(
+              string(args[0]),
+              JSON.stringify({ ...body, policySources: ['steps/other'] }),
+            );
+          }
+          if (outcome !== 'absent') await rename(...args);
+          throw new Error('Lost note acknowledgement');
+        },
+      );
+      syncBuiltinESMExports();
+      try {
+        if (outcome === 'written')
+          assert.equal((await f.run()).status, 'succeeded');
+        else await assert.rejects(f.run(), /Unconfirmed Session note: test/);
+        assert.equal(interrupted, 1);
+      } finally {
+        mock.mock.restore();
+        syncBuiltinESMExports();
+      }
+      if (outcome === 'absent')
+        assert.equal((await f.resume()).status, 'succeeded');
+      const view = await f.reader();
+      if (outcome === 'unrelated')
+        assert.throws(() => view.entry('default', 'K1'), /unavailable/);
+      else assert.equal(view.entry('default', 'K1').data.text, 'Original');
+    },
+  );
+}
+
 test('Retry, reordered writes and rebuilding preserve every allocated ID, even for locally repeated C1 and M1', async (t) => {
   const f = await setup(t, 'return {};');
   const store = new SessionStore(f.manager.directory, 'test');

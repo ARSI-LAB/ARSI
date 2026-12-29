@@ -149,6 +149,9 @@ export class MemoryTools implements RuntimeTools {
         text,
         refs,
         source: writer.source,
+        policySources: [...reader.selection.values()].map((source) =>
+          string(source.summary.path),
+        ),
         ...(writer.source === 'AgentMemory' ? { owner: writer.owner } : {}),
       },
     );

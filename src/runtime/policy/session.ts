@@ -14,12 +14,22 @@
 
 import type { FactStore, JsonObject } from '../../contracts/index.js';
 import type { JsonValue } from '../../contracts/json.js';
-import { digest, object, string, strings } from '../../shared/json.js';
+import { object, string, strings } from '../../shared/json.js';
+
+export class SessionWriteUncertain extends Error {
+  readonly status = 'unknown';
+}
 
 export type SessionCommand =
   | { action: 'start'; id: string }
   | { action: 'end' }
-  | { action: 'write'; id: string; text: string; refs: string[] };
+  | {
+      action: 'write';
+      id: string;
+      text: string;
+      refs: string[];
+      policySources?: string[];
+    };
 
 export function sessionId(value: unknown): string {
   const id = string(value);
@@ -63,7 +73,6 @@ export function sessionCommand(
 export class PolicySessions {
   current = 'default';
   private readonly used = new Set(['default']);
-  private readonly notes = new Map<string, string>();
 
   constructor(
     private readonly save?: (
@@ -97,6 +106,7 @@ export class PolicySessions {
     command: SessionCommand,
     slot: string,
     resuming: boolean,
+    policySources: string[] = [],
   ): Promise<void> {
     switch (command.action) {
       case 'start': {
@@ -111,15 +121,10 @@ export class PolicySessions {
       case 'end':
         if (this.current === 'default') throw new Error('No open Session');
         break;
-      case 'write': {
-        const id = this.current + '/' + command.id;
-        const prior = this.notes.get(id);
-        const hash = digest(command);
-        if (prior && prior !== hash)
-          throw new Error('Conflicting PolicyMemory note: ' + id);
-        this.notes.set(id, hash);
-        break;
-      }
+      case 'write':
+        // Only the durable note can reserve an ID, including across restarts.
+        await this.save?.(this.current, { ...command, policySources }, slot);
+        return;
     }
     if (!resuming) await this.save?.(this.current, command, slot);
     if (command.action === 'end') this.current = 'default';

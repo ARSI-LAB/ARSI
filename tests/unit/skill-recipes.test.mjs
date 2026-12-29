@@ -170,6 +170,11 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
               );
             };
             await check(
+              { constraints: [{ metric: 'unreported', min: 1, max: 0 }] },
+              {},
+              /min exceeds max/,
+            );
+            await check(
               {},
               { selectedCandidateRef: 'original' },
               /selected pair/,
@@ -196,6 +201,147 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
         );
         const file = join(dir, 'recipe-ts.yaml');
         const signal = new AbortController().signal;
+        await t.test(
+          'scripted grids and selected groups must agree with the real bindings',
+          async () => {
+            const data = parse(await readFile(file, 'utf8'));
+            data.policy = { file: './sample.ts' };
+            delete data.delivery;
+            delete data.bindings.proposer;
+            data.bindings.grid = {
+              plugin: 'proposer.grid',
+              config: {
+                path: 'tuning.json',
+                searchSpace: [
+                  { name: 'a', values: [0, 1] },
+                  { name: 'b', values: [true, false] },
+                ],
+              },
+            };
+            await writeFile(
+              join(dir, 'sample.ts'),
+              `import {definePolicy} from 'arsi/policy';
+export default definePolicy({
+  id:'policy.sample', require:{grid:'contract.proposer-grid',evaluator:'contract.agentbench',selector:'contract.selector-metrics'},
+  async run(ctx){
+    const parent=ctx.application.initialCandidate;
+    const point=await ctx.invoke('grid',{parent,cursor:1});
+    if(point.status==='exhausted')return {accepted:false};
+    const measure=(candidateRef:string)=>ctx.invoke('evaluator',{candidateRef,taskIds:['dev']});
+    const first=await measure(parent);
+    const after=await measure(point.candidateRef);
+    const result=await ctx.invoke('selector',{incumbentMeasurementRefs:[first.measurementRef],candidateMeasurementRefs:[after.measurementRef]});
+    return {accepted:result.accepted};
+  }
+});`,
+            );
+            const config = join(dir, 'sample.yaml');
+            await writeFile(config, JSON.stringify(data));
+            const recipe = await Recipe.load(config, runtime.registry);
+            const winner = parse(
+              await readFile(join(dir, 'policy-cases.yaml'), 'utf8'),
+            ).cases[1].calls.find((c) => c.binding === 'selector').output;
+            const temp = join(dir, 'sample-cases.yaml');
+            const replay = async (grid = {}, selector = {}) => {
+              const output = {
+                status: 'candidate',
+                candidateRef: 'edited',
+                parameters: { a: 0, b: false },
+                nextCursor: 2,
+                totalCandidates: 4,
+                ...grid,
+              };
+              const exhausted = output.status === 'exhausted';
+              const calls = [
+                {
+                  binding: 'grid',
+                  input: { parent: 'original', cursor: 1 },
+                  output: exhausted ? grid : output,
+                },
+              ];
+              if (!exhausted)
+                calls.push(
+                  ...['original', 'edited'].map((candidateRef, i) => ({
+                    binding: 'evaluator',
+                    input: { candidateRef, taskIds: ['dev'] },
+                    output: { measurementRef: i ? 'after' : 'before' },
+                  })),
+                  {
+                    binding: 'selector',
+                    input: {
+                      incumbentMeasurementRefs: ['before'],
+                      candidateMeasurementRefs: ['after'],
+                    },
+                    output: {
+                      ...winner,
+                      selectedMeasurementRefs: ['after'],
+                      ...selector,
+                    },
+                  },
+                );
+              const example = {
+                name: 'sample',
+                initialCandidate: 'original',
+                calls,
+                expect: { accepted: !exhausted },
+              };
+              await writeFile(temp, JSON.stringify({ cases: [example] }));
+              return checkPolicyCases(recipe, temp, signal);
+            };
+            await replay();
+            const sample = join(dir, 'sample.ts');
+            await writeFile(
+              sample,
+              (await readFile(sample, 'utf8')).replace(
+                "const point=await ctx.invoke('grid',{parent,cursor:1});",
+                "await ctx.invoke('grid',{parent,cursor:4}); const point=await ctx.invoke('grid',{parent,cursor:4});",
+              ),
+            );
+            const looping = await Recipe.load(config, runtime.registry);
+            const end = {
+              binding: 'grid',
+              input: { parent: 'original', cursor: 4 },
+              output: {
+                status: 'exhausted',
+                nextCursor: 4,
+                totalCandidates: 4,
+              },
+            };
+            await writeFile(
+              temp,
+              JSON.stringify({
+                cases: [
+                  {
+                    name: 'stalled',
+                    initialCandidate: 'original',
+                    calls: [end, end],
+                    expect: { accepted: false },
+                  },
+                ],
+              }),
+            );
+            await assert.rejects(checkPolicyCases(looping, temp, signal), (e) =>
+              /repeated exhausted cursor/.test(e.cause?.message),
+            );
+            for (const invalid of [
+              { parameters: { a: 1, b: true } },
+              { nextCursor: 1 },
+              { totalCandidates: 1 },
+              { status: 'exhausted', nextCursor: 1, totalCandidates: 4 },
+            ])
+              await assert.rejects(replay(invalid), (e) =>
+                /proposer.grid/.test(e.cause?.message),
+              );
+            for (const invalid of [
+              { selectedMeasurementRefs: ['before'] },
+              { selectedCandidateRef: 'original' },
+              { candidateValue: -1, selectedValue: -1 },
+            ])
+              await assert.rejects(replay({}, invalid), (e) =>
+                /selector.metric/.test(e.cause?.message),
+              );
+          },
+        );
         await t.test(
           'a case cannot bless a development baseline for a reserved result',
           async () => {

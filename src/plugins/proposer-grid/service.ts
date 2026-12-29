@@ -56,34 +56,33 @@ function axes(space: GridProposerConfig['searchSpace']): {
   return { values, total };
 }
 
-export const createGridProposer: OperationDefinition<
-  GridProposerInput,
-  GridProposerOutput,
-  GridProposerConfig
->['create'] = async (config, ctx) => {
-  ctx.event?.on('rsi/doctor', gridDoctorRules);
+type GridPoint =
+  | Omit<Extract<GridProposerOutput, { status: 'candidate' }>, 'candidateRef'>
+  | Extract<GridProposerOutput, { status: 'exhausted' }>;
+
+/** Compute the configured point without committing a candidate during a Policy check. */
+export function prepareGrid(config: GridProposerConfig): {
+  path: string;
+  point(cursor: number): GridPoint;
+} {
   const path = safePath(config.path);
   if (path.includes(':'))
     throw new Error('path must not contain a drive or alternate data stream');
   const grid = axes(config.searchSpace);
   return {
-    async execute(input, context): Promise<GridProposerOutput> {
-      context.signal.throwIfAborted();
-      if (
-        !Number.isSafeInteger(input.cursor) ||
-        input.cursor < 0 ||
-        input.cursor > grid.total
-      )
+    path,
+    point(cursor) {
+      if (!Number.isSafeInteger(cursor) || cursor < 0 || cursor > grid.total)
         throw new Error(
           `cursor must be an integer between 0 and ${grid.total}`,
         );
-      if (input.cursor === grid.total)
+      if (cursor === grid.total)
         return {
           status: 'exhausted',
-          nextCursor: input.cursor,
+          nextCursor: cursor,
           totalCandidates: grid.total,
         };
-      let remaining = input.cursor;
+      let remaining = cursor;
       const parameters: JsonObject = {};
       for (const axis of [...grid.values].reverse()) {
         const index = remaining % axis.size;
@@ -92,15 +91,34 @@ export const createGridProposer: OperationDefinition<
       }
       return {
         status: 'candidate',
+        parameters,
+        nextCursor: cursor + 1,
+        totalCandidates: grid.total,
+      };
+    },
+  };
+}
+
+export const createGridProposer: OperationDefinition<
+  GridProposerInput,
+  GridProposerOutput,
+  GridProposerConfig
+>['create'] = async (config, ctx) => {
+  ctx.event?.on('rsi/doctor', gridDoctorRules);
+  const grid = prepareGrid(config);
+  return {
+    async execute(input, context): Promise<GridProposerOutput> {
+      context.signal.throwIfAborted();
+      const point = grid.point(input.cursor);
+      if (point.status === 'exhausted') return point;
+      return {
+        ...point,
         candidateRef: await commitParameters(
           input.parent,
-          path,
-          parameters,
+          grid.path,
+          point.parameters,
           context,
         ),
-        parameters,
-        nextCursor: input.cursor + 1,
-        totalCandidates: grid.total,
       };
     },
     async dispose(): Promise<void> {},

@@ -114,7 +114,13 @@ arsi policy check policy.ts --recipe recipe.yaml --cases policy-cases.yaml
 
 Start from the [three runnable cases](../../../skills/arsi/assets/minimal/policy-cases.yaml). Give each case a `name`, an `initialCandidate`, ordered `calls` with exact `binding`, `input` and `output`, and an `expect` object containing the top-level result fields to compare. Set `checkpoints` to the number of returned checkpoints, default zero. Use independent expectations for ties, threshold equality, a failed confirmation and no feasible candidate. Two correct algorithms can call plugins in different orders. Adjust the script to the intended order.
 
-The check runs Policy code and validates plugin contracts without dispatching business operations or starting an experiment. For single-pair `selector.metric` it also checks the reported scores, observable constraints, direction, tie rule and selected references. Group statistics and metrics absent from replies still require real evidence. Scripted evaluations can catch mismatched task lists or concurrency. Only a run verifies the committed measurements, producing attempts and comparison keys.
+The check runs Policy code and validates plugin contracts without dispatching business operations or starting an experiment.
+
+- For `proposer.grid`, each scripted reply must match the configured point, parameters, next cursor and total count. Exhaustion occurs only at the end of the grid. A case fails if it immediately repeats the same exhausted request. Use a short grid in a dedicated test Recipe to exercise exhaustion sooner.
+- For `selector.metric`, the check verifies reported scores, direction, threshold, tie rules and selected references. Repeat groups need distinct measurements, a single candidate per group and the selected group's references in order. The selector rejects conflicting bounds on the same metric and statistic, including an exclusive upper bound equal to the lower bound. Group statistics and metrics absent from replies still need real evidence.
+- A fresh run needs at least one operation for initialization plus each scripted call and each grid candidate commit. A case that already exceeds `budget.operations` fails. Real plugins can incur additional operations and evaluation charges.
+
+Scripted evaluations can catch mismatched task lists or concurrency. Only a run verifies the committed measurements, producing attempts and comparison keys.
 
 For a required comparison, add `delivery: { candidateRef: /candidateRef, measurementRef: /measurementRef, baselineMeasurementRef: /baselineMeasurementRef }` to the Recipe. Return the original's measurement on the same workload as the delivered result. A retained original may use the same measurement twice. If the Policy can legitimately return no recommendation with null references, omit the required delivery and test that branch explicitly. A verified pair alone establishes no gain.
 

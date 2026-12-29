@@ -21,12 +21,8 @@ import type {
 } from '../../../contracts/index.js';
 import { validateMeasurement } from '../../../contracts/models/measurement.js';
 import { json, object, string } from '../../../shared/json.js';
-import { parseConfig, validate } from '../../../shared/schema.js';
-import {
-  configSchema,
-  type MetricSelectorConfig,
-  type ResolvedMetricSelectorConfig,
-} from './schema.js';
+import { validate } from '../../../shared/schema.js';
+import { resolveMetricConfig, type MetricSelectorConfig } from './schema.js';
 import { metricSelectorContract } from '../../../contracts/plugin-types/index.js';
 import {
   assertComparable,
@@ -60,23 +56,13 @@ export async function createMetricSelection(
   decide: (comparison: MetricComparison) => MetricAcceptance,
   rejectFailedCandidates = false,
 ): Promise<Operation<MetricSelectorInput, MetricSelectorOutput>> {
-  const config = parseConfig<ResolvedMetricSelectorConfig>(
-    configSchema,
-    rawConfig,
-    'metric selector config',
-  );
+  const config = resolveMetricConfig(rawConfig);
   const prerequisites = config.constraints.filter(
     (constraint) => constraint.prerequisite,
   );
   const ordinaryConstraints = config.constraints.filter(
     (constraint) => !constraint.prerequisite,
   );
-  for (const c of config.constraints) {
-    if (c.exclusiveMax && c.max === undefined)
-      throw new Error(`Constraint ${c.metric} exclusiveMax requires max`);
-    if (c.min !== undefined && c.max !== undefined && c.min > c.max)
-      throw new Error(`Constraint ${c.metric} min exceeds max`);
-  }
   return {
     async execute(input, context: RuntimeContext) {
       validate(

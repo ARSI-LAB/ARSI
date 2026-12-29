@@ -34,6 +34,7 @@ import {
   scope,
   comparableValues,
   metricChecks,
+  metricPreference,
 } from './measurements.js';
 import type { ResolvedMetricSelectorConfig } from './schema.js';
 import { statistics } from './statistics.js';
@@ -119,13 +120,10 @@ async function itemDetails(
   return result;
 }
 
-/** Compare complete groups in supplied pair order. A lone incumbent group is descriptive only. */
-export async function selectRepeated(
+export function repeatGroups(
   input: RepeatedInput,
-  ctx: RuntimeContext,
   config: ResolvedMetricSelectorConfig,
-  decide: (comparison: MetricComparison) => MetricAcceptance,
-): Promise<MetricSelectorOutput> {
+): { base: string[]; trial: string[]; refs: string[]; split: number } {
   const base = input.incumbentMeasurementRefs,
     trial = input.candidateMeasurementRefs ?? [];
   const refs = [...base, ...trial],
@@ -134,6 +132,17 @@ export async function selectRepeated(
     throw new Error('Repeated selection requires distinct measurements');
   if (input.itemMetric && config.itemId)
     throw new Error('itemMetric requires a run-level objective');
+  return { base, trial, refs, split };
+}
+
+/** Compare complete groups in supplied pair order. A lone incumbent group is descriptive only. */
+export async function selectRepeated(
+  input: RepeatedInput,
+  ctx: RuntimeContext,
+  config: ResolvedMetricSelectorConfig,
+  decide: (comparison: MetricComparison) => MetricAcceptance,
+): Promise<MetricSelectorOutput> {
+  const { base, trial, refs, split } = repeatGroups(input, config);
   const runs = await Promise.all(
     refs.map(async (ref) => {
       const run = await ctx.readMeasurement(ref);
@@ -200,12 +209,9 @@ export async function selectRepeated(
     candidateValue = stats.candidate?.mean ?? null;
   const minRelativeImprovement = config.minRelativeImprovement;
   const balanced = split === trial.length;
-  if (balanced && minRelativeImprovement > 0 && incumbentValue <= 0)
-    throw new Error('Relative improvement requires a positive incumbent value');
-  const improved =
-    candidateValue !== null &&
-    sign * candidateValue >
-      sign * incumbentValue + incumbentValue * minRelativeImprovement;
+  const preference = balanced
+    ? metricPreference(config, incumbentValue, candidateValue)
+    : undefined;
   const choice = !trial.length
     ? { accepted: false, reason: 'Incumbent statistics only' }
     : !balanced
@@ -216,19 +222,13 @@ export async function selectRepeated(
       : decide({
           eligible,
           feasible,
-          improved,
+          improved: preference?.improved ?? false,
           incumbentValue,
           candidateValue,
           constraints,
           minRelativeImprovement,
         });
-  const tie =
-    balanced &&
-    feasible &&
-    config.tieBreak === 'prefer-candidate' &&
-    minRelativeImprovement === 0 &&
-    candidateValue === incumbentValue &&
-    !choice.accepted;
+  const tie = Boolean(preference?.preferTie) && feasible && !choice.accepted;
   const accepted = choice.accepted || tie;
   const selectedMeasurementRefs = accepted ? trial : base;
   const items =

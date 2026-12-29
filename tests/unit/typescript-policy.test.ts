@@ -719,6 +719,18 @@ test('policy check validates the selected file without running it and missing se
         message.test(error.cause.message),
     );
   }
+  await writeFile(
+    path,
+    JSON.stringify({ ...recipe, budget: { operations: 2 } }),
+  );
+  await writeFile(cases, JSON.stringify({ cases: [example] }));
+  await assert.rejects(
+    command(...args),
+    (error: unknown) =>
+      error instanceof Error &&
+      error.cause instanceof Error &&
+      /at least 3 operations.*budget.operations=2/.test(error.cause.message),
+  );
   await writeFile(cases, JSON.stringify({ cases: [] }));
   await assert.rejects(command(...args), /policy cases/);
   await writeFile(path, JSON.stringify({ ...recipe, policy: undefined }));

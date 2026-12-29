@@ -17,16 +17,20 @@ import type { JsonObject, JsonValue } from '../../contracts/json.js';
 import { RuntimeContext } from '../../contracts/runtime/context.js';
 import {
   metricSelectorContract,
+  type MetricSelectorInput,
   type MetricSelectorOutput,
 } from '../../contracts/plugin-types/selector-metrics.js';
 import {
   metricPreference,
   satisfiesMetricConstraint,
 } from '../../plugins/shared/metric-selection/measurements.js';
+import { resolveMetricConfig } from '../../plugins/shared/metric-selection/schema.js';
+import { repeatGroups } from '../../plugins/shared/metric-selection/repeated.js';
+import { prepareGrid } from '../../plugins/proposer-grid/service.js';
 import {
-  configSchema,
-  type ResolvedMetricSelectorConfig,
-} from '../../plugins/shared/metric-selection/schema.js';
+  configSchema as gridSchema,
+  type GridProposerConfig,
+} from '../../plugins/proposer-grid/schema.js';
 import type { Recipe } from '../../runtime/loaders/recipe.js';
 import { deliveryReferences } from '../../runtime/manager/delivery.js';
 import { object, string } from '../../shared/json.js';
@@ -80,6 +84,10 @@ function checkComparison(
   example: PolicyCase,
   output: JsonObject,
 ): void {
+  // A fresh run charges initialization, every Policy call and each grid commit.
+  // Other plugin-internal calls and custom charges are unknown before dispatch.
+  let minimumOperations = 1 + example.calls.length;
+  const grids = new Map<string, ReturnType<typeof prepareGrid>>();
   const measurements = new Map<string, JsonObject>();
   const scores = new Map<string, number>();
   const evaluatorContracts = [
@@ -105,6 +113,50 @@ function checkComparison(
   }
   for (const [index, call] of example.calls.entries()) {
     const binding = recipe.bindings[call.binding]!;
+    if (binding.pluginId === 'proposer.grid') {
+      const grid =
+        grids.get(call.binding) ??
+        prepareGrid(
+          parseConfig<GridProposerConfig>(
+            gridSchema,
+            binding.config,
+            'proposer.grid config',
+          ),
+        );
+      grids.set(call.binding, grid);
+      const cursor = object(call.input).cursor;
+      if (typeof cursor !== 'number')
+        throw new Error('Invalid proposer.grid cursor');
+      const point = grid.point(cursor);
+      const previous = example.calls[index - 1];
+      if (
+        point.status === 'exhausted' &&
+        previous?.binding === call.binding &&
+        isDeepStrictEqual(previous.input, call.input)
+      )
+        throw new Error(
+          'Call ' +
+            (index + 1) +
+            ' repeated exhausted cursor ' +
+            cursor +
+            ' for proposer.grid',
+        );
+      if (point.status === 'candidate') minimumOperations++;
+      const result = object(call.output);
+      if (
+        Object.entries(point).some(
+          ([key, value]) => !isDeepStrictEqual(result[key], value),
+        )
+      )
+        throw new Error(
+          'Call ' +
+            (index + 1) +
+            ' contradicts proposer.grid at cursor ' +
+            cursor +
+            ' (status, totalCandidates, nextCursor or parameters)',
+        );
+      continue;
+    }
     if (evaluatorContracts.includes(binding.definition.contract.id)) {
       const ref = string(object(call.output).measurementRef);
       if (measurements.has(ref))
@@ -114,102 +166,136 @@ function checkComparison(
       measurements.set(ref, object(call.input));
     }
     if (binding.pluginId !== 'selector.metric') continue;
-    const input = object(call.input);
-    // Grouped means require per-sample evidence outside a scripted reply.
-    if ('incumbentMeasurementRefs' in input) continue;
-    const config = parseConfig<ResolvedMetricSelectorConfig>(
-      configSchema,
-      binding.config,
-      'selector.metric config',
+    const input = parseConfig<MetricSelectorInput>(
+      metricSelectorContract.input_schema,
+      call.input,
+      'selector.metric input',
     );
+    const config = resolveMetricConfig(binding.config);
     const result = parseConfig<MetricSelectorOutput>(
       metricSelectorContract.output_schema,
       call.output,
       'selector.metric reply',
     );
-    const { improved, preferTie } = metricPreference(
-      config,
-      result.incumbentValue,
-      result.candidateValue,
-    );
-    const accept = result.candidateFeasible && (improved || preferTie);
-    // The reply exposes the objective, but may omit other constrained metrics.
-    const known = config.constraints.filter(
-      (c) => c.metric === config.metric && c.statistic === config.statistic,
-    );
-    const value = result.candidateValue;
-    if (
-      known.some(
-        (c) =>
-          c.prerequisite &&
-          !satisfiesMetricConstraint(result.incumbentValue, c),
-      )
-    )
-      throw new Error(
-        'Scripted incumbent violates selector.metric prerequisites',
+    const grouped = 'incumbentMeasurementRefs' in input;
+    const { base, trial } = grouped
+      ? repeatGroups(input, config)
+      : {
+          base: [input.incumbentMeasurementRef],
+          trial: [input.candidateMeasurementRef],
+        };
+    const anchor = measured(base[0]!);
+    for (const [refs, score] of [
+      [base, result.incumbentValue],
+      [trial, result.candidateValue],
+    ] as const) {
+      if (!refs.length) continue;
+      const candidate = measured(refs[0]!)?.candidateRef;
+      for (const ref of refs) {
+        const source = measured(ref);
+        sameWorkload(anchor, source);
+        if (source?.candidateRef !== candidate)
+          throw new Error(
+            'Mixed scripted candidates in selector.metric repeat group',
+          );
+      }
+      // A mean for more than one observation is not an individual score.
+      if (refs.length === 1 && score !== null) {
+        const key = JSON.stringify([
+          refs[0],
+          config.metric,
+          config.itemId,
+          config.statistic,
+        ]);
+        if (scores.has(key) && scores.get(key) !== score)
+          throw new Error(
+            'Call ' +
+              (index + 1) +
+              ' changed a previously reported metric value',
+          );
+        scores.set(key, score);
+      }
+    }
+    const preference =
+      base.length === trial.length
+        ? metricPreference(config, result.incumbentValue, result.candidateValue)
+        : undefined;
+    const accept =
+      result.candidateFeasible &&
+      Boolean(preference?.improved || preference?.preferTie);
+    const selected = accept ? trial : base;
+    const chosen = measured(selected[0]!);
+    if (base.length === 1 && trial.length === 1) {
+      // The reply exposes the objective, but may omit other constrained metrics.
+      const known = config.constraints.filter(
+        (c) => c.metric === config.metric && c.statistic === config.statistic,
       );
-    if (value !== null) {
+      const value = result.candidateValue;
       if (
         known.some(
-          (c) => c.prerequisite && !satisfiesMetricConstraint(value, c),
+          (c) =>
+            c.prerequisite &&
+            !satisfiesMetricConstraint(result.incumbentValue, c),
         )
       )
-        throw new Error('Failed prerequisites require a null candidate value');
-      const violated = known.some((c) => !satisfiesMetricConstraint(value, c));
-      if (
-        (violated && result.candidateFeasible) ||
-        (!violated &&
-          known.length === config.constraints.length &&
-          !result.candidateFeasible)
-      )
         throw new Error(
-          'Call ' +
-            (index + 1) +
-            ' contradicts selector.metric feasibility for the reported value',
+          'Scripted incumbent violates selector.metric prerequisites',
         );
-    }
-    // A challenger may become the incumbent in a later round.
-    for (const [ref, value] of [
-      [input.incumbentMeasurementRef, result.incumbentValue],
-      [input.candidateMeasurementRef, result.candidateValue],
-    ] as const) {
-      if (value === null) continue;
-      const key = JSON.stringify([
-        ref,
-        config.metric,
-        config.itemId,
-        config.statistic,
-      ]);
-      if (scores.has(key) && scores.get(key) !== value)
-        throw new Error(
-          'Call ' + (index + 1) + ' changed a previously reported metric value',
+      if (value !== null) {
+        if (
+          known.some(
+            (c) => c.prerequisite && !satisfiesMetricConstraint(value, c),
+          )
+        )
+          throw new Error(
+            'Failed prerequisites require a null candidate value',
+          );
+        const violated = known.some(
+          (c) => !satisfiesMetricConstraint(value, c),
         );
-      scores.set(key, value);
+        if (
+          (violated && result.candidateFeasible) ||
+          (!violated &&
+            known.length === config.constraints.length &&
+            !result.candidateFeasible)
+        )
+          throw new Error(
+            'Call ' +
+              (index + 1) +
+              ' contradicts selector.metric feasibility for the reported value',
+          );
+      }
     }
-    const chosen = accept
-      ? input.candidateMeasurementRef
-      : input.incumbentMeasurementRef;
-    const original = measured(string(input.incumbentMeasurementRef));
-    const challenger = measured(string(input.candidateMeasurementRef));
-    sameWorkload(original, challenger);
-    const selected = accept ? challenger : original;
     if (
       result.metric !== config.metric ||
-      (result.candidateValue === null &&
+      (!trial.length &&
+        (result.candidateValue !== null || result.candidateFeasible)) ||
+      (trial.length &&
+        result.candidateValue === null &&
         (result.candidateFeasible ||
-          !config.constraints.some((constraint) => constraint.prerequisite))) ||
+          !config.constraints.some((c) => c.prerequisite))) ||
+      (trial.length &&
+        !config.constraints.length &&
+        !result.candidateFeasible) ||
       result.accepted !== accept ||
-      result.measurementRef !== chosen ||
+      (grouped &&
+        !isDeepStrictEqual(result.selectedMeasurementRefs, selected)) ||
+      result.measurementRef !== selected[0] ||
       result.selectedValue !==
         (accept ? result.candidateValue : result.incumbentValue) ||
-      (selected && result.selectedCandidateRef !== selected.candidateRef)
+      (chosen && result.selectedCandidateRef !== chosen.candidateRef)
     )
       throw new Error(
         'Call ' +
           (index + 1) +
-          ' contradicts selector.metric scores, direction, threshold, tie rule or selected pair',
+          ' contradicts selector.metric scores, direction, threshold, tie rule or selected pair or group',
       );
   }
+  const limit = recipe.budget.operations;
+  if (limit !== undefined && minimumOperations > limit)
+    throw new Error(
+      `Scripted case needs at least ${minimumOperations} operations, exceeding budget.operations=${limit}`,
+    );
   if (!recipe.delivery) return;
   const refs = deliveryReferences(recipe.delivery, output);
   const final = measured(refs.measurementRef);

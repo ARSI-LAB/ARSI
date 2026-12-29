@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import type {
+  MetricAnalyzerInput,
+  MetricAnalyzerOutput,
+} from './plugin-types/analyzer-metrics.js';
 import type { JsonObject, JsonSchema, JsonValue } from './json.js';
 import type { ProposerInput, ProposerOutput } from './plugin-types/proposer.js';
 import type {
@@ -35,6 +39,7 @@ import type { VerifierInput, VerifierOutput } from './plugin-types/verifier.js';
 export type { JsonObject, JsonSchema, JsonValue };
 
 type Contracts = {
+  'contract.analyzer-metrics': [MetricAnalyzerInput, MetricAnalyzerOutput];
   'contract.verifier': [VerifierInput, VerifierOutput];
   'contract.proposer': [ProposerInput, ProposerOutput];
   'contract.selector-metrics': [MetricSelectorInput, MetricSelectorOutput];

@@ -21,6 +21,7 @@ import {
   type OperationDefinition,
 } from '../../src/contracts/index.js';
 import { inferenceSelectorDefinition } from '../../src/plugins/selector-inference/index.js';
+import { metricAnalyzerDefinition } from '../../src/plugins/analyzer-metrics/index.js';
 import { metricSelectorDefinition } from '../../src/plugins/selector-metrics/index.js';
 import type { MetricSelectorConfig } from '../../src/plugins/selector-metrics/schema.js';
 import {
@@ -970,6 +971,56 @@ test('repeated inputs reject reused measurements, mixed candidates, drift and in
   }
 });
 
+test('analyzer profiles without writing a decision and rejects incomparable groups', async () => {
+  const f = await selectionFixture();
+  const ctx = f.services.extend({
+    artifacts: {
+      ...f.services.artifacts,
+      putJson: async () => {
+        throw new Error('unexpected decision write');
+      },
+    },
+  });
+  const analyzer = await metricAnalyzerDefinition.create({}, ctx);
+  const input = {
+    measurementRefs: ['before'],
+    metric: 'latencyMs',
+    statistic: 'p50',
+    direction: 'minimize',
+  } as const;
+  const analyze = (
+    measurementRefs: string[],
+    candidateMeasurementRefs?: string[],
+  ) =>
+    analyzer.execute(
+      {
+        ...input,
+        measurementRefs,
+        ...(candidateMeasurementRefs ? { candidateMeasurementRefs } : {}),
+      },
+      ctx,
+    );
+  try {
+    const profile = await analyze(['before']);
+    validate(metricAnalyzerDefinition.contract.output_schema, profile);
+    assert.equal(profile.statistics.incumbent.mean, 10);
+    assert.equal(profile.statistics.incumbent.standardDeviation, null);
+    assert.deepEqual(profile.items, []);
+    assert.equal(profile.statistics.paired, null);
+    assert.equal('decisionRef' in profile, false);
+    assert.equal('accepted' in profile, false);
+    const comparison = await analyze(['before'], ['after']);
+    assert.deepEqual(comparison.statistics.paired?.differences, [2]);
+    await assert.rejects(analyze(['before'], ['before']), /distinct/);
+    await assert.rejects(analyze(['before', 'after']), /Mixed candidates/);
+    f.measured('drift', 9, 1, { comparisonKey: 'different' });
+    await assert.rejects(analyze(['before'], ['drift']), /comparable/);
+    await assert.rejects(analyze([]));
+  } finally {
+    await analyzer.dispose();
+  }
+});
+
 test('item diagnostics align IDs, locate unstable runs and guard non-additive objectives', async () => {
   const f = await selectionFixture();
   async function record(
@@ -1012,6 +1063,32 @@ test('item diagnostics align IDs, locate unstable runs and guard non-additive ob
     await record('b0', 'b', [1, 0.75]);
     await record('b1', 'b', [1, 0.75]);
     const result = await op.execute(input, f.services);
+    const analyzer = await metricAnalyzerDefinition.create({}, f.services);
+    try {
+      const request = {
+        metric: 'candidateValid',
+        itemMetric: input.itemMetric,
+        measurementRefs: input.incumbentMeasurementRefs,
+      };
+      const single = await analyzer.execute(request, f.services);
+      assert.equal(single.items[0]?.incumbent.bestMeasurementRef, 'a1');
+      assert.equal(single.items[0]?.incumbent.worstMeasurementRef, 'a0');
+      assert.equal(single.items[0]?.varianceShare, 1);
+      const paired = await analyzer.execute(
+        {
+          ...request,
+          candidateMeasurementRefs: input.candidateMeasurementRefs,
+        },
+        f.services,
+      );
+      validate(metricAnalyzerDefinition.contract.output_schema, paired);
+      assert.deepEqual(paired, {
+        statistics: result.statistics,
+        items: result.items,
+      });
+    } finally {
+      await analyzer.dispose();
+    }
     assert.equal(result.accepted, true);
     assert.equal(result.items?.[0]?.varianceShare, 1);
     assert.equal(result.items?.[0]?.leaveOneOutDifference, -0.25);

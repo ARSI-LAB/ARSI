@@ -1,6 +1,6 @@
 schemaVersion: rsi.recipe/v1
-description: One model-assisted proposal scored by a text predicate.
-id: recipe.skill-model
+description: Model-assisted instruction editing with Memory and text scoring.
+id: recipe.skill-memory
 application:
   plugin: application.harness
   config:
@@ -9,8 +9,8 @@ application:
     target: { schema: ./target.yaml }
     baseline: { directory: ./baseline }
 policy:
-  id: policy.skill-model
-  config: { maxRounds: 1 }
+  id: policy.skill-evolution
+  config: { maxRounds: 2 }
   input: {}
 bindings:
   agent:
@@ -32,10 +32,10 @@ bindings:
       plugin: selector.metric,
       config: { metric: checkPhrase, direction: maximize },
     }
-memory: false
+memory: { configFile: ./memory.yaml }
 reflection: false
 budget:
-  evaluationRuns: 2
-  operations: 50
-  elapsedWallMs: 180000
+  evaluationRuns: 3
+  operations: 150
+  elapsedWallMs: 600000
   cleanupReserveMs: 5000

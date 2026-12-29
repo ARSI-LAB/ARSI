@@ -1,0 +1,60 @@
+schemaVersion: rsi.recipe/v1
+id: recipe.harness-reliability-guided-search
+description: Diagnose repeated DSH runs on a WorkBuddy Office development task.
+application:
+  plugin: application.harness
+  config:
+    root: resources
+    harness: dsh
+    target: { schema: ./target.yaml }
+    baseline: { directory: ./baseline }
+policyExecution: { trust: cooperative }
+policy:
+  file: ./policy.ts
+  config:
+    dataset:
+      trainTaskIds: [workbuddy/drug-inventory-split-L2-006]
+    goal: Improve reliable file delivery through reusable checks without task-specific rules.
+    itemMetric: reward.overall
+bindings:
+  agent:
+    plugin: agent.codex
+    config: {}
+  reviewer:
+    plugin: agent.pi
+    config:
+      model: ${VERIFIER_MODEL_NAME}
+      base_url: ${VERIFIER_MODEL_ENDPOINT}
+      api_key: ${VERIFIER_MODEL_API_KEY}
+  verifier:
+    plugin: verifier.harness
+    config: { agentRef: reviewer }
+  proposer:
+    plugin: proposer.agent
+    config:
+      agentRef: agent
+      prompt: ./proposer.md
+      delivery: files
+      evidenceView: training
+  evaluator:
+    plugin: evaluator.agentbench
+    config:
+      protocol: harness
+      services:
+        default:
+          model: ${MODEL_NAME}
+          base_url: ${MODEL_ENDPOINT}
+          api_key: ${MODEL_API_KEY}
+      benchmark: { name: workbuddy, scenario: office }
+      evaluation:
+        includeTaskAnswer: true
+        solver: { name: dsh }
+      scheduler: { name: local, concurrency: 1 }
+  selector:
+    plugin: selector.metric
+    config: { metric: meanReward, direction: maximize }
+budget:
+  evaluationRuns: 7
+  operations: 150
+  elapsedWallMs: 5400000
+  cleanupReserveMs: 60000

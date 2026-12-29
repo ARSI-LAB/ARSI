@@ -2,11 +2,10 @@
 
 ## Environment and copy
 
-Use Node 24.22.1 or later in the 24.x line and the supplied `arsi` CLI. Start from a clean working directory. Neither an ARSI checkout nor a local Node project is required for the CLI steps. Export the starter into a new directory. It includes a TypeScript example and a separate registered YAML demo. Review the Policy and extension before running this synthetic comparison. Alternatively, copy the entire `assets/minimal/` directory from this skill to `.rsi/skill-demo/`.
+Use Node 24.22.1 or later in the 24.x line and the supplied `arsi` CLI. Start from a clean working directory. Neither an ARSI checkout nor a local Node project is required for the CLI steps. Read the [Policy](../examples/minimal/policy.ts) and [Recipe](../examples/minimal/recipe-ts.yaml) locally. To run the demo, set `SKILL_DIR` to the absolute directory containing this Skill’s `SKILL.md`. Copy the entire example into a fresh directory and review the Policy and extension before running.
 
 ```sh
-mkdir -p .rsi
-arsi recipe export recipe.skill-search --to .rsi/skill-demo
+mkdir -p .rsi && mkdir .rsi/skill-demo && cp -R "${SKILL_DIR:?}/examples/minimal/." .rsi/skill-demo/
 arsi policy check .rsi/skill-demo/policy.ts --recipe .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension
 arsi recipe inspect .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension
 arsi doctor .rsi/skill-demo/recipe-ts.yaml --plugin-dir .rsi/skill-demo/extension --json

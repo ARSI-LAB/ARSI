@@ -38,7 +38,7 @@ const examples = [
   ['examples/harness/dsh-harness2/recipe.yaml', 'harness', 'workbuddy'],
   ['examples/harness/dsh-wikiskill/recipe.yaml', 'harness', 'terminalbench'],
   [
-    'skills/arsi/assets/terminalbench/terminalbench-recipe.yaml',
+    'skills/arsi/examples/terminalbench/terminalbench-recipe.yaml',
     'harness',
     'terminalbench',
   ],

@@ -7,11 +7,8 @@ arsi --help
 arsi doctor agents --json
 arsi doctor agent codex --model --json
 arsi list plugins
-arsi list recipes
-arsi recipe schema
-mkdir -p .rsi
-arsi recipe export recipe.skill-search --to .rsi/skill-demo
-arsi catalog --plugin-dir .rsi/skill-demo/extension
+# First copy the local example as described in the quickstart.
+arsi list plugins --plugin-dir .rsi/skill-demo/extension
 arsi recipe inspect .rsi/skill-demo/recipe.yaml --plugin-dir .rsi/skill-demo/extension
 arsi doctor .rsi/skill-demo/recipe.yaml --plugin-dir .rsi/skill-demo/extension
 arsi run .rsi/skill-demo/recipe.yaml --id demo-01 --plugin-dir .rsi/skill-demo/extension
@@ -45,7 +42,7 @@ Filter catalog JSON with local tools. For example, this prints the Agent plugins
 arsi list plugins | node -e 'const p=JSON.parse(require("node:fs").readFileSync(0,"utf8")); for(const a of p) if(a.contract==="contract.agent") console.log(a.id,a.config_schema?.properties?.executable?.default??"no default command")'
 ```
 
-`arsi list recipes` lists bundled starters with Policy input/output schemas, budgets and plugin directories. Export uses the exact ID and requires a fresh directory under an existing parent. Use the returned Recipe path and each returned plugin directory. `arsi recipe schema` describes the standard declaration. Inspect referenced plugins separately.
+Read the [local examples](quickstart.md) for Policy and Recipe structure. Use `arsi recipe schema` to check supported declaration fields.
 
 Use `arsi recipe inspect recipe.yaml` to load a Recipe with the installed registry. It reports resolved plugin IDs, Policy ID and digest, budgets, watchdog mode and enabled evolution modules. It omits private inputs and plugin settings. Compare local configuration files and defaults for model, route, data, parallelism and scoring. It skips diagnostic handlers and scored work. Loading extensions and packages can itself execute code. Trust them before loading.
 

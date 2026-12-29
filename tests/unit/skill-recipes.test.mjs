@@ -35,7 +35,7 @@ test('paired repeats rejects comparison drift within each split and keeps splits
   await cp('src/contracts/typescript-policy.ts', join(root, 'sdk.ts'));
   const file = join(root, 'policy.ts');
   await cp(
-    'skills/arsi/assets/policies/harness/paired-repeats/policy.ts',
+    'skills/arsi/examples/policies/harness/paired-repeats/policy.ts',
     file,
   );
   compileTypescript(await readFile(file, 'utf8'));
@@ -125,9 +125,9 @@ test('ARSI Skill recipes load with their documented extensions', async (t) => {
     ],
   ]) {
     const dir = join(root, name);
-    await cp('skills/arsi/assets/minimal', dir, { recursive: true });
+    await cp('skills/arsi/examples/minimal', dir, { recursive: true });
     if (name !== 'minimal')
-      await cp(join('skills/arsi/assets', name), dir, { recursive: true });
+      await cp(join('skills/arsi/examples', name), dir, { recursive: true });
     const runtime = await createRuntime({
       rootDirectory: dir,
       homeDirectory: false,
@@ -165,7 +165,7 @@ test('adaptive and reliability examples resume within their caps and only diagno
   for (const name of ['adaptive-repeats', 'reliability-guided-search']) {
     const file = join(root, name + '.ts');
     await cp(
-      'skills/arsi/assets/policies/harness/' + name + '/policy.ts',
+      'skills/arsi/examples/policies/harness/' + name + '/policy.ts',
       file,
     );
     const { declaration } = compileTypescript(await readFile(file, 'utf8'));

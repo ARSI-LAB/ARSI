@@ -28,7 +28,7 @@ After writing the Recipe, follow the [validation, concurrency analysis, diagnost
 
 ## Complete TerminalBench campaign
 
-Copy the base [starter](quickstart.md), then copy the contents of `assets/terminalbench/` into the same destination, including [terminalbench-recipe.yaml](../assets/terminalbench/terminalbench-recipe.yaml) and [terminalbench-policy.yaml](../assets/terminalbench/terminalbench-policy.yaml). This variant uses the real SDK evaluator, the bundled DSH plugin, a real model proposer and metric selection. It measures the baseline, proposes at most one changed candidate, evaluates it on the same task and retains the selected candidate/measurement pair. A no-change proposal retains the baseline. It does not use the synthetic text evaluator.
+Copy the base [starter](quickstart.md), then copy the contents of `examples/terminalbench/` into the same destination, including [terminalbench-recipe.yaml](../examples/terminalbench/terminalbench-recipe.yaml) and [terminalbench-policy.yaml](../examples/terminalbench/terminalbench-policy.yaml). This variant uses the real SDK evaluator, the bundled DSH plugin, a real model proposer and metric selection. It measures the baseline, proposes at most one changed candidate, evaluates it on the same task and retains the selected candidate/measurement pair. A no-change proposal retains the baseline. It does not use the synthetic text evaluator.
 
 The template uses `terminal-bench/html-js-filter` on TerminalBench 4.0 with one concurrent task and at most two evaluator calls. The candidate editor may change only `plugins/instructions/prompt.md`. `successRate` is the intended metric for the supported adapter; verify its actual definition, availability, coverage and comparisonKey in results. Do not rename an unrelated metric to satisfy selection.
 
@@ -61,7 +61,7 @@ This skill supplies the complete orchestration and baseline; it does not distrib
 - `policy.wikiskill` uses disjoint `dataset.trainTaskIds`, `validationTaskIds`, and `testTaskIds`. Its `maxRounds` limit defaults to 3. Held-out test runs after the last round. A baseline must contain the editable skills declared in its Target.
 - `policy.parameter-grid` uses grid proposals with an inference instance. Read [inference experiments](inference-experiments.md) for lifecycle and metric constraints.
 
-`arsi catalog` lists IDs only. Use [public schema lookup](plugins.md#discover-schemas-through-public-apis) to obtain a registered Policy's input/config/default schemas and implementation schemas. Prefer the complete starter when writing a new algorithm; do not infer a built-in Policy's binding keys from another Policy's examples. If a domain workflow needs machine-specific scripts, benchmark assets or a particular bundle, those are user/environment inputs; the skill cannot replace them.
+Use the [local example](../examples/terminalbench/terminalbench-policy.yaml) for orchestration. For an explicitly requested registered Policy, verify its binding keys against its own schema. If a domain workflow needs machine-specific scripts, benchmark assets or a particular bundle, those are user/environment inputs; the skill cannot replace them.
 
 ## Result checks
 

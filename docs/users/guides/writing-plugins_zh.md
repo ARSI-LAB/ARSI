@@ -299,7 +299,7 @@ Runtime 通过注册 ID 查找插件。创建文件或在 Recipe 中填写 ID �
      - 该选项应指向包含 `index.mjs` 的扩展目录，相对路径以命令的工作目录为准。
      - CLI 先加载用户级扩展，再按参数顺序加载 `--plugin-dir` 指定的目录；
 
-加载器通过 `register(registry, contracts)` 的第二个参数提供 `arsi/contracts` 的公开导出。仅接收 registry 的扩展仍可使用。只安装了 CLI 时，将 `contracts.proposerContract` 或 `contracts.typedArtifact` 传给本地工厂函数即可，无需从项目中解析 ARSI 包。参见[离线扩展](../../../skills/arsi/assets/minimal/extension/index.mjs)。其他依赖仍需自行提供。注册时会执行代码，请只加载可信目录。
+加载器通过 `register(registry, contracts)` 的第二个参数提供 `arsi/contracts` 的公开导出。仅接收 registry 的扩展仍可使用。只安装了 CLI 时，将 `contracts.proposerContract` 或 `contracts.typedArtifact` 传给本地工厂函数即可，无需从项目中解析 ARSI 包。参见[离线扩展](../../../skills/arsi/examples/minimal/extension/index.mjs)。其他依赖仍需自行提供。注册时会执行代码，请只加载可信目录。
 
 #### 需要新契约时
 

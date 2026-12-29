@@ -15,7 +15,7 @@
 import type {
   RunStatistics,
   RepeatedStatistics,
-} from '../../../contracts/plugin-types/selector-metrics.js';
+} from '../../../contracts/models/metric-statistics.js';
 
 type Sample = { ref: string; value: number };
 

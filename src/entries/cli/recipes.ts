@@ -15,20 +15,20 @@
 import { cp, mkdir, readdir, rm } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import starters from '../../../skills/arsi/assets/recipes.json' with { type: 'json' };
+import starters from '../../../skills/arsi/examples/recipes.json' with { type: 'json' };
 import type { JsonObject } from '../../contracts/json.js';
 import { object, string } from '../../shared/json.js';
 import { readYaml } from '../../shared/yaml.js';
 
-const assets = fileURLToPath(
-  new URL('../../../skills/arsi/assets/', import.meta.url),
+const skillExamples = fileURLToPath(
+  new URL('../../../skills/arsi/examples/', import.meta.url),
 );
 
 async function templates() {
   return Promise.all(
     starters.map(async ({ pack, file, policyFile }) => {
-      const recipe = await readYaml(join(assets, pack, file));
-      const policy = await readYaml(join(assets, pack, policyFile));
+      const recipe = await readYaml(join(skillExamples, pack, file));
+      const policy = await readYaml(join(skillExamples, pack, policyFile));
       if (object(recipe.policy).id !== policy.id)
         throw new Error('Mismatched bundled Policy for ' + file);
       const pluginDirs = ['extension'];
@@ -69,7 +69,7 @@ export async function exportRecipe(
   try {
     const packs = new Set(['minimal', template.pack]);
     for (const pack of packs) {
-      const source = join(assets, pack);
+      const source = join(skillExamples, pack);
       for (const entry of await readdir(source))
         await cp(join(source, entry), join(directory, entry), {
           recursive: true,

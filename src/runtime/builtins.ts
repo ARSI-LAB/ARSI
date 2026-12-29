@@ -38,6 +38,7 @@ import { agentbenchDefinition } from '../plugins/evaluator-agentbench/index.js';
 import { gymDefinition } from '../plugins/evaluator-gym/index.js';
 import { inferencebenchDefinition } from '../plugins/evaluator-inferencebench/index.js';
 import { inferenceSelectorDefinition } from '../plugins/selector-inference/index.js';
+import { metricAnalyzerDefinition } from '../plugins/analyzer-metrics/index.js';
 import { metricSelectorDefinition } from '../plugins/selector-metrics/index.js';
 import { artifactSelectorDefinition } from '../plugins/selector-artifacts/index.js';
 import { kernelApplicationDefinition } from '../plugins/application-kernel/index.js';
@@ -106,6 +107,7 @@ export function builtinSourceDefinitions(): [string, OperationDefinition][] {
     ['evaluator-agentbench', agentbenchDefinition],
     ['evaluator-gym', gymDefinition],
     ['evaluator-inferencebench', inferencebenchDefinition],
+    ['analyzer-metrics', metricAnalyzerDefinition],
     ['selector-inference', inferenceSelectorDefinition],
     ['selector-metrics', metricSelectorDefinition],
     ['selector-artifacts', artifactSelectorDefinition],

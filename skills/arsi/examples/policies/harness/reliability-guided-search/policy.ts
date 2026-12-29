@@ -25,34 +25,57 @@ type State = {
 export default definePolicy({
   id: 'policy.harness-reliability-guided-search',
   require: {
+    agent: 'contract.agent',
+    reviewer: 'contract.agent',
     proposer: 'contract.proposer',
     evaluator: 'contract.agentbench',
     selector: 'contract.selector-metrics',
     verifier: 'contract.verifier',
   },
-  config: { tasks: '', goal: '', itemMetric: 'score', minRange: 0.1 },
+  configSchema: {
+    type: 'object',
+    additionalProperties: false,
+    required: ['dataset', 'goal'],
+    properties: {
+      dataset: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['trainTaskIds'],
+        properties: {
+          trainTaskIds: {
+            type: 'array',
+            minItems: 1,
+            uniqueItems: true,
+            items: { type: 'string', pattern: '^\\S(.*\\S)?$' },
+          },
+        },
+      },
+      goal: { type: 'string', pattern: '\\S' },
+      itemMetric: { type: 'string', pattern: '\\S', default: 'score' },
+      minRange: { type: 'number', exclusiveMinimum: 0, default: 0.1 },
+    },
+  },
   async run(
     ctx,
     s: State = { pilot: [], candidate: '', controls: [], trials: [] },
   ) {
     const { goal, itemMetric, minRange } = ctx.config;
-    const tasks = ctx.config.tasks.split(',').map((t) => t.trim());
-    if (
-      !goal.trim() ||
-      !itemMetric.trim() ||
-      minRange <= 0 ||
-      tasks.some((t) => !t) ||
-      new Set(tasks).size !== tasks.length
-    )
-      throw new Error(
-        'Expected a goal, unique development tasks, item metric and positive range threshold',
-      );
+    const tasks = ctx.config.dataset.trainTaskIds;
     const base = ctx.application.initialCandidate;
     const measure = async (candidateRef: string) =>
       (await ctx.invoke('evaluator', { candidateRef, taskIds: tasks }))
         .measurementRef;
     if (!s.pilot.length) {
-      for (let i = 0; i < 3; i++) s.pilot.push(await measure(base));
+      s.pilot.push(await measure(base));
+      return ctx.checkpoint('first-baseline', s);
+    }
+    // Exercise the training evidence path before paying for more runs.
+    if (s.pilot.length === 1) {
+      await ctx.invoke('verifier', {
+        goal,
+        subject: { candidateRef: base, measurementRefs: [s.pilot[0]] },
+      });
+      for (let i = 0; i < 2; i++) s.pilot.push(await measure(base));
       return ctx.checkpoint('pilot', s);
     }
     const pilot = await ctx.invoke('selector', {
@@ -70,28 +93,31 @@ export default definePolicy({
           focus.itemId +
           '. Identify the earliest evidence-backed divergence. Check environment and alternative explanations. Repair a transferable behavior without task-specific rules.'
         : goal;
-      const analysis = focus
-        ? (
-            await ctx.invoke('verifier', {
-              goal: plan,
-              subject: {
-                candidateRef: base,
-                measurementRefs: [focus.incumbent.worstMeasurementRef],
-              },
+      // Keep the verifier as the proposal's direct source for provenance checks.
+      const { trainingAnalysis } = await ctx.invoke('verifier', {
+        goal: plan,
+        subject: {
+          candidateRef: base,
+          measurementRefs: focus
+            ? [focus.incumbent.worstMeasurementRef]
+            : s.pilot.slice(1),
+        },
+        ...(focus
+          ? {
               comparisons: {
                 previous: {
                   candidateRef: base,
                   measurementRefs: [focus.incumbent.bestMeasurementRef],
                 },
               },
-            })
-          ).trainingAnalysis
-        : undefined;
+            }
+          : {}),
+      });
       const edit = await ctx.invoke('proposer', {
         parent: base,
         goal: plan,
-        evidenceRefs: analysis?.evidenceRefs ?? s.pilot,
-        ...(analysis ? { observations: { trainingAnalysis: analysis } } : {}),
+        evidenceRefs: trainingAnalysis.evidenceRefs,
+        observations: { trainingAnalysis },
       });
       if (edit.status === 'batch') throw new Error('Expected a single edit');
       if (edit.status === 'no-change' || edit.candidateRef === base)

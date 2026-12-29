@@ -12,6 +12,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+import {
+  analysisFields,
+  refs,
+  type ItemStatistics,
+  type RepeatedStatistics,
+} from '../models/metric-statistics.js';
 import { defineContract } from '../contract.js';
 import { recordSchema } from '../models/measurement.js';
 
@@ -21,80 +27,13 @@ export type RepeatedInput = {
   candidateMeasurementRefs?: string[];
   itemMetric?: string;
 };
-export type RunStatistics = {
-  count: number;
-  mean: number;
-  median: number;
-  min: number;
-  max: number;
-  range: number;
-  variance: number | null;
-  standardDeviation: number | null;
-  bestMeasurementRef: string;
-  worstMeasurementRef: string;
-};
-export type RepeatedStatistics = {
-  incumbent: RunStatistics;
-  candidate: RunStatistics | null;
-  paired: {
-    pairs: number;
-    wins: number;
-    losses: number;
-    ties: number;
-    unpairedIncumbent: number;
-    unpairedCandidate: number;
-    differences: number[];
-    meanDifference: number;
-    relativeImprovement: number | null;
-  } | null;
-};
-export type ItemStatistics = {
-  incumbent: RunStatistics;
-  candidate: RunStatistics | null;
-  paired: RepeatedStatistics['paired'];
-  itemId: string;
-  varianceShare: number | null;
-  leaveOneOutDifference: number | null;
-};
 
+export type {
+  ItemStatistics,
+  RunStatistics,
+  RepeatedStatistics,
+} from '../models/metric-statistics.js';
 const ref = { type: 'string', minLength: 1 };
-const refs = { type: 'array', minItems: 1, uniqueItems: true, items: ref };
-const value = { type: 'number' };
-const optionalNumber = { type: ['number', 'null'] };
-const count = { type: 'integer', minimum: 0 };
-const stats = recordSchema({
-  count,
-  mean: value,
-  median: value,
-  min: value,
-  max: value,
-  range: value,
-  variance: optionalNumber,
-  standardDeviation: optionalNumber,
-  bestMeasurementRef: ref,
-  worstMeasurementRef: ref,
-});
-const groupFields = {
-  incumbent: stats,
-  candidate: { anyOf: [stats, { type: 'null' }] },
-  paired: {
-    anyOf: [
-      { type: 'null' },
-      recordSchema({
-        pairs: count,
-        wins: count,
-        losses: count,
-        ties: count,
-        unpairedIncumbent: count,
-        unpairedCandidate: count,
-        differences: { type: 'array', items: value },
-        meanDifference: value,
-        relativeImprovement: optionalNumber,
-      }),
-    ],
-  },
-};
-
 export type MetricSelectorInput =
   | RepeatedInput
   | {
@@ -148,16 +87,7 @@ export const metricSelectorContract = defineContract({
     additionalProperties: false,
     properties: {
       selectedMeasurementRefs: refs,
-      statistics: recordSchema(groupFields),
-      items: {
-        type: 'array',
-        items: recordSchema({
-          ...groupFields,
-          itemId: ref,
-          varianceShare: optionalNumber,
-          leaveOneOutDifference: optionalNumber,
-        }),
-      },
+      ...analysisFields,
       accepted: {
         type: 'boolean',
       },

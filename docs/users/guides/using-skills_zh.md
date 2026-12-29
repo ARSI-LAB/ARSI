@@ -6,7 +6,7 @@
 
 ## 为编程 Agent 接入 ARSI Skill
 
-安装 `arsi` CLI，将完整的 [ARSI Skill 目录](../../../skills/arsi/SKILL.md)放到 Agent 支持的 Skill 目录中。保留 `SKILL.md`、`references/` 和 `assets/`。项目中无需 ARSI 源码。建议使用同一次构建的 CLI 和 Skill。
+安装 `arsi` CLI，将完整的 [ARSI Skill 目录](../../../skills/arsi/SKILL.md)放到 Agent 支持的 Skill 目录中。保留 `SKILL.md`、`references/` 和 `examples/`。项目中无需 ARSI 源码。建议使用同一次构建的 CLI 和 Skill。
 
 可以直接描述痛点，例如“客服同事经常要重新分派工单，能拿上周的单子试试有没有更好的办法吗？”助手可以查看获准使用的样例，追问是派错了组，还是系统没能自动派单。双方确定目标、不能接受的退化和可修改的副本。
 
@@ -18,12 +18,10 @@
 
 ### 试跑离线模板
 
-在新的工作目录中查看已安装的能力，将模板导出到新目录。此例无需模型或网络。导出目录中同时包含 YAML 示例和 TS 示例。以下命令选择 `recipe-ts.yaml`。TS 和扩展代码在 ARSI 进程内执行，只加载已审阅、可信的文件。
+直接从已安装的 Skill 的 `examples/` 目录读取 Policy 和 Recipe。将 `SKILL_DIR` 设为包含 `SKILL.md` 的目录的绝对路径。以下命令在新工作目录中复制离线示例并使用 `recipe-ts.yaml`，无需模型或网络。TS 和扩展代码在 ARSI 进程内执行，只加载已审阅、可信的文件。
 
 ```sh
-arsi list recipes
-arsi recipe schema
-arsi recipe export recipe.skill-search --to demo
+mkdir demo && cp -R "${SKILL_DIR:?}/examples/minimal/." demo/
 arsi policy check demo/policy.ts --recipe demo/recipe-ts.yaml --plugin-dir demo/extension
 arsi recipe inspect demo/recipe-ts.yaml --plugin-dir demo/extension
 arsi doctor demo/recipe-ts.yaml --plugin-dir demo/extension --json
@@ -32,7 +30,7 @@ arsi show demo-01 --summary
 arsi measurements demo-01
 ```
 
-目录会列出各模板的用途、Policy 输入输出 Schema、预算和插件目录。其他模板使用导出结果中的 Recipe 路径，每个插件目录分别传一次 `--plugin-dir`。留意未检查的诊断项。离线示例中的文本匹配得分从 0 变为 1，只能说明执行流程有效。
+其他示例按各自说明复制配套文件，每个插件目录分别传一次 `--plugin-dir`。留意未检查的诊断项。离线示例中的文本匹配得分从 0 变为 1，只能说明执行流程有效。
 
 `arsi recipe inspect` 加载并校验 Recipe，显示实际绑定、Policy 标识和摘要值、预算、Watchdog 模式以及启用的演化模块。它省略插件配置和输入数据。具体模型、数据范围和并发仍需结合本地文件核对。该命令不运行诊断或评测，但加载扩展本身可执行代码。只加载可信扩展。完整的 `doctor` 可能启动原生工具、探测网络或准备镜像，需先确认这些操作在授权范围内。
 

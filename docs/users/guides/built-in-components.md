@@ -49,6 +49,7 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 | Evaluator     | `evaluator.operatorbench`                       | Use the Evaluator SDK to check correctness, measure latency, and optionally collect profiling data.                      | Check whether kernel changes are correct and faster.                                    |
 | Evaluator     | `evaluator.gym` (`mode: evaluate`)               | Send the candidate directory, digest, and kind to Gym and record its measurements.                                        | Measure Harness candidates on Gym training or validation splits.                    |
 | Evaluator     | `evaluator.gym` (`mode: promote`)                | Compare the frozen candidate and incumbent on Gym's locked holdout.                                                       | Apply a strict-improvement release gate after search.                                  |
+| Analyzer | `analyzer.metric` | Profile repeated measurements and paired changes. | Find unstable tasks and their best and worst runs. |
 | Selector      | `selector.metric`                               | Compare candidates using specified metrics and constraints.                                                              | Select a better version by success rate, throughput, latency, or other numeric results. |
 | Selector      | `selector.inference`                            | Improve constraint violations before optimizing the primary metric within the targets.                                   | Tune inference performance while retaining useful progress toward latency targets.      |
 | Selector      | `selector.artifact`                             | Use a model to review anonymously presented reports or other deliverables against a rubric.                              | Submit the winning label with `select` and explain the choice in the final reply. A stored delivery archive over 64 MiB stops comparison before preview extraction, even if the report fits the preview budget.                                                   |
@@ -62,6 +63,37 @@ Agent, Grid, and Optuna each evaluate the initial configuration once before sear
 `proposer.agent` defaults to `evidenceView: execution`. With `evidenceView: training`, it provides redacted traces in `context/runs/`, feedback and trace paths in `context/measurements.json`, and metric values and units in `context/metrics.json`. `training-summary` keeps the feedback and metrics with bounded execution previews. Memory and Reflection default to `training`; Harness² explicitly selects `execution` for verifier-blind evolution. See [Evidence](../concepts/architecture.md#evidence).
 
 For a truncated JSON training summary, the file-editing Proposer offers `training_detail` to read one listed task by `measurementRef` and `itemId`. Check `itemSummaries` for coverage before relying on the selected details. This read-only tool respects the original training grants and byte limit. It cannot submit a proposal.
+
+For statistics alone, declare `analyzer: 'contract.analyzer-metrics'` in the TypeScript Policy’s `require` and bind `analyzer: { plugin: analyzer.metric }` in the Recipe’s `bindings`. The Analyzer reads complete, comparable runs from this experiment and returns `statistics` and `items` without choosing a candidate or writing a selection decision. Bind an AgentBench evaluator, set `policy.config.tasks` to comma-separated development IDs and budget for three evaluations.
+
+```typescript
+import { definePolicy } from 'arsi/policy';
+
+export default definePolicy({
+  id: 'policy.profile-baseline',
+  require: { evaluator: 'contract.agentbench', analyzer: 'contract.analyzer-metrics' },
+  config: { tasks: '' },
+  async run(ctx) {
+    const taskIds = ctx.config.tasks.split(',');
+    const measurementRefs: string[] = [];
+    for (let i = 0; i < 3; i++) {
+      const run = await ctx.invoke('evaluator', {
+        candidateRef: ctx.application.initialCandidate,
+        taskIds,
+      });
+      measurementRefs.push(run.measurementRef);
+    }
+    const profile = await ctx.invoke('analyzer', {
+      measurementRefs,
+      metric: 'meanReward',
+      itemMetric: 'reward.overall',
+    });
+    return { unstable: profile.items.filter((item) => item.incumbent.range >= 0.15).map((item) => item.itemId) };
+  },
+});
+```
+
+Optionally supply `candidateMeasurementRefs` in pair order. Each group must contain one candidate and all references must be distinct. The default direction is maximize. Use `direction: 'minimize'` for lower-is-better metrics. Choose `statistic` (`mean`, `p50`, `p95` or `p99`) for a distribution. Omitting `itemMetric` returns an empty `items` array. The example range threshold belongs to the Policy. Invoke a Selector for a decision subject to constraints.
 
 `selector.inference` uses the same `contract.selector-metrics` interface and configuration fields as `selector.metric`. While constraints remain unmet, it accepts a candidate if no constraint violation increases and at least one decreases. Equal violations require improvement in the primary metric beyond the configured threshold. A satisfied constraint must remain satisfied; once all constraints are met, selection optimizes the primary metric without returning to an infeasible candidate. Constraints marked `prerequisite: true` remain hard requirements and run before the objective comparison. Only complete, comparable measurements with the required metrics can be selected.
 

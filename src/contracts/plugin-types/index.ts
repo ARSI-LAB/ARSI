@@ -14,6 +14,7 @@
 
 export * from './agent.js';
 export * from './agentbench.js';
+export * from './analyzer-metrics.js';
 export * from './application.js';
 export * from './gym.js';
 export * from './inferencebench.js';

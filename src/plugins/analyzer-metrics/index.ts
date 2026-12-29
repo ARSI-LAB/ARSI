@@ -12,22 +12,22 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-import { fileURLToPath } from 'node:url';
-export function register(registry) {
-  registry.registerPolicy(
-    'policy.skill-model',
-    fileURLToPath(new URL('../model-policy.yaml', import.meta.url)),
-  );
-  registry.registerPolicy(
-    'policy.skill-memory',
-    fileURLToPath(new URL('../memory-policy.yaml', import.meta.url)),
-  );
-  registry.registerPolicy(
-    'policy.skill-reflection',
-    fileURLToPath(new URL('../reflection-policy.yaml', import.meta.url)),
-  );
-  registry.registerPolicy(
-    'policy.skill-evolution',
-    fileURLToPath(new URL('../evolution.yaml', import.meta.url)),
-  );
-}
+import {
+  metricAnalyzerContract,
+  type MetricAnalyzerInput,
+  type MetricAnalyzerOutput,
+  type OperationDefinition,
+} from '../../contracts/index.js';
+import { configSchema } from './schema.js';
+import { createMetricAnalyzer } from './service.js';
+export const metricAnalyzerDefinition: OperationDefinition<
+  MetricAnalyzerInput,
+  MetricAnalyzerOutput
+> = {
+  id: 'analyzer.metric',
+  description:
+    'Profile repeated measurements and paired item changes without selecting a candidate.',
+  contract: metricAnalyzerContract,
+  configSchema,
+  create: createMetricAnalyzer,
+};

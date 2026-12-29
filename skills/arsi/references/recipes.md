@@ -1,6 +1,6 @@
 # Recipes, Target and baseline
 
-For a new comparison, [design the search](policy-design.md) and bind the resulting [local TS Policy](typescript-policy.md) in a matching Recipe. The smoke-test [Recipe](../assets/minimal/recipe-ts.yaml), [Policy](../assets/minimal/policy.ts), [Target](../assets/minimal/target.yaml) and [plugin](../assets/minimal/baseline/plugins/instructions/package.json) illustrate the file layout. Adapt the bindings, configuration and budget to the chosen algorithm.
+For a new comparison, [design the search](policy-design.md) and bind the resulting [local TS Policy](typescript-policy.md) in a matching Recipe. The smoke-test [Recipe](../examples/minimal/recipe-ts.yaml), [Policy](../examples/minimal/policy.ts), [Target](../examples/minimal/target.yaml) and [plugin](../examples/minimal/baseline/plugins/instructions/package.json) illustrate the file layout. Adapt the bindings, configuration and budget to the chosen algorithm.
 
 | Recipe field       | Shape                                                                                                                                                                                |
 | ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -14,7 +14,7 @@ For a new comparison, [design the search](policy-design.md) and bind the resulti
 
 ## Memory and Reflection
 
-Omit each unrequested key in a new Recipe. Omitted Memory follows the Policy default. Omitted Reflection stays off. Use only `false` for an explicit disable request. For “enable Memory and Reflection and observe their effects”, the entire addition is
+In new Recipes, write `reflection: false` unless the user explicitly requests Reflection. Omit `memory` unless requested so the Policy default applies. Preserve existing settings in supplied Recipes unless the user asks to change them. For “enable Memory and Reflection and observe their effects”, the entire addition is
 
 ```yaml
 memory: true
@@ -69,6 +69,6 @@ The baseline contains a plugin package with a JavaScript entry, a Cordis patch a
 
 Fields annotated `x-rsi-path: file|directory` resolve relative to their declaring Recipe or Policy file; names alone do not confer path behavior. Overrides retain origin per concrete schema path field, including fields inherited through recursive merges. Copy resources together and stay inside the host's resource bases.
 
-`agent.pi` config uses `model`, `base_url`, `api_key`; the key must be an environment reference such as `${MODEL_API_KEY}`, never a literal secret. `${MODEL_NAME}` differs from Policy `${{ config.name }}` expressions. Not every string supports environment substitution. See the complete [runtime evolution recipe](../assets/evolution/evolution-recipe.yaml).
+`agent.pi` config uses `model`, `base_url`, `api_key`; the key must be an environment reference such as `${MODEL_API_KEY}`, never a literal secret. `${MODEL_NAME}` differs from Policy `${{ config.name }}` expressions. Not every string supports environment substitution. See the complete [runtime evolution recipe](../examples/evolution/evolution-recipe.yaml).
 
 Set explicit `evaluationRuns`, `operations`, `elapsedWallMs`, `cleanupReserveMs`. Counts may be zero; durations are milliseconds and positive. Omitted limits are not zero. Include baseline calls, nested calls and calls from Memory and Reflection; rounds are not operation counts. `doctor` checks schemas, wiring and the prerequisites covered by each binding's `rsi/doctor` handler, including the DSH plugin lifecycle in temporary storage. Review each check's scope and any `unchecked` entries; a passing report does not establish experiment or benchmark success.

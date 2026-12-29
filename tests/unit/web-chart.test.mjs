@@ -26,7 +26,10 @@ test('average chart preserves its accessible name, minimum width and scoped seri
     }),
   );
   assert.match(html, /role="group"/);
-  assert.match(html, /aria-label="Average scores across all recorded rounds"/);
+  assert.match(
+    html,
+    /aria-label="Average scores across all recorded sessions"/,
+  );
   assert.match(html, /min-width:420px/);
   assert.match(html, /--color-value:var\(--brand\)/);
   assert.doesNotMatch(html, /<style\b/);

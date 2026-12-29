@@ -65,6 +65,7 @@ export default defineBindings({
 - `await ctx.yield()` 为 Reflection 提供生成提案的机会。`await ctx.checkpoint()` 还会保存状态。`await ctx.safePoint()` 进一步允许激活。普通检查点不会交接执行权。任意 Policy 调用链都可以发起协调，包括 Step 内部。并发发起的第二个协调请求会立即报错。
 - 协调期间 Runtime 暂停接收新的顶层工作，等待并行回调、受管调用及其后续子调用完成。把相互依赖的操作放在同一 Step 中，避免并行回调反过来等待当前协调点。自行启动的后台任务需自行终止。
 - 切换版本时，Runtime 撤销旧上下文的受管操作权限，等待旧版 `run` 和回调退出、资源租约释放后再激活新版本。可以在 `finally` 中清理本地资源。捕获交接信号也无法恢复权限。
+- 即使只修改配置，新版本也会重新加载 Strategy 模块并创建插件实例。默认情况下，绑定名和插件逻辑 ID 均保持一致才会沿用插件状态。需要转换旧状态时，可提供 `migrateState`。
 - Session 正常结束自动进入安全点，名称可重复。可使用 `ctx.session.start` 和 `ctx.session.end` 手动划分边界。重启或切换版本时如有待续接的 Session，可把 `ctx.session.resumable.id` 传给 `ctx.session.resume`。每次续接都创建新尝试。Step 用于归组调用，进度报告仅用于展示。
 - 恢复时带着已保存的状态重新调用 `run(ctx)`，采样和分支可以变化。可以使用普通函数、模块和 Promise。并行调用相互独立，竞速失败不会自动取消，显式取消请传入 `{ signal }`。Runtime 取消、预算耗尽和未知写入结果仍会终止执行。
 

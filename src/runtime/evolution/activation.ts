@@ -68,11 +68,10 @@ export class RuntimeEvolutionActivation {
   ): Promise<{ publish(): Promise<void>; dispose(): Promise<void> }> {
     const { instances, event, id, registry, diagnose } = this.options;
     const prepared = new Map<string, PreparedInstance>();
-    const undo: Array<() => void> = [];
+    const publishRegistry = registry.stageStrategy(staging);
     let committed = false;
     const dispose = async () => {
       if (committed) return;
-      for (const rollback of undo.splice(0).reverse()) rollback();
       await Promise.all(
         [...prepared.values()].map((instance) => instances.dispose(instance)),
       );
@@ -80,9 +79,7 @@ export class RuntimeEvolutionActivation {
     try {
       for (const [name, binding] of Object.entries(next)) {
         if (name.startsWith('_')) throw new Error('Reserved binding ' + name);
-        if (binding.plugin.startsWith('local.'))
-          undo.push(registry.adoptOperation(staging, binding.plugin));
-        prepared.set(name, await instances.prepare(name, binding));
+        prepared.set(name, await instances.prepare(name, binding, staging));
       }
     } catch (error) {
       await dispose();
@@ -93,6 +90,7 @@ export class RuntimeEvolutionActivation {
       publish: async () => {
         if (committed) return;
         committed = true;
+        publishRegistry();
         const retired: Promise<PreparedInstance>[] = [];
         const names = new Set([
           ...Object.keys(this.bindingState).filter(

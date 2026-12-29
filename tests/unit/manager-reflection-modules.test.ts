@@ -25,11 +25,12 @@ import { string, object } from '../../src/shared/json.js';
 import { projectSessions } from '../../src/runtime/evolution/session-history.js';
 import { managerFixture } from '../helpers/manager-fixture.js';
 
-function bindings(id: string, version: number) {
+function bindings(id: string) {
   return `import {defineBindings,definePlugin} from 'arsi/policy';
+ let calls=0;
  export default defineBindings({evaluator:definePlugin({id:'${id}',async execute(_input,ctx){
    ctx.state.samples=Number(ctx.state.samples??0)+1;
-   return {samples:ctx.state.samples,version:${version}};
+   return {samples:ctx.state.samples,version:ctx.config.version,calls:++calls};
  }})})`;
 }
 const program = `import {definePolicy} from 'arsi/policy';
@@ -68,7 +69,7 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
                 files.push({
                   path: 'bindings.ts',
                   base64: Buffer.from(
-                    bindings(version < 3 ? 'one' : 'two', version),
+                    bindings(version < 3 ? 'one' : 'two'),
                   ).toString('base64'),
                   mode: 420,
                 });
@@ -83,7 +84,7 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
                         ? {
                             evaluator: {
                               plugin: version < 3 ? 'local.one' : 'local.two',
-                              config: {},
+                              config: { version },
                             },
                           }
                         : {},
@@ -135,9 +136,9 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
   assert.deepEqual(result.output, {
     history: [
       { initial: true },
-      { samples: 1, version: 1 },
-      { samples: 2, version: 2 },
-      { samples: 1, version: 3 },
+      { samples: 1, version: 1, calls: 1 },
+      { samples: 2, version: 2, calls: 1 },
+      { samples: 1, version: 3, calls: 1 },
     ],
   });
   const facts = f.manager.records('test');
@@ -213,13 +214,13 @@ test('Reflection adds, modifies, replaces and retires an ordinary evaluator duri
   );
   assert.equal(
     await readFile(join(historical, 'bindings.ts'), 'utf8'),
-    bindings('one', 1),
+    bindings('one'),
   );
   assert.deepEqual(
     JSON.parse(await readFile(join(historical, 'config.json'), 'utf8'))
       .bindings,
     {
-      evaluator: { plugin: 'local.one', config: {} },
+      evaluator: { plugin: 'local.one', config: { version: 1 } },
     },
   );
   const initial = join(dir, 'initial');

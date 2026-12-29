@@ -1184,8 +1184,10 @@ async function strategyFixture(
     definition,
     digest('v1'),
   );
-  f.registry.adoptOperation(staging, 'sample');
+  const publish = f.registry.stageStrategy(staging);
   release();
+  await staging.dispose();
+  publish();
   const context = f.context('_root', 'root');
   const states: Record<string, JsonObject> = {};
   const failures: unknown[] = [];

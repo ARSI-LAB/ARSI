@@ -66,9 +66,10 @@ export class Instances {
   prepare(
     bindingId: string,
     binding: Binding,
+    registry = this.registry,
     uses = new Set<Promise<unknown>>(),
   ): Promise<Instance> {
-    const job = this.create(bindingId, binding, uses);
+    const job = this.create(bindingId, binding, registry, uses);
     this.preparing.add(job);
     void job.finally(() => this.preparing.delete(job)).catch(() => {});
     return job;
@@ -77,14 +78,16 @@ export class Instances {
   private async create(
     bindingId: string,
     binding: Binding,
+    registry: Registry,
     uses: Set<Promise<unknown>>,
   ): Promise<Instance> {
     const scope = this.events.prepare(bindingId);
     try {
-      const operation = await this.registry.createManagedOperation(
+      const operation = await registry.createManagedOperation(
         binding.plugin,
         binding.config,
         this.context(bindingId).extend({ event: scope.event }),
+        true,
       );
       const instance: Instance = { operation, scope, uses };
       this.owned.add(instance);
@@ -121,7 +124,7 @@ export class Instances {
     let entry = this.current.get(bindingId);
     if (!entry) {
       const uses = new Set<Promise<unknown>>();
-      const prepared = this.prepare(bindingId, binding, uses);
+      const prepared = this.prepare(bindingId, binding, this.registry, uses);
       const created: Entry = {
         ready: prepared.then((instance) => {
           if (this.current.get(bindingId) === created)

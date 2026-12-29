@@ -44,16 +44,17 @@ interface Registration {
   createManaged(
     config: JsonObject,
     context: RuntimeContext,
+    resolved: boolean,
   ): Promise<Operation>;
   implementationId: string;
 }
 
 export class Registry {
   readonly context = new Context();
-  private readonly registrations = new Map<string, Registration>();
+  private registrations = new Map<string, Registration>();
   private readonly policyFiles = new Map<string, string>();
   private readonly references = new Map<string, number>();
-  private readonly contracts = new Map<string, PluginContract>();
+  private contracts = new Map<string, PluginContract>();
   registerContract(value: PluginContract): PluginContract {
     const contract = defineContract(value);
     const previous = this.contracts.get(contract.id);
@@ -71,18 +72,13 @@ export class Registry {
     for (const [k, v] of this.policyFiles) view.policyFiles.set(k, v);
     return view;
   }
-  /** Install an already prepared definition without rewrapping it or losing native metadata. */
-  adoptOperation(staging: Registry, id: string): () => void {
-    const registration = staging.registration(id);
-    if (this.policyFiles.has(id)) throw new Error('Duplicate ID ' + id);
-    const previous = this.registrations.get(id);
-    const { contract } = registration.definition;
-    this.registerContract(contract);
-    this.registrations.set(id, registration);
+  /** Snapshot the staged graph before its Cordis container is released. Publication is synchronous. */
+  stageStrategy(staging: Registry): () => void {
+    const registrations = new Map(staging.registrations);
+    const contracts = new Map(staging.contracts);
     return () => {
-      if (this.registrations.get(id) !== registration) return;
-      if (previous) this.registrations.set(id, previous);
-      else this.registrations.delete(id);
+      this.registrations = registrations;
+      this.contracts = contracts;
     };
   }
   findContract(id: string): PluginContract | undefined {
@@ -204,12 +200,7 @@ export class Registry {
     };
     const registration: Registration = {
       definition: registered,
-      createManaged: (config, context) =>
-        create(
-          config,
-          context,
-          !!context.bindingId && !context.bindingId.startsWith('_'),
-        ),
+      createManaged: create,
       implementationId:
         definition.implementationDigest ??
         digest({
@@ -253,8 +244,9 @@ export class Registry {
     id: string,
     config: JsonObject,
     context: RuntimeContext,
+    resolved = false,
   ): Promise<Operation> {
-    return this.registration(id).createManaged(config, context);
+    return this.registration(id).createManaged(config, context, resolved);
   }
   private registration(id: string): Registration {
     const registration = this.registrations.get(id);

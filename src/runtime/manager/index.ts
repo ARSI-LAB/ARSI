@@ -1225,7 +1225,7 @@ export class Manager {
       const revisions = new StrategyRevisions(
         recipe,
         strings(definition!.services),
-        registry,
+        this.options.registry,
         activation,
         artifacts,
         this.directory,

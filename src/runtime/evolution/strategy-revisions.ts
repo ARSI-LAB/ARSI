@@ -138,8 +138,13 @@ export class StrategyRevisions {
         application: object(this.recipe.application.toJSON()),
       });
       try {
+        const { tree: checked } = strategyLayout(loaded.source);
+        const included = new Set(checked.files.map((file) => file.path));
+        for (const file of tree.files)
+          if (!included.has(file.path))
+            throw new Error('Excluded file in Strategy draft: ' + file.path);
         const { source } = await this.resolve(loaded);
-        return { source, changes };
+        return { source, changes: diff(original, checked) };
       } finally {
         await loaded.registry.dispose();
       }
@@ -149,10 +154,10 @@ export class StrategyRevisions {
   }
 
   async prepare(
-    target: PendingRevision | StrategySnapshot,
-    previous?: StrategySnapshot,
+    target: PendingRevision,
+    previous: StrategySnapshot,
   ): Promise<PreparedRevision> {
-    if (previous && target.parent !== previous.revision)
+    if (target.parent !== previous.revision)
       throw new Error('Stale Strategy parent');
     const source = await this.read(target);
     const loaded = await loadStrategyDirectory('.', this.registry, {
@@ -168,47 +173,39 @@ export class StrategyRevisions {
       const { bindings, config } = await this.resolve(loaded);
       if (policy.implementation.kind !== 'strategy')
         throw new Error('Expected a Strategy');
-      let snapshot: StrategySnapshot;
-      if (previous) {
-        const copy = structuredClone(previous.state);
-        const state = policy.implementation.migrateState
-          ? object(
-              policy.implementation.migrateState(copy),
-              'migrated Policy state',
-            )
-          : copy;
-        json(state);
-        validate(policy.stateSchema, state, 'policy.state');
-        const migrated: JsonObject = {};
-        for (const [name, binding] of Object.entries(bindings)) {
-          const prior = this.activation.bindings[name];
-          const migrate = strategyMigration(
-            loaded.registry.get(binding.plugin),
-          );
-          const old = object(structuredClone(previous.bindings[name] ?? {}));
-          const same =
-            prior &&
-            pluginSelector(prior.plugin) === pluginSelector(binding.plugin);
-          migrated[name] = migrate
-            ? object(migrate(old), 'plugin state')
-            : same
-              ? old
-              : {};
-        }
-        snapshot = {
-          ...previous,
-          state,
-          bindings: migrated,
-          revision: target.revision,
-          sourceRef: string(target.sourceRef),
-        };
-        json(snapshot);
-      } else {
-        if (!('completed' in target) || !('delivered' in target))
-          throw new Error('Invalid active checkpoint');
-        snapshot = target as StrategySnapshot;
-        validate(policy.stateSchema, snapshot.state, 'policy.state');
+
+      const copy = structuredClone(previous.state);
+      const state = policy.implementation.migrateState
+        ? object(
+            policy.implementation.migrateState(copy),
+            'migrated Policy state',
+          )
+        : copy;
+      json(state);
+      validate(policy.stateSchema, state, 'policy.state');
+      const migrated: JsonObject = {};
+      for (const [name, binding] of Object.entries(bindings)) {
+        const prior = this.activation.bindings[name];
+        const migrate = strategyMigration(loaded.registry.get(binding.plugin));
+        const old = object(structuredClone(previous.bindings[name] ?? {}));
+        const same =
+          prior &&
+          pluginSelector(prior.plugin) === pluginSelector(binding.plugin);
+        migrated[name] = migrate
+          ? object(migrate(old), 'plugin state')
+          : same
+            ? old
+            : {};
       }
+      const snapshot: StrategySnapshot = {
+        ...previous,
+        state,
+        bindings: migrated,
+        revision: target.revision,
+        sourceRef: string(target.sourceRef),
+      };
+      json(snapshot);
+
       const staged = await this.activation.prepareStrategy(
         bindings,
         target.revision,

@@ -23,7 +23,6 @@ import { object } from '../../src/shared/json.js';
 import {
   prepareFixtureProfiler,
   prepareOperatorFixture,
-  registerOperatorFixturePolicies,
 } from '../fixtures/operator-sdk/setup.js';
 
 useOperatorSdkTestEnvironment();
@@ -36,10 +35,7 @@ async function prepare(
   const fixture = await prepareOperatorFixture();
   const recipe = object(parse(await readFile(fixture.recipePath, 'utf8')));
   if (ascendc) object(object(recipe.application).config).format = 'ascendc';
-  recipe.policy = {
-    id: 'test.operator-diagnostic',
-    config: { caseIds: ['fixed'] },
-  };
+  object(object(recipe.policy).config).diagnostic = true;
   const bindings = object(recipe.bindings);
   delete bindings.agent;
   delete bindings.proposer;
@@ -76,7 +72,6 @@ for (const [collection, unavailable] of [
     const fixture = await prepare(unavailable, collection);
     t.after(() => rm(fixture.root, { recursive: true, force: true }));
     const runtime = await createRuntime({ rootDirectory: fixture.root });
-    registerOperatorFixturePolicies(runtime.registry, fixture.root);
     t.after(() => runtime.dispose());
     await runtime.manager.run(fixture.recipePath, { id: 'diagnostic' });
     const experiment = await runtime.manager.get('diagnostic');
@@ -157,7 +152,6 @@ test('Ascend C independently profiles the linked assessment hotspot', async (t) 
   t.after(() => rm(fixture.root, { recursive: true, force: true }));
   const runtime = await createRuntime({ rootDirectory: fixture.root });
   t.after(() => runtime.dispose());
-  registerOperatorFixturePolicies(runtime.registry, fixture.root);
   await runtime.manager.run(fixture.recipePath, { id: 'ascendc' });
   const experiment = await runtime.manager.get('ascendc');
   assert.equal(experiment.status, 'succeeded');

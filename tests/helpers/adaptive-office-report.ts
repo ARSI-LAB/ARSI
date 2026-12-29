@@ -19,11 +19,6 @@ import type { JsonObject } from '../../src/contracts/index.js';
 import { digest, object, string, strings } from '../../src/shared/json.js';
 import { readYaml } from '../../src/shared/yaml.js';
 import { readArtifactFiles } from '../../src/runtime/storage/index.js';
-import {
-  requireIsolation,
-  processIsolation,
-} from '../../src/runtime/services/plugin-execution/isolation.js';
-
 export type OfficeProtocol = {
   digest: string;
   train: string[];
@@ -68,7 +63,9 @@ export type RunReceipt = {
   completed: boolean;
   submissions: string[];
   training: Score[];
-  decisions: (Score & { incumbent: string })[];
+  selected?: string;
+  validations: Score[];
+  businessTaskCount?: number;
   test?: Score;
   skills: string[];
   plugins: PluginReceipt[];
@@ -103,15 +100,17 @@ function scoreMatches(item: Score, ids: string[]): boolean {
   );
 }
 function report(protocol: OfficeProtocol, run: RunReceipt) {
-  let incumbent: Score | undefined;
+  const selected = run.validations.find(
+    (score) => score.candidate === run.selected,
+  );
   let matched =
     run.completed &&
     run.protocol === protocol.digest &&
-    run.submissions.length === run.decisions.length &&
+    run.submissions.length === run.validations.length &&
     run.submissions.length > 0 &&
     new Set(run.submissions).size === run.submissions.length;
   const measurements = new Set<string>();
-  for (const [index, decision] of run.decisions.entries()) {
+  for (const [index, decision] of run.validations.entries()) {
     if (
       decision.candidate !== run.submissions[index] ||
       !scoreMatches(decision, protocol.validation) ||
@@ -119,18 +118,12 @@ function report(protocol: OfficeProtocol, run: RunReceipt) {
     )
       matched = false;
     measurements.add(decision.measurement);
-    if (
-      !incumbent ||
-      metrics(decision).meanReward > metrics(incumbent).meanReward
-    )
-      incumbent = decision;
-    if (decision.incumbent !== incumbent.candidate) matched = false;
   }
   const test = run.test;
   const protocolMatched =
     matched &&
     !!test &&
-    test.candidate === incumbent?.candidate &&
+    test.candidate === selected?.candidate &&
     scoreMatches(test, protocol.test) &&
     !measurements.has(test.measurement);
   const active = run.plugins.filter(
@@ -159,8 +152,8 @@ function report(protocol: OfficeProtocol, run: RunReceipt) {
   );
   const charged =
     run.usage.evaluationTasks ===
-    run.training.length * protocol.train.length +
-      run.decisions.length * protocol.validation.length +
+    (run.businessTaskCount ?? run.training.length * protocol.train.length) +
+      run.validations.length * protocol.validation.length +
       protocol.test.length;
   const directedAcceptance =
     run.phase === 'directed' &&
@@ -176,10 +169,7 @@ function report(protocol: OfficeProtocol, run: RunReceipt) {
             m.measurement === a.trainingMeasurement &&
             scoreMatches(m, protocol.train),
         ) &&
-        a.path.slice(0, a.path.lastIndexOf('/')) ===
-          a.consumerPath?.slice(0, a.consumerPath.lastIndexOf('/')) &&
         a.consumerBinding === 'proposer' &&
-        a.consumerPath?.endsWith('/propose') &&
         !!a.candidate &&
         run.submissions.indexOf(a.candidate) > 0,
     );
@@ -204,13 +194,11 @@ function report(protocol: OfficeProtocol, run: RunReceipt) {
     internalTraining: run.training
       .filter((t) => scoreMatches(t, protocol.train))
       .map(metrics),
-    decisions: matched
-      ? run.decisions.map((d) => ({ ...metrics(d), incumbent: d.incumbent }))
-      : [],
-    validation: matched && incumbent ? metrics(incumbent) : null,
+    validations: matched ? run.validations.map(metrics) : [],
+    validation: matched && selected ? metrics(selected) : null,
     test: protocolMatched && test ? metrics(test) : null,
     unverifiedSubmissions: run.submissions.filter(
-      (c) => !run.decisions.some((d) => d.candidate === c),
+      (c) => !run.validations.some((d) => d.candidate === c),
     ),
     elapsedMs: run.elapsedMs,
     buildMs: run.buildMs ?? null,
@@ -300,13 +288,9 @@ export async function validateManifest(
     { rule: 'mean', metric: 'meanReward', range: [0, 1] },
     'scoring',
   );
-  equal(
-    protocol.acceptance,
-    { rule: 'strict-improvement', direction: 'maximize', ties: 'keep' },
-    'selection',
-  );
+  equal(protocol.schedule, { every: 1 }, 'validation schedule');
   equal(protocol.coverage, { repeats: 1, missing: 'block' }, 'coverage');
-  equal(protocol.feedback, ['incumbentRef'], 'feedback');
+  equal(protocol.feedback ?? [], [], 'feedback');
   equal(
     object(protocol.evaluator).plugin,
     'evaluator.agentbench',
@@ -324,23 +308,13 @@ export async function validateManifest(
   const model = string(m.model),
     version = string(m.dshVersion),
     concurrency = positive(m.concurrency);
-  const runtime = object(m.pluginRuntime),
-    execution = object(runtime.execution);
-  equal(execution.trust, 'cooperative', 'trust');
-  requireIsolation(
-    {
-      trust: 'cooperative',
-      minimumIsolation: strings(execution.minimumIsolation),
-    },
-    processIsolation(),
-  );
-  positive(runtime.maxRepairAttempts);
-  const scope = object(m.evolutionScope);
-  if (
-    !object(scope.plugins).create ||
-    !object(object(scope.plugins).bindings).proposer
-  )
-    throw new Error('G3 plugin evolution is disabled');
+  const search = object(m.searchDataset);
+  equal(search.trainTaskIds, train, 'training split');
+  const publicValidation = strings(search.validationTaskIds);
+  const publicTest = strings(search.testTaskIds ?? []);
+  const tasks = [...ids, ...publicValidation, ...publicTest];
+  if (!publicValidation.length || tasks.length !== new Set(tasks).size)
+    throw new Error('Business and hidden task IDs must be disjoint');
   async function stage(phase: Phase): Promise<OfficeStage> {
     const declaration = object(m[phase]);
     const path = resolve(directory, string(declaration.recipe));
@@ -356,13 +330,8 @@ export async function validateManifest(
       config = object(policy.config);
     equal(policy.id, 'policy.wikiskill', 'Policy');
     equal(config.maxRounds, rounds, 'rounds');
-    equal(
-      config.dataset,
-      { trainTaskIds: train, validationTaskIds: validation, testTaskIds: test },
-      'task IDs',
-    );
-    equal(data.pluginRuntime, runtime, 'capabilities');
-    equal(data.evolutionScope, scope, 'scope');
+    equal(config.dataset, search, 'task IDs');
+    equal(object(data.policyExecution).trust, 'strategy', 'trust');
     equal(data.evaluationProtocol, protocol, 'evaluation protocol');
     equal(object(data.watchdog).mode, 'repair', 'Watchdog');
     const app = object(data.application);
@@ -448,13 +417,12 @@ export async function validateManifest(
         { view: 'training', includeSteps: ['train', 'propose'] },
         'training evidence',
       );
-    equal(object(reflection.targets).policy, true, 'Policy evolution');
-    equal(object(reflection.targets).state, true, 'State evolution');
-    equal(
-      object(object(reflection.targets).plugins).create,
-      true,
-      'plugin creation',
-    );
+    const permissions = object(reflection.permissions ?? {});
+    if (
+      permissions.policy === false ||
+      object(permissions.plugins ?? {}).create === false
+    )
+      throw new Error('G3 requires Policy editing and plugin creation');
     equal(
       digest(await readFile(resolve(root, string(reflection.goal)), 'utf8')),
       declaration.goalDigest,
@@ -466,7 +434,10 @@ export async function validateManifest(
     equal(budget.evaluationRuns, 2 * rounds + 2, 'run budget');
     equal(
       tasks,
-      rounds * train.length + (rounds + 1) * validation.length + test.length,
+      rounds * train.length +
+        (rounds + 1) * (validation.length + publicValidation.length) +
+        test.length +
+        publicTest.length,
       'full evaluation coverage',
     );
     return { id, path, rounds, tasks, hours };

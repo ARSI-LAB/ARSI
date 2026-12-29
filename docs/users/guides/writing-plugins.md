@@ -33,6 +33,8 @@ Each binding has JSON state in `ctx.state`, saved with the Strategy checkpoint. 
 
 Use `observe` for a small JSON view. Runtime redacts this view and marks unavailable, oversized or failed observations in the record. Recovery never replays native results. Use `ctx.facts.get`, `list` and `iterate` to read delivered and authorized calls, candidates and measurements. Pagination and filters use the same visibility rules. Store JSON through `ctx.artifacts.put` and use authorized handles with `read`.
 
+When a local analyzer sends `trainingAnalysis` to a Proposer, read the cited training measurements through `ctx.facts`, use `ctx.callId` as `sourceCallId`, and retain `trainingAnalysis` in `observe`. Runtime checks the proposal parent, evidence, read receipts and analysis source.
+
 Only run trusted Strategies. Their code runs in the Runtime process with access to its environment and filesystem. Separately registered public plugins also follow the contract and lifecycle requirements below.
 
 ## Choose a public contract

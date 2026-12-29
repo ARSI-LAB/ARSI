@@ -22,10 +22,6 @@ import {
 import { digest } from '../../src/shared/json.js';
 import { validate } from '../../src/shared/schema.js';
 import {
-  callScope,
-  workerServices,
-} from '../../src/runtime/manager/capabilities.js';
-import {
   currentAnalysis,
   verifyTrainingAnalysis,
 } from '../../src/runtime/manager/training-analysis.js';
@@ -214,40 +210,4 @@ test('a finding needs matching training, producer, output, Policy dependency and
       );
     }
   }
-});
-test('readEvidence and view restrictions survive trainingAnalysis and observations cannot authorize a focused read', async () => {
-  const { ctx, check } = fixture();
-  await assert.rejects(
-    check(callScope(ctx, 'proposer', { services: [], invoke: [] })),
-    /Denied readEvidence/,
-  );
-  await assert.rejects(
-    check(
-      callScope(ctx, 'proposer', {
-        services: ['readEvidence'],
-        invoke: [],
-        evidence: 'execution',
-      }),
-    ),
-    /Denied trainingAnalysis/,
-  );
-  const service = workerServices(
-    ctx,
-    { ...input, evidenceRefs: [] },
-    {
-      services: ['readEvidence', 'readMeasurement'],
-      evidence: 'training-summary',
-      invoke: [],
-    },
-    { services: ['readEvidence', 'readMeasurement'] },
-    protocol(),
-    {},
-    new Set(),
-    'contract.proposer',
-  );
-  await assert.rejects(
-    service('readEvidence', [[ref], { itemIds: ['t1'] }]),
-    /outside call inputs/,
-  );
-  await assert.rejects(service('readMeasurement', [ref]), /outside invocation/);
 });

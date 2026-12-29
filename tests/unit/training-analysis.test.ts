@@ -14,164 +14,154 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { readFile, writeFile } from 'node:fs/promises';
+import { parse, stringify } from 'yaml';
 import {
-  agentContract,
+  verifierContract,
+  proposerContract,
   type OperationDefinition,
   type JsonObject,
 } from '../../src/contracts/index.js';
-import { object, string } from '../../src/shared/json.js';
-import { proposerDefinition } from '../../src/plugins/proposer-agent/index.js';
-import { reflectionDefinition } from '../../src/plugins/reflection-agent/index.js';
-import { portableRevision } from '../../src/runtime/evolution/portable.js';
-import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
+import { object, strings } from '../../src/shared/json.js';
 import { judge, protocol } from '../helpers/official-evaluation.js';
+import { managerFixture } from '../helpers/manager-fixture.js';
 
-function findStep(block: JsonObject, id: string): JsonObject {
-  assert.ok(Array.isArray(block.steps));
-  return object(block.steps.find((s) => object(s).id === id));
-}
-
-test('Reflection can deliver a finding to the pending proposal without creating a plugin or repeating it next round', async (t) => {
+test('a Strategy delivers a verified training finding only with the exact evidence of this proposal', async (t) => {
   const delivered: JsonObject[] = [];
-  const grades: string[][] = [];
-  let analysis: JsonObject | undefined;
-  const agent: OperationDefinition = {
-    id: 'wiki.agent',
-    contract: agentContract,
-    configSchema: { type: 'object' },
+  const verifier: OperationDefinition = {
+    id: 'verifier.harness',
+    contract: verifierContract,
+    configSchema: true,
     async create() {
       return {
-        async execute(raw, ctx) {
-          const request = object(raw);
-          const cwd = string(request.cwd);
-          if (
-            !JSON.stringify(request.tools ?? []).includes('policy_validate')
-          ) {
-            const meta = object(
-              JSON.parse(
-                await readFile(join(cwd, 'context/input.json'), 'utf8'),
-              ),
-            );
-            delivered.push(object(meta.observations));
-            return { text: 'No candidate change' };
-          }
-          if (analysis) return { text: 'Keep the strategy' };
-          const summary = object(
-            JSON.parse(
-              await readFile(
-                join(cwd, 'context/evolution/training-summary.json'),
-                'utf8',
-              ),
-            ),
-          );
-          assert.ok(Array.isArray(summary.measurements));
-          const ref = string(object(summary.measurements[0]).measurementRef);
-          analysis = {
-            evidenceRefs: [ref],
-            previousAttempts: ['A reminder already exists'],
-            recommendedDirections: ['Check ordering instead'],
+        async execute(value, ctx) {
+          const refs = strings(object(object(value).subject).measurementRefs);
+          await ctx.readEvidence(refs, { view: 'training' });
+          return {
+            reportRef: await ctx.artifacts.putJson({ ok: true }),
+            trainingAnalysis: {
+              sourceCallId: ctx.callId,
+              evidenceRefs: refs,
+              failureClusters: ['order mismatch'],
+            },
           };
-          const path = join(cwd, 'candidate/policy/flow.json');
-          const flow = object(JSON.parse(await readFile(path, 'utf8')));
-          const proposal = object(
-            findStep(findStep(flow, 'search'), 'propose').with,
-          );
-          const invalidFindings: JsonObject[] = [
-            { evidenceRefs: ['measurement-' + 'f'.repeat(64)] },
-            { evidenceRefs: ['artifact:' + 'a'.repeat(64)] },
-            { sourceCallId: 'call-' + '1'.repeat(32) },
-            { expectedAnswers: ['hidden'] },
-            { official: { score: 1, accepted: true } },
-            { previousAttempts: ['甲'.repeat(3000)] },
-          ];
-          for (const override of invalidFindings) {
-            proposal.observations = {
-              trainingAnalysis: { ...analysis, ...override },
-            };
-            await writeFile(path, JSON.stringify(flow));
-            const invalid = object(
-              await ctx.callAgentTool('policy_validate', {}),
-            );
-            assert.equal(invalid.valid, false);
-          }
-          proposal.observations = {
-            other: 'preserve',
-            trainingAnalysis: analysis,
-          };
-          await writeFile(path, JSON.stringify(flow));
-          const valid = object(await ctx.callAgentTool('policy_validate', {}));
-          assert.equal(valid.valid, true, JSON.stringify(valid));
-          return { text: 'Private rationale outside the structured finding' };
         },
         async dispose() {},
       };
     },
   };
-  const f = await wikiFixture({
-    edit: true,
-    agent,
-    reflection: reflectionDefinition,
-    plugins: [proposerDefinition, judge(grades)],
-    patch: {
-      reflection: { configFile: './reflection.yaml' },
-      policy: {
-        id: 'policy.wikiskill',
-        config: {
-          maxRounds: 2,
-          dataset: {
-            trainTaskIds: ['t1'],
-            validationTaskIds: ['v1', 'v2'],
-            testTaskIds: ['h1'],
-          },
+  const proposer: OperationDefinition = {
+    id: 'test.proposer',
+    contract: proposerContract,
+    configSchema: true,
+    async create() {
+      return {
+        async execute(value) {
+          const input = object(value);
+          delivered.push(object(input.observations));
+          return {
+            status: 'no-change',
+            candidateRef: input.parent!,
+            diffRef: null,
+            rationale: 'unchanged',
+          };
         },
-      },
-      evaluationProtocol: protocol(),
+        async dispose() {},
+      };
+    },
+  };
+  const f = await managerFixture(async () => ({}), {
+    plugins: [judge([]), verifier, proposer],
+    bindings: {
+      evaluator: { plugin: 'reference.judge', config: {} },
+      analyze: { plugin: verifier.id, config: {} },
+      proposer: { plugin: proposer.id, config: {} },
+    },
+    policy: {
+      body: `
+      const parent=ctx.application.initialCandidate;
+      const {measurementRef}=await ctx.invoke('evaluator',{candidateRef:parent,taskIds:['t1']});
+      const evidenceRefs=[measurementRef];
+      const goal='Improve ordering';
+      const {trainingAnalysis}=await ctx.invoke('analyze',{subject:{candidateRef:parent,measurementRefs:evidenceRefs},goal});
+      await ctx.invoke('proposer',{parent,goal,evidenceRefs,observations:{other:'preserve',trainingAnalysis}});
+      await ctx.invoke('proposer',{parent,goal,evidenceRefs,observations:{other:'preserve'}});
+      return {candidateRef:parent};`,
     },
   });
   t.after(f.dispose);
-  await writeFile(
-    join(f.manager.rootDirectory, 'reflection.yaml'),
-    JSON.stringify({
-      implementation: { config: { agentRef: 'agent' } },
-      trigger: { on: 'before-step', step: 'propose', every: 1 },
-      targets: { policy: true, state: true },
-      evidence: { view: 'training-summary', includeBindings: ['evaluator'] },
-    }),
-  );
-  await f.run();
-  assert.ok(analysis);
-  assert.deepEqual(delivered, [
-    { other: 'preserve', trainingAnalysis: analysis },
-    { other: 'preserve' },
+  const path = join(f.manager.rootDirectory, 'recipe.yaml');
+  const recipe = parse(await readFile(path, 'utf8'));
+  recipe.evaluationProtocol = protocol();
+  await writeFile(path, stringify(recipe));
+  const result = await f.run();
+  assert.equal(result.status, 'succeeded');
+  assert.equal(delivered.length, 2);
+  assert.deepEqual(object(delivered[0]!.trainingAnalysis).failureClusters, [
+    'order mismatch',
   ]);
-  const proposals = (await f.manager.facts.list('calls')).filter(
-    (c) => c.bindingId === 'proposer',
-  );
-  assert.equal(proposals.length, 2);
-  assert.equal(
-    proposals.filter(
-      (c) => object(object(c.input).observations).trainingAnalysis,
-    ).length,
-    1,
-  );
-  assert.deepEqual(grades, [['v1', 'v2'], ['h1']]);
-  const active = proposals.find(
-    (c) => object(object(c.input).observations).trainingAnalysis,
-  )!;
-  const exported = await portableRevision(
-    f.manager.facts,
-    f.manager.artifactsFor,
-    string(active.policyRevisionRef),
-  );
-  const proposal = findStep(
-    findStep(object(exported.body), 'search'),
-    'propose',
-  );
-  assert.deepEqual(object(proposal.with).observations, { other: 'preserve' });
-  assert.doesNotMatch(
-    JSON.stringify(exported),
-    /Check ordering instead|measurement-[0-9a-f]{64}/,
-  );
+  assert.deepEqual(delivered[1], { other: 'preserve' });
+});
+
+test('a local analyzer must actually read its cited training measurements before a proposal can use its result', async (t) => {
+  for (const reads of [true, false]) {
+    let accepted = 0;
+    const proposer: OperationDefinition = {
+      id: 'test.proposer',
+      contract: proposerContract,
+      configSchema: true,
+      async create() {
+        return {
+          async execute(value) {
+            accepted++;
+            return {
+              status: 'no-change',
+              candidateRef: object(value).parent!,
+              diffRef: null,
+              rationale: 'unchanged',
+            };
+          },
+          async dispose() {},
+        };
+      },
+    };
+    const f = await managerFixture(async () => ({}), {
+      plugins: [judge([]), proposer],
+      bindings: {
+        evaluator: { plugin: 'reference.judge', config: {} },
+        proposer: { plugin: proposer.id, config: {} },
+      },
+      policy: {
+        body: `
+        const parent=ctx.application.initialCandidate;
+        const {measurementRef}=await ctx.invoke('evaluator',{candidateRef:parent,taskIds:['t1']});
+        const evidenceRefs=[measurementRef];
+        const {trainingAnalysis}=await ctx.invoke('analyze',{measurementRef});
+        await ctx.invoke('proposer',{parent,goal:'Improve ordering',evidenceRefs,observations:{trainingAnalysis}});
+        return {candidateRef:parent};`,
+      },
+    });
+    t.after(f.dispose);
+    const root = f.manager.rootDirectory;
+    await writeFile(
+      join(root, 'bindings.ts'),
+      `
+      import {definePlugin} from 'arsi/policy';
+      export default {analyze:definePlugin({
+        async execute({measurementRef},ctx){
+          if(${reads}&&!await ctx.facts.get('measurements',measurementRef))throw new Error('Training measurement unavailable');
+          return {trainingAnalysis:{sourceCallId:ctx.callId,evidenceRefs:[measurementRef],failureClusters:['order mismatch']}};
+        }
+      })};
+    `,
+    );
+    const path = join(root, 'recipe.yaml');
+    const recipe = parse(await readFile(path, 'utf8'));
+    recipe.evaluationProtocol = protocol();
+    await writeFile(path, stringify(recipe));
+    if (reads) assert.equal((await f.run()).status, 'succeeded');
+    else await assert.rejects(f.run(), /unverified trainingAnalysis/);
+    assert.equal(accepted, reads ? 1 : 0);
+  }
 });

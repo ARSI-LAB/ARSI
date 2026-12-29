@@ -119,6 +119,23 @@ export function createStrategyView(
   function project(row: JsonObject): JsonObject {
     return object(memoryProjection(row, 'training'));
   }
+  async function expose(
+    kind: StrategyFactKind,
+    row: JsonObject,
+  ): Promise<JsonObject> {
+    const result = project(row);
+    if (kind === 'measurements' && ctx.callId !== 'root') {
+      const receipt = {
+        experimentId: id,
+        callId: ctx.callId,
+        attempt: ctx.idempotencyKey,
+        refs: [string(row.ref)],
+        view: 'training',
+      };
+      await store.write('plugin-reads', digest(receipt), receipt);
+    }
+    return result;
+  }
   function assertKind(kind: string): void {
     if (!['calls', 'candidates', 'measurements', 'acceptance'].includes(kind))
       throw new Error('Unknown Strategy fact collection');
@@ -186,7 +203,7 @@ export function createStrategyView(
       )
         continue;
       if (skipped++ < offset) continue;
-      yield project(row);
+      yield await expose(kind, row);
       if (++emitted === limit) return;
     }
   }
@@ -202,7 +219,7 @@ export function createStrategyView(
       }
       const row = await optionalFact(store, kind, key);
       return row && row.ref === key && owner(scope, kind, row)
-        ? project(row)
+        ? expose(kind, row)
         : undefined;
     },
     async list(kind, filters) {

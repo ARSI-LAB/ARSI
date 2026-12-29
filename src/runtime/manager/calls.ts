@@ -100,7 +100,6 @@ export interface StrategyCalls {
 export interface CallExecutorOptions {
   strategy?: StrategyCalls;
   invokeNative?: CallExecutor['invokeNative'];
-  policyRejections?: boolean;
   sessionId?(): string;
   evidenceTime?: () => number;
   records: ExperimentRecords;
@@ -411,11 +410,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       return output;
     };
     const sessionId = options.sessionId?.();
-    const canReject =
-      !!strategy ||
-      (options.policyRejections &&
-        caller.callId === 'root' &&
-        path?.startsWith('steps/ts-'));
+    const canReject = !!strategy;
     let handledRejection: OperationRejectedError | undefined;
     function rejection(name: string, message: string): OperationRejectedError {
       const error =
@@ -603,7 +598,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
             object(input).parent!,
             analysis,
             policyRevisionRef,
-            options.sources?.get(path)?.policySources ?? [],
+            options.sources?.get(path)?.policySources ?? delivered,
           );
           ctx.signal.throwIfAborted();
         }
@@ -656,9 +651,18 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           ...(options.protocolDigest
             ? { protocolDigest: options.protocolDigest }
             : {}),
-          ...(path ? options.sources?.get(path) : undefined),
+          ...(path
+            ? (options.sources?.get(path) ??
+              (strategy && caller.callId === 'root'
+                ? {
+                    policySources: delivered.filter(
+                      (item) => item !== 'initialize',
+                    ),
+                  }
+                : undefined))
+            : undefined),
           pluginId: binding.plugin,
-          ...(binding.plugin.startsWith('generated.') &&
+          ...(binding.plugin.startsWith('local.') &&
           definition.implementationDigest
             ? { pluginArtifactDigest: definition.implementationDigest }
             : {}),

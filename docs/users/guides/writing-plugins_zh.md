@@ -33,6 +33,8 @@ export default defineBindings({ rank });
 
 `observe` 可以提供小型 JSON 视图。Runtime 对视图脱敏，超限、不可序列化或观测失败只会影响记录。原生结果不用于恢复。通过 `ctx.facts.get`、`list` 和 `iterate` 读取已交付且允许访问的调用、候选和测量。分页和过滤使用同一范围。通过 `ctx.artifacts.put` 写入 JSON，`read` 仅接受已获授权的制品引用。
 
+当本地分析插件向 Proposer 传递 `trainingAnalysis` 时，请通过 `ctx.facts` 读取引用的训练测量，在 `sourceCallId` 中填写 `ctx.callId`，并让 `observe` 保留 `trainingAnalysis`。Runtime 核对当前提案的父候选、证据、读取记录和分析来源。
+
 只运行可信的 Strategy。代码与 Runtime 同进程，文件系统和环境变量对它可见。独立注册的公共插件还需要遵守以下契约和生命周期要求。
 
 ## 选择公共契约

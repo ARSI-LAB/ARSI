@@ -86,7 +86,6 @@ type DispatchOptions = Pick<
   adaptive?: Pick<
     CallExecutorOptions,
     | 'strategy'
-    | 'policyRejections'
     | 'sessionId'
     | 'sources'
     | 'protocolDigest'

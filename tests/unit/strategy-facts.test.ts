@@ -19,6 +19,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
 import { createStrategyView } from '../../src/runtime/manager/strategy-facts.js';
+import { restrictDerivedObservations } from '../../src/runtime/evolution/provenance.js';
 import { matchesObservedStep } from '../../src/runtime/evolution/evidence-window.js';
 import { FileFacts, FileArtifacts } from '../../src/runtime/storage/index.js';
 import { ExperimentFiles } from '../../src/runtime/storage/experiments.js';
@@ -189,4 +190,28 @@ test('Strategy retains immutable artifact grants and mutable execution progress 
     (await recovered.read('strategy-artifacts', ref)).callId,
     'root',
   );
+});
+test('derived branch, state, memory and prompt observations stay excluded after reloading records', async () => {
+  const calls = ['judge', 'branch', 'state', 'memory', 'prompt'].map(
+    (path, index, all) => ({
+      path,
+      callId: path,
+      parentCallId: 'root',
+      bindingId: index === 0 ? '_official' : path,
+      policySources: index ? [all[index - 1]!] : [],
+    }),
+  );
+  for (const kind of ['reflection', 'memory'] as const) {
+    const blocked = new Set<string>();
+    await restrictDerivedObservations(
+      {
+        context: new RuntimeContext(),
+        kind,
+      },
+      structuredClone(calls),
+      blocked,
+      () => true,
+    );
+    assert.equal(blocked.size, calls.length);
+  }
 });

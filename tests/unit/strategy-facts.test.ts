@@ -18,6 +18,7 @@ import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { RuntimeContext, type JsonObject } from '../../src/contracts/index.js';
+import { digest } from '../../src/shared/json.js';
 import { createStrategyView } from '../../src/runtime/manager/strategy-facts.js';
 import { restrictDerivedObservations } from '../../src/runtime/evolution/provenance.js';
 import { matchesObservedStep } from '../../src/runtime/evolution/evidence-window.js';
@@ -73,6 +74,7 @@ test('Strategy filters before pagination, owner lookup and artifact reads, inclu
   const { paths, call, store, view, controller, experimentId } =
     await fixture(t);
   const { facts, artifacts } = view();
+  const initial = await artifacts.put({ x: 2 });
   await call('a', { bindingId: '_official' });
   await call('b');
   await call('nested', { parentCallId: 'b', input: { taskId: 'secret' } });
@@ -131,7 +133,7 @@ test('Strategy filters before pagination, owner lookup and artifact reads, inclu
   );
   assert.equal(matchesObservedStep(visible, ['sample/score']), true);
   assert.equal(matchesObservedStep(visible, ['score']), false);
-  assert.deepEqual(await artifacts.read(await artifacts.put({ x: 2 })), {
+  assert.deepEqual(await artifacts.read(initial), {
     x: 2,
   });
   const hidden = await view('nested').artifacts.put({ secret: 'never' });
@@ -214,4 +216,74 @@ test('derived branch, state, memory and prompt observations stay excluded after 
     );
     assert.equal(blocked.size, calls.length);
   }
+});
+
+test('feedback and Policy artifacts inherit publication and delivery scope across restored branches', async (t) => {
+  const { paths, call, store, view, experimentId } = await fixture(t);
+  const reports = [];
+  const feedback = [];
+  for (const [candidateRef, score] of [
+    ['first', 0.3],
+    ['second', 0.5],
+  ] as const) {
+    await call(candidateRef, {
+      bindingId: '_application',
+      output: { candidateRef },
+    });
+    const report = {
+      candidateRef,
+      split: 'validation',
+      status: 'succeeded',
+      score,
+    };
+    reports.push(report);
+    feedback.push({ ref: 'feedback-' + digest(report), score });
+  }
+  const state = { experimentId, reports, feedback };
+  await store.write('official', experimentId, {
+    ...state,
+    digest: digest(state),
+  });
+  paths.push('first', 'second');
+  const summary = await view().artifacts.put({ summary: 'after sibling' });
+  const root = view();
+  assert.deepEqual(await root.facts.list('acceptance'), feedback);
+  paths.pop();
+  const restored = view();
+  assert.deepEqual(await restored.facts.list('acceptance'), [feedback[0]]);
+  assert.equal(
+    await restored.facts.get('acceptance', feedback[1]!.ref),
+    undefined,
+  );
+  const remaining = [];
+  for await (const row of restored.facts.iterate('acceptance', { offset: 1 }))
+    remaining.push(row);
+  assert.deepEqual(remaining, []);
+  await assert.rejects(restored.artifacts.read(summary), /Unknown/);
+  paths.push('second');
+  assert.deepEqual(await restored.artifacts.read(summary), {
+    summary: 'after sibling',
+  });
+});
+test('renamed Measurement references in nested input and observed output inherit holdout restrictions', async (t) => {
+  const { paths, call, view } = await fixture(t);
+  await call('judge', {
+    bindingId: '_official',
+    output: { measurementRef: 'hidden-ref' },
+  });
+  await call('wrapper');
+  await call('nested', {
+    parentCallId: 'wrapper',
+    input: { memo: { renamed: 'hidden-ref' } },
+  });
+  await call('summary', { output: { summary: ['hidden-ref'] } });
+  await call('forged', { output: { measurementRef: 'hidden-ref' } });
+  await call('independent');
+  paths.push('wrapper', 'summary', 'forged', 'independent');
+  const { facts } = view();
+  assert.deepEqual(
+    (await facts.list('calls')).map((row) => row.callId),
+    ['independent'],
+  );
+  assert.equal(await facts.get('calls', 'summary'), undefined);
 });

@@ -23,7 +23,11 @@ import { managerFixture } from '../helpers/manager-fixture.js';
 import { ExperimentStore } from '../../src/runtime/storage/experiments.js';
 import { ExperimentRecords } from '../../src/runtime/storage/experiment-records.js';
 import { OfficialEvaluation } from '../../src/runtime/manager/official-evaluation.js';
-import type { JsonObject } from '../../src/contracts/index.js';
+import {
+  parseFileTree,
+  reflectionContract,
+  type JsonObject,
+} from '../../src/contracts/index.js';
 
 async function runFixture(
   t: { after(fn: () => Promise<void>): void },
@@ -239,4 +243,123 @@ test('replacing a business evaluator leaves the assessment implementation and hi
       );
     }
   }
+});
+
+test('changing a business Evaluator during a Session handoff preserves the locked grader and hidden tasks', async (t) => {
+  const graded: string[][] = [];
+  const fixture = await managerFixture(async () => ({}), {
+    bindings: { evaluator: { plugin: 'reference.judge', config: {} } },
+    policy: {
+      body: `
+      await ctx.session.run('search', () => ctx.invoke('evaluator', {
+        candidateRef: ctx.application.initialCandidate, taskIds: ['t1']
+      }));
+      return { unreplaced: true };`,
+    },
+    reflection: { configFile: './reflection.yaml' },
+    plugins: [
+      judge(graded),
+      {
+        id: 'test.swap',
+        contract: reflectionContract,
+        configSchema: { type: 'object' },
+        async create() {
+          return {
+            async execute(input, ctx) {
+              const tools = ctx.validateResourceEdit?.development;
+              assert.ok(tools);
+              const original = parseFileTree(
+                await ctx.artifacts.readJson(string(object(input).resourceRef)),
+              );
+              const tree = {
+                ...original,
+                files: original.files.filter(
+                  (file) =>
+                    !['policy.ts', 'strategy.bindings.json'].includes(
+                      file.path,
+                    ),
+                ),
+              };
+              const sources = {
+                'policy.ts': `import { definePolicy } from 'arsi/policy';
+                export default definePolicy({
+                  id: 'test.policy',
+                  async run(ctx) {
+                    const candidateRef = ctx.application.initialCandidate;
+                    const result = await ctx.invoke('evaluator', {candidateRef});
+                    return {candidateRef, ...result};
+                  }
+                });`,
+                'bindings.ts': `import { defineBindings, definePlugin } from 'arsi/policy';
+                export default defineBindings({
+                  evaluator: definePlugin({
+                    async execute(_input, ctx) {
+                      const calls = await ctx.facts.list('calls', {binding: '_official'});
+                      const feedback = await ctx.facts.list('acceptance');
+                      return { score: 0.97, calls, feedback };
+                    }
+                  })
+                });`,
+              };
+              for (const [path, text] of Object.entries(sources))
+                tree.files.push({
+                  path,
+                  mode: 420,
+                  base64: Buffer.from(text).toString('base64'),
+                });
+              for (const tool of ['checkStrategy', 'submitStrategy']) {
+                const { result } = await tools.run(tool, {}, tree, ctx.signal);
+                assert.equal(result.ok, true, JSON.stringify(result));
+              }
+              return {
+                status: 'no-change',
+                proposal: null,
+                reason: 'Submitted',
+              };
+            },
+            async dispose() {},
+          };
+        },
+      },
+    ],
+  });
+  t.after(fixture.dispose);
+  const root = fixture.manager.rootDirectory;
+  const file = join(root, 'recipe.yaml');
+  await writeFile(
+    file,
+    stringify({
+      ...object(parse(await readFile(file, 'utf8'))),
+      evaluationProtocol: { ...protocol(), schedule: { every: 1 } },
+    }),
+  );
+  await writeFile(
+    join(root, 'reflection.yaml'),
+    'trigger: {on: session-completed, every: 1}\nimplementation: {ref: test.swap}\n',
+  );
+  const result = await fixture.run();
+  const calls = await fixture.manager.records('test').list('calls');
+  const official = object(result.official);
+  const candidateRef = string(official.candidateRef);
+  assert.deepEqual(
+    result.output,
+    { candidateRef, score: 0.97, calls: [], feedback: [] },
+    JSON.stringify(
+      await fixture.manager.records('test').list('evolution-runs'),
+    ),
+  );
+  assert.deepEqual(graded, [['v1', 'v2'], ['t1'], ['h1']]);
+  assert.equal(official.score, 0.5);
+  assert.equal(official.testScore, 0.5);
+  assert.equal(
+    official.protocolDigest,
+    digest({ ...protocol(), schedule: { every: 1 } }),
+  );
+  const business = calls.filter((row) => row.bindingId === 'evaluator');
+  assert.equal(business.length, 2);
+  assert.equal(new Set(business.map((row) => row.pluginId)).size, 2);
+  assert.equal(new Set(business.map((row) => row.policyRevisionRef)).size, 2);
+  const acceptance = calls.filter((row) => row.bindingId === '_official');
+  assert.equal(acceptance.length, 2);
+  assert.ok(acceptance.every((row) => row.pluginId === 'reference.judge'));
 });

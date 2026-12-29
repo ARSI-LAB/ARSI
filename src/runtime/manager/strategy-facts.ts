@@ -19,7 +19,7 @@ import type {
   StrategyFactFilters,
   StrategyFactKind,
 } from '../../contracts/operation.js';
-import { digest, json, object, string } from '../../shared/json.js';
+import { digest, json, object, string, strings } from '../../shared/json.js';
 import { optionalFact } from '../../shared/optional-fact.js';
 import { memoryProjection } from '../evolution/memory-visibility.js';
 import { restrictDerivedObservations } from '../evolution/provenance.js';
@@ -148,10 +148,26 @@ export function createStrategyView(
     if (
       state.experimentId !== id ||
       digest(state) !== ref ||
-      !Array.isArray(state.feedback)
+      !Array.isArray(state.feedback) ||
+      !Array.isArray(state.reports)
     )
       throw new Error('Invalid acceptance feedback');
-    return state.feedback.map((value) => project(object(value)));
+    if (!state.feedback.length) return [];
+    const scope = await visible();
+    const permitted = new Set<string>();
+    for (const raw of state.reports) {
+      const report = object(raw);
+      if (
+        report.split === 'validation' &&
+        report.status === 'succeeded' &&
+        scope.candidates.has(String(report.candidateRef))
+      )
+        permitted.add('feedback-' + digest(report));
+    }
+    return state.feedback
+      .map((raw) => object(raw))
+      .filter((row) => permitted.has(string(row.ref)))
+      .map(project);
   }
   async function* iterate(
     kind: StrategyFactKind,
@@ -233,8 +249,14 @@ export function createStrategyView(
     async put(value) {
       ctx.signal.throwIfAborted();
       json(value);
-      const ref = await ctx.artifacts.putJson(value);
-      const record = { experimentId: id, callId: ctx.callId, ref };
+      // A root artifact can summarize every result delivered to the Policy.
+      // A plugin artifact already inherits the provenance of its producing call.
+      const record = {
+        experimentId: id,
+        callId: ctx.callId,
+        ...(ctx.callId === 'root' ? { policySources: [...delivered()] } : {}),
+        ref: await ctx.artifacts.putJson(value),
+      };
       const handle = 'strategy-artifact-' + digest(record);
       await store.write('strategy-artifacts', handle, record);
       return handle;
@@ -248,11 +270,25 @@ export function createStrategyView(
         !entry ||
         entry.experimentId !== id ||
         handle !== 'strategy-artifact-' + digest(entry) ||
+        (entry.callId === 'root' && !Array.isArray(entry.policySources)) ||
         (entry.callId !== 'root' &&
           entry.callId !== ctx.callId &&
           !(await visible()).calls.has(String(entry.callId)))
       )
         throw new Error('Unknown Strategy artifact');
+      if (entry.callId === 'root') {
+        const sources = strings(entry.policySources);
+        if (sources.length) {
+          const scope = await visible();
+          const visiblePaths = new Set(
+            [...scope.calls.values()]
+              .filter((call) => call.parentCallId === 'root')
+              .map((call) => call.path),
+          );
+          if (sources.some((path) => !visiblePaths.has(path)))
+            throw new Error('Unknown Strategy artifact');
+        }
+      }
       return ctx.artifacts.readJson(string(entry.ref));
     },
   };

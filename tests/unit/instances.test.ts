@@ -27,6 +27,7 @@ import {
   type OperationDefinition,
 } from '../../src/contracts/index.js';
 import { defineContract } from '../../src/contracts/index.js';
+import { createStrategyView } from '../../src/runtime/manager/strategy-facts.js';
 import { createCallExecutor } from '../../src/runtime/manager/calls.js';
 import { readRetryCalls } from '../../src/runtime/manager/retry.js';
 import { prepareAgentProject } from '../../src/plugins/shared/agent-editing/project.js';
@@ -1076,7 +1077,59 @@ test('managed plugin calls detect circular waits and allow cancellation of a que
   assert.equal(failures.length, 0);
 });
 
-async function strategyFixture(t: TestContext, definition: unknown) {
+test('omitting a native input never exposes a held-out result through observe', async (t) => {
+  const dataset = { trainTaskIds: ['train'], testTaskIds: ['hidden'] };
+  const { executor, context, facts } = await strategyFixture(
+    t,
+    {
+      execute() {
+        return 12;
+      },
+      observe() {
+        return { score: 12 };
+      },
+    },
+    dataset,
+  );
+  const paths = ['first', 'second', 'opaque'];
+  await executor.invokeNative(
+    'first',
+    { taskIds: ['train'], map: new Map() },
+    context,
+    paths[0],
+  );
+  await executor.invokeNative(
+    'second',
+    { taskIds: ['hidden'], map: new Map() },
+    context,
+    paths[1],
+  );
+  const opaque = {
+    get taskIds() {
+      throw new Error('no introspection');
+    },
+  };
+  assert.equal(
+    await executor.invokeNative('opaque', opaque, context, paths[2]),
+    12,
+  );
+  const view = createStrategyView(
+    context,
+    () => paths,
+    dataset,
+    new ExperimentRecords('exp-instance', facts),
+  );
+  assert.deepEqual(
+    (await view.facts.list('calls')).map((row) => row.bindingId),
+    ['first'],
+  );
+});
+
+async function strategyFixture(
+  t: TestContext,
+  definition: unknown,
+  dataset?: JsonObject,
+) {
   const helper: OperationDefinition = {
     id: 'fixture.dummy',
     contract,
@@ -1100,6 +1153,7 @@ async function strategyFixture(t: TestContext, definition: unknown) {
   const failures: unknown[] = [];
   const executor = createCallExecutor({
     strategy: {
+      dataset,
       state(name) {
         return (states[name] ??= {});
       },

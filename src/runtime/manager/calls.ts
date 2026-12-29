@@ -28,6 +28,7 @@ import {
   OperationRejectedError,
 } from '../../contracts/runtime/errors.js';
 import { BindingSlots } from './binding-slots.js';
+import { taskScope } from '../evolution/provenance.js';
 import { pluginContext } from './strategy-context.js';
 import { createStrategyView } from './strategy-facts.js';
 import {
@@ -150,6 +151,16 @@ export interface CallExecutor {
   close(): void;
   idle(): Promise<void>;
   unconfirmed(): Promise<string[]>;
+}
+
+function restrictedInput(dataset: JsonObject, value: unknown): boolean {
+  try {
+    return taskScope(dataset, value) === 'restricted';
+  } catch {
+    // A native getter or Proxy can refuse inspection. Withhold its projection
+    // without interrupting the actual execution.
+    return true;
+  }
 }
 
 interface AgentCallOptions {
@@ -701,6 +712,13 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         const receipt: JsonObject = {
           ...info,
           ...(strategy ? { strategyCall: true } : {}),
+          // Native values can be omitted from JSON projections. Classify tasks
+          // independently of observability before the plugin starts.
+          ...(native &&
+          strategy?.dataset &&
+          restrictedInput(strategy.dataset, native.input)
+            ? { restrictedInput: true }
+            : {}),
           ...(sessionAttemptId ? { sessionAttemptId } : {}),
           ...(stepPath?.length ? { stepPath: [...stepPath] } : {}),
           ...(sessionId ? { sessionId: prior?.sessionId ?? sessionId } : {}),

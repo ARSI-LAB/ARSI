@@ -292,6 +292,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
     let analysis: JsonObject | undefined;
     let project: string | undefined;
     const instanceId = options.aliases?.get(bindingId) ?? bindingId;
+    const official = bindingId === '_official';
     try {
       const selected = options.binding(instanceId);
       if (!selected) throw new Error(`Unknown binding ${bindingId}`);
@@ -300,6 +301,26 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
       input = structuredClone(input);
       if (metadata !== undefined) metadata = structuredClone(metadata);
       validate(definition.contract.input_schema, input, `${bindingId} input`);
+      const protocol = options.trainingScope?.protocol;
+      if (
+        protocol &&
+        !official &&
+        definition.contract.id === 'contract.agentbench'
+      ) {
+        const tasks = object(input).taskIds;
+        if (
+          !Array.isArray(tasks) ||
+          tasks.some(
+            (id) =>
+              typeof id !== 'string' ||
+              protocol.splits.validation.includes(id) ||
+              protocol.splits.test.includes(id),
+          )
+        )
+          throw new Error(
+            'Cannot use held-out acceptance tasks in business calls',
+          );
+      }
       if (definition.contract.id === 'contract.proposer')
         analysis = currentAnalysis(object(input));
       if (
@@ -336,7 +357,8 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
           );
       }
     } catch (error) {
-      options.onFailure(error, caller);
+      if (!official && !optionalCalls.has(caller.callId))
+        options.onFailure(error, caller);
       throw error;
     }
     const evolutionCall =
@@ -553,7 +575,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         bindingRef: binding.plugin,
         revisionRef: typeof revisionRef === 'string' ? revisionRef : null,
       };
-      if (evolutionCall) {
+      if (evolutionCall || official) {
         optionalCalls.add(callId);
         ctx = ctx.extend({
           facts: evolutionFacts,
@@ -1050,7 +1072,7 @@ export function createCallExecutor(options: CallExecutorOptions): CallExecutor {
         (!canReject &&
           path?.startsWith('steps/') &&
           error instanceof AgentDeliveryIncompleteError);
-      if (!optionalCalls.has(callId) && !callerCanHandle)
+      if (!official && !optionalCalls.has(callId) && !callerCanHandle)
         options.onFailure(error, caller, failedReceipt);
       throw error;
     });

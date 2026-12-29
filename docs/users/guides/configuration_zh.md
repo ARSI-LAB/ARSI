@@ -149,7 +149,7 @@ Recipe 包含以下顶层字段，完整 Recipe 示例见[快速入门](../getti
 | `memory` | 否 | 控制 Session 记录、查询和 Dreaming。 | 省略时沿用 Policy 设置。用 `false` 关闭，`true` 开启，或用 `{ configFile: ./memory.yaml }` 整体替换设置。见 [Memory](memory_zh.md)。 |
 | `watchdog`      | 否   | 实验出错时自动处理。                     | 默认 `basic`。设为 `false` 可关闭，设为 `{ mode: repair }` 可允许 Agent 调整本次实验的设置。见 [Watchdog 使用指南](watchdog_zh.md)。                                                                                                        |
 | `reflection` | 否 | 允许 [Reflection](reflection_zh.md) 改进 Strategy。 | 默认为关闭。填写 `true` 或 `{ configFile: ./reflection.yaml }`，同时显式授权执行。 |
-| `evaluationProtocol` | 否 | 配置独立验收。 | 指定评估器、数据划分、评分、覆盖、验收和反馈。 |
+| `evaluationProtocol` | 否 | 配置独立验收。 | 指定锁定的评估器、任务划分、评分和覆盖要求，可选配验收计划与反馈。 |
 
 下面的 Recipe 片段选择一个本地目录。先检查整个目录及其依赖。授权涵盖模块顶层代码、检查、测试、运行和迁移。启用 Reflection 时也涵盖生成的修订。旧版的 `reflection: true` 本身不足以授权。
 
@@ -167,6 +167,28 @@ permissions: { dependencies: locked }
 Recipe 覆盖在创建初始版本时合并一次。对象逐字段合并，数组、标量和 `null` 整体替换，更换插件会清空旧配置。资源路径相对于声明它的文件。导出目录内的 `strategy.bindings.json` 保存可修改的覆盖项。共享目录存在时，`strategy.layout.json` 指向入口。
 
 默认按冻结的 `pnpm-lock.yaml` 安装。使用 `registry` 允许从已配置的仓库更新依赖，使用 `unrestricted` 进一步允许其他来源及生命周期脚本。每个版本独立安装。安装权限不限制 Node.js 的原生文件、网络和子进程访问。
+
+### 独立验收
+
+省略 `evaluationProtocol` 即关闭验收。配置后，Runtime 默认在实验结束时验收 Policy 选中的候选。下例假设宿主已注册 `grader.reference`。任务划分必须互不重叠，业务评估使用公开任务，不得请求验收的验证或测试任务。
+
+```yaml
+evaluationProtocol:
+  evaluator: { plugin: grader.reference, config: {} }
+  dataset: { id: review, version: '1' }
+  splits:
+    train: [public-1]
+    validation: [held-out-1, held-out-2]
+    test: [final-1]
+  scoring: { rule: mean, metric: score, range: [0, 1] }
+  coverage: { repeats: 1, missing: block }
+  schedule: { every: 5 }
+  feedback: [score]
+```
+
+`schedule: final` 表示仅在实验结束时验收。上例还会每发布 5 个不同候选执行一次验证，初始候选计入数量。最终验收复用同一候选已核实的验证结果，测试集仅在结束时使用。Runtime 锁定评估器、配置与评分资源，分别核实每次调用和每个任务的分数。缺分或证据不一致时将验收标为失败，保留原有业务选择和测量引用。
+
+默认不向 Strategy 提供验收反馈。`feedback` 可授权读取 `score`、`candidateRef` 或两者。通过 `await ctx.facts.list('acceptance')` 获取已授权的成功验证结果。该接口不提供测试分数、隐藏任务或原始验收制品。
 
 ## Agent 与环境变量
 

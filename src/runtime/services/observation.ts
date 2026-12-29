@@ -214,18 +214,14 @@ export async function includeWatchdogStartups(
 function officialScores(
   source: JsonObject,
 ): NonNullable<ExperimentOverview['official']> {
-  const { score, testScore, adoptionCount, pendingValidations } = source;
-  if (
-    typeof score !== 'number' ||
-    typeof adoptionCount !== 'number' ||
-    typeof pendingValidations !== 'number'
-  )
-    throw new Error('Invalid official summary');
+  const { status, candidateRef, score, testScore } = source;
+  if (status !== 'succeeded' && status !== 'failed' && status !== 'not-run')
+    throw new Error('Invalid acceptance status');
   return {
-    score,
-    testScore: typeof testScore === 'number' ? testScore : null,
-    adoptionCount,
-    pendingValidations,
+    status,
+    ...(typeof candidateRef === 'string' ? { candidateRef } : {}),
+    ...(typeof score === 'number' ? { score } : {}),
+    ...(typeof testScore === 'number' ? { testScore } : {}),
   };
 }
 export class ObservationQueries {
@@ -688,15 +684,11 @@ export class ObservationQueries {
       status: experiment.status ?? 'unknown',
       revisions,
       official:
-        typeof official.score === 'number'
+        typeof official.status === 'string'
           ? {
-              score: official.score,
-              testScore: official.testScore ?? null,
-              incumbentRef: official.incumbentRef ?? null,
-              adoptionCount: official.adoptionCount ?? 0,
-              pendingValidations: official.pendingValidations ?? null,
-              receipts: official.receipts ?? [],
-              testReceipts: official.testReceipts ?? [],
+              ...officialScores(official),
+              reports: official.reports ?? [],
+              protocolDigest: official.protocolDigest ?? null,
             }
           : null,
       usage: Object.fromEntries(
@@ -1123,7 +1115,7 @@ export class ObservationQueries {
           }
         : {}),
       usage,
-      ...(record.official && typeof object(record.official).score === 'number'
+      ...(record.official && typeof object(record.official).status === 'string'
         ? { official: officialScores(object(record.official)) }
         : {}),
       limits: numbers(record.recipe ? object(record.recipe).budget : undefined),

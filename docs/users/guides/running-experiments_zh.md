@@ -103,7 +103,7 @@ arsi show terminal-skills-01
 
 交互式 `arsi run` 默认以实验摘要结束。要获取完整 JSON，可使用 `arsi show <experiment-id>` 或重定向 `arsi run` 的标准输出。使用 `output` 前，先检查 JSON 顶层字段 `status`。`succeeded` 和 `degraded` 的退出码都可以是 0。清理成功时，首次运行和恢复运行的终端 `Finished` 行都会显示实验状态。降级实验已完成可独立执行的工作，但缺少必需的最终输出。`outputUnavailableReason` 记录原因，`partialOutput` 提供已保存的部分结果（如有）。
 
-启用 `evaluationProtocol` 后，只有完整验证集上的平均分严格改善，才会替换当前最佳候选。`official.score` 表示当前最佳候选的验证分数，`official.pendingValidations` 表示待验证数量，`official.testScore` 记录选定最终候选后的测试分数。配置了 `delivery` 时，`finalMeasurement` 显示 `verified` 或 `unmet`。
+启用[独立验收](configuration_zh.md#独立验收)后，`official.status` 表示最终验收的结果（`not-run`、`failed` 或 `succeeded`）。`official.candidateRef` 标明提交的候选，`official.reports` 记录各次验收的证据或失败原因。只有证据完整的验证和测试才有 `official.score` 和 `official.testScore`。验收保留 Policy 的选择。Recipe 的 `delivery` 仍单独通过 `finalMeasurement` 显示 `verified` 或 `unmet`。
 
 实验记录和制品保存在 `.rsi/experiments/<experiment-id>/`，请备份整个目录。旧格式实验可用原版本续跑，或换用新 ID 重新运行。
 

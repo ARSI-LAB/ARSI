@@ -13,7 +13,7 @@
 // limitations under the License.
 
 import { judge, protocol } from '../helpers/official-evaluation.js';
-import { wikiFixture } from '../helpers/adaptive-wikiskill.js';
+import { object } from '../../src/shared/json.js';
 import type { JsonObject } from '../../src/contracts/index.js';
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
@@ -25,25 +25,42 @@ import {
   measurementFixture,
 } from '../helpers/manager-fixture.js';
 
-test('official evaluation rejects a baseline pointer before grading', async (t) => {
+test('baseline verification and independent acceptance preserve the same Policy references', async (t) => {
   const calls: string[][] = [];
-  const f = await wikiFixture({
-    plugins: [judge(calls)],
-    patch: {
-      evaluationProtocol: protocol(),
-      delivery: {
-        candidateRef: '/candidateRef',
-        measurementRef: '/measurementRef',
-        baselineMeasurementRef: '/baselineMeasurementRef',
-      },
+  const f = await managerFixture(
+    async (ctx) => {
+      const candidateRef = (await ctx.applicationMetadata())
+        .initialCandidateRef;
+      const measurementRef = await ctx.recordMeasurement({
+        ...(await measurementFixture(ctx)),
+        candidateRef,
+        comparisonKey: 'baseline',
+      });
+      return {
+        result: { candidateRef, measurementRef },
+        baselineMeasurementRef: measurementRef,
+      };
     },
-  });
-  t.after(f.dispose);
-  await assert.rejects(
-    f.run(),
-    /delivery\.baselineMeasurementRef.*evaluationProtocol/,
+    { plugins: [judge(calls)] },
   );
-  assert.deepEqual(calls, []);
+  t.after(f.dispose);
+  const path = join(f.manager.rootDirectory, 'recipe.yaml');
+  const recipe = parse(await readFile(path, 'utf8'));
+  recipe.evaluationProtocol = protocol();
+  recipe.delivery = {
+    candidateRef: '/result/candidateRef',
+    measurementRef: '/result/measurementRef',
+    baselineMeasurementRef: '/baselineMeasurementRef',
+  };
+  await writeFile(path, stringify(recipe));
+  const result = await f.run();
+  assert.equal(result.finalMeasurement, 'verified');
+  assert.equal(object(result.official).status, 'succeeded');
+  assert.equal(
+    object(object(result.output).result).measurementRef,
+    object(result.output).baselineMeasurementRef,
+  );
+  assert.deepEqual(calls, [['v1', 'v2'], ['h1']]);
 });
 
 for (const mode of ['complete', 'wrong', 'absent'])
@@ -160,7 +177,7 @@ for (const mode of [
   );
 }
 
-test('TS comparisons check the same pair with and without final delivery pointers', async (t) => {
+test('TS comparisons are checked when the Recipe requests final delivery', async (t) => {
   let mode = 'development';
   const f = await managerFixture(async (ctx): Promise<JsonObject> => {
     const initial = (await ctx.applicationMetadata()).initialCandidateRef;
@@ -191,8 +208,8 @@ test('TS comparisons check the same pair with and without final delivery pointer
   t.after(f.dispose);
   const file = join(f.manager.rootDirectory, 'recipe.yaml');
   const recipe = parse(await readFile(file, 'utf8'));
-  recipe.policy = { file: './policy.ts' };
-  recipe.policyExecution = { trust: 'cooperative' };
+  recipe.policy = { path: '.' };
+  recipe.policyExecution = { trust: 'strategy' };
   await writeFile(file, stringify(recipe));
   await writeFile(
     join(f.manager.rootDirectory, 'policy.ts'),
@@ -203,7 +220,7 @@ export default definePolicy({
   async run(ctx){ return await ctx.invoke('driver', {}); }
 });`,
   );
-  await assert.rejects(f.run(), /same nonempty comparisonKey/);
+  assert.equal((await f.run()).status, 'succeeded');
   for (mode of ['heldout', 'empty']) {
     const result = await f.manager.run(file, { id: mode });
     assert.equal(result.status, 'succeeded');

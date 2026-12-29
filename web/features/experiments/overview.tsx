@@ -44,22 +44,25 @@ export function Overview({
   return (
     <div className="section-stack">
       {data.official ? (
-        <section aria-label="Official evaluation" className="overview-metrics">
+        <section
+          aria-label="Independent acceptance"
+          className="overview-metrics"
+        >
           <div>
-            <span>Official validation</span>
-            <strong>{data.official.score}</strong>
+            <span>Validation score</span>
+            <strong>{data.official.score ?? 'Unavailable'}</strong>
           </div>
           <div>
             <span>Held-out test</span>
-            <strong>{data.official.testScore ?? 'Pending'}</strong>
+            <strong>{data.official.testScore ?? 'Unavailable'}</strong>
           </div>
           <div>
-            <span>Accepted changes</span>
-            <strong>{data.official.adoptionCount}</strong>
+            <span>Acceptance status</span>
+            <strong>{data.official.status}</strong>
           </div>
           <div>
-            <span>Pending validation</span>
-            <strong>{data.official.pendingValidations}</strong>
+            <span>Submitted candidate</span>
+            <strong>{data.official.candidateRef ?? 'None'}</strong>
           </div>
         </section>
       ) : null}

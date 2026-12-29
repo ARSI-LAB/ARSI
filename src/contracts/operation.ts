@@ -61,7 +61,11 @@ export interface OperationDefinition<
   create(config: C, context: RuntimeContext<C>): Promise<Operation<I, O>>;
 }
 
-export type StrategyFactKind = 'calls' | 'candidates' | 'measurements';
+export type StrategyFactKind =
+  | 'calls'
+  | 'candidates'
+  | 'measurements'
+  | 'acceptance';
 export interface StrategyFactFilters {
   binding?: string;
   status?: string;

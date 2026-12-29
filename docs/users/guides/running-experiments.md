@@ -103,7 +103,7 @@ arsi show terminal-skills-01
 
 Interactive `arsi run` ends with a summary by default. To get the full JSON, use `arsi show <experiment-id>` or redirect stdout from `arsi run`. Read the top-level `status` before consuming `output`. Both `succeeded` and `degraded` can exit with code 0. The terminal's `Finished` line shows the experiment status on both run and resume when cleanup succeeds. A degraded run completed its independent work but could not produce the required final output. Check `outputUnavailableReason` for the cause and `partialOutput` for any saved partial result.
 
-With `evaluationProtocol`, a candidate must improve the mean score on the full validation split to replace the incumbent. Check `official.score` for the current validation score, `official.pendingValidations` for outstanding evaluations and `official.testScore` for the final test score. If the Recipe requires `delivery`, `finalMeasurement` reports `verified` or `unmet`.
+With [independent acceptance](configuration.md#independent-acceptance), `official.status` records the final check as `not-run`, `failed` or `succeeded`. Inspect `official.candidateRef` for the submitted candidate and `official.reports` for evidence or failure reasons. Only verified scores appear in `official.score` and `official.testScore`. The Policy keeps its selection. A separate Recipe `delivery` requirement still reports `verified` or `unmet` in `finalMeasurement`.
 
 Experiment records and artifacts live in `.rsi/experiments/<experiment-id>/`. Back up the whole directory. For older formats, resume with the original version or start a new run with a different ID.
 

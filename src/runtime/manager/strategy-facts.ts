@@ -120,8 +120,21 @@ export function createStrategyView(
     return object(memoryProjection(row, 'training'));
   }
   function assertKind(kind: string): void {
-    if (!['calls', 'candidates', 'measurements'].includes(kind))
+    if (!['calls', 'candidates', 'measurements', 'acceptance'].includes(kind))
       throw new Error('Unknown Strategy fact collection');
+  }
+  async function feedback(): Promise<JsonObject[]> {
+    ctx.signal.throwIfAborted();
+    const stored = await optionalFact(store, 'official', id);
+    if (!stored) return [];
+    const { digest: ref, ...state } = stored;
+    if (
+      state.experimentId !== id ||
+      digest(state) !== ref ||
+      !Array.isArray(state.feedback)
+    )
+      throw new Error('Invalid acceptance feedback');
+    return state.feedback.map((value) => project(object(value)));
   }
   async function* iterate(
     kind: StrategyFactKind,
@@ -138,6 +151,20 @@ export function createStrategyView(
         'Strategy fact offset and limit must be nonnegative integers',
       );
     if (limit === 0) return;
+    if (kind === 'acceptance') {
+      if (
+        filters.binding ||
+        filters.sessionId ||
+        filters.status ||
+        filters.step
+      )
+        return;
+      yield* (await feedback()).slice(
+        offset,
+        limit === undefined ? undefined : offset + limit,
+      );
+      return;
+    }
     const scope = await visible();
     let skipped = 0,
       emitted = 0;
@@ -166,6 +193,8 @@ export function createStrategyView(
   const facts: StrategyFacts = {
     async get(kind, key) {
       assertKind(kind);
+      if (kind === 'acceptance')
+        return (await feedback()).find((row) => row.ref === key);
       const scope = await visible();
       if (kind === 'calls') {
         const call = scope.calls.get(key);

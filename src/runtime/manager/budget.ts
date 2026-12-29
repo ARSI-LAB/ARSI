@@ -113,7 +113,8 @@ export class BudgetLedger {
       const limit = this.limits[metric];
       if (limit !== undefined && next > limit) {
         const error = new ExperimentBudgetExceeded(metric);
-        this.fail(error);
+        // A skipped independent assessment cannot replace the selected result.
+        if (context.bindingId !== '_official') this.fail(error);
         throw error;
       }
       const staged: BudgetSnapshot = {

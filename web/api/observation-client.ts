@@ -155,18 +155,21 @@ export function parseOverview(raw: unknown): ExperimentOverview {
           },
         }),
     ...(official &&
-    typeof official.score === 'number' &&
-    typeof official.adoptionCount === 'number' &&
-    typeof official.pendingValidations === 'number'
+    (official.status === 'succeeded' ||
+      official.status === 'failed' ||
+      official.status === 'not-run')
       ? {
           official: {
-            score: official.score,
-            testScore:
-              typeof official.testScore === 'number'
-                ? official.testScore
-                : null,
-            adoptionCount: official.adoptionCount,
-            pendingValidations: official.pendingValidations,
+            status: official.status,
+            ...(typeof official.candidateRef === 'string'
+              ? { candidateRef: official.candidateRef }
+              : {}),
+            ...(typeof official.score === 'number'
+              ? { score: official.score }
+              : {}),
+            ...(typeof official.testScore === 'number'
+              ? { testScore: official.testScore }
+              : {}),
           },
         }
       : {}),

@@ -62,10 +62,10 @@ export interface ExperimentOverview extends ExperimentSummary {
   };
   failedCall?: { callId: string; attemptId: string };
   official?: {
-    score: number;
-    testScore: number | null;
-    adoptionCount: number;
-    pendingValidations: number;
+    status: 'succeeded' | 'failed' | 'not-run';
+    candidateRef?: string;
+    score?: number;
+    testScore?: number;
   };
   /** Absent when the experiment predates explicit Reflection switch recording. */
   reflectionEnabled?: boolean;

@@ -381,7 +381,7 @@ export async function loadStrategyDirectory(
       options.locked.manifest.declarationDigest !== declarationDigest
     )
       throw new Error(
-        'Strategy declarations changed since the revision was locked',
+        'Strategy declarations changed. A locked revision cannot change bindings or Policy metadata.',
       );
     const body = {
       declarationDigest,
